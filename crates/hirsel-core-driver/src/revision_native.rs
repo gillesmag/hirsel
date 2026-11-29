@@ -122,7 +122,7 @@ fn generated_names_survive_lowering_again_and_specialization() {
     let request = crate::tests::request(APP, dir.path());
     let mut symbols = hirsel_core_syntax::Symbols::default();
     let parsed = request.inputs.packages[0]
-        .read(&mut symbols)
+        .read(&mut symbols, request.inputs.has_std())
         .unwrap()
         .pop()
         .unwrap();

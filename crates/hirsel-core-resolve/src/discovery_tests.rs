@@ -13,11 +13,9 @@ fn package(name: &str) -> PackageId {
 /// its host, so two scopes with one `NAME` never share a fingerprint path.
 #[test]
 fn sem_10_scoped_package_schema_paths_keep_the_whole_name() {
-    let std = package("std");
     let path = |name: &str, module: &str| {
-        let d = codec_derive(&package(name), std::slice::from_ref(&std), &[module.into()])
+        let d = codec_derive(&package(name), &[module.into()], true)
             .expect("a package over std derives");
-        assert_eq!(d.codec, "std.codec.");
         d.path
     };
     assert_eq!(

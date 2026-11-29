@@ -163,19 +163,14 @@ pub struct ParsedModule {
     pub parsed: ParseOutput,
 }
 use crate::{ModuleId, ModulePath, NameIndex};
-/// How the codec derive (EXPANSION section 0) names std's codec module from module
-/// `modules` of `package`, whose dependencies are `dependencies`: bare inside std's codec
-/// module, `codec.` elsewhere in std, `std.codec.` where std is a dependency. None in a
-/// package without std.
-pub fn codec_derive(
-    package: &PackageId,
-    dependencies: &[PackageId],
-    modules: &[String],
-) -> Option<Derive> {
-    let codec = if package.name == "std" {
+/// Expand a declaration against the compilation's std, including when only its
+/// caller or a dependency binds std. Generated package qualifiers cannot be
+/// written in source, so they do not add names to the declaring package.
+pub fn codec_derive(package: &PackageId, modules: &[String], has_std: bool) -> Option<Derive> {
+    let codec = if package.package_is("std", "1") {
         if modules == ["codec"] { "" } else { "codec." }
-    } else if dependencies.iter().any(|d| d.name == "std") {
-        "std.codec."
+    } else if has_std {
+        "pkg$std$1.codec."
     } else {
         return None;
     };
@@ -274,7 +269,7 @@ impl PackageManifest {
             toolchain: false,
         })
     }
-    pub fn read(&self, symbols: &mut Symbols) -> std::io::Result<Vec<ParsedModule>> {
+    pub fn read(&self, symbols: &mut Symbols, has_std: bool) -> std::io::Result<Vec<ParsedModule>> {
         self.intern(symbols);
         self.sources
             .iter()
@@ -290,7 +285,7 @@ impl PackageManifest {
                         &bytes,
                         s.mode(),
                         symbols,
-                        codec_derive(&self.package, &self.dependencies, &s.modules).as_ref(),
+                        codec_derive(&self.package, &s.modules, has_std).as_ref(),
                     ),
                 })
             })

@@ -32,5 +32,5 @@ hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts src=a1a7869aa12603cb sig=07869
 hirsel.ai/fleet@1/laws/sim_fleet_scale_50_hosts src=d40ac136f2cbe4e4 sig=0786978be7f50337 run=b8720e32dc0c26eb bug=00026f91da7ce7d2 oracle=08f576a2f697148b rows=pending
 hirsel.ai/fleet@1/laws/sim_lost_head_write_before_claim_settles_readonly src=2941244e1d091ee6 sig=f2c0ba4838a183b1 run=b8720e32dc0c26eb bug=106b3735f4b720b2 oracle=cadfa3430e4244cb rows=pending
 hirsel.ai/fleet@1/laws/sim_sieve_stale_controller_and_scoped_barrier src=e7e96d7158e65648 sig=442898b4c51cd0d7 run=b8720e32dc0c26eb bug=8d6d415facd53ec1 oracle=c4d3051b3b030e54 rows=pending
-hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=085691b9676106ab sig=0375e24658e81160 run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
+hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=63dad407868fe8cb sig=ea675c00bf95966e run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
 hirsel.ai/fleet@1/laws/sim_three_stale_open_races_with_message_hold src=21985c3f7ba6ca91 sig=d6f5bc6ec64414de run=b8720e32dc0c26eb bug=a4cdfb4659042089 oracle=0538449336f9c901 rows=pending

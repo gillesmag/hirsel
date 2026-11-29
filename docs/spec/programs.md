@@ -199,7 +199,9 @@ Each top-level function has a **code identity**: its definition identity (PROG-1
 signature. A call through a function value keeps the callee's identity; a closure has
 none of its own. An instance of a generic function is identified by its definition, its
 closed type arguments and the dictionaries chosen for its bounds; sizes are not part of
-it. A program reads the identity of a named function through `code` (PROG-9). No
+it. A derived dictionary belongs to the closed type even when another package defines the
+generic function. Derivation requires no source binding for the library that supplies the bound.
+A program reads the identity of a named function through `code` (PROG-9). No
 construct dispatches on a function's name or signature at run time, and nothing
 observable depends on a function's address or on the order of declarations
 ([SEM-8](semantics.md#sem-8-determinism)), so two bodies with the same checked meaning

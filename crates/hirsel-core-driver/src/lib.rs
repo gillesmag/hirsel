@@ -444,15 +444,9 @@ impl Driver {
         let mut modules = Vec::with_capacity(sources.len());
         let mut syntax_diagnostics = vec![];
         let mut syntax_resources = vec![];
+        let has_std = resolution_inputs.has_std();
         for (file, (path, mode, bytes, hash, ..)) in sources.iter().enumerate() {
-            let derive = request
-                .inputs
-                .packages
-                .iter()
-                .find(|p| p.package == path.package)
-                .and_then(|p| {
-                    hirsel_core_resolve::codec_derive(&p.package, &p.dependencies, &path.modules)
-                });
+            let derive = hirsel_core_resolve::codec_derive(&path.package, &path.modules, has_std);
             let (output, parsed) = if let Some((cache, check)) = &mut editor {
                 check.parse(
                     cache,

@@ -12,8 +12,8 @@ impl Resolver<'_, '_> {
             && caller.modules == ["store"]
     }
     // The parser only admits a dollar in compiler-generated items. The codec
-    // derive may use std's descriptor protocol without exporting its makers.
-    pub(super) fn codec_storage_access(&self, id: DefinitionId) -> bool {
+    // derive calls private protocol functions in std's codec module.
+    pub(super) fn derive_access(&self, id: DefinitionId) -> bool {
         let Some(token) = self.item.tree.node(self.item.root).token else {
             return false;
         };
@@ -27,6 +27,7 @@ impl Resolver<'_, '_> {
         }
         match operation {
             "codec" => matches!(path.0.name.as_str(), "storage_make" | "storage_checked"),
+            "decode" => matches!(path.0.name.as_str(), "invalid_at" | "duplicate_at"),
             "schema" => matches!(
                 path.0.name.as_str(),
                 "storage_mode" | "storage_via" | "storage_to" | "storage_field_end"

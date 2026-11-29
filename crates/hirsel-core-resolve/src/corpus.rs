@@ -49,6 +49,11 @@ pub struct CorpusReport {
     pub code_lines: usize,
 }
 impl CorpusManifest {
+    pub fn has_std(&self) -> bool {
+        self.packages
+            .iter()
+            .any(|p| p.package.package_is("std", "1"))
+    }
     /// The one traversal order of a request's sources: packages by identity,
     /// each package's dependencies sorted, its sources by module, then name,
     /// then mode. A source's name is its path relative to the manifest in
@@ -111,16 +116,12 @@ impl Corpus {
         for p in &self.manifest.packages {
             p.intern(&mut symbols);
         }
+        let has_std = self.manifest.has_std();
         let files = self
             .sources
             .iter()
             .map(|s| {
-                let derive = self
-                    .manifest
-                    .packages
-                    .iter()
-                    .find(|p| p.package == s.module.package)
-                    .and_then(|p| codec_derive(&p.package, &p.dependencies, &s.module.modules));
+                let derive = codec_derive(&s.module.package, &s.module.modules, has_std);
                 crate::parse_module(s.text.as_bytes(), s.mode, &mut symbols, derive.as_ref())
             })
             .collect();

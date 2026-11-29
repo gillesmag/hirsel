@@ -16,9 +16,8 @@ use least::Least;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-/// The prefix a package's generated text puts before std's codec names (empty inside
-/// std's codec module, `codec.` elsewhere in std, `std.codec.` in a package that depends
-/// on std), and the module's PROG-1 path, which prefixes each definition's schema path.
+/// The generated qualifier of std's codec module and the declaring module's
+/// PROG-1 path, which prefixes each definition's schema path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Derive {
     pub codec: String,
@@ -870,8 +869,8 @@ impl<'a> Machine<'a> {
             }
             body += "}\n";
             format!(
-                "return match replace(mut d{}$, None) {{ Some(y$) => Ok(take y$), None => Error(Invalid(at$)) }}",
-                self.entry
+                "return match replace(mut d{}$, None) {{ Some(y$) => Ok(take y$), None => Error({}invalid_at(at$)) }}",
+                self.entry, w.c
             )
         } else {
             body += &self.start(w, 0);
@@ -920,10 +919,10 @@ impl<'a> Machine<'a> {
         let mut branches = vec![];
         for v in 0..shapes.len() {
             branches.push(if shapes[v].removed {
-                "return Error(Invalid(start$))\n".to_owned()
+                format!("return Error({c}invalid_at(start$))\n")
             } else {
                 let (b, value) = self.seg(w, m, v, 0, "a", "continue");
-                let check = reject_empty(empty[v].as_deref(), "start$");
+                let check = reject_empty(c, empty[v].as_deref(), "start$");
                 match (self.multi(), value) {
                     (false, Some(value)) => format!("{check}{b}{value}\n"),
                     (_, value) => check + &b + &self.finished(m, value, false),
@@ -1026,7 +1025,7 @@ impl<'a> Machine<'a> {
                     let inner = w.empty_codec_at(&self.g.members[child].1, step.source);
                     let push = self.push(r, saved(k), jump);
                     let start = format!("{pre}start{k}$");
-                    let check = reject_empty(Some(&inner), &start);
+                    let check = reject_empty(c, Some(&inner), &start);
                     let _ = write!(
                         s,
                         "let {start} = at$\nif {c}take_tag(b$, mut at$, 2)? != 0 {{\n{}}}\nlet {pre}{k}$: {text} = None\n",
@@ -1043,8 +1042,8 @@ impl<'a> Machine<'a> {
                     let direct = w.empty_codec(other);
                     let plain = w.take(&Ty::With(other));
                     let start = format!("{pre}start{k}$");
-                    let check = reject_empty(Some(&inner), &start);
-                    let other_check = reject_empty(Some(&direct), &start);
+                    let check = reject_empty(c, Some(&inner), &start);
+                    let other_check = reject_empty(c, Some(&direct), &start);
                     let _ = write!(
                         s,
                         "let {start} = at$\nif {c}take_tag(b$, mut at$, 2)? {at} {{\n{}}}\n{other_check}let {pre}{k}$: {text} = {side}({plain})\n",
@@ -1121,9 +1120,9 @@ impl<'a> Machine<'a> {
         }
         if !names.is_empty() {
             let none = if self.tagged() {
-                "return Error(Invalid(at$))"
+                format!("return Error({c}invalid_at(at$))")
             } else {
-                finish
+                finish.to_owned()
             };
             let _ = writeln!(
                 s,
@@ -1134,7 +1133,7 @@ impl<'a> Machine<'a> {
         if self.multi() {
             let _ = writeln!(
                 s,
-                "let x$ = match replace(mut d{child}$, None) {{\n    Some(y$) => take y$,\n    None => return Error(Invalid(at$))\n}}"
+                "let x$ = match replace(mut d{child}$, None) {{\n    Some(y$) => take y$,\n    None => return Error({c}invalid_at(at$))\n}}"
             );
         } else {
             s += "let x$ = take done$\n";
@@ -1169,7 +1168,7 @@ impl<'a> Machine<'a> {
                 values.extend(["take bx$".into(), "bl$ - 1".into(), "take bn$".into()]);
                 let push = format!(
                     "let key_at$ = at$\nlet bn$ = {c}take_with(b$, mut at$, {ck})?\n\
-                     if map.contains(bx$, bn$) {{\n    return Error(Duplicate(key_at$))\n}}\n{}",
+                     if map.contains(bx$, bn$) {{\n    return Error({c}duplicate_at(key_at$))\n}}\n{}",
                     self.push(r, values, "break")
                 );
                 let _ = write!(
@@ -1427,7 +1426,7 @@ impl<'a> Gen<'a> {
         let last = variants.len().saturating_sub(1);
         for (tag, v) in variants.iter().enumerate() {
             let value = if v.removed {
-                "Error(Invalid(start$))".to_owned()
+                format!("Error({c}invalid_at(start$))")
             } else if v.payload.is_empty() {
                 format!("Ok({})", v.name)
             } else {
@@ -1443,7 +1442,7 @@ impl<'a> Gen<'a> {
                 format!("Ok({}({}))", v.name, args.join(", "))
             };
             let value = self.mapped.mark(v.source, value);
-            let value = reject_empty(empty[tag].as_deref(), "start$") + &value;
+            let value = reject_empty(c, empty[tag].as_deref(), "start$") + &value;
             let _ = match (tag, tag == last) {
                 (0, true) => writeln!(body, "    {value}"),
                 (0, false) => writeln!(body, "    if tag$ == 0 {{\n        {value}"),
@@ -1657,8 +1656,8 @@ impl<'a> Gen<'a> {
     }
 }
 
-fn reject_empty(test: Option<&str>, start: &str) -> String {
+fn reject_empty(c: &str, test: Option<&str>, start: &str) -> String {
     test.map_or_else(String::new, |test| {
-        format!("if {test} {{ return Error(Invalid({start})) }}\n")
+        format!("if {test} {{ return Error({c}invalid_at({start})) }}\n")
     })
 }

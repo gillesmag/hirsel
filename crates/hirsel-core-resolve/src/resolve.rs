@@ -4,6 +4,7 @@ use hirsel_core_syntax::{Item, NodeId, NodeKind, Span, Symbol, TokenId, sym};
 mod constructors;
 mod lengths;
 mod private_access;
+mod qualified;
 
 /// Expression nesting the resolver walks before it refuses the item as a resource
 /// refusal (PROG-6).
@@ -479,7 +480,7 @@ impl<'a> Resolver<'a, '_> {
         };
         let result = if d.site.module != self.module
             && !d.public
-            && !self.codec_storage_access(id)
+            && !self.derive_access(id)
             && !self.witness_access(id)
         {
             LookupResult::Private(id)
@@ -561,27 +562,6 @@ impl<'a> Resolver<'a, '_> {
             candidate,
         )
     }
-    fn head_lookup(&mut self, n: NodeId, name: Symbol) -> Option<Target> {
-        // The first lookup records the dependency. Its stamp also marks the
-        // result for the rest of the item, whose package and index are fixed.
-        let symbol = name.0 as usize;
-        if self.scratch.recorded[symbol][MODULE_HEAD_COLUMN] == self.scratch.seen.generation {
-            return self.scratch.module_heads[symbol].map(Target::Module);
-        }
-        let m = self.index.module_head_from(self.package, name);
-        self.scratch.module_heads[symbol] = m;
-        self.record(
-            n,
-            Namespace::Value,
-            LookupScope::Modules(self.package),
-            name,
-            false,
-            m.map_or(LookupResult::Missing, |m| {
-                LookupResult::Found(Target::Module(m))
-            }),
-        );
-        m.map(Target::Module)
-    }
     fn missing(&mut self, n: NodeId) -> Target {
         self.missing_name(n, None)
     }
@@ -607,6 +587,7 @@ impl<'a> Resolver<'a, '_> {
     }
     fn qualified_member(
         &mut self,
+        scope: PackageKey,
         n: NodeId,
         module: ModuleId,
         token: TokenId,
@@ -616,13 +597,13 @@ impl<'a> Resolver<'a, '_> {
         let name = self.name(token);
         let mut candidates =
             self.index
-                .member_rows_from(self.module, self.package, module, name, ns, false);
+                .member_rows_from(self.module, scope, module, name, ns, false);
         let mut first = candidates.next();
         let mut second = candidates.next();
         if first.is_none() && construct {
             let mut cs = self.index.member_rows_from(
                 self.module,
-                self.package,
+                scope,
                 module,
                 name,
                 Namespace::Type,
@@ -647,7 +628,7 @@ impl<'a> Resolver<'a, '_> {
             );
             d.causal.extend(
                 self.index
-                    .member_rows_from(self.module, self.package, module, name, ns, construct)
+                    .member_rows_from(self.module, scope, module, name, ns, construct)
                     .map(|(_, d)| Cause {
                         site: d.site,
                         role: CausalRole::ConflictsHere,
@@ -721,6 +702,7 @@ impl<'a> Resolver<'a, '_> {
     }
     fn module_path<const TYPE_CONTEXT: bool, const CONSTRUCT: bool>(
         &mut self,
+        scope_package: PackageKey,
         n: NodeId,
         mut module: ModuleId,
         mut tail: impl Iterator<Item = TokenId> + Clone,
@@ -775,7 +757,7 @@ impl<'a> Resolver<'a, '_> {
                 continue;
             }
             let value = self
-                .qualified_member(n, module, t, Namespace::Value, false)
+                .qualified_member(scope_package, n, module, t, Namespace::Value, false)
                 .unwrap_or_else(|| {
                     self.missing_name(
                         n,
@@ -812,7 +794,7 @@ impl<'a> Resolver<'a, '_> {
         } else {
             Namespace::Value
         };
-        self.qualified_member(n, module, last, ns, CONSTRUCT)
+        self.qualified_member(scope_package, n, module, last, ns, CONSTRUCT)
             .unwrap_or_else(|| {
                 self.missing_name(
                     n,
@@ -925,11 +907,10 @@ impl<'a> Resolver<'a, '_> {
                 }
                 target
             } else if let Some(last) = last {
-                let first = self
-                    .head_lookup(n, name)
-                    .or_else(|| self.module_lookup(n, self.module, name, Namespace::Value, false));
+                let (scope, first) = self.qualified_head(n, name);
                 match first {
                     Some(Target::Module(module)) => self.module_path::<TYPE_CONTEXT, CONSTRUCT>(
+                        scope,
                         n,
                         module,
                         rest.clone(),

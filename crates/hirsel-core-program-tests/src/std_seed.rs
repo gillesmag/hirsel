@@ -112,7 +112,7 @@ fn core_contract_directory_is_not_part_of_the_std_seed() {
         toolchain: false,
     };
     assert!(
-        !package.read(&mut symbols).unwrap()[0]
+        !package.read(&mut symbols, false).unwrap()[0]
             .parsed
             .diagnostics
             .is_empty()

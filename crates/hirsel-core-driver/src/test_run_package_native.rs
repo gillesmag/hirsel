@@ -579,6 +579,40 @@ fn package_l42_frozen_makes_no_connection() {
     }
 }
 
+#[test]
+fn package_generic_codec_uses_callers_type() {
+    let law = PackageLaw::new();
+    law.library("lib", "fixture.test/encoder", "1.0.0", r#"
+pub fn make[T: codec](x: T, mut out: Bytes) {
+    let c: std.codec.Codec[T] = std.codec.of()
+    result.unwrap(std.codec.encode(c, x, mut out))
+}
+"#, r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#);
+    law.app("app", "");
+    let pack = law.fixture("lib", "app/encoder.hpkg");
+    let root = pack.split_whitespace().last().unwrap();
+    law.app("app", &format!(r#"dependencies: [("lib", Published(package: "fixture.test/encoder", major: 1, root: "{root}", locator: Archive("encoder.hpkg"), authority: []))],"#));
+    let source = r#"
+pub type Row: codec { value: u64 }
+pub opaque type Flag: codec = removed Old | Mark(u8)
+pub fn main() -> Result[(), Exit] {
+    let mut out: Bytes = list.new()
+    lib.make(Row(value: 7), mut out)
+    lib.make(Mark(42), mut out)
+    if list.len(out) == 13 && out[0] == 7 && out[8] == 1 && out[12] == 42 { Ok(()) } else { Error(Exit(status: 1)) }
+}
+"#;
+    law.write("app/main.hirsel", source);
+    PackageLaw::pass(law.run(&["check", "app"]));
+    PackageLaw::pass(law.run(&["run", "app", "--backend", "cranelift"]));
+
+    // The derive can use std, while an authored reference still needs a binding.
+    law.write("app/main.hirsel", format!("{source}\nfn unbound() -> std.codec.Codec[Row] {{ std.codec.of() }}"));
+    let (status, _, error) = law.run(&["check", "app"]);
+    assert_eq!(status, Some(1), "{error}");
+    assert!(error.contains("LANG-7 `std` is not a local, module, package or constant"), "{error}");
+}
+
 /// L41. Make a published package, use it with sufficient ceilings, then narrow
 /// the row while keeping its archive, dependency image, and request records.
 #[test]

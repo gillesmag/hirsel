@@ -69,7 +69,7 @@ pub(super) fn inputs_in(source: &str, dir: &Path, module: &str) -> (NameIndex, V
     core.intern(&mut symbols);
     app.intern(&mut symbols);
     let mut syntax = core
-        .read(&mut symbols)
+        .read(&mut symbols, false)
         .unwrap()
         .into_iter()
         .map(|m| {
