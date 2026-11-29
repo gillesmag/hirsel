@@ -1,3 +1,11 @@
+use super::case_runs::{case_request, run_lines_native};
+use crate::support::{native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use std::path::Path;
+use std::process::Command;
+
 // The scalar rows belong to core's ordinary generic bodies; no body is rechecked
 // when the native collector materializes u8/i8/u64/i64 instances.
 fn generic_numeric(backend: Backend) {
@@ -92,14 +100,14 @@ fn generic_numeric_llvm() {
 #[test]
 #[ignore = "explicit native integration target"]
 fn numeric_float_controls() {
-    let source = include_str!("../../../core/front/cases/body/numeric-float.hirsel");
+    let source = include_str!("../../../../core/front/cases/body/numeric-float.hirsel");
     for backend in [Backend::Cranelift, Backend::Llvm] {
         run_lines_native(backend, source);
     }
 }
 
-#[path = "../../../core/front/support/numeric_oracle.rs"]
-mod bounded_numeric_oracle;
+#[path = "../../../../core/front/support/numeric_oracle.rs"]
+pub(super) mod bounded_numeric_oracle;
 
 #[test]
 #[ignore = "explicit native integration target"]
@@ -182,7 +190,7 @@ fn numeric_generic_integer_controls() {
                         (line - header, column)
                     };
                     let producer = include_str!(
-                        "../../../core/front/fixtures/numeric-generics/oracle/arithmetic.hirsel"
+                        "../../../../core/front/fixtures/numeric-generics/oracle/arithmetic.hirsel"
                     );
                     assert_eq!(
                         parse(&mono, "concrete", &source),

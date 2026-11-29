@@ -90,12 +90,18 @@ def core_gates(out, call, Raw, fixture_deps):
                             files_env={"SQLITE_HEADER": "//tools/buck2:sqlite-header[sqlite3/sqlite3.h]"},
                             extra_env={"HIRSEL_TEST_SMALL_TMPFS": "65536"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/sqlite/**"])')))
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-backend-native", case_filter="",
+                           exclude=["contracts::computed_static_bytes_on_both_native_engines"],
+                           harness="hirsel-driver-tests-test-native", cwd="crates/hirsel-driver-tests",
+                           files_env=TEST_FILES_ENV["hirsel-driver-tests-test-native"],
+                           data=Raw('glob(["crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/numeric-generics/oracle/**"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-record-native", case_filter="",
                            harness="hirsel-driver-tests-test-record", cwd="crates/hirsel-driver-tests",
                            files_env=TEST_FILES_ENV["hirsel-driver-tests-test-record"],
                            data=Raw('glob(["crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"])')))
-    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-comptime-native", case_filter="comptime::tests::computed_static_bytes_on_both_native_engines",
-                           data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**"]) + ["core/front/cases/body/constant-computed-static.hirsel"]')))
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-comptime-native", case_filter="contracts::computed_static_bytes_on_both_native_engines", harness="hirsel-driver-tests-test-native", cwd="crates/hirsel-driver-tests",
+                           files_env=TEST_FILES_ENV["hirsel-driver-tests-test-native"],
+                           data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**"]) + ["core/front/cases/body/constant-computed-static.hirsel"]')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-cgroup", delegated_cgroup=True, case_filter="launcher::laws::cgroup_lifecycle", data=[]))
     matched = "core/langarena/rust-matched"
     for suite, sources in [

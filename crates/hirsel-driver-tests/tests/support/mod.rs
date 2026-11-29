@@ -1,6 +1,6 @@
 use hirsel_core_driver::{Backend, CheckRequest, LibraryInput, Link, NativeOptions};
 use hirsel_core_ids::DefPath;
-use hirsel_driver_fixtures::{native_source_inputs, record_runtime, test_cc};
+use hirsel_driver_fixtures::{native_source_inputs, test_cc};
 use std::path::{Path, PathBuf};
 
 pub fn workspace() -> PathBuf {
@@ -26,10 +26,6 @@ pub fn source_request(source: &str, dir: &Path) -> CheckRequest {
     }
 }
 
-pub fn env_record_runtime() -> PathBuf {
-    record_runtime(&workspace())
-}
-
 pub fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
     let mut options = native_defaults(dir);
     options.backend = backend;
@@ -46,11 +42,4 @@ pub fn native_defaults(dir: &Path) -> NativeOptions {
     options.cas = dir.join("cas");
     options.root_limit = 1_048_576;
     options
-}
-
-pub fn env_observe_runtime() -> PathBuf {
-    workspace()
-        .join(std::env::var_os("HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE").unwrap())
-        .canonicalize()
-        .unwrap()
 }

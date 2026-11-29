@@ -146,6 +146,10 @@ def build_driver(destination, inputs):
         ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "record", "--no-run"],
         env, test=True,
     )
+    native = cargo_executable(
+        ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "native", "--no-run"],
+        env, test=True,
+    )
     compiler = cargo_executable(["cargo", "build", *options, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
@@ -157,7 +161,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "command": commands, "record": record,
+        "harness": harness, "command": commands, "record": record, "native": native,
         "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a",
     }
@@ -268,7 +272,7 @@ def run_driver(source, inputs, shard=0, shards=1):
     all_cases = sorted(
         (case, executable, cwd)
         for executable, cwd in ((source / "harness", DRIVER_DIR), (source / "command", COMMAND_DIR),
-                                (source / "record", COMMAND_DIR))
+                                (source / "record", COMMAND_DIR), (source / "native", COMMAND_DIR))
         for case in driver_cases(executable, env, cwd=cwd)
     )
     cases = all_cases[shard::shards]

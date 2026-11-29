@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+hirsel-core-eval = { path = "../hirsel-core-eval" }
+hirsel-core-materialize = { path = "../hirsel-core-materialize" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
 libc = { version = "0.2", default-features = false }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-test-platform = { path = "../hirsel-test-platform" }

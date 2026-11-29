@@ -1,4 +1,5 @@
-use crate::support::{env_record_runtime, native_options, source_request};
+use crate::runtime::env_record_runtime;
+use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, ReplayPlan, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;

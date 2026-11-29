@@ -450,3 +450,21 @@ pub fn appending_driver(dir: &Path, name: &str, extra: &str) -> PathBuf {
     std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
     cc
 }
+
+pub fn run_clean(binary: &Path, exit: i32) {
+    let result = Command::new(binary).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(exit),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+}
+
+pub fn assert_not_started(output: &std::process::Output, line: &str) {
+    assert_eq!(output.status.code(), Some(103), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(output.stderr, line.as_bytes());
+}

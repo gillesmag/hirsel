@@ -1,0 +1,193 @@
+use crate::support::{host_triple, native_options, source_request};
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::{assert_not_started, record_runtime, test_cc};
+use std::path::Path;
+use std::process::Command;
+
+fn startup_refusals(backend: Backend) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let effects = dir.path().join("effects");
+    std::fs::create_dir(&effects).unwrap();
+    let mut options = native_options(backend, dir.path());
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let source = r#"pub fn main(files: Dir, output: Stdout) -> Result[(), Exit] waits {
+        let f = result.unwrap(host.open(files, "effect", CreateNew));
+        result.unwrap(host.close(take f));
+        result.unwrap(stdout.write(output, "entered\n"));
+        Ok(())
+    }"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{}",
+        serde_json::to_string(&(
+            product.machine_diagnostics().unwrap(),
+            product.machine_incomplete().unwrap()
+        ))
+        .unwrap()
+    );
+
+    for (missing, directories, grants) in [
+        ("files", vec![], 1 << 4),
+        ("output", vec![effects.display().to_string()], 0),
+    ] {
+        options.directories = directories;
+        options.grant_mask = grants;
+        options.output = dir.path().join(format!("missing-{missing}"));
+        let built = product.build(&entry, &options).unwrap();
+        assert_not_started(
+            &Command::new(built.executable).output().unwrap(),
+            &format!("not started: grant `{missing}` is not in the run's configuration\n"),
+        );
+        assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
+    }
+
+    // Bug: the run stopped at the first missing grant, so each rebuild named one
+    // more. Three kinds, the Secret read before the others: every one is named,
+    // in parameter order.
+    let three = r#"pub fn main(files: Dir, key: Secret, output: Stdout) -> Result[(), Exit] waits {
+        result.unwrap(stdout.write(output, "entered\n"));
+        Ok(())
+    }"#;
+    let mut request = source_request(three, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let three = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(three.accepted());
+    options.directories = vec![];
+    options.grant_mask = 0;
+    options.output = dir.path().join("missing-three");
+    let built = three.build(&entry, &options).unwrap();
+    assert_not_started(
+        &Command::new(built.executable).output().unwrap(),
+        "not started: grant `files` is not in the run's configuration\n\
+         not started: grant `key` [secret] has no readable nonempty source\n\
+         not started: grant `output` is not in the run's configuration\n",
+    );
+
+    // Only Linux exposes openat2 and allows its denial via seccomp.
+    let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
+    let launcher = match host_target.os() {
+        hirsel_core_layout::Os::Linux => {
+            let launcher_source = dir.path().join("host.c");
+            let launcher = dir.path().join("host");
+            std::fs::write(&launcher_source, include_str!("deny_openat2.c")).unwrap();
+            let compiled = Command::new(test_cc())
+                .args(["-std=c11", "-O0"])
+                .arg(&launcher_source)
+                .arg("-o")
+                .arg(&launcher)
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{}",
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+            options.output = dir.path().join("unavailable-dir");
+            options.directories = vec![effects.display().to_string()];
+            options.grant_mask = 1 << 4;
+            let built = product.build(&entry, &options).unwrap();
+            assert_not_started(
+                &Command::new(&launcher)
+                    .arg(built.executable)
+                    .output()
+                    .unwrap(),
+                "not started: Dir requires openat2 (Linux 5.6 or later, permitted by the sandbox)\n",
+            );
+            assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
+            Some(launcher)
+        }
+        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => None,
+    };
+
+    let source = r#"pub fn main(output: Stdout) -> Result[(), Exit] waits {
+        result.unwrap(stdout.write(output, "entered\n"));
+        Ok(())
+    }"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted());
+    options.directories.clear();
+    options.grant_mask = 1 << 4;
+    // MEM-19's logical task record and primary cause cell charge: 256 + 32.
+    // These hand-derived boundary cases also prove that refusal is before main.
+    for limit in [0, 287] {
+        options.root_limit = limit;
+        options.output = dir.path().join(format!("limit-{limit}"));
+        let built = product.build(&entry, &options).unwrap();
+        assert_not_started(
+            &Command::new(built.executable).output().unwrap(),
+            "not started: the root limit is below main's startup charge of 288 bytes\n",
+        );
+    }
+    options.root_limit = 288;
+    options.output = dir.path().join("no-dir");
+    let built = product.build(&entry, &options).unwrap();
+    let output = match &launcher {
+        Some(launcher) => Command::new(launcher).arg(&built.executable).output(),
+        None => Command::new(&built.executable).output(),
+    }
+    .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"entered\n");
+    assert!(output.stderr.is_empty());
+    assert_eq!(std::fs::read_dir(&effects).unwrap().count(), 0);
+    // Bug: an argument that is not UTF-8 was reported as "host grants could
+    // not be configured". PROG-3: its own line, numbered by its index in the
+    // process argv (the program name is 0).
+    use std::os::unix::ffi::OsStrExt;
+    assert_not_started(
+        &Command::new(&built.executable)
+            .args([
+                std::ffi::OsStr::new("ok"),
+                std::ffi::OsStr::from_bytes(b"\xff"),
+            ])
+            .output()
+            .unwrap(),
+        "not started: argument 2 is not valid UTF-8\n",
+    );
+
+    // A recording opens its tape beneath the tape's directory, so the same
+    // host refuses it by name before main, and writes no tape.
+    if let Some(launcher) = launcher {
+        options.runtime = record_runtime(&root);
+        options.recording = true;
+        options.output = dir.path().join("no-dir-recorded");
+        let built = product.build(&entry, &options).unwrap();
+        let tape = effects.join("run.tape");
+        assert_not_started(
+            &Command::new(launcher)
+                .arg(built.executable)
+                .env("HIRSEL_RECORD", &tape)
+                .output()
+                .unwrap(),
+            "tape: the tape directory requires openat2 (Linux 5.6 or later, permitted by the sandbox)\n",
+        );
+        assert_eq!(std::fs::read_dir(effects).unwrap().count(), 0);
+    }
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn prog3_startup_refusals_cranelift() {
+    startup_refusals(Backend::Cranelift);
+}
+#[test]
+#[ignore = "explicit native integration target"]
+fn prog3_startup_refusals_llvm() {
+    startup_refusals(Backend::Llvm);
+}

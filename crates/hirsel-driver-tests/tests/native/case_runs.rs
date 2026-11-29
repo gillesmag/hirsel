@@ -1,10 +1,19 @@
+use super::numeric::bounded_numeric_oracle;
+use crate::support::{native_options, source_request};
+use hirsel_core_driver::{Backend, CheckRequest, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::run_clean;
+use std::path::Path;
+use std::process::Command;
+
 /// Run a front case natively: `main` checks each `// expect: run f(args) = v` line of the
 /// case, so both engines meet the case's own hand-derived values; exit status i + 1 names
 /// the first line that differs.
 /// The case's run lines (and `// native: run` lines, for what the evaluator does not
 /// run) on a native engine: the returning ones in one program, and each
 /// failure in its own. Failures must exit 101 and print the expected cause and any `@line:column` site.
-pub(crate) fn run_lines_native(backend: Backend, case: &str) {
+pub(super) fn run_lines_native(backend: Backend, case: &str) {
     let mut main = String::from("pub fn main() -> Result[(), Exit] {\n");
     let runs = case.lines().filter_map(|l| {
         l.strip_prefix("// expect: run ")
@@ -57,7 +66,7 @@ pub(crate) fn run_lines_native(backend: Backend, case: &str) {
     ordered_case(backend, &format!("{case}\n{main}"));
 }
 
-fn case_request(source: &str, dir: &Path) -> CheckRequest {
+pub(super) fn case_request(source: &str, dir: &Path) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = source_request(source, dir);
     request.inputs.packages[1] =
@@ -69,4 +78,17 @@ fn case_request(source: &str, dir: &Path) -> CheckRequest {
         bounded_numeric_oracle::add_dependency(&mut request.inputs, &root);
     }
     request
+}
+
+pub(super) fn ordered_case(backend: Backend, source: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let request = case_request(source, dir.path());
+    let product = Driver::default()
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let built = product
+        .build(&entry, &native_options(backend, dir.path()))
+        .unwrap();
+    run_clean(&built.executable, 0);
 }

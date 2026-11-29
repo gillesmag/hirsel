@@ -87,6 +87,16 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
 # projection of the driver harness, so its ignored native::tests bodies have no
 # second shards under hirsel-core-driver-unittest.
 OPENAT2_TEST_CASES = {
+    "core-driver-backend-native": [
+        "startup::prog3_startup_refusals_llvm",
+        "startup::prog3_startup_refusals_cranelift",
+        "entries::prog3_prog6_llvm_source_entries_link_run_and_reuse",
+        "entries::prog3_prog6_cranelift_source_entries_link_run_and_reuse",
+        "host_ops::host_operations_llvm",
+        "host_ops::host_operations_cranelift",
+        "entries::dir_cranelift_entry",
+        "entries::dir_llvm_entry",
+    ],
     "core-driver-record-native": [
         "replay::run_tape_replays_fifo_after_eventless_receive",
         "units::steps::steps_helper_residual_replays",
@@ -194,16 +204,8 @@ OPENAT2_TEST_CASES = {
         "native::tests::xdg_directory_is_resolved_created_and_granted",
         "native::tests::xdg_shaped_relative_path_is_a_path",
         "native::tests::xdg_directory_follows_symlinks_and_refuses_a_dangling_one",
-        "native::tests::dir_cranelift_entry",
-        "native::tests::dir_llvm_entry",
         "native::tests::each_plan_input_builds_a_fresh_stores_executable",
-        "native::tests::host_operations_cranelift",
-        "native::tests::host_operations_llvm",
-        "native::tests::prog3_startup_refusals_cranelift",
-        "native::tests::prog3_startup_refusals_llvm",
         "native::tests::place_words_are_plain_arguments_to_a_program",
-        "native::tests::prog3_prog6_cranelift_source_entries_link_run_and_reuse",
-        "native::tests::prog3_prog6_llvm_source_entries_link_run_and_reuse",
         "native::tests::run_tape_replays_granted_terminal_bits",
         "native::tests::run_tape_records_scram_outcome_without_key_material",
         "native::tests::cr2_replay_without_the_endpoint",

@@ -1318,7 +1318,7 @@ def _hirsel_exec_helpers(archive):
     _exec_helpers(name = "hirsel-exec-helpers", archives = archives, visibility = ["PUBLIC"])
     _exec_helpers(name = "hirsel-exec-helpers-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]})
 
-def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = "hirsel-core-driver-unittest", cwd = "crates/hirsel-core-driver", included = [], files_env = None):
+def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = "hirsel-core-driver-unittest", cwd = "crates/hirsel-core-driver", included = [], files_env = None, exclude = []):
     if files_env == None:
         files_env = {
             "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
@@ -1363,7 +1363,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     # tools/consumers find this suite's shards and inventory by name.
     _rust_test(
         name = name + "-shard-1",
-        args = [case_filter, "--ignored"] + [arg for case in cases for arg in ["--skip", case]],
+        args = [case_filter, "--ignored"] + [arg for case in cases + exclude for arg in ["--skip", case]],
         exec_compatible_with = _test_platform(harness),
         pool = not TESTS_ON_HOST,
         test_binary = name,

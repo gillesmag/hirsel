@@ -5,7 +5,8 @@ use super::roots::{
 };
 use super::sockets::RL9_SOCKET;
 use super::variants::{RL9_KEY_SURVIVOR, RL9_VARIANT, RL9_VARIANTS};
-use crate::support::{env_record_runtime, native_options, source_request};
+use crate::runtime::env_record_runtime;
+use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;

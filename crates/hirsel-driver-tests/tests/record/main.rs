@@ -5,6 +5,7 @@ mod cli;
 mod command;
 mod postgres;
 mod replay;
+mod runtime;
 #[path = "../support/mod.rs"]
 mod support;
 mod units;

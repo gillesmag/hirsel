@@ -93,11 +93,6 @@
     "raise_revision": 4,
     "reason": "hardcoded-a30-root-limit-3088"
   },
-  "crates/hirsel-core-driver/src/core_ops_native.rs": {
-    "lines": 2368,
-    "raise_revision": 4,
-    "reason": "packing-p2-hot-abi-3281"
-  },
   "crates/hirsel-core-driver/src/launcher/laws.rs": {
     "lines": 1243,
     "raise_revision": 2,
@@ -113,7 +108,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 2385,
+    "lines": 1682,
     "raise_revision": 15,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -472,8 +467,5 @@
     "lines": 2964,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
-  },
-  "tools/buck2/sync.py": {
-    "lines": 1041
   }
 }

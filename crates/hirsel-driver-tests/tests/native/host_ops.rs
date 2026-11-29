@@ -1,5 +1,14 @@
+use super::allocation::core_ops_options;
+use crate::support::source_request;
+use hirsel_core_driver::{Backend, Driver, Meter, package};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::PackageManifest;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::path::Path;
+use std::process::Command;
+
 fn host_operations(backend: Backend) {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir_only: &[&str] = &["Dir"];
     let dir_tasks: &[&str] = &["Dir", "Tasks"];
@@ -44,17 +53,15 @@ fn host_operations(backend: Backend) {
             .check(request, &mut Meter::new(false))
             .unwrap();
         let entry = DefPath::from_full("app@1/main/main").unwrap();
-        let options = NativeOptions {
-            directories: if grants.contains(&"Dir") {
-                vec![grant.to_str().unwrap().into()]
-            } else {
-                Vec::new()
-            },
-            grant_mask: grants
-                .iter()
-                .fold(0, |mask, kind| mask | 1 << grant_kind(kind).unwrap()),
-            ..core_ops_options(backend, &root, dir.path())
+        let mut options = core_ops_options(backend, dir.path());
+        options.directories = if grants.contains(&"Dir") {
+            vec![grant.to_str().unwrap().into()]
+        } else {
+            Vec::new()
         };
+        options.grant_mask = grants
+            .iter()
+            .fold(0, |mask, kind| mask | 1 << grant_kind(kind).unwrap());
         let built = product.build(&entry, &options).unwrap();
         let output = Command::new(built.executable).output().unwrap();
         assert_eq!(

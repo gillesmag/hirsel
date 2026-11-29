@@ -1355,7 +1355,11 @@ name = "hirsel-driver-tests"
 version = "0.2.0-pre"
 dependencies = [
  "hirsel-core-driver",
+ "hirsel-core-eval",
  "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
  "hirsel-core-net",
  "hirsel-core-resolve",
  "hirsel-driver-fixtures",

@@ -1,5 +1,5 @@
 use crate::command::{PackageLaw, request};
-use crate::support::env_record_runtime;
+use crate::runtime::env_record_runtime;
 use std::path::{Path, PathBuf};
 
 #[test]
