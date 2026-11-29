@@ -1,4 +1,5 @@
 mod authority;
+mod clock;
 #[cfg(target_vendor = "apple")]
 mod platform;
 mod server;
@@ -155,11 +156,6 @@ impl Run {
                 0,
             )
         }
-    }
-
-    fn now(&mut self) -> u64 {
-        let provider = unsafe { hirsel_core_capability_provider(&*self.context, self.clock) };
-        unsafe { crate::os::monotonic_ns().saturating_sub(crate::os::epoch((*provider).state)) }
     }
 
     fn release(&mut self, key: u64) {

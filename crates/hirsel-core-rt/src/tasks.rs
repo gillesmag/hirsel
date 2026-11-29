@@ -1,12 +1,10 @@
 //! Native tasks and their pinned-fiber dispatchers. Queue links, wait state and result storage
 //! are prepaid at spawn. Only blocking or explicit checkpoints switch stacks.
+use crate::abi_tasks as abi;
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
-use crate::{
-    abi_tasks as abi,
-    host_input::{HostDeadline, TimerSample},
-};
 use hirsel_core_layout::{abi_layout, charge};
+use hirsel_rt_kernel::tasks::clock::{HostDeadline, TimerSample};
 use hirsel_rt_kernel::{
     Context,
     block::{self, Block},
@@ -562,25 +560,8 @@ impl Scheduler {
     unsafe fn take_timers_at(&mut self, sample: TimerSample) {
         // SAFETY: this turn owns the timer heap and pinned operation frames.
         unsafe {
-            // Detach every expired timer first: a wait that answers Until(now)
-            // again re-arms for the next turn, so the other tasks still run.
-            // Detached timers lend their unused parent link to this wake batch.
-            let mut expired = ptr::null_mut::<Task>();
-            let mut tail = &raw mut expired;
-            while self
-                .timers
-                .deadline()
-                .is_some_and(|deadline| sample.includes(deadline))
-            {
-                let task = self.timers.root();
-                self.timers.remove(task);
-                *tail = task;
-                tail = &raw mut (*(*task).timer.get()).parent;
-            }
-            while !expired.is_null() {
-                let task = expired;
-                expired = (*(*task).timer.get()).parent;
-                (*(*task).timer.get()).parent = ptr::null_mut();
+            let mut expired = self.timers.take_due(sample);
+            while let Some(task) = expired.next() {
                 if (*task).state.channel_deadline() {
                     self.wake_channel_deadline(task);
                 } else if (*task).state == State::Provider {
@@ -2167,7 +2148,7 @@ unsafe fn checkpoint_inner(#[cfg(feature = "prof")] reason: Reason) {
 #[cfg(test)]
 pub(crate) unsafe fn checkpoint_at(now: u64) {
     // SAFETY: the test calls this at an active fiber's checkpoint.
-    crate::host_input::with_sample(now, || unsafe { checkpoint() });
+    hirsel_rt_kernel::tasks::clock::with_sample(now, || unsafe { checkpoint() });
 }
 
 /// The task's thread-locals before its unit parks and after it resumes, in

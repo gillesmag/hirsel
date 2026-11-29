@@ -312,7 +312,7 @@ impl Helper {
                     }
                 }
             };
-            let at = crate::os::monotonic_ns();
+            let at = hirsel_rt_kernel::tasks::clock::monotonic_ns();
             let owned = state
                 .pending
                 .front()

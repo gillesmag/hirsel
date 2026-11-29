@@ -25,19 +25,19 @@ fn nanos(now: libc::timespec) -> io::Result<u64> {
 
 /// Nanoseconds on the monotonic clock.
 #[inline(always)]
-pub(crate) fn monotonic_ns() -> io::Result<u64> {
+pub fn monotonic_ns() -> io::Result<u64> {
     nanos(read(libc::CLOCK_MONOTONIC).ok_or_else(io::Error::last_os_error)?)
 }
 
 /// Nanoseconds on the suspend-inclusive boot clock.
 #[inline(always)]
-pub(crate) fn boot_ns() -> io::Result<u64> {
+pub fn boot_ns() -> io::Result<u64> {
     nanos(read(libc::CLOCK_BOOTTIME).ok_or_else(io::Error::last_os_error)?)
 }
 
 /// Milliseconds since the Unix epoch on the wall clock.
 #[inline(always)]
-pub(crate) fn wall_ms() -> Option<u64> {
+pub fn wall_ms() -> Option<u64> {
     let now = read(libc::CLOCK_REALTIME)?;
     u64::try_from(i128::from(now.tv_sec) * 1000 + i128::from(now.tv_nsec) / 1_000_000).ok()
 }

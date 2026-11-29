@@ -1,6 +1,6 @@
-use super::HostDeadline;
 use crate::tasks::{Readies, Scheduler, stop};
 use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::tasks::clock::HostDeadline;
 
 impl Scheduler {
     pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {

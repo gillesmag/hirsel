@@ -1,5 +1,5 @@
 use crate::{context, entry::*, host_file::Files, net::*, provider::*};
-use hirsel_rt_kernel::{Context, provider::*};
+use hirsel_rt_kernel::{Context, provider::*, tasks::clock};
 use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -274,7 +274,7 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     let mut buffer = carrier(&mut bytes, 0);
 
     let deadline = unsafe { crate::os::epoch(provider.state) };
-    let deadline = crate::os::monotonic_ns().saturating_sub(deadline) + 2_000_000;
+    let deadline = clock::monotonic_ns().saturating_sub(deadline) + 2_000_000;
     let timed = unsafe {
         crate::stdin::hirsel_core_stdin_read(
             &mut context,

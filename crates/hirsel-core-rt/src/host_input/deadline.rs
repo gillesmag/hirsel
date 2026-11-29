@@ -102,7 +102,7 @@ unsafe fn sample(
             return Due::Never;
         };
         let host = |at: u64| {
-            if at <= crate::os::monotonic_ns() {
+            if at <= hirsel_rt_kernel::tasks::clock::monotonic_ns() {
                 Due::Passed
             } else {
                 Due::Host(at)

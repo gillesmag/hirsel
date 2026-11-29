@@ -1,4 +1,10 @@
-//! Task heap operations that depend on the host kernel.
+//! Runtime primitives that depend on the host kernel.
+#[cfg(target_os = "linux")]
+#[path = "clock_linux.rs"]
+pub mod clock;
+#[cfg(target_vendor = "apple")]
+#[path = "clock_darwin.rs"]
+pub mod clock;
 use crate::heap::HostMemory;
 #[cfg(target_os = "linux")]
 #[path = "fault_linux.rs"]

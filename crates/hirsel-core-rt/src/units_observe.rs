@@ -10,13 +10,7 @@ static ENABLED: LazyLock<bool> =
 const STRIDE: u64 = 32;
 const MAX_SAMPLES: usize = 32768;
 
-#[derive(Clone, Copy)]
-pub(super) enum Queue {
-    Private,
-    Local,
-    Injector,
-    Stolen,
-}
+use hirsel_rt_kernel::unit::work::Queue;
 
 enum Event {
     Entry {

@@ -68,7 +68,7 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
                 #[cfg(feature = "testing")]
                 observe::queued(u);
                 // Put arrivals on this slot's queue in event order.
-                push_counted(p, &p.locals[ix], UP(u));
+                p.work.push(Some(ix), UnitPointer(u));
                 published += 1;
             }
         }
@@ -86,7 +86,7 @@ pub(super) fn park_slot(p: &Pool, ix: usize) -> bool {
     let last = {
         let mut idle = p.idle.lock().unwrap();
         let sleepers = p.nsleep.fetch_add(1, Ordering::SeqCst) + 1;
-        if p.queued.load(Ordering::SeqCst) != 0 || p.stop.load(Ordering::SeqCst) {
+        if p.work.queued(Ordering::SeqCst) != 0 || p.stop.load(Ordering::SeqCst) {
             p.nsleep.fetch_sub(1, Ordering::SeqCst);
             return false;
         }
@@ -105,7 +105,7 @@ pub(super) fn park_slot(p: &Pool, ix: usize) -> bool {
     let purge = polled.events == 0
         && purge_at.is_some_and(|at| now() >= at)
         && idle.len() == p.w
-        && p.queued.load(Ordering::SeqCst) == 0;
+        && p.work.queued(Ordering::SeqCst) == 0;
     if let Some(at) = idle.iter().position(|&w| w == ix) {
         idle.swap_remove(at);
         p.nsleep.fetch_sub(1, Ordering::SeqCst);

@@ -1,9 +1,6 @@
 //! Linux descriptor-relative host operations. No path is authorized by a prior
 //! canonicalization. openat2 resolves every traversal beneath its granted fd.
-use crate::{
-    host::{self, clock},
-    provider::*,
-};
+use crate::{host, provider::*};
 use hirsel_rt_kernel::provider::*;
 
 mod listing;
@@ -104,7 +101,7 @@ impl OsProvider {
     }
 
     pub(crate) fn from_streams(stdout: Option<OwnedFd>, stderr: Option<OwnedFd>) -> Self {
-        let epoch = monotonic_ns();
+        let epoch = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         #[cfg(feature = "standalone")]
         if std::env::var("HIRSEL_UDP_MEASURE_CLOCK").as_deref() == Ok("1") {
             eprintln!("UDP_CLOCK_EPOCH {epoch}");
@@ -521,15 +518,15 @@ unsafe extern "C" fn clock_on_stack(state: *mut u8, request: *mut Request) -> Ou
 #[inline(always)]
 unsafe fn read_clock(state: *mut u8, operation: u8) -> Option<Outcome> {
     let value = if operation == WALL_MS {
-        clock::wall_ms()?
+        hirsel_rt_kernel::host::clock::wall_ms()?
     } else if operation == MONO_NS {
         // SAFETY: forwarded.
-        clock::monotonic_ns()
+        hirsel_rt_kernel::host::clock::monotonic_ns()
             .ok()?
             .saturating_sub(unsafe { epoch(state) })
     } else {
         // SAFETY: forwarded.
-        clock::boot_ns()
+        hirsel_rt_kernel::host::clock::boot_ns()
             .ok()?
             .saturating_sub(unsafe { epoch(state) })
     };
@@ -537,10 +534,6 @@ unsafe fn read_clock(state: *mut u8, operation: u8) -> Option<Outcome> {
         value,
         ..Outcome::default()
     })
-}
-
-pub(crate) fn monotonic_ns() -> u64 {
-    clock::monotonic_ns().unwrap_or(u64::MAX)
 }
 
 /// `wait` as a provider callback, for recognising the OS provider's own.
@@ -580,7 +573,7 @@ unsafe fn sleep_wait(state: *mut u8, request: &Request) -> Wait {
     unsafe {
         let deadline = request.buffer.data.cast::<u64>().read_unaligned();
         let at = epoch(state).saturating_add(deadline);
-        if at <= monotonic_ns() {
+        if at <= hirsel_rt_kernel::tasks::clock::monotonic_ns() {
             Wait::default()
         } else {
             Wait {
@@ -602,7 +595,7 @@ unsafe fn sleep_wait(state: *mut u8, request: &Request) -> Wait {
 unsafe fn wall_wait(request: &Request) -> Wait {
     // SAFETY: the caller checked the eight-byte buffer.
     let at = unsafe { request.buffer.data.cast::<u64>().read_unaligned() };
-    let Some(now) = clock::wall_ms() else {
+    let Some(now) = hirsel_rt_kernel::host::clock::wall_ms() else {
         hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(b"Clock"));
         return Wait::default();
     };
@@ -612,7 +605,7 @@ unsafe fn wall_wait(request: &Request) -> Wait {
     let remaining = (at - now).saturating_mul(1_000_000);
     Wait {
         kind: WAIT_UNTIL,
-        deadline_ns: monotonic_ns().saturating_add(remaining),
+        deadline_ns: hirsel_rt_kernel::tasks::clock::monotonic_ns().saturating_add(remaining),
     }
 }
 /// `issue` as a provider callback, for recognising the OS provider's own.

@@ -208,7 +208,7 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) fn now_ns() -> u64 {
-    crate::os::monotonic_ns()
+    hirsel_rt_kernel::tasks::clock::monotonic_ns()
 }
 
 pub(crate) fn append(kind: Kind, words: &[u64], bytes: &[u8]) {

@@ -7,7 +7,8 @@ pub(crate) fn idle_wait(timeout: i32, warm_stacks: bool) -> (i32, Option<u64>) {
     {
         (timeout, None)
     } else {
-        let due = crate::os::monotonic_ns() + RELEASE_DELAY_MS as u64 * 1_000_000;
+        let due =
+            hirsel_rt_kernel::tasks::clock::monotonic_ns() + RELEASE_DELAY_MS as u64 * 1_000_000;
         (RELEASE_DELAY_MS, Some(due))
     }
 }

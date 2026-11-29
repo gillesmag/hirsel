@@ -18,12 +18,12 @@ pub(super) struct UnitDirectory {
 
 struct Claims {
     next: u32,
-    spare: Vec<UP>,
+    spare: Vec<UnitPointer<Unit>>,
 }
 
 enum Claim {
     Fresh(u32),
-    Reuse(UP),
+    Reuse(UnitPointer<Unit>),
 }
 
 impl UnitDirectory {
@@ -119,7 +119,7 @@ impl UnitDirectory {
 
     /// Publish a finished helper's free record and release its live count.
     /// True when there is no further work and admission is closed.
-    pub(super) fn retire(&self, up: UP) -> bool {
+    pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
         let mut claims = self.claims.lock().unwrap();
         claims.spare.push(up);
         LIVE.fetch_sub(1, Ordering::SeqCst) == 1

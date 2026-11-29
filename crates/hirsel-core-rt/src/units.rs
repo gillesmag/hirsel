@@ -72,7 +72,6 @@ use hirsel_rt_kernel::unit::Mutex;
 use hirsel_rt_kernel::unit::atomics::AtomicU64;
 use std::{
     cell::Cell,
-    collections::VecDeque,
     ptr,
     sync::{Arc, OnceLock, atomic::Ordering},
 };
@@ -214,8 +213,6 @@ fn unit_ref(id: u32) -> Option<&'static Unit> {
 
 thread_local! {
     static WORKER_IX: Cell<usize> = const { Cell::new(usize::MAX) };
-    // Turns this worker has taken since it last looked at the injector first.
-    static TURNS: Cell<u32> = const { Cell::new(0) };
 }
 /// The unit running on this worker. Never inlined: a unit resumes on any
 /// worker, so no caller may keep this thread's slot address across a park.
@@ -227,27 +224,15 @@ pub(crate) fn cur() -> *mut Unit {
 fn worker_ix() -> usize {
     WORKER_IX.get()
 }
-#[derive(Clone, Copy)]
-pub(super) struct UP(*const Unit);
-// SAFETY: unit records are leaked and shared by design.
-unsafe impl Send for UP {}
+use hirsel_rt_kernel::unit::work::{Queue, UnitPointer, WorkQueues};
 
 pub(crate) struct Pool {
     pub(crate) w: usize,
-    locals: Vec<Mutex<VecDeque<UP>>>,
-    /// Per worker: the unit a unit running there last woke. Not stealable;
-    /// run next by its worker, at most LIFO_RUNS times in a row (as Tokio's
-    /// LIFO slot), so a request and its reply stay on one core.
-    lifo: Vec<AtomicPtr<Unit>>,
-    lifo_runs: Vec<AtomicU32>,
+    work: WorkQueues<Unit>,
     plan: UntiedPlan,
     units: UnitDirectory,
     helpers: Helpers,
-    injector: Mutex<VecDeque<UP>>,
     memory: Memory,
-    /// Units in the local queues and the injector. The LIFO slots are not
-    /// counted: only their own worker takes them.
-    queued: AtomicUsize,
     searching: AtomicUsize,
     /// Parked workers, most recent last, and their count for a lock-free check.
     idle: Mutex<Vec<usize>>,
@@ -423,7 +408,13 @@ pub(crate) fn unit_id(u: &Unit) -> u32 {
 }
 
 fn work_waiting(p: &Pool, ix: usize) -> bool {
-    p.queued.load(Ordering::Relaxed) != 0 || !p.lifo[ix].load(Ordering::Relaxed).is_null()
+    p.work.queued(Ordering::Relaxed) != 0
+        || !p
+            .work
+            .private(ix)
+            .unwrap()
+            .load(Ordering::Relaxed)
+            .is_null()
 }
 
 pub(crate) fn connection_spinner() -> *mut Unit {
@@ -465,11 +456,11 @@ pub(crate) fn maybe_yield() {
 fn yield_unit_if_needed() {
     let p = pool();
     let ix = worker_ix();
-    let Some(private) = p.lifo.get(ix) else {
+    let Some(private) = p.work.private(ix) else {
         requeue_detached();
         return;
     };
-    if p.queued.load(Ordering::Relaxed) == 0 && private.load(Ordering::Relaxed).is_null() {
+    if p.work.queued(Ordering::Relaxed) == 0 && private.load(Ordering::Relaxed).is_null() {
         return;
     }
     // SAFETY: called on the unit's own stack while it runs.
@@ -533,23 +524,14 @@ fn here() -> Option<hirsel_core_net::Here> {
     })
 }
 
-const LIFO_RUNS: u32 = 3;
-const INJECTOR_EVERY: u32 = 61;
 fn enqueue(p: &Pool, u: &Unit) {
     #[cfg(feature = "testing")]
     observe::queued(u);
     let ix = worker_ix();
-    if ix < p.w && !cur().is_null() {
-        // Woken by the unit running on this worker: it runs here next.
-        // Only this worker accesses its private slot.
-        let prev = p.lifo[ix].load(Ordering::Relaxed);
-        p.lifo[ix].store(ptr::from_ref(u).cast_mut(), Ordering::Relaxed);
-        if !prev.is_null() {
-            publish(p, &p.locals[ix], UP(prev));
-        }
-        return;
-    }
-    publish(p, if ix < p.w { &p.locals[ix] } else { &p.injector }, UP(u));
+    p.work
+        .enqueue(ix, ix < p.w && !cur().is_null(), UnitPointer(u), || {
+            notify_worker(p, 0)
+        });
 }
 
 // ================================================================ off slot
@@ -566,24 +548,12 @@ pub(crate) fn in_unit() -> bool {
     !cur().is_null() && worker_ix() < pool().w
 }
 
-/// Put `up` on queue `q`, count it and tell the pool.
-fn publish(p: &Pool, q: &Mutex<VecDeque<UP>>, up: UP) {
-    push_counted(p, q, up);
-    notify_worker(p, 0);
-}
-
-pub(super) fn publish_batch(p: &Pool, batch: Vec<UP>) {
+pub(super) fn publish_batch(p: &Pool, batch: Vec<UnitPointer<Unit>>) {
     let n = batch.len();
-    p.injector.lock().unwrap().extend(batch);
-    p.queued.fetch_add(n, Ordering::SeqCst);
+    p.work.push_batch(batch);
     for _ in 0..n.min(p.w) {
         notify_worker(p, 0);
     }
-}
-
-fn push_counted(p: &Pool, q: &Mutex<VecDeque<UP>>, up: UP) {
-    q.lock().unwrap().push_back(up);
-    p.queued.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Wake a sleeping worker unless the workers already searching cover the
@@ -592,7 +562,7 @@ fn push_counted(p: &Pool, q: &Mutex<VecDeque<UP>>, up: UP) {
 fn notify_worker(p: &Pool, reserved: usize) {
     let covered = |p: &Pool| {
         let s = p.searching.load(Ordering::SeqCst) + reserved;
-        s > 0 && p.queued.load(Ordering::SeqCst) <= s
+        s > 0 && p.work.queued(Ordering::SeqCst) <= s
     };
     if covered(p) {
         return;
@@ -632,77 +602,19 @@ mod poll;
 pub(crate) use hooks::take_xready;
 use poll::{check_slot, park_slot};
 
-/// The next unit for worker `ix`, taken off the queues and the count.
-fn find(p: &Pool, ix: usize) -> Option<UP> {
-    // A worker kept busy by its private slot or its own queue still takes
-    // from the injector every INJECTOR_EVERY turns (Go's schedtick % 61), so
-    // yielded and outside-woken units are not held back behind it for ever.
-    let turns = TURNS.get() + 1;
-    TURNS.set(turns);
-    if turns >= INJECTOR_EVERY {
-        TURNS.set(0);
-        if let Some(u) = p.injector.lock().unwrap().pop_front() {
-            p.queued.fetch_sub(1, Ordering::SeqCst);
-            #[cfg(feature = "testing")]
-            observe::found(observe::Queue::Injector);
-            return Some(u);
-        }
-    }
-    let l = p.lifo[ix].load(Ordering::Relaxed);
-    if !l.is_null() {
-        p.lifo[ix].store(ptr::null_mut(), Ordering::Relaxed);
-        let runs = p.lifo_runs[ix].load(Ordering::Relaxed);
-        if runs < LIFO_RUNS {
-            p.lifo_runs[ix].store(runs + 1, Ordering::Relaxed);
-            bump_host(S_LIFO);
-            #[cfg(feature = "testing")]
-            observe::found(observe::Queue::Private);
-            return Some(UP(l));
-        }
-        // Out of private runs. Take the slot only when this worker's
-        // queue is empty, as it would come first there.
-        if p.locals[ix].lock().unwrap().is_empty() {
-            p.lifo_runs[ix].store(0, Ordering::Relaxed);
-            #[cfg(feature = "testing")]
-            observe::found(observe::Queue::Private);
-            return Some(UP(l));
-        }
-        publish(p, &p.locals[ix], UP(l));
-    }
-    p.lifo_runs[ix].store(0, Ordering::Relaxed);
-    if p.queued.load(Ordering::SeqCst) == 0 {
-        fire_timers(p, ix);
-        if p.queued.load(Ordering::SeqCst) == 0 {
-            return None;
-        }
-    }
-    let taken = |u: UP| {
-        p.queued.fetch_sub(1, Ordering::SeqCst);
-        Some(u)
-    };
-    if let Some(u) = p.locals[ix].lock().unwrap().pop_front() {
+fn find(p: &Pool, ix: usize) -> Option<UnitPointer<Unit>> {
+    p.work.find(
+        ix,
+        || fire_timers(p, ix),
+        || notify_worker(p, 0),
+        |queue| match queue {
+            Queue::Private => bump_host(S_LIFO),
+            Queue::Stolen => bump_host(S_STEALS),
+            _ => {}
+        },
         #[cfg(feature = "testing")]
-        observe::found(observe::Queue::Local);
-        return taken(u);
-    }
-    if let Some(u) = p.injector.lock().unwrap().pop_front() {
-        #[cfg(feature = "testing")]
-        observe::found(observe::Queue::Injector);
-        return taken(u);
-    }
-    for j in 1..p.w {
-        let v = (ix + j) % p.w;
-        if let Ok(mut q) = p.locals[v].try_lock() {
-            if let Some(u) = q.pop_back() {
-                drop(q);
-                bump_host(S_STEALS);
-                #[cfg(feature = "testing")]
-                observe::found(observe::Queue::Stolen);
-                return taken(u);
-            }
-        }
-    }
-    None
+        observe::found,
+    )
 }
 
 /// Socket registrations and armed timers can make units runnable at any
@@ -712,7 +624,7 @@ fn has_poll_sources(p: &Pool, ix: usize) -> bool {
 }
 
 /// Run one queued unit until it parks, yields or ends.
-unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
+unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u8) {
     // SAFETY: the dequeued record is live; this worker alone dequeued it.
     unsafe {
         let u = &*up.0;
@@ -769,7 +681,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
                 #[cfg(feature = "testing")]
                 observe::queued(u);
                 u.state.swap(QUEUED, Ordering::SeqCst);
-                publish(p, &p.injector, up);
+                p.work.push(None, up);
+                notify_worker(p, 0);
             }
             After::Wait(deadline) => {
                 if let Some(at) = deadline {
@@ -784,7 +697,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
                     #[cfg(feature = "testing")]
                     observe::queued(u);
                     u.state.swap(QUEUED, Ordering::SeqCst);
-                    publish(p, &p.locals[ix], up);
+                    p.work.push(Some(ix), up);
+                    notify_worker(p, 0);
                 }
             }
             After::Run if hirsel_rt_kernel::run_stop::is_ended() => return,
@@ -798,7 +712,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UP, host: &mut *mut u8) {
 
 fn pool_done(p: &Pool) -> bool {
     hirsel_rt_kernel::run_stop::is_ended()
-        || (p.stop.load(Ordering::SeqCst) && p.queued.load(Ordering::SeqCst) == 0)
+        || (p.stop.load(Ordering::SeqCst) && p.work.queued(Ordering::SeqCst) == 0)
 }
 
 /// Run slot `ix` on this thread until the pool stops.
@@ -829,7 +743,7 @@ fn run_slot(p: &'static Pool, ix: usize) {
             let t0 = now();
             let mut i = 0u32;
             loop {
-                if p.queued.load(Ordering::SeqCst) > 0
+                if p.work.queued(Ordering::SeqCst) > 0
                     && let Some(u) = find(p, ix)
                 {
                     got = Some(u);
@@ -851,7 +765,7 @@ fn run_slot(p: &'static Pool, ix: usize) {
         p.searching.fetch_sub(1, Ordering::SeqCst);
         if let Some(u) = got {
             // The last searcher to find work wakes another if work remains.
-            if p.queued.load(Ordering::SeqCst) > 0 {
+            if p.work.queued(Ordering::SeqCst) > 0 {
                 notify_worker(p, 0);
             }
             // SAFETY: a dequeued unit.

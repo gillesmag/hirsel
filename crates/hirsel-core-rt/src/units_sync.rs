@@ -5,7 +5,7 @@
 //! a scheduling point inside a checker run and pass straight through outside
 //! one (see `units_check.rs`).
 #[cfg(not(test))]
-pub(crate) use crate::os::monotonic_ns;
+pub(crate) use hirsel_rt_kernel::tasks::clock::monotonic_ns;
 /// A slot's wait on its readiness set; an error reports no events.
 #[cfg(not(test))]
 #[inline(always)]

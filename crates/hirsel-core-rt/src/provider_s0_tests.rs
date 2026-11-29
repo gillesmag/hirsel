@@ -528,7 +528,7 @@ fn s0_pending_frame_keeps_its_stack_until_abort() {
 }
 
 fn pending_1ms(_: &mut Rec, _: u64, _: u64, _: usize) -> Step {
-    pending(crate::os::monotonic_ns() + 1_000_000)
+    pending(clock::monotonic_ns() + 1_000_000)
 }
 /// (c) Pending with a deadline: abort(Deadline) gives TimedOut, no request is
 /// left, deliver runs once.
@@ -838,8 +838,8 @@ fn until_case(at: u64) {
 #[test]
 fn s0_until_past_and_now_rerun_wait() {
     until_case(1);
-    until_case(crate::os::monotonic_ns());
-    until_case(crate::os::monotonic_ns() + 1_000_000);
+    until_case(clock::monotonic_ns());
+    until_case(clock::monotonic_ns() + 1_000_000);
 }
 /// Until u64::MAX never fires, a Park never readied and a Pending never
 /// resumed stay parked, and the other tasks run; cancellation then ends them.
@@ -911,7 +911,7 @@ fn s0_equal_deadlines_wake_together() {
             }
         }
     }
-    EQUAL_AT.store(crate::os::monotonic_ns() + 2_000_000, Ordering::Relaxed);
+    EQUAL_AT.store(clock::monotonic_ns() + 2_000_000, Ordering::Relaxed);
     let mut rec = Rec::new(equal_wait, done0, never);
     run(&mut rec, false, body);
     let second: Vec<Call> = rec
@@ -1035,7 +1035,7 @@ fn s0_expiry_follows_deadlines_and_fifo_arm_order_after_rearms_and_cancels() {
 fn s0_readiness_beats_a_deadline_due_at_the_same_turn() {
     fn due_and_ready(_: &mut Rec, _: u64, token: u64, _: usize) -> Step {
         hirsel_core_ready(token);
-        pending(crate::os::monotonic_ns())
+        pending(clock::monotonic_ns())
     }
     unsafe fn body(context: *mut Context, rec: *mut Rec) {
         unsafe {
@@ -1672,7 +1672,7 @@ fn shield_w_wait(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
     if site < AFTER && nth == 0 {
         Wait {
             kind: WAIT_UNTIL,
-            deadline_ns: crate::os::monotonic_ns() + SHIELD_WAKE_NS,
+            deadline_ns: clock::monotonic_ns() + SHIELD_WAKE_NS,
         }
     } else {
         Wait::default()
@@ -1688,7 +1688,7 @@ fn shield_i_issue(_: &mut Rec, _: u64, token: u64, _: usize) -> Step {
 }
 /// I with the step's own deadline 20 ms on.
 fn shield_deadline_issue(_: &mut Rec, _: u64, _: u64, _: usize) -> Step {
-    pending(crate::os::monotonic_ns() + SHIELD_WAKE_NS)
+    pending(clock::monotonic_ns() + SHIELD_WAKE_NS)
 }
 unsafe fn shield_parent(context: *mut Context, rec: *mut Rec) {
     // SAFETY: the parent owns the child's handle; Rec outlives the run.

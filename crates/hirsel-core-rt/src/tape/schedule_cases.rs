@@ -48,7 +48,7 @@ impl Script {
             if s.waited.insert(token) {
                 Wait {
                     kind: WAIT_UNTIL,
-                    deadline_ns: crate::os::monotonic_ns() + 1_000_000,
+                    deadline_ns: hirsel_rt_kernel::tasks::clock::monotonic_ns() + 1_000_000,
                 }
             } else {
                 Wait::default()

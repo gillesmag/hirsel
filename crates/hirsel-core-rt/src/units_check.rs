@@ -456,7 +456,7 @@ fn unit_name(addr: usize) -> String {
 
 fn pool_state() -> String {
     let p = pool();
-    let ids = |q: &VecDeque<super::UP>| {
+    let ids = |q: &VecDeque<super::UnitPointer<super::Unit>>| {
         q.iter()
             .map(|u| unit_name(u.0 as usize))
             .collect::<Vec<_>>()
@@ -465,7 +465,7 @@ fn pool_state() -> String {
     let _ = writeln!(
         s,
         "pool: queued {} searching {} nsleep {} live {} stop {}",
-        p.queued.raw(),
+        p.work.checked_count().raw(),
         p.searching.raw(),
         p.nsleep.raw(),
         super::LIVE.raw(),
@@ -475,8 +475,8 @@ fn pool_state() -> String {
         let _ = writeln!(
             s,
             "  worker {ix}: private slot {}, local queue {:?}, handed {}, next timer {}, last poll {}, timers {:?}",
-            unit_name(p.lifo[ix].raw() as usize),
-            p.locals[ix].peek(ids),
+            unit_name(p.work.lifo(ix).raw() as usize),
+            p.work.local(ix).peek(ids),
             p.handed[ix].raw(),
             rel(p.slots[ix].next_timer.raw()),
             rel(p.slots[ix].last_poll.raw()),
@@ -488,7 +488,7 @@ fn pool_state() -> String {
     let _ = writeln!(
         s,
         "  injector {:?}, idle {:?}",
-        p.injector.peek(ids),
+        p.work.injector().peek(ids),
         p.idle.peek(|v| v.clone())
     );
     for id in 0..16u32 {
@@ -1102,7 +1102,7 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     // Setup stamps (unit creation) use the real clock; start the model 10 s
     // ahead of it so no setup stamp is later than modelled time.
     T0V.store(
-        crate::os::monotonic_ns() + 10_000_000_000,
+        hirsel_rt_kernel::tasks::clock::monotonic_ns() + 10_000_000_000,
         Ordering::Relaxed,
     );
     let w = case.workers;
@@ -1177,17 +1177,17 @@ pub(super) fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     let mut n = |addr: usize, s: String| {
         st.names.insert(addr, s);
     };
-    n(addr(&p.queued), "queued".into());
+    n(addr(p.work.checked_count()), "queued".into());
     n(addr(&p.searching), "searching".into());
     n(addr(&p.nsleep), "nsleep".into());
     n(addr(&super::LIVE), "live".into());
     n(addr(&p.stop), "stop".into());
-    n(addr(&p.injector), "injector".into());
+    n(addr(p.work.injector()), "injector".into());
     n(addr(&p.idle), "idle list".into());
     for ix in 0..w {
-        n(addr(&p.lifo[ix]), format!("private slot {ix}"));
-        n(addr(&p.lifo_runs[ix]), format!("lifo_runs {ix}"));
-        n(addr(&p.locals[ix]), format!("local queue {ix}"));
+        n(addr(p.work.lifo(ix)), format!("private slot {ix}"));
+        n(addr(p.work.lifo_runs(ix)), format!("lifo_runs {ix}"));
+        n(addr(p.work.local(ix)), format!("local queue {ix}"));
         n(addr(&p.handed[ix]), format!("handed {ix}"));
         n(addr(&p.slots[ix].timers), format!("slot {ix} timers"));
         n(addr(&p.slots[ix].next_timer), format!("slot {ix} timer"));

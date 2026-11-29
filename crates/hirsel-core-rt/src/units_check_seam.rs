@@ -56,7 +56,7 @@ pub(super) static SCHED_ON: std::sync::atomic::AtomicBool =
 #[track_caller]
 pub(crate) fn monotonic_ns() -> u64 {
     if SCHED.get().is_none() {
-        return crate::os::monotonic_ns();
+        return hirsel_rt_kernel::tasks::clock::monotonic_ns();
     }
     if let Some(m) = me() {
         point(m, Wait::Run, |_| "clock".into(), Location::caller());

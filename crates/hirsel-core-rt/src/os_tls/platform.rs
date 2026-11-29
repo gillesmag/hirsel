@@ -98,7 +98,7 @@ impl TimeProvider for ProviderClock {
         if self.now.is_some() {
             return self.now;
         }
-        host::clock::wall_ms()
+        hirsel_rt_kernel::host::clock::wall_ms()
             .map(|ms| UnixTime::since_unix_epoch(std::time::Duration::from_millis(ms)))
     }
 }

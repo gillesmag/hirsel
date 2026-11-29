@@ -31,7 +31,7 @@ unsafe extern "C" fn wait(state: *mut u8, request: *mut Request, _: u64) -> Wait
             clock.reached = true;
             Wait {
                 kind: WAIT_UNTIL,
-                deadline_ns: crate::os::monotonic_ns(),
+                deadline_ns: hirsel_rt_kernel::tasks::clock::monotonic_ns(),
             }
         } else {
             Wait::default()

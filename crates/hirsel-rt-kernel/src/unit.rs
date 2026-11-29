@@ -110,3 +110,5 @@ unsafe fn spin_peer(peer: std::ptr::NonNull<()>, ready: &mut dyn FnMut() -> bool
 fn park_receiver() {
     (WAKE.get().unwrap().park_receiver)()
 }
+
+pub mod work;

@@ -122,17 +122,11 @@ pub(super) fn new_pool(
     let uring = pollers[0].reactor().completes_files();
     Pool {
         w,
-        locals: (0..w).map(|_| Mutex::new(VecDeque::new())).collect(),
-        lifo: (0..w)
-            .map(|_| AtomicPtr::new(std::ptr::null_mut()))
-            .collect(),
-        lifo_runs: (0..w).map(|_| AtomicU32::new(0)).collect(),
+        work: WorkQueues::new(w),
         plan,
         units: UnitDirectory::new(plan.initial_units, plan.max_units, plan.logical_units_hint),
         helpers: Helpers::default(),
-        injector: Mutex::new(VecDeque::new()),
         memory: Memory::new(plan),
-        queued: AtomicUsize::new(0),
         searching: AtomicUsize::new(0),
         idle: Mutex::new(Vec::with_capacity(w)),
         nsleep: AtomicUsize::new(0),

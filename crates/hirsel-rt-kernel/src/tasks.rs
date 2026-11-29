@@ -30,4 +30,5 @@ impl Default for SchedulerProvider {
 pub mod running;
 pub mod timers;
 
+pub mod clock;
 pub mod queue;

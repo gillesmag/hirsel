@@ -14,10 +14,6 @@ mod schedule;
 pub(crate) use schedule::WakePhase;
 mod receive_deadline;
 pub(crate) use receive_deadline::ReceiveDeadline;
-mod timers;
-#[cfg(test)]
-pub(crate) use timers::with_sample;
-pub(crate) use timers::{HostDeadline, TimerSample};
 mod dispatch;
 mod poll;
 pub(in crate::tasks) use poll::wait_alone;

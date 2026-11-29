@@ -90,7 +90,7 @@ unsafe fn channel_deadline(
         }
         if crate::os::owns(&provider) {
             let at = crate::os::epoch(provider.state).saturating_add(at);
-            return (recorded || at > crate::os::monotonic_ns())
+            return (recorded || at > hirsel_rt_kernel::tasks::clock::monotonic_ns())
                 .then_some(ChannelDeadline::Host(at));
         }
 
@@ -113,9 +113,9 @@ unsafe fn channel_deadline(
         }
         let wait = (provider.wait)(provider.state, &mut request, *token);
         match wait.kind {
-            hirsel_rt_kernel::provider::WAIT_READY if recorded => {
-                Some(ChannelDeadline::Host(crate::os::monotonic_ns()))
-            }
+            hirsel_rt_kernel::provider::WAIT_READY if recorded => Some(ChannelDeadline::Host(
+                hirsel_rt_kernel::tasks::clock::monotonic_ns(),
+            )),
             hirsel_rt_kernel::provider::WAIT_READY => None,
             hirsel_rt_kernel::provider::WAIT_UNTIL => Some(ChannelDeadline::Host(wait.deadline_ns)),
             _ => hirsel_rt_kernel::run_stop::stop_static(b"UnsupportedClock"),

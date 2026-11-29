@@ -11,7 +11,7 @@ pub unsafe trait Timed: Sized {
 }
 
 pub struct Timer<T> {
-    pub parent: *mut T,
+    parent: *mut T,
     children: [*mut T; 2],
     /// Host CLOCK_MONOTONIC nanoseconds.
     deadline: u64,
@@ -208,5 +208,45 @@ impl<T: Timed> TimerHeap<T> {
             }
             (*T::timer(task)) = Timer::default();
         }
+    }
+}
+
+/// A detached batch in deadline order. The dispatcher pins the tasks while draining it.
+pub struct DueTimers<T> {
+    next: *mut T,
+}
+impl<T: Timed> DueTimers<T> {
+    /// # Safety
+    /// The remaining tasks and their detached timer links are exclusively owned and pinned.
+    pub unsafe fn next(&mut self) -> Option<*mut T> {
+        let task = NonNull::new(self.next)?.as_ptr();
+        unsafe {
+            self.next = (*T::timer(task)).parent;
+            (*T::timer(task)).parent = ptr::null_mut();
+        }
+        Some(task)
+    }
+}
+impl<T: Timed> TimerHeap<T> {
+    /// Detach the entire expired prefix before waking its first task. A new arm
+    /// at this same timestamp is considered only on the next turn.
+    ///
+    /// # Safety
+    /// The dispatcher owns every linked task and pins each until its wake.
+    pub unsafe fn take_due(&mut self, sample: super::clock::TimerSample) -> DueTimers<T> {
+        let mut next = ptr::null_mut();
+        let mut tail = &raw mut next;
+        unsafe {
+            while self
+                .deadline()
+                .is_some_and(|deadline| sample.includes(deadline))
+            {
+                let task = self.root();
+                self.remove(task);
+                *tail = task;
+                tail = &raw mut (*T::timer(task)).parent;
+            }
+        }
+        DueTimers { next }
     }
 }

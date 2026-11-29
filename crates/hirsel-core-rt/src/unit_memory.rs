@@ -31,7 +31,7 @@ const RECLAIM_TURN_BYTES: usize = 4 << 20;
 #[derive(Default)]
 struct WorkerStock {
     pairs: VecDeque<StackPair>,
-    waiters: VecDeque<super::UP>,
+    waiters: VecDeque<super::UnitPointer<super::Unit>>,
     bytes: usize,
     refilling: bool,
     bg_refilling: bool,
@@ -362,7 +362,7 @@ impl Memory {
             unsafe { self.admit_pair_to_unit(u, pair, true) };
             return true;
         }
-        let up = super::UP(u);
+        let up = super::UnitPointer(u);
         let (hit, trigger_urgent, trigger_bg) = {
             let mut stock = self.workers[ix].lock().unwrap();
             if let Some(pair) = stock.pairs.pop_back() {

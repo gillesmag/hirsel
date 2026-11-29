@@ -285,7 +285,7 @@ fn remaining(deadline: Option<u64>) -> Result<Option<Duration>, Outcome> {
     let Some(at) = deadline else {
         return Ok(None);
     };
-    let now = crate::os::monotonic_ns();
+    let now = hirsel_rt_kernel::tasks::clock::monotonic_ns();
     if at <= now {
         return Err(net(NET_TIMED_OUT));
     }

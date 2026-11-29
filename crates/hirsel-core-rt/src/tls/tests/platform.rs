@@ -283,9 +283,11 @@ fn held_evaluation(reason: u8, expected: u8) {
         wait_for_entry.recv().unwrap();
         if reason == ABORT_DEADLINE {
             assert_ne!(step.deadline_ns, 0);
-            let remaining = step.deadline_ns.saturating_sub(crate::os::monotonic_ns());
+            let remaining = step
+                .deadline_ns
+                .saturating_sub(hirsel_rt_kernel::tasks::clock::monotonic_ns());
             thread::sleep(Duration::from_nanos(remaining));
-            assert!(crate::os::monotonic_ns() >= step.deadline_ns);
+            assert!(hirsel_rt_kernel::tasks::clock::monotonic_ns() >= step.deadline_ns);
         }
         assert_error(
             unsafe { (crate::os_net::TLS_OPERATIONS.abort)(&mut request, token, reason) },
