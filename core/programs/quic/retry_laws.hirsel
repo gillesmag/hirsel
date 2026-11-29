@@ -7,7 +7,7 @@ const TEN_S: u64 = 10000000000
 
 fn retry_server(seed: u64, member: u16, members: u16) -> quic.Endpoint {
     let mut config = endpoint_config()
-    config.retry = Always
+    config.retry = quic.retry_defaults(Always)
     config.member = member
     config.members = members
     result.unwrap(quic.endpoint(provide.random(seed), take config, Some((p256_identity(false),
@@ -169,7 +169,7 @@ fn spoofed_initials_keep_nothing() {
 
 fn limits_precede_retry(connections: u32, unvalidated: u32, fill: bool) {
     let mut config = endpoint_config()
-    config.retry = Always
+    config.retry = quic.retry_defaults(Always)
     config.limits.connections = connections
     config.limits.unvalidated = unvalidated
     let mut server = result.unwrap(quic.endpoint(provide.random(17), take config, Some((
@@ -209,17 +209,45 @@ fn replayed_tokens_refused() {
     let mut p = get_retry(mut server, 42)
     let d2 = second_initial(mut p, 3)
     refused_invalid_token(mut server, mut p, d2, OTHER_PORT, 3)
-    // After 10 s: the Retry was issued at 1, so 1 + 10 s is the last instant it opens.
+}
+
+fn token_lifetime(mut server: quic.Endpoint, life: u64) {
+    // The Retry was issued at time 1.
     let mut late = get_retry(mut server, 43)
     let d3 = second_initial(mut late, 3)
-    refused_invalid_token(mut server, mut late, d3, CLIENT_ADDR, 1 + TEN_S + 1)
+    refused_invalid_token(mut server, mut late, d3, CLIENT_ADDR, 1 + life + 1)
     let mut edge = get_retry(mut server, 44)
     let d4 = second_initial(mut edge, 3)
     let mut events: List[quic.Event] = list.new()
-    deliver(mut server, 1 + TEN_S, CLIENT_ADDR, d4, mut events)
+    deliver(mut server, 1 + life, CLIENT_ADDR, d4, mut events)
     if quic.live_connections(server) != 1 {
-        fail("a Retry token is accepted up to 10 s after it was issued")
+        fail("a Retry token is accepted through its configured lifetime")
     }
+}
+
+fn retry_with_settings() {
+    let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let mut bad_life = endpoint_config()
+    bad_life.retry = quic.Retry(life_ns: 0, policy: Always)
+    if let Error(RetrySetting(RetryLife)) = quic.endpoint(provide.random(18), take bad_life,
+        None) {} else {
+        fail("a zero Retry lifetime must refuse before creating the endpoint")
+    }
+    let mut bad_threshold = endpoint_config()
+    bad_threshold.retry = quic.Retry(life_ns: TEN_S, policy: Above(
+        bad_threshold.limits.unvalidated))
+    if let Error(RetrySetting(RetryThreshold)) = quic.endpoint(provide.random(18),
+        take bad_threshold, None) {} else {
+        fail("a Retry threshold that cannot trigger before admission fills must refuse")
+    }
+    let settings = result.unwrap(quic.read_retry_settings(
+        b"quic.RetrySettings(retry_life: Some(2000000), retry_policy: Some(Always))", limits))
+    let mut custom = endpoint_config()
+    custom.retry = result.unwrap(quic.bind_retry(settings, custom.limits.unvalidated))
+    let mut server = result.unwrap(quic.endpoint(provide.random(18), take custom, Some((
+        p256_identity(false), transport_config(None)))))
+    token_lifetime(mut server, 2000000)
 }
 
 fn foreign_tokens_refused() {
@@ -287,6 +315,9 @@ fn retry_validates_address() -> Result[(), ()] {
     retried_client_connects()
     spoofed_initials_keep_nothing()
     replayed_tokens_refused()
+    let mut default_server = retry_server(17, 0, 1)
+    token_lifetime(mut default_server, TEN_S)
+    retry_with_settings()
     foreign_tokens_refused()
     group_members_share_tokens()
     type_02_token_is_tokenless()

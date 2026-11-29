@@ -89,12 +89,26 @@ fn draw_u64(r: Random) -> u64 {
     list.word_be(b, 0)
 }
 
+fn check_gate_settings(nonce_s: u32, credential_max_s: u32, sources: u32) -> Result[(),
+    RelaySettingsError] {
+    if nonce_s == 0 {
+        return Error(NonceLifetime)
+    }
+    if credential_max_s == 0 {
+        return Error(CredentialLifetime)
+    }
+    if sources == 0 {
+        return Error(Sources)
+    }
+    Ok(())
+}
+
 /// The master needs `kdf`; the nonce key needs `mac`. The slot key comes from rnd.
 pub fn gate(take c: GateConfig, rnd: Random, take master: Secret, take nonce_key: Secret) -> Result[
     Gate, TurnError] {
     let n = list.len(c.realm)
-    if n == 0 || n > 64 || !printable(c.realm) || c.nonce_s == 0 || c.credential_max_s == 0 ||
-        c.sources == 0 {
+    check_gate_settings(c.nonce_s, c.credential_max_s, c.sources) ?=> RelaySetting
+    if n == 0 || n > 64 || !printable(c.realm) {
         return Error(Config)
     }
     let count: u64 = int.widen(c.sources)

@@ -44,6 +44,69 @@ fn datagram_limits() -> quic.EndpointConfig {
     take c
 }
 
+/// A queued datagram keeps a fixed five-millisecond deadline through abandon and repoll.
+@test
+fn datagram_path_settings() -> Result[(), ()] {
+    let mut bad_lifetime = datagram_limits()
+    bad_lifetime.path.datagram_expiry = DurationNs(0)
+    if let Error(PathSetting(DatagramDuration)) = quic.endpoint(provide.random(28),
+        take bad_lifetime, None) {} else {
+        fail("a zero fixed datagram lifetime must refuse")
+    }
+    let mut bad_probes = datagram_limits()
+    bad_probes.path.pmtu_probes = 0
+    if let Error(PathSetting(ProbeCount)) = quic.endpoint(provide.random(28), take bad_probes,
+        None) {} else {
+        fail("a PMTU search needs a positive probe loss threshold")
+    }
+    let mut bad_reprobe = datagram_limits()
+    bad_reprobe.path.reprobe_ns = 0
+    if let Error(PathSetting(Reprobe)) = quic.endpoint(provide.random(28), take bad_reprobe,
+        None) {} else {
+        fail("a converged PMTU search needs a positive delay before the next search")
+    }
+    let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    if let Error(std.data.DataError(reason: Invalid(_), ..)) = quic.read_path_settings(
+        b"quic.PathSettings(stream_tie_order: Some(UnknownOrder))", limits) {} else {
+        fail("an unsupported stream tie order must refuse at decode")
+    }
+    let settings = result.unwrap(quic.read_path_settings(
+        b"quic.PathSettings(datagram_expiry: Some(DurationNs(5000000)), stream_tie_order: Some(PacketBurst))",
+        limits))
+    let mut cfg = datagram_limits()
+    cfg.path = result.unwrap(quic.bind_path(settings))
+    let mut client = result.unwrap(quic.endpoint(provide.random(28), take cfg, None))
+    let mut server = result.unwrap(quic.endpoint(provide.random(29), datagram_limits(), Some((
+        p256_identity(false), datagram_transport()))))
+    let (id, _) = handshake_pair(mut client, mut server, datagram_transport())
+    result.unwrap(quic.send_datagram(mut client, id, quic.framed_from(quic.payload_whole(shared.new(
+        numbered(19)))), quic.Priority(urgency: 3, then_high: 0, order: 0, then: 0),
+        quic.DatagramTag(owner: 0, tag: 19)))
+    let mut out: Bytes = list.with_capacity(1200)
+    let mut tx: List[quic.Output] = list.with_capacity(4)
+    let at = 100000000u64
+    let _ = quic.poll(mut client, at, mut out, mut tx)
+    if out == b"" {
+        fail("the first poll should stage the new datagram")
+    }
+    quic.committed(mut client, at, 0)
+    list.clear(mut out)
+    list.clear(mut tx)
+    let _ = quic.poll(mut client, at + 5000000, mut out, mut tx)
+    if out == b"" || quic.connection_datagrams_late(client, id) != 0 {
+        fail("the original deadline still permits sending through five milliseconds")
+    }
+    quic.committed(mut client, at + 5000000, 0)
+    list.clear(mut out)
+    list.clear(mut tx)
+    let _ = quic.poll(mut client, at + 5000001, mut out, mut tx)
+    if out != b"" || quic.connection_datagrams_late(client, id) != 1 {
+        fail("the uncommitted datagram must expire one nanosecond past its deadline")
+    }
+    Ok(())
+}
+
 /// Datagram `id`: its number in 8 big-endian bytes, then filler to DATAGRAM_LEN.
 fn numbered(id: u64) -> Bytes {
     let mut d: Bytes = list.with_capacity(DATAGRAM_LEN)

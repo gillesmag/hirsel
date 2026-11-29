@@ -5,7 +5,8 @@ const SERVER_ADDR: Addr = Addr(ip: V4(0x7f000001u32), port: 24102)
 fn endpoint_config() -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"QS3 reset key", "mac"))
     let token = result.unwrap(secret.seal(b"QS3 token key", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never,
+    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200,
+        retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(connections: 4,
         unvalidated: 4, datagram_bytes: 0))
 }

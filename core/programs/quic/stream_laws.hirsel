@@ -74,6 +74,92 @@ fn handshake_pair(mut client: quic.Endpoint, mut server: quic.Endpoint,
     (c, connected_peer(at_server[0]))
 }
 
+/// A two-packet ACK policy still sends on the advertised absolute deadline.
+@test
+fn application_ack_settings(tasks: Tasks) -> Result[(), ()] waits {
+    let mut zero = endpoint_config()
+    zero.ack.ack_every = 0
+    if let Error(AckSetting(AckEvery)) = quic.endpoint(provide.random(22), take zero,
+        None) {} else {
+        fail("ack_every zero must refuse")
+    }
+    let mut too_many = endpoint_config()
+    too_many.ack.ack_every = 3
+    if let Error(AckSetting(AckEvery)) = quic.endpoint(provide.random(22), take too_many,
+        None) {} else {
+        fail("ack_every above two must refuse")
+    }
+    let mut bad_delay = endpoint_config()
+    bad_delay.ack.max_ack_delay = 16384
+    if let Error(AckSetting(AckDelay)) = quic.endpoint(provide.random(22), take bad_delay,
+        None) {} else {
+        fail("an advertised max_ack_delay of 2^14 ms must refuse")
+    }
+    for ranges in[0u8, 65u8] {
+        let mut bad_ranges = endpoint_config()
+        bad_ranges.ack.ack_ranges = ranges
+        if let Error(AckSetting(AckRanges)) = quic.endpoint(provide.random(22), take bad_ranges,
+            None) {} else {
+            fail("ACK ranges must fit the funded history")
+        }
+    }
+    // A 64-range history needs at least 64 pairs of u64 packet numbers.
+    let short = task.spawn(tasks, bytes 512, 64u64, quic.ack_history_refuses_short_limit)
+    if !result.unwrap(task.join(take short)) {
+        fail("the ACK history cannot be funded under 512 bytes")
+    }
+    let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let settings = result.unwrap(quic.read_ack_settings(
+        b"quic.AckSettings(ack_every: Some(2), max_ack_delay: Some(7), ack_ranges: Some(16))",
+        limits))
+    let mut cfg = endpoint_config()
+    cfg.ack = result.unwrap(quic.bind_ack(settings))
+    let mut server = result.unwrap(quic.endpoint(provide.random(17), take cfg, Some((p256_identity(
+        false), stream_transport(65536, 4096, 65536)))))
+    let mut client = qs3_client()
+    let (id, _) = handshake_pair(mut client, mut server, stream_transport(65536, 4096, 65536))
+    let peer = option.unwrap(quic.peer_params(client, id))
+    if peer.max_ack_delay_ms != 7 {
+        fail("the peer did not negotiate the configured local max_ack_delay")
+    }
+    let mut from_client: List[quic.Event] = list.new()
+    let mut from_server: List[quic.Event] = list.new()
+    settle(mut client, mut server, 100000000, mut from_client, mut from_server)
+    let t = 110000000u64
+    result.unwrap(quic.send_frames(mut client, id, b"\x01"))
+    let first_ping = drain(mut client, t)
+    deliver(mut server, t, CLIENT_ADDR, first_ping[0], mut from_client)
+    let mut wire: Bytes = list.with_capacity(1200)
+    let mut tx: List[quic.Output] = list.with_capacity(4)
+    if quic.poll(mut server, t, mut wire, mut tx) != Some(t + 7000000) || wire != b"" {
+        fail("one application PING wakes for an ACK seven milliseconds later")
+    }
+    quic.committed(mut server, t, 0)
+    if list.len(drain(mut server, t + 6999999)) != 0 {
+        fail("the first application packet was acknowledged early")
+    }
+    let acknowledged = drain(mut server, t + 7000000)
+    if list.len(acknowledged) != 1 {
+        fail("the application ACK missed the configured deadline")
+    }
+    deliver(mut client, t + 7000000, SERVER_ADDR, acknowledged[0], mut from_server)
+    let next = 130000000u64
+    result.unwrap(quic.send_frames(mut client, id, b"\x01"))
+    let paired_ping = drain(mut client, next)
+    deliver(mut server, next, CLIENT_ADDR, paired_ping[0], mut from_client)
+    if list.len(drain(mut server, next)) != 0 {
+        fail("the first PING of a pair was acknowledged early")
+    }
+    result.unwrap(quic.send_frames(mut client, id, b"\x01"))
+    let second_ping = drain(mut client, next + 1000)
+    deliver(mut server, next + 1000, CLIENT_ADDR, second_ping[0], mut from_client)
+    if list.len(drain(mut server, next + 1000)) != 1 {
+        fail("the second application PING did not make the ACK immediate")
+    }
+    Ok(())
+}
+
 fn transport_close(events: List[quic.Event], code: u64, frame: u64) -> bool {
     for event in events {
         if let Closed(_, Transport(code: got, frame: got_frame)) = event {

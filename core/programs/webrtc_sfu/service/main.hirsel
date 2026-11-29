@@ -109,7 +109,7 @@ fn plan_of(media_ip: u32, lo: u16, hi: u16, turn_ip: Ip) -> webrtc_sfu.signal.Re
     let mut host_ips: List[Ip] = list.new()
     list.push(mut host_ips, turn_ip)
     webrtc_sfu.signal.RelayPlan(realm: b"hirsel-sfu", lifetime_s: LIFETIME_S, media: take media,
-        host: take host_ips)
+        host: take host_ips, settings: None)
 }
 
 // ---- The process ----
@@ -175,11 +175,12 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     let (revoke_to, revoked): (Sender[webrtc_sfu.signal.RelayRevoke], Receiver[
         webrtc_sfu.signal.RelayRevoke]) = channel.new(256u64)
     let (relay_ready, relay_started): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let relay_config = webrtc_sfu.signal.relay_config(plan) ?=> |_| Exit(status: 3u8)
+    let relay_need = webrtc_sfu.turn_runtime.reserve_bytes(c.relay_sockets, relay_config.streams)
     let relay_start = webrtc_sfu.turn_runtime.Start(net: n, clock: clock, random: random,
         tasks: tasks, out: out, listen: c.turn, master: take relay_master, nonce: take nonce,
-        plan: clone(plan), sockets: c.relay_sockets, revokes: take revoked, ready: take relay_ready,
-        until: until)
-    let relay_need = webrtc_sfu.turn_runtime.reserve_bytes(c.relay_sockets)
+        config: take relay_config, sockets: c.relay_sockets, revokes: take revoked,
+        ready: take relay_ready, until: until)
     let Ok(relaying) = task.try_spawn(tasks, bytes relay_need, take relay_start,
         webrtc_sfu.turn_runtime.run) else {
         say_number(out, "the relay place needs bytes", relay_need)

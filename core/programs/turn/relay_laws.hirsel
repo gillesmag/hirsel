@@ -312,6 +312,120 @@ fn ordered(rnd: Random) -> Ordered {
     Ordered(rl: take rl, a: take a, b: take b, c: take n)
 }
 
+fn require_relay_refusal(c: turn.RelayConfig, field: turn.RelaySettingsError) {
+    if let Error(RelaySetting(reason)) = turn.check_relay(c) {
+        if reason == field {
+            return
+        }
+    }
+    fail("TURN did not refuse the invalid relay setting")
+}
+
+type BudgetCase: send = StreamTable | SourceTable | PermissionTable | ChannelTable
+
+fn relay_table_budget(take case: BudgetCase) -> bool {
+    let mut c = turn.relay_defaults(b"example.org")
+    c.streams = 1
+    c.streams_per_source = 1
+    c.sources = 1
+    c.permissions = 1
+    c.channels = 1
+    match case {
+        StreamTable => {
+            c.streams = 4096
+        },
+        SourceTable => {
+            c.sources = 65536
+        },
+        PermissionTable => {
+            c.permissions = 65535
+        },
+        ChannelTable => {
+            c.channels = 4096
+        },
+    }
+    let mut pool: List[Addr] = list.with_capacity(1)
+    list.push(mut pool, SERVER)
+    match turn.relay(take c, provide.random(381), sealed(20, 0x0b, "kdf"), sealed(32, 0x5a, "mac"),
+        take pool) {
+        Error(Capacity(short)) => short.requested >= 32768,
+        _ => false,
+    }
+}
+
+/// Range refusals precede relay setup. An admitted pool keeps its floor and uses a
+/// whole table reservation at startup, even before receiving a request.
+@test
+fn relay_settings_before_admission(tasks: Tasks) -> Result[(), turn.TurnError] waits {
+    let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    for input in[b"turn.RelaySettings(challenge_per_s: Some(65536))",
+        b"turn.RelaySettings(derive_per_source_s: Some(65536))"] {
+        if let Error(std.data.DataError(reason: Invalid(_), ..)) = turn.read_relay_settings(input,
+            limits) {} else {
+            fail("the admission rates must fit their source-slot counters")
+        }
+    }
+    let settings = result.unwrap(turn.read_relay_settings(
+        b"turn.RelaySettings(lifetime_s: Some(900), streams: Some(2), streams_per_source: Some(1))",
+        limits))
+    let c = turn.relay_config(b"example.org", settings)
+    let mut bad: turn.RelayConfig = clone(c)
+    bad.lifetime_s = 0
+    require_relay_refusal(bad, Lifetime)
+    bad = clone(c)
+    bad.lifetime_max_s = 899
+    require_relay_refusal(bad, LifetimeMax)
+    bad = clone(c)
+    bad.nonce_s = 0
+    require_relay_refusal(bad, NonceLifetime)
+    bad = clone(c)
+    bad.credential_max_s = 0
+    require_relay_refusal(bad, CredentialLifetime)
+    bad = clone(c)
+    bad.quota = 0
+    require_relay_refusal(bad, Quota)
+    bad = clone(c)
+    bad.permissions = 0
+    require_relay_refusal(bad, PermissionCount)
+    bad = clone(c)
+    bad.channels = 0
+    require_relay_refusal(bad, BindingCount)
+    bad.channels = 4097
+    require_relay_refusal(bad, BindingCount)
+    bad = clone(c)
+    bad.streams = 0
+    require_relay_refusal(bad, StreamCount)
+    bad = clone(c)
+    bad.streams_per_source = 0
+    require_relay_refusal(bad, SourceStreams)
+    bad.streams_per_source = 3
+    require_relay_refusal(bad, SourceStreams)
+    bad = clone(c)
+    bad.stream_allocate_s = 0
+    require_relay_refusal(bad, AllocateTime)
+    bad = clone(c)
+    bad.sources = 0
+    require_relay_refusal(bad, Sources)
+    let cases: Inline[BudgetCase, 4] =[StreamTable, SourceTable, PermissionTable, ChannelTable]
+    for case in cases {
+        let funded = task.spawn(tasks, bytes 16384, case, relay_table_budget)
+        if !result.unwrap(task.join(take funded)) {
+            fail("an unfunded TURN table did not refuse relay startup")
+        }
+    }
+    let mut pool: List[Addr] = list.with_capacity(1)
+    list.push(mut pool, SERVER)
+    let mut r = turn.relay(take c, provide.random(382), sealed(20, 0x0b, "kdf"), sealed(32, 0x5a,
+        "mac"), take pool)?
+    turn.connected(mut r, 1, SERVER, HOST_A, at(0))?
+    if let Error(StreamsFull) = turn.connected(mut r, 2, SERVER, HOST_A, at(0)) {} else {
+        fail("a second stream from one source must exceed its configured cap")
+    }
+    turn.connected(mut r, 3, SERVER, HOST_B, at(0))?
+    Ok(())
+}
+
 fn ordered_code(mut s: Ordered, rnd: Random, from: Addr, low: u64, extras: List[Extra]) -> u16 {
     let nonce = if from == HOST_A {
         copy_of(s.a)

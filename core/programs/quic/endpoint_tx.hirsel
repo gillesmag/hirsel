@@ -46,6 +46,12 @@ fn staged_connection(mut staged: List[Staged], mut staged_frames: List[SentFrame
     c.initial.ack_staged = false
     c.encrypted.ack_staged = false
     c.application.ack_staged = false
+    if let Some(due) = c.application.ack_due {
+        if now >= due {
+            c.application.ack_due = None
+            c.application.ack_pending = true
+        }
+    }
     key_maintenance(mut c, now)
     path_maintenance(mut c, now)
     let mut limit = packet_limit(c, mtu)
@@ -71,7 +77,11 @@ fn staged_connection(mut staged: List[Staged], mut staged_frames: List[SentFrame
     let is_confirmed = recovery.confirmed(c.recovery)
     c.wake = None
     if let None = closing {
-        expire_datagrams(mut c.streams, now, recovery.smoothed_rtt(c.recovery))
+        let expiry = match c.path.datagram_expiry {
+            SmoothedRtt => recovery.smoothed_rtt(c.recovery),
+            DurationNs(duration) => duration,
+        }
+        expire_datagrams(mut c.streams, now, expiry)
         // RFC 9002 §7 and §7.7: new ack-eliciting data waits for congestion window
         // and pacer room for a whole packet; acknowledgments and probes do not.
         // 1-RTT packets repeat while they carry stream-layer frames and room remains.
@@ -149,6 +159,7 @@ fn staged_connection(mut staged: List[Staged], mut staged_frames: List[SentFrame
         }
         // B.5: a sender held back by nothing it controls is application limited.
         recovery.set_app_limited(mut c.recovery, limited)
+        c.datagram_due = datagram_wake(c.streams)
         return stage_mtu_probe(mut staged, mut c, now, slot, mtu, pending, ecn, mut out, mut tx)
     }
     if list.len(tx) == list.capacity(tx) {

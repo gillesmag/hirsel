@@ -5,13 +5,70 @@
 /// carries, and RFC 9002 §7.2's max_datagram_size until a probe raises it.
 const BASE_MTU: u64 = 1200
 
-/// RFC 8899 §5.1.2's MAX_PROBES: losses of probes of one size before that size is taken
-/// as more than the path carries.
-const MAX_PROBES: u64 = 3
+pub type DatagramExpiry: cross = SmoothedRtt | DurationNs(u64)
 
-/// RFC 8899 §5.1.1's PMTU_RAISE_TIMER: period before probing larger sizes again once a
-/// search converges below the ceiling (600 s).
-const PMTU_RAISE_TIMER: u64 = 600000000000
+pub type StreamTieOrder: key + cross = TurnTaking | PacketBurst
+
+pub type PathPolicy: cross {
+    datagram_expiry: DatagramExpiry,
+    stream_tie_order: StreamTieOrder,
+    pmtu_probes: u8,
+    reprobe_ns: u64,
+}
+
+pub type PathSettings {
+    /// Default one smoothed RTT. Bind a positive DurationNs for a fixed interval.
+    /// Zero refuses with DatagramDuration. Each datagram keeps the deadline of its first poll.
+    datagram_expiry: Option[DatagramExpiry],
+    /// Default TurnTaking. PacketBurst keeps the same equal-priority stream for the rest of
+    /// its current packet while it has work, then resumes turns. Explicit priorities still win.
+    stream_tie_order: Option[StreamTieOrder],
+    /// Default 3 losses of probes of one size. Zero refuses with ProbeCount.
+    pmtu_probes: Option[u8],
+    /// Default 600,000,000,000 nanoseconds before searching above the validated MTU again.
+    /// Zero refuses with Reprobe.
+    reprobe_ns: Option[u64],
+}
+
+pub type PathError = DatagramDuration | ProbeCount | Reprobe
+
+pub fn path_defaults() -> PathPolicy {
+    PathPolicy(datagram_expiry: SmoothedRtt, stream_tie_order: TurnTaking, pmtu_probes: 3,
+        reprobe_ns: 600000000000)
+}
+
+pub fn read_path_settings(input: Bytes, limits: std.data.Limits) -> Result[PathSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[PathSettings] = std.data.witness("quic")
+    std.data.decode(witness, input, limits)
+}
+
+pub fn bind_path(settings: PathSettings) -> Result[PathPolicy, PathError] {
+    let d = path_defaults()
+    let expiry: DatagramExpiry = match settings.datagram_expiry {
+        Some(value) => value,
+        None => d.datagram_expiry,
+    }
+    let path = PathPolicy(datagram_expiry: expiry, stream_tie_order: setting_default(
+        settings.stream_tie_order, d.stream_tie_order), pmtu_probes: setting_default(
+        settings.pmtu_probes, d.pmtu_probes), reprobe_ns: setting_default(settings.reprobe_ns,
+        d.reprobe_ns))
+    check_path_settings(path)?
+    Ok(path)
+}
+
+fn check_path_settings(path: PathPolicy) -> Result[(), PathError] {
+    if let DurationNs(0) = path.datagram_expiry {
+        return Error(DatagramDuration)
+    }
+    if path.pmtu_probes == 0 {
+        return Error(ProbeCount)
+    }
+    if path.reprobe_ns == 0 {
+        return Error(Reprobe)
+    }
+    Ok(())
+}
 
 const NO_HIGH: u64 = 0xffffffffffffffff
 
@@ -49,7 +106,7 @@ fn packet_limit(c: Connection, mtu: u64) -> u64 {
 }
 
 /// The next probe size, if the search is not done: the ceiling first, a lost size again
-/// until MAX_PROBES, then halving the range between the validated size and the largest
+/// until the configured loss count, then halving the range between the validated size and the largest
 /// size not refuted.
 fn next_probe(c: Connection, mtu: u64) -> Option[u64] {
     let high = order.min(c.mtu.high, mtu_ceiling(c, mtu))
@@ -92,7 +149,7 @@ fn settle_mtu(mut c: Connection, now: u64, index: u64, acked: List[u64], lost: L
             c.mtu.losses = 0
             recovery.set_mss(mut c.recovery, c.mtu.size)
             if c.mtu.high <= c.mtu.size {
-                c.mtu.raise_at = Some(deadline_after(now, PMTU_RAISE_TIMER))
+                c.mtu.raise_at = Some(deadline_after(now, c.path.reprobe_ns))
             }
             return
         }
@@ -101,12 +158,13 @@ fn settle_mtu(mut c: Connection, now: u64, index: u64, acked: List[u64], lost: L
         if l == n {
             c.mtu.probe = None
             c.mtu.losses += 1
-            if c.mtu.losses >= MAX_PROBES {
+            let count: u64 = int.widen(c.path.pmtu_probes)
+            if c.mtu.losses >= count {
                 c.mtu.high = c.mtu.trying - 1
                 c.mtu.losses = 0
                 c.mtu.refuted = true
                 if c.mtu.high <= c.mtu.size {
-                    c.mtu.raise_at = Some(deadline_after(now, PMTU_RAISE_TIMER))
+                    c.mtu.raise_at = Some(deadline_after(now, c.path.reprobe_ns))
                 }
             }
             return

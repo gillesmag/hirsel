@@ -765,3 +765,195 @@ The object client binds this `u64` when preparing its refresh source. Defaults t
 ## `host.credentials.retry_initial_ms`
 
 The object client binds this `u64` when preparing its refresh source. Defaults to 100 milliseconds. Zero, delays too large to express in nanoseconds and delays longer than the configured lead refuse the refresh source.
+
+<a id="place-quic-retry-life"></a>
+
+## `place.quic.retry_life`
+
+QUIC binds this `u64` at endpoint creation. Default 10,000,000,000 nanoseconds. Zero refuses with RetryLife before opening. A token can be used through this age. Address and connection-ID binding still apply.
+
+<a id="place-quic-retry-policy"></a>
+
+## `place.quic.retry_policy`
+
+QUIC binds this `RetryPolicy` at endpoint creation. Default Above half the unvalidated limit, or Never when that limit is zero. Never and Always are also supported. Above at or above the unvalidated limit refuses with RetryThreshold. Retry never changes the amplification bound.
+
+<a id="place-quic-ack-every"></a>
+
+## `place.quic.ack_every`
+
+QUIC binds this `u8` at endpoint creation. Default 1 packet. Application ACKs may wait for a second ack-eliciting packet. A value outside 1 through 2 refuses with AckEvery. Initial and Handshake always ACK immediately.
+
+<a id="place-quic-max-ack-delay"></a>
+
+## `place.quic.max_ack_delay`
+
+QUIC binds this `u16` at endpoint creation. Default 25 milliseconds. The local advertised limit is 0 through 16,383. A value outside that range refuses with AckDelay. Zero makes application ACKs immediate.
+
+<a id="place-quic-ack-ranges"></a>
+
+## `place.quic.ack_ranges`
+
+QUIC binds this `u8` at endpoint creation. Default 64 retained packet-number ranges in each space. Values outside 1 through 64 refuse with AckRanges. Every connection must reserve the three range tables before use.
+
+<a id="place-quic-datagram-expiry"></a>
+
+## `place.quic.datagram_expiry`
+
+QUIC binds this `DatagramExpiry` at endpoint creation. Default one smoothed RTT. Bind a positive DurationNs for a fixed interval. Zero refuses with DatagramDuration. Each datagram keeps the deadline of its first poll.
+
+<a id="place-quic-stream-tie-order"></a>
+
+## `place.quic.stream_tie_order`
+
+QUIC binds this `StreamTieOrder` at endpoint creation. Default TurnTaking. PacketBurst keeps the same equal-priority stream for the rest of its current packet while it has work, then resumes turns. Explicit priorities still win.
+
+<a id="place-quic-pmtu-probes"></a>
+
+## `place.quic.pmtu_probes`
+
+QUIC binds this `u8` at endpoint creation. Default 3 losses of probes of one size. Zero refuses with ProbeCount.
+
+<a id="place-quic-reprobe-ns"></a>
+
+## `place.quic.reprobe_ns`
+
+QUIC binds this `u64` at endpoint creation. Default 600,000,000,000 nanoseconds before searching above the validated MTU again. Zero refuses with Reprobe.
+
+<a id="place-turn-client-transport"></a>
+
+## `place.turn.client.transport`
+
+TURN binds this `Transport` at client creation. Default Datagram. The other supported transport is Stream.
+
+<a id="place-turn-client-family"></a>
+
+## `place.turn.client.family`
+
+TURN binds this `Family` at client creation. Default V4. V6 requests an IPv6 allocation.
+
+<a id="place-turn-client-lifetime-s"></a>
+
+## `place.turn.client.lifetime_s`
+
+TURN binds this `u32` at client creation. Default 600 seconds. Zero requests the server's default allocation lifetime.
+
+<a id="place-turn-client-rto-ms"></a>
+
+## `place.turn.client.rto_ms`
+
+TURN binds this `u32` at client creation. Default 500 milliseconds. A datagram client must use a positive base RTO. Zero refuses with InitialRto and an unrepresentable schedule with RetryDuration.
+
+<a id="place-turn-client-rc"></a>
+
+## `place.turn.client.rc`
+
+TURN binds this `u8` at client creation. Default 7 sends. A datagram client needs 1 through 32 sends or it refuses with RetryCount.
+
+<a id="place-turn-client-rm"></a>
+
+## `place.turn.client.rm`
+
+TURN binds this `u8` at client creation. Default 16 RTOs after the final datagram send. Zero refuses with RetryTail.
+
+<a id="place-turn-client-ti-ms"></a>
+
+## `place.turn.client.ti_ms`
+
+TURN binds this `u32` at client creation. Default 39,500 milliseconds. Zero on Stream refuses with StreamTime.
+
+<a id="place-turn-client-channels"></a>
+
+## `place.turn.client.channels`
+
+TURN binds this `u16` at client creation. Default 64 simultaneous channel bindings. Outside 1 to 4,096 refuses with ChannelCount. The channel table must fit the client's budget before opening.
+
+<a id="place-turn-client-payload-max"></a>
+
+## `place.turn.client.payload_max`
+
+TURN binds this `u32` at client creation. Default 65,000 bytes. Zero, more than 65,456 on Datagram, or more than 65,504 on Stream refuses with PayloadMax. Send indications must fit even with IPv6 and padding.
+
+<a id="place-turn-refresh-margin"></a>
+
+## `place.turn.refresh_margin`
+
+TURN binds this `u64` at client creation. Default 60,000,000,000 nanoseconds. Zero or a lead at least as long as the fixed 300-second permission lifetime refuses with RefreshMargin. An allocation grant at or below the margin refreshes after half its own lifetime.
+
+<a id="place-turn-lifetime-s"></a>
+
+## `place.turn.lifetime_s`
+
+TURN binds this `u32` at relay creation. Default 600 seconds and minimum positive allocation grant. Zero refuses with Lifetime.
+
+<a id="place-turn-lifetime-max-s"></a>
+
+## `place.turn.lifetime_max_s`
+
+TURN binds this `u32` at relay creation. Default 3,600 seconds. A maximum below the default grant refuses with LifetimeMax.
+
+<a id="place-turn-nonce-s"></a>
+
+## `place.turn.nonce_s`
+
+TURN binds this `u32` at relay creation. Default 600 seconds. Zero refuses with NonceLifetime.
+
+<a id="place-turn-credential-max-s"></a>
+
+## `place.turn.credential_max_s`
+
+TURN binds this `u32` at relay creation. Default 86,400 seconds. Zero refuses with CredentialLifetime.
+
+<a id="place-turn-quota"></a>
+
+## `place.turn.quota`
+
+TURN binds this `u16` at relay creation. Default 12 live allocations per authenticated subject. Zero refuses with Quota.
+
+<a id="place-turn-permissions"></a>
+
+## `place.turn.permissions`
+
+TURN binds this `u16` at relay creation. Default 64 permissions per allocation. Zero refuses with PermissionCount. The relay must fund this table for every address in the bound pool.
+
+<a id="place-turn-channels"></a>
+
+## `place.turn.channels`
+
+TURN binds this `u16` at relay creation. Default 64 channel records per allocation, including quarantined records. Values outside 1 through 4,096 refuse with BindingCount. The pool must fund the tables.
+
+<a id="place-turn-streams"></a>
+
+## `place.turn.streams`
+
+TURN binds this `u32` at relay creation. Default 4,096 stream slots per front, including pending closes. Zero refuses with StreamCount. The front must fund its stream slots and the relay must fund tracking.
+
+<a id="place-turn-streams-per-source"></a>
+
+## `place.turn.streams_per_source`
+
+TURN binds this `u16` at relay creation. Default 64 streams per source prefix. Zero or a value above the front's stream limit refuses with SourceStreams.
+
+<a id="place-turn-allocate-s"></a>
+
+## `place.turn.allocate_s`
+
+TURN binds this `u32` at relay creation. Default 60 seconds to acquire an allocation when a stream has none. Zero refuses with AllocateTime.
+
+<a id="place-turn-sources"></a>
+
+## `place.turn.sources`
+
+TURN binds this `u32` at relay creation. Default 65,536 rate-counter slots. Zero refuses with Sources. The table must fit the relay's reservation.
+
+<a id="place-turn-challenge-per-s"></a>
+
+## `place.turn.challenge_per_s`
+
+TURN binds this `u16` at relay creation. Default 10 UDP challenges per second per source slot. Zero disables challenges.
+
+<a id="place-turn-derive-per-source-s"></a>
+
+## `place.turn.derive_per_source_s`
+
+TURN binds this `u16` at relay creation. Default 10 key derivations per second per source slot for each transport. Zero disables derivations.

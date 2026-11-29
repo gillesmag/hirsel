@@ -356,6 +356,7 @@ fn quota_and_capacity() -> Result[(), turn.TurnError] {
     // Three streams in all: the fourth connection is refused, whatever its source.
     let mut c = relay_config()
     c.streams = 3
+    c.streams_per_source = 3
     let mut few = new_relay(take c, list_of1(POOL_1), 153)
     for k in 0u64 .. 4 {
         let ip: u32 = int.narrow(0xcb007130 + k)

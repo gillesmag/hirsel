@@ -57,7 +57,8 @@ pub type Now { mono_ns: u64, unix_s: u64 }
 
 pub type Poll = Send(u64) | WakeAt(u64) | Close(u64) | Idle
 
-pub type TurnError = Config | Clock | Closed(Failure) | NotAllocated | Unpermitted(Addr)
+pub type TurnError = Config | ClientSetting(ClientSettingsError) | RelaySetting(RelaySettingsError)
+    | Clock | Closed(Failure) | NotAllocated | Unpermitted(Addr)
                    | ChannelsFull | StreamsFull | Framing | Wire(stun_ice.Error)
                    | Secret(SecretError) | Mac(MacError) | Capacity(Capacity)
 pub type Failure = Local | Rejected(u16) | Timeout | Credentials | Mismatch | Disconnected
@@ -135,7 +136,6 @@ ASCII bytes excluding colon. The password is the padded base64 of
 | Holder | Authority and result |
 |---|---|
 | Signaling | `mint` uses `mac` on the master. Its plaintext output is a bearer password until expiry. An explicit signaling recording contains the raw MAC delivery and discloses every password minted in it. |
-| Relay | `relay_key` needs only `kdf` on the master. It derives a secret with `derive_hmac_sha256(master, "", username, "digest")`, then derives the MAC key with `derive_digest` using `Base64`, prefix `username ":" realm ":"` and an empty suffix. Neither the password nor the key appears in plaintext or in a relay-only recording. |
 | Client with a provisioned password | The client receives a `Secret` with `digest` from a grant or `seal`. It derives the MAC key with the same prefix and suffix and `Raw` encoding. |
 
 The master may have any length. A place combining signaling and relay uses
@@ -252,8 +252,23 @@ pub type ClientConfig {
     rc: u8,
     rm: u8,
     ti_ms: u32,
-    channels: u16
+    channels: u16,
+    payload_max: u32,
+    refresh_margin: u64
 }
+pub type ClientSettings {
+    transport: Option[Transport],
+    family: Option[Family],
+    lifetime_s: Option[u32],
+    rto_ms: Option[u32],
+    rc: Option[u8],
+    rm: Option[u8],
+    ti_ms: Option[u32],
+    channels: Option[u16],
+    payload_max: Option[u32],
+    refresh_margin: Option[u64],
+}
+pub type ClientSettingsError: key = InitialRto | RetryCount | RetryTail | StreamTime | ChannelCount | PayloadMax | RetryDuration | RefreshMargin
 pub type ClientState = Allocating | Allocated(Allocation) | Closed(Failure)
 pub type Allocation { relayed: Addr, mapped: Addr, expires_ns: u64 }
 pub type Received = Data(Addr, stun_ice.Range) | Control | Discarded
@@ -262,6 +277,8 @@ pub type ClientDiscards { malformed: u64, stray: u64, tampered: u64, unauthentic
 pub opaque type Client
 
 pub fn client_defaults() -> ClientConfig
+pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings, std.data.DataError]
+pub fn client_config(settings: ClientSettings) -> ClientConfig
 pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password: Secret) -> Result[Client, TurnError]
 pub fn permit(mut c: Client, peer: Addr, now: Now) -> Result[(), TurnError]
 pub fn bind(mut c: Client, peer: Addr, now: Now) -> Result[u16, TurnError]
@@ -286,12 +303,16 @@ quarantine. The client uses a Send indication until ChannelBind succeeds.
 
 `send_to` frames `slot[lo..hi)` in place and returns the range to transmit.
 Leave `HEADROOM` before the payload and room for up to three pad bytes after it.
-Exceeding the client payload limit in the TURN-7 settings table gives `Config`.
+Exceeding [`place.turn.client.payload_max`](../operator-settings.md#place-turn-client-payload-max)
+gives `Config`.
 An IP without an installed permission yields `Unpermitted(peer)` before any
 write. A received Data indication or ChannelData message yields
 `Data(peer, range)` pointing into the input packet.
 
-The timer settings below parameterize RFC 8489 §§6.2.1–6.2.2. Datagram send
+RFC 8489 §§6.2.1–6.2.2 use [`place.turn.client.rto_ms`](../operator-settings.md#place-turn-client-rto-ms),
+[`place.turn.client.rc`](../operator-settings.md#place-turn-client-rc),
+[`place.turn.client.rm`](../operator-settings.md#place-turn-client-rm) and
+[`place.turn.client.ti_ms`](../operator-settings.md#place-turn-client-ti-ms). Datagram send
 number `k`, starting at zero, is due at `(2^k - 1) * rto_ms` after the first
 send. After `rc` sends, the final wait is `rm * rto_ms`. A stream transaction
 sends once and expires at `ti_ms`. An Allocate or Refresh timeout closes with
@@ -299,7 +320,8 @@ sends once and expires at `ti_ms`. An Allocate or Refresh timeout closes with
 permission or channel and leaves the client open.
 
 The client schedules the allocation refresh from receipt of the grant
-(RFC 8656 §§3, 8.3). If the granted lifetime exceeds the refresh margin, the
+(RFC 8656 §§3, 8.3). If the granted lifetime exceeds
+[`place.turn.refresh_margin`](../operator-settings.md#place-turn-refresh-margin), the
 delay is the lifetime minus the margin. Otherwise the delay is half the
 granted lifetime. For a wanted permission or channel it refreshes at the
 RFC 8656 §9 or §12 lifetime minus the same margin. To close an allocation, `close` sends one
@@ -322,9 +344,9 @@ discards each one as `policy`.
 ```hirsel signatures turn/turn
 pub type Prefix: send { ip: Ip, bits: u8 }
 pub type Allow: send { prefix: Prefix, ports_lo: u16, ports_hi: u16 }
-pub type PeerPolicy { deny: List[Prefix], allow: List[Allow], local: List[Ip] }
+pub type PeerPolicy: send { deny: List[Prefix], allow: List[Allow], local: List[Ip] }
 
-pub type RelayConfig {
+pub type RelayConfig: send {
     realm: Bytes,
     lifetime_s: u32,
     lifetime_max_s: u32,
@@ -341,6 +363,25 @@ pub type RelayConfig {
     derive_per_source_s: u16,
     policy: PeerPolicy
 }
+pub type RelaySettings: send {
+    lifetime_s: Option[u32],
+    lifetime_max_s: Option[u32],
+    nonce_s: Option[u32],
+    credential_max_s: Option[u32],
+    quota: Option[u16],
+    permissions: Option[u16],
+    channels: Option[u16],
+    streams: Option[u32],
+    streams_per_source: Option[u16],
+    allocate_s: Option[u32],
+    sources: Option[u32],
+    challenge_per_s: Option[u16],
+    derive_per_source_s: Option[u16],
+}
+
+pub type RelaySettingsError: key = Lifetime | LifetimeMax | NonceLifetime | CredentialLifetime
+    | Quota | PermissionCount | BindingCount | StreamCount | SourceStreams | AllocateTime | Sources
+
 pub type Ingress: key = Udp(Addr) | Stream(u64)
 pub type Origin: key { ingress: Ingress, client: Addr }
 pub type Out = ToClient(Origin, stun_ice.Range) | ToPeer(Addr, Addr, stun_ice.Range) | Reply(Origin, u64) | Nothing
@@ -366,43 +407,43 @@ pub fn relay_counts(r: Relay) -> RelayCounts
 
 #### Settings
 
-The table covers constructor defaults, client timing and deployment settings. A zero requested client lifetime
-asks for the server's default. Channel counts must fit the RFC 8656 §12 channel
-range. The realm must satisfy the settings table.
+The client decodes `turn.ClientSettings` with `read_client_settings` and resolves
+its configuration with `client_config` before calling `client`. The open checks
+[`place.turn.client.transport`](../operator-settings.md#place-turn-client-transport),
+[`place.turn.client.family`](../operator-settings.md#place-turn-client-family),
+[`place.turn.client.lifetime_s`](../operator-settings.md#place-turn-client-lifetime-s)
+and [`place.turn.client.channels`](../operator-settings.md#place-turn-client-channels)
+with its timers and payload limit. A zero requested client lifetime asks for
+the server's default. The realm must satisfy the settings table.
 
 | Owner | Setting | Default | Meaning |
 |---|---|---|---|
-| Client | `transport`, `family` | `Datagram`, `V4` | Client transport and requested allocation family |
-| Client | `lifetime_s` | 600 s | Requested allocation lifetime |
-| Client | `rto_ms` | 500 ms | Datagram retransmission base |
-| Client | `rc` | 7 | Sends per datagram transaction |
-| Client | `rm` | 16 | Final wait in units of RTO |
-| Client | `ti_ms` | 39,500 ms | Stream transaction timeout |
-| Client | `channels` | 64 | Simultaneous bindings |
-| Client | Payload limit | 65,000 bytes | Maximum payload accepted by `send_to` |
-| Client timing | Refresh margin | 60 s | Lead time for allocation, permission and channel renewal. The client API exposes no override. |
-| Relay | `realm` | Caller supplies | 1–64 printable ASCII bytes for TURN-5 |
-| Relay | `lifetime_s` | 600 s | Default and minimum allocation lifetime |
-| Relay | `lifetime_max_s` | 3,600 s | Maximum allocation lifetime |
-| Relay | `nonce_s` | 600 s | Nonce lifetime |
-| Relay | `credential_max_s` | 86,400 s | Furthest acceptable credential expiry |
-| Relay | `quota` | 12 | Allocations per subject |
-| Relay | `permissions`, `channels` | 64 each | Distinct permitted IPs and live bindings per allocation |
-| Relay | `streams` | 4,096 | Open stream connections |
-| Relay | `streams_per_source` | 64 | Open streams per exact source prefix |
-| Relay | `stream_allocate_s` | 60 s | Idle interval for a stream without an allocation |
-| Relay | `sources` | 65,536 | Shared rate-counter slots |
-| Relay | `challenge_per_s` | 10 | UDP pre-authentication replies per slot per second |
-| Relay | `derive_per_source_s` | 10 | Key derivations per slot per second for each of UDP and stream ingress |
 | Relay | `policy.deny`, `policy.allow`, `policy.local` | Empty lists | Operator exclusions, exceptions and host addresses |
 | Standalone SFU | Allocation count | Caller supplies | Number of bound relay sockets |
 | Local demo and browser fixture | Allocation count | 16 | Pool size supplied to the standalone deployment |
 
-The client channel limit must be positive. `relay` returns `Config` for zero
-`lifetime_s`, `nonce_s`, `credential_max_s`, `quota`, `permissions`, `channels`,
-`streams`, `streams_per_source`, `stream_allocate_s` or `sources`. It also refuses
-a maximum lifetime below the default, too many channels, an empty pool, duplicate
-pool addresses or an invalid peer policy.
+The relay decodes `turn.RelaySettings` with `read_relay_settings` and resolves it
+with `relay_config`. `relay` checks the profile before opening. It reserves the
+source table, stream tracking and per-address permission and channel tables before
+accepting requests. A limit violation returns `RelaySetting`, an unfunded table
+returns `Capacity`, and an empty pool, duplicate addresses or invalid peer policy
+returns `Config`.
+
+The allocation policy binds
+[`place.turn.lifetime_s`](../operator-settings.md#place-turn-lifetime-s),
+[`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s),
+[`place.turn.nonce_s`](../operator-settings.md#place-turn-nonce-s),
+[`place.turn.credential_max_s`](../operator-settings.md#place-turn-credential-max-s),
+[`place.turn.quota`](../operator-settings.md#place-turn-quota),
+[`place.turn.permissions`](../operator-settings.md#place-turn-permissions)
+and [`place.turn.channels`](../operator-settings.md#place-turn-channels).
+The front and authentication gate bind
+[`place.turn.streams`](../operator-settings.md#place-turn-streams),
+[`place.turn.streams_per_source`](../operator-settings.md#place-turn-streams-per-source),
+[`place.turn.allocate_s`](../operator-settings.md#place-turn-allocate-s),
+[`place.turn.sources`](../operator-settings.md#place-turn-sources),
+[`place.turn.challenge_per_s`](../operator-settings.md#place-turn-challenge-per-s)
+and [`place.turn.derive_per_source_s`](../operator-settings.md#place-turn-derive-per-source-s).
 
 #### Allocation and refusal order
 
@@ -593,7 +634,9 @@ The caller binds the client-facing sockets, accepts streams and demultiplexes
 shared sockets by RFC 7983 §7. TURN-2 governs the trusted front, TURN-7 owns
 pool and connection admission, and TURN-8 owns stream framing and back-pressure.
 
-SFU signaling and relay share a `RelayPlan { realm, lifetime_s, media, host }`.
+SFU signaling and relay share a `RelayPlan { realm, lifetime_s, media, host, settings }`.
+The relay checks that its credential age covers the minting lifetime and
+reserves stream reader tasks using the configured stream count.
 `relay_config(plan)` starts with the relay defaults for the realm, sets
 `credential_max_s` to the plan lifetime, denies `0.0.0.0/0` and `::/0`, and
 sets `allow = media` and `local = host`. Empty media or zero plan lifetime gives

@@ -16,29 +16,22 @@ The following editions govern its wire protocol.
 
 ## Settings
 
-The caller supplies every configuration field in QUIC-1 explicitly, and the table gives
-the recommended value for those fields. The other entries are protocol parameters and
-local bounds selected by the profile.
+The caller supplies the configuration in QUIC-1. The table gives the recommended values
+and other protocol parameters and local bounds selected by the profile.
 
 | Setting | Recommended value or profile selection |
 | --- | --- |
 | `EndpointConfig.cid_len` | 8 bytes |
-| `EndpointConfig.retry` | `Above(unvalidated / 2)` |
 | `TransportConfig.cc` | `Cubic` |
 | `TransportConfig.max_gaps` | 32 disjoint ranges per stream |
 | `active_connection_id_limit` advertised locally | 8 CIDs |
-| Retry token lifetime | 10 seconds |
-| `MAX_PROBES`, `PMTU_RAISE_TIMER` | 3 losses per size and 600 seconds (RFC 8899 §§5.1.1–5.1.2) |
 | Credit update threshold | Half the receive window |
-| Local `max_ack_delay` | 25 ms (RFC 9000 §18.2) |
-| Received and advertised ACK ranges | 64 ranges per packet number space |
 | Packet threshold, time threshold, timer granularity and initial RTT | RFC 9002 §6 and Appendix A.2 defaults (3 packets, 9/8, 1 ms and 333 ms) |
 | Pacer burst | 10 packets |
 | AES-GCM key update threshold | 2^22 seals per key |
 | CRYPTO receive limit | 16 KiB per encryption level |
 | Previous receive key lifetime | Three PTOs (RFC 9001 §6.5) |
 | Closing period | Three PTOs (RFC 9000 §10.2) |
-| Uncommitted datagram lifetime | One smoothed RTT from its first poll |
 
 ## QUIC-1: Shape
 
@@ -57,7 +50,9 @@ pub type EndpointConfig: cross {
     members: u16,
     cid_len: u8,
     max_mtu: u16,
-    retry: RetryPolicy,
+    retry: Retry,
+    ack: AckPolicy,
+    path: PathPolicy,
     reset_key: Secret,
     token_key: Secret,
     limits: EndpointLimits
@@ -82,6 +77,41 @@ pub type TransportConfig {
 }
 pub type Controller = NewReno | Cubic
 pub type RetryPolicy: cross = Never | Always | Above(u32)
+pub type Retry: cross {
+    life_ns: u64,
+    policy: RetryPolicy,
+}
+pub type RetrySettings {
+    retry_life: Option[u64],
+    retry_policy: Option[RetryPolicy],
+}
+pub type RetryError = RetryLife | RetryThreshold
+pub type AckPolicy: cross {
+    ack_every: u8,
+    max_ack_delay: u16,
+    ack_ranges: u8,
+}
+pub type AckSettings {
+    ack_every: Option[u8],
+    max_ack_delay: Option[u16],
+    ack_ranges: Option[u8],
+}
+pub type AckError = AckEvery | AckDelay | AckRanges
+pub type DatagramExpiry: cross = SmoothedRtt | DurationNs(u64)
+pub type StreamTieOrder: key + cross = TurnTaking | PacketBurst
+pub type PathPolicy: cross {
+    datagram_expiry: DatagramExpiry,
+    stream_tie_order: StreamTieOrder,
+    pmtu_probes: u8,
+    reprobe_ns: u64,
+}
+pub type PathSettings {
+    datagram_expiry: Option[DatagramExpiry],
+    stream_tie_order: Option[StreamTieOrder],
+    pmtu_probes: Option[u8],
+    reprobe_ns: Option[u64],
+}
+pub type PathError = DatagramDuration | ProbeCount | Reprobe
 pub type Priority: key {
     urgency: u8,
     then_high: u8,
@@ -108,7 +138,7 @@ pub type Output = Transmit(to: Addr, at: u64, len: u64, ecn: u8, send_at: u64) |
 pub type Event = Connected(c: ConnectionHandle, alpn: String) | Opened(ConnectionHandle, StreamId) | Readable(ConnectionHandle, StreamId) | Writable(ConnectionHandle, StreamId) | Acked(ConnectionHandle, StreamId) | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64) | Stopped(ConnectionHandle, StreamId, u64) | Datagram(ConnectionHandle, PayloadSlice) | Closed(ConnectionHandle, CloseReason)
 pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset | Refused(Refusal)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
-pub type QuicError = Config | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
+pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(PathError) | Capacity(Capacity) | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
 
 pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshake.Identity, TransportConfig)]) -> Result[Endpoint, QuicError]
 pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins: List[handshake.Pin], take identity: Option[handshake.Identity], take t: TransportConfig) -> Result[ConnectionHandle, QuicError]
@@ -168,12 +198,14 @@ receive slot can hold a coalesced datagram and does not determine this ceiling.
 
 After handshake confirmation and path validation, `poll` may send one probe at a time,
 subject to pacing and congestion credit for its full size. The probe is a padded 1-RTT
-PING. The first probe tests the ceiling. An ACK raises the validated size. `MAX_PROBES`
+PING. The first probe tests the ceiling. An ACK raises the validated size.
+[`place.quic.pmtu_probes`](../operator-settings.md#place-quic-pmtu-probes)
 losses at a size rule out that size and larger ones. Subsequent probes bisect the
 remaining interval to byte precision. Probe loss neither reduces the congestion window
 nor starts a persistent congestion period (RFC 9000 §14.4).
 
-Below the ceiling, a converged search reports `PMTU_RAISE_TIMER` through `poll`. Expiry
+Below the ceiling, a converged search reports a wake after
+[`place.quic.reprobe_ns`](../operator-settings.md#place-quic-reprobe-ns) through `poll`. Expiry
 reopens the search above the validated size. At the ceiling the timer stops. A new peer IP
 address or persistent congestion above the base returns the MTU to base and restarts
 discovery. A change of port alone keeps the validated size. Frame space is the validated size less the header and AEAD tag. For 1-RTT,
@@ -216,7 +248,9 @@ Each holder keeps its backing alive and pays the charge in QUIC-9.
 `priority` sets stream priority. Streams and DATAGRAMs compete on
 `(urgency, order, then_high, then, turn)`, lexicographically lowest first. Urgency
 ranges from 0 to 7 and `then_high` from 0 to 1. An invalid value returns `Config`.
-Streams tied on all priority fields take turns. [MOQ-5](moq.md) defines the MoQ mapping.
+[`place.quic.stream_tie_order`](../operator-settings.md#place-quic-stream-tie-order)
+selects how streams tied on every priority field share the current packet.
+[MOQ-5](moq.md) defines the MoQ mapping.
 
 `Acked` means every send-side byte and the FIN have been acknowledged (RFC 9000 §3.1).
 `received` gives the largest received offset, including unread data. `set_identity`
@@ -331,7 +365,13 @@ The server derives a 32-byte key with HKDF-SHA256 from `token_key`, the salt and
 `"hirsel quic token" ‖ type`. It seals the original DCID followed by the issue time
 with ChaCha20-Poly1305 and a zero nonce. The AAD is `type ‖ salt ‖ address ‖ Retry SCID`.
 The server checks the binding using the presenting Initial's source IP and port and its
-DCID. A failed binding or an age past the token lifetime invalidates the token.
+DCID. A failed binding or an age past
+[`place.quic.retry_life`](../operator-settings.md#place-quic-retry-life) invalidates
+the token. The endpoint binds that lifetime and
+[`place.quic.retry_policy`](../operator-settings.md#place-quic-retry-policy) when
+it opens. Use `read_retry_settings` and `bind_retry` to configure them through a
+typed `quic.RetrySettings` document. Members that validate the same tokens use
+the same lifetime and token key.
 
 The server never sends NEW_TOKEN. A client accepts a valid NEW_TOKEN frame, acknowledges
 the packet carrying it and discards the token (RFC 9000 §§8.1.3 and 19.7).
@@ -375,11 +415,14 @@ backoff and persistent congestion. Recovery uses the peer's `max_ack_delay`. `cc
 selects NewReno or CUBIC with HyStart++. Pacing spreads a window over a smoothed RTT,
 subject to the pacer burst. `poll` reports `Wake` at the next paced send time.
 
-Under this profile, one ack-eliciting packet makes an ACK due at the next `poll`
-(RFC 9000 §§13.2.1–13.2.2). The endpoint advertises the profile `max_ack_delay`.
-It forgets the oldest received
-range when a new one would exceed its per-space ACK range limit and bounds the ranges it advertises
-by the same limit (RFC 9000 §13.2.3). NET-16 supplies received ECN marks. ACK_ECN
+Initial and Handshake acknowledge immediately. Application
+[`ack_every`](../operator-settings.md#place-quic-ack-every) (default 1) sets how many
+ack-eliciting packets make an ACK due at the next `poll` (RFC 9000 §§13.2.1–13.2.2).
+The endpoint advertises its local [`max_ack_delay`](../operator-settings.md#place-quic-max-ack-delay)
+and schedules a wake for the first packet's deadline. Reordering and CE can make an
+ACK immediate. It forgets the oldest received range when a new one would exceed
+[`place.quic.ack_ranges`](../operator-settings.md#place-quic-ack-ranges) and bounds the ranges
+it advertises by the same limit (RFC 9000 §13.2.3). NET-16 supplies received ECN marks. ACK_ECN
 validates the path under RFC 9000 §13.4.2. A validated CE increase elicits the loss
 response at most once per RTT. The endpoint does not implement L4S.
 
@@ -407,7 +450,9 @@ peer advertised `max_datagram_frame_size`.
 Its frame size is one type byte plus the length varint plus `framed_len`. Exceeding
 the peer's limit or the frame space of one empty 1-RTT packet (QUIC-1) gives
 `TooLarge(n)` with `n = framed_len` and sends nothing. Exceeding `send_bytes` gives
-`Limit`. An expired datagram still uncommitted to UDP is dropped and counted as
+`Limit`. The first poll sets the datagram deadline from
+[`place.quic.datagram_expiry`](../operator-settings.md#place-quic-datagram-expiry).
+An expired datagram still uncommitted to UDP is dropped and counted as
 `DatagramLate`. QUIC-9 defines its charge.
 
 A `DatagramTag` is the pair `(owner, tag)`. QUIC compares owners only for equality.

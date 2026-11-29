@@ -185,15 +185,16 @@ fn ended(mut c: Client, i: u64) -> Job {
 fn set_lifetime(mut c: Client, now_ns: u64, lifetime: u32) {
     let s: u64 = int.widen(lifetime)
     let life = s * 1000000000
-    let ahead = if life > MARGIN_NS {
-        life - MARGIN_NS
+    let margin = c.c.refresh_margin
+    let ahead = if life > margin {
+        life - margin
     } else {
         life / 2
     }
-    c.renewal = Due(now_ns + ahead)
+    c.renewal = Due(int.saturating_add(now_ns, ahead))
     if let Allocated(a) = c.state {
-        c.state = Allocated(Allocation(relayed: a.relayed, mapped: a.mapped, expires_ns: now_ns +
-            life))
+        c.state = Allocated(Allocation(relayed: a.relayed, mapped: a.mapped,
+            expires_ns: int.saturating_add(now_ns, life)))
     }
 }
 
@@ -218,12 +219,14 @@ fn succeeded(mut c: Client, i: u64, packet: Bytes, fields: List[stun_ice.Attr], 
             set_lifetime(mut c, now_ns, lifetime)
         },
         PermitJob(peer) => if let Some(p) = find_perm(c, peer) {
-            c.perms[p].phase = Installed(now_ns + PERMISSION_REFRESH_NS)
+            c.perms[p].phase = Installed(int.saturating_add(now_ns, PERMISSION_NS -
+                c.c.refresh_margin))
         },
         BindJob(number, _) => {
             for k in 0u64 .. list.len(c.chans) {
                 if chan_live(c.chans[k].phase) && c.chans[k].number == number {
-                    c.chans[k].phase = Bound(now_ns + CHANNEL_REFRESH_NS)
+                    c.chans[k].phase = Bound(int.saturating_add(now_ns, CHANNEL_NS -
+                        c.c.refresh_margin))
                 }
             }
         },

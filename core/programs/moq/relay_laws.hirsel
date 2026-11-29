@@ -130,7 +130,8 @@ type RelayRig {
 fn relay_endpoint_config(max_conns: u32) -> quic.EndpointConfig {
     let reset = result.unwrap(secret.seal(b"MOQ relay reset", "mac"))
     let token = result.unwrap(secret.seal(b"MOQ relay token", "kdf"))
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200, retry: Never,
+    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1200,
+        retry: quic.retry_defaults(Never), ack: quic.ack_defaults(), path: quic.path_defaults(),
         reset_key: take reset, token_key: take token, limits: quic.EndpointLimits(
         connections: max_conns, unvalidated: max_conns, datagram_bytes: 262144))
 }

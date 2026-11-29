@@ -92,8 +92,9 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
     host.random(random, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(random, mut token)
-    let config = quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1280, retry: Above(
-        8), reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
+    let config = quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: 1280,
+        retry: quic.retry_defaults(Above(8)), ack: quic.ack_defaults(), path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
         secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 128,
         unvalidated: 16, datagram_bytes: 65536))
     let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(Some(pins(

@@ -48,10 +48,10 @@ fn config(r: Random) -> quic.EndpointConfig {
     host.random(r, mut reset)
     let mut token: Bytes = list.with_capacity(32)
     host.random(r, mut token)
-    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: MTU, retry: Never,
-        reset_key: result.unwrap(secret.seal(take reset, "mac")), token_key: result.unwrap(
-        secret.seal(take token, "kdf")), limits: quic.EndpointLimits(connections: 1, unvalidated: 1,
-        datagram_bytes: 0))
+    quic.EndpointConfig(member: 0, members: 1, cid_len: 8, max_mtu: MTU, retry: quic.retry_defaults(
+        Never), ack: quic.ack_defaults(), path: quic.path_defaults(), reset_key: result.unwrap(
+        secret.seal(take reset, "mac")), token_key: result.unwrap(secret.seal(take token, "kdf")),
+        limits: quic.EndpointLimits(connections: 1, unvalidated: 1, datagram_bytes: 0))
 }
 
 fn transport() -> quic.TransportConfig {

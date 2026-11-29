@@ -4,12 +4,51 @@ pub type Controller = NewReno | Cubic
 
 pub type RetryPolicy: cross = Never | Always | Above(u32)
 
+pub type Retry: cross {
+    life_ns: u64,
+    policy: RetryPolicy,
+}
+
+pub type RetrySettings {
+    /// Default 10,000,000,000 nanoseconds. Zero refuses with RetryLife before opening.
+    /// A token can be used through this age. Address and connection-ID binding still apply.
+    retry_life: Option[u64],
+    /// Default Above half the unvalidated limit, or Never when that limit is zero.
+    /// Never and Always are also supported. Above at or above the unvalidated limit
+    /// refuses with RetryThreshold. Retry never changes the amplification bound.
+    retry_policy: Option[RetryPolicy],
+}
+
+pub type RetryError = RetryLife | RetryThreshold
+
+pub type AckPolicy: cross {
+    ack_every: u8,
+    max_ack_delay: u16,
+    ack_ranges: u8,
+}
+
+pub type AckSettings {
+    /// Default 1 packet. Application ACKs may wait for a second ack-eliciting packet.
+    /// A value outside 1 through 2 refuses with AckEvery. Initial and Handshake always ACK immediately.
+    ack_every: Option[u8],
+    /// Default 25 milliseconds. The local advertised limit is 0 through 16,383.
+    /// A value outside that range refuses with AckDelay. Zero makes application ACKs immediate.
+    max_ack_delay: Option[u16],
+    /// Default 64 retained packet-number ranges in each space. Values outside 1 through 64
+    /// refuse with AckRanges. Every connection must reserve the three range tables before use.
+    ack_ranges: Option[u8],
+}
+
+pub type AckError = AckEvery | AckDelay | AckRanges
+
 pub type EndpointConfig: cross {
     member: u16,
     members: u16,
     cid_len: u8,
     max_mtu: u16,
-    retry: RetryPolicy,
+    retry: Retry,
+    ack: AckPolicy,
+    path: PathPolicy,
     reset_key: Secret,
     token_key: Secret,
     limits: EndpointLimits
@@ -57,8 +96,9 @@ pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64)
 
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
 
-pub type QuicError = Config | Limit | Handshake(handshake.Error) | UnknownConnection | UnknownStream
-    | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
+pub type QuicError = Config | RetrySetting(RetryError) | AckSetting(AckError) | PathSetting(
+    PathError) | Capacity(Capacity) | Limit | Handshake(handshake.Error) | UnknownConnection
+    | UnknownStream | StreamState | StreamReset(u64) | TooLarge(u64) | Unsupported
 
 pub type DropReason: key = DatagramTooShort | SmallInitial | SmallUnsupportedVersion
     | VersionNegotiation | UnsupportedVersion | MalformedHeader | UnknownConnection | WrongPath
@@ -89,9 +129,11 @@ type Space {
     next: u64,
     sent: List[codec.AckRange],
     received: List[codec.AckRange],
+    received_limit: u64,
     discard_before: u64,
     largest: Option[u64],
     ack_pending: bool,
+    ack_due: Option[u64],
     /// An ACK went into a packet this poll staged: the next one of the poll repeats none.
     ack_staged: bool,
     crypto_in: Reassembly,
@@ -151,6 +193,8 @@ pub opaque type Connection {
     initial: Space,
     encrypted: Space,
     application: Space,
+    ack_wait_ns: u64,
+    local_ack_delay_ms: u64,
     tls: Option[handshake.Handshake],
     transport: TransportConfig,
     server_id: Option[handshake.Identity],
@@ -174,6 +218,8 @@ pub opaque type Connection {
     probing_only: bool,
     stream_packets: u64,
     mtu: PathMtu,
+    path: PathPolicy,
+    datagram_due: Option[u64],
     tx_payload: Bytes,
     rx_ack_ranges: List[codec.AckRange],
     ack_acked: List[u64],
@@ -184,7 +230,8 @@ fn inflight_capacity(send_bytes: u64) -> u64 {
     order.min(order.max((send_bytes + 1023) / 1024, 64), 256)
 }
 
-fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16) -> handshake.TransportParameters {
+fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16, max_ack_delay_ms: u64) ->
+    handshake.TransportParameters {
     let mut p = handshake.default_parameters(take local_id)
     p.max_idle_ms = int.widen(t.max_idle_ms)
     p.max_udp_payload = int.widen(mtu)
@@ -196,6 +243,7 @@ fn parameters(t: TransportConfig, take local_id: Bytes, mtu: u16) -> handshake.T
     p.initial_max_streams_uni = t.max_streams_uni
     p.max_datagram_frame = int.widen(t.max_datagram_frame)
     p.active_cid_limit = 8
+    p.max_ack_delay_ms = max_ack_delay_ms
     p.reset_stream_at = true
     take p
 }
@@ -211,8 +259,17 @@ fn protocols(t: TransportConfig) -> List[Bytes] {
 fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, take local_id: Bytes,
     take initial_id: Bytes, take original_id: Bytes, take peer_id: Bytes,
     take transport: TransportConfig, take server_id: Option[handshake.Identity], mtu: u16,
-    now: u64) -> Result[Connection, QuicError] {
-    let mut initial = new_space()
+    ack: AckPolicy, path: PathPolicy, now: u64) -> Result[Connection, QuicError] {
+    let ranges: u64 = int.widen(ack.ack_ranges)
+    let mut initial = new_space(ranges) ?=> Capacity
+    let encrypted = new_space(ranges) ?=> Capacity
+    let application = new_space(ranges) ?=> Capacity
+    let ms: u64 = int.widen(ack.max_ack_delay)
+    let wait_ns = if ack.ack_every == 2 {
+        ms * 1000000
+    } else {
+        0u64
+    }
     let Ok(take initial_schedule) = schedule.quic_initial(side, initial_id) else {
         return Error(Config)
     }
@@ -233,15 +290,16 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
     recovery.reserve_application(mut rec, cap)
     let mut c = Connection(handle: handle, side: side, peer: peer, local_id: take local_id,
         initial_id: take initial_id, original_id: take original_id, retry_source: None,
-        peer_id: take peer_id, authenticated: false, initial: take initial, encrypted: new_space(),
-        application: new_space(), tls: None, transport: take transport, server_id: take server_id,
+        peer_id: take peer_id, authenticated: false, initial: take initial,
+        encrypted: take encrypted, application: take application, ack_wait_ns: wait_ns,
+        local_ack_delay_ms: ms, tls: None, transport: take transport, server_id: take server_id,
         params: None, peer_pin: None, handshake_done: false, done_acked: false, life: Open,
-        deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(),
-        reset: b"", peer_reset: None, validated: !server, path_received: 0, path_sent: 0,
-        keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0, mtu: base_mtu(),
-        tx_payload: list.with_capacity(order.max(int.widen(mtu), BASE_MTU)),
-        rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(order.min(cap, 128)),
-        ack_lost: list.with_capacity(16))
+        deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(
+        path.stream_tie_order), reset: b"", peer_reset: None, validated: !server, path_received: 0,
+        path_sent: 0, keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0,
+        mtu: base_mtu(), path: path, datagram_due: None, tx_payload: list.with_capacity(order.max(
+        int.widen(mtu), BASE_MTU)), rx_ack_ranges: list.with_capacity(64),
+        ack_acked: list.with_capacity(order.min(cap, 128)), ack_lost: list.with_capacity(16))
     refresh_idle(mut c, now)
     Ok(take c)
 }

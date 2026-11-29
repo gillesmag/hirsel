@@ -81,19 +81,19 @@ fn sent_datagram(mut st: Streams, seq: u64) {
     }
 }
 
-/// QUIC-6: a datagram the window has not let out within one smoothed RTT of the first
-/// poll that saw it is dropped and counted, not queued on.
-fn expire_datagrams(mut st: Streams, now: u64, rtt: u64) {
+/// A blocked datagram keeps its first deadline. Expiry frees its entire reservation.
+fn expire_datagrams(mut st: Streams, now: u64, duration: u64) {
     let mut i = 0u64
     while i < list.len(st.datagrams) {
-        if let None = st.datagrams[i].born {
-            st.datagrams[i].born = Some(now)
+        let due = match st.datagrams[i].expires {
+            Some(at) => at,
+            None => {
+                let at = deadline_after(now, duration)
+                st.datagrams[i].expires = Some(at)
+                at
+            },
         }
-        let late = match st.datagrams[i].born {
-            Some(at) => now > at && now - at > rtt,
-            None => false,
-        }
-        if late {
+        if now > due {
             st.held -= st.datagrams[i].charge
             st.datagrams_late += 1
             st.datagrams_late_total += 1
@@ -104,6 +104,16 @@ fn expire_datagrams(mut st: Streams, now: u64, rtt: u64) {
             i += 1
         }
     }
+}
+
+fn datagram_wake(st: Streams) -> Option[u64] {
+    let mut due: Option[u64] = None
+    for d in st.datagrams {
+        if let Some(at) = d.expires {
+            due = earliest(due, int.checked_add(at, 1u64))
+        }
+    }
+    due
 }
 
 /// Remove every datagram of `owner` from `l`, only those tagged `tag` when it is given;
@@ -164,7 +174,7 @@ fn queue_datagram(mut st: Streams, take data: FramedSlice, p: PriorityKey, tag: 
         return Error(Limit)
     }
     list.push(mut st.datagrams, QueuedDatagram(data: take data, priority: p, tag: tag,
-        seq: st.datagram_seq, turn: st.turn, born: None, charge: charge))
+        seq: st.datagram_seq, turn: st.turn, expires: None, charge: charge))
     st.datagram_seq += 1
     st.turn += 1
     st.held += charge

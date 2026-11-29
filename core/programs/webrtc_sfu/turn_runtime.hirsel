@@ -13,7 +13,7 @@ pub type Start: send {
     listen: Addr,
     master: Secret,
     nonce: Secret,
-    plan: signal.RelayPlan,
+    config: turn.RelayConfig,
     sockets: signal.RelaySocketPlan,
     revokes: Receiver[signal.RelayRevoke],
     // Signals that the UDP and TCP listeners, allocation pool and relay are ready.
@@ -22,9 +22,9 @@ pub type Start: send {
 }
 
 /// The task reservation for protocol work, sockets and receive buffers.
-pub fn reserve_bytes(sockets: signal.RelaySocketPlan) -> u64 {
+pub fn reserve_bytes(sockets: signal.RelaySocketPlan, streams: u32) -> u64 {
     let udp_readers = signal.relay_allocation_limit(sockets) + 1u64
-    let tcp_readers: u64 = int.widen(turn.DEFAULT_STREAMS)
+    let tcp_readers: u64 = int.widen(streams)
     RELAY_WORK_BYTES + signal.relay_socket_bytes(sockets) + udp_readers * (datagram_reader_bytes(
         signal.relay_udp_options(sockets)) + DATAGRAM_FORWARD_BYTES) + tcp_readers *
         STREAM_TASK_BYTES
@@ -349,7 +349,8 @@ fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) waits {
 /// stream messages dropped before their first byte due to back-pressure.
 pub fn run(take s: Start) -> Result[u64, turn.TurnError] waits {
     let Start(net: n, clock, random, tasks, out, listen: at, master: take master, nonce: take nonce,
-        plan: take plan, sockets, revokes: take revokes, ready: take ready, until) = take s
+        config: take config, sockets, revokes: take revokes, ready: take ready, until) = take s
+    turn.check_relay(config)?
     let options = signal.relay_udp_options(sockets)
     let Ok((take server_socket, local)) = host.udp_bind(n, at, options) else {
         say(out, "relay cannot bind its UDP port")
@@ -369,7 +370,6 @@ pub fn run(take s: Start) -> Result[u64, turn.TurnError] waits {
         map.insert(mut spare, pool_addrs[i], datagram_socket(take socket))
         i += 1
     }
-    let config = signal.relay_config(plan)?
     let relay = turn.relay(take config, random, take master, take nonce, take pool_addrs)?
     let (to, inbox): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(128)
     let server = start_datagrams(tasks, datagram_socket(take server_socket), options, Server, to)?

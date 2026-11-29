@@ -242,8 +242,13 @@ fn admit(mut e: Endpoint, now: u64, from: Addr, ecn: u8, mut credit: u64, h: cod
         }
     }
     let mut c = match new_connection(ConnectionHandle(0), Server, from, draw_local_id(e), clone(
-        dcid), take original, span(wire, h.source), take t, Some(take id), e.config.max_mtu, now) {
+        dcid), take original, span(wire, h.source), take t, Some(take id), e.config.max_mtu,
+        e.config.ack, e.config.path, now) {
         Ok(take c) => take c,
+        Error(Capacity(_)) => {
+            dropped(mut e.drops, ReceiveBuffer)
+            return
+        },
         Error(_) => return,
     }
     c.reset = reset_token(e.config.reset_key, c.local_id)

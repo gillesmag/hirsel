@@ -1,8 +1,44 @@
 /// QUIC-4 Retry tokens carry their type octet first.
 const TOKEN_RETRY: u8 = 0x01
 
-/// QUIC-4's Retry token lifetime, in nanoseconds.
-const RETRY_LIFETIME: u64 = 10000000000
+const DEFAULT_RETRY_LIFE: u64 = 10000000000
+
+pub fn retry_defaults(policy: RetryPolicy) -> Retry {
+    Retry(life_ns: DEFAULT_RETRY_LIFE, policy: policy)
+}
+
+pub fn read_retry_settings(input: Bytes, limits: std.data.Limits) -> Result[RetrySettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[RetrySettings] = std.data.witness("quic")
+    std.data.decode(witness, input, limits)
+}
+
+pub fn bind_retry(settings: RetrySettings, unvalidated: u32) -> Result[Retry, RetryError] {
+    let policy: RetryPolicy = match settings.retry_policy {
+        Some(choice) => choice,
+        None if unvalidated == 0 => Never,
+        None => Above(unvalidated / 2),
+    }
+    let life_ns = match settings.retry_life {
+        Some(life) => life,
+        None => DEFAULT_RETRY_LIFE,
+    }
+    let retry = Retry(life_ns, policy)
+    check_retry(retry, unvalidated)?
+    Ok(retry)
+}
+
+fn check_retry(retry: Retry, unvalidated: u32) -> Result[(), RetryError] {
+    if retry.life_ns == 0 {
+        return Error(RetryLife)
+    }
+    if let Above(n) = retry.policy {
+        if n >= unvalidated {
+            return Error(RetryThreshold)
+        }
+    }
+    Ok(())
+}
 
 /// type ‖ salt(16) ‖ sealed(original DCID up to 20 ‖ issued 8 ‖ tag 16). Anything longer
 /// is refused before a key is derived, so a hostile token costs no HKDF.
@@ -76,7 +112,8 @@ fn seal_retry(r: Random, key: Secret, from: Addr, scid: Bytes, odcid: Bytes, now
 
 /// The original DCID, when `token` is a Retry token for `from` and `scid` that has not
 /// outlived QUIC-4's Retry lifetime.
-fn open_retry(key: Secret, token: Bytes, from: Addr, scid: Bytes, now: u64) -> Option[Bytes] {
+fn open_retry(key: Secret, token: Bytes, from: Addr, scid: Bytes, now: u64, life_ns: u64) -> Option[
+    Bytes] {
     let n = list.len(token)
     if n < 17 + 8 + 16 || n > TOKEN_MAX || token[0] != TOKEN_RETRY {
         return None
@@ -95,7 +132,7 @@ fn open_retry(key: Secret, token: Bytes, from: Addr, scid: Bytes, now: u64) -> O
         return None
     }
     let issued: u64 = list.word_be(plain, p - 8)
-    if now < issued || now - issued > RETRY_LIFETIME {
+    if now < issued || now - issued > life_ns {
         return None
     }
     Some(clone(list.slice(plain, 0, p - 8)))
@@ -107,14 +144,14 @@ fn check_token(e: Endpoint, now: u64, from: Addr, token: Bytes, dcid: Bytes) -> 
     if list.len(token) == 0 || token[0] != TOKEN_RETRY {
         return NoToken
     }
-    match open_retry(e.config.token_key, token, from, dcid, now) {
+    match open_retry(e.config.token_key, token, from, dcid, now, e.config.retry.life_ns) {
         Some(take odcid) if list.len(odcid) >= 8 && list.len(odcid) <= 20 => Retried(take odcid),
         _ => Invalid,
     }
 }
 
 fn retry_due(e: Endpoint) -> bool {
-    match e.config.retry {
+    match e.config.retry.policy {
         Never => false,
         Always => true,
         Above(n) => e.unconfirmed >= int.widen(n),

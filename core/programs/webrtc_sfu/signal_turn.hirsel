@@ -8,7 +8,8 @@ pub type RelayPlan: send {
     realm: Bytes,
     lifetime_s: u32,
     media: List[turn.Allow],
-    host: List[Ip]
+    host: List[Ip],
+    settings: Option[turn.RelaySettings]
 }
 
 /// The UDP allocation pool and the receive window on each relay socket.
@@ -106,16 +107,30 @@ pub fn relay_policy(plan: RelayPlan) -> turn.PeerPolicy {
     turn.PeerPolicy(deny: take deny, allow: take allow, local: take local)
 }
 
-/// The relay place's config: relay_defaults with the plan's realm and policy, and
-/// credential_max_s equal to the plan's lifetime_s. Config for an empty media list (a
-/// relay that could relay to nothing) or a zero lifetime.
+/// Bind the relay Place's settings and its separate peer grant before startup.
 pub fn relay_config(plan: RelayPlan) -> Result[turn.RelayConfig, turn.TurnError] {
     if plan.lifetime_s == 0 || list.len(plan.media) == 0 {
         return Error(Config)
     }
-    let mut c = turn.relay_defaults(copied(plan.realm))
-    c.credential_max_s = plan.lifetime_s
+    let mut c = match plan.settings {
+        Some(settings) => {
+            let mut terms = turn.relay_config(plan.realm, settings)
+            if settings.credential_max_s == None {
+                terms.credential_max_s = plan.lifetime_s
+            }
+            take terms
+        },
+        None => {
+            let mut terms = turn.relay_defaults(plan.realm)
+            terms.credential_max_s = plan.lifetime_s
+            take terms
+        },
+    }
+    if c.credential_max_s < plan.lifetime_s {
+        return Error(RelaySetting(CredentialLifetime))
+    }
     c.policy = relay_policy(plan)
+    turn.check_relay(c)?
     Ok(c)
 }
 

@@ -23,6 +23,13 @@ pub fn live_connections(e: Endpoint) -> u64 {
     e.live
 }
 
+pub fn ack_history_refuses_short_limit(take ranges: u64) -> bool {
+    if let Error(short) = new_space(ranges) {
+        return short.requested >= 1024
+    }
+    false
+}
+
 /// Read a STREAMS_BLOCKED frame from the last opened 1-RTT packet.
 pub fn received_streams_blocked(e: Endpoint) -> Option[(bool, u64)] {
     let mut frames = result.unwrap(codec.frames(e.plain, codec.Span(at: 0, len: list.len(e.plain)),

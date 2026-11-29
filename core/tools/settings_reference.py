@@ -107,9 +107,10 @@ def local_reference():
     return "".join(rows).encode()
 
 
-def optional_reference(path, record_name, prefix, owner, boundary="at open"):
+def optional_reference(path, record_name, prefix, owner, boundary="at open", qualified=None):
     source = (ROOT / path).read_text()
-    record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
+    header = re.search(rf"^pub type {record_name}(?:: send)? \{{", source, re.M)
+    record = source[header.end():].split("}", 1)[0]
     sections = []
     description = []
     for line in map(str.strip, record.splitlines()):
@@ -120,7 +121,7 @@ def optional_reference(path, record_name, prefix, owner, boundary="at open"):
             if not field or not description:
                 raise ValueError(f"undocumented setting at {path}: {line}")
             name, kind = field.groups()
-            key = f"{prefix}.{name}"
+            key = (qualified or {}).get(name, f"{prefix}.{name}")
             anchor = key.replace("_", "-").replace(".", "-")
             sections.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                             f'{owner} binds this `{kind}` {boundary}. {" ".join(description)}\n')
@@ -230,6 +231,20 @@ def network_reference():
     return "".join(rows).encode()
 
 
+def transport_references():
+    quic = "core/programs/quic/connection.hirsel"
+    return b"".join(optional_reference(*declaration) for declaration in (
+        (quic, "RetrySettings", "place.quic", "QUIC", "at endpoint creation"),
+        (quic, "AckSettings", "place.quic", "QUIC", "at endpoint creation"),
+        ("core/programs/quic/mtu.hirsel", "PathSettings", "place.quic", "QUIC",
+         "at endpoint creation"),
+        ("core/programs/turn/client.hirsel", "ClientSettings", "place.turn.client",
+         "TURN", "at client creation", {"refresh_margin": "place.turn.refresh_margin"}),
+        ("core/programs/turn/relay.hirsel", "RelaySettings", "place.turn", "TURN",
+         "at relay creation"),
+    ))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -242,7 +257,7 @@ def main():
         (ROOT / "docs/operator-settings.md",
          generate(compiler, runtime) + store_reference() + local_reference() +
          place_references() + dtls_reference() + replay_reference() + client_host_reference()
-         + network_reference()),
+         + network_reference() + transport_references()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

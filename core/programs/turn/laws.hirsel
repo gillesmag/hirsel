@@ -779,6 +779,96 @@ fn retransmit_schedule() -> Result[(), turn.TurnError] {
     schedule(Stream, rnd)
 }
 
+fn require_client_refusal(c: turn.ClientConfig, field: turn.ClientSettingsError) {
+    if let Error(ClientSetting(reason)) = turn.client(c, SERVER, username(), user_password()) {
+        if reason == field {
+            return
+        }
+    }
+    fail("TURN did not refuse the invalid client setting at open")
+}
+
+fn client_channel_budget(take c: turn.ClientConfig) -> bool {
+    match turn.client(c, SERVER, username(), user_password()) {
+        Error(Capacity(short)) => short.requested >= 65536,
+        _ => false,
+    }
+}
+
+/// Check the typed bounds, then observe the override on both the initial request and the
+/// allocation renewal schedule. The channel table needs at least 16 bytes per binding.
+@test
+fn client_settings_before_transaction(tasks: Tasks) -> Result[(), turn.TurnError] waits {
+    let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    for input in[b"turn.ClientSettings(transport: Some(UnknownTransport))",
+        b"turn.ClientSettings(family: Some(UnknownFamily))"] {
+        if let Error(std.data.DataError(reason: Invalid(_), ..)) = turn.read_client_settings(input,
+            doc_limits) {} else {
+            fail("an unsupported transport or family must refuse at decode")
+        }
+    }
+    let settings = result.unwrap(turn.read_client_settings(
+        b"turn.ClientSettings(rto_ms: Some(250), refresh_margin: Some(90000000000))", doc_limits))
+    let c = turn.client_config(settings)
+    let mut bad = c
+    bad.rto_ms = 0
+    require_client_refusal(bad, InitialRto)
+    bad = c
+    bad.rc = 0
+    require_client_refusal(bad, RetryCount)
+    bad.rc = 33
+    require_client_refusal(bad, RetryCount)
+    bad = c
+    bad.rm = 0
+    require_client_refusal(bad, RetryTail)
+    bad = c
+    bad.rto_ms = 4294967295u32
+    bad.rc = 32
+    require_client_refusal(bad, RetryDuration)
+    bad = c
+    bad.transport = Stream
+    bad.ti_ms = 0
+    require_client_refusal(bad, StreamTime)
+    bad = c
+    bad.channels = 0
+    require_client_refusal(bad, ChannelCount)
+    bad.channels = 4097
+    require_client_refusal(bad, ChannelCount)
+    bad = c
+    bad.payload_max = 0
+    require_client_refusal(bad, PayloadMax)
+    bad.payload_max = 65457
+    require_client_refusal(bad, PayloadMax)
+    bad.transport = Stream
+    bad.payload_max = 65505
+    require_client_refusal(bad, PayloadMax)
+    bad = c
+    bad.refresh_margin = 0
+    require_client_refusal(bad, RefreshMargin)
+    bad.refresh_margin = 300 * S
+    require_client_refusal(bad, RefreshMargin)
+    bad = c
+    bad.channels = 4096
+    let reservation = task.spawn(tasks, bytes 16384, bad, client_channel_budget)
+    if !result.unwrap(task.join(take reservation)) {
+        fail("the 4096-channel table cannot be funded by 16384 bytes")
+    }
+    let rnd = provide.random(372)
+    let mut sender = turn.client(c, SERVER, username(), user_password())?
+    let _ = first_request(mut sender, at(1000), rnd)?
+    let mut wire = buffer(512)
+    if wake_of(turn.poll(mut sender, at(1001), rnd, mut wire)?) != 1250 * MS {
+        fail("the configured 250 ms retry did not change the first wake")
+    }
+    let mut relay = relay_for(config(), 373)
+    let mut client = turn.client(c, SERVER, username(), user_password())?
+    if wake_of(drive(mut client, mut relay, at(1000), rnd)?) != 511 * S {
+        fail("the configured 90 s margin did not set the renewal deadline")
+    }
+    Ok(())
+}
+
 fn allocated_at(lifetime_s: u32, rnd: Random) -> Result[u64, turn.TurnError] {
     let mut c = config()
     c.nonce_s = 86400

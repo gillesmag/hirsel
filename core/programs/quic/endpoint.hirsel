@@ -186,11 +186,9 @@ pub fn endpoint(r: Random, take c: EndpointConfig, take server: Option[(handshak
     if c.limits.unvalidated > c.limits.connections {
         return Error(Config)
     }
-    if let Above(n) = c.retry {
-        if n >= c.limits.unvalidated {
-            return Error(Config)
-        }
-    }
+    check_retry(c.retry, c.limits.unvalidated) ?=> RetrySetting
+    check_ack_settings(c.ack) ?=> AckSetting
+    check_path_settings(c.path) ?=> PathSetting
     Ok(Endpoint(random: r, config: take c, server: take server, connections: list.new(),
         handle_slots: map.new(), free_slots: list.new(), ready_head: NO_SLOT, ready_tail: NO_SLOT,
         ready_len: 0, ready_prev: list.new(), ready_next: list.new(), in_ready: list.new(),
@@ -321,6 +319,8 @@ fn wake_deadline(c: Connection) -> Option[u64] {
     let mut first = c.wake
     first = earliest(first, path_wake(c))
     first = earliest(first, mtu_wake(c))
+    first = earliest(first, c.application.ack_due)
+    first = earliest(first, c.datagram_due)
     first
 }
 
@@ -429,7 +429,7 @@ pub fn connect(mut e: Endpoint, now: u64, to: Addr, take name: String, take pins
     let handle = reserve_handle(e)?
     let original = random_id(e.random, 8)
     let mut c = new_connection(handle, Client, to, draw_local_id(e), clone(original), clone(
-        original), take original, take t, None, e.config.max_mtu, now)?
+        original), take original, take t, None, e.config.max_mtu, e.config.ack, e.config.path, now)?
     start_client(mut c, e.random, e.config.max_mtu, take name, take pins, take identity)?
     add_connection(mut e, take c)
     Ok(handle)

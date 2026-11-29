@@ -242,7 +242,11 @@ fn commit_space(mut s: Space, p: StagedPacket) {
     } else {
         s.crypto_committed = p.crypto_end
     }
-    s.ack_pending = s.ack_pending && !p.ack
+    if p.ack && s.ack_staged {
+        s.ack_pending = false
+        s.ack_due = None
+        s.ack_staged = false
+    }
     if p.path {
         list.clear(mut s.path_out)
     }

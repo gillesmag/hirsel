@@ -49,7 +49,7 @@ fn connection_room(st: Streams) -> u64 {
 }
 
 /// Lowest priority tuple first, followed by the earlier turn (QUIC-1).
-fn next_stream(st: Streams) -> Option[u64] {
+fn next_stream(st: Streams, preferred: Option[u64]) -> Option[u64] {
     let room = connection_room(st)
     let mut best: Option[u64] = None
     for i in 0u64 .. list.len(st.list) {
@@ -58,7 +58,7 @@ fn next_stream(st: Streams) -> Option[u64] {
                 let mut better = true
                 if let Some(b) = best {
                     if let Some(other) = st.list[b].send {
-                        better = goes_before(s, other)
+                        better = goes_before(s, other, preferred == Some(i), preferred == Some(b))
                     }
                 }
                 if better {
@@ -70,7 +70,11 @@ fn next_stream(st: Streams) -> Option[u64] {
     best
 }
 
-fn goes_before(a: Send, b: Send) -> bool {
+fn goes_before(a: Send, b: Send, lead_a: bool, lead_b: bool) -> bool {
+    if lead_a != lead_b && a.priority.urgency_and_then_high == b.priority.urgency_and_then_high &&
+        a.priority.order == b.priority.order && a.priority.then == b.priority.then {
+        return lead_a
+    }
     ranks_before(a.priority, a.turn, b.priority, b.turn)
 }
 
@@ -310,8 +314,9 @@ fn fill_streams(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Byte
         return false
     }
     control_frames(mut st, is_confirmed, cap, mut payload, mut frames)
+    let mut preferred: Option[u64] = None
     while cap - list.len(payload) > 4 {
-        let stream = next_stream(st)
+        let stream = next_stream(st, preferred)
         let datagram_first: Option[u64] = match (stream, next_datagram(st)) {
             (_, None) => None,
             (None, Some(k)) => Some(k),
@@ -338,6 +343,9 @@ fn fill_streams(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Byte
         }
         if !write_stream_frame(mut st, i, cap, mut payload, mut frames) {
             return true
+        }
+        if st.tie_order == PacketBurst {
+            preferred = Some(i)
         }
     }
     true

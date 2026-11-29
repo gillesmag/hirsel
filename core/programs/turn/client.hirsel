@@ -4,12 +4,6 @@ pub const HEADROOM: u64 = 48
 
 const MS_NS: u64 = 1000000
 
-const MARGIN_NS: u64 = 60000000000
-
-const PERMISSION_REFRESH_NS: u64 = PERMISSION_NS - MARGIN_NS
-
-const CHANNEL_REFRESH_NS: u64 = CHANNEL_NS - MARGIN_NS
-
 const FIRST_CHANNEL: u16 = 0x4000
 
 const LAST_CHANNEL: u16 = 0x4fff
@@ -25,7 +19,64 @@ pub type ClientConfig {
     rc: u8,
     rm: u8,
     ti_ms: u32,
-    channels: u16
+    channels: u16,
+    payload_max: u32,
+    refresh_margin: u64
+}
+
+pub type ClientSettings {
+    /// Default Datagram. The other supported transport is Stream.
+    transport: Option[Transport],
+    /// Default V4. V6 requests an IPv6 allocation.
+    family: Option[Family],
+    /// Default 600 seconds. Zero requests the server's default allocation lifetime.
+    lifetime_s: Option[u32],
+    /// Default 500 milliseconds. A datagram client must use a positive base RTO.
+    /// Zero refuses with InitialRto and an unrepresentable schedule with RetryDuration.
+    rto_ms: Option[u32],
+    /// Default 7 sends. A datagram client needs 1 through 32 sends or it refuses with RetryCount.
+    rc: Option[u8],
+    /// Default 16 RTOs after the final datagram send. Zero refuses with RetryTail.
+    rm: Option[u8],
+    /// Default 39,500 milliseconds. Zero on Stream refuses with StreamTime.
+    ti_ms: Option[u32],
+    /// Default 64 simultaneous channel bindings. Outside 1 to 4,096 refuses with ChannelCount.
+    /// The channel table must fit the client's budget before opening.
+    channels: Option[u16],
+    /// Default 65,000 bytes. Zero, more than 65,456 on Datagram, or more than 65,504 on
+    /// Stream refuses with PayloadMax. Send indications must fit even with IPv6 and padding.
+    payload_max: Option[u32],
+    /// Default 60,000,000,000 nanoseconds. Zero or a lead at least as long as the fixed
+    /// 300-second permission lifetime refuses with RefreshMargin. An allocation grant
+    /// at or below the margin refreshes after half its own lifetime.
+    refresh_margin: Option[u64],
+}
+
+pub type ClientSettingsError: key = InitialRto | RetryCount | RetryTail | StreamTime | ChannelCount
+    | PayloadMax | RetryDuration | RefreshMargin
+
+pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[ClientSettings] = std.data.witness("turn")
+    std.data.decode(witness, input, limits)
+}
+
+fn defaulted[T: plain](supplied: Option[T], default_value: T) -> T {
+    match supplied {
+        Some(value) => value,
+        None => default_value,
+    }
+}
+
+pub fn client_config(settings: ClientSettings) -> ClientConfig {
+    let d = client_defaults()
+    ClientConfig(transport: defaulted(settings.transport, d.transport), family: defaulted(
+        settings.family, d.family), lifetime_s: defaulted(settings.lifetime_s, d.lifetime_s),
+        rto_ms: defaulted(settings.rto_ms, d.rto_ms), rc: defaulted(settings.rc, d.rc),
+        rm: defaulted(settings.rm, d.rm), ti_ms: defaulted(settings.ti_ms, d.ti_ms),
+        channels: defaulted(settings.channels, d.channels), payload_max: defaulted(
+        settings.payload_max, d.payload_max), refresh_margin: defaulted(settings.refresh_margin,
+        d.refresh_margin))
 }
 
 pub type Allocation {
@@ -145,22 +196,60 @@ pub opaque type Client {
 
 pub fn client_defaults() -> ClientConfig {
     ClientConfig(transport: Datagram, family: V4, lifetime_s: 600, rto_ms: 500, rc: 7, rm: 16,
-        ti_ms: 39500, channels: 64)
+        ti_ms: 39500, channels: 64, payload_max: 65000, refresh_margin: 60000000000)
+}
+
+fn check_client(c: ClientConfig) -> Result[(), ClientSettingsError] {
+    if c.channels == 0 || c.channels > 4096 {
+        return Error(ChannelCount)
+    }
+    if c.refresh_margin == 0 || c.refresh_margin >= PERMISSION_NS {
+        return Error(RefreshMargin)
+    }
+    // IPv6 XOR-PEER-ADDRESS plus the DATA header needs 28 message bytes.
+    // The datagram also needs the 20-byte STUN header. Both pad DATA to four bytes.
+    let framed_max = if c.transport == Datagram {
+        (65507u32 - 48) & 0xfffffffcu32
+    } else {
+        (65535u32 - 28) & 0xfffffffcu32
+    }
+    if c.payload_max == 0 || c.payload_max > framed_max {
+        return Error(PayloadMax)
+    }
+    if c.transport == Stream {
+        if c.ti_ms == 0 {
+            return Error(StreamTime)
+        }
+        return Ok(())
+    }
+    if c.rto_ms == 0 {
+        return Error(InitialRto)
+    }
+    if c.rc == 0 || c.rc > 32 {
+        return Error(RetryCount)
+    }
+    if c.rm == 0 {
+        return Error(RetryTail)
+    }
+    let rto: u64 = int.widen(c.rto_ms)
+    let tail: u64 = int.widen(c.rm)
+    let shift: u64 = int.widen(c.rc - 1)
+    if int.checked_mul(rto * MS_NS, (1u64 << shift) - 1 + tail) == None {
+        return Error(RetryDuration)
+    }
+    Ok(())
 }
 
 /// password is the long-term password as a Secret with `digest`.
 pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password: Secret) -> Result[
     Client, TurnError] {
     let n = list.len(username)
-    if n == 0 || n > 763 || c.rc == 0 || c.channels == 0 || c.channels > 4096 {
+    if n == 0 || n > 763 {
         return Error(Config)
     }
-    if c.transport == Datagram && c.rto_ms == 0 || c.transport == Stream && c.ti_ms == 0 {
-        return Error(Config)
-    }
-    if c.transport == Datagram && c.rc > 32 {
-        return Error(Config)
-    }
+    check_client(c) ?=> ClientSetting
+    let mut chans: List[Chan] = list.new()
+    list.try_reserve(mut chans, int.widen(c.channels)) ?=> Capacity
     let mut scratch: Bytes = list.new()
     list.try_reserve(mut scratch, REQUEST_MAX) ?=> Capacity
     list.fill(mut scratch, REQUEST_MAX, 0)
@@ -168,7 +257,7 @@ pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password
         realm: list.new(), nonce: list.new(), algorithms: list.new(), seen_algorithms: false,
         anonymity: false, algorithm: Md5, key: None, key_realm: list.new(), derivations: 0,
         state: Allocating, started: false, last_ns: 0, txs: list.new(), renewal: Due(0),
-        perms: list.new(), chans: list.new(), ind_high: 0, ind_low: 0, close_pending: false,
+        perms: list.new(), chans: take chans, ind_high: 0, ind_low: 0, close_pending: false,
         discards: ClientDiscards(malformed: 0, stray: 0, tampered: 0, unauthenticated: 0,
         unbound_channel: 0, refused: 0), scratch: take scratch))
 }
@@ -265,7 +354,7 @@ fn find_perm(c: Client, peer: Addr) -> Option[u64] {
     None
 }
 
-/// Install a permission for peer's IP, refreshed every 240 s while the client lives.
+/// Install and refresh a permission for peer's IP while the client lives.
 pub fn permit(mut c: Client, peer: Addr, now: Now) -> Result[(), TurnError] {
     ready(mut c, now)?
     if let Some(_) = find_perm(c, peer) {
@@ -368,7 +457,9 @@ pub fn send_to(mut c: Client, peer: Addr, mut slot: Bytes, lo: u64, hi: u64) -> 
     if !allocated(c) {
         return Error(NotAllocated)
     }
-    if lo < HEADROOM || hi < lo || hi + 3 > list.len(slot) || hi - lo > 65000 {
+    let payload_max: u64 = int.widen(c.c.payload_max)
+    if lo < HEADROOM || hi < lo || int.saturating_add(hi, 3) > list.len(slot) || hi - lo >
+        payload_max {
         return Error(Config)
     }
     let Some(p) = find_perm(c, peer) else {
@@ -541,9 +632,9 @@ fn tx_due(c: Client, tx: Tx) -> u64 {
     if tx.fresh {
         0
     } else if tx.sends < sends_max(c) {
-        tx.start_ns + send_offset(c, tx.sends)
+        int.saturating_add(tx.start_ns, send_offset(c, tx.sends))
     } else {
-        tx.start_ns + deadline(c)
+        int.saturating_add(tx.start_ns, deadline(c))
     }
 }
 

@@ -17,7 +17,7 @@ fn start_client(mut c: Connection, random: Random, mtu: u16, take name: String, 
     handshake.Pin], take identity: Option[handshake.Identity]) -> Result[(), QuicError] {
     let config = handshake.ClientConfig(name: string.into_bytes(take name), protocols: protocols(
         c.transport), pins: take pins, identity: take identity, group: X25519,
-        parameters: parameters(c.transport, clone(c.local_id), mtu))
+        parameters: parameters(c.transport, clone(c.local_id), mtu, c.local_ack_delay_ms))
     match handshake.start_client(random, take config) {
         Ok((take h, take flight)) => {
             c.tls = Some(take h)
@@ -33,7 +33,7 @@ fn accept_tls(mut c: Connection, random: Random, mtu: u16, ids: handshake.PeerCo
     let Some(take identity) = replace(mut c.server_id, None) else {
         return Error(LocalFailure)
     }
-    let mut p = parameters(c.transport, clone(c.local_id), mtu)
+    let mut p = parameters(c.transport, clone(c.local_id), mtu, c.local_ack_delay_ms)
     p.original_destination = Some(clone(c.original_id))
     p.retry_source = clone(c.retry_source)
     if list.len(c.reset) == 16 {

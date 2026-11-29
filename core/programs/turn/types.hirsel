@@ -19,9 +19,9 @@ pub type Poll = Send(u64) | WakeAt(u64) | Close(u64) | Idle
 
 pub type Failure = Local | Rejected(u16) | Timeout | Credentials | Mismatch | Disconnected
 
-pub type TurnError = Config | Clock | Closed(Failure) | NotAllocated | Unpermitted(Addr)
-    | ChannelsFull | StreamsFull | Framing | Wire(stun_ice.Error) | Secret(SecretError) | Mac(
-    MacError) | Capacity(Capacity)
+pub type TurnError = Config | ClientSetting(ClientSettingsError) | RelaySetting(RelaySettingsError)
+    | Clock | Closed(Failure) | NotAllocated | Unpermitted(Addr) | ChannelsFull | StreamsFull
+    | Framing | Wire(stun_ice.Error) | Secret(SecretError) | Mac(MacError) | Capacity(Capacity)
 
 /// The local UDP address a datagram arrived on, or an accepted stream connection.
 pub type Ingress: key = Udp(Addr) | Stream(u64)

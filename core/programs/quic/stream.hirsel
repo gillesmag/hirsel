@@ -124,7 +124,7 @@ type QueuedDatagram {
     tag: DatagramTag,
     seq: u64,
     turn: u64,
-    born: Option[u64],
+    expires: Option[u64],
     charge: u64
 }
 
@@ -176,6 +176,7 @@ type Streams {
     credit_bidi_remote: u64,
     credit_uni: u64,
     turn: u64,
+    tie_order: StreamTieOrder,
     inflight: List[SentPacket],
     inflight_frames: List[SentFrame],
     seam: Bytes,
@@ -192,7 +193,7 @@ type Streams {
     cids: Cids
 }
 
-fn no_streams() -> Streams {
+fn no_streams(tie_order: StreamTieOrder) -> Streams {
     Streams(ready: false, side_server: false, list: list.new(), pool: Pool(data: b"",
         free: list.new()), max_gaps: 0, window: 0, stream_window: 0, max_data: 0, consumed: 0,
         released: 0, max_data_pending: false, bidi_limit: 0, uni_limit: 0, bidi_opened: 0,
@@ -201,7 +202,7 @@ fn no_streams() -> Streams {
         data_blocked_at: None, held: 0, send_bytes: 0, reset_stream_at: false, local_bidi_limit: 0,
         local_uni_limit: 0, local_bidi_opened: 0, local_uni_opened: 0, local_bidi_notice: NoNotice,
         local_uni_notice: NoNotice, credit_bidi_local: 0, credit_bidi_remote: 0, credit_uni: 0,
-        turn: 0, inflight: list.new(), inflight_frames: list.new(), seam: b"",
+        turn: 0, tie_order: tie_order, inflight: list.new(), inflight_frames: list.new(), seam: b"",
         datagrams: list.new(), staged_datagrams: list.new(), datagram_seq: 0, peer_datagram: 0,
         datagrams_sent: 0, datagrams_late: 0, datagrams_late_total: 0, datagram_room: 0,
         datagrams_refused: 0, payload_copied: 0, cids: no_cids())

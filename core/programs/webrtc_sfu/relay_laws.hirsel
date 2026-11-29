@@ -22,7 +22,8 @@ fn plan() -> signal.RelayPlan {
     let mut host: List[Ip] = list.new()
     // Co-located: the SFU's own address is one of the relay host's addresses.
     list.push(mut host, V4(0xc0000201))
-    signal.RelayPlan(realm: b"sfu.example", lifetime_s: 3600, media: take ranges, host: take host)
+    signal.RelayPlan(realm: b"sfu.example", lifetime_s: 3600, media: take ranges, host: take host,
+        settings: None)
 }
 
 /// The SFU's local end, with the ICE credentials minted beside the TURN ones.
@@ -437,11 +438,12 @@ fn idle_relay_waits_until_shutdown(tasks: Tasks, out: Stdout) -> Result[(), turn
     let (revoke, revokes): (Sender[signal.RelayRevoke], Receiver[signal.RelayRevoke]) = channel.new(
         1)
     let (ready, started): (Sender[()], Receiver[()]) = channel.new(1)
+    let config = result.unwrap(signal.relay_config(plan()))
+    let relay_bytes = turn_runtime.reserve_bytes(sockets, config.streams)
     let job = turn_runtime.Start(net, clock: test_clock, random: provide.random(1), tasks, out,
-        listen, master: master("mac kdf"), nonce: master("mac"), plan: plan(), sockets,
+        listen, master: master("mac kdf"), nonce: master("mac"), config: take config, sockets,
         revokes: take revokes, ready: take ready, until)
-    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job,
-        turn_runtime.run)
+    let relay = task.spawn(tasks, bytes relay_bytes, take job, turn_runtime.run)
     let mut binds = 0u64
     let mut pending: List[Call[NetOp]] = list.new()
     while let Some(take request) = provide.next(mut served) {
@@ -614,11 +616,12 @@ fn relay_net_start(tasks: Tasks, out: Stdout) -> (RelayNet, ClockHand, Random, S
         1)
     let (ready, started): (Sender[()], Receiver[()]) = channel.new(1)
     let rnd = provide.random(11)
+    let config = result.unwrap(signal.relay_config(plan()))
+    let relay_bytes = turn_runtime.reserve_bytes(sockets, config.streams)
     let job = turn_runtime.Start(net, clock: test_clock, random: rnd, tasks, out,
-        listen: RELAY_LISTEN, master: master("mac kdf"), nonce: master("mac"), plan: plan(),
+        listen: RELAY_LISTEN, master: master("mac kdf"), nonce: master("mac"), config: take config,
         sockets, revokes: take revokes, ready: take ready, until: RELAY_NET_UNTIL)
-    let relay = task.spawn(tasks, bytes turn_runtime.reserve_bytes(sockets), take job,
-        turn_runtime.run)
+    let relay = task.spawn(tasks, bytes relay_bytes, take job, turn_runtime.run)
     relay_net_drain(mut served)
     result.unwrap(channel.try_receive(started))
     (take served, take hand, rnd, take revoke, take relay)

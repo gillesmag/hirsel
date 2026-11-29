@@ -116,7 +116,7 @@ pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -
         return Error(Config)
     }
     let streams: u64 = int.widen(r.c.streams)
-    if list.len(r.conns) >= streams {
+    if list.len(r.conns) + list.len(r.closing) >= streams {
         return Error(StreamsFull)
     }
     let (family, prefix) = source_prefix(source)
@@ -130,8 +130,6 @@ pub fn connected(mut r: Relay, conn: u64, local: Addr, source: Addr, now: Now) -
     if same >= per_source {
         return Error(StreamsFull)
     }
-    list.try_reserve(mut r.conns, 1) ?=> Capacity
-    list.try_reserve(mut r.closing, 1) ?=> Capacity
     let idle = idle_after(r, now.mono_ns)
     list.push(mut r.conns, Conn(id: conn, local: local, client: source, family: family,
         prefix: prefix, idle_ns: idle))
@@ -148,7 +146,7 @@ pub fn disconnected(mut r: Relay, conn: u64) {
     while i < list.len(r.leases) {
         if r.leases[i].origin.ingress == Stream(conn) {
             let gone = drop_lease(mut r, i)
-            list.push(mut r.free, gone.relayed)
+            return_address(mut r, take gone)
             continue
         }
         i += 1
@@ -179,7 +177,6 @@ fn stream_held(mut r: Relay, o: Origin) {
 /// Every allocation ends here (expiry at its own time, Refresh 0, and U4's revoke): the
 /// address returns to the pool, and a stream origin's idle timer restarts at ended_ns.
 fn end_lease(mut r: Relay, take gone: Lease, ended_ns: u64) {
-    list.push(mut r.free, gone.relayed)
     if let Stream(conn) = gone.origin.ingress {
         if let Some(k) = conn_index(r, conn) {
             let idle = idle_after(r, ended_ns)
@@ -187,6 +184,7 @@ fn end_lease(mut r: Relay, take gone: Lease, ended_ns: u64) {
             r.due_ns = order.min(r.due_ns, idle)
         }
     }
+    return_address(mut r, take gone)
 }
 
 /// Forget the streams idle at now_ns, queue their Close, and answer the next idle time.

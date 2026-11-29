@@ -10,19 +10,20 @@ fn received_number(c: Connection, level: packet.Space, n: u64) -> bool {
 
 fn note_receive(mut c: Connection, now: u64, level: packet.Space, number: u64, ack: bool, ecn: u8) {
     match level {
-        Initial => note_in_space(mut c.initial, now, number, ack, ecn),
-        Handshake => note_in_space(mut c.encrypted, now, number, ack, ecn),
-        _ => note_in_space(mut c.application, now, number, ack, ecn),
+        Initial => note_in_space(mut c.initial, now, number, ack, ecn, 0),
+        Handshake => note_in_space(mut c.encrypted, now, number, ack, ecn, 0),
+        _ => note_in_space(mut c.application, now, number, ack, ecn, c.ack_wait_ns),
     }
 }
 
-fn note_in_space(mut s: Space, now: u64, number: u64, ack: bool, ecn: u8) {
+fn note_in_space(mut s: Space, now: u64, number: u64, ack: bool, ecn: u8, wait_ns: u64) {
     if let None = s.receive {
         return
     }
-    let newest = match s.largest {
+    let previous = s.largest
+    let newest = match previous {
         None => true,
-        Some(previous) => number > previous,
+        Some(last) => number > last,
     }
     if newest {
         s.largest = Some(number)
@@ -42,7 +43,19 @@ fn note_in_space(mut s: Space, now: u64, number: u64, ack: bool, ecn: u8) {
         _ => (),
     }
     record_received(mut s, number)
-    s.ack_pending = s.ack_pending || ack
+    if ack {
+        s.ack_staged = false
+        let out_of_order = match previous {
+            Some(last) => number != last + 1,
+            None => false,
+        }
+        if wait_ns == 0 || s.ack_pending || s.ack_due != None || out_of_order || ecn & 3 == 3 {
+            s.ack_pending = true
+            s.ack_due = None
+        } else {
+            s.ack_due = Some(deadline_after(now, wait_ns))
+        }
+    }
 }
 
 fn crypto_frame(mut c: Connection, level: packet.Space, offset: u64, data: Bytes) -> bool {

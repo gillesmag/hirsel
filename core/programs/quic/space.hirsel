@@ -4,14 +4,55 @@
 /// message. Past it the handshake is CRYPTO_BUFFER_EXCEEDED.
 const CRYPTO_LIMIT: u64 = 16384
 
-fn new_space() -> Space {
-    Space(receive: None, send: None, next: 0, sent: list.with_capacity(8),
-        received: list.with_capacity(65), discard_before: 0, largest: None, ack_pending: false,
-        ack_staged: false, crypto_in: Reassembly(at: 0, data: b"", present: list.new()),
-        crypto_out: b"", crypto_committed: 0, flights: list.with_capacity(4),
-        resend: list.with_capacity(4), acked: list.with_capacity(4), probes: 0, largest_at: 0,
-        ecn_in: codec.EcnCounts(ect0: 0, ect1: 0, ce: 0), token: b"", key_phase: false,
-        path_out: b"", hold_data: false)
+pub fn ack_defaults() -> AckPolicy {
+    AckPolicy(ack_every: 1, max_ack_delay: 25, ack_ranges: 64)
+}
+
+pub fn read_ack_settings(input: Bytes, limits: std.data.Limits) -> Result[AckSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[AckSettings] = std.data.witness("quic")
+    std.data.decode(witness, input, limits)
+}
+
+fn setting_default[T: plain](supplied: Option[T], default_value: T) -> T {
+    match supplied {
+        Some(value) => value,
+        None => default_value,
+    }
+}
+
+pub fn bind_ack(settings: AckSettings) -> Result[AckPolicy, AckError] {
+    let d = ack_defaults()
+    let ack = AckPolicy(ack_every: setting_default(settings.ack_every, d.ack_every),
+        max_ack_delay: setting_default(settings.max_ack_delay, d.max_ack_delay),
+        ack_ranges: setting_default(settings.ack_ranges, d.ack_ranges))
+    check_ack_settings(ack)?
+    Ok(ack)
+}
+
+fn check_ack_settings(ack: AckPolicy) -> Result[(), AckError] {
+    if ack.ack_every < 1 || ack.ack_every > 2 {
+        return Error(AckEvery)
+    }
+    if ack.max_ack_delay >= 16384 {
+        return Error(AckDelay)
+    }
+    if ack.ack_ranges == 0 || ack.ack_ranges > 64 {
+        return Error(AckRanges)
+    }
+    Ok(())
+}
+
+fn new_space(ranges: u64) -> Result[Space, Capacity] {
+    let mut history: List[codec.AckRange] = list.new()
+    list.try_reserve(mut history, ranges + 1)?
+    Ok(Space(receive: None, send: None, next: 0, sent: list.with_capacity(8),
+        received: take history, received_limit: ranges, discard_before: 0, largest: None,
+        ack_pending: false, ack_due: None, ack_staged: false, crypto_in: Reassembly(at: 0,
+        data: b"", present: list.new()), crypto_out: b"", crypto_committed: 0,
+        flights: list.with_capacity(4), resend: list.with_capacity(4), acked: list.with_capacity(4),
+        probes: 0, largest_at: 0, ecn_in: codec.EcnCounts(ect0: 0, ect1: 0, ce: 0), token: b"",
+        key_phase: false, path_out: b"", hold_data: false))
 }
 
 fn install_keys(mut s: Space, mut keys: schedule.Schedule, level: packet.Space) -> bool {
@@ -59,6 +100,7 @@ fn discard(mut s: Space) {
     s.discard_before = 0
     s.largest = None
     s.ack_pending = false
+    s.ack_due = None
     s.ack_staged = false
     s.crypto_in = Reassembly(at: 0, data: b"", present: list.new())
     s.crypto_out = b""
@@ -139,9 +181,9 @@ fn record_received(mut s: Space, number: u64) {
         }
         list.truncate(mut s.received, first + 1 + tail)
     }
-    if list.len(s.received) > 64 {
-        s.discard_before = s.received[64].largest + 1
-        list.truncate(mut s.received, 64)
+    if list.len(s.received) > s.received_limit {
+        s.discard_before = s.received[s.received_limit].largest + 1
+        list.truncate(mut s.received, s.received_limit)
     }
 }
 
