@@ -607,3 +607,38 @@ fn unbuilt_packing_operations_explicitly_refuse_execution_while_static_fn_stays_
             .any(|s| s.contains("unbuilt") || s.contains("loaded_"))
     );
 }
+
+#[test]
+fn data_witness_follows_public_types_in_a_checked_dependency() {
+    let (index, modules) = crate::tests::program_inputs(
+        "type Settings { entries: Option[Map[String, compiler.InterfaceV1]] }",
+    );
+    let source = Program::declare(&index, &modules);
+    let root = DefPath::from_full("app@1/main/Settings").unwrap();
+    let expected = source.data_descriptor(&root, "operator").unwrap();
+
+    let (base_index, base_modules) = crate::tests::program_inputs("");
+    let core = &base_modules[..base_modules.len() - 1];
+    let library = Program::declare(&base_index, core).into_library();
+    let app = modules.last().unwrap();
+    let resolutions = app
+        .syntax
+        .items()
+        .enumerate()
+        .map(|(i, item)| {
+            std::sync::Arc::new(hirsel_core_resolve::resolve(
+                &index, app.id, app.source, i as u32, item,
+            ))
+        })
+        .collect();
+    let packed = Program::declare_with_library(
+        &index,
+        std::slice::from_ref(app),
+        vec![resolutions],
+        Some((&library, &source)),
+    );
+    assert_eq!(
+        packed.data_descriptor(&root, "operator").unwrap().bytes(),
+        expected.bytes(),
+    );
+}

@@ -1,8 +1,42 @@
 //! Immutable packages with a fixed root and content-addressed, indexed rows.
 use super::*;
-use hirsel_core_front::Library;
+use hirsel_core_front::{DataDeclarations, ItemRef, Library};
 use hirsel_core_ids::published::{Map, Publisher, Reader, Sparse, Table};
+use hirsel_core_resolve::Target;
+use hirsel_core_syntax::{Item, NodeId, NodeKind};
 use std::sync::OnceLock;
+
+/// A data witness can follow any type declaration reached through its fields.
+pub(super) fn type_bindings(
+    syntax: &SyntaxFile,
+    resolutions: &[Arc<Resolution>],
+) -> BTreeMap<NodeId, Target> {
+    syntax
+        .items()
+        .zip(resolutions)
+        .filter(|(item, _)| item.tree.node(item.root).kind == NodeKind::TypeDecl)
+        .flat_map(|(_, row)| &row.names)
+        .filter(|name| syntax.tree.node(name.node).kind == NodeKind::TypePath)
+        .map(|name| (name.node, name.target))
+        .collect()
+}
+
+impl DataDeclarations for CoreImage {
+    fn data_item(&self, at: ItemRef) -> Item<'_> {
+        self.data_file(at).syntax.item(at.item as usize)
+    }
+
+    fn data_target(&self, at: ItemRef, node: NodeId) -> Option<Target> {
+        self.data_file(at).type_bindings.get(&node).copied()
+    }
+}
+
+impl CoreImage {
+    fn data_file(&self, at: ItemRef) -> &FileProduct {
+        self.file_inner(at.module as usize)
+            .unwrap_or_else(|error| hirsel_core_ids::published::miss(error))
+    }
+}
 
 impl CheckRequest {
     pub(crate) fn use_image(&mut self, image: Arc<CoreImage>) -> io::Result<bool> {
@@ -260,7 +294,7 @@ pub struct CoreImage {
     directory_hash: ContentHash,
     directory: OnceLock<Arc<ImageDirectory>>,
     declarations: OnceLock<Arc<Library>>,
-    files: std::sync::Mutex<BTreeMap<usize, Arc<FileProduct>>>,
+    files: Sparse<Arc<FileProduct>>,
     bodies: Sparse<Arc<DefinitionProduct>>,
     indexed: Arc<crate::image_index::DiskIndex>,
     /// This image's tables, over its own store and no other reader's.
@@ -299,7 +333,7 @@ impl CoreImage {
             directory_hash: root.directory,
             directory: OnceLock::new(),
             declarations: OnceLock::new(),
-            files: std::sync::Mutex::default(),
+            files: Sparse::default(),
             bodies: Sparse::default(),
             indexed,
             reader,
@@ -351,13 +385,13 @@ impl CoreImage {
         })
     }
     pub fn decoded_files(&self) -> usize {
-        self.files.lock().unwrap().len()
+        self.files.len()
     }
     pub fn decoded_bodies(&self) -> usize {
         self.bodies.len()
     }
     pub fn file(&self, index: usize) -> io::Result<Arc<FileProduct>> {
-        hirsel_core_ids::published::catch_io(|| self.file_inner(index))
+        hirsel_core_ids::published::catch_io(|| self.file_inner(index).cloned())
     }
     /// One library file's manifest-relative name, if it had one.
     pub(crate) fn source_name(&self, source: SourceId) -> io::Result<Option<String>> {
@@ -397,21 +431,22 @@ impl CoreImage {
             .ok_or_else(|| io::Error::other("candidate source file is not in its package image"))?;
         self.file(index)
     }
-    fn file_inner(&self, index: usize) -> io::Result<Arc<FileProduct>> {
+    fn file_inner(&self, index: usize) -> io::Result<&Arc<FileProduct>> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
-        if let Some(file) = self.files.lock().unwrap().get(&index) {
-            return Ok(Arc::clone(file));
-        }
-        let directory = self.directory()?;
-        let row = directory
-            .files
-            .get(index)
-            .ok_or_else(|| io::Error::other("core image file demand outside reached directory"))?
-            .row;
-        crate::meter::count(crate::meter::Count::ImageFiles, 1);
-        let file = Arc::new(self.read::<FileProduct>(row, crate::meter::Count::ImageFileBytes)?);
-        self.files.lock().unwrap().insert(index, Arc::clone(&file));
-        Ok(file)
+        self.files.get_or_try_init(index as u64, || {
+            let directory = self.directory()?;
+            let row = directory
+                .files
+                .get(index)
+                .ok_or_else(|| {
+                    io::Error::other("core image file demand outside reached directory")
+                })?
+                .row;
+            crate::meter::count(crate::meter::Count::ImageFiles, 1);
+            Ok(Arc::new(
+                self.read(row, crate::meter::Count::ImageFileBytes)?,
+            ))
+        })
     }
     pub(crate) fn has_body(&self, path: &DefPath) -> io::Result<bool> {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
@@ -712,14 +747,16 @@ impl Driver {
             directory_hash,
             directory: OnceLock::new(),
             declarations: OnceLock::new(),
-            files: std::sync::Mutex::default(),
+            files: Sparse::default(),
             bodies: Sparse::default(),
             indexed,
             reader,
         });
         let _ = image.directory.set(Arc::new(directory));
         for (i, file) in product.files.iter().enumerate() {
-            image.files.lock().unwrap().insert(i, Arc::clone(file));
+            image
+                .files
+                .get_or_try_init(i as u64, || Ok(Arc::clone(file)))?;
         }
         let _ = image.declarations.set(library);
         meter.finish("image publication");

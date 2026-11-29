@@ -109,7 +109,7 @@ mod resident;
 mod reuse;
 mod source_delta;
 mod store;
-use hirsel_core_front::{CoreCheck, Emitter, ModuleInput, Program};
+use hirsel_core_front::{CoreCheck, DataDeclarations, Emitter, ModuleInput, Program};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Module;
 use hirsel_core_resolve::{
@@ -148,6 +148,7 @@ pub struct FileProduct {
     pub name: Option<String>,
     pub source: ContentHash,
     pub syntax: SyntaxFile,
+    type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
     pub names: Vec<Definition>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -621,7 +622,10 @@ impl Driver {
         // Declaration stands on the image's declarations whenever an image is
         // given, read or not, so the gate's shape holds every declaration
         // input (OPTION-L L2): a body edit cannot move the library base.
-        let library = image.as_ref().map(|i| i.declarations()).transpose()?;
+        let rows = image.as_ref().map(|i| i.declarations()).transpose()?;
+        let library = rows
+            .as_deref()
+            .zip(image.as_deref().map(|i| i as &dyn DataDeclarations));
         meter.finish("package declarations demand");
         let mut keys = if MEASURE {
             meter.measure("body keys/new", || {
@@ -659,13 +663,7 @@ impl Driver {
                     .get(layer.key)?
                     .and_then(|bytes| decode::<hirsel_core_front::Declared>(&bytes))
                     .and_then(|record| {
-                        Program::install(
-                            &index,
-                            &modules,
-                            resolutions.clone(),
-                            library.as_deref(),
-                            record,
-                        )
+                        Program::install(&index, &modules, resolutions.clone(), library, record)
                     })
             } else {
                 None
@@ -678,12 +676,7 @@ impl Driver {
                 self.layers.shape = Some(publication.shape);
             }
             let mut p = installed.unwrap_or_else(|| {
-                Program::declare_with_library(
-                    &index,
-                    &modules,
-                    resolutions.clone(),
-                    library.as_deref(),
-                )
+                Program::declare_with_library(&index, &modules, resolutions.clone(), library)
             });
             p.entry = request.entry.clone();
             if report_authority {
@@ -999,7 +992,9 @@ impl Driver {
                 .or_default()
                 .push((DefinitionId((base + i) as u32), *d));
         }
-        for (m, (_, _, bytes, source, name, test_source)) in modules.into_iter().zip(sources) {
+        for ((m, (_, _, bytes, source, name, test_source)), bindings) in
+            modules.into_iter().zip(sources).zip(&resolutions)
+        {
             let rows = names.remove(&Some(m.source)).unwrap_or_default();
             publication
                 .files
@@ -1014,6 +1009,11 @@ impl Driver {
                 file: m.source,
                 name,
                 source,
+                type_bindings: if produce {
+                    image::type_bindings(&m.syntax, bindings)
+                } else {
+                    BTreeMap::new()
+                },
                 syntax: m.syntax,
                 names: file_names,
             }));

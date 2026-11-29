@@ -80,7 +80,7 @@ pub trait Provider<T>: Send + Sync {
 }
 
 struct CacheMiss(io::Error);
-fn miss(error: io::Error) -> ! {
+pub fn miss(error: io::Error) -> ! {
     // This bypasses the panic hook: it is an external cache miss, not a compiler
     // assertion. The request boundary converts it back to an ordinary IO result.
     std::panic::resume_unwind(Box::new(CacheMiss(error)))

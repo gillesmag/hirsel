@@ -16,6 +16,7 @@ mod constants;
 mod recursion_decls;
 pub use constants::{ConstData, ConstValue, Constant};
 mod data_descriptor;
+pub use data_descriptor::DataDeclarations;
 mod decls;
 mod defaults;
 mod element;
@@ -120,6 +121,7 @@ struct TupleCodecProtocol {
 pub struct Program<'a> {
     pub index: &'a NameIndex,
     pub modules: &'a [ModuleInput],
+    library_data: Option<&'a dyn DataDeclarations>,
     pub(crate) items: Vec<Vec<ItemInfo>>,
     pub types: Types,
     pub decls: Rows<TypeDecl>,
@@ -600,7 +602,7 @@ impl<'a> Program<'a> {
         index: &'a NameIndex,
         modules: &'a [ModuleInput],
         resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
-        library: Option<&Library>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
     ) -> Self {
         crate::cost_scope!("phase", "declaration summaries");
         let mut p = Self::open(index, modules, resolutions, library);
@@ -632,8 +634,9 @@ impl<'a> Program<'a> {
         index: &'a NameIndex,
         modules: &'a [ModuleInput],
         resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
-        library: Option<&Library>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
     ) -> Self {
+        let (library, library_data) = library.unzip();
         let mut refusals = index.diagnostics.clone();
         let items = modules
             .iter()
@@ -659,6 +662,7 @@ impl<'a> Program<'a> {
         Program {
             index,
             modules,
+            library_data,
             items,
             types: library.map_or_else(Types::new, |l| {
                 Types::overlay(std::sync::Arc::clone(&l.types))

@@ -40,40 +40,47 @@ impl Descriptor {
         let start = *declarations
             .get(root)
             .ok_or_else(|| error(ErrorKind::Invalid("unknown schema root"), Span::default()))?;
-        Self::lower_resolved(module, start.0, |item, id| {
-            let head = Site(item, id);
-            let words: Vec<_> = head.words().collect();
-            let (name, local_only) = match words.as_slice() {
-                [n] => (*n, false),
-                [m, ".", n] if *m == module => (*n, true),
-                _ => return None,
-            };
-            match declarations.get(name) {
-                Some(decl) => Some(ResolvedType::Nominal {
-                    module: module.into(),
-                    item: decl.0,
-                }),
-                None if !local_only => Some(ResolvedType::Core(name)),
-                None => None,
-            }
-        })
+        Self::lower_resolved(
+            module,
+            start.0,
+            |item| item,
+            |item, id| {
+                let head = Site(item, id);
+                let words: Vec<_> = head.words().collect();
+                let (name, local_only) = match words.as_slice() {
+                    [n] => (*n, false),
+                    [m, ".", n] if *m == module => (*n, true),
+                    _ => return None,
+                };
+                match declarations.get(name) {
+                    Some(decl) => Some(ResolvedType::Nominal {
+                        module: module.into(),
+                        item: decl.0,
+                    }),
+                    None if !local_only => Some(ResolvedType::Core(name)),
+                    None => None,
+                }
+            },
+        )
     }
     /// Lower a root using the caller's binding for each written type path.
-    pub fn lower_resolved<'a>(
+    pub fn lower_resolved<'a, D: Copy>(
         module: &str,
-        root: Item<'a>,
-        resolve: impl Fn(Item<'a>, NodeId) -> Option<ResolvedType<'a>>,
+        root: D,
+        item: impl Fn(D) -> Item<'a>,
+        resolve: impl Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
     ) -> Result<Self, DataError> {
-        let start = Site(root, root.root);
         let mut cx = Lower {
+            item: &item,
             resolve: &resolve,
             instances: BTreeMap::new(),
             types: Vec::new(),
             work: SCHEMA_NODES,
         };
-        cx.nominal(start, module, vec![], 0)?;
+        cx.nominal(root, module, vec![], 0)?;
         if !matches!(cx.types[0].body, Body::Record(_)) {
-            return Err(start.error("root must be a concrete record"));
+            let root = item(root);
+            return Err(Site(root, root.root).error("root must be a concrete record"));
         }
         let mut descriptor = Self {
             module: module.into(),
@@ -84,18 +91,19 @@ impl Descriptor {
         Ok(descriptor)
     }
 }
-pub enum ResolvedType<'a> {
+pub enum ResolvedType<'a, D> {
     Core(&'a str),
-    Nominal { module: String, item: Item<'a> },
+    Nominal { module: String, item: D },
 }
-struct Lower<'a, 'm> {
-    resolve: &'m dyn Fn(Item<'a>, NodeId) -> Option<ResolvedType<'a>>,
+struct Lower<'a, 'm, D> {
+    item: &'m dyn Fn(D) -> Item<'a>,
+    resolve: &'m dyn Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
     instances: BTreeMap<(String, String, Vec<Shape>), usize>,
     types: Vec<Nominal>,
     work: usize,
 }
 type Params<'a> = BTreeMap<&'a str, Shape>;
-impl<'a> Lower<'a, '_> {
+impl<'a, D: Copy> Lower<'a, '_, D> {
     fn charge(&mut self, at: Site, depth: usize) -> Result<(), DataError> {
         if depth >= SCHEMA_DEPTH || self.work == 0 {
             return Err(error(ErrorKind::Limit("schema complexity"), at.span()));
@@ -105,11 +113,13 @@ impl<'a> Lower<'a, '_> {
     }
     fn nominal(
         &mut self,
-        decl: Site<'a>,
+        owner: D,
         module: &str,
         args: Vec<Shape>,
         depth: usize,
     ) -> Result<Shape, DataError> {
+        let item = (self.item)(owner);
+        let decl = Site(item, item.root);
         self.charge(decl, depth)?;
         let name = decl
             .token()
@@ -170,7 +180,7 @@ impl<'a> Lower<'a, '_> {
             .find(|x| matches!(x.kind(), NodeKind::Fields | NodeKind::Variants))
             .ok_or_else(|| decl.error("expected data record or sum"))?;
         self.types[index].body = if body.kind() == NodeKind::Fields {
-            Body::Record(self.fields(body, &params, depth + 1, codec)?)
+            Body::Record(self.fields(owner, body, &params, depth + 1, codec)?)
         } else {
             let mut cases = Vec::new();
             for case in body.kids() {
@@ -178,11 +188,13 @@ impl<'a> Lower<'a, '_> {
                     return Err(case.error("unsupported or duplicate data case"));
                 }
                 let fields = if case.kids().next().is_some_and(|f| f.token().is_some()) {
-                    Fields::Labelled(self.fields(case, &params, depth + 1, false)?)
+                    Fields::Labelled(self.fields(owner, case, &params, depth + 1, false)?)
                 } else {
                     Fields::Positional(
                         case.kids()
-                            .map(|f| self.shape(f.kids().next().unwrap(), &params, depth + 1))
+                            .map(|f| {
+                                self.shape(owner, f.kids().next().unwrap(), &params, depth + 1)
+                            })
                             .collect::<Result<_, _>>()?,
                     )
                 };
@@ -197,6 +209,7 @@ impl<'a> Lower<'a, '_> {
     }
     fn fields(
         &mut self,
+        owner: D,
         node: Site<'a>,
         params: &Params<'a>,
         depth: usize,
@@ -211,7 +224,7 @@ impl<'a> Lower<'a, '_> {
                 return Err(field.error("unsupported or duplicate data field"));
             }
             let mut kids = field.kids();
-            let shape = self.shape(kids.next().unwrap(), params, depth)?;
+            let shape = self.shape(owner, kids.next().unwrap(), params, depth)?;
             let default = kids
                 .next()
                 .map(|n| {
@@ -237,6 +250,7 @@ impl<'a> Lower<'a, '_> {
     }
     fn shape(
         &mut self,
+        owner: D,
         at: Site<'a>,
         params: &Params<'a>,
         depth: usize,
@@ -245,10 +259,12 @@ impl<'a> Lower<'a, '_> {
         let mut kids = at.kids();
         let head = match at.kind() {
             NodeKind::UnitType => return Ok(Shape::Unit),
-            NodeKind::GroupType => return self.shape(kids.next().unwrap(), params, depth + 1),
+            NodeKind::GroupType => {
+                return self.shape(owner, kids.next().unwrap(), params, depth + 1);
+            }
             NodeKind::TupleType => {
                 return Ok(Shape::Tuple(
-                    kids.map(|n| self.shape(n, params, depth + 1))
+                    kids.map(|n| self.shape(owner, n, params, depth + 1))
                         .collect::<Result<_, _>>()?,
                 ));
             }
@@ -257,7 +273,7 @@ impl<'a> Lower<'a, '_> {
             _ => return Err(at.error("unsupported data type")),
         };
         let args = kids
-            .map(|n| self.shape(n, params, depth + 1))
+            .map(|n| self.shape(owner, n, params, depth + 1))
             .collect::<Result<Vec<_>, _>>()?;
         if args.is_empty()
             && head.words().count() == 1
@@ -269,11 +285,11 @@ impl<'a> Lower<'a, '_> {
                 .ok_or_else(|| error(ErrorKind::Limit("schema complexity"), at.span()))?;
             return Ok(param.clone());
         }
-        let name = match (self.resolve)(head.0, head.1)
+        let name = match (self.resolve)(owner, head.1)
             .ok_or_else(|| head.error("unresolved data type"))?
         {
             ResolvedType::Nominal { module, item } => {
-                return self.nominal(Site(item, item.root), &module, args, depth + 1);
+                return self.nominal(item, &module, args, depth + 1);
             }
             ResolvedType::Core(name) => name,
         };

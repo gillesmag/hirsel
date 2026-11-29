@@ -368,7 +368,7 @@ impl<'a> Program<'a> {
         index: &'a NameIndex,
         modules: &'a [ModuleInput],
         resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
-        library: Option<&Library>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
         record: Declared,
     ) -> Option<Self> {
         let mut p = Self::open(index, modules, resolutions, library);
