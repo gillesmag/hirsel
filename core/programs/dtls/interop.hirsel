@@ -106,17 +106,17 @@ fn is_connected(e: dtls.Endpoint) -> bool {
 
 /// Wait for the first ClientHello; in Cookie mode answer HelloVerifyRequests until one
 /// carries the right cookie (DTLS-5 Admission).
-fn first_hello(mut socket: UdpSocket, clock: Clock, start: u64, cookie: Option[Inline[u8, 32]],
+fn first_hello(mut socket: UdpSocket, clock: Clock, start: u64, cookie: Option[dtls.CookiePolicy],
     mut data: Bytes, deadline: u64) -> Addr waits {
     loop {
         let Some(from) = arrive(mut socket, At(clock, deadline), mut data) else {
             fail("no ClientHello")
         }
-        let Some(key) = cookie else {
+        let Some(policy) = cookie else {
             return from
         }
         let mut reply: Bytes = list.with_capacity(256)
-        match dtls.admit(key, host.mono_ns(clock) - start, from, data, mut reply) {
+        match dtls.admit(policy, host.mono_ns(clock) - start, from, data, mut reply) {
             Reply(_) => transmit(mut socket, from, reply),
             Admitted => return from,
             Discard => (),
@@ -148,16 +148,17 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
         host.random(r, mut key_bytes)
         let key = std.sha256.hash(key_bytes)
         let cookie = if cookie_mode {
-            Some(key)
+            let listener = result.unwrap(dtls.cookie_listener(key, dtls.HostSettings(
+                cookie_age: None)))
+            Some(result.unwrap(dtls.bind_cookie(listener, c.handshake_ns)))
         } else {
             None
         }
         peer = first_hello(mut socket, clock, start, cookie, mut data, deadline)
         have = true
-        let admission: dtls.Admission = if cookie_mode {
-            Cookie(key)
-        } else {
-            Verified
+        let admission: dtls.Admission = match cookie {
+            Some(policy) => Cookie(policy),
+            None => Verified,
         }
         result.unwrap(dtls.server(identity(r), c, peer, admission))
     }

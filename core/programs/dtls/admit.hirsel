@@ -4,11 +4,76 @@ const COOKIE: u64 = 32
 
 const VERIFY_REQUEST_SIZE: u64 = 60
 
-/// Width of one DTLS cookie time bucket (60 s); cookies stay valid in the current
-/// and previous bucket (60-120 s), covering the default 60 s handshake deadline.
-pub const COOKIE_BUCKET_NS: u64 = 60000000000
+/// host.dtls.cookie_bucket_ns. Both minting and validation use this build setting.
+const COOKIE_BUCKET_NS: u64 = 60000000000
 
-pub type Admission = Verified | Cookie(Inline[u8, 32])
+const _: () = require_bucket(COOKIE_BUCKET_NS)
+
+fn require_bucket(width: u64) {
+    if let Error(_) = check_cookie_bucket(width) {
+        core.fail("host.dtls.cookie_bucket_ns must be positive")
+    }
+}
+
+pub type HostSettings {
+    /// Default 2 buckets, the current and previous bucket. Values below 2 refuse with Age.
+    /// The listener accepts up to 255 buckets. Each Place's handshake must fit the window.
+    cookie_age: Option[u8],
+}
+
+pub type CookieError = BucketWidth | Age | HandshakeDeadline
+
+pub fn check_cookie_bucket(width: u64) -> Result[(), CookieError] {
+    if width == 0 {
+        return Error(BucketWidth)
+    }
+    Ok(())
+}
+
+pub opaque type CookieListener {
+    key: Inline[u8, 32],
+    age: u8,
+}
+
+pub opaque type CookiePolicy {
+    listener: CookieListener,
+}
+
+pub fn read_host_settings(input: Bytes, limits: std.data.Limits) -> Result[HostSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[HostSettings] = std.data.witness("dtls")
+    std.data.decode(witness, input, limits)
+}
+
+pub fn cookie_listener(key: Inline[u8, 32], settings: HostSettings) -> Result[CookieListener,
+    CookieError] {
+    let age = match settings.cookie_age {
+        Some(value) => value,
+        None => 2u8,
+    }
+    if age < 2 {
+        return Error(Age)
+    }
+    Ok(CookieListener(key, age))
+}
+
+/// Bind at Place activation, before the listener admits datagrams for that Place.
+pub fn bind_cookie(listener: CookieListener, handshake_ns: u64) -> Result[CookiePolicy,
+    CookieError] {
+    require_cookie_deadline(listener, handshake_ns)?
+    Ok(CookiePolicy(listener: clone(listener)))
+}
+
+fn require_cookie_deadline(listener: CookieListener, handshake_ns: u64) -> Result[(), CookieError] {
+    // ceil(handshake_ns / bucket) <= age - 1, without forming an overflowing product.
+    let previous: u64 = int.widen(listener.age - 1)
+    if handshake_ns == 0 || (handshake_ns - 1) / COOKIE_BUCKET_NS >= previous {
+        return Error(HandshakeDeadline)
+    }
+    Ok(())
+}
+
+pub type Admission = Verified | Cookie(CookiePolicy)
 
 pub type Admit = Reply(u64) | Admitted | Discard
 
@@ -51,17 +116,24 @@ pub fn cookie_for(key: Inline[u8, 32], peer: Addr, client_random: Bytes, bucket:
     std.hmac.sha256(inline_bytes(key), input)
 }
 
-pub fn cookie_right(key: Inline[u8, 32], now: u64, peer: Addr, client_random: Bytes,
-    cookie: Bytes) -> bool {
+fn cookie_right(policy: CookiePolicy, now: u64, peer: Addr, client_random: Bytes, cookie: Bytes) ->
+    bool {
     if list.len(cookie) != COOKIE {
         return false
     }
-    let bucket = now / COOKIE_BUCKET_NS
-    if std.hmac.equal(inline_bytes(cookie_for(key, peer, client_random, bucket)), cookie) {
-        return true
+    let mut bucket = now / COOKIE_BUCKET_NS
+    let mut left = policy.listener.age
+    loop {
+        if std.hmac.equal(inline_bytes(cookie_for(policy.listener.key, peer, client_random,
+            bucket)), cookie) {
+            return true
+        }
+        left -= 1
+        if left == 0 || bucket == 0 {
+            return false
+        }
+        bucket -= 1
     }
-    bucket > 0 && std.hmac.equal(inline_bytes(cookie_for(key, peer, client_random, bucket - 1)),
-        cookie)
 }
 
 /// The first record must be an epoch-0 handshake record holding a ClientHello fragment
@@ -108,22 +180,25 @@ fn first_hello_cookie(datagram: Bytes) -> Option[CookieField] {
 }
 
 /// The stateless gate before any Endpoint exists (DTLS-5 Admission).
-pub fn admit(key: Inline[u8, 32], now: u64, peer: Addr, datagram: Bytes, mut out: Bytes) -> Admit {
+pub fn admit(policy: CookiePolicy, now: u64, peer: Addr, datagram: Bytes, mut out: Bytes) -> Admit {
     let Some(f) = first_hello_cookie(datagram) else {
         return Discard
     }
     let random = list.slice(datagram, f.random, f.random + 32)
-    if cookie_right(key, now, peer, random, list.slice(datagram, f.cookie, f.cookie + f.length)) {
+    if cookie_right(policy, now, peer, random, list.slice(datagram, f.cookie, f.cookie +
+        f.length)) {
         return Admitted
     }
-    if list.capacity(out) - list.len(out) < VERIFY_REQUEST_SIZE {
+    if list.len(datagram) < VERIFY_REQUEST_SIZE || list.capacity(out) - list.len(out) <
+        VERIFY_REQUEST_SIZE {
         return Discard
     }
     let mut body: Bytes = list.with_capacity(HANDSHAKE_HEADER + 35)
     fragment_header(mut body, HELLO_VERIFY_REQUEST, 0, 35, 0, 35)
     list.put_word_be(mut body, 0xfeffu16)
     list.push(mut body, 32)
-    list.append(mut body, inline_bytes(cookie_for(key, peer, random, now / COOKIE_BUCKET_NS)))
+    list.append(mut body, inline_bytes(cookie_for(policy.listener.key, peer, random, now /
+        COOKIE_BUCKET_NS)))
     match write_verify_request(f.sequence, body, mut out) {
         Ok(n) => Reply(n),
         Error(_) => Discard,

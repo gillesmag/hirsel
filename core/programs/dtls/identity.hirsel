@@ -7,9 +7,9 @@ pub type Fingerprint {
     digest: Bytes
 }
 
-pub type DtlsError = Config | Setup | Fingerprint | Closed(Close) | NotConnected | Taken | NoSrtp
-    | Key(KeyError) | Schedule(schedule.ScheduleError) | Packet(packet.PacketError) | Capacity(
-    Capacity)
+pub type DtlsError = Config | CookieSettings(CookieError) | TransportProfile(TransportError) | Setup
+    | Fingerprint | Closed(Close) | NotConnected | Taken | NoSrtp | Key(KeyError) | Schedule(
+    schedule.ScheduleError) | Packet(packet.PacketError) | Capacity(Capacity)
 
 pub opaque type Identity {
     key: Secret,

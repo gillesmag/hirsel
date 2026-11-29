@@ -65,6 +65,25 @@ pub type Config {
     max_message: u32,
     max_ahead: u16
 }
+pub type Transport: key {
+    mtu: u16,
+    start_rto_ns: u64,
+    max_rto_ns: u64,
+    retries: u8,
+    handshake_ns: u64,
+    max_message: u32,
+    max_ahead: u16
+}
+pub type TransportSettings {
+    mtu: Option[u16],
+    start_rto_ns: Option[u64],
+    max_rto_ns: Option[u64],
+    retries: Option[u8],
+    handshake_ns: Option[u64],
+    max_message: Option[u32],
+    max_ahead: Option[u16],
+}
+pub type TransportError = Mtu | StartRto | RtoOrder | HandshakeNs | Message | Reservation(requested: u64, available: u64)
 
 pub opaque type Identity
 pub opaque type Endpoint
@@ -72,15 +91,22 @@ pub opaque type Endpoint
 pub type State = Handshaking | Connected | Closed(Close)
 pub type Close = Local | PeerClosed | PeerAlert(u8) | SentAlert(u8) | Timeout
 pub type Poll = Send(u64) | WakeAt(u64) | Idle
-pub type Admission = Verified | Cookie(Inline[u8, 32])
+pub type HostSettings { cookie_age: Option[u8] }
+pub type CookieError = BucketWidth | Age | HandshakeDeadline
+pub opaque type CookieListener
+pub opaque type CookiePolicy
+pub type Admission = Verified | Cookie(CookiePolicy)
 pub type Admit = Reply(u64) | Admitted | Discard
 pub type Discards { malformed: u64, replayed: u64, tampered: u64, stale_epoch: u64, overflow: u64, early_alert: u64 }
 
-pub type DtlsError = Config | Setup | Fingerprint | Closed(Close) | NotConnected
+pub type DtlsError = Config | CookieSettings(CookieError) | TransportProfile(TransportError) | Setup | Fingerprint | Closed(Close) | NotConnected
                    | Taken | NoSrtp | Key(KeyError) | Schedule(schedule.ScheduleError)
                    | Packet(packet.PacketError) | Capacity(Capacity)
 
 pub fn defaults() -> Config
+pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings, std.data.DataError]
+pub fn bind_transport(settings: TransportSettings, datagram: u64, receive_budget: u64) -> Result[Transport, TransportError]
+pub fn config_for(transport: Transport) -> Config
 pub fn identity(take key: Secret, take certificate: Bytes, r: Random) -> Result[Identity, DtlsError]
 pub fn share_identity(i: Identity) -> Identity
 pub fn fingerprint(i: Identity, h: HashFunc) -> Fingerprint
@@ -88,7 +114,11 @@ pub fn fingerprint_text(f: Fingerprint, mut out: Bytes) -> u64
 pub fn parse_fingerprint(text: Bytes) -> Result[Fingerprint, DtlsError]
 pub fn negotiate_setup(offer: Setup, answer: Setup) -> Result[schedule.Side, DtlsError]
 
-pub fn admit(key: Inline[u8, 32], now: u64, peer: Addr, datagram: Bytes, mut out: Bytes) -> Admit
+pub fn read_host_settings(input: Bytes, limits: std.data.Limits) -> Result[HostSettings, std.data.DataError]
+pub fn check_cookie_bucket(width: u64) -> Result[(), CookieError]
+pub fn cookie_listener(key: Inline[u8, 32], settings: HostSettings) -> Result[CookieListener, CookieError]
+pub fn bind_cookie(listener: CookieListener, handshake_ns: u64) -> Result[CookiePolicy, CookieError]
+pub fn admit(policy: CookiePolicy, now: u64, peer: Addr, datagram: Bytes, mut out: Bytes) -> Admit
 pub fn client(take id: Identity, c: Config, peer: Addr) -> Result[Endpoint, DtlsError]
 pub fn server(take id: Identity, c: Config, peer: Addr, a: Admission) -> Result[Endpoint, DtlsError]
 pub fn expect(mut e: Endpoint, take fingerprints: List[Fingerprint]) -> Result[(), DtlsError]
@@ -105,31 +135,30 @@ pub fn discards(e: Endpoint) -> Discards
 
 #### Settings
 
-`defaults()` supplies the DTLS configuration. The caller supplies the
-three SRTP stream limits to each session. Rows marked package policy have
-no per-endpoint or per-session argument.
+`defaults()` supplies the DTLS configuration. A Place with overrides decodes
+`dtls.TransportSettings` and calls `bind_transport` at activation with its datagram
+envelope and funded receive reservation. Supply the resulting transport to `config_for`
+or the SFU peer profile. The caller supplies the three SRTP stream limits to each session.
 
 | Setting | Default or policy value | Meaning and accepted range |
 |---|---|---|
 | `suites` | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 | Nonempty preference list from DTLS-1 |
 | `groups` | X25519, P-256 | Nonempty preference list from DTLS-1 |
 | `srtp` | AEAD AES-128-GCM, AEAD AES-256-GCM, AES-CM/HMAC-SHA1-80 | Preference list from SRTP-1. Empty disables the extension. |
-| `mtu` | 1,200 bytes | Largest outgoing datagram, 256 through 65,507 bytes inclusive |
-| `start_rto_ns` | 1 s | Positive initial retransmission interval, at most `max_rto_ns` |
-| `max_rto_ns` | 60 s | Maximum retransmission interval |
-| `retries` | 7 | Retransmissions per unanswered flight |
-| `handshake_ns` | 60 s | Positive deadline interval for the whole handshake, including pinning |
-| `max_message` | 16,384 bytes | Largest reassembled handshake body, at least 2,048 bytes |
-| `max_ahead` | 32 | Shared count of held records, early application data and ahead fragments |
 | Transcript budget | 3 × `max_message` | Package policy, in bytes including canonical handshake headers |
-| `COOKIE_BUCKET_NS` | 60 s | Package policy, width of an admission time bucket |
-| Cookie age | Current and previous bucket | Package policy, relative to the verifier's time |
-| DTLS replay width | 64 records | Package policy for epoch 1, the recommended default in RFC 6347 §4.1.2.6 |
-| SRTP replay width | 128 indices | Package policy for each RTP and RTCP window, above the minimum in RFC 3711 §3.3.2 |
 | `send_streams`, `receive_streams`, `ended_streams` | Explicit | Maximum live send SSRCs, live receive SSRCs and retained receive SSRCs respectively |
 
-Construction returns `Config` on an out-of-range field or a duplicate in
-any preference list. It never clamps a value. The caller supplies monotonic
+The Place binds [`place.dtls.transport.mtu`](../operator-settings.md#place-dtls-transport-mtu),
+[`place.dtls.transport.start_rto_ns`](../operator-settings.md#place-dtls-transport-start-rto-ns),
+[`place.dtls.transport.max_rto_ns`](../operator-settings.md#place-dtls-transport-max-rto-ns),
+[`place.dtls.transport.retries`](../operator-settings.md#place-dtls-transport-retries),
+[`place.dtls.transport.handshake_ns`](../operator-settings.md#place-dtls-transport-handshake-ns),
+[`place.dtls.transport.max_message`](../operator-settings.md#place-dtls-transport-max-message)
+and [`place.dtls.transport.max_ahead`](../operator-settings.md#place-dtls-transport-max-ahead).
+
+Construction returns `Config` for empty suite or group preferences or duplicates
+in any preference list. An out-of-range transport field returns `TransportProfile`
+with the failed constraint. The caller supplies monotonic
 nanoseconds for `now`. A time earlier than the endpoint's last call returns
 `Config` without effect.
 
@@ -195,7 +224,9 @@ nonce and tag in DTLS-1 counts as `tampered` even before keys are available.
 The bound on held ciphertext fragment bytes is this maximum size times
 `max_ahead`. Records in any other epoch count as `stale_epoch`.
 
-For epoch 1, a record below the DTLS replay window or already marked in it
+For epoch 1, the build sets the window with
+[`place.dtls.replay_width`](../operator-settings.md#place-dtls-replay-width).
+A record below the DTLS replay window or already marked in it
 counts as `replayed` before opening. The endpoint marks an authenticated
 record even if it discards the contents, except for application data
 dropped as `overflow`. Unauthenticated input leaves the window unchanged.
@@ -219,14 +250,19 @@ connectivity check authenticated under the peer's credentials. For every
 unproven address, call `admit` before constructing an endpoint. It requires
 no identity, randomness or per-address state.
 
+At startup the listener resolves [`host.dtls.cookie_age`](../operator-settings.md#host-dtls-cookie-age).
+At each Place activation, call `bind_cookie` with the Place's handshake deadline.
+It refuses with `HandshakeDeadline` unless the guaranteed cookie lifetime covers that
+deadline. Pass the resulting policy to both the stateless gate and the server endpoint.
+
 Only the first record of the datagram can earn a reply. It must be an
 epoch-0 ClientHello with message sequence 0 or 1. Its first fragment must
 start at offset zero and include the complete cookie field.
 
 | Result | Caller action |
 |---|---|
-| `Reply(n)` | An absent or invalid cookie earns one HelloVerifyRequest. Send the appended bytes to the source address. |
-| `Admitted` | A valid cookie needs no reply space. Construct a `Cookie(key)` server and pass the same datagram to `receive`. The endpoint reassembles the remaining fragments. |
+| `Reply(n)` | An absent, expired or otherwise invalid cookie earns one HelloVerifyRequest if it fits. Send the appended bytes to the source address. |
+| `Admitted` | A valid cookie needs no reply space. Construct a `Cookie(policy)` server and pass the same datagram to `receive`. The endpoint reassembles the remaining fragments. |
 | `Discard` | Send nothing. This includes malformed framing, later or insufficient first fragments, or insufficient space for a required HelloVerifyRequest. |
 
 Admission never amplifies a datagram. The shortest eligible request occupies
@@ -236,7 +272,8 @@ record and message sequence numbers and continues from them.
 
 The cookie is HMAC-SHA256 over the big-endian u64 bucket, address family,
 address, big-endian port and client random, in that order. The bucket is
-`now / COOKIE_BUCKET_NS`. The verifier uses constant-time digest equality
+`now` divided by [`host.dtls.cookie_bucket_ns`](../operator-settings.md#host-dtls-cookie-bucket-ns).
+The verifier uses constant-time digest equality
 over the buckets allowed by the cookie age policy, excluding negative
 buckets. Rotating the key for both `admit` and `server` invalidates cookies
 issued under the prior key. A `Cookie` server independently checks its first
@@ -535,8 +572,9 @@ On an established stream, `protect_rtp`, `protect_rtp_into`,
 
 ### SRTP-4: Receiving, ROC estimation and replay
 
-Each receiving SSRC has separate RTP and SRTCP replay windows of the
-SRTP replay width in DTLS-2. Without an explicit start the first RTP
+Each receiving SSRC has separate RTP and SRTCP replay windows of the built
+[`srtp.replay_width`](../operator-settings.md#srtp-replay-width).
+Without an explicit start the first RTP
 estimate uses ROC zero and the packet's sequence number. An unknown SSRC
 claims a live slot only after authentication. If `receive_streams` is
 full, an authenticated packet on a new SSRC returns `Streams` without

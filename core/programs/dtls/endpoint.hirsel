@@ -26,6 +26,83 @@ pub const DEFAULT_TRANSPORT: Transport = Transport(mtu: 1200, start_rto_ns: 1000
     max_rto_ns: 60000000000, retries: 7, handshake_ns: 60000000000, max_message: 16384,
     max_ahead: 32)
 
+pub type TransportSettings {
+    /// Default 1,200 bytes. A value outside 256 through 65,507 or beyond the datagram
+    /// envelope refuses with Mtu.
+    mtu: Option[u16],
+    /// Default 1,000,000,000 nanoseconds. Zero refuses with StartRto.
+    start_rto_ns: Option[u64],
+    /// Default 60,000,000,000 nanoseconds. A maximum below the starting RTO refuses
+    /// with RtoOrder.
+    max_rto_ns: Option[u64],
+    /// Default 7 retransmissions per unanswered flight. Zero permits only the first send.
+    retries: Option[u8],
+    /// Default 60,000,000,000 nanoseconds. Zero refuses with HandshakeNs. The deadline
+    /// must fit the monotonic clock when a handshake starts and the cookie window
+    /// must cover it on a cookie listener.
+    handshake_ns: Option[u64],
+    /// Default 16,384 bytes. A value outside 2,048 through 16,777,215 refuses with Message.
+    /// The handshake reservation must cover reassembly and transcript use.
+    max_message: Option[u32],
+    /// Default 32 held records and fragments. Zero disables ahead buffering. The
+    /// handshake reservation must include all admitted ahead records and messages.
+    max_ahead: Option[u16],
+}
+
+pub type TransportError = Mtu | StartRto | RtoOrder | HandshakeNs | Message | Reservation(
+    requested: u64, available: u64)
+
+pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
+    std.data.DataError] {
+    let witness: std.data.Witness[TransportSettings] = std.data.witness("dtls")
+    std.data.decode(witness, input, limits)
+}
+
+fn selected[T: plain](overridden: Option[T], default_value: T) -> T {
+    match overridden {
+        Some(value) => value,
+        None => default_value,
+    }
+}
+
+/// The caller holds receive_budget bytes for one handshake in the datagram envelope.
+pub fn bind_transport(settings: TransportSettings, datagram: u64, receive_budget: u64) -> Result[
+    Transport, TransportError] {
+    let transport = Transport(mtu: selected(settings.mtu, DEFAULT_TRANSPORT.mtu),
+        start_rto_ns: selected(settings.start_rto_ns, DEFAULT_TRANSPORT.start_rto_ns),
+        max_rto_ns: selected(settings.max_rto_ns, DEFAULT_TRANSPORT.max_rto_ns), retries: selected(
+        settings.retries, DEFAULT_TRANSPORT.retries), handshake_ns: selected(settings.handshake_ns,
+        DEFAULT_TRANSPORT.handshake_ns), max_message: selected(settings.max_message,
+        DEFAULT_TRANSPORT.max_message), max_ahead: selected(settings.max_ahead,
+        DEFAULT_TRANSPORT.max_ahead))
+    check_transport(transport, datagram)?
+    let required = receive_heap(transport, datagram)
+    if required == 0xffffffffffffffff || required > receive_budget {
+        return Error(Reservation(requested: required, available: receive_budget))
+    }
+    Ok(transport)
+}
+
+pub fn check_transport(transport: Transport, datagram: u64) -> Result[(), TransportError] {
+    let mtu: u64 = int.widen(transport.mtu)
+    if mtu < 256 || mtu > 65507 || mtu > datagram {
+        return Error(Mtu)
+    }
+    if transport.start_rto_ns == 0 {
+        return Error(StartRto)
+    }
+    if transport.start_rto_ns > transport.max_rto_ns {
+        return Error(RtoOrder)
+    }
+    if transport.handshake_ns == 0 {
+        return Error(HandshakeNs)
+    }
+    if transport.max_message < 2048 || transport.max_message > 0x00ffffff {
+        return Error(Message)
+    }
+    Ok(())
+}
+
 pub type State = Handshaking | Connected | Closed(Close)
 
 pub type Poll = Send(u64) | WakeAt(u64) | Idle
@@ -173,14 +250,15 @@ fn profile_codes(c: Config) -> List[u16] {
     codes
 }
 
-/// DTLS-2: no field is silently clamped.
-fn valid(c: Config) -> bool {
-    let mtu: u64 = int.widen(c.mtu)
-    let max_message: u64 = int.widen(c.max_message)
-    list.len(c.suites) != 0 && list.len(c.groups) != 0 && distinct(suite_codes(c)) && distinct(
-        group_codes(c)) && distinct(profile_codes(c)) && mtu >= 256 && mtu <= 65507 &&
-        c.start_rto_ns != 0 && c.start_rto_ns <= c.max_rto_ns && c.handshake_ns != 0 &&
-        max_message >= 2048
+fn validate_config(c: Config) -> Result[(), DtlsError] {
+    check_transport(Transport(mtu: c.mtu, start_rto_ns: c.start_rto_ns, max_rto_ns: c.max_rto_ns,
+        retries: c.retries, handshake_ns: c.handshake_ns, max_message: c.max_message,
+        max_ahead: c.max_ahead), 65507) ?=> TransportProfile
+    if list.len(c.suites) == 0 || list.len(c.groups) == 0 || !distinct(suite_codes(c)) || !distinct(
+        group_codes(c)) || !distinct(profile_codes(c)) {
+        return Error(Config)
+    }
+    Ok(())
 }
 
 fn copied(b: Bytes) -> Bytes {
@@ -222,16 +300,15 @@ fn endpoint(side: schedule.Side, take id: Identity, c: Config, peer: Addr, a: Ad
 }
 
 pub fn client(take id: Identity, c: Config, peer: Addr) -> Result[Endpoint, DtlsError] {
-    if !valid(c) {
-        return Error(Config)
-    }
+    validate_config(c)?
     Ok(endpoint(Client, take id, c, peer, Verified, FirstHello, ServerHello))
 }
 
 pub fn server(take id: Identity, c: Config, peer: Addr, a: Admission) -> Result[Endpoint,
     DtlsError] {
-    if !valid(c) {
-        return Error(Config)
+    validate_config(c)?
+    if let Cookie(policy) = a {
+        require_cookie_deadline(policy.listener, c.handshake_ns) ?=> CookieSettings
     }
     Ok(endpoint(Server, take id, c, peer, a, Nothing, ClientHello))
 }
@@ -464,7 +541,7 @@ fn start_flight(mut e: Endpoint, now: u64, timed: bool) -> Result[(), Failure] {
     e.timer.resent = 0
     e.timer.triggered = false
     e.timer.armed = timed
-    e.timer.at = now + e.timer.rto
+    e.timer.at = int.saturating_add(now, e.timer.rto)
     send_flight(mut e)
 }
 
@@ -480,7 +557,7 @@ fn expire(mut e: Endpoint, now: u64) -> Result[(), Failure] {
     } else {
         2 * e.timer.rto
     }
-    e.timer.at = now + e.timer.rto
+    e.timer.at = int.saturating_add(now, e.timer.rto)
     e.timer.triggered = false
     send_flight(mut e)
 }
@@ -578,10 +655,21 @@ fn poll_step(mut e: Endpoint, now: u64, r: Random) -> Result[(), Failure] {
     Ok(())
 }
 
+fn check_first_deadline(e: Endpoint, now: u64) -> Result[(), DtlsError] {
+    if let Some(_) = e.closed {
+        return Ok(())
+    }
+    if !e.connected && e.deadline == None && int.checked_add(now, e.c.handshake_ns) == None {
+        return Error(TransportProfile(HandshakeNs))
+    }
+    Ok(())
+}
+
 pub fn poll(mut e: Endpoint, now: u64, r: Random, mut out: Bytes) -> Result[Poll, DtlsError] {
     if now < e.last {
         return Error(Config)
     }
+    check_first_deadline(e, now)?
     e.last = now
     // The deadline and a pending pin (DTLS-7) are settled before any queued flight is issued.
     if let None = e.closed {

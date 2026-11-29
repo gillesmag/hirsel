@@ -148,6 +148,14 @@ fn cookie_key() -> Inline[u8, 32] {
     std.sha256.hash(b"dtls cookie key")
 }
 
+fn cookie_listener_default() -> dtls.CookieListener {
+    result.unwrap(dtls.cookie_listener(cookie_key(), dtls.HostSettings(cookie_age: None)))
+}
+
+fn cookie_policy_default() -> dtls.CookiePolicy {
+    result.unwrap(dtls.bind_cookie(cookie_listener_default(), 60 * SECOND))
+}
+
 fn put_u48(mut out: Bytes, value: u64) {
     for i in 0u64 .. 6 {
         list.push(mut out, int.narrow((value >> (40 - 8 * i)) & 0xff))
@@ -220,7 +228,7 @@ fn verify_request(sequence: u64, cookie: String) -> Bytes {
 
 fn replies(datagram: Bytes, peer: Addr, want: Bytes) {
     let mut out: Bytes = list.with_capacity(100)
-    match dtls.admit(cookie_key(), 0, peer, datagram, mut out) {
+    match dtls.admit(cookie_policy_default(), 0, peer, datagram, mut out) {
         Reply(60) => (),
         _ => fail("expected a 60-byte HelloVerifyRequest"),
     }
@@ -232,7 +240,7 @@ fn replies(datagram: Bytes, peer: Addr, want: Bytes) {
 fn discards_quietly(datagram: Bytes) {
     let mut out: Bytes = list.with_capacity(100)
     list.push(mut out, 0xaa)
-    if let Discard = dtls.admit(cookie_key(), 0, address(1), datagram, mut out) {} else {
+    if let Discard = dtls.admit(cookie_policy_default(), 0, address(1), datagram, mut out) {} else {
         fail("expected Discard")
     }
     if out != b"\xaa" {
@@ -282,14 +290,15 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     let first = plain_record(22, 7, hs_fragment(1, size, 1, 0, list.slice(body, 0, 80)))
     let second = plain_record(22, 8, hs_fragment(1, size, 1, 80, list.slice(body, 80, size)))
     let mut nothing: Bytes = list.with_capacity(100)
-    if let Admitted = dtls.admit(cookie_key(), 0, address(20), first, mut nothing) {} else {
+    if let Admitted = dtls.admit(cookie_policy_default(), 0, address(20), first,
+        mut nothing) {} else {
         fail("right cookie not admitted")
     }
     let a = party(31)
     let Party(id: take waiting_id, ..) = take a
     let rw = provide.random(41)
     let mut waiting = result.unwrap(dtls.server(take waiting_id, dtls.defaults(), address(20),
-        Cookie(cookie_key())))
+        Cookie(cookie_policy_default())))
     let mut data: Bytes = list.new()
     let t = 5 * SECOND
     if result.unwrap(dtls.receive(mut waiting, t, rw, first, mut data)) != 0 {
@@ -307,7 +316,7 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     let Party(id: take whole_id, ..) = take b
     let rs = provide.random(42)
     let mut server = result.unwrap(dtls.server(take whole_id, dtls.defaults(), address(20), Cookie(
-        cookie_key())))
+        cookie_policy_default())))
     let _ = result.unwrap(dtls.receive(mut server, 0, rs, first, mut data))
     let _ = result.unwrap(dtls.receive(mut server, 0, rs, second, mut data))
     let flight = drain(mut server, rs, 0)
@@ -324,7 +333,7 @@ fn cookie_bounds_unproven_address() -> Result[(), ()] {
     let Party(id: take skipped_id, ..) = take c
     let rk = provide.random(43)
     let mut skipped = result.unwrap(dtls.server(take skipped_id, dtls.defaults(), address(1),
-        Cookie(cookie_key())))
+        Cookie(cookie_policy_default())))
     let _ = dtls.receive(mut skipped, 0, rk, whole_hello(1, 0, b""), mut data)
     if list.len(drain(mut skipped, rk, 0)) != 0 || dtls.discards(skipped).malformed != 1 {
         fail("a Cookie server answered without a right cookie")

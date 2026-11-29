@@ -20,12 +20,12 @@ fn atk_cookie_seq_overflow() -> Result[(), ()] {
         list.push(mut cookie, c[i])
     }
     let mut out: Bytes = list.with_capacity(100)
-    if let Discard = dtls.admit(cookie_key(), 0, address(20), whole_hello(7, 2, cookie),
+    if let Discard = dtls.admit(cookie_policy_default(), 0, address(20), whole_hello(7, 2, cookie),
         mut out) {} else {
         fail("message_seq 2 admitted")
     }
     let hello = whole_hello(7, 0xffff, cookie)
-    if let Discard = dtls.admit(cookie_key(), 0, address(20), hello, mut out) {} else {
+    if let Discard = dtls.admit(cookie_policy_default(), 0, address(20), hello, mut out) {} else {
         fail("message_seq 0xFFFF admitted")
     }
     if list.len(out) != 0 {
@@ -35,7 +35,7 @@ fn atk_cookie_seq_overflow() -> Result[(), ()] {
     let Party(id: take sid, ..) = take p
     let rs = provide.random(712)
     let mut server = result.unwrap(dtls.server(take sid, dtls.defaults(), address(20), Cookie(
-        cookie_key())))
+        cookie_policy_default())))
     let _ = deliver(mut server, rs, 0, single(hello))
     if list.len(drain(mut server, rs, 0)) != 0 {
         fail("Cookie server answered message_seq 0xFFFF")
@@ -671,7 +671,10 @@ fn atk_early_epoch0_alert_dropped() -> Result[(), ()] {
 /// 0, 1 and 2: current and previous bucket admit; two buckets ago and future buckets refuse.
 @test
 fn atk_cookie_expires_after_two_buckets() -> Result[(), ()] {
-    let bucket = dtls.COOKIE_BUCKET_NS
+    if let Error(BucketWidth) = dtls.check_cookie_bucket(0) {} else {
+        fail("cookie minting and validation need a positive divisor")
+    }
+    let bucket = 60 * SECOND
     // Python hmac(sha256("dtls cookie key"), u64_be(b) || 4 || 10.0.0.20 || 5000 || random).
     let b0 = unhex("c823235fa5963b82b0bcac000a58ea327555365645d2599d097f1499a6529419")
     let b1 = unhex("3b7fa1bef8d0e349a0e98bbd769fc9e5f517665f75fb8ab594e535ff44032687")
@@ -680,24 +683,27 @@ fn atk_cookie_expires_after_two_buckets() -> Result[(), ()] {
     let hello_b1 = whole_hello(8, 1, b1)
     let mut out: Bytes = list.with_capacity(100)
     // Bucket 0 cookie is admitted in bucket 0 and in bucket 1 (previous bucket).
-    if let Admitted = dtls.admit(cookie_key(), 0, address(20), hello_b0, mut out) {} else {
+    if let Admitted = dtls.admit(cookie_policy_default(), 0, address(20), hello_b0,
+        mut out) {} else {
         fail("bucket 0 cookie refused in bucket 0")
     }
-    if let Admitted = dtls.admit(cookie_key(), bucket, address(20), hello_b0, mut out) {} else {
+    if let Admitted = dtls.admit(cookie_policy_default(), bucket, address(20), hello_b0,
+        mut out) {} else {
         fail("bucket 0 cookie refused in bucket 1")
     }
-    if let Admitted = dtls.admit(cookie_key(), 2 * bucket - 1, address(20), hello_b0,
+    if let Admitted = dtls.admit(cookie_policy_default(), 2 * bucket - 1, address(20), hello_b0,
         mut out) {} else {
         fail("bucket 0 cookie refused at end of bucket 1")
     }
     // A future bucket cookie (bucket 1 presented in bucket 0) is refused.
     list.clear(mut out)
-    if let Reply(60) = dtls.admit(cookie_key(), 0, address(20), hello_b1, mut out) {} else {
+    if let Reply(60) = dtls.admit(cookie_policy_default(), 0, address(20), hello_b1,
+        mut out) {} else {
         fail("future bucket cookie was not refused")
     }
     // At bucket 2, the bucket 0 cookie is two buckets old and is refused with a fresh bucket-2 cookie.
     list.clear(mut out)
-    match dtls.admit(cookie_key(), 2 * bucket, address(20), hello_b0, mut out) {
+    match dtls.admit(cookie_policy_default(), 2 * bucket, address(20), hello_b0, mut out) {
         Reply(60) => (),
         _ => fail("cookie from two buckets ago was not refused by admit"),
     }
@@ -709,10 +715,33 @@ fn atk_cookie_expires_after_two_buckets() -> Result[(), ()] {
     let Party(id: take sid, ..) = take p
     let rs = provide.random(838)
     let mut server = result.unwrap(dtls.server(take sid, dtls.defaults(), address(20), Cookie(
-        cookie_key())))
+        cookie_policy_default())))
     let _ = deliver(mut server, rs, 2 * bucket, single(hello_b0))
     if list.len(drain(mut server, rs, 2 * bucket)) != 0 || dtls.discards(server).malformed != 1 {
         fail("Cookie server admitted a cookie from two buckets ago")
+    }
+    let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 64, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let bad = result.unwrap(dtls.read_host_settings(b"dtls.HostSettings(cookie_age: Some(1))",
+        doc_limits))
+    if let Error(Age) = dtls.cookie_listener(cookie_key(), bad) {} else {
+        fail("one bucket leaves a just-minted cookie with no minimum lifetime")
+    }
+    let default_listener = cookie_listener_default()
+    if let Error(HandshakeDeadline) = dtls.bind_cookie(default_listener, bucket + 1) {} else {
+        fail("a listener with one previous bucket does not fund the longer deadline")
+    }
+    let custom = result.unwrap(dtls.read_host_settings(b"dtls.HostSettings(cookie_age: Some(3))",
+        doc_limits))
+    let listener = result.unwrap(dtls.cookie_listener(cookie_key(), custom))
+    let policy = result.unwrap(dtls.bind_cookie(listener, 2 * bucket))
+    list.clear(mut out)
+    if let Admitted = dtls.admit(policy, 2 * bucket, address(20), hello_b0, mut out) {} else {
+        fail("three buckets admit a cookie two buckets old")
+    }
+    let mut short: Bytes = list.with_capacity(59)
+    if let Discard = dtls.admit(policy, 3 * bucket, address(20), hello_b0, mut short) {} else {
+        fail("an expired cookie cannot issue a challenge in an undersized reply buffer")
     }
     Ok(())
 }

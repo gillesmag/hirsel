@@ -1,5 +1,28 @@
 const RTCP_LIMIT: u64 = 1 << 31
 
+/// srtp.replay_width. This artifact keeps RTP and RTCP receipts inline.
+pub const REPLAY_WIDTH: u64 = 128
+
+pub type ReplayWidthError = ReplayFloor | ReplayBacking
+
+const _: () = require_replay_width(REPLAY_WIDTH)
+
+pub fn check_replay_width(width: u64) -> Result[(), ReplayWidthError] {
+    if width < 64 {
+        return Error(ReplayFloor)
+    }
+    if width > 128 {
+        return Error(ReplayBacking)
+    }
+    Ok(())
+}
+
+fn require_replay_width(width: u64) {
+    if let Error(_) = check_replay_width(width) {
+        core.fail("srtp.replay_width must fit 64 through 128 inline receipts")
+    }
+}
+
 type Floor {
     reference: Option[u64],
     minimum: u64
@@ -11,7 +34,7 @@ type ReceiveWindow {
 }
 
 fn window(floor: Floor) -> ReceiveWindow {
-    ReceiveWindow(floor, receipts: result.unwrap(std.replay.window(128)))
+    ReceiveWindow(floor, receipts: result.unwrap(std.replay.window(REPLAY_WIDTH)))
 }
 
 fn copy_window(w: ReceiveWindow) -> ReceiveWindow {

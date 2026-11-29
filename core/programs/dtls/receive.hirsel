@@ -53,7 +53,7 @@ fn admitted(mut e: Endpoint, now: u64, datagram: Bytes) -> bool {
     if e.proven {
         return true
     }
-    let Cookie(key) = e.admission else {
+    let Cookie(policy) = e.admission else {
         e.proven = true
         return true
     }
@@ -61,7 +61,7 @@ fn admitted(mut e: Endpoint, now: u64, datagram: Bytes) -> bool {
         e.layer.dropped.malformed += 1
         return false
     }
-    if !cookie_right(key, now, e.peer, list.slice(datagram, f.random, f.random + RANDOM),
+    if !cookie_right(policy, now, e.peer, list.slice(datagram, f.random, f.random + RANDOM),
         list.slice(datagram, f.cookie, f.cookie + f.length)) {
         e.layer.dropped.malformed += 1
         return false
@@ -80,6 +80,7 @@ pub fn receive(mut e: Endpoint, now: u64, r: Random, datagram: Bytes, mut data: 
     if now < e.last {
         return Error(Config)
     }
+    check_first_deadline(e, now)?
     e.last = now
     if let Some(c) = e.closed {
         return Error(Closed(c))

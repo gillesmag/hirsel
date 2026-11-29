@@ -228,6 +228,7 @@ type End {
     e: Option[dtls.Endpoint],
     // A Cookie server's identity until `admit` lets it build the endpoint.
     id: Option[dtls.Identity],
+    cookie: Option[dtls.CookiePolicy],
     r: Random,
     pins: List[dtls.Fingerprint],
     pin_at: u64,
@@ -365,15 +366,18 @@ fn vopr_admit(mut end: End, mut socket: UdpSocket, s: Settings, now: u64, d: Byt
     if let Some(_) = end.e {
         return
     }
+    let Some(policy) = end.cookie else {
+        fail("the cookie server has no admission policy")
+    }
     let mut reply: Bytes = list.with_capacity(64)
-    match dtls.admit(cookie_key(), now, VOPR_CLIENT, d, mut reply) {
+    match dtls.admit(policy, now, VOPR_CLIENT, d, mut reply) {
         Reply(_) => vopr_transmit(mut socket, VOPR_CLIENT, reply),
         Admitted => {
             let Some(take id) = replace(mut end.id, None) else {
                 fail("a Cookie server without its identity")
             }
             end.e = Some(result.unwrap(dtls.server(take id, vopr_config(s.small), VOPR_CLIENT,
-                Cookie(cookie_key()))))
+                Cookie(policy))))
         },
         Discard => (),
     }
@@ -524,18 +528,19 @@ fn vopr_start(s: Settings) -> End {
     if s.client {
         let mut e = result.unwrap(dtls.client(take id, c, VOPR_SERVER))
         result.unwrap(dtls.expect(mut e, pin_list(peer_certificate)))
-        return End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false,
-            plan: take plan, out: take out)
+        return End(e: Some(take e), id: None, cookie: None, r, pins: list.new(), pin_at: VOPR_NONE,
+            strict: false, plan: take plan, out: take out)
     }
     if s.attack {
         // A Cookie server, pinned only VOPR_PIN_DELAY after the client's ChangeCipherSpec.
-        return End(e: None, id: Some(take id), r, pins: pin_list(peer_certificate),
-            pin_at: VOPR_NONE, strict: false, plan: take plan, out: take out)
+        return End(e: None, id: Some(take id), cookie: Some(cookie_policy_default()), r,
+            pins: pin_list(peer_certificate), pin_at: VOPR_NONE, strict: false, plan: take plan,
+            out: take out)
     }
     let mut e = result.unwrap(dtls.server(take id, c, VOPR_CLIENT, Verified))
     result.unwrap(dtls.expect(mut e, pin_list(peer_certificate)))
-    End(e: Some(take e), id: None, r, pins: list.new(), pin_at: VOPR_NONE, strict: false,
-        plan: take plan, out: take out)
+    End(e: Some(take e), id: None, cookie: None, r, pins: list.new(), pin_at: VOPR_NONE,
+        strict: false, plan: take plan, out: take out)
 }
 
 fn vopr_end(take plan: Plan) -> Outcome waits {

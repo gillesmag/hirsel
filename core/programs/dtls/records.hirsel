@@ -1,3 +1,26 @@
+/// place.dtls.replay_width. This artifact keeps all replay receipts inline.
+pub const REPLAY_WIDTH: u64 = 64
+
+pub type ReplayWidthError = ReplayFloor | ReplayBacking
+
+const _: () = require_replay_width(REPLAY_WIDTH)
+
+pub fn check_replay_width(width: u64) -> Result[(), ReplayWidthError] {
+    if width < 32 {
+        return Error(ReplayFloor)
+    }
+    if width > 128 {
+        return Error(ReplayBacking)
+    }
+    Ok(())
+}
+
+fn require_replay_width(width: u64) {
+    if let Error(_) = check_replay_width(width) {
+        core.fail("place.dtls.replay_width must fit 32 through 128 inline receipts")
+    }
+}
+
 pub type Close = Local | PeerClosed | PeerAlert(u8) | SentAlert(u8) | Timeout
 
 pub type Discards {
@@ -154,7 +177,7 @@ pub fn start_receiving_protected(mut r: Records, s: schedule.Schedule, suite: sc
     match schedule.opener(s, Application) {
         Ok(take cipher) => {
             r.read = Some(ReceiveKeys(cipher: take cipher, explicit: explicit_nonce(suite),
-                window: result.unwrap(std.replay.window(64))))
+                window: result.unwrap(std.replay.window(REPLAY_WIDTH))))
             Ok(())
         },
         Error(Capacity(c)) => Error(Capacity(c)),

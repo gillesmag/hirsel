@@ -178,6 +178,12 @@ fn check_write(mut s: schedule.Schedule, suite: schedule.Suite12, zero: Bytes, r
 /// oracle: RFC 6347 sections 4.1.2.6, 4.1.2.7 and 4.2.2 with hand-built wire records.
 @test
 fn record_replay_and_discards() -> Result[(), ()] {
+    if let Error(ReplayFloor) = dtls.check_replay_width(31) {} else {
+        fail("RFC 6347 requires at least 32 replay receipts")
+    }
+    if let Error(ReplayBacking) = dtls.check_replay_width(129) {} else {
+        fail("129 receipts do not fit the inline replay window")
+    }
     let (take client, take server) = schedules(Aes128GcmSha256)
     let mut sender = take client
     check_write(mut sender, Aes128GcmSha256, finished_zero(), Some(finished_one()))
@@ -202,10 +208,21 @@ fn record_replay_and_discards() -> Result[(), ()] {
     }
     dropped(mut r, mut a, app_two(), 1, 0, 0)
     application(mut r, mut a, app_seventy_three(), b"newest")
-    dropped(mut r, mut a, app_three(), 2, 0, 0)
-    application(mut r, mut a, app_ten(), b"ten")
-    dropped(mut r, mut a, bad_tag(), 2, 1, 0)
-    dropped(mut r, mut a, unhex("17fefd000200000000004a0000"), 2, 1, 1)
+    let mut replayed = 1u64
+    if dtls.REPLAY_WIDTH <= 73 - 3 {
+        replayed += 1
+        dropped(mut r, mut a, app_three(), replayed, 0, 0)
+    } else {
+        application(mut r, mut a, app_three(), b"three")
+    }
+    if dtls.REPLAY_WIDTH <= 73 - 10 {
+        replayed += 1
+        dropped(mut r, mut a, app_ten(), replayed, 0, 0)
+    } else {
+        application(mut r, mut a, app_ten(), b"ten")
+    }
+    dropped(mut r, mut a, bad_tag(), replayed, 1, 0)
+    dropped(mut r, mut a, unhex("17fefd000200000000004a0000"), replayed, 1, 1)
     application(mut r, mut a, app_seventy_four(), b"next")
     let (take chacha_client, take chacha_server) = schedules(ChaCha20Poly1305Sha256)
     let mut chacha_send = take chacha_client

@@ -197,16 +197,23 @@ fn bad_rtcp(mut receive: srtp.Session, rows: Bytes, index: u64) {
 /// oracle: SRTP-4 and 2346 review D2, using independently sealed RTP and RTCP.
 @test
 fn replay_window() -> Result[(), srtp.SrtpError] {
+    if let Error(ReplayFloor) = srtp.check_replay_width(63) {} else {
+        fail("RFC 3711 requires at least 64 replay receipts")
+    }
+    if let Error(ReplayBacking) = srtp.check_replay_width(129) {} else {
+        fail("129 receipts do not fit the inline replay windows")
+    }
     let mut receive = receiver(AeadAes128Gcm, LIMITS)
     let rows = replay_rtp()
+    let oldest = 201 - srtp.REPLAY_WIDTH
     for index in 0u64 .. 201 {
-        if index != 73 {
+        if index != oldest {
             assert_open(mut receive, replay_row(rows, index), index, 1)?
         }
     }
     bad_rtp(mut receive, replay_row(rows, 150), Replayed)
-    assert_open(mut receive, replay_row(rows, 73), 73, 1)?
-    bad_rtp(mut receive, replay_row(rows, 72), TooOld)
+    assert_open(mut receive, replay_row(rows, oldest), oldest, 1)?
+    bad_rtp(mut receive, replay_row(rows, oldest - 1), TooOld)
     let mut far = replay_rtp_far()
     corrupt(mut far)
     assert_discard(srtp.unprotect_rtp(mut receive, mut far), Tampered)

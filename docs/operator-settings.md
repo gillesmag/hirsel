@@ -597,3 +597,69 @@ FEC binds this `u64` at open. Defaults to 100,000,000 nanoseconds. Refuses zero.
 ## `place.cascade.mtu`
 
 The standalone cascade link binds this `u64` at open. Defaults to 1,400 bytes of validated QUIC payload, including the eight-byte cascade header. Refuses a value below 20 or above 1,440 bytes, the payload that fits the standalone QUIC endpoint. Actual datagrams still have to fit the peer's current validated path.
+
+<a id="host-dtls-cookie-bucket-ns"></a>
+
+## `host.dtls.cookie_bucket_ns`
+
+DTLS binds this `u64` constant at build time. Default 60,000,000,000 nanoseconds. A zero width refuses the build. Cookie minting and verification use this divisor. Place activation refuses with HandshakeDeadline if its handshake cannot fit within the guaranteed lifetime of one fewer bucket than the configured age.
+
+<a id="host-dtls-cookie-age"></a>
+
+## `host.dtls.cookie_age`
+
+DTLS binds this `u8` at listener creation. Default 2 buckets, the current and previous bucket. Values below 2 refuse with Age. The listener accepts up to 255 buckets. Each Place's handshake must fit the window.
+
+<a id="place-dtls-transport-mtu"></a>
+
+## `place.dtls.transport.mtu`
+
+DTLS binds this `u16` at Place activation. Default 1,200 bytes. A value outside 256 through 65,507 or beyond the datagram envelope refuses with Mtu.
+
+<a id="place-dtls-transport-start-rto-ns"></a>
+
+## `place.dtls.transport.start_rto_ns`
+
+DTLS binds this `u64` at Place activation. Default 1,000,000,000 nanoseconds. Zero refuses with StartRto.
+
+<a id="place-dtls-transport-max-rto-ns"></a>
+
+## `place.dtls.transport.max_rto_ns`
+
+DTLS binds this `u64` at Place activation. Default 60,000,000,000 nanoseconds. A maximum below the starting RTO refuses with RtoOrder.
+
+<a id="place-dtls-transport-retries"></a>
+
+## `place.dtls.transport.retries`
+
+DTLS binds this `u8` at Place activation. Default 7 retransmissions per unanswered flight. Zero permits only the first send.
+
+<a id="place-dtls-transport-handshake-ns"></a>
+
+## `place.dtls.transport.handshake_ns`
+
+DTLS binds this `u64` at Place activation. Default 60,000,000,000 nanoseconds. Zero refuses with HandshakeNs. The deadline must fit the monotonic clock when a handshake starts and the cookie window must cover it on a cookie listener.
+
+<a id="place-dtls-transport-max-message"></a>
+
+## `place.dtls.transport.max_message`
+
+DTLS binds this `u32` at Place activation. Default 16,384 bytes. A value outside 2,048 through 16,777,215 refuses with Message. The handshake reservation must cover reassembly and transcript use.
+
+<a id="place-dtls-transport-max-ahead"></a>
+
+## `place.dtls.transport.max_ahead`
+
+DTLS binds this `u16` at Place activation. Default 32 held records and fragments. Zero disables ahead buffering. The handshake reservation must include all admitted ahead records and messages.
+
+<a id="place-dtls-replay-width"></a>
+
+## `place.dtls.replay_width`
+
+DTLS binds this `u64` constant at build time. Default 64 receipts. The build refuses widths below 32 (RFC 6347 §4.1.2.6) or above the 128-receipt inline representation. Authentication advances the window.
+
+<a id="srtp-replay-width"></a>
+
+## `srtp.replay_width`
+
+SRTP binds this `u64` constant at build time. Default 128 receipts. The build refuses widths below 64 (RFC 3711 §3.3.2) or above the 128-receipt inline representation. Authentication advances the window.

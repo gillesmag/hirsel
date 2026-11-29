@@ -566,10 +566,10 @@ pub fn dtls_heap(limits: PeerLimits) -> u64 {
 
 /// Whether the DTLS profile fits the SFU's datagram envelope.
 pub fn dtls_transport_fits(transport: dtls.Transport) -> bool {
-    let mtu: u64 = int.widen(transport.mtu)
-    mtu >= 256 && mtu <= SLOT && transport.start_rto_ns != 0 && transport.start_rto_ns <=
-        transport.max_rto_ns && transport.handshake_ns != 0 && transport.max_message >= 2048 &&
-        transport.max_message <= 0x00ffffff
+    match dtls.check_transport(transport, SLOT) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
 }
 
 // The SSRCs a session draws while it holds a full set of down-tracks: its control SSRC,

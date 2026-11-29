@@ -144,6 +144,38 @@ def place_references():
     ))
 
 
+def dtls_reference():
+    source = (ROOT / "core/programs/dtls/admit.hirsel").read_text()
+    width = int(re.search(r"^const COOKIE_BUCKET_NS: u64 = (\d+)$", source, re.M)[1])
+    bucket = (
+        '\n<a id="host-dtls-cookie-bucket-ns"></a>\n\n## `host.dtls.cookie_bucket_ns`\n\n'
+        f'DTLS binds this `u64` constant at build time. Default {width:,} nanoseconds. '
+        'A zero width refuses the build. Cookie minting and verification use this divisor. '
+        'Place activation refuses with HandshakeDeadline if its handshake cannot fit within '
+        'the guaranteed lifetime of one fewer bucket than the configured age.\n'
+    )
+    return (bucket.encode() + optional_reference("core/programs/dtls/admit.hirsel", "HostSettings", "host.dtls",
+                                                 "DTLS", "at listener creation") +
+            optional_reference("core/programs/dtls/endpoint.hirsel", "TransportSettings", "place.dtls.transport",
+                               "DTLS", "at Place activation"))
+
+
+def replay_reference():
+    rows = []
+    for key, relative, owner, floor, rfc in (
+        ("place.dtls.replay_width", "dtls/records.hirsel", "DTLS", 32, "RFC 6347 §4.1.2.6"),
+        ("srtp.replay_width", "srtp/replay.hirsel", "SRTP", 64, "RFC 3711 §3.3.2"),
+    ):
+        source = (ROOT / "core/programs" / relative).read_text()
+        width = int(re.search(r"^pub const REPLAY_WIDTH: u64 = (\d+)$", source, re.M)[1])
+        anchor = key.replace("_", "-").replace(".", "-")
+        rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                    f'{owner} binds this `u64` constant at build time. Default {width} receipts. '
+                    f'The build refuses widths below {floor} ({rfc}) or above the '
+                    '128-receipt inline representation. Authentication advances the window.\n')
+    return "".join(rows).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -154,7 +186,8 @@ def main():
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
         (ROOT / "docs/operator-settings.md",
-         generate(compiler, runtime) + store_reference() + local_reference() + place_references()),
+         generate(compiler, runtime) + store_reference() + local_reference() +
+         place_references() + dtls_reference() + replay_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

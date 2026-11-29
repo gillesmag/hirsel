@@ -36,6 +36,70 @@ fn lost_client(seed: u64, c: dtls.Config, resends: Bytes, closes: u64) {
     }
 }
 
+/// Resolve a transport profile before any flight and apply its retry and handshake timers.
+@test
+fn transport_settings_bind_before_flight() -> Result[(), ()] {
+    let doc_limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
+    let settings = result.unwrap(dtls.read_transport_settings(
+        b"dtls.TransportSettings(start_rto_ns: Some(2000000000), handshake_ns: Some(5000000000))",
+        doc_limits))
+    let budget = 8388608u64
+    let mut invalid = settings
+    invalid.mtu = Some(255)
+    if let Error(Mtu) = dtls.bind_transport(invalid, 1500, budget) {} else {
+        fail("an MTU below 256 must refuse")
+    }
+    invalid.mtu = Some(65508)
+    if let Error(Mtu) = dtls.bind_transport(invalid, 65508, budget) {} else {
+        fail("an MTU above 65507 must refuse")
+    }
+    invalid.mtu = Some(1501)
+    if let Error(Mtu) = dtls.bind_transport(invalid, 1500, budget) {} else {
+        fail("an MTU wider than the datagram grant must refuse")
+    }
+    invalid = settings
+    invalid.start_rto_ns = Some(0)
+    if let Error(StartRto) = dtls.bind_transport(invalid, 1500, budget) {} else {
+        fail("a zero starting RTO must refuse")
+    }
+    invalid.start_rto_ns = Some(2 * SECOND)
+    invalid.max_rto_ns = Some(SECOND)
+    if let Error(RtoOrder) = dtls.bind_transport(invalid, 1500, budget) {} else {
+        fail("a maximum RTO below the starting RTO must refuse")
+    }
+    invalid = settings
+    invalid.handshake_ns = Some(0)
+    if let Error(HandshakeNs) = dtls.bind_transport(invalid, 1500, budget) {} else {
+        fail("a zero handshake deadline must refuse")
+    }
+    for size in[2047u32, 16777216u32] {
+        invalid = settings
+        invalid.max_message = Some(size)
+        if let Error(Message) = dtls.bind_transport(invalid, 1500, budget) {} else {
+            fail("a message bound outside 2048 through the u24 limit must refuse")
+        }
+    }
+    if let Error(Reservation(available: 8192, ..)) = dtls.bind_transport(settings, 1500,
+        8192) {} else {
+        fail("8192 bytes cannot fund even one 16384-byte message")
+    }
+    let transport = result.unwrap(dtls.bind_transport(settings, 1500, budget))
+    let p = party(232)
+    let Party(id: take id, ..) = take p
+    let mut client = result.unwrap(dtls.client(take id, dtls.config_for(transport), address(1)))
+    let mut wire: Bytes = list.with_capacity(1200)
+    let late = dtls.poll(mut client, 0xffffffffffffffff, provide.random(233), mut wire)
+    if let Error(TransportProfile(HandshakeNs)) = late {} else {
+        fail("a handshake whose absolute deadline cannot fit the clock must refuse")
+    }
+    if wire != b"" {
+        fail("an unrepresentable deadline allowed a flight")
+    }
+    lost_client(231, dtls.config_for(transport), b"\x02", 5)
+    Ok(())
+}
+
 /// The server has verified Finished and queued its final flight while waiting for pins.
 fn pending_final(seed: u64, rs: Random) -> (dtls.Endpoint, List[dtls.Fingerprint]) {
     let a = party(seed)
@@ -101,7 +165,8 @@ fn flight_timer_schedule() -> Result[(), ()] {
     let mut client = result.unwrap(dtls.client(take client_id, dtls.defaults(), address(1)))
     let first = drain(mut client, rc, 0)
     let mut reply: Bytes = list.with_capacity(100)
-    if let Reply(_) = dtls.admit(cookie_key(), 0, address(1), first[0], mut reply) {} else {
+    if let Reply(_) = dtls.admit(cookie_policy_default(), 0, address(1), first[0],
+        mut reply) {} else {
         fail("flight 1 not answered with a HelloVerifyRequest")
     }
     let _ = deliver(mut client, rc, half, single(reply))
@@ -111,12 +176,12 @@ fn flight_timer_schedule() -> Result[(), ()] {
     }
     let resent = drain(mut client, rc, half + SECOND)
     let mut nothing: Bytes = list.new()
-    if let Admitted = dtls.admit(cookie_key(), half + SECOND, address(1), resent[0],
+    if let Admitted = dtls.admit(cookie_policy_default(), half + SECOND, address(1), resent[0],
         mut nothing) {} else {
         fail("resent flight 3 not admitted")
     }
     let mut server = result.unwrap(dtls.server(take server_id, dtls.defaults(), address(1), Cookie(
-        cookie_key())))
+        cookie_policy_default())))
     let _ = deliver(mut server, rs, 2 * SECOND, resent)
     let _ = deliver(mut client, rc, 2 * SECOND, drain(mut server, rs, 2 * SECOND))
     if list.len(drain(mut client, rc, 2 * SECOND)) == 0 {
