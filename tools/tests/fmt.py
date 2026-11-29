@@ -275,7 +275,9 @@ sys.exit(index.read_text() != 'current')
 
     def test_fmt_passes_selected_law_packages_and_prints_their_reason(self):
         self.write('core/tools/law_board.py', '''import sys
-print('law-board-args ' + ' '.join(sys.argv[1:]))
+args = sys.argv[1:]
+del args[args.index('--progress'):args.index('--progress') + 2]
+print('law-board-args ' + ' '.join(args))
 ''')
         self.write('core/programs/leaf/leaf.hirsel', 'fn f() {}\n')
         with patch.object(fmt, 'law_lock_plan', return_value=({'leaf'}, 'affected', 4)):
@@ -285,10 +287,12 @@ print('law-board-args ' + ' '.join(sys.argv[1:]))
         compiler = str(self.root / '.buck2/bin/hirsel')
         self.assertIn(f'law-board-args check --compiler {compiler} --packages leaf', output)
 
-    def test_spent_budget_kills_the_laws_group_and_passes_on_the_fallback(self):
+    def test_spent_budget_kills_the_laws_group_and_reports_unchecked_locks(self):
         child_pid = self.root / 'law-child.pid'
         self.write('core/tools/law_board.py', f'''import subprocess, sys, time
 from pathlib import Path
+progress = Path(sys.argv[sys.argv.index('--progress') + 1])
+progress.write_text('plan store checkbox codec\\ndone checkbox 0\\n')
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
 Path({str(child_pid)!r}).write_text(str(child.pid))
 time.sleep(600)
@@ -296,9 +300,11 @@ time.sleep(600)
         with patch.object(fmt, 'law_lock_plan', return_value=(None, 'test full run', None)):
             started = time.monotonic()
             status, output = self.run_fmt_result('--check', '--budget', '5')
-        self.assertEqual(status, 0)
+        self.assertEqual(status, fmt.INCOMPLETE_EXIT)
+        self.assertNotEqual(fmt.INCOMPLETE_EXIT, 0)
         self.assertLess(time.monotonic() - started, 60)
-        self.assertEqual(output.strip().splitlines()[-1], 'fmt: pass via budget-exceeded->fallback')
+        self.assertEqual(output.strip().splitlines()[-1],
+                         'fmt: INCOMPLETE — 2 law locks unchecked: store, codec')
         pid = int(child_pid.read_text())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
@@ -307,7 +313,8 @@ time.sleep(600)
         self.write('core/tools/law_board.py', '''import sys
 from pathlib import Path
 
-assert sys.argv[1:] == ['check', '--compiler', str(Path.cwd() / '.buck2/bin/hirsel')]
+assert sys.argv[1:4] == ['check', '--compiler', str(Path.cwd() / '.buck2/bin/hirsel')]
+assert '--packages' not in sys.argv
 print('fixture.test/codec@1/vectors/round_trip: stale oracle')
 sys.exit(1)
 ''')

@@ -10,12 +10,16 @@ and the std operation index must match the code. Package law locks must be curre
 manifest, source, foreign-code, lock or transitive workspace-dependency inputs changed
 (core/tools/law_board.py). Compiler, std/core, toolchain, law-lock tooling and
 unclassified changes run every package, as does `--full-tree`.
-`--budget SECONDS` (default 300) bounds the whole run's wall time: if the laws stage is
-still running at the deadline, its process group is killed and the run finishes on the
-host-rules lint fallback (rustfmt, file lengths, spec narration, boundaries, target,
-Apple, parser corpus and doc references have already run; the changed-case `hirsel fmt`
-check still runs). A spent budget is not a failure. The last line is the verdict:
-`fmt: <status> via full laws | scoped laws | no laws | budget-exceeded->fallback`.
+`--budget SECONDS` (default 300) bounds the laws stage by the whole run's wall time;
+`--budget 0` is unbounded. The laws stage checks packages in parallel
+(core/tools/law_board.py). If it is still running at the deadline, its
+process group is killed and the remaining checks (the changed-case `hirsel fmt` check)
+still run. An unchecked lock is never a pass: the run then ends
+`fmt: INCOMPLETE — N law locks unchecked: <packages>` and exits 75 (EX_TEMPFAIL), unless
+a finished check failed, which ends `fmt: fail via budget-exceeded`. Finish an
+incomplete lock check with `--budget 0`, in the background when it may outlast a
+foreground tool cap (`run_in_background`, then `t3_background_wait`). Otherwise the last
+line is `fmt: pass|fail via full laws | scoped laws | no laws`.
 Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
@@ -368,6 +372,7 @@ def build_executable(target):
 
 
 DEFAULT_BUDGET = 300
+INCOMPLETE_EXIT = 75  # EX_TEMPFAIL: nothing failed, but law locks went unchecked.
 
 
 def run_bounded(command, deadline):
@@ -393,33 +398,63 @@ def run_bounded(command, deadline):
         return None
 
 
+def unchecked_packages(progress, selected):
+    """The planned packages the law board did not finish, from its progress file."""
+    planned, done = None, set()
+    for line in progress.read_text().splitlines() if progress.is_file() else ():
+        kind, _, rest = line.partition(' ')
+        if kind == 'plan':
+            planned = rest.split()
+        elif kind == 'done':
+            done.add(rest.split()[0])
+    if planned is None:
+        return sorted(selected) if selected is not None else ['all (stopped before its plan)']
+    return [member for member in planned if member not in done]
+
+
+def finished_failures(progress):
+    if not progress.is_file():
+        return []
+    return [line.split()[1] for line in progress.read_text().splitlines()
+            if line.startswith('done ') and line.split()[2] != '0']
+
+
 def check_compiler_metadata(changed_only=False, deadline=float('inf')):
-    """Status and the laws path taken: full laws, scoped laws, no laws or budget-exceeded."""
+    """Status, the laws path taken, and the packages a spent budget left unchecked."""
     compiler = build_executable('root//:hirsel-core-driver-bin-hirsel')
     with tempfile.TemporaryDirectory(prefix='hirsel-api-index-') as work:
         index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
                                cwd=work, env=dict(os.environ, HIRSEL=str(compiler)))
     if index.returncode:
-        return index.returncode, 'no laws'
+        return index.returncode, 'no laws', None
     recipes = subprocess.run(
         [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
         cwd=ROOT)
     if recipes.returncode:
-        return recipes.returncode, 'no laws'
+        return recipes.returncode, 'no laws', None
     plan = law_lock_plan(changed_only, compiler)
     selected = plan[0]
     print_law_lock_plan(plan)
     if selected is not None and not selected:
-        return 0, 'no laws'
-    command = [sys.executable, str(ROOT / 'core/tools/law_board.py'), 'check', '--compiler', str(compiler)]
-    if selected is not None:
-        command += ['--packages', *sorted(selected)]
-    status = run_bounded(command, deadline)
-    if status is None:
-        print('law locks: budget exceeded; stopped the laws stage and ran the lint fallback',
-              flush=True)
-        return 0, 'budget-exceeded->fallback'
-    return status, 'full laws' if selected is None else 'scoped laws'
+        return 0, 'no laws', None
+    with tempfile.TemporaryDirectory(prefix='hirsel-fmt-laws-') as work:
+        progress = Path(work) / 'progress'
+        command = [sys.executable, str(ROOT / 'core/tools/law_board.py'), 'check',
+                   '--compiler', str(compiler), '--progress', str(progress)]
+        if selected is not None:
+            command += ['--packages', *sorted(selected)]
+        status = run_bounded(command, deadline)
+        if status is not None:
+            return status, 'full laws' if selected is None else 'scoped laws', None
+        unchecked = unchecked_packages(progress, selected)
+        failed = finished_failures(progress)
+    print(f'law locks: budget exceeded; stopped the laws stage with {len(unchecked)} unchecked. '
+          'Finish it with `fmt.py --check --budget 0` (unbounded; run it in the background '
+          'with run_in_background + t3_background_wait) before landing.', flush=True)
+    if failed:
+        print(f'law locks: failed before the deadline: {", ".join(failed)}', flush=True)
+        return 1, 'budget-exceeded', unchecked
+    return 0, 'budget-exceeded', unchecked
 
 
 def check_cases(paths):
@@ -482,7 +517,7 @@ def rust_roots():
 
 
 def parse_budget(args):
-    """The argument list without `--budget SECONDS`, and that budget."""
+    """The argument list without `--budget SECONDS`, and that budget; 0 is unbounded."""
     if '--budget' not in args:
         return args, DEFAULT_BUDGET
     at = args.index('--budget')
@@ -490,23 +525,29 @@ def parse_budget(args):
         budget = float(args[at + 1])
     except (IndexError, ValueError):
         raise SystemExit('fmt: --budget takes a number of seconds')
-    return args[:at] + args[at + 2:], budget
+    if budget < 0:
+        raise SystemExit('fmt: --budget takes a number of seconds, or 0 for no bound')
+    return args[:at] + args[at + 2:], budget or float('inf')
 
 
 def main():
     started = time.monotonic()
     args, budget = parse_budget(sys.argv[1:])
-    status, laws = run(args, started + budget)
+    status, laws, unchecked = run(args, started + budget)
+    if unchecked and not status:
+        print(f'fmt: INCOMPLETE — {len(unchecked)} law locks unchecked: {", ".join(unchecked)}',
+              flush=True)
+        return INCOMPLETE_EXIT
     print(f'fmt: {"fail" if status else "pass"} via {laws}', flush=True)
     return status
 
 
 def run(argv, deadline):
     if argv == ['--darwin-import-law']:
-        return check_darwin_import_law(), 'no laws'
+        return check_darwin_import_law(), 'no laws', None
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
             or not check_boundaries(ROOT) or not check_target(ROOT)):
-        return 1, 'no laws'
+        return 1, 'no laws', None
     flags = [arg for arg in argv if arg != '--full-tree']
     changed_only = '--check' in flags and '--full-tree' not in argv
     roots = changed_rust_roots() if changed_only else rust_roots()
@@ -518,27 +559,27 @@ def run(argv, deadline):
         status = subprocess.run(command, cwd=ROOT).returncode or status
     synced = subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], cwd=ROOT)
     if synced.returncode:
-        return synced.returncode, 'no laws'
+        return synced.returncode, 'no laws', None
     if apple_check.rust_changed():
         status = apple_check.check() or status
     if status:
-        return status, 'no laws'
+        return status, 'no laws', None
     status = check_darwin_import_law()
     if status:
-        return status, 'no laws'
+        return status, 'no laws', None
     corpus = subprocess.run(
         [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
     if corpus.returncode:
-        return corpus.returncode, 'no laws'
+        return corpus.returncode, 'no laws', None
     laws = 'no laws'
     try:
         docs = subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT)
         if docs.returncode or not check_runners(ROOT):
-            return docs.returncode or 1, laws
-        status, laws = check_compiler_metadata(changed_only, deadline)
-        return status or check_cases(changed_cases()), laws
+            return docs.returncode or 1, laws, None
+        status, laws, unchecked = check_compiler_metadata(changed_only, deadline)
+        return status or check_cases(changed_cases()), laws, unchecked
     except subprocess.CalledProcessError as error:
-        return error.returncode, laws
+        return error.returncode, laws, None
 
 
 if __name__ == '__main__':

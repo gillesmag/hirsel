@@ -2,9 +2,18 @@
 """Check, seed, or compare the core workspace's generated law locks and collect S4 counts.
 
 `check` covers every workspace member and fixture projection. Static checks
-reuse results by content in the shared test pass store."""
+reuse results by content in the shared test pass store. Each `hirsel laws check`
+is single-threaded, so `check` runs up to `--jobs` packages at once, each in its own
+scratch and compile store, removed when that package finishes. A shared store gains
+nothing (each check's objects differ) and grows to ~11 GB over the workspace. A new package
+starts only while load1 is below 24 and MemAvailable is at least 25 GB (host
+admission), unless nothing else is running. Each package's output prints as one block
+when it finishes; `--progress FILE` also appends `done <package> <status>` lines,
+after a `plan <packages...>` line, so a caller that stops the run knows what stayed
+unchecked."""
 
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import date
 import json
@@ -16,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 import sdk_package
 import scratch_owner
@@ -63,6 +73,11 @@ STORE_LAW_RENAMES = (
 OLD_REPLAY_TEST = "srtp@1/srtp/replay_reference_model"
 REPLAY_TEST = "hirsel.ai/replay_receive_laws@1/laws/replay_reference_model"
 SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+ADMIT_LOAD1 = 24.0
+ADMIT_MEM_AVAILABLE_KB = 25 * 1000 * 1000
+# A package's law scratch peaks near 400 MB of tmpfs, so four at once keeps the lane's
+# /dev/shm under ~2 GiB (measured 2.0 GB peak); all 52 locks check in about 160 s.
+CHECK_JOBS = 4
 
 
 def exit_on_signal(signum, _frame):
@@ -182,21 +197,70 @@ def incomplete_lock_rows(package):
     return rows
 
 
+def host_admits():
+    """The host admission rule: load1 below 24 and at least 25 GB available."""
+    try:
+        load1 = float(Path("/proc/loadavg").read_text().split()[0])
+        meminfo = Path("/proc/meminfo").read_text()
+        available = int(re.search(r"^MemAvailable:\s+(\d+) kB", meminfo, re.M)[1])
+    except (OSError, TypeError, ValueError):
+        return True
+    return load1 < ADMIT_LOAD1 and available >= ADMIT_MEM_AVAILABLE_KB
+
+
+def check_package(args, member, compiler_scratch):
+    """One package's lock check: its status and its output lines."""
+    package = WORKSPACE / member
+    with package_environment(member, compiler_scratch) as env:
+        store = (compiler_scratch or Path(env["TMPDIR"])) / "store"
+        command = [str(args.compiler), "laws", "check", str(package), "--libraries", str(ROOT / "core"),
+                   "--store", str(store), "--test-cache", str(args.test_cache)]
+        started = time.monotonic()
+        run = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace")
+    incomplete = incomplete_lock_rows(package)
+    verdict = f"exit {run.returncode}" if run.returncode else "incomplete rows" if incomplete else "ok"
+    lines = [f"{member}: {verdict} ({time.monotonic() - started:.0f}s)", *run.stdout.splitlines(),
+             *(f"{member}: {row}" for row in incomplete)]
+    return int(verdict != "ok"), lines
+
+
+def check_packages(args, selected, compiler_scratch):
+    """Run every selected lock check, at most `args.jobs` at once under host admission."""
+    progress = args.progress.open("a") if args.progress else nullcontext()
+    with progress, ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        def record(line):
+            if args.progress:
+                progress.write(line + "\n")
+                progress.flush()
+
+        record("plan " + " ".join(selected))
+        status = 0
+        pending = list(selected)
+        running = {}
+        while pending or running:
+            while pending and len(running) < args.jobs and (not running or host_admits()):
+                member = pending.pop(0)
+                running[pool.submit(check_package, args, member, compiler_scratch)] = member
+            # Re-test admission every two seconds while packages wait for a slot the host refused.
+            refused = pending and len(running) < args.jobs
+            done, _ = wait(running, timeout=2 if refused else None, return_when=FIRST_COMPLETED)
+            for future in done:
+                member = running.pop(future)
+                result, lines = future.result()
+                status |= result
+                print("\n".join(lines), flush=True)
+                record(f"done {member} {result}")
+    return status
+
+
 def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
     package = WORKSPACE / member
     inputs = [str(package), "--libraries", str(ROOT / "core")]
-    if args.mode in ("check", "seed"):
-        action = "check" if args.mode == "check" else "write"
+    if args.mode == "seed":
         lock_store = (compiler_scratch or Path(env["TMPDIR"])) / "store"
-        command = [str(args.compiler), "laws", action, *inputs, "--store", str(lock_store)]
-        if args.mode == "check":
-            command += ["--test-cache", str(args.test_cache)]
+        command = [str(args.compiler), "laws", "write", *inputs, "--store", str(lock_store)]
         status = subprocess.run(command, cwd=ROOT, env=env).returncode
-        if args.mode == "check":
-            incomplete = incomplete_lock_rows(package)
-            for row in incomplete:
-                print(f"{member}: {row}", flush=True)
-            return int(bool(status or incomplete))
         if status:
             return status
 
@@ -408,11 +472,17 @@ def main():
                              "HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
     parser.add_argument("--packages", nargs="+",
                         help="For check, only these workspace members or fixture projections")
+    parser.add_argument("--jobs", type=int, default=CHECK_JOBS,
+                        help=f"For check, how many packages run at once (default {CHECK_JOBS})")
+    parser.add_argument("--progress", type=Path,
+                        help="For check, append the plan and each finished package to this file")
     args = parser.parse_args()
     if args.mode != "check" and args.logs is None:
         parser.error("--logs is required for seed, nightly and s4")
-    if args.packages is not None and args.mode != "check":
-        parser.error("--packages requires check")
+    if args.mode != "check" and (args.packages is not None or args.progress is not None):
+        parser.error("--packages and --progress require check")
+    if args.jobs < 1:
+        parser.error("--jobs takes a positive count")
     args.compiler = args.compiler.absolute()
     args.test_cache = args.test_cache.absolute()
     if args.logs is not None:
@@ -438,7 +508,9 @@ def main():
                 raise SystemExit(f"unknown law-lock package(s): {', '.join(unknown)}")
             selected = [member for member in selected if member in requested]
         if args.mode == "check":
-            print(f"laws check: {len(selected)} package(s)", flush=True)
+            print(f"laws check: {len(selected)} package(s), {min(args.jobs, len(selected))} at once",
+                  flush=True)
+            return check_packages(args, selected, compiler_scratch)
         replay_row = moved_replay_row(commit, selected) if args.mode == "nightly" else None
         for member in selected:
             with package_environment(member, compiler_scratch) as env:
