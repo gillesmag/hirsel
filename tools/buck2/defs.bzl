@@ -32,6 +32,13 @@ def cargo_platforms(values):
 # Cargo gives integration tests an existing, private scratch directory; this is
 # its repository-relative stand-in, created by the test launcher.
 TEST_TMPDIR = "buck-out/tmp/cargo-target-tmpdir"
+# Work files of an action go in Buck's per-action scratch directory, never in a
+# declared output: remote execution uploads every output, and the toolchain
+# packages action's work tree alone was 420,500 files and 5.5 GiB, which took
+# the worker 431 s to upload. Buck creates the directory empty for each run,
+# locally and on RE, and uploads nothing from it. The prefix sets $scratch;
+# mkdir covers a worker that drops empty input directories.
+SCRATCH_SH = 'mkdir -p "$BUCK_SCRATCH_PATH"; scratch="$(cd "$BUCK_SCRATCH_PATH" && pwd)"; '
 
 # An integration test's CARGO_BIN_EXE_<name> is compiled in as
 # `<BIN_EXE_DIR>/<harness>/<name>`, which the test launcher links to the
@@ -649,10 +656,10 @@ def _toolchain_packages_impl(ctx):
         for src in ctx.attrs.sources
     })
     packages = ctx.actions.declare_output("packages", dir = True)
-    scratch = ctx.actions.declare_output("scratch", dir = True)
     ctx.actions.run(
-        cmd_args("python3", ctx.attrs._programs, "pack", ctx.attrs.hirsel[DefaultInfo].default_outputs[0],
-                 cmd_args(sources, format = "{}/programs"), packages.as_output(), scratch.as_output(), ctx.attrs.packages,
+        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'p=$1 c=$2 s=$3 o=$4; shift 4; exec python3 "$p" pack "$c" "$s" "$o" "$scratch" "$@"', "sh",
+                 ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0],
+                 cmd_args(sources, format = "{}/programs"), packages.as_output(), ctx.attrs.packages,
                  hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "toolchain_packages",
@@ -691,13 +698,13 @@ def _dev_fixture_cache_impl(ctx):
     })
     testdata = ctx.actions.symlinked_dir("testdata", {src.basename: src for src in ctx.attrs.testdata})
     cache = ctx.actions.declare_output("cache", dir = True)
-    scratch = ctx.actions.declare_output("scratch", dir = True)
     script = ctx.actions.write("seed.sh", [
         "set -eu",
+        SCRATCH_SH,
         'absolute() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }',
         'compiler="$(absolute "$1")"; libraries="$(cd "$2" && pwd)"; testdata="$(cd "$3" && pwd)"; runtime="$(absolute "$4")"',
-        'mkdir -p "$5" "$6"; cache="$(cd "$5" && pwd)"; work="$(cd "$6" && pwd)"',
-        'export LLVM_SYS_231_PREFIX="$(cd "$7" && pwd)" TMPDIR="$work/tmp"; mkdir -p "$TMPDIR"',
+        'mkdir -p "$5"; cache="$(cd "$5" && pwd)"; work="$scratch"',
+        'export LLVM_SYS_231_PREFIX="$(cd "$6" && pwd)" TMPDIR="$work/tmp"; mkdir -p "$TMPDIR"',
         '/bin/sh "$testdata/dev_fixture.sh" "$libraries" "$testdata" "$work/workspace"',
         'dev="$work/workspace/runner/.hirsel-dev"; mkdir -p "$dev/stores/1"; cd "$work/workspace"',
         'build() {',
@@ -713,13 +720,11 @@ def _dev_fixture_cache_impl(ctx):
         'for release in 0 1 2 3; do build $release cranelift; done',
         'build 2 llvm',
         'mv "$dev/compiler" "$cache/compiler"',
-        # The caches travel. Workspace and temporary links are sandbox-local.
-        'cd "$work"; rm -rf workspace tmp place',
     ])
     llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
     ctx.actions.run(
         cmd_args("/bin/sh", script, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], libraries, testdata,
-                 ctx.attrs.runtime[DefaultInfo].default_outputs[0], cache.as_output(), scratch.as_output(), llvm,
+                 ctx.attrs.runtime[DefaultInfo].default_outputs[0], cache.as_output(), llvm,
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "dev_fixture_cache",
@@ -775,7 +780,6 @@ def _toolchain_bundle_impl(ctx):
     # itself in; a request from the bundle loads nothing outside it. The bundled compiler then
     # builds the platform host for embedding in hirsel and the helpers in libexec/hirsel.
     bundle = ctx.actions.declare_output("hirsel-toolchain", dir = True)
-    scratch = ctx.actions.declare_output("scratch", dir = True)
     compiler = ctx.attrs.hirsel[DefaultInfo].default_outputs[0]
     if DIST_BOLT == "use":
         # Keep the build-tree RPATH valid. Install products with the final
@@ -786,8 +790,9 @@ def _toolchain_bundle_impl(ctx):
     foreign_kit = ctx.attrs.foreign_kit[DefaultInfo].default_outputs if ctx.attrs.foreign_kit else []
     script = ctx.actions.write("install.sh", [
         "set -eu",
-        'compiler="$1"; mkdir -p "$2" "$3"; root="$(cd "$2" && pwd)"; export TMPDIR="$(cd "$3" && pwd)"',
-        'kit="$4"; packages="$5"; platform="$6"; programs="$7"; product="$8"; objcopy="$9"; retain="${10}"; shift 10',
+        SCRATCH_SH,
+        'compiler="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; export TMPDIR="$scratch"',
+        'kit="$3"; packages="$4"; platform="$5"; programs="$6"; product="$7"; objcopy="$8"; retain="$9"; shift 9',
         '"$compiler" core-product --install "$root" > /dev/null',
     ] + ([
         'foreign="$1"; shift',
@@ -820,7 +825,7 @@ def _toolchain_bundle_impl(ctx):
         runtimes.append(ctx.attrs.embed_runtime[DefaultInfo].sub_targets[runtime_target_key(triple)][DefaultInfo].default_outputs[0])
     bundle_memory = "6G" if DIST_BUNDLE_JOBS > 1 else PRODUCT_MEMORY_LIMIT
     ctx.actions.run(
-        cmd_args("/bin/sh", script, compiler, bundle.as_output(), scratch.as_output(),
+        cmd_args("/bin/sh", script, compiler, bundle.as_output(),
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                  platform_sources, ctx.attrs._programs, ctx.attrs._product,
@@ -1015,13 +1020,12 @@ def _store_retain_impl(ctx):
         for source in ctx.attrs.sources
     })
     output = ctx.actions.declare_output("store_retain")
-    scratch = ctx.actions.declare_output("scratch", dir = True)
     ctx.actions.run(
-        cmd_args("python3", ctx.attrs._programs, "store-retain",
-                 ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
+        cmd_args("/bin/sh", "-c", SCRATCH_SH + 'exec python3 "$1" store-retain "$2" "$3" "$4" "$5" "$6" "$7" "$scratch" "$8"', "sh",
+                 ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
                  libraries, runner, ctx.attrs._kit[DefaultInfo].default_outputs[0],
                  cmd_args(ctx.attrs._llvm[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-ar"),
-                 scratch.as_output(), output.as_output(),
+                 output.as_output(),
                  hidden = [ctx.attrs._hcfg, ctx.attrs._link] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "store_retain_link",
