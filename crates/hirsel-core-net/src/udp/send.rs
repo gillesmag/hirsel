@@ -10,8 +10,51 @@ use std::{
     sync::atomic::Ordering,
 };
 
-const MESSAGES: usize = 32;
-const VECTORS: usize = 64;
+/// host.net.send_messages. Defaults to 32 messages per send window. Values outside 1 through 1,024 refuse the build. The message headers, addresses, controls, committed-prefix indices and iovecs must fit 16,384 bytes of inline scratch together.
+const MESSAGES: usize = match width(option_env!("HIRSEL_NET_SEND_MESSAGES"), 32) {
+    Ok(width) => width,
+    Err(()) => panic!("host.net.send_messages must be in 1..=1024"),
+};
+/// host.net.iovecs. Defaults to 64 iovecs per send window. Values outside 1 through 1,024 refuse the build. An unfunded combined inline scratch reservation refuses the build. A GSO train uses at most this many vectors and at most 64 segments.
+const VECTORS: usize = match width(option_env!("HIRSEL_NET_IOVECS"), 64) {
+    Ok(width) => width,
+    Err(()) => panic!("host.net.iovecs must be in 1..=1024"),
+};
+const _: () = assert!(
+    scratch_fits(MESSAGES, VECTORS),
+    "host.net.send_messages and host.net.iovecs exceed the 16384-byte send scratch budget",
+);
+const OS_WIDTH: usize = 1024;
+const SCRATCH_BYTES: usize = 16 * 1024;
+
+const fn width(configured: Option<&str>, default: usize) -> Result<usize, ()> {
+    let Some(configured) = configured else {
+        return Ok(default);
+    };
+    let mut value = 0;
+    let mut at = 0;
+    while at < configured.len() {
+        let byte = configured.as_bytes()[at];
+        if !byte.is_ascii_digit() {
+            return Err(());
+        }
+        value = value * 10 + (byte - b'0') as usize;
+        if value > OS_WIDTH {
+            return Err(());
+        }
+        at += 1;
+    }
+    if value == 0 { Err(()) } else { Ok(value) }
+}
+
+const fn scratch_fits(messages: usize, vectors: usize) -> bool {
+    let per_message = size_of::<host::Message>()
+        + size_of::<libc::sockaddr_storage>()
+        + size_of::<Control>()
+        + size_of::<usize>();
+    messages * per_message + vectors * size_of::<libc::iovec>() <= SCRATCH_BYTES
+}
+const MAX_GSO_SEGMENTS: usize = 64;
 const MAX_TRAIN_BYTES: u64 = 65_507;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,21 +95,29 @@ impl Socket {
     /// Attempt one nonblocking sendmmsg window. The result counts logical
     /// datagrams, including every packet in each accepted GSO message.
     pub fn send_window(&self, data: &[u8], packets: &[TxPacket]) -> io::Result<Window> {
+        self.send_window_with::<MESSAGES, VECTORS>(data, packets)
+    }
+
+    fn send_window_with<const M: usize, const V: usize>(
+        &self,
+        data: &[u8],
+        packets: &[TxPacket],
+    ) -> io::Result<Window> {
         if packets.is_empty() {
             return Ok(Window::Sent(0));
         }
         let gso = self.gso.load(Ordering::Relaxed);
         // SAFETY: zero is valid for the C structures' integer and pointer fields.
-        let mut messages: [host::Message; MESSAGES] = unsafe { std::mem::zeroed() };
-        let mut sockets: [libc::sockaddr_storage; MESSAGES] = unsafe { std::mem::zeroed() };
-        let mut vectors: [libc::iovec; VECTORS] = unsafe { std::mem::zeroed() };
-        let mut controls = std::array::from_fn::<_, MESSAGES, _>(|_| Control([0; 64]));
-        let mut ends = [0; MESSAGES];
+        let mut messages: [host::Message; M] = unsafe { std::mem::zeroed() };
+        let mut sockets: [libc::sockaddr_storage; M] = unsafe { std::mem::zeroed() };
+        let mut vectors: [libc::iovec; V] = unsafe { std::mem::zeroed() };
+        let mut controls = std::array::from_fn::<_, M, _>(|_| Control([0; 64]));
+        let mut ends = [0; M];
         let mut at = 0;
         let mut messages_used = 0;
-        while messages_used < MESSAGES && at < packets.len() {
-            let train = if gso { train_len(&packets[at..]) } else { 1 };
-            if at + train > VECTORS {
+        while messages_used < M && at < packets.len() && at < V {
+            let train = if gso { train_len(&packets[at..], V) } else { 1 };
+            if train > V - at {
                 break;
             }
             let first = packets[at];
@@ -135,14 +186,14 @@ impl Socket {
     }
 }
 
-fn train_len(packets: &[TxPacket]) -> usize {
+fn train_len(packets: &[TxPacket], vectors: usize) -> usize {
     let first = packets[0];
     if first.len == 0 || first.len > MAX_TRAIN_BYTES {
         return 1;
     }
     let mut bytes = first.len;
     let mut count = 1;
-    for next in packets[1..].iter().take(VECTORS - 1) {
+    for next in packets[1..].iter().take(vectors.min(MAX_GSO_SEGMENTS) - 1) {
         if next.to != first.to
             || next.ecn != first.ecn
             || next.len == 0
@@ -158,4 +209,48 @@ fn train_len(packets: &[TxPacket]) -> usize {
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::udp::Options;
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    #[test]
+    fn send_widths_refuse_unfunded_windows_and_bound_the_committed_prefix() {
+        for invalid in ["0", "1025", "18446744073709551616", "two"] {
+            assert_eq!(width(Some(invalid), 32), Err(()));
+            assert_eq!(width(Some(invalid), 64), Err(()));
+        }
+        assert!(!scratch_fits(1024, 1024));
+
+        let sender = Socket::open(false, Options::new(1, 1536).unwrap()).unwrap();
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let to = receiver.local_addr().unwrap();
+        let packets = [0, 1, 2].map(|at| TxPacket {
+            to,
+            at,
+            len: 1,
+            ecn: at as u8,
+        });
+        assert_eq!(
+            sender.send_window_with::<1, 3>(b"abc", &packets).unwrap(),
+            Window::Sent(1)
+        );
+        assert_eq!(
+            sender.send_window_with::<3, 2>(b"abc", &packets).unwrap(),
+            Window::Sent(2)
+        );
+        let mut bytes = [0; 1];
+        for expected in [b'a', b'a', b'b'] {
+            assert_eq!(receiver.recv(&mut bytes).unwrap(), 1);
+            assert_eq!(bytes, [expected]);
+        }
+        assert_eq!(
+            receiver.recv(&mut bytes).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
 }

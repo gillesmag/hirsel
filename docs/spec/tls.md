@@ -28,11 +28,9 @@ These are the defaults for the profile. TLS-7 gives the endpoint override syntax
 | SCRAM iteration floor and ceiling | 4,096 and 1,000,000 |
 | Credential reply and web identity token size limit | 64 KiB |
 | IMDS address and port | `169.254.169.254:80` |
-| Requested IMDS token lifetime | 21,600 seconds |
 | STS endpoint and trust | `sts.amazonaws.com:443`, system roots |
 | Host P-256 generation candidate limit | 100 |
 | Initial credential key ID and token buffer sizes | 128 and 4,096 bytes |
-| Credential refresh window and initial retry delay | 300 s and 100 ms |
 | SFrame import base-key length limit | 64 bytes |
 | SFrame KID block bit limit | 16 |
 | SFrame ratchet step limit per call | 65,536 |
@@ -934,7 +932,10 @@ it, and its bytes never enter program memory either.
 
 - For `imds`, sends three HTTP/1.1 requests, each on its own connection with
   `Connection: close`. The first is `PUT /latest/api/token` with
-  `X-aws-ec2-metadata-token-ttl-seconds` set to the requested IMDS token lifetime. Its body is the session token for the next
+  `X-aws-ec2-metadata-token-ttl-seconds` set to
+  [`host.credentials.imds_ttl_s`](../operator-settings.md#host-credentials-imds-ttl-s),
+  bound from the host's [network settings document](net.md#net-17-udp-datapaths).
+  Its body is the session token for the next
   two. The second is `GET /latest/meta-data/iam/security-credentials/` with
   `X-aws-ec2-metadata-token`, whose first line is the role name. The third is the same
   path followed by that role name, whose body is a JSON object.
@@ -1033,11 +1034,17 @@ pub fn from_secret(take access_key_id: String, take secret: Secret, take session
 `credentials` reserves the initial credential key ID and token buffer sizes.
 On `Room` it reserves both reported lengths and fetches once more. `from_secret`
 sets `expires_ns` to `u64` max for a static key. The object client fetches
-within the credential refresh window and validates the new credentials with a
-signed bucket `HEAD` before replacing the old set. On failure it keeps the old
-set until replacement or expiry and retries with exponential backoff from the
-initial retry delay, capped at the refresh window. The SigV4 `Signer` uses
-wall time to rotate the date-derived signing key.
+within [`host.credentials.refresh_lead_s`](../operator-settings.md#host-credentials-refresh-lead-s)
+of the credential's actual expiry. It installs a replacement only after a successful
+signed bucket `HEAD` and while the replacement is still unexpired. On failure it keeps
+the old set until replacement or expiry. It doubles the retry delay from
+[`host.credentials.retry_initial_ms`](../operator-settings.md#host-credentials-retry-initial-ms)
+up to the refresh lead and bounds each fetch and validation deadline by the current
+credential's expiry. The object client binds both settings in its checked refresh source.
+Decode a `host_credentials.RefreshSettings` document using
+`std.cred.read_refresh_settings` before binding it. The registry's dynamic-credential
+entry reads `credentials.hcfg` from its configuration directory. The SigV4 `Signer`
+uses wall time to rotate the date-derived signing key.
 
 ### TLS-8: Packet ciphers and key agreement
 

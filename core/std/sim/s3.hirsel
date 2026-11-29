@@ -668,6 +668,9 @@ fn dispatch(rules: Rules, mut bucket: Bucket, req: sim.s3_wire.WireRequest, take
         }
     }
     if req.target.key == "" {
+        if req.method == "HEAD" && map.len(req.target.query) == 0 {
+            return reply(200, "")
+        }
         return error(400, "InvalidArgument")
     }
     if let Some(take failed) = conditional_failure(rules, req, mut bucket.objects, fault,

@@ -194,14 +194,18 @@ pub struct TurnBudget {
 
 impl Default for TurnBudget {
     fn default() -> Self {
-        Self {
-            datagrams: 64,
-            bytes: 256 * 1024,
-        }
+        crate::reactor::default_udp_budget()
     }
 }
 
 impl TurnBudget {
+    pub(crate) fn new(datagrams: u32, bytes: u32) -> Self {
+        Self {
+            datagrams: datagrams as usize,
+            bytes: bytes as usize,
+        }
+    }
+
     pub(crate) fn paused() -> Self {
         Self {
             datagrams: 0,

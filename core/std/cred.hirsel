@@ -31,3 +31,92 @@ fn fetch_into(c: Cred, key_id_bytes: u64, token_bytes: u64, until: Until) -> Res
     Ok(Credentials(access_key_id: take key_id, secret: take secret, session_token: take token,
         expires_ns: expires_ns))
 }
+
+pub type RefreshSettings {
+    /// Defaults to 300 seconds before the credential's actual expiry. Zero and leads too large to express in nanoseconds refuse the refresh source.
+    refresh_lead_s: Option[u64],
+    /// Defaults to 100 milliseconds. Zero, delays too large to express in nanoseconds and delays longer than the configured lead refuse the refresh source.
+    retry_initial_ms: Option[u64],
+}
+
+pub type RefreshRefusal = Range(setting: String, value: u64, min: u64, max: u64) | RetryExceedsLead(
+    setting: String, retry_ms: u64, lead_ms: u64)
+
+pub type RenewalPolicy: send {
+    lead_ms: u64,
+    retry_ms: u64,
+}
+
+pub opaque type RefreshSource: send {
+    grant: Cred,
+    policy: RenewalPolicy,
+}
+
+pub fn read_refresh_settings(input: Bytes, limits: data.Limits) -> Result[RefreshSettings,
+    data.DataError] {
+    let witness: data.Witness[RefreshSettings] = data.witness("host_credentials")
+    data.decode(witness, input, limits)
+}
+
+pub fn resolve_refresh(settings: RefreshSettings) -> Result[RenewalPolicy, RefreshRefusal] {
+    let lead = match settings.refresh_lead_s {
+        Some(seconds) => seconds,
+        None => 300,
+    }
+    let retry = match settings.retry_initial_ms {
+        Some(milliseconds) => milliseconds,
+        None => 100,
+    }
+    let max_lead = 18446744073709551615u64 / 1000000000
+    let max_retry = 18446744073709551615u64 / 1000000
+    if lead == 0 || lead > max_lead {
+        return Error(Range(setting: "host.credentials.refresh_lead_s", value: lead, min: 1,
+            max: max_lead))
+    }
+    if retry == 0 || retry > max_retry {
+        return Error(Range(setting: "host.credentials.retry_initial_ms", value: retry, min: 1,
+            max: max_retry))
+    }
+    let lead_ms = lead * 1000
+    if retry > lead_ms {
+        return Error(RetryExceedsLead(setting: "host.credentials.retry_initial_ms", retry_ms: retry,
+            lead_ms: lead_ms))
+    }
+    Ok(RenewalPolicy(lead_ms, retry_ms: retry))
+}
+
+/// Checks the client's refresh policy before it can start any fetches or workers.
+pub fn refresh_source(grant: Cred, settings: RefreshSettings) -> Result[RefreshSource,
+    RefreshRefusal] {
+    let policy = resolve_refresh(settings)?
+    Ok(RefreshSource(grant, policy))
+}
+
+/// The grant and checked timing used by the object client's refresh owner.
+pub fn renewal(source: RefreshSource) -> (Cred, RenewalPolicy) {
+    (source.grant, source.policy)
+}
+
+fn expiry_wall_ms(expiry_ns: u64) -> u64 {
+    let millis = expiry_ns / 1000000
+    if expiry_ns % 1000000 == 0 {
+        millis
+    } else {
+        millis + 1
+    }
+}
+
+pub fn refresh_wall_ms(expiry_ns: u64, policy: RenewalPolicy) -> u64 {
+    let expiry = expiry_wall_ms(expiry_ns)
+    expiry - order.min(policy.lead_ms, expiry)
+}
+
+pub fn refresh_retry(now: u64, expiry_ns: u64, backoff: u64, policy: RenewalPolicy) -> (u64, u64) {
+    (order.min(expiry_wall_ms(expiry_ns), int.saturating_add(now, backoff)), order.min(
+        policy.lead_ms, backoff * 2))
+}
+
+/// Whether wall time has reached a dynamic credential's expiry.
+pub fn expired(c: Clock, expiry: u64) -> bool {
+    expiry != 18446744073709551615u64 && int.saturating_mul(host.wall_ms(c), 1000000u64) >= expiry
+}

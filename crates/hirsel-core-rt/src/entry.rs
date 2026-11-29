@@ -295,6 +295,7 @@ impl OsProcess {
                 exec_approvals,
                 ..
             } = options;
+            let requirements = startup::requirements(input, describe_mode)?;
             let inherited_store = if dev_store {
                 // Dev pins its directory before taking the per-inode supervisor lock.
                 const DEV_STORE_FD: i32 = 5;
@@ -471,11 +472,6 @@ impl OsProcess {
                 input.stdin_secret_ops.as_ref(),
             ));
             let provider_pointer = &*provider as *const Provider;
-            let requirements = if input.parameters_len == 0 {
-                &[][..]
-            } else {
-                std::slice::from_raw_parts(input.parameters, input.parameters_len)
-            };
             let stop = if let Some(operations) = input.process_ops.as_ref()
                 && !describe_mode
                 && input.grant_mask & (1 << PROCESS) != 0
@@ -495,8 +491,7 @@ impl OsProcess {
             let mut creds = Bindings::default();
             let mut unread = Vec::new();
             if !describe_mode {
-                for i in 0..input.parameters_len {
-                    let requirement = &*input.parameters.add(i);
+                for (i, requirement) in requirements.iter().enumerate() {
                     let valid = match requirement.kind {
                         SECRET => startup::bind_record(
                             input.secret_ops.as_ref().map(|ops| ops.bind),
@@ -524,8 +519,8 @@ impl OsProcess {
             if describe_mode {
                 // Main receives inert designations. The launch boundary denies
                 // every provider operation and spawn, so these grant no authority.
-                for index in 0..input.parameters_len {
-                    let kind = (*input.parameters.add(index)).kind;
+                for requirement in requirements {
+                    let kind = requirement.kind;
                     if kind != ARGS {
                         metadata.push(Grant {
                             kind,

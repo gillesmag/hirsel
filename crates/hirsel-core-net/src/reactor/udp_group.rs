@@ -82,10 +82,18 @@ impl Drop for UdpMember {
 
 type Retire = Box<dyn FnMut(usize) + Send>;
 
-#[derive(Default)]
 pub(super) struct Deferred {
     readers: VecDeque<Box<dyn FnOnce() + Send>>,
     group_first: bool,
+}
+
+impl Deferred {
+    pub(super) fn new(plan: super::TurnPlan) -> Self {
+        Self {
+            readers: VecDeque::new(),
+            group_first: plan.groups_first,
+        }
+    }
 }
 
 struct Intake {
@@ -319,7 +327,7 @@ impl Poller {
             }
         };
         let mut budget = self.udp_turn_budget();
-        *budget = TurnBudget::default();
+        *budget = TurnBudget::new(self.turn_plan.udp_batch, self.turn_plan.udp_bytes);
         let count = self.udp_groups.get().map_or(events.len(), |groups| {
             let mut paused = TurnBudget::paused();
             let budget = if reader.is_some() {

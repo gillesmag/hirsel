@@ -185,6 +185,14 @@ def _compile_env(package_name, crate, version, build_script):
     env = _cargo_env(package_name, crate, version)
     if package_name == "hirsel-core-driver" and RELEASE_VERSION:
         env["HIRSEL_RELEASE_VERSION"] = RELEASE_VERSION
+    if package_name == "hirsel-core-net":
+        for key, variable in [
+            ("send_messages", "HIRSEL_NET_SEND_MESSAGES"),
+            ("iovecs", "HIRSEL_NET_IOVECS"),
+        ]:
+            value = read_root_config("host.net", key)
+            if value != None:
+                env[variable] = value
     if package_name == "hirsel-llvm-lazy":
         env["OUT_DIR"] = "$(location //crates/hirsel-llvm-lazy/bridge:image)"
     if build_script != None:

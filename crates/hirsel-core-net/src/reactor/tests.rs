@@ -152,7 +152,7 @@ fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
     let mut makers: Vec<fn() -> io::Result<Arc<Poller>>> = vec![Poller::new_readiness];
     #[cfg(target_os = "linux")]
     if kernel_offers_io_uring() {
-        makers.push(Poller::new_uring);
+        makers.push(|| Poller::new_uring_with(ReactorPlan::DEFAULT));
     }
     let mut oracle = None;
     for make in makers {
@@ -933,10 +933,15 @@ fn reactor_plan_single_source_and_memlock_fallback() {
     };
     assert_eq!(choose(config).unwrap(), Reactor::Epoll);
 
-    let config = ReactorPlan {
+    let config = super::plan::NetworkSettings::read(
+        b"host_v1.Network(net: Some(NetSettings(completions: Some(7))))",
+    )
+    .unwrap()
+    .bind(ReactorPlan {
         force_epoll: false,
         ..config
-    };
+    })
+    .unwrap();
     let ring = match Uring::open_with(config) {
         Ok(ring) => ring,
         Err(error) if !kernel_offers_io_uring() => {
@@ -960,8 +965,8 @@ fn reactor_plan_single_source_and_memlock_fallback() {
     }
     let count = poller.wait_slot(&mut events, Some(10_000_000)).unwrap();
     assert!(
-        (1..=64).contains(&count),
-        "readiness batch returned {count}"
+        (1..=7).contains(&count),
+        "readiness batch returned {count} with a seven-completion turn budget"
     );
     assert!(
         events[..count]

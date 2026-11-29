@@ -17,6 +17,29 @@ pub type Host {
     gc: Option[GcSettings],
 }
 
+pub type Network {
+    net: Option[NetSettings],
+    credentials: Option[ImdsSettings],
+}
+
+pub type ImdsSettings {
+    /// Defaults to 21,600 seconds. The IMDSv2 token PUT asks for a lifetime from 1 through 21,600 seconds. Values outside that range refuse host startup before contacting a provider. Returned credentials keep their own expiration.
+    imds_ttl_s: Option[u32],
+}
+
+pub type NetSettings {
+    /// Defaults to 64 logical datagrams per turn. Values outside 1 through 128 refuse reactor creation.
+    udp_batch: Option[u32],
+    /// Defaults to 262,144 bytes of UDP payload work per turn. Values below 65,536 cannot fit a maximum payload room. Values above 262,144 exceed the per-turn work budget. Both refuse reactor creation.
+    udp_bytes: Option[u32],
+    /// The io_uring per-ring reap limit defaults to 128 or to the smaller event reservation chosen for the host. Zero, values above 128 and explicit values larger than that reservation refuse reactor creation.
+    completions: Option[u32],
+    /// Rotating starts with a waiting direct reader when both kinds of source are present. RotatingGroupsFirst starts with the groups. Both alternate groups and direct readers and rotate runnable groups. Any other case refuses decoding.
+    poll_order: Option[PollOrder],
+}
+
+pub type PollOrder = Rotating | RotatingGroupsFirst
+
 pub type Group {
     name: String,
     tenant: String,

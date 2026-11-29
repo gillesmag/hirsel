@@ -400,7 +400,7 @@ pub mod ready;
 pub use reactor::{
     FileEntry, FileRequest, Here, Poller, REACTOR_ENV, RESERVED_UNIT, Reactor, ReactorPlan,
     SEND_ZC_ENV, SHARED_UNIT_SHIFT, SocketTransfer, Sockets, TxSlot, TxState, UdpMember, file_ring,
-    reactor, slot_pollers, slot_readiness_pollers,
+    imds_ttl_s, reactor, slot_pollers, slot_readiness_pollers,
 };
 /// Whether the process opted into collecting reactor and scheduler diagnostics.
 #[inline]

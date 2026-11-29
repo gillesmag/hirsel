@@ -102,3 +102,109 @@ fn turn_budget_starts_only_what_fits() {
     poller.dispatch_udp_slot(&mut []);
     assert_eq!(pop(&mut first), 1);
 }
+
+#[test]
+fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
+    use crate::reactor::plan::{NetworkSettings, SettingsRefusal};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let read = |input: &str| {
+        NetworkSettings::read(
+            format!("host_v1.Network(net: Some(NetSettings({input})))").as_bytes(),
+        )
+    };
+    for (field, values, min, max) in [
+        ("host.net.udp_batch", [0, 129], 1, 128),
+        ("host.net.udp_bytes", [65_535, 262_145], 65_536, 262_144),
+        ("host.net.completions", [0, 129], 1, 128),
+    ] {
+        for value in values {
+            let name = field.strip_prefix("host.net.").unwrap();
+            assert_eq!(
+                read(&format!("{name}: Some({value})")),
+                Err(SettingsRefusal::Range {
+                    field,
+                    value,
+                    min,
+                    max
+                })
+            );
+        }
+    }
+    assert!(matches!(
+        read("poll_order: Some(FixedFirst)"),
+        Err(SettingsRefusal::Document(_))
+    ));
+    assert_eq!(
+        read("completions: Some(33)")
+            .unwrap()
+            .bind(super::super::ReactorPlan::for_batch(32)),
+        Err(SettingsRefusal::Budget {
+            requested: 33,
+            available: 32
+        })
+    );
+
+    let options = Options::new(8, 65_792).unwrap();
+    let plan =
+        read("udp_batch: Some(2), udp_bytes: Some(65536), poll_order: Some(RotatingGroupsFirst)")
+            .unwrap()
+            .bind(super::super::ReactorPlan::readiness())
+            .unwrap();
+    let poller = Poller::new_readiness_with(plan).unwrap();
+    let socket = Socket::open(false, options).unwrap();
+    let to = socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let mut members = poller
+        .add_udp_group(
+            socket,
+            options,
+            NonZeroU16::MIN,
+            Steer::Hash,
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+    let mut member = members.pop().unwrap();
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.send_to(b"a", to).unwrap();
+    sender.send_to(b"b", to).unwrap();
+
+    let read_woke = Arc::new(AtomicBool::new(false));
+    let woke = read_woke.clone();
+    poller.defer_udp_reader(move || woke.store(true, Ordering::Relaxed));
+    let ready = || Event::new(member.group().tag, crate::ready::Ready::READABLE);
+    poller.dispatch_udp_slot(&mut [ready()]);
+    assert!(
+        !read_woke.load(Ordering::Relaxed),
+        "the group gets the first turn"
+    );
+    let reader = member.reader();
+    let Some(Captured::Datagram { payload, .. }) = reader.front() else {
+        panic!("the first turn must admit one full receive room");
+    };
+    assert_eq!(payload, b"a");
+    reader.advance();
+    assert!(reader.front().is_none(), "a second full slot does not fit");
+    poller.dispatch_udp_slot(&mut []);
+    assert!(
+        read_woke.load(Ordering::Relaxed),
+        "the direct reader gets the next turn"
+    );
+    poller.dispatch_udp_slot(&mut []);
+    let reader = member.reader();
+    let Some(Captured::Datagram { payload, .. }) = reader.front() else {
+        panic!("the budget resets, and an unread group stays runnable");
+    };
+    assert_eq!(payload, b"b");
+
+    // Independently constrain the datagram count, with room for all three reads.
+    let bound = read("udp_batch: Some(2)")
+        .unwrap()
+        .bind(super::super::ReactorPlan::readiness())
+        .unwrap();
+    let poller = Poller::new_readiness_with(bound).unwrap();
+    let mut budget = poller.udp_turn_budget();
+    assert!(budget.dispatch(1));
+    assert!(budget.dispatch(1));
+    assert!(!budget.dispatch(1));
+}

@@ -62,16 +62,7 @@ fn reactor_plan(
     host: HostEnvelope,
     choice: ReactorChoice,
 ) -> Result<(ReactorPlan, usize, usize), String> {
-    let readiness = || {
-        (
-            ReactorPlan {
-                force_epoll: true,
-                ..ReactorPlan::DEFAULT
-            },
-            0,
-            0,
-        )
-    };
+    let readiness = || (ReactorPlan::readiness(), 0, 0);
     if choice == ReactorChoice::Readiness {
         return Ok(readiness());
     }

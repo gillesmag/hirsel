@@ -711,3 +711,57 @@ The TypeScript client binds this `number` at startup. Default: 16. Accepts integ
 ## `host.sdk.pending_byte_threshold`
 
 The TypeScript client binds this `number` at startup. Default: 65536. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Unsent socket bytes. Set waits at equality and Send drops above the threshold.
+
+<a id="host-net-udp-batch"></a>
+
+## `host.net.udp_batch`
+
+Net binds this `u32` when creating the reactor. Defaults to 64 logical datagrams per turn. Values outside 1 through 128 refuse reactor creation.
+
+<a id="host-net-udp-bytes"></a>
+
+## `host.net.udp_bytes`
+
+Net binds this `u32` when creating the reactor. Defaults to 262,144 bytes of UDP payload work per turn. Values below 65,536 cannot fit a maximum payload room. Values above 262,144 exceed the per-turn work budget. Both refuse reactor creation.
+
+<a id="host-net-completions"></a>
+
+## `host.net.completions`
+
+Net binds this `u32` when creating the reactor. The io_uring per-ring reap limit defaults to 128 or to the smaller event reservation chosen for the host. Zero, values above 128 and explicit values larger than that reservation refuse reactor creation.
+
+<a id="host-net-poll-order"></a>
+
+## `host.net.poll_order`
+
+Net binds this `PollOrder` when creating the reactor. Rotating starts with a waiting direct reader when both kinds of source are present. RotatingGroupsFirst starts with the groups. Both alternate groups and direct readers and rotate runnable groups. Any other case refuses decoding.
+
+<a id="host-net-send-messages"></a>
+
+## `host.net.send_messages`
+
+Net binds this `usize` when building the native artifact. Defaults to 32 messages per send window. Values outside 1 through 1,024 refuse the build. The message headers, addresses, controls, committed-prefix indices and iovecs must fit 16,384 bytes of inline scratch together.
+
+<a id="host-net-iovecs"></a>
+
+## `host.net.iovecs`
+
+Net binds this `usize` when building the native artifact. Defaults to 64 iovecs per send window. Values outside 1 through 1,024 refuse the build. An unfunded combined inline scratch reservation refuses the build. A GSO train uses at most this many vectors and at most 64 segments.
+
+<a id="host-credentials-imds-ttl-s"></a>
+
+## `host.credentials.imds_ttl_s`
+
+The host binds this `u32` at startup. Defaults to 21,600 seconds. The IMDSv2 token PUT asks for a lifetime from 1 through 21,600 seconds. Values outside that range refuse host startup before contacting a provider. Returned credentials keep their own expiration.
+
+<a id="host-credentials-refresh-lead-s"></a>
+
+## `host.credentials.refresh_lead_s`
+
+The object client binds this `u64` when preparing its refresh source. Defaults to 300 seconds before the credential's actual expiry. Zero and leads too large to express in nanoseconds refuse the refresh source.
+
+<a id="host-credentials-retry-initial-ms"></a>
+
+## `host.credentials.retry_initial_ms`
+
+The object client binds this `u64` when preparing its refresh source. Defaults to 100 milliseconds. Zero, delays too large to express in nanoseconds and delays longer than the configured lead refuse the refresh source.

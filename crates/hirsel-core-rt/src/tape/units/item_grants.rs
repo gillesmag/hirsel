@@ -43,7 +43,11 @@ pub(in crate::tape) enum CrossGrant {
     Granted { kind: u8, stored: Vec<u8> },
     /// Tag 5 for a `Cred`: its snapshot, and the record the receiving unit
     /// binds to its own ordinal.
-    Cred { stored: Vec<u8>, record: CredGrant },
+    Cred {
+        stored: Vec<u8>,
+        record: CredGrant,
+        imds_ttl_s: u32,
+    },
     /// Tag 6: a narrowed `Exec`, of virtual construction, whose profile no
     /// snapshot holds; it names the stream it was narrowed in.
     Homed { stream: u32 },
@@ -60,7 +64,7 @@ impl CrossGrant {
 pub(in crate::tape) struct Designation {
     word: u64,
     handle: u64,
-    cred: Option<CredGrant>,
+    cred: Option<(CredGrant, u32)>,
 }
 
 impl Designation {
@@ -68,11 +72,11 @@ impl Designation {
     pub(in crate::tape) fn apply(&self, provider: *const Provider, registry: &mut Registry) {
         let handle = match &self.cred {
             None => self.handle,
-            Some(record) => {
+            Some((record, imds_ttl_s)) => {
                 // A fetch carries its grant's handle, so the receiver's own
                 // grant names the receiver's ordinal.
                 let bound = Box::new(
-                    crate::cred::Granted::bound(record.clone(), self.handle)
+                    crate::cred::Granted::bound(record.clone(), self.handle, *imds_ttl_s)
                         .expect("a recorded Cred grant parses"),
                 );
                 let pointer = &*bound as *const crate::cred::Granted as u64;
@@ -214,6 +218,7 @@ fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
         grant: CrossGrant::Cred {
             stored: format::cred_snapshot(&granted.record).map_err(|_| HOST_SIZE)?,
             record: granted.record.clone(),
+            imds_ttl_s: granted.imds_ttl_s,
         },
         inner: live.objects[ordinal_of(granted.handle) - 1].inner,
         exec: None,
@@ -320,7 +325,9 @@ pub(in crate::tape) fn arrived(
     // word keeps the run's designation.
     let cred = match &g.grant {
         CrossGrant::Granted { kind, .. } if *kind == crate::entry::ENV => None,
-        CrossGrant::Cred { record, .. } => Some(Some(record.clone())),
+        CrossGrant::Cred {
+            record, imds_ttl_s, ..
+        } => Some(Some((record.clone(), *imds_ttl_s))),
         _ => Some(None),
     };
     if let Some(cred) = cred {

@@ -11,5 +11,13 @@ and if either value is longer it fetches once more with the reported lengths.
 `from_secret` builds the record of a static key from a `Secret` grant, with
 `expires_ns` equal to `u64` max.
 
-Each call fetches anew and nothing is cached: when to refresh is the caller's
-choice. A key that opens a `sigv4.Signer` needs the `kdf` use in its grant.
+Each call to `credentials` fetches anew. A key that opens a `sigv4.Signer`
+needs the `kdf` use in its grant.
+
+For an object client with expiring credentials, `refresh_source(grant, settings)`
+checks the refresh lead and initial retry delay before the client starts.
+`read_refresh_settings` decodes a `host_credentials.RefreshSettings` document.
+The reference gives the defaults, units and refusal conditions.
+
+- [`host.credentials.refresh_lead_s`](../../../docs/operator-settings.md#host-credentials-refresh-lead-s)
+- [`host.credentials.retry_initial_ms`](../../../docs/operator-settings.md#host-credentials-retry-initial-ms)

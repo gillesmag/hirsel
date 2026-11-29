@@ -1432,6 +1432,10 @@ Linux datapath.
 the current default is io_uring on Linux 6.13 and later where the ring opens, and
 epoll otherwise. UDP uses the same setting as other Net sockets. A group's intake
 uses the poller of its home slot (NET-16).
+Set `HIRSEL_NETWORK_SETTINGS` to the path of a typed `host_v1.Network` document
+to supply the reactor's open-time settings. The native artifact takes its send-window
+widths from the `[host.net]` Buck configuration or, in a Cargo build, from
+`HIRSEL_NET_SEND_MESSAGES` and `HIRSEL_NET_IOVECS` at compilation.
 
 **One datapath.** Both backends move UDP datagrams with the same system calls on the owning
 poller's thread: `recvmmsg` into a pool and `sendmmsg` from the caller's `data`. A backend only
@@ -1536,9 +1540,10 @@ The counter cannot wrap in a ring's life: 2^62 arms at one per nanosecond take 1
 ring that would reach the end fails its poller with a resource failure. It never reuses an
 id.
 
-**Poller turn budget.** All UDP host work on one poller shares one budget per poller turn. A poller turn
-handles at most 64 logical datagrams and copies at most 256 KiB of payload. A **logical
-datagram** is one datagram split from a record. It counts whether it is delivered, copied
+**Poller turn budget.** All UDP host work on one poller shares one budget per poller turn.
+The reactor binds [`host.net.udp_batch`](../operator-settings.md#host-net-udp-batch) for logical
+datagrams and [`host.net.udp_bytes`](../operator-settings.md#host-net-udp-bytes) for payload bytes.
+A **logical datagram** is one datagram split from a record. It counts whether it is delivered, copied
 into a member queue, or discarded by the ingress filter, a full or dropped member, or the
 cut-record exception. The budget covers:
 
@@ -1555,30 +1560,30 @@ The budget is enforced before each step, and a step starts only if its worst cas
 is left. A read asks `recvmmsg` for as many messages as the smallest of three counts: the
 free slots, the logical datagrams left, and the whole slot payload rooms that fit in the
 bytes left. When that count is 0, the read waits for a later turn. A copy into a member
-queue starts only if the datagram's length fits in the bytes left. There is no separate
-floor. A slot's payload room is at most 65,536 bytes and a datagram at most 65,527, so a
-fresh turn always admits at least one read and one copy. Take a turn that copied four
-65,507-byte datagrams into queues, leaving 116 bytes and 60 datagrams. A next read of
-65,536-byte rooms asks for 0 messages and waits, and so does a fifth copy. A record can hold
+queue starts only if the datagram's length fits in the bytes left. A slot's payload room is at most
+65,536 bytes and a datagram at most 65,527, so the settings guarantee a fresh turn can
+start a maximum-sized read or copy. A record can hold
 up to 128 datagrams (NET-16), so the budget can end inside a record. The record then keeps
 its slot and its cursor, and dispatch resumes there in a later turn.
 
 A source with work left when the budget ends stays **runnable**: a partly dispatched record,
 a kernel queue that was not read to `EAGAIN`, or a `udp_recv` still waiting. Each poller turn starts
-at the runnable source after the one that started the previous turn. So within as many turns
-as there are runnable sources, each one starts a fresh turn, where its read or copy fits. A
-busy intake cannot hold the head of every turn, and no source that needs a whole room
+at the runnable source after the one that started the previous turn.
+[`host.net.poll_order`](../operator-settings.md#host-net-poll-order) selects which kind of
+source gets the first turn when both a direct read and a group are runnable. They alternate
+after that. Within a complete rotation of the runnable sources, each starts a fresh turn,
+where its read or copy fits. A busy intake cannot hold the head of every turn, and no source that needs a whole room
 starves behind sources that need less. Runnable sources need no fresh readiness edge. A
 poller does not block while it has a runnable source, a pending member wake (NET-16, Member
 queues), a nonempty completion ring or completion overflow list, or a readiness overflow it
 has not handled: its next wait has a zero timeout.
 
-**Reaping.** A turn examines at most 128 completions on each ring, the size of the reactor's
-event array. It counts every completion it examines, including those that yield no event: a
-removal's answer, a completion for a retired watch, a transmit completion that readies no
-writer, and a wake. The rest stay queued for the next turn, whose wait then has a zero
-timeout. Take 129 removal answers queued at once: a turn examines 128 and
-leaves 1.
+**Reaping.** A turn examines at most
+[`host.net.completions`](../operator-settings.md#host-net-completions) completions on each
+ring, within the reactor's event reservation. It counts every completion it examines,
+including removal answers, completions for retired watches, transmit completions that
+ready no writer, and wakes. The rest stay queued for the next turn, whose wait then has a
+zero timeout.
 
 **Receiving.** The pool is the iovec array of a `recvmmsg`, one slot per message. `MSG_TRUNC`
 is among its input flags, so each message's length is its record's whole length even after
@@ -1594,10 +1599,11 @@ and an empty packet is always a single message. Each packet is one iovec over it
 `data`, so the packets of a train need not be contiguous in `data`, and they may overlap.
 `UDP_SEGMENT` cuts the concatenation of a message's iovecs at the stride, and every packet of a
 train but the last has exactly that length, so the cut gives back the packets in order. A
-window is the longest run of next messages with at most 32 messages and at most 64 iovecs in
-all. A train holds at most 64 packets, so every message fits in a window by itself. The host
-keeps 32 message headers and 64 iovecs per socket for its windows, whatever the caller's list
-length.
+window is the longest run of next messages within
+[`host.net.send_messages`](../operator-settings.md#host-net-send-messages) and
+[`host.net.iovecs`](../operator-settings.md#host-net-iovecs). A GSO train holds at most the
+window's iovec width or the host GSO segment limit, whichever is smaller. This lets every
+message fit in an empty window. Both build settings size the inline scratch together.
 
 A window is one `sendmmsg` with `UDP_SEGMENT` and `IP_TOS`/`IPV6_TCLASS` control messages, on
 both backends, below the kernel's window of 1,024 messages (`UIO_MAXIOV`, `socket.c:2704`).

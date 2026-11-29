@@ -203,6 +203,33 @@ def client_host_reference():
     return "".join(rows).encode()
 
 
+def network_reference():
+    schema = (ROOT / "crates/hirsel-config-schema/schemas/host_v1.hirsel").read_text()
+    def fields(source, record_name):
+        record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
+        return re.findall(r"/// (.+)\n\s+(\w+): Option\[(\w+)\]", record)
+
+    send = (ROOT / "crates/hirsel-core-net/src/udp/send.rs").read_text()
+    widths = re.findall(r"^/// (host\.net\.\w+)\. (.+)\nconst \w+: (\w+)", send, re.M)
+    rows = []
+
+    def add(owner, key, kind, boundary, prose):
+        anchor = key.replace("_", "-").replace(".", "-")
+        rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                    f'{owner} binds this `{kind}` {boundary}. {prose}\n')
+
+    for prose, name, kind in fields(schema, "NetSettings"):
+        add("Net", f"host.net.{name}", kind, "when creating the reactor", prose)
+    for key, prose, kind in widths:
+        add("Net", key, kind, "when building the native artifact", prose)
+    for prose, name, kind in fields(schema, "ImdsSettings"):
+        add("The host", f"host.credentials.{name}", kind, "at startup", prose)
+    credentials = (ROOT / "core/std/cred.hirsel").read_text()
+    for prose, name, kind in fields(credentials, "RefreshSettings"):
+        add("The object client", f"host.credentials.{name}", kind, "when preparing its refresh source", prose)
+    return "".join(rows).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -214,7 +241,8 @@ def main():
     documents = (
         (ROOT / "docs/operator-settings.md",
          generate(compiler, runtime) + store_reference() + local_reference() +
-         place_references() + dtls_reference() + replay_reference() + client_host_reference()),
+         place_references() + dtls_reference() + replay_reference() + client_host_reference()
+         + network_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

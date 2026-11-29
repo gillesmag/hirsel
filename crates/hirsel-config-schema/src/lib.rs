@@ -1,5 +1,5 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
-use hirsel_data::DataError;
+pub use hirsel_data::DataError;
 pub mod launch;
 mod vector;
 pub use vector::{compose as vector_package, compose_static as vector_static_package};

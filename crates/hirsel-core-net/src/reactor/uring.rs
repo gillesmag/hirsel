@@ -284,7 +284,7 @@ impl Uring {
     pub(super) fn wait(&self, out: &mut [Event], timeout_ns: Option<u64>) -> io::Result<usize> {
         let dropped = self.ring.dropped();
         self.completion.check_dropped()?;
-        let limit = self.plan.poll_batch as usize;
+        let limit = self.plan.completions as usize;
         let mut remaining = limit;
         let mut completion_left = limit;
         let files = self.files.get();
@@ -299,7 +299,12 @@ impl Uring {
         // Kept transmit slots are freed by a later turn, so do not sleep
         // past their trim.
         let trim_ns = sendzc::TRIM.as_nanos() as u64;
-        let timeout_ns = if n != 0 || completed_files != 0 || remaining < limit || recovering {
+        let timeout_ns = if n != 0
+            || completed_files != 0
+            || remaining < limit
+            || completion_left == 0
+            || recovering
+        {
             Some(0)
         } else if self.tx_kept() && timeout_ns.is_none_or(|ns| ns > trim_ns) {
             Some(trim_ns)

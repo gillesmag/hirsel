@@ -477,8 +477,8 @@ unsafe extern "C" fn invoke(
                                 .unwrap()
                                 .register(secret)
                         } else if req.kind == entry::CRED && !run.launch.is_describe() {
-                            let record = if run.mode == 0 {
-                                (*(handle as *const crate::cred::Granted)).record.clone()
+                            let granted = if run.mode == 0 {
+                                (*(handle as *const crate::cred::Granted)).with_handle(h)
                             } else {
                                 let Some(record) = cred_grants.next() else {
                                     return stopped(run, Fault::Corrupt);
@@ -487,13 +487,12 @@ unsafe extern "C" fn invoke(
                                 if record.parameter.as_bytes() != name {
                                     return stopped(run, Fault::Corrupt);
                                 }
-                                record
+                                let Some(granted) = crate::cred::Granted::replay(record, h) else {
+                                    return stopped(run, Fault::Corrupt);
+                                };
+                                granted
                             };
-                            // Fetches carry the tape's handle, so the tape
-                            // records them, and replay reaches no source.
-                            let Some(granted) = crate::cred::Granted::bound(record, h) else {
-                                return stopped(run, Fault::Corrupt);
-                            };
+                            // Fetches carry the tape's handle. Replay reaches no source.
                             let granted = Box::new(granted);
                             let pointer = &*granted as *const crate::cred::Granted as u64;
                             run.creds.push(granted);

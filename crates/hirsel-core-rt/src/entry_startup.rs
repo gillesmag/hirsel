@@ -1,5 +1,5 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{CRED, Grant, OsProvider, Provider, SECRET, View, bytes, io};
+use super::{CRED, Grant, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes, io};
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT, XDG_FORMS, xdg_slot};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -17,6 +17,30 @@ pub(super) fn prepare_host() -> io::Result<()> {
     }
     crate::host::sys::raise_fd_limit();
     Ok(())
+}
+
+/// # Safety
+/// The launcher pins the requirements and operation table until startup returns.
+pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Result<&[Requirement]> {
+    if input.parameters_len == 0 {
+        return Ok(&[]);
+    }
+    // SAFETY: the input has the launcher-owned tables promised by the caller.
+    let (requirements, cred_ops) = unsafe {
+        (
+            std::slice::from_raw_parts(input.parameters, input.parameters_len),
+            input.cred_ops.as_ref(),
+        )
+    };
+    if !describe
+        && let Some(ops) = cred_ops
+        && requirements
+            .iter()
+            .any(|requirement| requirement.kind == CRED)
+    {
+        (ops.check_settings)()?;
+    }
+    Ok(requirements)
 }
 
 pub(crate) enum StartupError {

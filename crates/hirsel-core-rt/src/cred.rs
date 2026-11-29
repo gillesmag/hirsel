@@ -33,20 +33,24 @@ use zeroize::Zeroizing;
 
 /// A `Cred` grant as the run holds it: its record, parsed source and policy,
 /// and the provider handle its fetches carry (a tape's grant handle, or 0).
+#[derive(Clone)]
 pub(crate) struct Granted {
     pub(crate) record: CredGrant,
     source: CredSource,
+    pub(crate) imds_ttl_s: u32,
     policy: SecretPolicy,
     pub(crate) handle: u64,
 }
 
 /// Parses the startup grant without contacting the credential source.
 pub struct GrantOperations {
+    pub(crate) check_settings: fn() -> std::io::Result<()>,
     pub(crate) bind: crate::entry::BindRecord<Granted>,
 }
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
+    check_settings: || hirsel_core_net::imds_ttl_s().map(|_| ()),
     bind: |bindings, views, _| bindings.add(Granted::read(views)),
 };
 
@@ -56,13 +60,28 @@ impl Granted {
         Self::bound(
             CredGrant::new(text(name)?, text(source)?, text(policy)?).ok()?,
             0,
+            hirsel_core_net::imds_ttl_s().ok()?,
         )
     }
 
-    /// The grant behind a tape handle. Parsing reads nothing from the source.
-    pub(crate) fn bound(record: CredGrant, handle: u64) -> Option<Self> {
+    #[cfg(feature = "record")]
+    pub(crate) fn with_handle(&self, handle: u64) -> Self {
+        Self {
+            handle,
+            ..self.clone()
+        }
+    }
+
+    /// Replay never contacts the source and does not load the live host policy.
+    #[cfg(feature = "record")]
+    pub(crate) fn replay(record: CredGrant, handle: u64) -> Option<Self> {
+        Self::bound(record, handle, 0)
+    }
+
+    pub(crate) fn bound(record: CredGrant, handle: u64, imds_ttl_s: u32) -> Option<Self> {
         Some(Self {
             source: CredSource::parse(&record.source).ok()?,
+            imds_ttl_s,
             policy: SecretPolicy::parse(&record.policy)?,
             record,
             handle,
@@ -98,6 +117,7 @@ const REPLY_MAX: usize = 64 * 1024;
 pub(crate) struct CredRequest {
     pub network: NetworkRequest,
     source: CredSource,
+    imds_ttl_s: u32,
     /// The spare capacities of `key_id` and `token` at issue, for the tape.
     pub(crate) spares: [u64; 2],
     job: Option<Job>,
@@ -216,6 +236,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
         )
     };
     let (token, deadline, source) = (submit.token, submit.deadline, submit.source.clone());
+    let imds_ttl_s = cred.imds_ttl_s;
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,
@@ -225,7 +246,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
         .name("hirsel-cred".into())
         .spawn(move || {
             let answer = match source {
-                CredSource::Imds(at) => imds(at, deadline),
+                CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
                 CredSource::Sts(sts) => assume_role(&sts, deadline),
             };
             let mut result = result.lock().unwrap();
@@ -434,12 +455,15 @@ fn request(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 }
 
 /// IMDSv2: a session token, the role name, then the role's credentials.
-fn imds(at: SocketAddrV4, deadline: Option<u64>) -> Answer {
+fn imds(at: SocketAddrV4, ttl_s: u32, deadline: Option<u64>) -> Answer {
     let host = Zeroizing::new(format!("Host: {}\r\n", at.ip()).into_bytes());
+    let ttl = ttl_s.to_string();
     let put = request(&[
         b"PUT /latest/api/token HTTP/1.1\r\n",
         &host,
-        b"X-aws-ec2-metadata-token-ttl-seconds: 21600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        b"X-aws-ec2-metadata-token-ttl-seconds: ",
+        ttl.as_bytes(),
+        b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     ]);
     let (reply, body) = exchange(at, &put, deadline)?;
     let session = &reply[body];
@@ -881,6 +905,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             source: grant.map_or(CredSource::Imds(SocketAddrV4::new(0.into(), 0)), |g| {
                 g.source.clone()
             }),
+            imds_ttl_s: grant.map_or(0, |g| g.imds_ttl_s),
             spares: [spare(key_id) as u64, spare(token) as u64],
             job: None,
             fetched: None,

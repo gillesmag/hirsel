@@ -4,7 +4,11 @@ use std::{collections::BTreeSet, env, fmt::Write, fs, path::PathBuf};
 const MODULES: &[(&str, &[&str], bool)] = &[
     ("pkg_v1", &["Package", "Workspace", "VectorTests"], true),
     ("user_v1", &["Config"], false),
-    ("host_v1", &["Admission", "Group", "Decision"], true),
+    (
+        "host_v1",
+        &["Admission", "Group", "Decision", "Network"],
+        true,
+    ),
     ("exec_v1", &["Policy"], false),
     ("product_v1", &["Product"], true),
     ("toolchain_v1", &["Packages"], false),

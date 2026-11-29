@@ -161,15 +161,20 @@ pub(crate) fn wake_source(epoll: RawFd, token: u64) -> io::Result<OwnedFd> {
 }
 
 impl Poller {
-    pub(super) fn new_readiness() -> io::Result<Arc<Self>> {
+    pub(super) fn new_readiness_with(plan: super::ReactorPlan) -> io::Result<Arc<Self>> {
+        let turn_plan = plan.turn;
         let poller = Arc::new(Self {
             backend: Backend::Epoll {
                 epoll: selector()?,
                 wake: eventfd()?,
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
-            udp_budget: Mutex::default(),
-            udp_deferred: ManuallyDrop::default(),
+            udp_budget: Mutex::new(crate::udp::TurnBudget::new(
+                turn_plan.udp_batch,
+                turn_plan.udp_bytes,
+            )),
+            turn_plan,
+            udp_deferred: ManuallyDrop::new(Mutex::new(super::udp_group::Deferred::new(turn_plan))),
             events: Mutex::new(Vec::with_capacity(POLL_BATCH as usize)),
             operations: &PollOperations {
                 poll_registry: super::Sockets::poll_registry,

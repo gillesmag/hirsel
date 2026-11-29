@@ -265,14 +265,19 @@ pub(crate) fn wake_source(kq: RawFd, token: u64) -> io::Result<WakeSource> {
 /// Descriptor waits made by a kqueue poller; kqueue reports each direction as
 /// its own filter, so the turn buffer takes both reports of a token.
 impl Poller {
-    pub(super) fn new_readiness() -> io::Result<Arc<Self>> {
+    pub(super) fn new_readiness_with(plan: super::ReactorPlan) -> io::Result<Arc<Self>> {
+        let turn_plan = plan.turn;
         let kq = selector()?;
         apply(kq.as_raw_fd(), &mut [user_event(libc::EV_CLEAR, WAKE)], &[])?;
         Ok(Arc::new(Self {
             backend: Backend::Kqueue { kq },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
-            udp_budget: Mutex::default(),
-            udp_deferred: ManuallyDrop::default(),
+            udp_budget: Mutex::new(crate::udp::TurnBudget::new(
+                turn_plan.udp_batch,
+                turn_plan.udp_bytes,
+            )),
+            turn_plan,
+            udp_deferred: ManuallyDrop::new(Mutex::new(super::udp_group::Deferred::new(turn_plan))),
             events: Mutex::new(Vec::with_capacity(POLL_BATCH as usize)),
             operations: &PollOperations {
                 poll_registry: super::Sockets::poll_registry,

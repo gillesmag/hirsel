@@ -25,7 +25,8 @@ pub(crate) use epoll as sys;
 #[cfg(target_vendor = "apple")]
 pub(crate) use kqueue as sys;
 mod plan;
-pub use plan::ReactorPlan;
+use plan::{NetworkSettings, TurnPlan};
+pub use plan::{ReactorPlan, slot_pollers, slot_readiness_pollers};
 mod udp_group;
 #[cfg(target_os = "linux")]
 mod uring;
@@ -209,7 +210,18 @@ fn is_loopback(peer: &std::net::SocketAddr) -> bool {
 
 /// The process's reactor, chosen at its first use and fixed after.
 pub fn reactor() -> io::Result<Reactor> {
-    reactor_with(ReactorPlan::DEFAULT)
+    reactor_with(configured_plan(ReactorPlan::DEFAULT)?)
+}
+
+/// The host's IMDSv2 token lifetime, checked before binding credentials.
+pub fn imds_ttl_s() -> io::Result<u32> {
+    NetworkSettings::configured().map(NetworkSettings::imds_ttl_s)
+}
+
+fn configured_plan(plan: ReactorPlan) -> io::Result<ReactorPlan> {
+    NetworkSettings::configured()?
+        .bind(plan)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
 fn reactor_with(plan: ReactorPlan) -> io::Result<Reactor> {
@@ -277,12 +289,18 @@ fn choose(plan: ReactorPlan) -> Result<Reactor, String> {
     }
 }
 
+pub(crate) fn default_udp_budget() -> crate::udp::TurnBudget {
+    let turn = ReactorPlan::DEFAULT.turn;
+    crate::udp::TurnBudget::new(turn.udp_batch, turn.udp_bytes)
+}
+
 pub struct Poller {
     backend: Backend,
     /// The UDP group state, dropped by `PollOperations::release` with the
     /// backend: only a program that can build a poller links its teardown.
     udp_groups: ManuallyDrop<OnceLock<Mutex<udp_group::Groups>>>,
     udp_budget: Mutex<crate::udp::TurnBudget>,
+    turn_plan: TurnPlan,
     udp_deferred: ManuallyDrop<Mutex<udp_group::Deferred>>,
     /// The owner's turn: held while a thread submits to or waits in this
     /// poller, which makes it the poller's owner for that turn.
@@ -340,18 +358,19 @@ fn timeout_ns(timeout_ms: i32) -> Option<u64> {
 }
 impl Poller {
     fn new() -> io::Result<Arc<Self>> {
-        match reactor()? {
+        let plan = configured_plan(ReactorPlan::DEFAULT)?;
+        match reactor_with(plan)? {
             #[cfg(target_os = "linux")]
-            Reactor::Epoll => Self::new_readiness(),
+            Reactor::Epoll => Self::new_readiness_with(plan),
             #[cfg(target_os = "linux")]
-            Reactor::IoUring => Self::new_uring(),
+            Reactor::IoUring => Self::new_uring_with(plan),
             #[cfg(target_vendor = "apple")]
-            Reactor::Kqueue => Self::new_readiness(),
+            Reactor::Kqueue => Self::new_readiness_with(plan),
         }
     }
-    #[cfg(target_os = "linux")]
-    fn new_uring() -> io::Result<Arc<Self>> {
-        Self::new_uring_with(ReactorPlan::DEFAULT)
+    #[cfg(test)]
+    fn new_readiness() -> io::Result<Arc<Self>> {
+        Self::new_readiness_with(ReactorPlan::DEFAULT)
     }
     #[cfg(target_os = "linux")]
     fn new_uring_with(plan: ReactorPlan) -> io::Result<Arc<Self>> {
@@ -364,11 +383,16 @@ impl Poller {
     #[cfg(target_os = "linux")]
     fn from_uring(ring: Uring) -> Arc<Self> {
         let event_capacity = 2 * ring.plan.poll_batch as usize;
+        let turn_plan = ring.plan.turn;
         Arc::new(Self {
             backend: Backend::Uring(ManuallyDrop::new(Box::new(ring))),
             udp_groups: ManuallyDrop::new(OnceLock::new()),
-            udp_budget: Mutex::default(),
-            udp_deferred: ManuallyDrop::default(),
+            udp_budget: Mutex::new(crate::udp::TurnBudget::new(
+                turn_plan.udp_batch,
+                turn_plan.udp_bytes,
+            )),
+            turn_plan,
+            udp_deferred: ManuallyDrop::new(Mutex::new(udp_group::Deferred::new(turn_plan))),
             events: Mutex::new(Vec::with_capacity(event_capacity)),
             operations: &PollOperations {
                 poll_registry: Sockets::poll_registry,
@@ -537,39 +561,6 @@ static SHARED: Mutex<Option<Arc<SlotPollers>>> = Mutex::new(None);
 pub const SHARED_UNIT_SHIFT: u32 = 40;
 /// Unit field reserved for poller-owned events.
 pub const RESERVED_UNIT: u32 = (1 << (64 - SHARED_UNIT_SHIFT)) - 1;
-/// Make the process's slot pollers, one per worker slot; the first takes the
-/// probe's ring. `here` names the calling unit and slot, or None outside one
-/// (such a registry keeps a private poller).
-pub fn slot_pollers(
-    workers: usize,
-    plan: ReactorPlan,
-    here: fn() -> Option<Here>,
-) -> io::Result<Vec<Arc<Poller>>> {
-    let reactor = reactor_with(plan)?;
-    share(
-        (0..workers)
-            .map(|_| match reactor {
-                #[cfg(target_os = "linux")]
-                Reactor::IoUring if !plan.force_epoll => Poller::new_uring_with(plan),
-                _ => Poller::new_readiness(),
-            })
-            .collect::<io::Result<_>>()?,
-        here,
-    )
-}
-/// The interleaving checker models readiness calls, so its pool's slots use
-/// readiness pollers (epoll, kqueue) whichever reactor the process chose.
-pub fn slot_readiness_pollers(
-    workers: usize,
-    here: fn() -> Option<Here>,
-) -> io::Result<Vec<Arc<Poller>>> {
-    share(
-        (0..workers)
-            .map(|_| Poller::new_readiness())
-            .collect::<io::Result<_>>()?,
-        here,
-    )
-}
 fn share(pollers: Vec<Arc<Poller>>, here: fn() -> Option<Here>) -> io::Result<Vec<Arc<Poller>>> {
     *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(SlotPollers {
         pollers: pollers.clone(),

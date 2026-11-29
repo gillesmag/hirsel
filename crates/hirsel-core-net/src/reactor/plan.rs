@@ -1,3 +1,182 @@
+#[cfg(target_os = "linux")]
+use super::Reactor;
+use super::{Here, Poller, configured_plan, reactor_with, share};
+use hirsel_config_schema::{Config, DataError, Limits, host_v1};
+use std::{
+    fmt, io,
+    sync::{Arc, OnceLock},
+};
+
+const UDP_BATCH: u32 = 64;
+const UDP_BYTES: u32 = 256 * 1024;
+const MAX_PAYLOAD_ROOM: u32 = crate::udp::FULL_SLOT_BYTES - crate::udp::HEADER_BYTES as u32;
+const COMPLETIONS: u32 = 128;
+const IMDS_TTL_S: u32 = 21_600;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct TurnPlan {
+    pub(super) udp_batch: u32,
+    pub(super) udp_bytes: u32,
+    pub(super) groups_first: bool,
+}
+
+impl TurnPlan {
+    const DEFAULT: Self = Self {
+        udp_batch: UDP_BATCH,
+        udp_bytes: UDP_BYTES,
+        groups_first: false,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct NetworkSettings {
+    turn: TurnPlan,
+    completions: Option<u32>,
+    imds_ttl_s: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum SettingsRefusal {
+    Document(DataError),
+    Read(String),
+    Range {
+        field: &'static str,
+        value: u32,
+        min: u32,
+        max: u32,
+    },
+    Budget {
+        requested: u32,
+        available: u32,
+    },
+}
+
+impl fmt::Display for SettingsRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Document(error) => error.fmt(f),
+            Self::Read(message) => f.write_str(message),
+            Self::Range {
+                field,
+                value,
+                min,
+                max,
+            } => {
+                write!(f, "{field}: {value} is outside {min}..={max}")
+            }
+            Self::Budget {
+                requested,
+                available,
+            } => {
+                write!(
+                    f,
+                    "host.net.completions: {requested} exceeds the {available}-event reservation per ring"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for SettingsRefusal {}
+
+impl NetworkSettings {
+    const DEFAULT: Self = Self {
+        turn: TurnPlan::DEFAULT,
+        completions: None,
+        imds_ttl_s: IMDS_TTL_S,
+    };
+
+    pub(super) fn read(bytes: &[u8]) -> Result<Self, SettingsRefusal> {
+        let settings =
+            host_v1::Network::read(bytes, Limits::default()).map_err(SettingsRefusal::Document)?;
+        let check = |field, value: u32, min, max| {
+            if (min..=max).contains(&value) {
+                Ok(value)
+            } else {
+                Err(SettingsRefusal::Range {
+                    field,
+                    value,
+                    min,
+                    max,
+                })
+            }
+        };
+        let imds_ttl_s = check(
+            "host.credentials.imds_ttl_s",
+            settings
+                .credentials
+                .and_then(|credentials| credentials.imds_ttl_s)
+                .unwrap_or(IMDS_TTL_S),
+            1,
+            IMDS_TTL_S,
+        )?;
+        let Some(net) = settings.net else {
+            return Ok(Self {
+                imds_ttl_s,
+                ..Self::DEFAULT
+            });
+        };
+        Ok(Self {
+            imds_ttl_s,
+            turn: TurnPlan {
+                udp_batch: check(
+                    "host.net.udp_batch",
+                    net.udp_batch.unwrap_or(UDP_BATCH),
+                    1,
+                    128,
+                )?,
+                udp_bytes: check(
+                    "host.net.udp_bytes",
+                    net.udp_bytes.unwrap_or(UDP_BYTES),
+                    MAX_PAYLOAD_ROOM,
+                    UDP_BYTES,
+                )?,
+                groups_first: matches!(
+                    net.poll_order,
+                    Some(host_v1::PollOrder::RotatingGroupsFirst)
+                ),
+            },
+            completions: net
+                .completions
+                .map(|value| check("host.net.completions", value, 1, COMPLETIONS))
+                .transpose()?,
+        })
+    }
+
+    pub(super) fn imds_ttl_s(self) -> u32 {
+        self.imds_ttl_s
+    }
+
+    pub(super) fn configured() -> io::Result<Self> {
+        static SETTINGS: OnceLock<Result<NetworkSettings, SettingsRefusal>> = OnceLock::new();
+        SETTINGS
+            .get_or_init(|| {
+                let Some(path) = std::env::var_os("HIRSEL_NETWORK_SETTINGS") else {
+                    return Ok(Self::DEFAULT);
+                };
+                let bytes = std::fs::File::open(&path)
+                    .and_then(hirsel_config_schema::read_bounded)
+                    .map_err(|error| SettingsRefusal::Read(format!("{path:?}: {error}")))?;
+                Self::read(&bytes)
+            })
+            .clone()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+    }
+
+    pub(super) fn bind(self, mut plan: ReactorPlan) -> Result<ReactorPlan, SettingsRefusal> {
+        plan.turn = self.turn;
+        let requested = self.completions.unwrap_or(plan.poll_batch);
+        if requested > plan.poll_batch {
+            return Err(SettingsRefusal::Budget {
+                requested,
+                available: plan.poll_batch,
+            });
+        }
+        plan.completions = requested;
+        Ok(plan)
+    }
+}
+
 /// Readiness batch and completion ring sizes for a worker's poller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReactorPlan {
@@ -8,10 +187,19 @@ pub struct ReactorPlan {
     pub iowq_bounded: u32,
     pub iowq_unbounded: u32,
     pub force_epoll: bool,
+    pub(super) turn: TurnPlan,
+    pub(super) completions: u32,
 }
 
 impl ReactorPlan {
-    pub const DEFAULT: Self = Self::for_batch(128);
+    pub const DEFAULT: Self = Self::for_batch(COMPLETIONS);
+
+    pub const fn readiness() -> Self {
+        Self {
+            force_epoll: true,
+            ..Self::DEFAULT
+        }
+    }
 
     pub const fn for_batch(poll_batch: u32) -> Self {
         let sq_entries = poll_batch / 2;
@@ -23,6 +211,44 @@ impl ReactorPlan {
             iowq_bounded: 2,
             iowq_unbounded: 1,
             force_epoll: false,
+            turn: TurnPlan::DEFAULT,
+            completions: poll_batch,
         }
     }
+}
+
+/// Make the process's slot pollers, one per worker slot; the first takes the
+/// probe's ring. `here` names the calling unit and slot, or None outside one
+/// (such a registry keeps a private poller).
+pub fn slot_pollers(
+    workers: usize,
+    plan: ReactorPlan,
+    here: fn() -> Option<Here>,
+) -> io::Result<Vec<Arc<Poller>>> {
+    let plan = configured_plan(plan)?;
+    let reactor = reactor_with(plan)?;
+    share(
+        (0..workers)
+            .map(|_| match reactor {
+                #[cfg(target_os = "linux")]
+                Reactor::IoUring if !plan.force_epoll => Poller::new_uring_with(plan),
+                _ => Poller::new_readiness_with(plan),
+            })
+            .collect::<io::Result<_>>()?,
+        here,
+    )
+}
+/// The interleaving checker models readiness calls, so its pool's slots use
+/// readiness pollers (epoll, kqueue) whichever reactor the process chose.
+pub fn slot_readiness_pollers(
+    workers: usize,
+    here: fn() -> Option<Here>,
+) -> io::Result<Vec<Arc<Poller>>> {
+    let plan = configured_plan(ReactorPlan::readiness())?;
+    share(
+        (0..workers)
+            .map(|_| Poller::new_readiness_with(plan))
+            .collect::<io::Result<_>>()?,
+        here,
+    )
 }

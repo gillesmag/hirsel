@@ -10,7 +10,7 @@ addresses and TLS verification name. The access key secret stays in a
 `Secret` with the `kdf` use. PUTs and upload parts carry CRC32C. The client
 signs with `UNSIGNED-PAYLOAD` and leaves TLS GET integrity to the record layer.
 
-`start` takes `cred.Credentials`, an optional credential grant for refresh,
+`start` takes `cred.Credentials`, an optional checked `cred.RefreshSource`,
 a trust policy, a clock, Random and Tasks capabilities, a lane count and
 the admission budget per lane. Pass zero for the default of eight lanes.
 Eight lanes reached 96% of the peak in the 512 MiB Tigris sweep.
@@ -181,10 +181,12 @@ On plain HTTP, a connection reset while sending a conditional PUT's fixed
 body leaves the message incomplete. The client retries it as a request that
 could not apply. A reset while reading the reply retains uncertainty.
 
-Dynamic credentials refresh 300 seconds before expiry. A replacement must
-pass a signed HEAD of the bucket. HTTP 403 leaves the active credentials
-in use up to their expiry. Refresh failures wait 100 ms at first and double
-the delay up to expiry. Static credentials enter through `cred.from_secret`.
+For dynamic credentials, build a checked source with `cred.refresh_source`.
+Its settings select when to refresh and the initial retry delay. The client
+requires a successful signed HEAD and an unexpired replacement before swapping
+credentials. It retains the current credentials until a replacement succeeds
+or the current credentials expire. Static credentials enter through
+`cred.from_secret`.
 
 `request_lanes(requests)` returns the active lane count and each lane's byte grant. A caller can size a consumer of a transferred `Requests` endpoint before attaching it.
 
