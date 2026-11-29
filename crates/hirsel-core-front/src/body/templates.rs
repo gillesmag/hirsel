@@ -120,7 +120,7 @@ pub fn materialize(
         }
     }
     retire(&mut module, function, template);
-    clear_rigid(&mut module);
+    collect::clear_rigid(&mut module);
     Ok((module, target))
 }
 
@@ -152,13 +152,6 @@ pub fn materialize_glue(
     Ok((module, f))
 }
 
-/// Whether instance `key` names a template's rigid parameter (`$i`).
-fn rigid(module: &Module, key: &InstanceKey) -> bool {
-    key.arguments
-        .iter()
-        .any(|t| module.types[t.index()].name.contains('$'))
-}
-
 /// The row of instance `identity` in `module`, its arguments' closures imported:
 /// the module's row of that instance, or a new one. A row is never copied from
 /// another module, whose type rows are numbered otherwise.
@@ -183,31 +176,6 @@ pub fn import_instance(
             InstanceId(module.instances.len() as u32 - 1)
         }
     })
-}
-
-/// A shape at a template's rigid parameters (`$i`) is dead once substituted; its
-/// finalizer's or clone body's rigid instance must not become a dependency of the
-/// unit. Closures are taken only after this clear.
-fn clear_rigid(module: &mut Module) {
-    let rigid = |module: &Module, f: Option<FuncRef>| {
-        f.is_some_and(|f| {
-            rigid(
-                module,
-                &module.instances[module.functions[f.0 as usize].instance.index()],
-            )
-        })
-    };
-    for t in 0..module.types.len() {
-        if rigid(module, module.types[t].finalizer) {
-            std::sync::Arc::make_mut(&mut module.types[t]).finalizer = None;
-        }
-        if rigid(module, module.types[t].clone) {
-            std::sync::Arc::make_mut(&mut module.types[t]).clone = None;
-        }
-        if rigid(module, module.types[t].codec) {
-            std::sync::Arc::make_mut(&mut module.types[t]).codec = None;
-        }
-    }
 }
 
 /// The materialising module's own row names. A module's producer gives each name one
@@ -779,6 +747,11 @@ fn fill(
     let old_signature = s.module.functions[source.index()].signature;
     let signature = s.signature(old_signature);
     s.module.functions[target.index()].signature = signature;
+    let mut matches = template.matches.clone();
+    for arms in &mut matches {
+        arms.substitute(|ty| s.ty(ty));
+    }
+    patterns::erase_arms(&s.module.types, &mut body, &matches);
     for ty in &mut body.slots {
         s.place(ty);
     }

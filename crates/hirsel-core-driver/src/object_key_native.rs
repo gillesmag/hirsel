@@ -78,6 +78,81 @@ fn compiled_names(objects: &BTreeMap<String, (bool, Vec<u8>, Vec<u8>)>) -> Vec<&
 }
 const SHAPE: &str = "type P { a: u8 }\nfn id[T](take x: T) -> T { x }\nfn get(p: P) -> u8 { p.a }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(id(P(a: 7u8))))) }\n";
 
+#[test]
+#[ignore = "explicit native integration target"]
+fn uninhabited_match_arm_costs_no_native_code() {
+    use object::{Object as _, ObjectSymbol as _};
+
+    const SOURCE: &str = r#"
+type Plain = Content(List[u64]) | Reset(u8)
+type Body[E] = Content(List[u64]) | Reset(u8) | Exact(E)
+
+fn plain(items: List[Plain], i: u64) -> u64 {
+    match items[i] {
+        Content(rows) => list.len(rows),
+        Reset(reason) => int.widen(reason),
+    }
+}
+
+fn generic[E](items: List[Body[E]], i: u64) -> u64 {
+    match items[i] {
+        Content(rows) => list.len(rows),
+        Reset(reason) => int.widen(reason),
+        Exact(_) => fail("unexpected exact payload"),
+    }
+}
+
+pub fn main(a: Args) -> Result[(), Exit] {
+    let mut p: List[Plain] = list.new()
+    list.push(mut p, Reset(7u8))
+    list.push(mut p, Content(list.new()))
+    let mut m: List[Body[Never]] = list.new()
+    list.push(mut m, Reset(7u8))
+    list.push(mut m, Content(list.new()))
+    let i = args.len(a) & 1u64
+    if plain(p, i) == generic(m, i) { Ok(()) } else { Error(Exit(status: 1u8)) }
+}
+"#;
+    match crate::host::HOST_TARGET.object_format() {
+        hirsel_core_layout::ObjectFormat::Elf => {}
+        // Mach-O symbol tables omit lengths.
+        hirsel_core_layout::ObjectFormat::MachO => return,
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let product = Driver::default()
+        .check(
+            object_request(SOURCE, dir.path(), "store"),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut sizes = Vec::new();
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        let objects = product
+            .emit_reachable(&entry, &native_options(backend, dir.path()))
+            .unwrap();
+        let size = |name: &str| {
+            let code = objects
+                .iter()
+                .find(|o| o.instance.definition.0.name == name)
+                .unwrap();
+            let bytes = std::fs::read(&code.path).unwrap();
+            let file = object::File::parse(bytes.as_slice()).unwrap();
+            let symbol = code.instance.symbol();
+            file.symbols()
+                .find(|s| s.name() == Ok(&symbol))
+                .unwrap()
+                .size()
+        };
+        sizes.push((backend, size("generic"), size("plain")));
+    }
+    eprintln!("(backend, generic bytes, plain bytes): {sizes:?}");
+    for (backend, generic, plain) in sizes {
+        assert_eq!(generic, plain, "{backend:?}");
+    }
+}
+
 /// A request served from the store builds exactly the fresh request's
 /// objects, a generic and a non-generic instance among them, on both
 /// development engines. One native store serves debug lines off, on and off

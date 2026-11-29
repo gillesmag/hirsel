@@ -6,6 +6,7 @@ pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
     pub parameters: Vec<Option<TypeId>>,
     pub copies: Vec<CopySize>,
+    pub(super) matches: Vec<patterns::MatchArms>,
     pub allocations: Vec<AllocationLayout>,
     pub numeric_sites: Vec<scalar_abi::NumericSite>,
     pub nested: BTreeMap<FuncId, GenericTemplate>,
@@ -43,6 +44,7 @@ impl Cx<'_, '_, '_> {
             signatures,
             parameters,
             copies: std::mem::take(&mut self.copies),
+            matches: std::mem::take(&mut self.patterns.erasures),
             allocations: std::mem::take(&mut self.allocations),
             numeric_sites: std::mem::take(&mut self.numeric_sites),
             nested: std::mem::take(&mut self.nested),
@@ -52,6 +54,38 @@ impl Cx<'_, '_, '_> {
             calls: self.e.generic_calls.clone(),
             codecs: self.e.generic_codecs.clone(),
             key_codecs: self.e.generic_key_codecs.clone(),
+        }
+    }
+}
+
+/// Whether instance `key` names a template's rigid parameter (`$i`).
+fn rigid(module: &Module, key: &InstanceKey) -> bool {
+    key.arguments
+        .iter()
+        .any(|t| module.types[t.index()].name.contains('$'))
+}
+
+/// A shape at a template's rigid parameters (`$i`) is dead once substituted; its
+/// finalizer's or clone body's rigid instance must not become a dependency of the
+/// unit. Closures are taken only after this clear.
+pub(super) fn clear_rigid(module: &mut Module) {
+    let rigid = |module: &Module, f: Option<FuncRef>| {
+        f.is_some_and(|f| {
+            rigid(
+                module,
+                &module.instances[module.functions[f.0 as usize].instance.index()],
+            )
+        })
+    };
+    for t in 0..module.types.len() {
+        if rigid(module, module.types[t].finalizer) {
+            std::sync::Arc::make_mut(&mut module.types[t]).finalizer = None;
+        }
+        if rigid(module, module.types[t].clone) {
+            std::sync::Arc::make_mut(&mut module.types[t]).clone = None;
+        }
+        if rigid(module, module.types[t].codec) {
+            std::sync::Arc::make_mut(&mut module.types[t]).codec = None;
         }
     }
 }

@@ -2,18 +2,6 @@
 //! signatures and summaries, checks ownership and emits CoreIR as it goes (LANG-8:
 //! nothing else is read).
 //!
-//! Emitted so far: scalars and unit, blocks, `let` and `let mut`, assignment and compound
-//! assignment, the operators of LANG-21 (SEM-1, SEM-2, SEM-7), `if`, `loop`, `while`, labels,
-//! `break`, `continue`, `return`, direct calls of non-generic functions and the core
-//! integer operations; and plain values of declared types ([`Rep::Place`]): records,
-//! variants and tuples built in a new place, passed by address, returned through the
-//! caller's destination, copied into `let mut` slots and read field by field.
-//! Capabilities and `Args` are `u64` provider handles. Checked but not yet emitted:
-//! values that need cleanup (String, List, resources), `mut` arguments, index places, and
-//! the ownership rules OWN-5 to OWN-17 over them. Anything else is a [`Gap`]: the body is
-//! still checked, but no code is emitted for it. An operation that can fail names no
-//! failure successor, so the failure leaves the function with its cause (FORM v1a).
-//!
 //! Ownership state is per body and indexed by binder id: the slot table, an undo log of
 //! availability changes (a branch's arms run from one state and join by OWN-16 without
 //! copying the table), and the freeze and reservation records (crate::own).
@@ -2374,6 +2362,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             self.install_entry_setup();
             self.block_order();
             if self.fd.generics.is_empty() {
+                patterns::erase_arms(&self.e.module.types, &mut self.b, &self.patterns.erasures);
                 scalar_abi::finish_closed(&self.e.module, &mut self.b, self.has_work_code);
             }
             let function = &mut self.e.module.functions[f.index()];

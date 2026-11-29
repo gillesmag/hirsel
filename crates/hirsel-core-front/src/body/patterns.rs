@@ -4,7 +4,9 @@ use super::*;
 use hirsel_core_ir::RtOp;
 
 mod destructure;
+mod matches;
 mod refused;
+pub(super) use matches::{MatchArms, erase_arms};
 
 /// How a name pattern binds (OWN-15): a view or copy, an owner (`take`), or the
 /// matched place itself, lent for the arm (`mut`).
@@ -35,6 +37,7 @@ pub(super) struct Pat {
 #[derive(Default)]
 pub(super) struct Patterns {
     pats: Vec<Pat>,
+    pub(super) erasures: Vec<MatchArms>,
     pub(super) fields: Vec<u32>,
     order: Vec<u32>,
     // Exhaustiveness workspaces. Recursive specialization appends and truncates
@@ -1274,150 +1277,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             subject.owned = false;
         }
         subject
-    }
-
-    pub(super) fn match_(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        let c = self.kids(n);
-        let selection = self.freezes.len();
-        let mut subject = self.subject(c[0], false, None);
-        if let Some(expected) = c[1..]
-            .iter()
-            .find_map(|&arm| self.pattern_holder_payload(self.kids(arm)[0], subject.ty))
-        {
-            let lends = c[1..]
-                .iter()
-                .any(|&arm| self.writes_mut_binding(self.kids(arm)[0]));
-            subject = self.holder_subject(subject, expected, c[0], lends);
-        }
-        let selection = std::mem::replace(
-            &mut self.patterns.selection,
-            (selection, self.freezes.len()),
-        );
-        // A scrutinee temporary lives to the statement's end unless the chosen arm
-        // takes it; when only some arms do, its flag says which (OWN-15, OWN-18).
-        let temp = subject
-            .place
-            .is_none()
-            .then(|| self.temp_index(subject.value))
-            .flatten();
-        if let Some(i) = temp {
-            self.flag_temp(i, n);
-        }
-        let (mut took, mut kept) = (false, false);
-        let mark = self.log.len();
-        let was_dead = self.dead;
-        let join = self.new_result_join();
-        let matrix = self.patterns.matrix.len();
-        let edge_mark = self.patterns.edges.len();
-        let escape_mark = self.patterns.escaping.len();
-        // A fixed want types the join; a view want, the first arm not diverging.
-        let mut ty = want
-            .filter(|w| self.fixed_want(*w) && !w.view)
-            .map(|w| w.ty);
-        for (i, &arm) in c[1..].iter().enumerate() {
-            let a = self.kids(arm);
-            let id = self.pattern(a[0], subject.ty);
-            self.check_lends(id, true);
-            let guarded = a.len() == 3;
-            let no = (i + 2 < c.len() && self.live()).then(|| self.new_block(&[]));
-            self.arm_tests(c[0], id, subject, no);
-            if let Some(i) = temp {
-                self.set_temp(i, Avail::Live);
-            }
-            self.depth += 1;
-            let (scope, holds) = (self.scope_slots.len(), self.freezes.len());
-            let owners = self.owner_mark();
-            if guarded {
-                let guarding = std::mem::replace(&mut self.patterns.guarding, true);
-                self.bind_pattern(
-                    id,
-                    Subject {
-                        owned: false,
-                        ..subject
-                    },
-                    false,
-                );
-                self.patterns.guarding = guarding;
-                let guard = std::mem::replace(&mut self.patterns.guard, true);
-                let (_, cv) = self.expr(a[1], expect(BOOL));
-                self.patterns.guard = guard;
-                // A guard is a condition: its temporaries end with it.
-                self.end_owners(owners, None, true, a[1]);
-                if let (Some(cv), Some(no)) = (cv, no)
-                    && self.live()
-                {
-                    let yes = self.new_block(&[]);
-                    let ye = self.edge(yes, &[]);
-                    let ne = self.edge(no, &[]);
-                    self.decide(
-                        Terminator::Branch {
-                            condition: cv,
-                            yes: ye,
-                            no: ne,
-                        },
-                        a[1],
-                    );
-                    self.start(yes);
-                }
-                self.unfreeze(holds, |_| None);
-                self.patterns.rebind = true;
-            }
-            let chosen = self.chosen_pattern(id, subject, a[0]);
-            self.bind_pattern(id, chosen, false);
-            self.patterns.rebind = false;
-            let taken = temp.is_some_and(|i| !self.temp_live(i));
-            let body = *a.last().unwrap();
-            let (at, v) = self.result_expr(body, self.arm_want(want, ty));
-            if ty.is_none() && at != NEVER {
-                ty = Some(at);
-            }
-            if !self.dead {
-                took |= taken;
-                kept |= !taken;
-            }
-            self.pattern_scope_end(scope, holds, owners, body, at, v);
-            self.depth -= 1;
-            if let Some(edge) = self.arm_edge(mark) {
-                self.patterns.edges.push(edge);
-            }
-            self.goto(join, at, v, body);
-            if !guarded {
-                self.patterns.matrix.push(id);
-            }
-            if let Some(no) = no {
-                self.start(no);
-            }
-        }
-        if let Some(missing) = self.pattern_missing(matrix, subject.ty) {
-            let mut r = refusal(
-                "LANG-17",
-                self.cause(n),
-                format!("match is missing `{missing}`"),
-            );
-            r.detail = Some(Box::new(RefusalDetail::MissingPattern {
-                pattern: missing,
-                close: self.close_brace(n),
-            }));
-            self.push_refusal(r);
-        }
-        if let Some(i) = temp {
-            let avail = match (took, kept) {
-                (true, true) => Avail::Maybe,
-                (true, false) => Avail::Moved,
-                _ => Avail::Live,
-            };
-            self.set_temp(i, avail);
-        }
-        let v = self.land(join);
-        let mut edges = std::mem::take(&mut self.patterns.edges);
-        self.merge(mark, &edges[edge_mark..], n);
-        edges.truncate(edge_mark);
-        self.patterns.edges = edges;
-        self.pattern_escapes(escape_mark);
-        self.patterns.selection = selection;
-        self.dead |= was_dead;
-        self.patterns.matrix.truncate(matrix);
-        (ty.unwrap_or(NEVER), v)
     }
 
     /// Constructor specialization as in rustc_pattern_analysis::usefulness. The
