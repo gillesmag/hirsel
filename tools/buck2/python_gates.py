@@ -16,6 +16,19 @@ def python_gates(out, call, Raw):
         "node-types.tgz": "//tools/buck2:sdk-node-types",
         "undici-types.tgz": "//tools/buck2:sdk-undici-types",
     }))
+    out.append("\n" + call("alias", name="fast-perf-canary-inputs", actual="//bench/perf-canary:inputs"))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-native-sources", copy=False,
+                            visibility=["//bench/perf-canary:"], srcs={
+        "hirsel": "//:hirsel-core-driver-bin-hirsel",
+        "runtime.a": "//:hirsel-core-rt-archives-host[x86_64]",
+        "link-kit": "//tools/buck2/native-toolchain:kit",
+        "llvm": "toolchains//:llvm",
+    }))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-vector-sources", copy=False,
+                            visibility=["//bench/perf-canary:"], srcs={
+        name.removesuffix(".in"): "core/programs/vector/bench/" + name
+        for name in ("hirsel.hcfg.in", "main.hirsel", "reference.hirsel", "score.hirsel")
+    }))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",

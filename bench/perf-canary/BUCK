@@ -1,0 +1,49 @@
+genrule(
+    name = "native-tools",
+    srcs = {"tools": "//:fast-perf-canary-native-sources"},
+    cmd = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
+        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        mkdir "$work/lib"
+        cp -L "$SRCDIR/tools/hirsel" "$work/hirsel"
+        cp -L "$SRCDIR/tools/llvm/engine/"*.so* "$work/lib/"
+        "$work/hirsel" core-product --install "$OUT"
+        "$work/hirsel" std-product --install "$OUT" --target x86_64-unknown-linux-gnu \
+            --runtime "$SRCDIR/tools/runtime.a" --link-kit "$SRCDIR/tools/link-kit"
+    """,
+    out = "native-tools",
+    remote = True,
+)
+
+genrule(
+    name = "vector-image",
+    srcs = {"source": "//:fast-perf-canary-vector-sources"},
+    cmd = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        cp -RL "$SRCDIR/source" "$work/source"
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        "$(location :native-tools)/hirsel" build "$work/source" --release \
+            --grant Clock --grant Stdout --set build.root_limit=268435456 \
+            --store "$work/store" -o "$OUT"
+    """,
+    out = "vector-bench",
+    remote = True,
+)
+
+filegroup(
+    name = "inputs",
+    copy = False,
+    srcs = {
+        "probes.py": "probes.py",
+        "rows.json": "rows.json",
+        "vector-bench": ":vector-image",
+    },
+    visibility = ["//:"],
+)

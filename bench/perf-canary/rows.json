@@ -1,0 +1,19 @@
+[
+  {
+    "id": "vector/dot",
+    "probe": "vector",
+    "core": "A",
+    "deadline_s": 8,
+    "engine": "llvm",
+    "profile": "release",
+    "scope": "whole process including fixture setup and warmup",
+    "unit": "dot product",
+    "argv": ["dot", "768", "1024", "64", "1", "simd"],
+    "isa_cap": 3,
+    "oracle": {
+      "words": 64,
+      "words_le_sha256": "daf1d8c904a0365138dbd89db5534b014cbb52997616e7f12d79c97f49568f09",
+      "checksum": 4210319872
+    }
+  }
+]
