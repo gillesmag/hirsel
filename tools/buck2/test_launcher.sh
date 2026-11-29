@@ -120,6 +120,10 @@ else
   # host tests run concurrently. Leases retain the target until the last
   # launcher exits. Replace a pre-link directory by rename before removing it.
   action_root="$native_inputs_tmp"
+  # The file-ring law checks O_DIRECT on its temporary journal segment.
+  if [ -n "${HIRSEL_TEST_REQUIRE_FILE_RING:-}" ]; then
+    action_root="$cache_root"
+  fi
   scratch="$(python3 "$scratch_owner" create "$action_root" hirsel-test- "$$" '' "$(printf %s "$root" | cksum | cut -d' ' -f1)")"
   mkdir -p "$scratch" "$(dirname "$HIRSEL_TEST_TMPDIR")"
   until [ "$(readlink "$HIRSEL_TEST_TMPDIR" || true)" = "$scratch" ]; do
