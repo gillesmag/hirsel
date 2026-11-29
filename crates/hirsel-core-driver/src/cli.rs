@@ -150,12 +150,16 @@ commands! {
         [PackageEdit] Update(UpdateOption), One: PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "audit", "audit [DIR] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies.";
         Audit(AuditOption), One: PackageStore, Frozen, HELP, Json;
-    "registry", "registry <publish>", "Publish packages to a routed registry.";
+    "registry", "registry <publish|rebind>", "Publish packages or change a scope's signing authority.";
         Simple(NoOption), Namespace: HELP;
     "registry publish", "registry publish [package-dir] [--workspace] [options]", "Check and upload library content to its routed registry.";
         RegistryPublish(RegistryPublishOption), One:
             PublishWorkspace, PublishKey, PublishWorkload, PublishTokenCommand, PublishGeneration, PublishEnroll,
             PublishDescription, PublishSourceCommit, PackageStore, Libraries, HELP;
+    "registry rebind", "registry rebind SCOPE --subjects FILE --generation N [options]", "Replace a scope's authorized signing subjects.";
+        RegistryRebind(RegistryRebindOption), One:
+            RebindSubjects as Once, RebindGeneration as Once, PublishKey as Once, PublishWorkload as Once,
+            PublishTokenCommand as Once, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native output or publish a release recipe.";

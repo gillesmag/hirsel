@@ -33,13 +33,18 @@ fn host(host: &str) -> bool {
 
 /// `HOST/NAME` or `HOST/TENANT/NAME`.
 pub(crate) fn scoped(name: &str) -> bool {
-    let parts: Vec<_> = name.split('/').collect();
     name.len() <= 255
-        && match parts[..] {
-            [h, n] => host(h) && identifier(n),
-            [h, t, n] => host(h) && label(t, 64) && identifier(n),
-            _ => false,
-        }
+        && name
+            .rsplit_once('/')
+            .is_some_and(|(scope, name)| registry_scope(scope) && identifier(name))
+}
+
+/// `HOST` or `HOST/TENANT`.
+pub(crate) fn registry_scope(scope: &str) -> bool {
+    match scope.split_once('/') {
+        Some((h, t)) => host(h) && label(t, 64),
+        None => host(scope),
+    }
 }
 
 /// `local/NAME`.

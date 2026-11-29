@@ -1,6 +1,6 @@
 //! Local trust and longest-match routing for scoped packages.
 
-use crate::package_manifest::name::scoped;
+use crate::package_manifest::name::{registry_scope, scoped};
 use crate::registry_verify::notes::{Log, Trust, Witnesses};
 use crate::registry_verify::{Hash, decode_base64};
 use hirsel_config_schema::user_v1::{self, Prefix, Quorum};
@@ -242,13 +242,23 @@ impl Routes {
             return Err(format!("{name:?} is not a canonical scoped package name"));
         }
         let (scope, _) = name.rsplit_once('/').unwrap();
+        self.match_scope(scope).ok_or_else(|| no_route(name))
+    }
+
+    pub(crate) fn for_scope(&self, scope: &str) -> Result<&Route, String> {
+        if !registry_scope(scope) {
+            return Err(format!("{scope:?} is not a canonical registry scope"));
+        }
+        self.match_scope(scope).ok_or_else(|| no_route(scope))
+    }
+
+    fn match_scope(&self, scope: &str) -> Option<&Route> {
         let host = scope.split('/').next().unwrap();
         self.0
             .get(scope)
             .or_else(|| self.0.get(host))
             .or_else(|| self.0.get(""))
             .map(AsRef::as_ref)
-            .ok_or_else(|| format!("no registry route for {name}: {PUBLIC_ORIGIN} has no built-in trust pins; configure routes in hirsel/config.hcfg"))
     }
 
     pub(crate) fn for_pin(&self, name: &str, origin: &Origin) -> Result<&Route, String> {
@@ -261,4 +271,10 @@ impl Routes {
         }
         Ok(selected)
     }
+}
+
+fn no_route(name: &str) -> String {
+    format!(
+        "no registry route for {name}: {PUBLIC_ORIGIN} has no built-in trust pins; configure routes in hirsel/config.hcfg"
+    )
 }

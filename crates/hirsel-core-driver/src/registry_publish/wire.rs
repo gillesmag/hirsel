@@ -3,8 +3,9 @@ use crate::package_content::{ARCHIVE_LIMIT, CONTENT_LIMIT, Id, Root};
 use crate::package_manifest::name::Version;
 use crate::package_store::PackageStore;
 use crate::registry_fetch::Client;
+use crate::registry_verify::notes::Checkpoint;
 use crate::registry_verify::{Release, ReleaseClaim};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, Write};
@@ -70,8 +71,7 @@ impl Frames {
 
 struct Body<'a> {
     metadata: Cursor<Vec<u8>>,
-    roots: slice::Iter<'a, Root>,
-    frames: &'a mut Frames,
+    frames: Option<(slice::Iter<'a, Root>, &'a mut Frames)>,
     remaining: usize,
 }
 
@@ -81,16 +81,19 @@ impl Read for Body<'_> {
         if n > 0 || output.is_empty() {
             return Ok(n);
         }
+        let Some((roots, frames)) = &mut self.frames else {
+            return Ok(0);
+        };
         if self.remaining == 0 {
-            let Some(root) = self.roots.next() else {
+            let Some(root) = roots.next() else {
                 return Ok(0);
             };
-            let (offset, len) = self.frames.offsets[root];
-            self.frames.file.seek(io::SeekFrom::Start(offset))?;
+            let (offset, len) = frames.offsets[root];
+            frames.file.seek(io::SeekFrom::Start(offset))?;
             self.remaining = len + 4;
         }
         let n = self.remaining.min(output.len());
-        self.frames.file.read_exact(&mut output[..n])?;
+        frames.file.read_exact(&mut output[..n])?;
         self.remaining -= n;
         Ok(n)
     }
@@ -100,15 +103,15 @@ pub(super) struct Receipt {
     checkpoint_origin: String,
     pub(super) index: u64,
     pub(super) head_size: u64,
+    root: Option<String>,
 }
 
 pub(super) fn submit(
     store: &PackageStore,
     client: &Client<'_>,
-    root: Root,
+    root: Option<Root>,
     metadata: &Value,
-    roots: &[Root],
-    frames: &mut Frames,
+    frames: Option<(&[Root], &mut Frames)>,
 ) -> Result<Receipt, Failure> {
     let mut bytes = vec![0; 4];
     serde_json::to_writer(&mut bytes, metadata)?;
@@ -118,14 +121,15 @@ pub(super) fn submit(
     }
     bytes[..4].copy_from_slice(&(length as u32).to_be_bytes());
     let size = bytes.len() as u64
-        + roots
-            .iter()
-            .map(|root| frames.offsets[root].1 as u64 + 4)
-            .sum::<u64>();
+        + frames.as_ref().map_or(0, |(roots, frames)| {
+            roots
+                .iter()
+                .map(|root| frames.offsets[root].1 as u64 + 4)
+                .sum()
+        });
     let mut body = Body {
         metadata: Cursor::new(bytes),
-        roots: roots.iter(),
-        frames,
+        frames: frames.map(|(roots, frames)| (roots.iter(), frames)),
         remaining: 0,
     };
     let agent = store
@@ -169,12 +173,13 @@ pub(super) fn submit(
         }
         return Err(format!("{origin}: {reason} (HTTP {status})").into());
     }
-    let bad = || format!("{origin}: invalid registry publish receipt");
-    let row: [String; 4] = serde_json::from_slice(&reply).map_err(|_| bad())?;
-    if serde_json::to_vec(&row)? != reply || row[3] != hex(&root.0) {
+    let bad = || format!("{origin}: invalid registry submission receipt");
+    let row: (String, String, String, Option<String>) =
+        serde_json::from_slice(&reply).map_err(|_| bad())?;
+    if serde_json::to_vec(&row)? != reply || row.3 != root.map(|root| hex(&root.0)) {
         return Err(bad().into());
     }
-    let [checkpoint_origin, index, head_size, _] = row;
+    let (checkpoint_origin, index, head_size, root) = row;
     let index = decimal(&index).ok_or_else(bad)?;
     let head_size = decimal(&head_size)
         .filter(|size| *size > index)
@@ -183,17 +188,12 @@ pub(super) fn submit(
         checkpoint_origin,
         index,
         head_size,
+        root,
     })
 }
 
 impl Receipt {
-    pub(super) fn verify(
-        &self,
-        client: &Client<'_>,
-        id: &Id,
-        version: &Version,
-        root: Root,
-    ) -> Result<Release, Failure> {
+    pub(super) fn covering_head(&self, client: &Client<'_>) -> Result<Checkpoint, Failure> {
         let origin = client.route().origin().to_string();
         let authority = origin.strip_prefix("https://").expect("HTTPS route");
         if self.checkpoint_origin != format!("{authority}/log") {
@@ -207,6 +207,17 @@ impl Receipt {
                 format!("{origin}: registry has not exposed the receipt's covering head").into(),
             );
         }
+        Ok(head)
+    }
+
+    pub(super) fn verify(
+        &self,
+        client: &Client<'_>,
+        id: &Id,
+        version: &Version,
+        root: Root,
+    ) -> Result<Release, Failure> {
+        let head = self.covering_head(client)?;
         let release = client
             .release(
                 &head,
@@ -220,5 +231,14 @@ impl Receipt {
             )
             .map_err(|error| -> Failure { error })?;
         Ok(release)
+    }
+
+    pub(super) fn json(&self) -> Value {
+        json!([
+            self.checkpoint_origin,
+            self.index.to_string(),
+            self.head_size.to_string(),
+            self.root,
+        ])
     }
 }

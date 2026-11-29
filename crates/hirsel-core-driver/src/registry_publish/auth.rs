@@ -21,6 +21,19 @@ enum Provider {
     Workload(PathBuf),
 }
 
+pub(super) struct Intent<'a> {
+    pub(super) origin: &'a str,
+    pub(super) action: &'a str,
+    pub(super) scope: &'a str,
+    pub(super) generation: u64,
+    pub(super) root: Option<&'a str>,
+    pub(super) body: Value,
+}
+
+pub(super) fn intent_digest(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 impl Authorizer {
     pub(super) fn load(
         key: Option<String>,
@@ -53,21 +66,42 @@ impl Authorizer {
                 })
             }
             _ => Err(
-                "give --signing-key FILE or both --oidc-subject FILE and --oidc-token-command FILE"
+                "give --key FILE (also --signing-key) or both --workload FILE and --token-command FILE"
                     .into(),
             ),
         }
     }
 
-    pub(super) fn prove(&self, origin: &str, root: &str, intent: &[u8]) -> Result<String, Failure> {
-        match &self.proof {
-            Provider::Key(key) => Ok(base64(key.sign(intent).as_ref())),
+    pub(super) fn metadata(
+        &self,
+        intent: Intent<'_>,
+        frame_roots: Vec<String>,
+        children: Vec<Value>,
+    ) -> Result<Value, Failure> {
+        let value = json!([
+            "hirsel-intent-v1",
+            intent.origin,
+            intent.action,
+            intent.scope,
+            intent.generation.to_string(),
+            intent.root,
+            intent.body,
+        ]);
+        let bytes = serde_json::to_vec(&value)?;
+        let proof = match &self.proof {
+            Provider::Key(key) => base64(key.sign(&bytes).as_ref()),
             Provider::Workload(command) => {
-                let digest = hex(&Sha256::digest(intent));
-                let audience = format!("{origin}/intent/publish/{root}/{digest}");
-                workload_token(command, &audience)
+                let audience = format!(
+                    "{}/intent/{}/{}/{}",
+                    intent.origin,
+                    intent.action,
+                    intent.root.unwrap_or("-"),
+                    intent_digest(&bytes)
+                );
+                workload_token(command, &audience)?
             }
-        }
+        };
+        Ok(json!([value, self.subject, proof, frame_roots, children]))
     }
 }
 
@@ -130,19 +164,36 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, Failure> {
 
 pub(super) fn enrollment(path: &str, subject: &Value) -> Result<Vec<Value>, Failure> {
     let subjects: Vec<Value> = read_json(path)?;
-    if subjects.is_empty() || !subjects.contains(subject) || !subjects.iter().all(valid_subject) {
-        return Err(
-            "the initial subject set must contain the active publisher and valid subjects".into(),
-        );
+    validate_subjects(&subjects)?;
+    if !subjects.contains(subject) {
+        return Err("the initial subject set must contain the active publisher".into());
+    }
+    Ok(subjects)
+}
+
+pub(super) fn rebind_subjects(path: &str) -> Result<Vec<Value>, Failure> {
+    let bytes = read_file(Path::new(path), METADATA_LIMIT)?;
+    let subjects: Vec<Value> =
+        serde_json::from_slice(&bytes).map_err(|error| format!("{path}: {error}"))?;
+    validate_subjects(&subjects)?;
+    if serde_json::to_vec(&subjects)? != bytes {
+        return Err(format!("{path}: --subjects requires canonical JSON bytes").into());
+    }
+    Ok(subjects)
+}
+
+fn validate_subjects(subjects: &[Value]) -> Result<(), Failure> {
+    if subjects.is_empty() || !subjects.iter().all(valid_subject) {
+        return Err("the subject set must be nonempty and contain only valid subjects".into());
     }
     let ordered = subjects
         .iter()
         .map(serde_json::to_vec)
         .collect::<Result<Vec<_>, _>>()?;
     if !ordered.windows(2).all(|pair| pair[0] < pair[1]) {
-        return Err("the initial subject set must be distinct and in canonical byte order".into());
+        return Err("the subject set must be distinct and in canonical byte order".into());
     }
-    Ok(subjects)
+    Ok(())
 }
 
 fn valid_subject(subject: &Value) -> bool {
@@ -157,7 +208,10 @@ fn valid_subject(subject: &Value) -> bool {
             .and_then(decode_base64)
             .is_some_and(|key| key.len() == 32),
         [tag, issuer, id, workflow] if tag == "oidc" => {
-            let uri = issuer.as_str().and_then(|s| s.parse::<Uri>().ok());
+            let uri = issuer
+                .as_str()
+                .filter(|s| s.starts_with("https://") && !s.contains('#'))
+                .and_then(|s| s.parse::<Uri>().ok());
             let id = id.as_str().and_then(|value| value.split_once('/'));
             let workflow = workflow.as_str().and_then(|value| value.split_once('/'));
             uri.is_some_and(|uri| {

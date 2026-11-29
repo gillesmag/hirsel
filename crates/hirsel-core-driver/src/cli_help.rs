@@ -227,7 +227,7 @@ pub(crate) fn describe(command: &CommandSpec) -> serde_json::Value {
             "config export" => {
                 json!({"type":"finite","contract":"read","required":["FILE","--json"],"wire":"config"})
             }
-            "registry publish" => json!({"type":"finite","contract":"submit"}),
+            "registry publish" | "registry rebind" => json!({"type":"finite","contract":"submit"}),
             "build" => {
                 json!({"type":"finite","wire":"compiler","--emit recipe":{"type":"finite","v":1,"contract":"execute"}})
             }

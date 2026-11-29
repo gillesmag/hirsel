@@ -141,17 +141,29 @@ impl Checkpoint {
         index: u64,
         expected_id: &str,
         expected_version: &str,
-        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+        read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Release, Error> {
-        if self.log() != Log::Release {
-            return Err(Error::Origin);
-        }
-        let entry = tiles::included_entry(self.size(), self.root(), index, &mut read)?;
-        let row = entry_json(&entry)?;
+        let row = self.release_entry(index, read)?;
         if row[0] != "release" || row[1] != expected_id || row[2] != expected_version {
             return Err(Error::ReleaseClaim);
         }
         self.parse_release(index, &row)
+    }
+
+    pub(crate) fn release_entry(
+        &self,
+        index: u64,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Value, Error> {
+        if self.log() != Log::Release {
+            return Err(Error::Origin);
+        }
+        entry_json(&tiles::included_entry(
+            self.size(),
+            self.root(),
+            index,
+            &mut read,
+        )?)
     }
 
     pub(crate) fn single_bundle(&self) -> bool {

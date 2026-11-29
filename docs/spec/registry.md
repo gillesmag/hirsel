@@ -409,6 +409,14 @@ use exact pins. The publisher builds those C bytes *before* computing P, compres
 obtaining root-bound authorization. Deliver the head and the exact-pin unlogged closure
 frames needed at the receiving registry; logged children are fetched or verified through
 their own trusted routes. A single publish cannot upload under another scope's release label.
+
+`hirsel registry rebind SCOPE --subjects FILE --generation N` selects the route
+for the scope. The file holds the complete next subject array as canonical JSON bytes with distinct
+entries in canonical byte order. The current generation is explicit because the public transport
+exposes release log objects and keeps the scope index private. Use the same key or OIDC signer
+options as publish. A current subject may authorize its own removal. The client verifies the matching
+rebind entry in the release log and prints the receipt.
+
 The write endpoint is
 `POST /v1/submit` over TLS. The body is a four-byte big-endian metadata length, canonical
 JSON metadata `[intent,subject,proof,frame_roots,child_releases]`, then for each listed root a four-byte

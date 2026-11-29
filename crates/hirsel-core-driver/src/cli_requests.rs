@@ -27,6 +27,15 @@ pub enum RegistryPublishOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegistryRebindOption {
+    RebindSubjects(String),
+    RebindGeneration(String),
+    PublishKey(String),
+    PublishWorkload(String),
+    PublishTokenCommand(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddOption {
     PackagePlan,
     AddRoot(String),

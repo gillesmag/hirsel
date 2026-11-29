@@ -256,6 +256,12 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
+    pub(crate) fn release_entry(&self, head: &Checkpoint, index: u64) -> Result<serde_json::Value> {
+        self.release_log(head)?
+            .prove(|objects| head.release_entry(index, |path| objects.read(path)))
+            .map_err(Into::into)
+    }
+
     pub(crate) fn release_from_hint(
         &self,
         head: &Checkpoint,

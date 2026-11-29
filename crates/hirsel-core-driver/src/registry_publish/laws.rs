@@ -189,6 +189,115 @@ fn single_publish_and_recipe_publish_use_distinct_commands() {
     check_registry_dependency(&fixture, &peer);
 }
 
+#[test]
+fn rebind_rotates_the_scope_authority() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let dir = fixture.dir.path();
+    let current = key_subject(
+        Ed25519KeyPair::from_pkcs8(&fs::read(dir.join("signing.pk8")).unwrap())
+            .unwrap()
+            .public_key()
+            .as_ref(),
+    );
+    let next_key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    fs::write(dir.join("next.pk8"), next_key.as_ref()).unwrap();
+    let next = key_subject(
+        Ed25519KeyPair::from_pkcs8(next_key.as_ref())
+            .unwrap()
+            .public_key()
+            .as_ref(),
+    );
+    peer.state.lock().unwrap().rows.push(
+        serde_json::to_vec(&json!([
+            "scope-bind",
+            "fixture.test",
+            [&current],
+            "ab".repeat(32),
+            "100",
+            [
+                &current,
+                "cd".repeat(32),
+                null,
+                crate::call::base64(&[0; 64])
+            ]
+        ]))
+        .unwrap(),
+    );
+    let new_subjects = dir.join("subjects.json");
+    let rebind = |key: &str, generation: &str| {
+        fixture.run(
+            "workspace",
+            &[
+                "registry",
+                "rebind",
+                "fixture.test",
+                "--subjects",
+                new_subjects.to_str().unwrap(),
+                "--generation",
+                generation,
+                "--key",
+                dir.join(key).to_str().unwrap(),
+            ],
+        )
+    };
+    let connections = peer.state.lock().unwrap().connections;
+    for (bytes, reason) in [
+        (b"[]".to_vec(), "nonempty"),
+        (serde_json::to_vec(&[&next, &next]).unwrap(), "distinct"),
+        (
+            serde_json::to_vec_pretty(&[&next]).unwrap(),
+            "canonical JSON",
+        ),
+    ] {
+        fs::write(&new_subjects, bytes).unwrap();
+        let result = rebind("missing.pk8", "1");
+        assert!(
+            result.0 != Some(0) && result.2.contains(reason),
+            "{result:?}"
+        );
+        assert_eq!(peer.state.lock().unwrap().connections, connections);
+    }
+    fs::write(&new_subjects, serde_json::to_vec(&[&next]).unwrap()).unwrap();
+    let refused_without_public_change = |attempt: &dyn Fn() -> (Option<i32>, String, String)| {
+        let public = || {
+            let state = peer.state.lock().unwrap();
+            (
+                state.rows.clone(),
+                state.frames.clone(),
+                state.committed.clone(),
+            )
+        };
+        let before = public();
+        let result = attempt();
+        assert!(
+            result.0 != Some(0) && result.2.contains("unauthorized (HTTP 403)"),
+            "{result:?}"
+        );
+        assert_eq!(public(), before);
+    };
+    refused_without_public_change(&|| rebind("next.pk8", "1"));
+
+    let result = rebind("signing.pk8", "1");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&result.1).unwrap(),
+        json!([format!("{}/log", peer.authority), "1", "2", null])
+    );
+    assert_eq!(peer.state.lock().unwrap().scope(), (2, vec![next]));
+
+    fs::write(&new_subjects, serde_json::to_vec(&[&current]).unwrap()).unwrap();
+    refused_without_public_change(&|| rebind("next.pk8", "1"));
+    refused_without_public_change(&|| fixture.publish("workspace/base", &["--generation", "2"]));
+    let accepted = fixture.publish_with_key("workspace/base", "next.pk8", &["--generation", "2"]);
+    assert_eq!(accepted.0, Some(0), "{accepted:?}");
+}
+
+fn key_subject(public_key: &[u8]) -> Value {
+    json!(["ed25519", crate::call::base64(public_key)])
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     libraries: std::path::PathBuf,
@@ -256,7 +365,16 @@ impl Fixture {
     }
 
     fn publish(&self, dir: &str, extra: &[&str]) -> (Option<i32>, String, String) {
-        let key = self.dir.path().join("signing.pk8");
+        self.publish_with_key(dir, "signing.pk8", extra)
+    }
+
+    fn publish_with_key(
+        &self,
+        dir: &str,
+        key: &str,
+        extra: &[&str],
+    ) -> (Option<i32>, String, String) {
+        let key = self.dir.path().join(key);
         let store = self.dir.path().join("store");
         let mut args = vec![
             "registry",
@@ -333,11 +451,75 @@ impl State {
         (self.posts.clone(), self.committed.clone())
     }
 
+    fn scope(&self) -> (u64, Vec<Value>) {
+        let mut state = (1, vec![key_subject(&self.public_key)]);
+        for row in &self.rows {
+            let row: Value = serde_json::from_slice(row).unwrap();
+            match row[0].as_str().unwrap() {
+                "scope-bind" => state = (1, row[2].as_array().unwrap().clone()),
+                "scope-rebind" => {
+                    assert_eq!(row[2], state.0.to_string());
+                    state = (state.0 + 1, row[3].as_array().unwrap().clone());
+                }
+                "release" => {}
+                tag => panic!("unexpected release-log entry {tag}"),
+            }
+        }
+        state
+    }
+
     fn post(&mut self, authority: &str, mut body: &[u8]) -> (u16, Vec<u8>) {
         let metadata = item(&mut body);
         let parsed: [Value; 5] = serde_json::from_slice(metadata).unwrap();
         assert_eq!(metadata, serde_json::to_vec(&parsed).unwrap());
         let [intent, subject, proof, frame_roots, children] = parsed;
+        assert_eq!(subject[0], "ed25519");
+        let key = crate::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
+        let signed = serde_json::to_vec(&intent).unwrap();
+        let signature = crate::registry_verify::decode_base64(proof.as_str().unwrap()).unwrap();
+        UnparsedPublicKey::new(&ED25519, &key)
+            .verify(&signed, &signature)
+            .unwrap();
+        let (generation, allowed) = self.scope();
+        if intent[4] != generation.to_string() || !allowed.contains(&subject) {
+            return (403, b"[\"unauthorized\"]".to_vec());
+        }
+        if intent[2] == "scope-rebind" {
+            assert_eq!(intent[0], "hirsel-intent-v1");
+            assert_eq!(intent[1], format!("https://{authority}"));
+            assert_eq!(intent[3], "fixture.test");
+            assert_eq!(intent[5], Value::Null);
+            assert_eq!(frame_roots, json!([]));
+            assert_eq!(children, json!([]));
+            assert!(body.is_empty());
+            let index = self.rows.len();
+            self.rows.push(
+                serde_json::to_vec(&json!([
+                    "scope-rebind",
+                    intent[3],
+                    intent[4],
+                    intent[6],
+                    "101",
+                    [
+                        subject,
+                        hirsel_core_ids::hex::encode(&Sha256::digest(signed)),
+                        null,
+                        proof
+                    ],
+                ]))
+                .unwrap(),
+            );
+            return (
+                200,
+                serde_json::to_vec(&json!([
+                    format!("{authority}/log"),
+                    index.to_string(),
+                    (index + 1).to_string(),
+                    null,
+                ]))
+                .unwrap(),
+            );
+        }
         let member = intent[6][0]
             .as_str()
             .unwrap()
@@ -372,7 +554,7 @@ impl State {
                 format!("https://{authority}"),
                 "publish",
                 "fixture.test",
-                "1",
+                generation.to_string(),
                 digest,
                 [
                     format!("fixture.test/{member}@1"),
@@ -383,15 +565,7 @@ impl State {
                 ],
             ])
         );
-        assert_eq!(
-            subject,
-            json!(["ed25519", crate::call::base64(&self.public_key)])
-        );
-        let intent = serde_json::to_vec(&intent).unwrap();
-        let signature = crate::registry_verify::decode_base64(proof.as_str().unwrap()).unwrap();
-        UnparsedPublicKey::new(&ED25519, &self.public_key)
-            .verify(&intent, &signature)
-            .unwrap();
+        let intent = signed;
         if let Some(prior) = self.intent.insert(member.to_owned(), intent.clone()) {
             assert_eq!(prior, intent, "retry changed authorized bytes");
         }
@@ -454,7 +628,7 @@ impl State {
                     DESCRIPTION,
                     SOURCE,
                     "100",
-                    "1",
+                    generation.to_string(),
                     "aa".repeat(32),
                     "bb".repeat(32),
                     [

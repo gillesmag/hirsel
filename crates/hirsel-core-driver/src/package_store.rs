@@ -160,15 +160,29 @@ impl PackageStore {
         name: &str,
         pin: Option<&Origin>,
     ) -> Result<crate::registry_fetch::Client<'_>, String> {
+        self.registry_client(|routes| match pin {
+            Some(origin) => routes.for_pin(name, origin),
+            None => routes.for_name(name),
+        })
+    }
+
+    pub(crate) fn registry_scope(
+        &self,
+        scope: &str,
+    ) -> Result<crate::registry_fetch::Client<'_>, String> {
+        self.registry_client(|routes| routes.for_scope(scope))
+    }
+
+    fn registry_client<'a>(
+        &'a self,
+        select: impl FnOnce(&'a Routes) -> Result<&'a crate::registry_route::Route, String>,
+    ) -> Result<crate::registry_fetch::Client<'a>, String> {
         let routes = self
             .routes
             .get_or_init(Routes::load)
             .as_ref()
             .map_err(Clone::clone)?;
-        let route = match pin {
-            Some(origin) => routes.for_pin(name, origin)?,
-            None => routes.for_name(name)?,
-        };
+        let route = select(routes)?;
         Ok(crate::registry_fetch::Client::new(
             routes,
             route,

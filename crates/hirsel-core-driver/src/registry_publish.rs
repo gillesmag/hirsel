@@ -1,4 +1,4 @@
-//! Publish captured library content to the registry's authenticated release log.
+//! Submit releases and scope rebinds to the registry's authenticated release log.
 
 use crate::cli::{RegistryPublishOption, Request};
 use crate::package_content::Id;
@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 
 mod auth;
 mod plan;
+mod rebind;
 mod wire;
+
+pub(crate) use rebind::run as rebind;
 
 #[cfg(test)]
 mod laws;
@@ -131,21 +134,6 @@ pub(crate) fn run(
                 generation
             };
             let root = hex(&job.root.0);
-            let intent = json!([
-                "hirsel-intent-v1",
-                origin,
-                "publish",
-                scope,
-                generation.to_string(),
-                root,
-                [
-                    job.id.to_string(),
-                    job.version.to_string(),
-                    options.description,
-                    options.source_commit,
-                    initial
-                ],
-            ]);
             let children = job
                 .logged
                 .iter()
@@ -156,16 +144,30 @@ pub(crate) fn run(
                         .ok_or_else(|| format!("{root}: child release was not confirmed"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let proof = authorizer.prove(&origin, &root, &serde_json::to_vec(&intent)?)?;
-            let frame_roots: Vec<_> = job.frames.iter().map(|root| hex(&root.0)).collect();
-            let metadata = json!([intent, authorizer.subject, proof, frame_roots, children]);
+            let metadata = authorizer.metadata(
+                auth::Intent {
+                    origin: &origin,
+                    action: "publish",
+                    scope,
+                    generation,
+                    root: Some(&root),
+                    body: json!([
+                        job.id.to_string(),
+                        job.version.to_string(),
+                        options.description,
+                        options.source_commit,
+                        initial
+                    ]),
+                },
+                job.frames.iter().map(|root| hex(&root.0)).collect(),
+                children,
+            )?;
             let receipt = wire::submit(
                 &store,
                 &client,
-                job.root,
+                Some(job.root),
                 &metadata,
-                &job.frames,
-                &mut frames,
+                Some((&job.frames, &mut frames)),
             )?;
             let release = receipt.verify(&client, &job.id, &job.version, job.root)?;
             history.insert(job.root, release);
