@@ -124,6 +124,7 @@ impl Installed {
         }))
     }
     pub fn discover(executable: &Path) -> io::Result<Option<Self>> {
+        hirsel_host_tools::require_named_compiler(executable)?;
         let directory = executable
             .parent()
             .ok_or_else(|| io::Error::other("compiler has no installation directory"))?;

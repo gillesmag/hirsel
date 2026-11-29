@@ -88,6 +88,8 @@ impl Toolchain {
         static LOADED: std::sync::LazyLock<io::Result<ContentHash>> =
             std::sync::LazyLock::new(|| {
                 hirsel_core_front::cost_scope!("non-check", "compiler executable identity");
+                let executable = hirsel_host_tools::compiler_executable()?;
+                hirsel_host_tools::require_named_compiler(&executable)?;
                 // The linker has already identified this executable. Read that
                 // immutable note, rather than hashing the whole compiler.
                 hirsel_native_link::link_identity::read(&mut std::fs::File::open(

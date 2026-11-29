@@ -42,8 +42,12 @@ fn link_recipe(
         ObjectFormat::MachO => false,
     };
     let driver = cc.to_owned();
+    // Prefer the installation's link editor when capturing through --cc.
+    let executable = hirsel_host_tools::compiler_executable()?;
+    let installed_linker = crate::installation::Installed::discover(&executable)?
+        .map(|installed| installed.root.join(INSTALLED_LINKER))
+        .filter(|linker| linker.is_file());
     let store = recipes()?;
-    let installed_linker = installed_linker();
     if !force
         && let Some(linker) = selected_editor(
             &store,

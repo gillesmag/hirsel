@@ -494,10 +494,19 @@ pub fn compiler_executable() -> io::Result<PathBuf> {
         )
     };
     if length <= 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        return Err(if error.kind() == io::ErrorKind::NotFound {
+            super::anonymous_compiler()
+        } else {
+            error
+        });
     }
     let path = CStr::from_bytes_until_nul(&bytes).map_err(io::Error::other)?;
     Ok(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
+    executable.try_exists()
 }
 
 /// Metadata for the executable identified by the host's running image lookup.

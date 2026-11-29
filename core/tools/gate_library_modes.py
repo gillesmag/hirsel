@@ -201,6 +201,29 @@ def main():
                        '--link-kit', str(kit), expected=2)
                 self.assertEqual(selection.read_bytes(), previous)
 
+        def test_anonymous_compiler_refuses_install_discovery(self):
+            with tempfile.TemporaryDirectory(prefix='hirsel-anonymous-') as temporary:
+                work = Path(temporary)
+                root = work / 'toolchain'
+                install = self.progress.run([str(compiler), 'core-product', '--install', str(root)],
+                                            cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+                installed = root / 'hirsel'
+                regular = self.progress.run([str(installed), 'env', '--json'], cwd=work,
+                                            capture_output=True, text=True)
+                self.assertEqual(regular.returncode, 0, regular.stderr)
+                self.assertEqual(Path(json.loads(regular.stdout)['installed_root']), root)
+
+                with os.fdopen(os.memfd_create('hirsel'), 'wb') as image, installed.open('rb') as source:
+                    shutil.copyfileobj(source, image)
+                    image.flush()
+                    fd = image.fileno()
+                    refused = self.progress.run([f'/proc/self/fd/{fd}', 'env', '--json'], cwd=work,
+                                                pass_fds=(fd,), capture_output=True, text=True)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn('compiler was launched from an anonymous file with no install prefix',
+                              refused.stderr)
+
         def test_a_copied_install_runs_in_a_clean_environment_with_nothing_outside_its_prefix(self):
             # Attack 984: an install copied into an empty prefix must load
             # every native tool and library from that prefix or the system,

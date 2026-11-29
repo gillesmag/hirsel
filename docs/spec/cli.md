@@ -307,6 +307,10 @@ The native unwind records mark where a stack walk ends at a fiber boundary.
 Native commands default to the compiler host's target. Use `--target` for a
 different target.
 
+Installation discovery uses the running compiler's filesystem path. If the
+image is anonymous or its path has been deleted, Hirsel refuses with
+`compiler was launched from an anonymous file with no install prefix`.
+
 Register the host runtime with `core-product --install` or
 `std-product --install` by passing `--link-kit DIRECTORY` alongside
 `--runtime ARCHIVE`. The installed compiler links user programs with the

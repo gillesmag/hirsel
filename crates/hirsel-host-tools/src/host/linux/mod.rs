@@ -447,6 +447,25 @@ pub fn prefault_capture(bytes: &mut [std::mem::MaybeUninit<u8>]) {
 
 pub use std::env::current_exe as compiler_executable;
 
+pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    // The kernel appends this suffix to an unlinked image. A real file can
+    // have the same suffix, so compare it with the running inode if it exists.
+    if !executable
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(b" (deleted)")
+    {
+        return Ok(true);
+    }
+    let Ok(named) = executable.metadata() else {
+        return Ok(false);
+    };
+    let running = compiler_executable_metadata(executable)?;
+    Ok((named.dev(), named.ino()) == (running.dev(), running.ino()))
+}
+
 /// Metadata for the executable identified by the host's running image lookup.
 pub fn compiler_executable_metadata(_executable: &Path) -> io::Result<std::fs::Metadata> {
     std::fs::metadata("/proc/self/exe")

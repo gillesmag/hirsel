@@ -13,6 +13,21 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Refuse a running image that cannot locate an installation on disk.
+pub fn require_named_compiler(executable: &Path) -> io::Result<()> {
+    if !compiler_path_is_named(executable)? {
+        return Err(anonymous_compiler());
+    }
+    Ok(())
+}
+
+fn anonymous_compiler() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "compiler was launched from an anonymous file with no install prefix",
+    )
+}
+
 /// Resolve a program path, searching the given PATH for a bare name.
 pub fn find_program(program: &Path, search: &OsStr) -> io::Result<PathBuf> {
     if program.components().count() > 1 || program.is_absolute() {

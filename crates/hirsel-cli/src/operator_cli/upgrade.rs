@@ -26,19 +26,28 @@ impl Mode {
 }
 
 fn resolve_install(query_managers: bool) -> Result<Install, Failure> {
-    let executable = hirsel_host_tools::compiler_executable().map_err(|_| {
-        Failure::new(
-            Code::Filesystem,
-            "cannot locate the running Hirsel executable",
-        )
+    let executable = hirsel_host_tools::compiler_executable().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::Unsupported {
+            Failure::input("installation", error.to_string())
+        } else {
+            Failure::new(
+                Code::Filesystem,
+                "cannot locate the running Hirsel executable",
+            )
+        }
     })?;
+    let registration = match Installed::discover(&executable) {
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            return Err(Failure::input("installation", error.to_string()));
+        }
+        result => result.ok().flatten(),
+    };
     let image = hirsel_host_tools::compiler_executable_metadata(&executable).map_err(|_| {
         Failure::new(
             Code::Filesystem,
             "cannot inspect the running Hirsel executable",
         )
     })?;
-    let registration = Installed::discover(&executable).ok().flatten();
     Ok(Install::observe(
         &Identity {
             executable: &executable,

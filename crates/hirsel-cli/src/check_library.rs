@@ -350,15 +350,17 @@ fn worker_store_path() -> Result<PathBuf, Failure> {
 
 fn discover_installed_std() -> Result<Option<std::sync::Arc<hirsel_core_driver::CoreImage>>, Failure>
 {
-    let Ok(executable) = hirsel_host_tools::compiler_executable() else {
-        return Ok(None);
-    };
-    let installed = match hirsel_core_driver::installation::Installed::discover(&executable) {
+    let installed = match hirsel_host_tools::compiler_executable()
+        .and_then(|executable| hirsel_core_driver::installation::Installed::discover(&executable))
+    {
         Ok(Some(installed)) => installed,
         Ok(None) => return Ok(None),
         // A bare worker under confinement may not have read access to its parent
         // directory when no toolchain prefix exists; fall back to bundled std.
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            return Err(Failure::Unsupported(error.to_string()));
+        }
         Err(error) => {
             return Err(Failure::Unavailable(format!(
                 "discover installed toolchain: {error}"
@@ -372,7 +374,8 @@ fn discover_installed_std() -> Result<Option<std::sync::Arc<hirsel_core_driver::
 
 fn classify_archive_error(error: io::Error) -> Failure {
     let message = error.to_string();
-    if message.contains("requires an installed toolchain")
+    if error.kind() == io::ErrorKind::Unsupported
+        || message.contains("requires an installed toolchain")
         || message.contains("the toolchain supplies no")
     {
         Failure::Unsupported(message)
