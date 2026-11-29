@@ -261,7 +261,7 @@ fn check_av1_units() {
         0xffffffff, 0xffffffff, "AV1 keyframe unit")
     expect_unit(result.unwrap(unit.av1(plain, later, view structure, chains)), true, true, false,
         0xffffffff, 0, "AV1 switch over a broken chain")
-    unit.av1_forwarded(mut chains, first, view structure)
+    unit.av1_forwarded(mut chains, first, view structure, 1, true)
     expect_unit(result.unwrap(unit.av1(plain, later, view structure, chains)), true, true, false,
         0xffffffff, 0x80000000, "AV1 switch to target 31")
 }

@@ -42,10 +42,11 @@ fn add_remote_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, secti
     list.try_reserve(mut encodings, ENCODINGS_MAX) ?=> |c| Capacity(c)
     for _ in 0u8 .. shape.encodings {
         list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir,
-            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(), rate: 0,
-            counted: 0, planned: 0, idle: false, empty: 0, wanting: 0, demand: 0, on: false,
-            since: None, remote_seq: None, remote_ts: 0, structure: media_bits.dependency.empty(),
-            structure_frame: None, last: None, last_ts: 0, last_marker: false))
+            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(),
+            svc: no_svc(), rate: 0, counted: 0, planned: 0, idle: false, empty: 0, wanting: 0,
+            demand: 0, on: false, since: None, remote_seq: None, remote_ts: 0,
+            structure: media_bits.dependency.empty(), structure_frame: None, last: None, last_ts: 0,
+            last_marker: false))
     }
     let depth = if shape.codec == Opus {
         rtp.red.MAX_DISTANCE
@@ -249,10 +250,9 @@ pub fn inject_remote_media(mut r: Router, now: u64, room: peer.RoomId, publicati
     if let Some(pl) = plan {
         planned(mut r, pi, encoding, pl, now, mut out)?
     }
-    let handle = store(mut r.publications[pi].ring, r.next_handle, list.slice(raw, 0, end))
-    r.next_handle += 1u64 << SLOT_SHIFT
+    let handle = keep_ingress(mut r, pi, list.slice(raw, 0, end))
     let talking = speaking(r.publications[pi].voice)
-    spread(mut r, now, pi, m, handle, talking, raw, mut out)
+    spread(mut r, now, pi, m, Some(handle), true, talking, raw, mut out)
 }
 
 /// CAS-3: Deliver a remote publication's RTCP Sender Report to local down-tracks on this

@@ -422,7 +422,7 @@ fn media(mut rig: Rig, s: Stream, k: u64) {
     let mut packet: Bytes = list.new()
     list.append(mut packet, p.payload)
     let carry: webrtc_sfu.router.Carry = Media(room: ROOM, publication: s.publication,
-        src: PUBLISHER, m: m, handle: 0, speaking: false, rate: s.rate, dropped: 0)
+        src: PUBLISHER, m: m, handle: 0, fresh: true, speaking: false, rate: s.rate, dropped: 0)
     let now = rig.now
     record.carried(mut rig.rec, now, webrtc_sfu.router.Carried(carry: carry, packet: shared.new(
         take packet)))

@@ -282,13 +282,22 @@ fn route(mut r: Router, now: u64, mi: u64, m: peer.MediaIn, fresh: bool, slot: B
         }
     }
     let _ = published(mut r, pi, now)
-    if !r.publications[pi].encodings[e].on {
-        return Ok(())
+    let handle = if r.publications[pi].encodings[e].on {
+        Some(keep_ingress(mut r, pi, list.slice(slot, 0, end)))
+    } else {
+        if !fresh || (r.publications[pi].codec != Av1 && r.publications[pi].codec != Vp9) {
+            return Ok(())
+        }
+        None
     }
-    let handle = store(mut r.publications[pi].ring, r.next_handle, list.slice(slot, 0, end))
-    r.next_handle += 1u64 << SLOT_SHIFT
     let talking = speaking(r.publications[pi].voice)
-    spread(mut r, now, pi, m, handle, talking, slot, mut out)
+    spread(mut r, now, pi, m, handle, fresh, talking, slot, mut out)
+}
+
+fn keep_ingress(mut r: Router, pi: u64, packet: Bytes) -> u64 {
+    let h = store(mut r.publications[pi].ring, r.next_handle, packet)
+    r.next_handle += 1u64 << SLOT_SHIFT
+    h
 }
 
 // RTP-11's `after_end` for an H.264 packet of this encoding: the packet at index - 1
@@ -349,8 +358,9 @@ fn picture_ends(vp9: Option[media_bits.unit.Vp9Frame], av1: Option[media_bits.de
     closes
 }
 
-fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talking: bool,
-    packet: Bytes, mut out: peer.Outbox) -> Result[(), RouterError] {
+fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, carried: Option[u64],
+    measure_packet: bool, talking: bool, packet: Bytes, mut out: peer.Outbox) -> Result[(),
+    RouterError] {
     let room = r.publications[pi].room
     let owner = r.publications[pi].owner
     let e: u64 = int.widen(m.encoding)
@@ -358,6 +368,20 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
     let id = r.publications[pi].id
     let end = m.payload_at + m.payload_len
     let payload = list.slice(packet, m.payload_at, end)
+    let newer = match r.publications[pi].encodings[e].last {
+        Some(last) => m.index > last || m.reset,
+        None => true,
+    }
+    let mut changed = false
+    if m.reset {
+        if r.publications[pi].encodings[e].svc.count != 0 {
+            r.publications[pi].encodings[e].svc = no_svc()
+            reallocate(mut r, pi, now, mut out)?
+        }
+        r.publications[pi].encodings[e].structure = media_bits.dependency.empty()
+        r.publications[pi].encodings[e].vp9 = media_bits.unit.vp9_layers()
+        r.publications[pi].encodings[e].structure_frame = None
+    }
     let after_end = ended(mut r.publications[pi].encodings[e], m)
     let mut joint = shared_unit(codec, m)
     if let None = joint {
@@ -409,7 +433,7 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
     // structure (AV1 RTP section A.8). One that brings a new structure maps the
     // encoding's targets again before its keyframe reaches any leg (RTC-6).
     let av1 = if codec == Av1 {
-        if m.dd_len == 0 || m.dd_at + m.dd_len > list.len(packet) {
+        if m.dd_len < 3 || m.dd_at + m.dd_len > list.len(packet) {
             r.counts.unparsed += 1
             return Ok(())
         }
@@ -435,6 +459,15 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
             return Ok(())
         }
         if brings {
+            if r.publications[pi].encodings[e].structure_frame != Some(number) {
+                let rates = if measure_packet {
+                    av1_rates(view r.publications[pi].encodings[e].structure, f, now)
+                } else {
+                    no_svc()
+                }
+                r.publications[pi].encodings[e].svc = rates
+                changed = true
+            }
             r.publications[pi].encodings[e].structure_frame = Some(number)
             remap(mut r, pi, m.encoding)
         }
@@ -448,6 +481,35 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
         Some(f)
     } else {
         None
+    }
+    if measure_packet && newer {
+        if !changed && expire_svc(mut r.publications[pi].encodings[e].svc, now) {
+            changed = true
+        }
+        if let Some(f) = vp9 {
+            if let Some(ss) = f.scalability {
+                let rates = vp9_rates(ss, now)
+                r.publications[pi].encodings[e].svc = rates
+                changed = true
+            }
+        }
+        if sample_svc(mut r.publications[pi].encodings[e].svc, vp9, av1, end, now) {
+            changed = true
+        }
+    }
+    if changed {
+        reallocate(mut r, pi, now, mut out)?
+        want(mut r, pi, now)
+    }
+    let handle = match carried {
+        Some(h) => h,
+        None => {
+            let _ = published(mut r, pi, now)
+            if !r.publications[pi].encodings[e].on {
+                return Ok(())
+            }
+            keep_ingress(mut r, pi, list.slice(packet, 0, end))
+        },
     }
     let closes = picture_ends(vp9, av1, view r.publications[pi].encodings[e].structure)
     let src = source_id(id, m.encoding)
@@ -565,10 +627,10 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
             if let Some(f) = av1 {
                 if fresh {
                     media_bits.unit.av1_forwarded(mut r.downs[d].next_chains, f,
-                        view r.publications[pi].encodings[e].structure)
+                        view r.publications[pi].encodings[e].structure, m.index, unit.keyframe)
                 } else {
                     media_bits.unit.av1_forwarded(mut r.downs[d].chains, f,
-                        view r.publications[pi].encodings[e].structure)
+                        view r.publications[pi].encodings[e].structure, m.index, unit.keyframe)
                 }
             }
         }
@@ -602,13 +664,13 @@ fn spread(mut r: Router, now: u64, pi: u64, m: peer.MediaIn, handle: u64, talkin
         list.try_reserve(mut plain, end) ?=> |c| Capacity(c)
         list.append(mut plain, list.slice(packet, 0, end))
         let held = shared.new(take plain)
-        let rate: u64 = int.narrow(rate_of(r, pi, e))
+        let rate: u64 = int.narrow(rate_of(r.publications[pi], e))
         let dropped = r.publications[pi].dropped
         for u in 0u64 .. 64 {
             if (remote >> u) & 1 == 1 {
                 post(mut r, int.narrow(u), Media(room: room, publication: id, src: owner, m: m,
-                    handle: handle, speaking: talking, rate: rate, dropped: dropped), shared.share(
-                    held))
+                    handle: handle, fresh: measure_packet, speaking: talking, rate: rate,
+                    dropped: dropped), shared.share(held))
             }
         }
     }
@@ -656,7 +718,7 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
     }
     match carry {
         Media(room: room, publication: publication, src: src, m: m, handle: handle,
-            speaking: talking, rate: rate, dropped: dropped) => {
+            fresh: measure_packet, speaking: talking, rate: rate, dropped: dropped) => {
             if fenced_at(r, ri, src) || r.rooms[ri].causes != 0 {
                 count_stale(mut r, Some(ri))
                 return Ok(())
@@ -683,7 +745,7 @@ pub fn accept(mut r: Router, now: u64, take msg: Carried, mut out: peer.Outbox) 
             if dropped != before {
                 repoint(mut r, pi, before | dropped, now, mut out)?
             }
-            spread(mut r, now, pi, m, handle, talking, packet, mut out)
+            spread(mut r, now, pi, m, Some(handle), measure_packet, talking, packet, mut out)
         },
         RemoteMedia(room: room, publication: publication, src: src, encoding: encoding,
             slice: take slice) => {

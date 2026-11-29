@@ -589,7 +589,8 @@ fn m12_carried(mut r: M12Rig, owner: peer.Gen, p: router.PublicationId, index: u
         data), audio_level: None, voice: None, layer: None, dd_at: 0, dd_len: 0, orientation: None,
         capture: None, plan: None)
     bridge.carried(mut r.b, now, router.Carried(carry: Media(room: room, publication: p, src: owner,
-        m: m, handle: 0, speaking: false, rate: 0, dropped: 0), packet: shared.new(take data)))
+        m: m, handle: 0, fresh: true, speaking: false, rate: 0, dropped: 0), packet: shared.new(
+        take data)))
 }
 
 fn m12_done(events: List[moq.Event], id: moq.RequestId, reason: u64) -> bool {

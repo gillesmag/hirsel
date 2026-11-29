@@ -611,7 +611,10 @@ an active target.
   targets for the mask, duplicate pairs or a request without a single greatest
   eligible pair are unrepresentable. Count the refusal and keep the current
   target. Include a frame unless its indication is Not Present. Switch at
-  `Switch` or a keyframe. Derive the map from the structure on its keyframe.
+  `Switch` with an intact protecting chain, or a keyframe. Advance a chain
+  only after forwarding its whole member frame with its predecessor intact.
+  A zero chain difference starts a chain. A coded sequence starts fresh chains.
+  Derive the map from the structure on its keyframe.
   Drop and count `unparsed` a structure-carrying repair or reordered packet
   older than the structure in force.
 
@@ -676,22 +679,43 @@ time at the negotiated clock rate.
 
 ### Per-subscriber allocation
 
-Allocate on target or estimate changes and on poll, including after unsubscribe,
-leave or revoke. Explicit `Off` stays off. Audio keeps its target and consumes
-its measured rate first. Video starts off for this calculation. In ascending
-publication ID, raise each leg by one encoding per round, from the lowest up
-to the target. Skip dropped encodings while a live step exists. With none
-available from `Off`, use the lowest. Preserve the target spatial and temporal
-layers at a lower encoding. The result is the leg's effective target.
+Allocate on target, estimate, rate or structure changes and on expiry, including
+after unsubscribe, leave or revoke. Explicit `Off` stays off. Reserve audio
+first. Start video legs off and visit them in ascending publication ID, one
+upgrade per leg per round. Prefer higher encoding, then spatial ID, then
+temporal ID, within both requested layer bounds. Skip dropped encodings if
+a live step exists. With none available from off, use the lowest encoding.
 
-A step costs the increase above the previous encoding's rate, floored at
-zero. Use the publisher's planned rate where known and its measured rate
-otherwise. If a step fits, deduct its cost. A later step that fails ends
-that leg's allocation for this calculation. With `RoomLimits.pause` disabled,
-grant a first step even if it exhausts the budget. With pause enabled, an
-unaffordable first step leaves the leg off. End when a round grants nothing.
-A changed effective target requests a keyframe of the new encoding. The leg
-keeps the old encoding through the RTC-6 switch point.
+For an AV1 descriptor structure, consider its active, uniquely mapped decode
+targets. For VP9 use the spatial extent of the scalability structure and
+the temporal extent of its picture group. Without a group, use observed TIDs
+and keep the requested temporal filter at the highest observed TID. An unknown,
+unrepresentable or stale structure costs a whole encoding step and preserves
+the requested spatial and temporal IDs. A structure expires after
+`SVC_STRUCTURE_WINDOWS` rate windows without fresh media confirming it.
+After expiry, sublayer allocation needs a new structure declaration.
+
+Each unit measures cumulative target rates over `RATE_NS` windows of the
+current structure, starting on its declaration. Count advancing original
+media through payload end. AV1 charges every target whose indication is
+present. VP9 charges each target containing the packet's SID and TID. Use
+the last closed window when it contains the target's own layer and is less
+than one rate window old. A replacement structure starts new samples.
+
+Otherwise split the planned encoding rate (or the measured encoding rate if
+unplanned). A target's weight exponent is `SVC_SPATIAL_SHIFT × SID +
+SVC_TEMPORAL_SHIFT × TID`. Divide the encoding rate by two to the power of
+the difference between the structure's greatest exponent and the target's,
+rounding up.
+
+Charge the increase over the previous step. A cheaper decode target releases
+up to the leg's budget reservation. Examine higher spatial targets even if a
+lower spatial target at higher frame rate exceeds the budget. An unaffordable
+whole-encoding step rules out higher whole-encoding steps in that round. With
+`RoomLimits.pause` disabled, grant the first reachable step even if it
+exhausts the budget. With pause enabled, leave the leg off when no first step
+fits. End when a round grants nothing. The leg's effective target feeds the
+codec switch rules above. Publisher demand remains the union of wanted encodings.
 
 The home unit measures fresh media bytes through payload end, excluding
 repairs, in `RATE_NS` windows aligned to the publication's first packet.
@@ -716,10 +740,9 @@ requested target wanted so the publisher can resume them. Each cross-unit
 
 ### Probes and keyframe requests
 
-A target's reach is its highest non-dropped encoding at or below the request,
-otherwise the lowest encoding. If any video leg is below reach, compute `needed`
-as all audio rates plus the reach rate of each video leg with a layer target.
-The probe want adds the probe headroom to `needed`. Otherwise want is zero.
+A target's reach is its highest eligible target without a budget limit. If
+any video leg is below reach, compute `needed` as all audio rates plus the
+cumulative cost at reach for each video leg. The probe want adds the probe headroom to `needed`. Otherwise want is zero.
 Poll requests a cluster through RTP-9 if want exceeds the estimate and a pad
 track is available. A pad track is live video with TWCC and either RTX or a
 media stream able to take RTP-11 `pad`. RTP-9 can refuse a cluster when one
@@ -1323,6 +1346,8 @@ package bounds. Other rows identify the policy quantity used in the rule.
 | Probe headroom | One quarter of `needed`, rounded down |
 | `PROBE_RETRY_NS`, `PROBE_INITIAL_NS`, `PROBE_INITIAL_RETRY_NS` | 5 s between clusters, 5 s initial window, 1 s initial spacing |
 | `MIN_INTERVAL_NS`, RTT update threshold | 100 ms, change greater than one quarter |
+| `SVC_STRUCTURE_WINDOWS` | 2 rate windows |
+| `SVC_SPATIAL_SHIFT`, `SVC_TEMPORAL_SHIFT` | 2, 1 |
 | `RATE_NS`, `STOP_WINDOWS` | 1 s, 2 missed windows for a measured stream |
 | `ACTIVE_LEVEL`, `ACTIVE_MS`, `WINDOW_MS` | Level 35, 160 ms active, 400 ms observed |
 | `SILENT_NS`, `TICK_NS` | 800 ms silence expiry, 400 ms speaker notification grid |

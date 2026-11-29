@@ -1,0 +1,267 @@
+// Carry the publisher's encoding rate on a captured AV1 packet (RFC 8285 two-byte
+// extensions). Keep the dependency descriptor and payload byte-exact.
+fn svc_plan(plain: Bytes, kbps: u16, dd: Bytes) -> Bytes {
+    let mut ext: Bytes = list.new()
+    if list.len(dd) != 0 {
+        list.push(mut ext, 13)
+        list.push(mut ext, int.narrow(list.len(dd)))
+        list.append(mut ext, dd)
+    }
+    list.append(mut ext, b"\x0e\x04\x01\x00")
+    let low: u8 = int.narrow(kbps & 127u16)
+    list.push(mut ext, low | 128)
+    list.push(mut ext, int.narrow(kbps >> 7))
+    while list.len(ext) % 4 != 0 {
+        list.push(mut ext, 0)
+    }
+    let mut packet = copy_of(list.slice(plain, 0, 12))
+    list.put_word_be(mut packet, 0x1000u16)
+    let words: u16 = int.narrow(list.len(ext) / 4)
+    list.put_word_be(mut packet, words)
+    list.append(mut packet, ext)
+    list.append(mut packet, body_of(plain))
+    take packet
+}
+
+fn svc_leg(mut r: router.Router, id: u64, bps: u64, offer: Bytes) -> Watched {
+    let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
+        start_bps: bps, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    Watched(c: admit_limits(mut r, 4060 + id, offer, id, limits), vp8: false, dd: 3,
+        t: nothing_taken())
+}
+
+// Follow the references on the subscriber's own wire, including translated frame numbers.
+fn svc_closed(l: Taken) {
+    let mut structure = media_bits.dependency.empty()
+    let mut seen: List[u16] = list.new()
+    for dd in l.dds {
+        let frame = result.unwrap(media_bits.dependency.parse(dd, mut structure))
+        let mut refs = frame.references
+        while let Some(delta) = result.unwrap(media_bits.dependency.next_reference(dd,
+            view structure, mut refs)) {
+            let want = int.wrapping_sub(frame.number, int.narrow(delta))
+            let mut found = false
+            for earlier in seen {
+                found = found || earlier == want
+            }
+            if !found {
+                fail("the forwarded AV1 frame refers to a frame this subscriber missed")
+            }
+        }
+        list.push(mut seen, frame.number)
+    }
+}
+
+// Repeat the coded sequence with continuous transport counters. The second
+// structure reverses its target indices without changing the coded pictures.
+fn svc_epoch(plain: Bytes, epoch: u16) -> Bytes {
+    let mut packet = renumbered(plain, epoch * 30)
+    let seq: u16 = list.word_be(packet, 2)
+    let ts: u32 = list.word_be(packet, 4)
+    let n: u32 = int.widen(epoch)
+    list.set_word_be(mut packet, 2, int.wrapping_add(seq, epoch * 57))
+    list.set_word_be(mut packet, 4, int.wrapping_add(ts, n * 90000))
+    take packet
+}
+
+fn svc_bodies(l: Taken, want: Bytes, what: String) {
+    if list.len(l.got) != list.len(want) {
+        let mut msg = string.from(what)
+        for k in l.got {
+            string.push(mut msg, " ")
+            string.push_u64(mut msg, k)
+        }
+        fail(take msg)
+    }
+    for i in 0u64 .. list.len(want) {
+        let k: u64 = int.widen(want[i])
+        if l.got[i] != k {
+            fail(clone(what))
+        }
+    }
+}
+
+/// bug: price a known SVC encoding only at its top rate and give a subscriber either
+/// its full stream or silence, or use target indices from the previous structure.
+/// oracle: the Chromium L3T3 stream has nine targets. Of a planned 2048 kbps, S1T1
+/// costs 256 kbps and the next spatial or temporal upgrade costs at least 512 kbps.
+/// Check payloads, frame references, the independent sibling, and the base pause rule.
+@test
+fn svc_budget_forwards_decodable_targets() -> Result[(), router.RouterError] {
+    let mut r = router.router(provide.random(4059), test_lease_clock())
+    let room = room_id()
+    let mut limits = room_limits()
+    limits.pause = true
+    router.open_room(mut r, room, limits)?
+    let mut out = result.unwrap(peer.outbox(65536, 64))
+    let mut p = admit(mut r, 4061, vectors.av1_l3t3_offer(), 1)
+    let mut mid = svc_leg(mut r, 2, 300000, av1_offer(b"y", b"a=recvonly"))
+    let mut full = svc_leg(mut r, 3, 3000000, av1_offer(b"y", b"a=recvonly"))
+    let mut tiny = svc_leg(mut r, 4, 30000, av1_offer(b"y", b"a=recvonly"))
+    let pv = router.publish(mut r, room, p.who, 0)?
+    let mut now = 10 * MS
+    let top: router.Target = Layer(encoding: 0, spatial: 2, temporal: 2)
+    for who in[mid.c.who, full.c.who, tiny.c.who] {
+        router.subscribe(mut r, room, who, pv, 0, top, now, mut out)?
+    }
+    let packets = vectors.av1_l3t3()
+    let mut plis = 0u64
+    let mut firs = 0u64
+    let ssrc = result.unwrap(rtp.header.parse(packets[0])).ssrc
+    let mut all: Bytes = list.new()
+    for k in 0u64 .. list.len(packets) {
+        list.push(mut all, int.narrow(k))
+        peer.clear_outbox(mut out)
+        let packet = if k == 0 {
+            svc_plan(packets[k], 2048, source_dd(packets[k]))
+        } else {
+            copy_of(packets[k])
+        }
+        give(mut r, now, mut p, packet, mut out)
+        let cost = asked(mut p, out, ssrc)
+        plis += cost.plis
+        firs += list.len(cost.firs)
+        let body = body_of(packet)
+        gather(mut mid, out, k, body)
+        gather(mut full, out, k, body)
+        gather(mut tiny, out, k, body)
+        now += MS
+    }
+    let middle = b"\x00\x01\x09\x0a\x11\x12\x13\x14\x21\x22\x29\x2a\x2b\x2c"
+    expect_leg(mid, middle, packets, false, 0, "300 kbps forwards exactly the Chromium S1T1 frames")
+    expect_leg(full, all, packets, false, 0, "the full-rate sibling receives the complete capture")
+    svc_closed(mid.t)
+    svc_closed(full.t)
+    if list.len(tiny.t.got) != 0 || router.published_mask(r, room, pv) != Some(1) {
+        fail("the room pauses the unaffordable base and both live legs want one encoding")
+    }
+    // Lose the whole S2 frame (packets 2..4) in the next key picture. At
+    // packet 5 the new price permits full rate, but its S2 chain is broken.
+    mid.t = nothing_taken()
+    for k in 0u64 .. list.len(packets) {
+        if k >= 2 && k <= 4 {
+            continue
+        }
+        let mut packet = svc_epoch(packets[k], 1)
+        if k == 0 {
+            // av1_reversed supplies the captured header too, so renumber last.
+            packet = svc_epoch(av1_reversed(packets[k]), 1)
+        }
+        if k == 5 {
+            packet = svc_plan(packet, 256, source_dd(packet))
+        }
+        peer.clear_outbox(mut out)
+        give(mut r, now, mut p, packet, mut out)
+        let cost = asked(mut p, out, ssrc)
+        plis += cost.plis
+        firs += list.len(cost.firs)
+        gather(mut mid, out, k, body_of(packet))
+        now += MS
+    }
+    svc_closed(mid.t)
+    svc_bodies(mid.t, middle, "after loss the old target carries until a safe spatial switch")
+    // The next keyframe opens the full target on the same subscription.
+    mid.t = nothing_taken()
+    for k in 0u64 .. list.len(packets) {
+        let packet = svc_epoch(packets[k], 2)
+        peer.clear_outbox(mut out)
+        give(mut r, now, mut p, packet, mut out)
+        let cost = asked(mut p, out, ssrc)
+        plis += cost.plis
+        firs += list.len(cost.firs)
+        gather(mut mid, out, k, body_of(packet))
+        now += MS
+    }
+    svc_bodies(mid.t, all, "the full target resumes at the next sequence keyframe")
+    svc_closed(mid.t)
+    if router.published_mask(r, room, pv) != Some(1) || plis != 0 || firs != 2 {
+        let mut msg = string.from("publisher demand must stay on one encoding. PLI ")
+        string.push_u64(mut msg, plis)
+        string.push(mut msg, " FIR ")
+        string.push_u64(mut msg, firs)
+        fail(take msg)
+    }
+    Ok(())
+}
+
+// Repeat the VP9 key picture without repeating its SS. Chromium puts the SS
+// after the flexible descriptor's flags, two-byte picture ID and layer octet.
+fn vp9_key_again(plain: Bytes, epoch: u16, k: u16) -> Bytes {
+    let h = result.unwrap(rtp.header.parse(plain))
+    let mut packet = copy_of(plain)
+    list.set_word_be(mut packet, 2, int.wrapping_add(h.seq, 48 + (epoch - 1) * 7))
+    let n: u32 = int.widen(epoch)
+    list.set_word_be(mut packet, 4, int.wrapping_add(h.ts, n * 90000))
+    if k == 0 {
+        let payload = body_of(plain)
+        let desc = result.unwrap(media_bits.vp9.parse(payload))
+        if let None = desc.scalability {
+            fail("the VP9 keyframe must declare its structure")
+        }
+        list.truncate(mut packet, h.end + 4)
+        packet[h.end] &= 253
+        list.append(mut packet, list.slice(payload, desc.payload_start, list.len(payload)))
+    }
+    take packet
+}
+
+/// bug: keep the planned split after measuring each target, price a target from
+/// an expired sample, or retain a structure across source silence.
+/// oracle: the complete Chromium VP9 window costs about 140 kbps at S2T0.
+/// With a 4096 kbps plan and three observed temporal levels, 160 kbps buys
+/// only S0T0. An expired structure with pause disabled grants the encoding.
+@test
+fn svc_measures_the_forwarded_vp9_layers() -> Result[(), router.RouterError] {
+    let mut r = router.router(provide.random(4070), test_lease_clock())
+    let room = room_id()
+    router.open_room(mut r, room, room_limits())?
+    let mut out = result.unwrap(peer.outbox(65536, 64))
+    let mut p = admit(mut r, 4071, vectors.vp9_l3t3_offer(), 1)
+    let mut leg = svc_leg(mut r, 2, 160000, vp9_offer(b"y", b"a=recvonly"))
+    leg.dd = 0
+    let pv = router.publish(mut r, room, p.who, 0)?
+    let start = 10 * MS
+    router.subscribe(mut r, room, leg.c.who, pv, 0, Layer(encoding: 0, spatial: 2, temporal: 0),
+        start, mut out)?
+    let packets = vectors.vp9_l3t3()
+    for k in 0u64 .. list.len(packets) {
+        let packet = if k == 0 {
+            svc_plan(packets[k], 4096, b"")
+        } else {
+            copy_of(packets[k])
+        }
+        peer.clear_outbox(mut out)
+        give(mut r, start + k * MS, mut p, packet, mut out)
+        gather(mut leg, out, k, body_of(packet))
+    }
+    svc_bodies(leg.t, b"\x00\x13\x26", "pause disabled grants the base through the planned window")
+    for epoch in 1u16 .. 4u16 {
+        // The first sample closes at 1 s. Media at 1.5 s confirms the
+        // structure through 3.5 s. At 3.1 s the last sample has expired.
+        let elapsed = match epoch {
+            1 => 1000u64,
+            2 => 3100u64,
+            _ => 5200u64
+        }
+        leg.t = nothing_taken()
+        for k in 0u16 .. 7u16 {
+            let index: u64 = int.widen(k)
+            let packet = vp9_key_again(packets[index], epoch, k)
+            let now = if epoch == 1 && k > 0 {
+                start + 1500 * MS + index * MS
+            } else {
+                start + (elapsed + index) * MS
+            }
+            peer.clear_outbox(mut out)
+            give(mut r, now, mut p, packet, mut out)
+            gather(mut leg, out, index, body_of(packet))
+        }
+        if epoch == 2 {
+            svc_bodies(leg.t, b"\x00", "a stale rate and a fresh structure select the planned base")
+        } else {
+            svc_bodies(leg.t, b"\x00\x01\x02\x03\x04\x05\x06",
+                "fresh measured S2T0 or the whole-encoding fallback")
+        }
+    }
+    Ok(())
+}

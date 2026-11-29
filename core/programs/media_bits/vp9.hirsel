@@ -15,7 +15,8 @@ pub type Scalability {
     layers: u8,
     resolutions_start: Option[u64],
     picture_group_start: Option[u64],
-    picture_group_count: u8
+    picture_group_count: u8,
+    top_temporal: Option[u8]
 }
 
 pub type Descriptor {
@@ -57,6 +58,7 @@ fn scalability(packet: Bytes, mut at: u64, end: u64) -> Result[Scalability, Erro
         None
     }
     let mut groups: u8 = 0
+    let mut top = 0u8
     let picture_group_start = if (flags & 8) != 0 {
         groups = octet(packet, mut at, end)?
         let start = at
@@ -65,6 +67,7 @@ fn scalability(packet: Bytes, mut at: u64, end: u64) -> Result[Scalability, Erro
             if index == 0 && (group >> 5) != 0 {
                 return Error(InvalidDescriptor)
             }
+            top = order.max(top, group >> 5)
             let refs: u64 = int.widen((group >> 2) & 3)
             if refs > end - at {
                 return Error(Truncated)
@@ -76,7 +79,12 @@ fn scalability(packet: Bytes, mut at: u64, end: u64) -> Result[Scalability, Erro
         None
     }
     Ok(Scalability(layers: layers, resolutions_start: resolutions_start,
-        picture_group_start: picture_group_start, picture_group_count: groups))
+        picture_group_start: picture_group_start, picture_group_count: groups,
+        top_temporal: if groups == 0 {
+        None
+    } else {
+        Some(top)
+    }))
 }
 
 pub fn parse(packet: Bytes) -> Result[Descriptor, Error] {

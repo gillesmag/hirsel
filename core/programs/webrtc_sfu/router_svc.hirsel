@@ -1,0 +1,289 @@
+// A quality slot is 8 * SID + TID (AV1 A.8 permits four spatial and eight
+// temporal IDs). Keep the wire target index separate: an AV1 publisher can
+// number identical layers differently in its next template structure.
+type SvcRates {
+    pairs: Inline[u8, 32],
+    count: u64,
+    active: u64,
+    wire_active: u64,
+    weight: u8,
+    vp9_observed_top: Option[u8],
+    until: u64,
+    start: u64,
+    sampled_until: u64,
+    counted: Inline[u64, 32],
+    seen: u64,
+    sample: Inline[u64, 32]
+}
+
+const SVC_STRUCTURE_WINDOWS: u64 = 2
+
+const SVC_SPATIAL_SHIFT: u8 = 2
+
+const SVC_TEMPORAL_SHIFT: u8 = 1
+
+fn no_svc() -> SvcRates {
+    SvcRates(pairs: [0; 32], count: 0, active: 0, wire_active: 0, weight: 0, vp9_observed_top: None,
+        until: 0, start: 0, sampled_until: 0, counted: [0; 32], seen: 0, sample: [0; 32])
+}
+
+fn svc_weight(q: u8) -> u8 {
+    SVC_SPATIAL_SHIFT * (q / 8) + SVC_TEMPORAL_SHIFT * (q % 8)
+}
+
+fn active_svc(mut rates: SvcRates, mask: u64) {
+    rates.active = 0
+    rates.wire_active = mask
+    for d in 0u64 .. rates.count {
+        if (mask >> d) & 1 == 1 {
+            rates.active |= 1u64 << int.widen(rates.pairs[d])
+        }
+    }
+}
+
+fn av1_rates(structure: View[media_bits.dependency.Structure], frame: media_bits.dependency.Frame,
+    now: u64) -> SvcRates {
+    let mut rates = no_svc()
+    for d in 0u64 .. frame.decode_target_count {
+        let Some((s, t)) = media_bits.dependency.target_layers(structure, d) else {
+            return no_svc()
+        }
+        let q = 8 * s + t
+        let bit = 1u64 << int.widen(q)
+        if rates.active & bit != 0 {
+            return no_svc()
+        }
+        rates.active |= bit
+        rates.pairs[d] = q
+        rates.weight = order.max(rates.weight, svc_weight(q))
+    }
+    rates.count = frame.decode_target_count
+    rates.start = now
+    active_svc(mut rates, frame.active_targets)
+    rates
+}
+
+// RFC 9628 SS supplies the spatial extent. With no picture-group schedule,
+// the four RTC-6 temporal thresholds filter the TID carried on each packet. The
+// highest observed TID prices the open-ended top temporal target.
+fn vp9_rates(ss: media_bits.vp9.Scalability, now: u64) -> SvcRates {
+    let mut rates = no_svc()
+    let top = match ss.top_temporal {
+        Some(t) => t,
+        None => 3u8
+    }
+    if ss.layers > 4 || top > 3 {
+        return rates
+    }
+    for s in 0u8 .. ss.layers {
+        for t in 0u8 .. top + 1 {
+            let q = 8 * s + t
+            rates.pairs[rates.count] = q
+            rates.count += 1
+            rates.active |= 1u64 << int.widen(q)
+            rates.weight = svc_weight(q)
+        }
+    }
+    if ss.top_temporal == None {
+        rates.vp9_observed_top = Some(0)
+        rates.weight = svc_weight(8 * (ss.layers - 1))
+    }
+    rates.start = now
+    rates
+}
+
+fn expire_svc(mut rates: SvcRates, now: u64) -> bool {
+    if rates.count != 0 && now >= rates.until {
+        rates = no_svc()
+        return true
+    }
+    if rates.sampled_until != 0 && now >= rates.sampled_until {
+        rates.sampled_until = 0
+        return true
+    }
+    false
+}
+
+// Called once for fresh media, before this packet reaches any subscriber.
+// Each target counts the exact packet bytes its codec says it needs.
+fn sample_svc(mut rates: SvcRates, vp9: Option[media_bits.unit.Vp9Frame], av1: Option[
+    media_bits.dependency.Frame], len: u64, now: u64) -> bool {
+    if rates.count == 0 {
+        return false
+    }
+    let (s, t) = match (vp9, av1) {
+        (Some(f), _) => (f.spatial, f.temporal),
+        (_, Some(f)) => (f.spatial, f.temporal),
+        _ => return false,
+    }
+    let packet_layer = 8 * s + t
+    if let Some(_) = vp9 {
+        if (rates.active >> int.widen(packet_layer)) & 1 == 0 {
+            rates = no_svc()
+            return true
+        }
+    }
+    let mut changed = false
+    if now >= rates.start + RATE_NS {
+        let end = rates.start + RATE_NS
+        rates.sampled_until = if now < end + RATE_NS {
+            end + RATE_NS
+        } else {
+            0
+        }
+        for d in 0u64 .. rates.count {
+            let q: u64 = int.widen(rates.pairs[d])
+            rates.sample[q] = if (rates.seen >> q) & 1 == 1 {
+                rates.counted[q] * 8
+            } else {
+                0
+            }
+            rates.counted[q] = 0
+        }
+        rates.start += (now - rates.start) / RATE_NS * RATE_NS
+        rates.seen = 0
+        changed = true
+    }
+    if let Some(top) = rates.vp9_observed_top {
+        if t > top {
+            rates.weight += SVC_TEMPORAL_SHIFT * (t - top)
+            rates.vp9_observed_top = Some(t)
+            changed = true
+        }
+    }
+    if let Some(f) = av1 {
+        if f.active_targets != rates.wire_active {
+            active_svc(mut rates, f.active_targets)
+            changed = true
+        }
+    }
+    rates.until = now + SVC_STRUCTURE_WINDOWS * RATE_NS
+    rates.seen |= 1u64 << int.widen(packet_layer)
+    for d in 0u64 .. rates.count {
+        let q = rates.pairs[d]
+        let included = match av1 {
+            Some(f) => ((f.indications >> (2 * d)) & 3) != 0,
+            None => s <= q / 8 && t <= q % 8,
+        }
+        if included {
+            rates.counted[int.widen(q)] += len
+        }
+    }
+    changed
+}
+
+type Step {
+    target: Target,
+    rate: i64
+}
+
+// First affordable quality above the current step, or the highest reachable
+// quality for probing. A higher spatial target can cost less than a lower
+// spatial target at high frame rate, so examine every eligible pair.
+fn svc_step(p: Publication, e: u64, s: u8, t: u8, from: Target, ceiling: i64, highest: bool,
+    now: u64) -> Option[Step] {
+    let top = rate_of(p, e)
+    let enc: u8 = int.narrow(e)
+    let mut begin_at = 0u64
+    if let Layer(encoding: prev, spatial: ps, temporal: pt) = from {
+        if prev > enc {
+            return None
+        }
+        if prev == enc {
+            if p.encodings[e].svc.until <= now {
+                return None
+            }
+            let prev_s: u64 = int.widen(ps)
+            let prev_t: u64 = int.widen(pt)
+            begin_at = 1 + 8 * prev_s + prev_t
+        }
+    }
+    if p.encodings[e].svc.until <= now {
+        if top > ceiling {
+            return None
+        }
+        return Some(Step(target: Layer(encoding: enc, spatial: s, temporal: t), rate: top))
+    }
+    let mut best: Option[Step] = None
+    for q in begin_at .. 32u64 {
+        if (p.encodings[e].svc.active >> q) & 1 == 0 {
+            continue
+        }
+        let sid: u8 = int.narrow(q / 8)
+        let tid: u8 = int.narrow(q % 8)
+        if sid > s || tid > t {
+            continue
+        }
+        let temporal = match p.encodings[e].svc.vp9_observed_top {
+            Some(top_t) => {
+                if tid > top_t {
+                    continue
+                }
+                if tid == top_t {
+                    order.min(t, 3u8)
+                } else {
+                    tid
+                }
+            },
+            None => tid,
+        }
+        let sample = p.encodings[e].svc.sample[q]
+        let price: i64 = if now < p.encodings[e].svc.sampled_until && sample != 0 {
+            int.narrow(sample)
+        } else {
+            let shift = p.encodings[e].svc.weight - svc_weight(int.narrow(q))
+            let power: i64 = int.widen(shift)
+            let div = 1i64 << power
+            (top + div - 1) / div
+        }
+        if price <= ceiling {
+            best = Some(Step(target: Layer(encoding: enc, spatial: sid, temporal: temporal),
+                rate: price))
+            if !highest {
+                return best
+            }
+        }
+    }
+    best
+}
+
+fn allocation_step(p: Publication, request: Target, from: Target, available: i64, whole: i64,
+    highest: bool, now: u64) -> Option[Step] {
+    let Layer(encoding: top, spatial: s, temporal: t) = request else {
+        return None
+    }
+    let last = reach(p, int.widen(top))
+    let mut best: Option[Step] = None
+    let dropped: u64 = int.widen(p.dropped)
+    let mut skip_whole = false
+    for e in 0u64 .. last + 1 {
+        if e != last && (dropped >> e) & 1 != 0 {
+            continue
+        }
+        let known = p.encodings[e].svc.until > now
+        if !known && skip_whole {
+            continue
+        }
+        let ceiling = if known {
+            available
+        } else {
+            whole
+        }
+        if let Some(step) = svc_step(p, e, s, t, from, ceiling, highest, now) {
+            if !highest {
+                return Some(step)
+            }
+            best = Some(step)
+        } else if !known && !highest {
+            // Preserve the whole-encoding round boundary for unknown structures.
+            if let Layer(encoding: prev, ..) = from {
+                let prev_e: u64 = int.widen(prev)
+                if prev_e >= e {
+                    continue
+                }
+            }
+            skip_whole = true
+        }
+    }
+    best
+}

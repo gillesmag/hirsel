@@ -831,8 +831,7 @@ pub fn take_media(mut u: Unit, now: u64) {
             Ok(take m) => {
                 taken += 1
                 match m.carry {
-                    Media(room: _, publication: _, src: _, m: _, handle: _, speaking: _, rate: _,
-                        dropped: _) => {
+                    Media(..) => {
                         u.counts.media += 1
                     },
                     Ask(room: _, publication: _, src: _, dst: _, ask: _) => {

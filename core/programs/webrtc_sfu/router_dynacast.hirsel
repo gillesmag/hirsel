@@ -318,14 +318,14 @@ fn layers(mut r: Router, pi: u64) {
 
 // ---- The effective target ----
 // The planned rate where the publisher's allocation gave one, else the measured.
-fn rate_of(r: Router, pi: u64, e: u64) -> i64 {
-    if e >= list.len(r.publications[pi].encodings) {
+fn rate_of(p: Publication, e: u64) -> i64 {
+    if e >= list.len(p.encodings) {
         return 0
     }
-    if r.publications[pi].encodings[e].planned != 0 {
-        return int.narrow(r.publications[pi].encodings[e].planned)
+    if p.encodings[e].planned != 0 {
+        return int.narrow(p.encodings[e].planned)
     }
-    int.narrow(r.publications[pi].encodings[e].rate)
+    int.narrow(p.encodings[e].rate)
 }
 
 // The encoding a target on encoding `top` can reach: the highest at or below it that
@@ -347,18 +347,43 @@ fn id_of(p: PublicationId) -> u64 {
     n
 }
 
-// RTC-6's allocation for local member `mi`: the budget is its estimate less the rate
-// of every audio down-track, which is never lowered; every other down-track with a
-// target starts at `Off` and, in ascending publication id, round after round, is
-// raised one step when the step's cost fits what is left. A step goes to the next
-// encoding up to the target that the publisher has not stopped (from `Off` with none,
-// to the lowest), and costs its rate less the rate of the level it leaves, never less
-// than 0. Unless the room declares pause, the first step is taken whether it fits or
-// not (what is left is then 0), so the budget never pauses a down-track. A down-track
-// whose later step does not fit, or that has no next step, stays where it is. Each
-// down-track whose result changed, and `force`, is pointed at it. When one stays below
-// the encoding its target can reach, the member's `want` is the rate that carries
-// every target plus a quarter, for `dynamics` to probe toward; otherwise it is 0.
+// Scratch for one allocation, reserved with the down-track. The linked order
+// covers the room's declared track count without allocating on a media packet.
+type AllocationRound {
+    next: Option[u64],
+    publication: u64,
+    selected: Target,
+    desired: Target,
+    rate: i64,
+    reserved: i64,
+    done: bool
+}
+
+fn empty_round() -> AllocationRound {
+    AllocationRound(next: None, publication: 0, selected: Off, desired: Off, rate: 0, reserved: 0,
+        done: false)
+}
+
+fn order_video(mut r: Router, d: u64, mut head: Option[u64]) {
+    let key = id_of(r.downs[d].publication)
+    let mut pos = head
+    let mut prev: Option[u64] = None
+    while let Some(at) = pos {
+        if key < id_of(r.downs[at].publication) {
+            break
+        }
+        prev = pos
+        pos = r.downs[at].allocation.next
+    }
+    r.downs[d].allocation.next = pos
+    if let Some(at) = prev {
+        r.downs[at].allocation.next = Some(d)
+    } else {
+        head = Some(d)
+    }
+}
+
+// Spend the audio reservation first, then visit video legs in publication order.
 fn allocate(mut r: Router, mi: u64, force: Option[u64], now: u64, mut out: peer.Outbox) -> Result[
     (), RouterError] {
     let room = r.members[mi].who.room
@@ -372,109 +397,78 @@ fn allocate(mut r: Router, mi: u64, force: Option[u64], now: u64, mut out: peer.
     }
     // The rate that carries every target: audio and each video target's encoding.
     let mut needed: i64 = 0
-    let mut video: Inline[u64, 64] =[0u64; 64]
-    let mut level: Inline[u64, 64] =[0u64; 64]
-    let mut stuck: Inline[bool, 64] =[false; 64]
-    let mut n = 0u64
-    for d in 0u64 .. list.len(r.downs) {
+    let mut head: Option[u64] = None
+    let mut remaining = list.len(r.downs)
+    while remaining > 0 {
+        remaining -= 1
+        let d = remaining
         if r.downs[d].room != room || r.downs[d].sub != who || r.downs[d].home != r.unit {
             continue
         }
+        r.downs[d].allocation = empty_round()
+        r.downs[d].allocation.selected = r.downs[d].target
         let Some(pi) = publication_at(r, room, r.downs[d].publication) else {
             continue
         }
         if r.publications[pi].codec == Opus {
-            budget -= rate_of(r, pi, 0)
-            needed += rate_of(r, pi, 0)
+            let audio = rate_of(r.publications[pi], 0)
+            budget -= audio
+            needed += audio
             continue
         }
-        if let Layer(encoding: e, spatial: _, temporal: _) = r.downs[d].target {
-            needed += rate_of(r, pi, reach(r.publications[pi], int.widen(e)))
+        r.downs[d].allocation.selected = Off
+        r.downs[d].allocation.publication = pi
+        order_video(mut r, d, mut head)
+        if let Some(step) = allocation_step(r.publications[pi], r.downs[d].target, Off,
+            0x7fffffffffffffffi64, 0x7fffffffffffffffi64, true, now) {
+            needed += step.rate
+            r.downs[d].allocation.desired = step.target
         }
-        if n == 64 {
-            continue
-        }
-        // Ascending publication id.
-        let k = id_of(r.downs[d].publication)
-        let mut at = n
-        while at > 0 && id_of(r.downs[video[at - 1]].publication) > k {
-            video[at] = video[at - 1]
-            at -= 1
-        }
-        video[at] = d
-        n += 1
     }
     let mut raised = true
     while raised {
         raised = false
-        for k in 0u64 .. n {
-            if stuck[k] {
+        let mut pos = head
+        while let Some(d) = pos {
+            let round = r.downs[d].allocation
+            pos = round.next
+            if round.done {
                 continue
             }
-            let d = video[k]
-            let Layer(encoding: top, spatial: _, temporal: _) = r.downs[d].target else {
-                stuck[k] = true
-                continue
-            }
-            // `level` is 0 at `Off` and `e + 1` at encoding `e`.
-            let at = level[k]
-            let wide: u64 = int.widen(top)
-            if at > wide {
-                stuck[k] = true
-                continue
-            }
-            let Some(pi) = publication_at(r, room, r.downs[d].publication) else {
-                stuck[k] = true
-                continue
-            }
-            // The next encoding the publisher has not stopped; a stopped one is never
-            // priced, so a stale or absent rate cannot pay for another step.
-            let dropped: u64 = int.widen(r.publications[pi].dropped)
-            let mut next = at
-            while next <= wide && (dropped >> next) & 1 == 1 {
-                next += 1
-            }
-            if next > wide {
-                if at != 0 {
-                    stuck[k] = true
-                    continue
-                }
-                next = 0
-            }
-            let from = if at == 0 {
-                0i64
+            let pi = round.publication
+            let (available, whole) = if round.selected == Off && !pause {
+                (0x7fffffffffffffffi64, 0x7fffffffffffffffi64)
             } else {
-                rate_of(r, pi, at - 1)
+                (round.reserved + budget, round.rate + budget)
             }
-            let cost = order.max(rate_of(r, pi, next) - from, 0i64)
-            // The first step is always taken unless the room declares pause.
-            if (at == 0 && !pause) || cost <= budget {
-                budget = if cost <= budget {
-                    budget - cost
-                } else {
-                    0
-                }
-                level[k] = next + 1
-                raised = true
+            let Some(step) = allocation_step(r.publications[pi], r.downs[d].target, round.selected,
+                available, whole, false, now) else {
+                r.downs[d].allocation.done = true
+                continue
+            }
+            let Layer(encoding: e, ..) = step.target else {
+                continue
+            }
+            let enc: u64 = int.widen(e)
+            let delta = if r.publications[pi].encodings[enc].svc.until > now {
+                step.rate - round.reserved
             } else {
-                stuck[k] = true
+                order.max(0i64, step.rate - round.rate)
             }
+            let debit = order.min(delta, order.max(0i64, budget))
+            r.downs[d].allocation.reserved += debit
+            budget = order.max(0i64, budget - debit)
+            r.downs[d].allocation.rate = step.rate
+            r.downs[d].allocation.selected = step.target
+            raised = true
         }
     }
-    let mut lowered: Inline[Target, 64] =[Off; 64]
     let mut short = false
-    for k in 0u64 .. n {
-        let d = video[k]
-        if let Layer(encoding: top, spatial: _, temporal: _) = r.downs[d].target {
-            if let Some(pi) = publication_at(r, room, r.downs[d].publication) {
-                short = short || level[k] <= reach(r.publications[pi], int.widen(top))
-            }
-        }
-        if level[k] != 0 {
-            if let Layer(encoding: _, spatial: s, temporal: t) = r.downs[d].target {
-                lowered[k] = Layer(encoding: int.narrow(level[k] - 1), spatial: s, temporal: t)
-            }
-        }
+    let mut pos = head
+    while let Some(d) = pos {
+        let round = r.downs[d].allocation
+        short = short || round.selected != round.desired
+        pos = round.next
     }
     r.members[mi].want = if short && needed > 0 {
         let wide: u64 = int.narrow(needed)
@@ -486,12 +480,7 @@ fn allocate(mut r: Router, mi: u64, force: Option[u64], now: u64, mut out: peer.
         if r.downs[d].room != room || r.downs[d].sub != who || r.downs[d].home != r.unit {
             continue
         }
-        let mut effective = r.downs[d].target
-        for k in 0u64 .. n {
-            if video[k] == d {
-                effective = lowered[k]
-            }
-        }
+        let effective = r.downs[d].allocation.selected
         if effective != r.downs[d].effective || force == Some(d) {
             r.moved = r.moved || effective != r.downs[d].effective
             r.downs[d].effective = effective
@@ -957,6 +946,21 @@ fn gate(mut r: Router, room: peer.RoomId, now: u64, mut out: peer.Outbox) -> Res
 fn dynamics(mut r: Router, now: u64, mut out: peer.Outbox) -> Result[Option[u64], RouterError] {
     let mut wake: Option[u64] = None
     for pi in 0u64 .. list.len(r.publications) {
+        let mut expired = false
+        for e in 0u64 .. list.len(r.publications[pi].encodings) {
+            if expire_svc(mut r.publications[pi].encodings[e].svc, now) {
+                expired = true
+            }
+            if r.publications[pi].encodings[e].svc.count != 0 {
+                wake = earliest(wake, Some(r.publications[pi].encodings[e].svc.until))
+                if r.publications[pi].encodings[e].svc.sampled_until != 0 {
+                    wake = earliest(wake, Some(r.publications[pi].encodings[e].svc.sampled_until))
+                }
+            }
+        }
+        if expired {
+            reallocate(mut r, pi, now, mut out)?
+        }
         if r.publications[pi].home != r.unit {
             continue
         }

@@ -63,7 +63,8 @@ pub type Vp9Frame {
     temporal: u8,
     predicted: bool,
     switching_up: bool,
-    inter_layer: bool
+    inter_layer: bool,
+    scalability: Option[vp9.Scalability]
 }
 
 pub fn vp9_frame(payload: Bytes, marker: bool) -> Result[Vp9Frame, Error] {
@@ -91,7 +92,7 @@ pub fn vp9_frame(payload: Bytes, marker: bool) -> Result[Vp9Frame, Error] {
     let keyframe = descriptor.first && spatial == 0 && !descriptor.predicted
     Ok(Vp9Frame(begin: descriptor.first, end: descriptor.last || marker, keyframe: keyframe,
         spatial: spatial, temporal: temporal, predicted: descriptor.predicted,
-        switching_up: switching_up, inter_layer: inter_layer))
+        switching_up: switching_up, inter_layer: inter_layer, scalability: descriptor.scalability))
 }
 
 // Per source: bit T is set once a layer frame with U = 1 and TID <= T has
@@ -352,11 +353,13 @@ pub fn h264(payload: Bytes, marker: bool, after_end: bool, sets: ParameterSets) 
 
 // The frame numbers last forwarded on one leg for each chain (AV1 RTP §A.5).
 pub type Av1Chains {
-    last: Inline[Option[u16], 32]
+    last: Inline[Option[u16], 32],
+    partial: Option[u16],
+    previous_packet: u64
 }
 
 pub fn av1_chains() -> Av1Chains {
-    Av1Chains(last: [None; 32])
+    Av1Chains(last: [None; 32], partial: None, previous_packet: 0)
 }
 
 // AV1 RTP §A.6 PartOfActiveChain: a chain with an active target, every one of
@@ -379,11 +382,33 @@ fn in_chain(frame: dependency.Frame, structure: View[dependency.Structure], chai
     active
 }
 
-// Call once the caller forwards a frame on the leg.
+fn follows(chains: Av1Chains, frame: dependency.Frame, chain: u64) -> bool {
+    let Some(diff) = dependency.chain_difference(frame, chain) else {
+        return false
+    }
+    diff == 0 || chains.last[chain] == Some(int.wrapping_sub(frame.number, int.widen(diff)))
+}
+
+// Advance a protecting chain only across a complete, forwarded chain member
+// whose predecessor is intact. A shared lower-layer frame can belong to a
+// higher chain even when an earlier member of that chain was lost.
 pub fn av1_forwarded(mut chains: Av1Chains, frame: dependency.Frame, structure: View[
-    dependency.Structure]) {
+    dependency.Structure], index: u64, keyframe: bool) {
+    if keyframe {
+        chains = av1_chains()
+    }
+    if frame.first {
+        chains.partial = Some(frame.number)
+    } else if index != int.wrapping_add(chains.previous_packet, 1u64) {
+        chains.partial = None
+    }
+    chains.previous_packet = index
+    if chains.partial != Some(frame.number) || !frame.last {
+        return
+    }
+    chains.partial = None
     for chain in 0u64 .. frame.chain_count {
-        if in_chain(frame, structure, chain) {
+        if in_chain(frame, structure, chain) && follows(chains, frame, chain) {
             chains.last[chain] = Some(frame.number)
         }
     }
@@ -411,14 +436,8 @@ pub fn av1(payload: Bytes, frame: dependency.Frame, structure: View[dependency.S
                 needs |= 1u64 << target
                 if let Some(chain) = dependency.protecting_chain(structure, target) {
                     let index: u64 = int.widen(chain)
-                    if let Some(difference) = dependency.chain_difference(frame, index) {
-                        // Frame numbers are 16 bits and wrap (§A.8.3).
-                        let number: u64 = int.widen(frame.number)
-                        let delta: u64 = int.widen(difference)
-                        let previous: u16 = int.narrow((number + 65536 - delta) & 65535)
-                        if difference == 0 || chains.last[index] == Some(previous) {
-                            switches |= 1u64 << target
-                        }
+                    if follows(chains, frame, index) {
+                        switches |= 1u64 << target
                     }
                 }
             },

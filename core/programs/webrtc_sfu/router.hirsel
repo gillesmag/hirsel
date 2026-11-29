@@ -80,6 +80,7 @@ type Encoding {
     interval: u64,
     // VP9's per-source switching-up state (RTC-6), observed once per packet.
     vp9: media_bits.unit.Vp9Layers,
+    svc: SvcRates,
     // RTC-6's measured ingress rate in bits per second: the home unit's last closed
     // window that had packets, and every other unit's copy from `Media`; `counted`
     // is the home unit's open window.
@@ -163,6 +164,7 @@ type Down {
     // RTC-6's effective target, the target lowered to the subscriber's estimate, and
     // whether `audio_forward` holds this audio down-track at `Off`.
     effective: Target,
+    allocation: AllocationRound,
     held: bool,
     // The H.264 parameter sets this leg has sent (media_bits `ParameterSets`) and the
     // source they came from. Only that source's packets are judged against them; any
@@ -296,8 +298,8 @@ pub type Control: cross = Order(room: peer.RoomId, seq: u64, change: Change) | A
 /// - `Answer`: the participant's answer to it, from the control unit to the home unit,
 ///   its SDP in `packet`.
 pub type Carry: cross = Media(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
-    m: peer.MediaIn, handle: u64, speaking: bool, rate: u64, dropped: u8) | RemoteMedia(
-    room: peer.RoomId, publication: PublicationId, src: peer.Gen, encoding: u8,
+    m: peer.MediaIn, handle: u64, fresh: bool, speaking: bool, rate: u64, dropped: u8)
+    | RemoteMedia(room: peer.RoomId, publication: PublicationId, src: peer.Gen, encoding: u8,
     slice: quic.PayloadSlice) | Wanted(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
     unit: u16, mask: u8) | Demand(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
     unit: u16, mask: u8) | Layers(room: peer.RoomId, publication: PublicationId, src: peer.Gen,
@@ -757,10 +759,11 @@ fn add_publication(mut r: Router, room: peer.RoomId, who: peer.Gen, section: u8,
         // Every encoding starts published: the publisher sends all of them until a
         // mask says otherwise (RTC-6).
         list.push(mut encodings, Encoding(ssrc: 0, keyframes: rtp.loss.keyframes(shape.fir,
-            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(), rate: 0,
-            counted: 0, planned: 0, idle: false, empty: 0, wanting: 0, demand: 0, on: true,
-            since: None, remote_seq: None, remote_ts: 0, structure: media_bits.dependency.empty(),
-            structure_frame: None, last: None, last_ts: 0, last_marker: false))
+            MIN_INTERVAL_NS), interval: MIN_INTERVAL_NS, vp9: media_bits.unit.vp9_layers(),
+            svc: no_svc(), rate: 0, counted: 0, planned: 0, idle: false, empty: 0, wanting: 0,
+            demand: 0, on: true, since: None, remote_seq: None, remote_ts: 0,
+            structure: media_bits.dependency.empty(), structure_frame: None, last: None, last_ts: 0,
+            last_marker: false))
     }
     let depth = if shape.codec == Opus {
         rtp.red.MAX_DISTANCE
@@ -906,7 +909,7 @@ fn add_down(mut r: Router, room: peer.RoomId, who: peer.Gen, p: PublicationId, s
     }
     list.try_reserve(mut r.downs, 1) ?=> |c| Capacity(c)
     list.push(mut r.downs, Down(sub: who, home: home, room: room, publication: p, section: section,
-        track: track, target: Off, effective: Off, held: false,
+        track: track, target: Off, effective: Off, allocation: empty_round(), held: false,
         sets: media_bits.unit.parameter_sets(), sets_source: None, previous: None,
         chains: media_bits.unit.av1_chains(), next_chains: media_bits.unit.av1_chains()))
     r.roster[si].downs += 1
