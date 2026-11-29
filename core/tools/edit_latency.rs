@@ -7,6 +7,8 @@ mod dev;
 mod editor;
 #[path = "../../crates/hirsel-core-driver/src/lsp/file_uri.rs"]
 mod file_uri;
+#[path = "edit_latency/resources.rs"]
+mod resources;
 #[path = "../../crates/hirsel-core-driver/src/lsp/stdio_client.rs"]
 mod stdio_client;
 
@@ -47,13 +49,22 @@ impl Run {
 }
 
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let two_saves = args.first().is_some_and(|arg| arg == "--two-saves");
+    if two_saves {
+        args.remove(0);
+    }
     let [driver, runtime, samples, dev_scratch] = args.as_slice() else {
-        eprintln!("usage: edit-latency HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR");
+        eprintln!(
+            "usage: edit-latency [--two-saves] HIRSEL RUNTIME_ARCHIVE SAMPLES_PER_PATH DISK_SCRATCH_DIR"
+        );
         std::process::exit(2);
     };
     let samples: usize = samples.to_str().unwrap().parse().unwrap();
-    assert!(samples >= 2, "use at least two samples per path");
+    assert!(
+        (two_saves && samples == 1) || (!two_saves && samples >= 2),
+        "use one sample for --two-saves, or at least two samples per path",
+    );
     let directory = tempfile::Builder::new()
         .prefix("edit-latency-")
         .tempdir()
@@ -68,8 +79,13 @@ fn main() {
         timings: BTreeMap::new(),
     };
     fs::create_dir(run.directory.join("run")).unwrap();
-    editor::measure(&mut run);
-    dev::measure(&mut run);
+    if !two_saves {
+        editor::measure(&mut run);
+    }
+    dev::measure(&mut run, two_saves);
+    if two_saves {
+        return;
+    }
     for (path, mut timings) in run.timings {
         timings.sort_unstable();
         let n = timings.len();

@@ -1,4 +1,4 @@
-use super::{Run, run_command};
+use super::{Run, resources::Resources, run_command};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -17,12 +17,14 @@ struct Dev {
     source: PathBuf,
     sequence: u64,
     active: Value,
+    resources: Option<Resources>,
 }
 
 struct Attempt {
     elapsed: Duration,
     receipt: Value,
     work: Value,
+    resources: Option<Value>,
 }
 
 impl Dev {
@@ -42,6 +44,10 @@ impl Dev {
         let sequence = self.sequence.to_string();
         let (_, begin) = self.record();
         let (end, terminal) = self.record();
+        let resources = self
+            .resources
+            .as_mut()
+            .map(|resources| resources.sample(self.child.id()));
         let mut work = serde_json::Map::new();
         let mut notes = String::new();
         loop {
@@ -92,6 +98,8 @@ impl Dev {
         } else {
             assert!(receipt["superseded"].is_null(), "{terminal}");
             assert_eq!(receipt["active"], self.active, "{terminal}");
+        }
+        if expected != "Activated" || resources.is_some() {
             let (code, ready) = response(run.command(self.source.parent().unwrap()).args([
                 "status",
                 "--context",
@@ -111,10 +119,22 @@ impl Dev {
                 assert!(work["native"]["linked"].is_boolean(), "{notes}");
             }
         }
+        if let Some(resources) = &resources {
+            let linked = work
+                .get("native")
+                .and_then(|native| native["linked"].as_bool())
+                .unwrap_or(false);
+            assert_eq!(
+                linked,
+                !resources["linker_exits"].as_array().unwrap().is_empty(),
+                "{resources}"
+            );
+        }
         Attempt {
             elapsed: end - start,
             receipt: receipt.clone(),
             work: Value::Object(work),
+            resources,
         }
     }
 
@@ -169,16 +189,23 @@ fn release(revision: usize) -> String {
 }
 
 fn sample(run: &mut Run, path: &'static str, attempt: Attempt) {
-    run.sample(
-        path,
-        attempt.elapsed,
-        json!({
-            "receipt": attempt.receipt, "work": attempt.work,
-        }),
-    );
+    let mut details = json!({"receipt": attempt.receipt, "work": attempt.work});
+    if let Some(resources) = attempt.resources {
+        details["resources"] = resources;
+    }
+    run.sample(path, attempt.elapsed, details);
 }
 
-pub(super) fn measure(run: &mut Run) {
+fn begin_phase(path: &str, resources: &mut Resources, supervisor: Option<u32>) {
+    resources.reset(supervisor);
+    println!("{}", json!({"phase":path, "status":"begin"}));
+}
+
+pub(super) fn measure(run: &mut Run, two_saves: bool) {
+    let mut resources = two_saves.then(|| Resources::new(&run.directory));
+    if let Some(resources) = &mut resources {
+        begin_phase("dev_initial", resources, None);
+    }
     let fixture = run
         .repository
         .join("crates/hirsel-core-driver/src/testdata");
@@ -221,6 +248,9 @@ pub(super) fn measure(run: &mut Run) {
         .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
         .stdout(Stdio::piped())
         .stderr(File::create(&log).unwrap());
+    if let Some(resources) = &resources {
+        resources.configure(&mut command);
+    }
 
     let start = Instant::now();
     let mut child = command.spawn().unwrap();
@@ -235,9 +265,31 @@ pub(super) fn measure(run: &mut Run) {
         source,
         sequence: 0,
         active: Value::Null,
+        resources,
     };
-    dev.attempt(run, start, "Activated");
+    let initial = dev.attempt(run, start, "Activated");
     let original = release(0);
+    if two_saves {
+        assert_eq!(initial.work["native"]["linked"], true, "{}", initial.work);
+        sample(run, "dev_initial", initial);
+        begin_phase(
+            "dev_unchanged",
+            dev.resources.as_mut().unwrap(),
+            Some(dev.child.id()),
+        );
+        let unchanged = dev.save(run, &original, "Unchanged");
+        sample(run, "dev_unchanged", unchanged);
+        begin_phase(
+            "dev_relink_activation",
+            dev.resources.as_mut().unwrap(),
+            Some(dev.child.id()),
+        );
+        let relink = dev.save(run, &release(10), "Activated");
+        assert_eq!(relink.work["native"]["linked"], true, "{}", relink.work);
+        sample(run, "dev_relink_activation", relink);
+        dev.finish();
+        return;
+    }
     let warmed = release(2);
 
     // Rewrite byte-identical input so the watcher's edit identity changes.

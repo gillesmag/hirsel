@@ -15,6 +15,7 @@ def core_gates(out, call, Raw, fixture_deps):
         "hirsel_binary", name="edit-latency", bin_name="edit-latency", crate="edit_latency",
         crate_root="core/tools/edit_latency.rs",
         srcs=["core/tools/edit_latency.rs", "core/tools/edit_latency/dev.rs",
+              "core/tools/edit_latency/resources.rs",
               "core/tools/edit_latency/editor.rs", f"{lsp}/file_uri.rs", f"{lsp}/stdio_client.rs",
               "crates/hirsel-core-driver/src/testdata/dev_place.hirsel"],
         features=[], deps=["//:hirsel-guard", "//third-party:serde_json", "//third-party:tempfile"],

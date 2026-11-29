@@ -65,6 +65,11 @@ def python_gates(out, call, Raw):
     "core/tools/case_progress.py", "tools/loopback_peer.py",
 ]} | {"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
       "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-dev-tools", copy=False,
+                            visibility=["//bench/perf-canary:"], srcs={
+        "edit-latency": "//:edit-latency",
+        "runtime.a": "//:core-driver-runtime-pic",
+    }))
     out.append("\n" + call("alias", name="fast-perf-canary-pic-runtime", actual="//:core-driver-runtime-pic",
                             visibility=["//bench/perf-canary:"]))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,

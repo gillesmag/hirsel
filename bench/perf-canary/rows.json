@@ -776,6 +776,99 @@
           "rule": "instructions-5"
         }
       ]
+    },
+    {
+      "id": "dev/initial",
+      "probe": "dev",
+      "core": "B",
+      "deadline_s": 50,
+      "engine": "cranelift",
+      "profile": "dev",
+      "scope": "supervisor phase and ready oracle",
+      "unit": "dev activation attempt",
+      "phase": "initial",
+      "oracle": "Activated",
+      "group": "dev",
+      "selector": "dev/initial",
+      "build_target": "//bench/perf-canary:inputs-dev",
+      "harness_phase": "dev_initial",
+      "work": 1,
+      "metrics": [
+        {
+          "name": "rss",
+          "units": "KiB",
+          "rule": "dev-rss",
+          "field": "peak_rss_kib"
+        },
+        {
+          "name": "latency",
+          "units": "ns",
+          "rule": "dev-time",
+          "field": "phase_ns"
+        }
+      ]
+    },
+    {
+      "id": "dev/unchanged",
+      "probe": "dev",
+      "core": "B",
+      "deadline_s": 15,
+      "engine": "cranelift",
+      "profile": "dev",
+      "scope": "supervisor phase and ready oracle",
+      "unit": "dev activation attempt",
+      "phase": "unchanged",
+      "oracle": "Unchanged",
+      "group": "dev",
+      "selector": "dev/unchanged",
+      "build_target": "//bench/perf-canary:inputs-dev",
+      "harness_phase": "dev_unchanged",
+      "work": 1,
+      "metrics": [
+        {
+          "name": "rss",
+          "units": "KiB",
+          "rule": "dev-rss",
+          "field": "peak_rss_kib"
+        },
+        {
+          "name": "latency",
+          "units": "ns",
+          "rule": "dev-time",
+          "field": "phase_ns"
+        }
+      ]
+    },
+    {
+      "id": "dev/relink",
+      "probe": "dev",
+      "core": "B",
+      "deadline_s": 50,
+      "engine": "cranelift",
+      "profile": "dev",
+      "scope": "supervisor phase and ready oracle",
+      "unit": "dev activation attempt",
+      "phase": "relink",
+      "oracle": "Activated",
+      "group": "dev",
+      "selector": "dev/relink",
+      "build_target": "//bench/perf-canary:inputs-dev",
+      "harness_phase": "dev_relink_activation",
+      "work": 1,
+      "metrics": [
+        {
+          "name": "rss",
+          "units": "KiB",
+          "rule": "dev-rss",
+          "field": "peak_rss_kib"
+        },
+        {
+          "name": "latency",
+          "units": "ns",
+          "rule": "dev-time",
+          "field": "phase_ns"
+        }
+      ]
     }
   ]
 }

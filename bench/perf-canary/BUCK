@@ -126,6 +126,18 @@ genrule(
 )
 
 genrule(
+    name = "wait-rss",
+    srcs = ["wait-rss.c"],
+    cmd = """
+        "$(location toolchains//:clang)/bin/clang" -O2 -shared -fPIC -nostdlib \
+            --ld-path="$(location toolchains//:clang)/bin/ld.lld" \
+            -Wall -Wextra -Werror "$SRCDIR/wait-rss.c" -o "$OUT"
+    """,
+    out = "wait-rss.so",
+    remote = True,
+)
+
+genrule(
     name = "vector-image",
     srcs = {"source": "//:fast-perf-canary-vector-sources"},
     cmd = """
@@ -147,6 +159,7 @@ BUNDLE_SOURCES = {
         "arena": ":arena-images",
         "awfy": ":awfy-images",
         "clang": "toolchains//:clang",
+        "dev-tools": "//:fast-perf-canary-dev-tools",
         "doc-bench": ":doc-image",
         "native-tools": ":native-tools",
         "node": "//tools/buck2:sdk-node[bin/node]",
@@ -155,6 +168,7 @@ BUNDLE_SOURCES = {
         "probes.py": "probes.py",
         "rows.json": "rows.json",
         "vector-bench": ":vector-image",
+        "wait-rss.so": ":wait-rss",
 }
 
 filegroup(
@@ -176,6 +190,7 @@ filegroup(
         ("langarena-runtime", ["arena"]),
         ("langarena-cold", ["arena", "native-tools", "clang"]),
         ("langarena-edit", ["arena", "native-tools", "clang"]),
+        ("dev", ["dev-tools", "native-tools", "wait-rss.so"]),
         ("doc", ["doc-bench"]),
         ("omap", ["omap-bench"]),
         ("sdk", ["packed-sdk", "node"]),
