@@ -939,9 +939,10 @@ namespace {
 // bodies it shares with the unit's other partitions stay hidden globals.
 constexpr StringLiteral PartitionMark = "hirsel.partition";
 // Preserve call boundaries. Even always-inline helpers can expand this much
-// IR past the memory budget. Std calls use the side's objects.
+// IR past the memory budget. Std calls use the side's objects. Forward whole
+// aggregate copies, then discard their dead writes and unused allocas.
 constexpr StringLiteral LargeFunctionPasses =
-    "sroa<modify-cfg>,early-cse,instcombine<no-verify-fixpoint>,simplifycfg";
+    "sroa<modify-cfg>,early-cse,instcombine<no-verify-fixpoint>,simplifycfg,memcpyopt,dse,dce";
 
 class VectorRemarks : public DiagnosticHandler {
     hirsel_llvm::SourceRemark report;

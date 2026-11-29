@@ -716,3 +716,59 @@ fn overlap(n: u64, pick: u64) -> u64 {
         }
     }
 }
+
+/// A partition keeps the mutating call out of line. Its input needs a private
+/// snapshot, and forwarding that snapshot through a move needs no second one.
+/// One buffer fits FAIL-17's single-frame ceiling. Two do not.
+#[test]
+fn partitioned_aggregate_handoff_preserves_the_callers_bytes() {
+    let ir = r#"
+!hirsel.partition = !{}
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)
+declare i32 @change(ptr captures(none), i64)
+
+define i32 @handoff(ptr noalias readonly %input, i64 %index) {
+    %owned = alloca [2097152 x i8], align 16
+    %argument = alloca [2097152 x i8], align 16
+    call void @llvm.memcpy.p0.p0.i64(ptr %owned, ptr %input, i64 2097152, i1 false)
+    call void @llvm.memcpy.p0.p0.i64(ptr %argument, ptr %owned, i64 2097152, i1 false)
+    %answer = call i32 @change(ptr %argument, i64 %index)
+    ret i32 %answer
+}
+"#;
+    let target = Target::X86_64Linux;
+    let object =
+        hirsel_llvm_lazy::emit_program_for_target(&[Unit::Text(ir)], &["handoff".into()], target)
+            .unwrap();
+    let scratch = super::host_memory::NativeArtifacts::new();
+    let dir = scratch.path();
+    let driver = r#"
+#include <stdint.h>
+#include <stdio.h>
+static unsigned char input[2097152];
+extern int handoff(const unsigned char *, uint64_t);
+int change(unsigned char *p, uint64_t i) {
+    p[i] += 7;
+    return p[i] + p[0];
+}
+int main(void) {
+    const uint64_t last = sizeof(input) - 1;
+    input[0] = 11;
+    input[last] = 23;
+    int tail = handoff(input, last);
+    int head = handoff(input, 0);
+    printf("%d %d %d %d\n", tail, head, input[0], input[last]);
+}
+"#;
+    std::fs::write(dir.join("handoff.o"), object).unwrap();
+    std::fs::write(dir.join("driver.c"), driver).unwrap();
+    let executable = dir.join("handoff");
+    output(
+        super::c_linker(target, false)
+            .arg(dir.join("handoff.o"))
+            .arg(dir.join("driver.c"))
+            .arg("-o")
+            .arg(&executable),
+    );
+    assert_eq!(output(&mut Command::new(executable)), "41 36 11 23\n");
+}
