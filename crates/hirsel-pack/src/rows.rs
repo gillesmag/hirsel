@@ -2,8 +2,7 @@
 
 use std::sync::OnceLock;
 
-/// The rows only a law or measurement build of the runtime defines. A pack host has
-/// none of them, so a module that imports one is refused.
+/// Resolve the rows present in this host. A module that imports an absent row is refused.
 macro_rules! address {
     (hirsel_core_law_observe) => {
         None
@@ -23,6 +22,16 @@ macro_rules! address {
     (hirsel_core_test_probe_admission) => {
         None
     };
+    (hirsel_core_isa_level) => {{
+        #[cfg(target_arch = "x86_64")]
+        {
+            Some((&raw const hirsel_core_rt::isa::hirsel_core_isa_level).addr())
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            None
+        }
+    }};
     ($symbol:ident) => {{
         unsafe extern "C" {
             static $symbol: u8;

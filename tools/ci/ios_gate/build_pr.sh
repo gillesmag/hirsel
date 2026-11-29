@@ -68,8 +68,9 @@ store = { major = 1, path = "../store" }
 "main.hirsel" = "main"
 "counter.hirsel" = "counter"
 TOML
+# This invocation uses the option grammar of the pinned PR #11 compiler.
 "$host/.toolchain/hirsel" build "$app" --libraries "$checkout/core" --target aarch64-apple-ios-sim \
-  --staticlib --set build.root_limit=1073741824 --grant Tasks --grant Clock --grant Random \
+  --staticlib --limit 1073741824 --grant Tasks --grant Clock --grant Random \
   --grant Foreign=ios@1/ios/Ios --dir xdg-data:counter -o "$app/libpr_counter.a"
 
 mkdir "$output"
