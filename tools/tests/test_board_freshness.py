@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the nightly wrapper and the missed-run check against a fixture board."""
+import io
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -649,6 +651,77 @@ esac
             self.assertIn("S4/sdk/steady/one failed", alert)
             self.assertIn("S4/durable/retry missing", alert)
             self.assertEqual((base / "alerts" / f"{alert[:10]}.txt").read_text(), alert)
+
+    def test_nightly_laws_build_the_pinned_external_revisions(self):
+        with patch.object(sys, "path", [str(TOOLS.parent / "core/tools"), *sys.path]):
+            import law_board
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            upstream = base / "upstream"
+            (upstream / "media").mkdir(parents=True)
+            git = ["git", "-C", upstream, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            revisions = []
+            for rows in ("pinned rows\n", "later rows\n"):
+                (upstream / "media/hirsel.laws").write_text(rows)
+                subprocess.run([*git, "add", "-A"], check=True)
+                subprocess.run([*git, "commit", "-qm", rows], check=True)
+                revisions.append(subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip())
+            pins = base / "pins"
+            (pins / "cohort").mkdir(parents=True)
+            (pins / "cohort/hirsel.hcfg").write_text("cohort\n")
+            binding = {"package": "hirsel.ai/media", "major": 1, "root": "sha256:" + "a" * 64,
+                       "authority": [], "locator": {"case": "Git", "fields": {
+                           "url": upstream.as_uri(), "rev": revisions[0],
+                           "reference": {"case": "None"}, "dir": {"case": "Some", "fields": ["media"]}}}}
+            calls = base / "calls.jsonl"
+            compiler = base / "hirsel"
+            compiler.write_text(f'''#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+row = {{"args": args}}
+if args[0] == "config":
+    print(json.dumps({{"version": 1, "root": "pkg_v1.Package", "value": {{"dependencies": [
+        ["std", {{"case": "Toolchain", "fields": {{"package": "std", "major": 1, "authority": []}}}}],
+        ["media", {{"case": "Published", "fields": {json.dumps(binding)}}}],
+    ]}}}}))
+    raise SystemExit(0)
+if args[0] == "test":
+    row["baseline"] = pathlib.Path(args[args.index("--laws-baseline") + 1]).read_text()
+    print(json.dumps({{"tests": [{{"definition": "hirsel.ai/media@1/laws/law", "passed": True,
+                                 "source": "executed"}}],
+                      "law_regressions": ["hirsel.ai/media@1/laws/law: held run=3, baseline run=4"]}}))
+with open({str(calls)!r}, "a") as log:
+    log.write(json.dumps(row) + "\\n")
+raise SystemExit(1 if args[0] == "test" else 0)
+''')
+            compiler.chmod(0o755)
+            scratch = base / "scratch"
+            scratch.mkdir()
+            args = SimpleNamespace(mode="nightly", compiler=compiler, logs=base / "logs",
+                                   test_cache=base / "test-cache")
+            with patch.dict(os.environ, {"HIRSEL_LAWS_SCRATCH_DIR": str(scratch)}), \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                status = law_board.run_pins(args, scratch, pins)
+
+            self.assertEqual(status, 1)
+            self.assertIn("cohort/media: exit 1", output.getvalue())
+            self.assertIn("held run=3, baseline run=4", output.getvalue())
+            rows = [json.loads(line) for line in calls.read_text().splitlines()]
+            store = str(scratch / "pins-packages")
+            checkout = scratch / "pins" / revisions[0]
+            member = str(checkout / "media")
+            self.assertEqual([row["args"][:3] for row in rows], [
+                ["fetch", str(pins / "cohort"), "--locked"],
+                ["fetch", str(checkout), "--locked"],
+                ["laws", "check", member],
+                ["test", member, "--frozen"],
+            ])
+            self.assertTrue(all(row["args"][-2:] == ["--package-store", store] for row in rows[:2]))
+            self.assertEqual(rows[2]["args"][3:], ["--frozen", "--package-store", store])
+            self.assertEqual(rows[3]["args"][-2:], ["--laws-baseline", member + "/hirsel.laws"])
+            self.assertEqual(rows[3]["baseline"], "pinned rows\n")
 
     def test_failure_hook_publishes_startup_failure_ahead_of_staleness(self):
         with tempfile.TemporaryDirectory() as directory:

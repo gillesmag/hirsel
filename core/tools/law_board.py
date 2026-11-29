@@ -10,7 +10,11 @@ starts only while load1 is below 24 and MemAvailable is at least 25 GB (host
 admission), unless nothing else is running. Each package's output prints as one block
 when it finishes; `--progress FILE` also appends `done <package> <status>` lines,
 after a `plan <packages...>` line, so a caller that stops the run knows what stayed
-unchecked."""
+unchecked.
+
+`nightly` runs every workspace member's suite against the baseline commit's locks, then
+every pinned external library revision under tools/pins from its pinned commit against
+the lock that commit carries."""
 
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -27,6 +31,7 @@ import sys
 import tempfile
 import time
 
+import external_pins
 import sdk_package
 import scratch_owner
 
@@ -286,7 +291,11 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
         baseline_options = baseline
     if args.mode == "seed":
         baseline_options = []
+    return run_tests(args, member, command, baseline_options, env, logs)
 
+
+def run_tests(args, label, command, baseline_options, env, logs):
+    """One package's test run with its law comparison, and the nightly's rotated repeat."""
     output = logs / "tests.json"
     with output.open("w") as stdout, (logs / "stderr.log").open("w") as stderr:
         status = subprocess.run(command + baseline_options, cwd=ROOT, env=env,
@@ -297,7 +306,7 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
         report = {}
     regressions = report.get("law_regressions", [])
     empty = status == 2 and report.get("tests") == [] and not regressions
-    print(f"{member}: {'no tests' if empty else f'exit {status}'}", flush=True)
+    print(f"{label}: {'no tests' if empty else f'exit {status}'}", flush=True)
     for red in regressions:
         print(f"  {red}", flush=True)
     if args.mode == "nightly":
@@ -311,6 +320,41 @@ def run_package(args, member, env, commit, compiler_scratch, replay_row=None):
                                           cwd=ROOT, env=env, stdout=stdout, stderr=stderr)
             status = status or repeated.returncode
     return 0 if empty else status
+
+
+def run_pins(args, compiler_scratch, pins=external_pins.PINS):
+    """Build and test every pinned external library revision with this compiler.
+
+    Each member runs from its pinned commit under frozen resolution: its lock must be
+    current, and its law rows are compared with the lock that commit carries, which its
+    own CI wrote on the agreed compiler. A weaker row is a candidate-only regression."""
+    with package_environment("pins", compiler_scratch) as env:
+        scratch = compiler_scratch or Path(env["TMPDIR"])
+        store = scratch / "pins-packages"
+        try:
+            members = external_pins.pinned_members(args.compiler, pins)
+            located = external_pins.materialize(args.compiler, members, scratch / "pins", store, env, pins)
+        except (external_pins.PinError, OSError, subprocess.SubprocessError, ValueError) as problem:
+            print(f"pins: {problem}", flush=True)
+            return 1
+        status = 0
+        for member, directory in located:
+            logs = args.logs / "pins" / member.label
+            logs.mkdir(parents=True, exist_ok=True)
+            frozen = ["--frozen", "--package-store", str(store)]
+            check = subprocess.run([str(args.compiler), "laws", "check", str(directory), *frozen],
+                                   cwd=directory, env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, errors="replace")
+            if check.returncode:
+                print(f"{member.label}: laws check exit {check.returncode}", flush=True)
+                print(check.stdout, end="", flush=True)
+                status = 1
+            command = [str(args.compiler), "test", str(directory), *frozen,
+                       "--json", "--test-timeout", "300", "--test-cache", str(args.test_cache),
+                       "--store", str(scratch / "pins-builds" / member.label)]
+            baseline = ["--laws-baseline", str(directory / "hirsel.laws")]
+            status |= int(run_tests(args, member.label, command, baseline, env, logs) != 0)
+    return status
 
 
 def sdk_count_row(stdout, error=None):
@@ -515,6 +559,8 @@ def main():
         for member in selected:
             with package_environment(member, compiler_scratch) as env:
                 status |= int(run_package(args, member, env, commit, compiler_scratch, replay_row) != 0)
+        if args.mode == "nightly":
+            status |= run_pins(args, compiler_scratch)
     return status
 
 

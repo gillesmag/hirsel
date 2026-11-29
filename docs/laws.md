@@ -48,7 +48,11 @@ on every workspace member and fixture projection, including the composed
 `*/vectors` packages, four packages at once. The compiler reuses static results by
 content in the shared test pass store. Land lint bounds the board by its `--budget`; a
 board stopped at the deadline leaves locks unchecked, which is never a pass. The nightly runs the same static check and runs the full ordinary
-member suites against the prior baseline. Per-package results under `laws/` retain
+member suites against the prior baseline. It then builds the pinned external library
+revisions: for each exact Git binding of each cohort under `tools/pins/`, it fetches the
+cohort with `--locked`, checks out the pinned commit and runs the member's `laws check`
+and suite under `--frozen`, comparing rows with the lock that commit carries. A weaker
+row there is a regression the candidate compiler caused. Per-package results under `laws/` retain
 the `cached` or `executed` source of each verdict. The nightly rotates forced repeats
 and runs fresh-seed exploration separately.
 
