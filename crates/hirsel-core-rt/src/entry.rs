@@ -6,7 +6,8 @@ use crate::host_file;
 mod config;
 pub use config::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, NET, OsConfig, PROCESS, RANDOM,
-    SECRET, STDERR, STDIN, STDOUT, TASKS,
+    SECRET, STDERR, STDIN, STDOUT, TASKS, hirsel_core_entry_grant,
+    hirsel_core_entry_grants_present,
 };
 #[path = "entry_launch.rs"]
 mod launch_options;
@@ -40,46 +41,6 @@ use std::{
     path::Path,
 };
 
-/// Look up an explicitly configured kind/ordinal before entry. Zero is missing.
-/// # Safety
-/// Config and its immutable metadata table remain pinned by the process owner.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_entry_grant(
-    config: *const Config,
-    kind: u8,
-    mut index: usize,
-) -> u64 {
-    // SAFETY: only in-range metadata entries are read.
-    unsafe {
-        let config = &*config;
-        for n in 0..config.capabilities_len {
-            if (*config.capabilities.add(n)).kind == kind {
-                if index == 0 {
-                    return n as u64 + 1;
-                }
-                index -= 1;
-            }
-        }
-        0
-    }
-}
-/// Check the external configuration before task startup, including repeated Dirs.
-/// # Safety
-/// Requirements and config are live borrowed tables with exact extents.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_entry_grants_present(
-    config: *const Config,
-    requirements: *const Requirement,
-    len: usize,
-) -> bool {
-    // SAFETY: table extents are the driver's borrowed configuration inputs.
-    unsafe {
-        (0..len).all(|n| {
-            let r = &*requirements.add(n);
-            hirsel_core_entry_grant(config, r.kind, r.index) != 0
-        })
-    }
-}
 /// # Safety
 /// Context belongs to this run, and handle is a live capability operand from its
 /// Config.grants. Source typing distinguishes capabilities from ordinary u64s.

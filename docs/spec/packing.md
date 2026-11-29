@@ -746,12 +746,16 @@ descriptor address and its code word to match the same callable or local callabl
 A missing match or an activation descriptor yields no handle.
 
 A workshop receives its Loader through the [launch grant binding](launch.md#release-recipe-and-host-assembly).
-It loads a candidate by key and typed entry identity under that Loader. It checks the
-candidate before activating its slot. A compile error, load refusal or failed check
+It loads a candidate by key and typed entry identity under that Loader.
+`code.checked` runs the candidate check in an isolate and returns the checked code for
+`code.activate` only on success. A compile error, load refusal or failed check
 leaves the current generation serving. For a bounded call that updates guest Memory,
-the caller retains the committed Memory and publishes the returned Memory only on
-success. Exhausting the call's memory or compute allowance ends that call and leaves
-the committed Memory available to the next call.
+`code.run_step` dispatches a typed step under the caller's byte and step bounds. It
+commits the step's returned Memory and releases its output only when the step succeeds.
+Exhausting either allowance ends the call and leaves the committed Memory available to
+the next call. Modules from different owners can share a pool. The workshop keeps a slot
+and committed Memory for each live module. Checking, replacing or calling one module
+leaves the other modules' generations and Memory intact.
 
 **Using a handle.** `c(args)`, for `c: Code[F]`, invokes exactly that entry, with the
 call checks, argument order, loans and authority of a call of type `F`. A handle can

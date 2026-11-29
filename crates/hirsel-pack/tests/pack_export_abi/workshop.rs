@@ -18,25 +18,35 @@ fn driver(dir: &Path) -> Command {
 }
 
 fn publish(dir: &Path, parameters: &str, grants: &str) -> Result<VerifiedRelease, String> {
+    let source = format!("pub fn main({parameters}) -> Result[(), Exit] {{ Ok(()) }}\n");
+    publish_source(dir, &source, grants, "cranelift")
+}
+
+fn write_package(dir: &Path, package: &str, source: &str, grants: &str) {
     fs::write(
         dir.join("hirsel.hcfg"),
         format!(
-            r#"pkg_v1.Package(name: "local/workshop", version: "1.0.0", charge: ChargeV1,
+            r#"pkg_v1.Package(name: "{package}", version: "1.0.0", charge: ChargeV1,
             sources: [("main.hirsel", "main")], dependencies: [],
             program: Some(Program(grants: Some([{grants}]))))"#
         ),
     )
     .unwrap();
-    fs::write(
-        dir.join("main.hirsel"),
-        format!("pub fn main({parameters}) -> Result[(), Exit] {{ Ok(()) }}\n"),
-    )
-    .unwrap();
+    fs::write(dir.join("main.hirsel"), source).unwrap();
+}
+
+fn publish_source(
+    dir: &Path,
+    source: &str,
+    grants: &str,
+    backend: &str,
+) -> Result<VerifiedRelease, String> {
+    write_package(dir, "local/workshop", source, grants);
     let code = dir.join("code");
     let result = driver(dir)
         .arg("build")
         .arg(dir)
-        .args(["--emit", "recipe", "--source-core"])
+        .args(["--emit", "recipe", "--source-core", "--backend", backend])
         .arg("--code-store")
         .arg(&code)
         .arg("--store")
@@ -121,4 +131,161 @@ fn loader_resolution_requires_the_package_grant() {
         diagnostic.contains("declare the package's Loader pool"),
         "{diagnostic}"
     );
+}
+
+const WORKSHOP: &str = include_str!("workshop.hirsel");
+const STEP: &str = include_str!("step.hirsel");
+
+fn module_image(dir: &Path, package: &str, export: &str, engine: &str) -> Vec<u8> {
+    let selection = hirsel_core_driver::ExportSelection::plain(
+        DefPath::from_full(&format!("{package}@1/main/{export}")).unwrap(),
+    );
+    let request = dir.join("selection");
+    hirsel_compiler::write_export_selection(fs::File::create(&request).unwrap(), &selection)
+        .unwrap();
+    let path = dir.join("out.mod");
+    let built = driver(dir)
+        .args([
+            hirsel_core_ids::module_build::WORKER,
+            ".",
+            "--source-core",
+            "--backend",
+            engine,
+            "--emit",
+            "module",
+            "-o",
+        ])
+        .arg(&path)
+        .stdin(fs::File::open(request).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{package} {engine}: {} {}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::read(path).unwrap()
+}
+
+fn admit_brain(
+    pool: &Loader,
+    dir: &Path,
+    owner: &str,
+    source: &str,
+    engine: &str,
+) -> ([u8; 32], [u8; 32]) {
+    let package = format!("{owner}/brain");
+    let dir = dir.join(owner);
+    fs::create_dir_all(&dir).unwrap();
+    write_package(&dir, &package, source, "");
+    let bytes = module_image(&dir, &package, "step", engine);
+    let module = Module::parse(&bytes).unwrap();
+    let entry = module.entries().next().unwrap();
+    pool.admit_module(&bytes).unwrap();
+    (module.header.key().0, entry.identity.0)
+}
+
+fn workshop_case(export: &str, expected: u64) {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let workshop = dir.path().join("workshop");
+    fs::create_dir(&workshop).unwrap();
+    primary_loader();
+    let (pool, issued) = secondary_loader();
+    for engine in ["cranelift", "llvm"] {
+        let (peer_key, peer_id) = admit_brain(
+            pool,
+            dir.path(),
+            "blair.example",
+            "pub fn step(m: u64, i: u64) -> (u64, u64) { (m + 1, m + i + 100) }",
+            engine,
+        );
+        let guest = if export == "bounds" {
+            STEP
+        } else {
+            "pub fn step(m: u64, i: u64) -> (u64, u64) { (m + 7, m + i) }"
+        };
+        let (key, id) = admit_brain(pool, dir.path(), "alice.example", guest, engine);
+        assert_ne!(peer_id, id);
+        let mut operands = vec![key, id];
+        if export == "edits" {
+            let (new_key, new_id) = admit_brain(
+                pool,
+                dir.path(),
+                "alice.example",
+                "pub fn step(m: u64, i: u64) -> (u64, u64) { (m + 13, m + i + 20) }",
+                engine,
+            );
+            assert_ne!(key, new_key);
+            operands.extend([new_key, new_id, [0xff; 32]]);
+        }
+        let operands = operands
+            .iter()
+            .map(|v| format!("{v:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            r#"{WORKSHOP}
+pub fn exercise(pool: Loader) -> u64 {{
+    let mut peer: CodeSlot[fn(u64, u64) -> (u64, u64)] = code.slot(pool)
+    if !install(pool, mut peer, 0, {peer_key:?}, {peer_id:?}, 100) {{ fail("sibling install") }}
+    let mut peer_memory = 40u64
+    peer_call(peer, mut peer_memory, 40)
+    let answer = {export}(pool, peer, mut peer_memory, {operands})
+    if !install(pool, mut peer, 1, {peer_key:?}, {peer_id:?}, 100) {{ fail("sibling generation changed") }}
+    answer
+}}
+pub fn main(pool: Loader) -> Result[(), Exit] {{
+    if exercise(pool) != {expected}u64 {{ fail("workshop reply") }}
+    Ok(())
+}}
+"#
+        );
+        let release = publish_source(&workshop, &source, r#"Loader("bots")"#, engine).unwrap();
+        let handle = release
+            .resolve_loader(0, |name| (name == "bots").then_some(issued))
+            .unwrap();
+        let bytes = module_image(&workshop, "local/workshop", "exercise", engine);
+        pool.admit_module(&bytes).unwrap();
+        let module = Module::parse(&bytes).unwrap();
+        let entry = module.entries().next().unwrap();
+        let code = pool
+            .load_entry_raw(&bytes, &entry.identity, &entry.signature, entry.waits, true)
+            .unwrap();
+        // SAFETY: the checked exercise adapter takes a Loader and writes one u64.
+        let call: unsafe extern "C" fn(*mut Context, *mut u64, u64) -> u8 =
+            unsafe { std::mem::transmute(code.entry()) };
+        let mut result = 0;
+        let grant = hirsel_rt_kernel::entry::Grant {
+            kind: hirsel_core_rt::entry::LOADER,
+            provider: std::ptr::null(),
+            handle,
+            terminal: false,
+        };
+        let status = run_with_grants(1 << 20, &[grant], |ctx| {
+            // SAFETY: this contained run pins the granted pool and its entry metadata.
+            unsafe {
+                let operand = hirsel_core_rt::entry::hirsel_core_entry_grant(
+                    (*ctx).run,
+                    hirsel_core_rt::entry::LOADER,
+                    0,
+                );
+                call(ctx, &mut result, operand)
+            }
+        });
+        assert_eq!((status, result), (Ok(0), expected), "{engine}");
+        drop(code);
+        pool.reclaim().unwrap();
+    }
+}
+
+#[test]
+fn rejected_workshop_edit_keeps_the_live_generation() {
+    workshop_case("edits", 32);
+}
+
+#[test]
+fn bounded_workshop_faults_preserve_committed_memory() {
+    workshop_case("bounds", 12);
 }

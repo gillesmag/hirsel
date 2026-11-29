@@ -66,3 +66,45 @@ resource type TransferableHeld: send {}
 fn hold_send[T: send](take value: T) -> Held[send] {
     target.unsupported("PACK-16 transferable value erasure is not built")
 }
+
+pub type CheckError = Load(LoadError) | Rejected | CheckCapacity(Capacity) | CheckFailed(Causes)
+
+/// Retain a loaded candidate for activation only if its check returns true.
+pub fn checked[F](take loaded: Result[Code[F], LoadError], check: scoped[view] fn(Code[F]) ->
+    bool) -> Result[Code[F], CheckError] {
+    let candidate = (take loaded) ?=> Load
+    let run = isolate(fn() -> bool {
+        check(candidate)
+    }) ?=> CheckCapacity
+    let accepted = (take run) ?=> CheckFailed
+    if accepted {
+        Ok(take candidate)
+    } else {
+        Error(Rejected)
+    }
+}
+
+pub type StepError = Dispatch(DispatchError) | Memory(Capacity) | Compute(OutOfTime) | Failed(
+    Causes)
+
+/// Only a successful call commits its proposed memory and releases its output.
+pub fn run_step[M: inert, I, O](live: CodeSlot[fn(M, I) -> (M, O)], mut memory: M, input: I,
+    byte_limit: u64, step_limit: u64) -> Result[O, StepError] {
+    let run = {
+        let previous = view memory
+        bound bytes byte_limit {
+            isolate(fn() -> Result[Result[(M, O), DispatchError], OutOfTime] {
+                bound steps step_limit {
+                    code.dispatch(live, previous, input)
+                }
+            })
+        }
+    }
+    let reserved = (take run) ?=> Memory
+    let isolated = (take reserved) ?=> Memory
+    let timed = (take isolated) ?=> Failed
+    let dispatched = (take timed) ?=> Compute
+    let (take next, take output) = (take dispatched) ?=> Dispatch
+    memory = take next
+    Ok(take output)
+}

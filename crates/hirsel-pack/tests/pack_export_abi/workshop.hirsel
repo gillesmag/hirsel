@@ -1,0 +1,119 @@
+fn install(loader: Loader, mut slot: CodeSlot[fn(u64, u64) -> (u64, u64)], version: u64,
+    key: Inline[u8, 32], id: Inline[u8, 32], expected: u64) -> bool {
+    let entry: Result[Code[fn(u64, u64) -> (u64, u64)], code.LoadError] = code.load(loader, key, id)
+    let checked = code.checked(take entry, fn(c: Code[fn(u64, u64) -> (u64, u64)]) -> bool {
+        if expected == 99 {
+            fail("candidate check raised")
+        }
+        let (_, value) = c(0, 0)
+        value == expected
+    })
+    let Ok(take candidate) = take checked else {
+        return false
+    }
+    match code.activate(mut slot, version, candidate) {
+        Ok(next) => next == version + 1,
+        Error(_) => false,
+    }
+}
+
+fn peer_call(slot: CodeSlot[fn(u64, u64) -> (u64, u64)], mut memory: u64, expected: u64) {
+    if memory != expected {
+        fail("sibling Memory changed")
+    }
+    let reply = result.unwrap(code.run_step(slot, mut memory, 0u64, 4096, 1024))
+    if reply != expected + 100 || memory != expected + 1 {
+        fail("sibling generation or Memory changed")
+    }
+}
+
+pub fn edits(loader: Loader, peer: CodeSlot[fn(u64, u64) -> (u64, u64)], mut peer_memory: u64,
+    key: Inline[u8, 32], first_id: Inline[u8, 32], next_key: Inline[u8, 32], next_id: Inline[u8,
+    32], missing_key: Inline[u8, 32]) -> u64 {
+    let mut slot: CodeSlot[fn(u64, u64) -> (u64, u64)] = code.slot(loader)
+    if !install(loader, mut slot, 0, key, first_id, 0) {
+        fail("initial install")
+    }
+    if install(loader, mut slot, 1, missing_key, next_id, 20) {
+        fail("unadmitted edit")
+    }
+    peer_call(peer, mut peer_memory, 41)
+    let (_, after_load) = result.unwrap(code.dispatch(slot, 10, 0))
+    if after_load != 10 {
+        fail("refused load changed generation")
+    }
+    if install(loader, mut slot, 1, next_key, next_id, 0) {
+        fail("failed check accepted")
+    }
+    peer_call(peer, mut peer_memory, 42)
+    let (_, after_check) = result.unwrap(code.dispatch(slot, 11, 0))
+    if after_check != 11 {
+        fail("failed check changed generation")
+    }
+    if install(loader, mut slot, 1, next_key, next_id, 99) {
+        fail("faulting check accepted")
+    }
+    peer_call(peer, mut peer_memory, 43)
+    let (_, after_fault) = result.unwrap(code.dispatch(slot, 11, 0))
+    if after_fault != 11 {
+        fail("faulting check changed generation")
+    }
+    if !install(loader, mut slot, 1, next_key, next_id, 20) {
+        fail("replacement install")
+    }
+    peer_call(peer, mut peer_memory, 44)
+    let (_, answer) = result.unwrap(code.dispatch(slot, 12, 0))
+    answer
+}
+
+pub fn bounds(loader: Loader, peer: CodeSlot[fn(u64, u64) -> (u64, u64)], mut peer_memory: u64,
+    key: Inline[u8, 32], id: Inline[u8, 32]) -> u64 {
+    let entry: Result[Code[fn(List[u64], u64) -> (List[u64], u64)], code.LoadError] = code.load(
+        loader, key, id)
+    let mut slot: CodeSlot[fn(List[u64], u64) -> (List[u64], u64)] = code.slot(loader)
+    let _ = result.unwrap(code.activate(mut slot, 0, result.unwrap(take entry)))
+    let mut memory: List[u64] = list.new()
+    list.push(mut memory, 5u64)
+    let first_reply = result.unwrap(code.run_step(slot, mut memory, 0u64, 4096, 1024))
+    if first_reply != 5 || memory[0] != 12 {
+        fail("first commit")
+    }
+    match code.run_step(slot, mut memory, 1u64, 4096, 1024) {
+        Error(Failed(take causes)) => {
+            let mut capacity = false
+            for cause in causes {
+                match cause.kind {
+                    Capacity(_) => {
+                        capacity = true
+                    },
+                    _ => {}
+                }
+            }
+            if !capacity {
+                fail("wrong cause under memory bound")
+            }
+        }
+        _ => {
+            fail("guest allocation escaped memory bound")
+        }
+    }
+    peer_call(peer, mut peer_memory, 41)
+    if memory[0] != 12 {
+        fail("memory changed on allocation failure")
+    }
+    match code.run_step(slot, mut memory, 100000u64, 4096, 1024) {
+        Error(Compute(_)) => {}
+        _ => {
+            fail("guest loop escaped compute bound")
+        }
+    }
+    peer_call(peer, mut peer_memory, 42)
+    if memory[0] != 12 {
+        fail("memory changed on compute failure")
+    }
+    let reply = result.unwrap(code.run_step(slot, mut memory, 0u64, 4096, 1024))
+    if memory[0] != 19 {
+        fail("next call lost the previous Memory")
+    }
+    reply
+}

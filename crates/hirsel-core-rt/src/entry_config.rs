@@ -8,7 +8,7 @@ use crate::{
     os_net::hirsel_core_os_socket_activation,
     stop_signals::hirsel_core_os_process_ops,
 };
-use hirsel_rt_kernel::process::View;
+use hirsel_rt_kernel::process::{Config, View};
 
 pub const DIR: u8 = 0;
 pub const NET: u8 = 1;
@@ -88,5 +88,52 @@ impl OsConfig {
             cred_ops: &crate::cred::hirsel_core_os_cred_ops,
             ..*self
         }
+    }
+}
+
+/// Look up an explicitly configured kind/ordinal before entry. Zero is missing.
+/// # Safety
+/// Config and its immutable metadata table remain pinned by the process owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_entry_grant(
+    config: *const Config,
+    kind: u8,
+    mut index: usize,
+) -> u64 {
+    // SAFETY: only in-range metadata entries are read.
+    unsafe {
+        let config = &*config;
+        for n in 0..config.capabilities_len {
+            let grant = &*config.capabilities.add(n);
+            if grant.kind == kind {
+                if index == 0 {
+                    // Loader operations consume the pool's issued handle directly.
+                    return if kind == LOADER {
+                        grant.handle
+                    } else {
+                        n as u64 + 1
+                    };
+                }
+                index -= 1;
+            }
+        }
+        0
+    }
+}
+/// Check the external configuration before task startup, including repeated Dirs.
+/// # Safety
+/// Requirements and config are live borrowed tables with exact extents.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_entry_grants_present(
+    config: *const Config,
+    requirements: *const Requirement,
+    len: usize,
+) -> bool {
+    // SAFETY: table extents are the driver's borrowed configuration inputs.
+    unsafe {
+        (0..len).all(|n| {
+            let r = &*requirements.add(n);
+            hirsel_core_entry_grant(config, r.kind, r.index) != 0
+        })
     }
 }

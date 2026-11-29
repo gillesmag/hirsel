@@ -1,0 +1,14 @@
+pub fn step(memory: List[u64], input: u64) -> (List[u64], u64) {
+    let mut next: List[u64] = clone(memory)
+    let previous = memory[0]
+    next[0] = previous + 7
+    if input == 1 {
+        let values: List[u64] = list.with_capacity(4096)
+        next[0] += list.len(values)
+    }
+    let mut count: u64 = 0
+    while count < input {
+        count += 1
+    }
+    (take next, previous + count)
+}
