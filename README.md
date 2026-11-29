@@ -211,6 +211,7 @@ build against an installed toolchain.
 - [archive](https://github.com/hirsel-lang/archive) (`hirsel.ai/archive`) — reads and writes TAR and ZIP archives with explicit safety limits.
 - [decimal](https://github.com/hirsel-lang/decimal) (`hirsel.ai/decimal`) — exact fixed-point decimal arithmetic with explicit rounding and canonical text codecs.
 - [dns](https://github.com/hirsel-lang/dns) (`hirsel.ai/dns`) provides a bounded DNS wire codec and a UDP resolver client with TCP fallback.
+- [smtp](https://github.com/hirsel-lang/smtp) (`hirsel.ai/smtp`) submits MIME messages over STARTTLS and implicit TLS.
 - [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
 - [snapshot](https://github.com/hirsel-lang/snapshot) (`hirsel.ai/snapshot`) — exact byte snapshot fixtures with a bounded pure unified byte-line diff.
 - [codecs](https://github.com/hirsel-lang/codecs) (`hirsel.ai/av1`, `hirsel.ai/opus`, `hirsel.ai/video_yuv`, `hirsel.ai/h264`, `hirsel.ai/image_core`, `hirsel.ai/image_jpeg`, `hirsel.ai/image_webp`, `hirsel.ai/video_packager`, `hirsel.ai/image_pipeline`, `hirsel.ai/video_thumb`, `hirsel.ai/video_transcode`) — libraries for audio, video and image codecs, processing and media packaging.
