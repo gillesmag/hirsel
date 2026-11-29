@@ -380,6 +380,11 @@ fn message_expired(r: Reader, now: u64) -> bool {
     }
 }
 
+/// Whether the next live read starts at a message boundary with no input.
+pub fn awaiting_message(r: Reader) -> bool {
+    r.cursor == list.len(r.input) && r.message_end == None
+}
+
 /// Decodes bytes already received into scratch. None means the caller must
 /// refill the scratch before polling again. This step never waits on I/O.
 pub fn decode_buffered(mut r: Reader) -> Result[Option[websocket.Event], Error] {
@@ -453,7 +458,7 @@ pub fn settle(mut r: Reader) -> Result[(), Error] {
     Ok(())
 }
 
-/// Called after decode_buffered returns None, which leaves no unread input.
+/// Called when awaiting_message is true or decode_buffered returns None.
 /// Returns the reader's input before waiting for readiness with no buffer,
 /// then checks out an 8192-byte loan for one bounded receive. A receive that
 /// times out before the deadline is stale readiness: its loan returns and the

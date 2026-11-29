@@ -41,6 +41,9 @@ the unread tail, for an owner about to park the reader.
 An incomplete message has a 30-second deadline from its first partial frame.
 Arriving bytes and interleaved controls leave that deadline fixed. Expiry
 returns `Protocol(1001)`.
+`awaiting_message` is true on a live reader when the input is exhausted at a
+message boundary. The reader can refill immediately there. Read-ahead and
+incomplete messages go through the decoder first.
 `decode_buffered` and `refill` separate parsing from socket waits. Assembly
 allocates in the task calling `decode_buffered`. The runner moves the reader to
 its shared transport allocation task for this step, refills in the reader

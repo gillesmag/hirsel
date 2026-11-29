@@ -105,7 +105,7 @@ runner@1/runner/test_l16 src=b62777da802b0c40 sig=7b7c8687c4ea5739 run=4c3ef853c
 runner@1/runner/test_l9p src=01f45e2374cc372d sig=85d9de64b6af53a0 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_l_op src=10630e3be8ec5a88 sig=233620cf3873f2ce run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/test_named_slots src=6748c93b66a96ea9 sig=e2c334a97e337c9b run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/test_pool_releases_cancelled_reader src=afe74d2116703aa5 sig=2631b3f2d32e4fe5 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/test_pool_releases_cancelled_reader src=5d0e5ff872648352 sig=2631b3f2d32e4fe5 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_projection_isolated src=5f50cf40776a8e4b sig=e5df0b4f2edda611 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_query_free_durable_round src=7496ddd42a20a1df sig=499ac54885be4009 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_range_reruns src=5688f7cb0e530f10 sig=2f245c5d799f62bd run=b1818af2b24835d3 bug=- oracle=- rows=pending

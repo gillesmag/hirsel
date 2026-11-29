@@ -289,6 +289,7 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let _ = take other_slot
     let _ = take pooled_task
     let before = store.snapshot(head.db)
+    let settled_version = store.version(before) + 1u64
     let untouched = store.version(before) == 1u64 && result.unwrap(store.get(result.unwrap(
         store.reader(head.db, 0u64)), before, head.h, 0u64)) == None
     let _ = take before
@@ -301,8 +302,10 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     }
     let retry_arg: Bytes = clone(retry_items[0u64].arg)
     let retry_stream = store.StreamId(t: store.keyed_time(head.db), n: 0u64)
-    let committed = pool_retry(mut head, releases, retry_stream, clone(key), clone(retry_arg), 3u64)
-    let replayed = pool_retry(mut head, releases, retry_stream, take key, take retry_arg, 3u64)
+    let committed = pool_retry(mut head, releases, retry_stream, clone(key), clone(retry_arg),
+        settled_version)
+    let replayed = pool_retry(mut head, releases, retry_stream, take key, take retry_arg,
+        settled_version)
     let one_effect = result.unwrap(store.get(result.unwrap(store.reader(head.db, 0u64)),
         store.snapshot(head.db), head.h, 0u64)) == Some(7u32)
     held && slot_returned_once && untouched && committed && replayed && one_effect

@@ -739,7 +739,16 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
         }
         let next: WireInput = loop {
             let end = std.clock.deadline_after_ms(host.mono_ns(clock), config.idle_ms)
-            let packet = loop {
+            let mut refill = std.wsock.awaiting_message(r)
+            let packet: Result[Option[WirePacket], std.wsock.Error] = loop {
+                if refill {
+                    match std.wsock.refill(mut r, At(clock, end)) {
+                        Ok(()) => if host.mono_ns(clock) >= end {
+                            break Error(Network(TimedOut))
+                        },
+                        Error(e) => break Error(e),
+                    }
+                }
                 match channel.try_send(pool, Decode(take r, host.mono_ns(clock), latest.handle(
                     window), take scratch, channel.sender(reply), channel.sender(releases))) {
                     Ok(()) => {},
@@ -757,14 +766,10 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
                 r = take returned
                 scratch = take reservation
                 match take attempted {
-                    Ok(None) => {},
-                    take complete => break take complete,
-                }
-                match std.wsock.refill(mut r, At(clock, end)) {
-                    Ok(()) => if host.mono_ns(clock) >= end {
-                        break Error(Network(TimedOut))
+                    Ok(None) => {
+                        refill = true
                     },
-                    Error(e) => break Error(e),
+                    take complete => break take complete,
                 }
             }
             match take packet {
