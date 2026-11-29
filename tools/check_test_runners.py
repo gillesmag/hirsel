@@ -28,7 +28,7 @@ RUST_IGNORE = re.compile(r'#\[\s*(?:ignore\b|cfg_attr\(\s*[^,]+,\s*ignore\b)')
 RUST_INCLUDE = re.compile(r'\binclude!\(\s*"([^"\n]+\.rs)"\s*\)')
 RUST_PATH = re.compile(r'#\[\s*path\s*=\s*"([^"\n]+)"\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?$')
 PYTHON_TEST = re.compile(r'\bdef\s+test_\w+\s*\(')
-PYTHON_COMMAND = re.compile(r'(?:^[ \t]*(?:- )?|[;&|]\s*)(?:run:\s+|exec\s+)?python(?:3(?:\.\d+)?)?\s+([\w./${}"\'-]+\.py)', re.M)
+PYTHON_COMMAND = re.compile(r'(?:^[ \t]*(?:- )?|[;&|]\s*)(?:run:\s+|exec\s+|run_stage\s+"[^"]*"\s+\d+\s+)?python(?:3(?:\.\d+)?)?\s+([\w./${}"\'-]+\.py)', re.M)
 
 
 def workspace_files(root):
