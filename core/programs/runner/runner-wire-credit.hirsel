@@ -204,12 +204,11 @@ fn plan_credit_raise(window: CallWindow, available: CreditAmount, backing: u64) 
     let wanted = credit_wanted(window)
     let target = credit_min(wanted, window.share)
     let need = credit_head_need(window)
-    let want_room = credit_gap(wanted, held)
-    let hard_room = credit_min(available, want_room)
-    if !credit_within(need, hard_room) || credit_backing(need) > backing {
+    // A queued head may need credit while its predecessor still holds backing.
+    if !credit_within(need, available) || credit_backing(need) > backing {
         return WaitForHead
     }
-    let ordinary = credit_min(credit_gap(target, credit_add(held, need)), credit_left(hard_room,
+    let ordinary = credit_min(credit_gap(target, credit_add(held, need)), credit_left(available,
         need))
     let left = backing - credit_backing(need)
     let byte_room = order.min(ordinary.byte_count, left / 2u64)
@@ -707,8 +706,8 @@ const NO_RECLAIM: ReclaimRoom = ReclaimRoom(place: NO_CREDIT, caller_calls: 0u64
 fn credit_reclaim_room(book: PlaceCredit, epoch: u64, oldest: CreditPeer) -> ReclaimRoom {
     let needed = credit_head_need(oldest.window)
     let held = credit_outstanding(oldest.window)
-    if !credit_within(needed, credit_gap(credit_wanted(oldest.window), held)) || credit_backing(
-        needed) > book.session_max - wire_scratch_held(book, epoch) - credit_backing(held) {
+    if credit_backing(needed) > book.session_max - wire_scratch_held(book, epoch) - credit_backing(
+        held) {
         return NO_RECLAIM
     }
     let place = credit_gap(needed, CreditAmount(calls: book.limit.calls - book.held.calls,

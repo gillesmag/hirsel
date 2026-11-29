@@ -398,7 +398,7 @@ fn consume(mut c: Client, take next: In, visit: EventVisitor) -> Result[bool, Ca
 type Awaited = Position(u64, runner.Kind) | Local(u64) | Nothing
 
 fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor) -> Result[Option[
-    runner.Outcome], CallError] {
+    runner.Outcome], CallError] waits {
     match take f {
         Batch(version, take groups, take done, take local) => {
             let events = if let Some(_) = c.events {
@@ -425,9 +425,15 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
             c.version = version
             return Ok(awaited_reply(mut c, want, take done, take local))
         },
-        Credit(epoch, grant) => wire_client.grant(mut c.window, epoch, grant),
-        WindowRefused(epoch, head, maximum) if epoch == c.window.epoch => return Error(
-            WindowRefused(head, maximum)),
+        Credit(epoch, grant) => {
+            wire_client.grant(mut c.window, epoch, grant)
+            if c.window.grant.calls > c.window.spent_calls || c.window.grant.byte_count >
+                c.window.spent_bytes {
+                let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
+                    wire_client.IDLE_WINDOW)
+                write(mut c, take idle)?
+            }
+        },
         _ => (),
     }
     Ok(None)
@@ -517,17 +523,37 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
     } else {
         36u64
     }) + list.len(arg)
+    let maximum: u64 = int.widen(c.window.frame_max)
+    if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
+        return Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)), int.narrow(
+            int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES))))
+    }
+    let head = wire_client.one_call(amount)
     if !wire_client.can_send(c.window, amount) {
-        let epoch = c.window.epoch
-        let spent_calls = c.window.spent_calls
-        let spent_bytes = c.window.spent_bytes
-        write(mut c, Window(epoch, runner.WindowWant(calls: 1u32, byte_count: amount,
-            head_bytes: int.narrow(amount)), spent_calls, spent_bytes))?
+        let demand = wire_client.report_window(mut c.window, head, head)
+        write(mut c, take demand)?
         while !wire_client.can_send(c.window, amount) {
-            let next = direct(mut c, until, ms, visit)?
-            let _ = step(mut c, take next, Nothing, visit)?
+            let heard: Result[Option[runner.Outcome], CallError] = match direct(mut c, until, ms,
+                visit) {
+                Ok(Credit(epoch, value)) => {
+                    wire_client.grant(mut c.window, epoch, value)
+                    Ok(None)
+                },
+                Ok(WindowRefused(epoch, size, limit)) if epoch == c.window.epoch && size ==
+                    head.head_bytes => Error(WindowRefused(size, limit)),
+                Ok(take next) => step(mut c, take next, Nothing, visit),
+                Error(take why) => Error(take why),
+            }
+            if let Error(take why) = take heard {
+                let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
+                    wire_client.IDLE_WINDOW)
+                let _ = write(mut c, take idle)
+                return Error(take why)
+            }
         }
     }
+    let empty = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW, head)
+    write(mut c, take empty)?
     c.window.spent_calls += 1u64
     c.window.spent_bytes += amount
     if e.local {
@@ -542,7 +568,8 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
             return Error(LocallyUnknown)
         }
         loop {
-            let heard = match direct(mut c, until, ms, visit) {
+            let heard: Result[Option[runner.Outcome], CallError] = match direct(mut c, until, ms,
+                visit) {
                 Ok(take f) => step(mut c, take f, Local(id), visit),
                 Error(_) => Error(Closed),
             }

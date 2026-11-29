@@ -297,8 +297,8 @@ fn secret_client(take d: SecretClient) -> String waits {
     let birth = host.wall_ms(c)
     let mut answered = true
     for p in 0u64 .. 2u64 {
-        runner.wire_client.send_frame(wire, runner.single_call(store.StreamId(t: birth, n: 7u64), p,
-            0u32, 5000u32, u64_bytes(p)))
+        runner.wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), p, 0u32, 5000u32,
+            u64_bytes(p))
         let ok = match runner.wire_client.next(wire) {
             Ok(Batch(_, _, ds, _)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(
                 t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
@@ -390,10 +390,9 @@ fn later(calls: List[Pos], x: Pos) -> bool {
 fn send_call(cn: runner.wire_client.Conn, x: Pos, mut t: Tally) waits {
     let stream: u32 = int.narrow(x.stream)
     let slot: u32 = int.narrow(x.body)
-    let request: runner.Frame = runner.single_call(store.StreamId(t: 0u64, n: int.widen(stream)),
-        x.p, slot, 4294967295u32, u64_bytes(x.k))
     list.push(mut t.pending, clone(x))
-    runner.wire_client.send_frame(cn, take request)
+    runner.wire_client.send_call(cn, store.StreamId(t: 0u64, n: int.widen(stream)), x.p, slot,
+        4294967295u32, u64_bytes(x.k))
 }
 
 fn accept_answer(mut pending: List[Pos], calls: List[Pos], session: u64, answer: runner.Done) ->
@@ -946,8 +945,8 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         status)), c, r, keys, Some(clone(credential)), wire.socket))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE"))
-    runner.wire_client.send_frame(connection, runner.single_call(store.StreamId(t: 0u64, n: 0u64),
-        0u64, 0u32, 10000u32, u64_bytes(9u64)))
+    runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,
+        u64_bytes(9u64))
     let watchdog = host.mono_ns(c) + 5000000000u64
     while let Error(_) = stdout.write(out, "FROZEN?") {
         let now = host.mono_ns(c)

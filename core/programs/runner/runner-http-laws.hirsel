@@ -488,7 +488,7 @@ fn http_law_socket(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes) -
 
 fn http_law_wire(s: wire_client.Conn, stream: store.StreamId, p: u64, index: u32, deadline_ms: u32,
     data: Bytes) -> Outcome waits {
-    wire_client.send_frame(s, single_call(stream, p, index, deadline_ms, clone(data)))
+    wire_client.send_call(s, stream, p, index, deadline_ms, clone(data))
     loop {
         match result.unwrap(wire_client.next(s)) {
             Batch(_, _, take outcomes, _) => {

@@ -304,7 +304,7 @@ fn operate(take demo: Demo) -> Result[runner.Ended, runner.StartError] waits {
 
 fn client_call[R: codec](conn: wire_client.Conn, slot: u32, take arg: Bytes, position: u64) ->
     R waits {
-    wire_client.send_frame(conn, runner.single_call(conn.stream, position, slot, 1000u32, take arg))
+    wire_client.send_call(conn, conn.stream, position, slot, 1000u32, take arg)
     loop {
         match wire_client.next(conn) {
             Ok(Batch(_, _, done, _)) => {

@@ -110,8 +110,8 @@ fn ask(c: Conn, trace: Log[observe.Obs], a: observe_fixture.Request, key: Bytes,
         digest: observe_fixture.digest(key, raw), deadline: deadline, at: at)))
     let mut offset = 0u64
     let stream_number: u32 = int.narrow(result.unwrap(std.codec.take_u64(a.stream, mut offset)))
-    wire_client.send_frame(c.wire, runner.single_call(store.StreamId(t: 0u64, n: int.widen(
-        stream_number)), a.p, wire_client.slot(keys(), key), ms, take raw))
+    wire_client.send_call(c.wire, store.StreamId(t: 0u64, n: int.widen(stream_number)), a.p,
+        wire_client.slot(keys(), key), ms, take raw)
 }
 
 type Got {

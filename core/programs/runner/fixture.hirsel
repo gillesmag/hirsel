@@ -541,8 +541,8 @@ pub fn call[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadl
     }
     let arg = encoded(e.args, a)?
     let p = c.next_p
-    if let Error(_) = channel.send(c.conn.to, Send(runner.single_call(c.conn.stream, p, slot,
-        deadline_ms, take arg))) {
+    if let Error(_) = wire_client.try_send_call(c.conn, c.conn.stream, p, slot, deadline_ms,
+        take arg) {
         return Error(Closed)
     }
     loop {

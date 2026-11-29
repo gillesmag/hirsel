@@ -339,6 +339,25 @@ fn first_lifecycle_reply(take job: (std.wsock.Reader, Sender[u16])) waits {
     }
 }
 
+// Both lifecycle probes send one recovered u64 once the connection is admitted.
+fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Writer,
+    mut outgoing: std.wsock.Outbound, time: Clock, window: wire_client.ClientWindow) waits {
+    let mut credit = window
+    let head = wire_client.one_call(44u64)
+    let demand = wire_client.report_window(mut credit, head, head)
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    let mut payload: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, demand, mut payload))
+    result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
+    while !wire_client.can_send(credit, 44u64) {
+        let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
+            Never))
+        if let Credit(epoch, value) = packet {
+            wire_client.grant(mut credit, epoch, value)
+        }
+    }
+}
+
 fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_keys: List[Bytes],
     socket: std.wsock.Config) -> Result[u64, String] waits {
     let (take input, take output, take encoder, who, stream, window) = result.unwrap(
@@ -349,14 +368,7 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     let mut reader = take input
     let mut writer = take output
     let mut outgoing = take encoder
-    let mut credit = window
-    while !wire_client.can_send(credit, 44u64) {
-        let incoming = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
-            Never))
-        if let Credit(epoch, value) = incoming {
-            wire_client.grant(mut credit, epoch, value)
-        }
-    }
+    request_marker_credit(mut reader, mut writer, mut outgoing, time, window)
     let call = runner.single_call(stream, 0u64, 2u32, 1000u32, u64_arg(0u64))
     let frame_codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut payload: Bytes = list.new()
@@ -736,14 +748,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
         let mut reader = take input
         let mut writer = take output
         let mut outgoing = take encoder
-        let mut credit = window
-        while !wire_client.can_send(credit, 44u64) {
-            let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing,
-                time, Never))
-            if let Credit(epoch, amount) = packet {
-                wire_client.grant(mut credit, epoch, amount)
-            }
-        }
+        request_marker_credit(mut reader, mut writer, mut outgoing, time, window)
         let (arm, held): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
         result.unwrap(channel.send(gates, take arm))
         let codec: std.codec.Codec[runner.Frame] = std.codec.of()

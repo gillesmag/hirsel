@@ -241,8 +241,21 @@ pub fn can_send(window: ClientWindow, amount: u64) -> bool {
         window.spent_bytes && amount + 12u64 <= maximum
 }
 
-fn config_credit_bytes() -> u64 {
-    std.wsock.defaults().max_frame - 12u64
+pub const IDLE_WINDOW: runner.WindowWant = runner.WindowWant(calls: 0u32, byte_count: 0u64,
+    head_bytes: 0u32)
+
+pub fn one_call(amount: u64) -> runner.WindowWant {
+    runner.WindowWant(calls: 1u32, byte_count: amount, head_bytes: int.narrow(amount))
+}
+
+// Report the queue and forfeit any unspent grant beyond the item we will send.
+pub fn report_window(mut w: ClientWindow, want: runner.WindowWant, keep: runner.WindowWant) ->
+    runner.Frame {
+    w.spent_calls = order.max(w.spent_calls, int.saturating_sub(w.grant.calls, int.widen(
+        keep.calls)))
+    w.spent_bytes = order.max(w.spent_bytes, int.saturating_sub(w.grant.byte_count,
+        keep.byte_count))
+    Window(w.epoch, want, w.spent_calls, w.spent_bytes)
 }
 
 pub type Resume: send {
@@ -308,8 +321,7 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let mut w = take output
     let mut out = take outgoing
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
-    let hello: runner.Frame = Hello(take token, wants(keys), runner.WindowWant(
-        calls: runner.CALLS_MAX, byte_count: config_credit_bytes(), head_bytes: 0u32))
+    let hello: runner.Frame = Hello(take token, wants(keys), IDLE_WINDOW)
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, hello, mut b))
     send(mut w, mut out, 2u8, b, c)?
@@ -398,39 +410,49 @@ pub fn send_frame(c: Conn, take f: runner.Frame) -> () waits {
 // from earlier sends. Keep them in wire order for next, try_next or wait.
 pub fn send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
     () waits {
+    result.unwrap(try_send_call(c, name, p, index, ms, take arg))
+}
+
+pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
+    Result[(), std.wsock.Error] waits {
     let amount = 36u64 + list.len(arg)
-    let mut before = cell.get(c.window)
-    if !can_send(before, amount) {
-        let maximum: u64 = int.widen(before.frame_max)
-        if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
-            fail("wire client: call exceeds the frame limit")
+    let mut window = cell.get(c.window)
+    let maximum: u64 = int.widen(window.frame_max)
+    if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
+        return Error(Protocol(1009u16))
+    }
+    let head = one_call(amount)
+    if !can_send(window, amount) {
+        let demand = report_window(mut window, head, head)
+        cell.set(c.window, window)
+        if let Error(_) = channel.send(c.to, Send(take demand)) {
+            return Error(Eof)
         }
-        let head_bytes: u32 = int.narrow(amount)
-        // The new demand is one item. Return the unused credit it cannot spend.
-        before.spent_calls = order.max(before.spent_calls, int.saturating_sub(before.grant.calls,
-            1u64))
-        before.spent_bytes = order.max(before.spent_bytes, int.saturating_sub(
-            before.grant.byte_count, amount))
-        cell.set(c.window, before)
-        send_frame(c, Window(before.epoch, runner.WindowWant(calls: 1u32, byte_count: amount,
-            head_bytes), before.spent_calls, before.spent_bytes))
-        while !can_send(cell.get(c.window), amount) {
+        while !can_send(window, amount) {
             match accept_wire(c, hear_wire(c)) {
-                Some(Gone) => fail("wire client: closed while waiting for call credit"),
-                Some(Got(WindowRefused(epoch, head, _))) if epoch == before.epoch && head ==
-                    head_bytes => fail("wire client: call exceeds the place window"),
+                Some(Gone) => return Error(Eof),
+                Some(Got(WindowRefused(epoch, size, _))) if epoch == window.epoch && size ==
+                    head.head_bytes => return Error(Protocol(1009u16)),
                 Some(take event) => cell.with(c.deferred, take event, fn(mut saved, take item) {
                     deque.push_back(mut saved, take item)
                 }),
                 None => (),
             }
+            window = cell.get(c.window)
         }
     }
-    let mut window = cell.get(c.window)
+    // Withdraw demand before the Call can release backing for a speculative refill.
+    let empty = report_window(mut window, IDLE_WINDOW, head)
+    if let Error(_) = channel.send(c.to, Send(take empty)) {
+        return Error(Eof)
+    }
     window.spent_calls += 1u64
     window.spent_bytes += amount
     cell.set(c.window, window)
-    send_frame(c, runner.single_call(name, p, index, ms, take arg))
+    match channel.send(c.to, Send(runner.single_call(name, p, index, ms, take arg))) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Eof),
+    }
 }
 
 pub fn close(take cn: Conn) -> bool waits {

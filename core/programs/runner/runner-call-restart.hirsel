@@ -588,8 +588,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
-    wire_client.send_frame(connection, runner.single_call(connection.stream, 0u64, wire_client.slot(
-        client_keys(), k_write()), 1000u32, u64_arg(43u64)))
+    wire_client.send_call(connection, connection.stream, 0u64, wire_client.slot(client_keys(),
+        k_write()), 1000u32, u64_arg(43u64))
     match wire_client.next(connection) {
         Ok(Batch(_, _, done, _)) => {
             want(list.len(done) == 1u64 && done[0u64].p == 0u64, "lag: wrong outcome count")
@@ -713,8 +713,8 @@ fn unit_grant(seed: (), unused_handles: Hd, context: runner.TriggerContext) -> R
 
 fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, position: u64,
     arg: u64) -> u64 waits {
-    wire_client.send_frame(client, runner.single_call(client.stream, position, wire_client.slot(
-        ping_keys, key), 1000u32, u64_arg(arg)))
+    wire_client.send_call(client, client.stream, position, wire_client.slot(ping_keys, key),
+        1000u32, u64_arg(arg))
     loop {
         match wire_client.next(client) {
             Ok(Batch(_, _, done, _)) => for item in done {

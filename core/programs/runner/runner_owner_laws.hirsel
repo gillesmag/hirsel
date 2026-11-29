@@ -311,8 +311,7 @@ fn room_law_count(connection: wire_client.Conn, sender: u32, payload: Bytes, mar
 
 fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool waits {
     let stream = store.StreamId(t: host.wall_ms(c), n: 1u64)
-    wire_client.send_frame(connection, single_call(stream, 0u64, 1u32, 2000u32,
-        b"\x05\x00\x00\x00"))
+    wire_client.send_call(connection, stream, 0u64, 1u32, 2000u32, b"\x05\x00\x00\x00")
     for _ in 0u64 .. 8u64 {
         match wire_client.next(connection) {
             Ok(Batch(_, _, done, _)) => {
