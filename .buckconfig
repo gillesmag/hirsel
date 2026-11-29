@@ -28,7 +28,11 @@ threads = 4
 # The daemon otherwise starts one async worker per CPU (24–32 seen per lane).
 num_tokio_workers = 4
 [buck2]
-daemon_idle_timeout_s = 1800
+# Reclaim idle daemons. Buck2 restarts this timer only when a command starts
+# (`inactivity_timeout` in app/buck2_server/src/daemon/server.rs), so it must
+# exceed the longest single command: 1800 s killed the release's PGO+BOLT
+# toolchain bundle build at 30 minutes (run 46258444351).
+daemon_idle_timeout_s = 10800
 digest_algorithms = SHA256
 sqlite_materializer_state = true
 defer_write_actions = true
