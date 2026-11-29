@@ -1,0 +1,330 @@
+// Array-based binary min-heap (demodin-eval heap PROMPT.md): position i has
+// children 2i+1 and 2i+2; entries order by key, then value. Sifts move a hole.
+pub type Entry {
+    key: i64,
+    value: i64
+}
+
+const ZERO: Entry = Entry(key: 0, value: 0)
+
+fn less(a: Entry, b: Entry) -> bool {
+    a.key < b.key || (a.key == b.key && a.value < b.value)
+}
+
+pub type Heap {
+    a: List[Entry]
+}
+
+pub fn new() -> Heap {
+    Heap(a: list.new())
+}
+
+// Floyd's bottom-up construction.
+pub fn build(ks: List[i64], vs: List[i64]) -> Heap {
+    let mut a: List[Entry] = list.with_capacity(list.len(ks))
+    for i in 0u64 .. list.len(ks) {
+        list.push(mut a, Entry(key: ks[i], value: vs[i]))
+    }
+    let mut h = Heap(a: take a)
+    let mut i = list.len(h.a) / 2
+    while i > 0 {
+        i -= 1
+        let e = h.a[i]
+        sift_down(mut h, i, e)
+    }
+    h
+}
+
+pub fn len(h: Heap) -> u64 {
+    list.len(h.a)
+}
+
+pub fn bytes_held(h: Heap) -> u64 {
+    option.unwrap(charge.seq(bytes[Entry], list.capacity(h.a)))
+}
+
+fn sift_down(mut h: Heap, start: u64, e: Entry) {
+    let n = list.len(h.a)
+    let mut i = start
+    loop {
+        let mut c = 2 * i + 1
+        if c >= n {
+            break
+        }
+        if c + 1 < n && less(h.a[c + 1], h.a[c]) {
+            c += 1
+        }
+        if less(h.a[c], e) {
+            h.a[i] = h.a[c]
+            i = c
+        } else {
+            break
+        }
+    }
+    h.a[i] = e
+}
+
+pub fn push(mut h: Heap, key: i64, value: i64) {
+    let e = Entry(key: key, value: value)
+    let mut i = list.len(h.a)
+    list.push(mut h.a, e)
+    while i > 0 {
+        let p = (i - 1) / 2
+        if less(e, h.a[p]) {
+            h.a[i] = h.a[p]
+            i = p
+        } else {
+            break
+        }
+    }
+    h.a[i] = e
+}
+
+pub fn peek(h: Heap) -> Option[Entry] {
+    if list.len(h.a) == 0 {
+        None
+    } else {
+        Some(h.a[0])
+    }
+}
+
+pub fn pop(mut h: Heap) -> Option[Entry] {
+    let last = match list.pop(mut h.a) {
+        Some(e) => e,
+        None => return None
+    }
+    if list.len(h.a) == 0 {
+        return Some(last)
+    }
+    let top = h.a[0]
+    sift_down(mut h, 0, last)
+    Some(top)
+}
+
+pub fn replace_top(mut h: Heap, key: i64, value: i64) -> Option[Entry] {
+    if list.len(h.a) == 0 {
+        push(mut h, key, value)
+        return None
+    }
+    let top = h.a[0]
+    sift_down(mut h, 0, Entry(key: key, value: value))
+    Some(top)
+}
+
+pub fn push_pop(mut h: Heap, key: i64, value: i64) -> Entry {
+    let e = Entry(key: key, value: value)
+    if list.len(h.a) == 0 || !less(h.a[0], e) {
+        return e
+    }
+    let top = h.a[0]
+    sift_down(mut h, 0, e)
+    top
+}
+
+// ---------------------------------------------------------------- cases
+
+fn or_zero(x: Option[Entry]) -> Entry {
+    match x {
+        Some(e) => e,
+        None => ZERO
+    }
+}
+
+fn take_entry(mut acc: u64, j: u64, e: Entry) {
+    let x = int.wrapping_add(support.u(e.key) ^ j, support.u(e.value) ^ (j << 32))
+    support.add(mut acc, x)
+}
+
+fn fold_entry(mut h: u64, x: Option[Entry]) {
+    let e = or_zero(x)
+    support.fold(mut h, support.u(e.key))
+    support.fold(mut h, support.u(e.value))
+}
+
+fn verify_full(mut hp: Heap) -> u64 {
+    let mut h = support.FOLD_INIT
+    let count = len(hp)
+    support.fold(mut h, count)
+    let mut sum = 0u64
+    let mut xr = 0u64
+    for i in 0u64 .. count {
+        let e = hp.a[i]
+        let x = support.mix64(support.u(e.key) ^ support.mix64(support.u(e.value)))
+        sum = int.wrapping_add(sum, x)
+        xr = xr ^ x
+    }
+    support.fold(mut h, sum)
+    support.fold(mut h, xr)
+    let t = peek(hp)
+    support.fold(mut h, support.bit(support.present(t)))
+    if support.present(t) {
+        fold_entry(mut h, t)
+    }
+    let edge: Inline[Entry, 8] = [Entry(key: support.I64_MIN, value: 5), Entry(key: support.I64_MAX,
+        value: 0), Entry(key: support.I64_MIN, value: -5), Entry(key: 0, value: 0), Entry(key:
+        support.I64_MIN, value: -5), Entry(key: -1, value: support.I64_MIN), Entry(key:
+        support.I64_MAX, value: support.I64_MAX), Entry(key: support.I64_MIN, value: support.I64_MIN)]
+    for e in edge {
+        push(mut hp, e.key, e.value)
+    }
+    support.fold(mut h, len(hp))
+    fold_entry(mut h, peek(hp))
+    let takes = support.min(count + 8, 72)
+    for _ in 0u64 .. takes {
+        let popped = pop(mut hp)
+        support.fold(mut h, support.bit(support.present(popped)))
+        fold_entry(mut h, popped)
+    }
+    support.fold(mut h, len(hp))
+    let r = replace_top(mut hp, support.I64_MIN, support.I64_MIN)
+    support.fold(mut h, support.bit(support.present(r)))
+    if support.present(r) {
+        fold_entry(mut h, r)
+    }
+    fold_entry(mut h, replace_top(mut hp, support.I64_MAX, support.I64_MAX))
+    fold_entry(mut h, Some(push_pop(mut hp, support.I64_MIN, support.I64_MIN)))
+    fold_entry(mut h, Some(push_pop(mut hp, support.I64_MAX, support.I64_MAX)))
+    support.fold(mut h, len(hp))
+    if count + 8 <= 72 {
+        while let Some(e) = pop(mut hp) {
+            fold_entry(mut h, Some(e))
+        }
+        support.fold(mut h, len(hp))
+        support.fold(mut h, support.bit(support.present(peek(hp))))
+        support.fold(mut h, support.bit(support.present(pop(mut hp))))
+        fold_entry(mut h, Some(push_pop(mut hp, 3, 4)))
+        support.fold(mut h, len(hp))
+        support.fold(mut h, support.bit(support.present(replace_top(mut hp, 1, 2))))
+        push(mut hp, 1, 1)
+        fold_entry(mut h, pop(mut hp))
+        support.fold(mut h, len(hp))
+    }
+    h
+}
+
+fn random_keys(n: u64) -> List[i64] {
+    let mut ks: List[i64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut ks, support.key_at(i))
+    }
+    ks
+}
+
+fn values_of(ks: List[i64]) -> List[i64] {
+    let mut vs: List[i64] = list.with_capacity(list.len(ks))
+    for i in 0u64 .. list.len(ks) {
+        list.push(mut vs, support.val_of(ks[i]))
+    }
+    vs
+}
+
+pub fn push_random(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let ks = random_keys(n)
+    let vs = values_of(ks)
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for round in 0u64 .. 8 {
+        let mut hp = new()
+        let t0 = support.start(mut g)
+        for i in 0u64 .. n {
+            push(mut hp, ks[i], vs[i])
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, len(hp))
+        fold_entry(mut h, peek(hp))
+        if round == 7 {
+            let v = verify_full(mut hp)
+            support.fold(mut h, v)
+        }
+    }
+    support.Outcome(ops: 8 * n, checksum: acc, verify: h)
+}
+
+pub fn pop_all(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let ks = random_keys(n)
+    let mut hp = build(ks, values_of(ks))
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. n {
+        take_entry(mut acc, j, or_zero(pop(mut hp)))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: n, checksum: acc, verify: verify_full(mut hp))
+}
+
+// hold pops then pushes; replace does both in one sift.
+pub fn hold(n: u64, use_replace: bool, mut g: support.Gate) -> support.Outcome waits {
+    let step = 4096u64
+    let span = n * step
+    let ahead = span / 8 + 1
+    let mut ks: List[i64] = list.with_capacity(n)
+    let mut vs: List[i64] = list.with_capacity(n)
+    let mut nk: List[i64] = list.with_capacity(n)
+    let mut nv: List[i64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        let r = support.rnd(4, i)
+        list.push(mut ks, support.s(r % span))
+        list.push(mut vs, support.s(support.mix64(r) | 1))
+    }
+    for j in 0u64 .. n {
+        let r = support.rnd(5, j)
+        list.push(mut nk, support.s((j + 1) * step + r % ahead))
+        list.push(mut nv, support.s(support.mix64(r) | 1))
+    }
+    let mut hp = build(ks, vs)
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. n {
+        if use_replace {
+            take_entry(mut acc, j, or_zero(replace_top(mut hp, nk[j], nv[j])))
+        } else {
+            take_entry(mut acc, j, or_zero(pop(mut hp)))
+            push(mut hp, nk[j], nv[j])
+        }
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: n, checksum: acc, verify: verify_full(mut hp))
+}
+
+// k-way merge of sorted runs; an entry's value is its run.
+pub fn merge(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let k = support.min(n, 4096)
+    let per = 4 * n / k
+    let mut rk: List[i64] = list.with_capacity(k * per)
+    list.fill(mut rk, k * per, 0)
+    let mut pos: List[u64] = list.with_capacity(k)
+    let mut end: List[u64] = list.with_capacity(k)
+    let mut hp = new()
+    for r in 0u64 .. k {
+        let mut key = support.rnd(6, r) % 1024
+        for i in 0u64 .. per {
+            rk[r * per + i] = support.s(key)
+            key += support.rnd(7, r * per + i) % 1024 + 1
+        }
+        push(mut hp, rk[r * per], support.s(r))
+        list.push(mut pos, r * per + 1)
+        list.push(mut end, (r + 1) * per)
+    }
+    let count = k * per
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. count {
+        let r = support.u(or_zero(peek(hp)).value)
+        let e = if pos[r] < end[r] {
+            let next = replace_top(mut hp, rk[pos[r]], support.s(r))
+            pos[r] += 1
+            next
+        } else {
+            pop(mut hp)
+        }
+        take_entry(mut acc, j, or_zero(e))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: count, checksum: acc, verify: verify_full(mut hp))
+}
+
+pub fn layout(n: u64) -> (u64, u64) {
+    let ks = random_keys(n)
+    let hp = build(ks, values_of(ks))
+    (bytes_held(hp), len(hp))
+}

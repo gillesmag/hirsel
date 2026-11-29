@@ -1,0 +1,366 @@
+// Open addressing with linear probing (demodin-eval hashmap PROMPT.md): one
+// flat table of parallel key and value arrays. Key 0 marks an empty slot except
+// at zero_slot, the slot that holds key 0. Deletion shifts later entries back,
+// so there are no tombstones.
+const HASH: u64 = 0x9E3779B97F4A7C15u64
+
+const NONE: u64 = 0xFFFFFFFFFFFFFFFFu64
+
+pub type Map {
+    keys: List[i64],
+    vals: List[i64],
+    len: u64,
+    shift: u64,
+    mask: u64,
+    zero_slot: u64
+}
+
+fn zeros(n: u64) -> List[i64] {
+    let mut xs: List[i64] = list.with_capacity(n)
+    list.fill(mut xs, n, 0)
+    xs
+}
+
+pub fn new() -> Map {
+    Map(keys: zeros(16), vals: zeros(16), len: 0, shift: 60, mask: 15, zero_slot: NONE)
+}
+
+pub fn bytes_held(m: Map) -> u64 {
+    let k = option.unwrap(charge.seq(bytes[i64], list.capacity(m.keys)))
+    k + option.unwrap(charge.seq(bytes[i64], list.capacity(m.vals)))
+}
+
+fn home(m: Map, k: i64) -> u64 {
+    int.wrapping_mul(support.u(k), HASH) >> m.shift
+}
+
+fn is_empty_slot(m: Map, i: u64) -> bool {
+    m.keys[i] == 0 && i != m.zero_slot
+}
+
+// (true, slot of k) or (false, first empty slot on k's probe sequence).
+fn probe(m: Map, k: i64) -> (bool, u64) {
+    if k == 0 && m.zero_slot != NONE {
+        return (true, m.zero_slot)
+    }
+    let mut i = home(m, k)
+    loop {
+        let kk = m.keys[i]
+        if kk == 0 && i != m.zero_slot {
+            return (false, i)
+        }
+        if kk == k {
+            return (true, i)
+        }
+        i = (i + 1) & m.mask
+    }
+}
+
+fn grow(mut m: Map) {
+    let cap = list.len(m.keys) * 2
+    let old_keys = replace(mut m.keys, zeros(cap))
+    let old_vals = replace(mut m.vals, zeros(cap))
+    let old_zero = m.zero_slot
+    m.zero_slot = NONE
+    m.shift -= 1
+    m.mask = cap - 1
+    for i in 0u64 .. list.len(old_keys) {
+        let k = old_keys[i]
+        if k != 0 || i == old_zero {
+            let (_, slot) = probe(m, k)
+            m.keys[slot] = k
+            m.vals[slot] = old_vals[i]
+            if k == 0 {
+                m.zero_slot = slot
+            }
+        }
+    }
+}
+
+pub fn insert(mut m: Map, k: i64, v: i64) -> bool {
+    let (found, first) = probe(m, k)
+    if found {
+        m.vals[first] = v
+        return false
+    }
+    let mut slot = first
+    if (m.len + 1) * 8 > list.len(m.keys) * 7 {
+        grow(mut m)
+        let (_, again) = probe(m, k)
+        slot = again
+    }
+    m.keys[slot] = k
+    m.vals[slot] = v
+    if k == 0 {
+        m.zero_slot = slot
+    }
+    m.len += 1
+    true
+}
+
+pub fn get(m: Map, k: i64) -> Option[i64] {
+    let (found, slot) = probe(m, k)
+    if found {
+        Some(m.vals[slot])
+    } else {
+        None
+    }
+}
+
+pub fn remove(mut m: Map, k: i64) -> bool {
+    let (found, slot) = probe(m, k)
+    if !found {
+        return false
+    }
+    let mut i = slot
+    if i == m.zero_slot {
+        m.zero_slot = NONE
+    }
+    m.keys[i] = 0
+    let mut j = (i + 1) & m.mask
+    while !is_empty_slot(m, j) {
+        let h = home(m, m.keys[j])
+        if (int.wrapping_sub(j, h) & m.mask) >= (int.wrapping_sub(j, i) & m.mask) {
+            m.keys[i] = m.keys[j]
+            m.vals[i] = m.vals[j]
+            if j == m.zero_slot {
+                m.zero_slot = i
+            }
+            m.keys[j] = 0
+            i = j
+        }
+        j = (j + 1) & m.mask
+    }
+    m.len -= 1
+    true
+}
+
+pub fn scan(m: Map, mut ks: List[i64], mut vs: List[i64]) {
+    list.clear(mut ks)
+    list.clear(mut vs)
+    for i in 0u64 .. list.len(m.keys) {
+        if !is_empty_slot(m, i) {
+            list.push(mut ks, m.keys[i])
+            list.push(mut vs, m.vals[i])
+        }
+    }
+}
+
+// ---------------------------------------------------------------- cases
+
+fn hit_value(mut acc: u64, got: Option[i64]) {
+    match got {
+        Some(v) => support.add(mut acc, int.wrapping_add(support.u(v), 1)),
+        None => {}
+    }
+}
+
+fn fold_get(mut h: u64, m: Map, k: i64) {
+    match get(m, k) {
+        Some(v) => {
+            support.fold(mut h, 1)
+            support.fold(mut h, support.u(v))
+        },
+        None => {
+            support.fold(mut h, 0)
+            support.fold(mut h, 0)
+        }
+    }
+}
+
+fn value_or_zero(got: Option[i64]) -> u64 {
+    match got {
+        Some(v) => support.u(v),
+        None => 0
+    }
+}
+
+fn verify_full(n: u64, mut m: Map) -> u64 {
+    let mut h = support.FOLD_INIT
+    support.fold(mut h, m.len)
+    let mut ks: List[i64] = list.new()
+    let mut vs: List[i64] = list.new()
+    scan(m, mut ks, mut vs)
+    support.fold(mut h, list.len(ks))
+    let mut sum = 0u64
+    let mut xr = 0u64
+    for i in 0u64 .. list.len(ks) {
+        let e = support.mix64(support.u(ks[i]) ^ support.mix64(support.u(vs[i])))
+        sum = int.wrapping_add(sum, e)
+        xr = xr ^ e
+    }
+    support.fold(mut h, sum)
+    support.fold(mut h, xr)
+    for j in 0u64 .. 64 {
+        fold_get(mut h, m, support.key_at(support.rnd(101, j) % (2 * n)))
+    }
+    let edge: Inline[i64, 5] = [0, -1, 1, support.I64_MIN, support.I64_MAX]
+    for k in edge {
+        let got = get(m, k)
+        let present = support.present(got)
+        support.fold(mut h, support.bit(present))
+        support.fold(mut h, value_or_zero(got))
+        if !present {
+            support.fold(mut h, support.bit(insert(mut m, k, 7)))
+            support.fold(mut h, value_or_zero(get(m, k)))
+            support.fold(mut h, support.bit(insert(mut m, k, 9)))
+            support.fold(mut h, value_or_zero(get(m, k)))
+            support.fold(mut h, m.len)
+            support.fold(mut h, support.bit(remove(mut m, k)))
+            support.fold(mut h, support.bit(remove(mut m, k)))
+            support.fold(mut h, support.bit(support.present(get(m, k))))
+        }
+    }
+    support.fold(mut h, m.len)
+    h
+}
+
+fn filled(count: u64) -> Map {
+    let mut m = new()
+    for i in 0u64 .. count {
+        let k = support.key_at(i)
+        let _ = insert(mut m, k, support.val_of(k))
+    }
+    m
+}
+
+pub fn insert_case(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut ks: List[i64] = list.with_capacity(n)
+    let mut vs: List[i64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        let k = support.key_at(i)
+        list.push(mut ks, k)
+        list.push(mut vs, support.val_of(k))
+    }
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for round in 0u64 .. 2 {
+        let mut m = new()
+        let t0 = support.start(mut g)
+        let mut a = 0u64
+        for i in 0u64 .. n {
+            a += support.bit(insert(mut m, ks[i], vs[i]))
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, a)
+        support.fold(mut h, m.len)
+        support.fold(mut h, list.len(m.keys))
+        if round == 1 {
+            let v = verify_full(n, mut m)
+            support.fold(mut h, v)
+        }
+    }
+    support.Outcome(ops: 2 * n, checksum: acc, verify: h)
+}
+
+pub fn get_case(n: u64, hit: bool, mut g: support.Gate) -> support.Outcome waits {
+    let passes = if hit {
+        8u64
+    } else {
+        4u64
+    }
+    let mut m = filled(n)
+    let mut q: List[i64] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        list.push(mut q, if hit {
+            support.key_at(support.rnd(3, j) % n)
+        } else {
+            support.key_at(n + j)
+        })
+    }
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for _ in 0u64 .. passes {
+        for j in 0u64 .. n {
+            hit_value(mut acc, get(m, q[j]))
+        }
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: passes * n, checksum: acc, verify: verify_full(n, mut m))
+}
+
+fn run_ops(mut m: Map, op: List[u8], a: List[i64], b: List[i64]) -> u64 {
+    let mut acc = 0u64
+    for j in 0u64 .. list.len(op) {
+        let o = op[j]
+        if o == 0 {
+            hit_value(mut acc, get(m, a[j]))
+        } else if o == 1 {
+            acc += support.bit(insert(mut m, a[j], b[j]))
+        } else {
+            acc += support.bit(remove(mut m, a[j]))
+        }
+    }
+    acc
+}
+
+pub fn mixed_case(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut m = filled(n)
+    let mut op: List[u8] = list.with_capacity(n)
+    let mut a: List[i64] = list.with_capacity(n)
+    let mut b: List[i64] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        let r = support.rnd(9, j)
+        let p = r % 100
+        list.push(mut a, support.key_at((r >> 8) % (2 * n)))
+        if p < 70 {
+            list.push(mut op, 0)
+            list.push(mut b, 0)
+        } else if p < 85 {
+            list.push(mut op, 1)
+            list.push(mut b, support.s(support.mix64(r) | 1))
+        } else {
+            list.push(mut op, 2)
+            list.push(mut b, 0)
+        }
+    }
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for _ in 0u64 .. 4 {
+        support.add(mut acc, run_ops(mut m, op, a, b))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: 4 * n, checksum: acc, verify: verify_full(n, mut m))
+}
+
+pub fn churn_case(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut m = new()
+    let domain = support.max(n / 4, 1)
+    let count = 2 * n
+    let mut op: List[u8] = list.with_capacity(count)
+    let mut a: List[i64] = list.with_capacity(count)
+    let mut b: List[i64] = list.with_capacity(count)
+    for j in 0u64 .. count {
+        let r = support.rnd(10, j)
+        let p = r % 100
+        let grow_phase = (j * 8 / count) % 2 == 0
+        let insert_below = if grow_phase {
+            75u64
+        } else {
+            5u64
+        }
+        list.push(mut a, support.key_at((r >> 8) % domain))
+        if p < insert_below {
+            list.push(mut op, 1)
+            list.push(mut b, support.s(support.mix64(r) | 1))
+        } else if p < 80 {
+            list.push(mut op, 2)
+            list.push(mut b, 0)
+        } else {
+            list.push(mut op, 0)
+            list.push(mut b, 0)
+        }
+    }
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for _ in 0u64 .. 2 {
+        support.add(mut acc, run_ops(mut m, op, a, b))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: 2 * count, checksum: acc, verify: verify_full(n, mut m))
+}
+
+pub fn layout(n: u64) -> (u64, u64) {
+    let m = filled(n)
+    (bytes_held(m), m.len)
+}

@@ -1,0 +1,504 @@
+// Disjoint-set forest (demodin-eval unionfind PROMPT.md) in one flat i32 array:
+// a root holds minus its set size, any other element its parent. Union by
+// size, path halving.
+pub type Uf {
+    data: List[i32],
+    sets: u32
+}
+
+pub fn new(n: u32) -> Uf {
+    let mut data: List[i32] = list.with_capacity(int.widen(n))
+    list.fill(mut data, int.widen(n), -1)
+    Uf(data: take data, sets: n)
+}
+
+pub fn len(uf: Uf) -> u32 {
+    int.narrow(list.len(uf.data))
+}
+
+pub fn bytes_held(uf: Uf) -> u64 {
+    option.unwrap(charge.seq(bytes[i32], list.capacity(uf.data)))
+}
+
+fn index(p: i32) -> u32 {
+    int.truncate(p)
+}
+
+fn link(x: u32) -> i32 {
+    int.truncate(x)
+}
+
+pub fn parent(uf: Uf, x: u32) -> u32 {
+    let p = uf.data[x]
+    if p < 0 {
+        x
+    } else {
+        index(p)
+    }
+}
+
+pub fn find(mut uf: Uf, start: u32) -> u32 {
+    let mut x = start
+    loop {
+        let p = uf.data[x]
+        if p < 0 {
+            return x
+        }
+        let gp = uf.data[index(p)]
+        if gp < 0 {
+            return index(p)
+        }
+        uf.data[x] = gp
+        x = index(gp)
+    }
+}
+
+pub fn union(mut uf: Uf, a: u32, b: u32) -> bool {
+    let mut ra = find(mut uf, a)
+    let mut rb = find(mut uf, b)
+    if ra == rb {
+        return false
+    }
+    if uf.data[ra] > uf.data[rb] {
+        let t = ra
+        ra = rb
+        rb = t
+    }
+    uf.data[ra] += uf.data[rb]
+    uf.data[rb] = link(ra)
+    uf.sets -= 1
+    true
+}
+
+pub fn connected(mut uf: Uf, a: u32, b: u32) -> bool {
+    find(mut uf, a) == find(mut uf, b)
+}
+
+pub fn set_size(mut uf: Uf, x: u32) -> u32 {
+    let r = find(mut uf, x)
+    index(-uf.data[r])
+}
+
+// ---------------------------------------------------------------- cases
+
+fn pair_at(salt: u64, j: u64, m: u64) -> (u32, u32) {
+    let r = support.rnd(salt, j)
+    (int.narrow((r & 0xFFFFFFFFu64) % m), int.narrow((r >> 32) % m))
+}
+
+fn tag(j: u64) -> u64 {
+    (j & 1023) + 1
+}
+
+fn permutation(m: u64, salt: u64) -> List[u32] {
+    let mut p: List[u32] = list.with_capacity(m)
+    for i in 0u64 .. m {
+        list.push(mut p, int.narrow(i))
+    }
+    let mut i = m
+    while i > 1 {
+        let k = support.rnd(salt, i - 1) % i
+        let t = p[i - 1]
+        p[i - 1] = p[k]
+        p[k] = t
+        i -= 1
+    }
+    p
+}
+
+// (root, depth) through parent() only.
+fn walk_root(uf: Uf, x: u32) -> (u32, u32) {
+    let mut y = x
+    let mut d = 0u32
+    loop {
+        let p = parent(uf, y)
+        if p == y {
+            return (y, d)
+        }
+        d += 1
+        y = p
+    }
+}
+
+fn verify_fresh() -> u64 {
+    let mut h = support.FOLD_INIT
+    let e = new(0)
+    support.fold(mut h, int.widen(len(e)))
+    support.fold(mut h, int.widen(e.sets))
+    let mut one = new(1)
+    support.fold(mut h, int.widen(len(one)))
+    support.fold(mut h, int.widen(one.sets))
+    support.fold(mut h, support.bit(find(mut one, 0) == 0))
+    support.fold(mut h, support.bit(parent(one, 0) == 0))
+    support.fold(mut h, int.widen(set_size(mut one, 0)))
+    support.fold(mut h, support.bit(connected(mut one, 0, 0)))
+    support.fold(mut h, support.bit(union(mut one, 0, 0)))
+    support.fold(mut h, int.widen(one.sets))
+    let c = 1000u32
+    for dir in 0u32 .. 2 {
+        let mut ch = new(c)
+        for k in 0u32 .. c - 1 {
+            let i = if dir == 0 {
+                k
+            } else {
+                c - 2 - k
+            }
+            support.fold(mut h, support.bit(union(mut ch, i, i + 1)))
+        }
+        support.fold(mut h, int.widen(ch.sets))
+        support.fold(mut h, support.bit(union(mut ch, 0, c - 1)))
+        support.fold(mut h, support.bit(union(mut ch, c / 2, c / 3)))
+        support.fold(mut h, int.widen(set_size(mut ch, c - 1)))
+        support.fold(mut h, support.bit(connected(mut ch, 0, c - 1)))
+        support.fold(mut h, int.widen(ch.sets))
+    }
+    let b = 1024u32
+    let mut bt = new(b)
+    let mut s = 1u32
+    while s < b {
+        let mut i = 0u32
+        while i + s < b {
+            let (ra, _) = walk_root(bt, i)
+            let (rb, _) = walk_root(bt, i + s)
+            support.fold(mut h, support.bit(union(mut bt, ra, rb)))
+            i += 2 * s
+        }
+        support.fold(mut h, int.widen(bt.sets))
+        s *= 2
+    }
+    let mut deep = 0u32
+    let mut dmax = 0u32
+    for x in 0u32 .. b {
+        let (_, d) = walk_root(bt, x)
+        if d > dmax {
+            dmax = d
+            deep = x
+        }
+    }
+    if dmax >= 2 {
+        let _ = find(mut bt, deep)
+    }
+    support.fold(mut h, int.widen(set_size(mut bt, deep)))
+    support.fold(mut h, support.bit(connected(mut bt, 0, b - 1)))
+    support.fold(mut h, support.bit(union(mut bt, b - 1, 0)))
+    support.fold(mut h, int.widen(bt.sets))
+    h
+}
+
+fn verify_full(mut uf: Uf) -> u64 {
+    let mut h = support.FOLD_INIT
+    let m = len(uf)
+    let mw: u64 = int.widen(m)
+    support.fold(mut h, mw)
+    support.fold(mut h, int.widen(uf.sets))
+    let mut root: List[u32] = list.with_capacity(mw)
+    let mut deep = 0u32
+    let mut dmax = 0u32
+    for x in 0u32 .. m {
+        let (r, d) = walk_root(uf, x)
+        list.push(mut root, r)
+        if d > dmax {
+            dmax = d
+            deep = x
+        }
+    }
+    if dmax >= 2 {
+        let _ = find(mut uf, deep)
+    }
+    let mut cnt: List[u32] = list.with_capacity(mw)
+    list.fill(mut cnt, mw, 0)
+    let mut low: List[u32] = list.with_capacity(mw)
+    list.fill(mut low, mw, 0)
+    for x in 0u32 .. m {
+        let f = find(mut uf, x)
+        if cnt[f] == 0 {
+            low[f] = x
+        }
+        cnt[f] += 1
+    }
+    for x in 0u64 .. mw {
+        support.fold(mut h, int.widen(low[root[x]]))
+    }
+    for j in 0u64 .. support.min(mw, 65536) {
+        let (a, b) = pair_at(11, j, mw)
+        support.fold(mut h, int.widen(set_size(mut uf, a)))
+        support.fold(mut h, support.bit(connected(mut uf, a, b)))
+        let l = low[root[b]]
+        let _ = connected(mut uf, l, b)
+        support.fold(mut h, int.widen(l))
+    }
+    if m > 0 {
+        support.fold(mut h, support.bit(connected(mut uf, 0, m - 1)))
+        support.fold(mut h, support.bit(union(mut uf, m - 1, m - 1)))
+        support.fold(mut h, int.widen(uf.sets))
+    }
+    support.fold(mut h, verify_fresh())
+    h
+}
+
+fn size32(n: u64) -> u32 {
+    int.narrow(n)
+}
+
+pub fn random_unions(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut pa: List[u32] = list.with_capacity(n)
+    let mut pb: List[u32] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        let (a, b) = pair_at(1, j, n)
+        list.push(mut pa, a)
+        list.push(mut pb, b)
+    }
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for round in 0u64 .. 4 {
+        let mut uf = new(size32(n))
+        let t0 = support.start(mut g)
+        let mut s = 0u64
+        for j in 0u64 .. n {
+            if union(mut uf, pa[j], pb[j]) {
+                s += tag(j)
+            }
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, s)
+        support.add(mut acc, int.widen(uf.sets))
+        if round == 3 {
+            let v = verify_full(mut uf)
+            support.fold(mut h, v)
+        }
+    }
+    support.Outcome(ops: 4 * n, checksum: acc, verify: h)
+}
+
+pub fn find_deep(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let cap = support.max(n / 16, 1)
+    let p = permutation(n, 3)
+    let mut q: List[u32] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        list.push(mut q, int.narrow(support.rnd(4, j) % n))
+    }
+    let mut r: List[u32] = list.with_capacity(n)
+    list.fill(mut r, n, 0)
+    let mut cur: List[u32] = list.with_capacity(n)
+    list.fill(mut cur, n, 0)
+    let mut low: List[u32] = list.with_capacity(n)
+    list.fill(mut low, n, 0)
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for round in 0u64 .. 7 {
+        let mut uf = new(size32(n))
+        list.copy_from_slice(mut cur, 0, p)
+        let mut s = 1u64
+        while s < cap {
+            let mut i = 0u64
+            while i + s < n {
+                let ra = cur[i]
+                let _ = union(mut uf, ra, cur[i + s])
+                cur[i] = parent(uf, ra)
+                i += 2 * s
+            }
+            s *= 2
+        }
+        let t0 = support.start(mut g)
+        for j in 0u64 .. n {
+            r[j] = find(mut uf, q[j])
+        }
+        support.stop(mut g, t0)
+        let mut x = n
+        while x > 0 {
+            let f = find(mut uf, size32(x - 1))
+            low[f] = size32(x - 1)
+            x -= 1
+        }
+        for j in 0u64 .. n {
+            let lw: u64 = int.widen(low[r[j]])
+            support.add(mut acc, lw ^ (j & 1023))
+        }
+        support.add(mut acc, int.widen(uf.sets))
+        if round == 6 {
+            let v = verify_full(mut uf)
+            support.fold(mut h, v)
+        }
+    }
+    support.Outcome(ops: 7 * n, checksum: acc, verify: h)
+}
+
+pub fn percolation(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut w = 1u64
+    while (w + 1) * (w + 1) <= n / 2 {
+        w += 1
+    }
+    let cells = w * w
+    let top = size32(cells)
+    let bottom = size32(cells + 1)
+    let order = permutation(cells, 10)
+    let mut open: List[bool] = list.with_capacity(cells)
+    list.fill(mut open, cells, false)
+    let mut op: List[u8] = list.new()
+    let mut a: List[u32] = list.new()
+    let mut b: List[u32] = list.new()
+    for k in 0u64 .. cells {
+        let c: u64 = int.widen(order[k])
+        let row = c / w
+        let col = c % w
+        open[c] = true
+        if row == 0 {
+            list.push(mut op, 0)
+            list.push(mut a, size32(c))
+            list.push(mut b, top)
+        }
+        if row + 1 == w {
+            list.push(mut op, 0)
+            list.push(mut a, size32(c))
+            list.push(mut b, bottom)
+        }
+        let nb: Inline[u64, 4] = [int.wrapping_sub(c, w), c + w, int.wrapping_sub(c, 1), c + 1]
+        let ok: Inline[bool, 4] = [row > 0, row + 1 < w, col > 0, col + 1 < w]
+        for e in 0u64 .. 4 {
+            if ok[e] && open[nb[e]] {
+                list.push(mut op, 0)
+                list.push(mut a, size32(c))
+                list.push(mut b, size32(nb[e]))
+            }
+        }
+        if (k + 1) % w == 0 {
+            list.push(mut op, 1)
+            list.push(mut a, top)
+            list.push(mut b, bottom)
+        }
+    }
+    let count = list.len(op)
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for round in 0u64 .. 6 {
+        let mut uf = new(size32(cells + 2))
+        let t0 = support.start(mut g)
+        let mut s = 0u64
+        for j in 0u64 .. count {
+            let yes = if op[j] == 0 {
+                union(mut uf, a[j], b[j])
+            } else {
+                connected(mut uf, a[j], b[j])
+            }
+            if yes {
+                s += tag(j)
+            }
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, s)
+        support.add(mut acc, int.widen(uf.sets))
+        if round == 5 {
+            let v = verify_full(mut uf)
+            support.fold(mut h, v)
+        }
+    }
+    support.Outcome(ops: 6 * count, checksum: acc, verify: h)
+}
+
+fn forests(count: u64, v: u64) -> List[Uf] {
+    let mut ufs: List[Uf] = list.with_capacity(count)
+    for _ in 0u64 .. count {
+        list.push(mut ufs, new(size32(v)))
+    }
+    ufs
+}
+
+pub fn kruskal_small(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let v = support.min(n, 4096)
+    let e = 4 * v
+    let graphs = support.max(n / e, 1)
+    let count = graphs * e
+    let mut ea: List[u32] = list.with_capacity(count)
+    let mut eb: List[u32] = list.with_capacity(count)
+    for j in 0u64 .. count {
+        let (a, b) = pair_at(12, j, v)
+        list.push(mut ea, a)
+        list.push(mut eb, b)
+    }
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for pass in 0u64 .. 20 {
+        let mut ufs = forests(graphs, v)
+        let t0 = support.start(mut g)
+        let mut s = 0u64
+        for gi in 0u64 .. graphs {
+            for j in gi * e .. (gi + 1) * e {
+                if union(mut ufs[gi], ea[j], eb[j]) {
+                    s += tag(j)
+                }
+            }
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, s)
+        for gi in 0u64 .. graphs {
+            support.add(mut acc, int.widen(ufs[gi].sets))
+        }
+        if pass == 19 {
+            let vf = verify_full(mut ufs[graphs - 1])
+            support.fold(mut h, vf)
+        }
+    }
+    support.Outcome(ops: 20 * count, checksum: acc, verify: h)
+}
+
+pub fn mixed_small(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let v = support.min(n, 65536)
+    let e = 2 * v
+    let streams = support.max(n / e, 1)
+    let count = streams * e
+    let mut op: List[u8] = list.with_capacity(count)
+    let mut a: List[u32] = list.with_capacity(count)
+    let mut b: List[u32] = list.with_capacity(count)
+    for j in 0u64 .. count {
+        let x = support.rnd(13, j)
+        let pc = x % 100
+        list.push(mut a, size32((x >> 8) % v))
+        list.push(mut b, size32((x >> 36) % v))
+        list.push(mut op, if pc < 40 {
+            0u8
+        } else if pc < 90 {
+            1u8
+        } else {
+            2u8
+        })
+    }
+    let mut acc = 0u64
+    let mut h = support.FOLD_INIT
+    for pass in 0u64 .. 10 {
+        let mut ufs = forests(streams, v)
+        let t0 = support.start(mut g)
+        let mut s = 0u64
+        for si in 0u64 .. streams {
+            for j in si * e .. (si + 1) * e {
+                let o = op[j]
+                if o == 0 {
+                    if union(mut ufs[si], a[j], b[j]) {
+                        s += tag(j)
+                    }
+                } else if o == 1 {
+                    if connected(mut ufs[si], a[j], b[j]) {
+                        s += tag(j)
+                    }
+                } else {
+                    let size: u64 = int.widen(set_size(mut ufs[si], a[j]))
+                    s += size ^ (j & 1023)
+                }
+            }
+        }
+        support.stop(mut g, t0)
+        support.add(mut acc, s)
+        for si in 0u64 .. streams {
+            support.add(mut acc, int.widen(ufs[si].sets))
+        }
+        if pass == 9 {
+            let vf = verify_full(mut ufs[streams - 1])
+            support.fold(mut h, vf)
+        }
+    }
+    support.Outcome(ops: 10 * count, checksum: acc, verify: h)
+}
+
+pub fn layout(n: u64) -> (u64, u64) {
+    let uf = new(size32(n))
+    (bytes_held(uf), int.widen(len(uf)))
+}

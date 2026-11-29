@@ -1,0 +1,122 @@
+// usage: structures <structure> <case> <n> <gate>
+// <gate> names a file in the granted directory; each timed region prints READY,
+// reads one gate byte, runs, prints DONE <ns> and reads one more. The last line
+// is RESULT <ops> <checksum> <verify>, or LAYOUT <bytes> <entries> for layout.
+fn layout(structure: View[String], n: u64) -> (u64, u64) {
+    if structure == "hashmap" {
+        return hash_map.layout(n)
+    }
+    if structure == "heap" {
+        return binary_heap.layout(n)
+    }
+    if structure == "unionfind" {
+        return union_find.layout(n)
+    }
+    if structure == "btree" {
+        return b_tree.layout(n)
+    }
+    fail("unknown structure")
+}
+
+fn run(structure: View[String], case: View[String], n: u64, mut g: support.Gate) -> support.Outcome waits {
+    if structure == "hashmap" {
+        if case == "get_hit" {
+            return hash_map.get_case(n, true, mut g)
+        }
+        if case == "get_miss" {
+            return hash_map.get_case(n, false, mut g)
+        }
+        if case == "insert" {
+            return hash_map.insert_case(n, mut g)
+        }
+        if case == "mixed" {
+            return hash_map.mixed_case(n, mut g)
+        }
+        if case == "churn" {
+            return hash_map.churn_case(n, mut g)
+        }
+    }
+    if structure == "heap" {
+        if case == "hold" {
+            return binary_heap.hold(n, false, mut g)
+        }
+        if case == "replace" {
+            return binary_heap.hold(n, true, mut g)
+        }
+        if case == "push_random" {
+            return binary_heap.push_random(n, mut g)
+        }
+        if case == "pop_all" {
+            return binary_heap.pop_all(n, mut g)
+        }
+        if case == "merge" {
+            return binary_heap.merge(n, mut g)
+        }
+    }
+    if structure == "unionfind" {
+        if case == "find_deep" {
+            return union_find.find_deep(n, mut g)
+        }
+        if case == "random_unions" {
+            return union_find.random_unions(n, mut g)
+        }
+        if case == "percolation" {
+            return union_find.percolation(n, mut g)
+        }
+        if case == "kruskal_small" {
+            return union_find.kruskal_small(n, mut g)
+        }
+        if case == "mixed_small" {
+            return union_find.mixed_small(n, mut g)
+        }
+    }
+    if structure == "btree" {
+        if case == "get_hit" {
+            return b_tree.get_hit(n, mut g)
+        }
+        if case == "insert_random" {
+            return b_tree.insert_random(n, mut g)
+        }
+        if case == "range_short" {
+            return b_tree.range_short(n, mut g)
+        }
+        if case == "delete_random" {
+            return b_tree.delete_random(n, mut g)
+        }
+        if case == "mixed" {
+            return b_tree.mixed(n, mut g)
+        }
+    }
+    fail("unknown case")
+}
+
+pub fn main(argv: Args, out: Stdout, dir: Dir, clock: Clock) -> Result[(), Exit] waits {
+    let structure = option.unwrap(args.get(argv, 0))
+    let case = option.unwrap(args.get(argv, 1))
+    let count = option.unwrap(args.get(argv, 2))
+    let n: u64 = result.unwrap(int.parse(count))
+    if n == 0 {
+        fail("n must be at least 1")
+    }
+    let mut line = string.new()
+    if case == "layout" {
+        let (held, entries) = layout(structure, n)
+        string.push(mut line, "LAYOUT ")
+        string.push_u64(mut line, held)
+        string.push(mut line, " ")
+        string.push_u64(mut line, entries)
+    } else {
+        let name = option.unwrap(args.get(argv, 3))
+        let mut g = support.gate(dir, name, out, clock)
+        let o = run(structure, case, n, mut g)
+        string.push(mut line, "RESULT ")
+        string.push_u64(mut line, o.ops)
+        string.push(mut line, " ")
+        string.push_u64(mut line, o.checksum)
+        string.push(mut line, " ")
+        string.push_u64(mut line, o.verify)
+    }
+    string.push(mut line, "\n")
+    result.unwrap(stdout.write(out, line))
+    Ok(())
+}

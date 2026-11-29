@@ -1,0 +1,569 @@
+// Classic B-tree of minimum degree 16 (demodin-eval btree PROMPT.md, CLRS 18):
+// entries in every node, entries and child links inline, nodes in one arena
+// with a free list, no sibling or parent links.
+const MAX_KEYS: u64 = 31
+
+const MIN_KEYS: u64 = 15
+
+const NONE: u32 = 0xFFFFFFFFu32
+
+type Node {
+    keys: Inline[i64, 31],
+    vals: Inline[i64, 31],
+    children: Inline[u32, 32],
+    n: u32,
+    leaf: bool
+}
+
+pub type Kv {
+    key: i64,
+    value: i64
+}
+
+pub type BTree {
+    nodes: List[Node],
+    free: List[u32],
+    root: u32,
+    len: u64,
+    height: u64
+}
+
+pub fn new() -> BTree {
+    BTree(nodes: list.new(), free: list.new(), root: NONE, len: 0, height: 0)
+}
+
+pub fn bytes_held(t: BTree) -> u64 {
+    let nodes = option.unwrap(charge.seq(bytes[Node], list.capacity(t.nodes)))
+    nodes + option.unwrap(charge.seq(bytes[u32], list.capacity(t.free)))
+}
+
+fn count(t: BTree, x: u32) -> u64 {
+    int.widen(t.nodes[x].n)
+}
+
+fn alloc(mut t: BTree, leaf: bool) -> u32 {
+    let node = Node(keys: [0; 31], vals: [0; 31], children: [0; 32], n: 0, leaf: leaf)
+    match list.pop(mut t.free) {
+        Some(i) => {
+            t.nodes[i] = node
+            i
+        },
+        None => {
+            list.push(mut t.nodes, node)
+            int.narrow(list.len(t.nodes) - 1)
+        }
+    }
+}
+
+// First position whose key is not below k.
+fn lower_bound(t: BTree, x: u32, k: i64) -> u64 {
+    let mut lo = 0u64
+    let mut hi = count(t, x)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if t.nodes[x].keys[mid] < k {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+pub fn get(t: BTree, k: i64) -> Option[i64] {
+    let mut x = t.root
+    if x == NONE {
+        return None
+    }
+    loop {
+        let i = lower_bound(t, x, k)
+        if i < count(t, x) && t.nodes[x].keys[i] == k {
+            return Some(t.nodes[x].vals[i])
+        }
+        if t.nodes[x].leaf {
+            return None
+        }
+        x = t.nodes[x].children[i]
+    }
+}
+
+fn split_child(mut t: BTree, x: u32, i: u64) {
+    let y = t.nodes[x].children[i]
+    let leaf = t.nodes[y].leaf
+    let z = alloc(mut t, leaf)
+    for j in 0u64 .. MIN_KEYS {
+        t.nodes[z].keys[j] = t.nodes[y].keys[j + MIN_KEYS + 1]
+        t.nodes[z].vals[j] = t.nodes[y].vals[j + MIN_KEYS + 1]
+    }
+    if !leaf {
+        for j in 0u64 .. MIN_KEYS + 1 {
+            t.nodes[z].children[j] = t.nodes[y].children[j + MIN_KEYS + 1]
+        }
+    }
+    t.nodes[z].n = 15
+    t.nodes[y].n = 15
+    let n = count(t, x)
+    let mut j = n
+    while j > i {
+        t.nodes[x].keys[j] = t.nodes[x].keys[j - 1]
+        t.nodes[x].vals[j] = t.nodes[x].vals[j - 1]
+        t.nodes[x].children[j + 1] = t.nodes[x].children[j]
+        j -= 1
+    }
+    t.nodes[x].keys[i] = t.nodes[y].keys[MIN_KEYS]
+    t.nodes[x].vals[i] = t.nodes[y].vals[MIN_KEYS]
+    t.nodes[x].children[i + 1] = z
+    t.nodes[x].n = int.narrow(n + 1)
+}
+
+pub fn insert(mut t: BTree, k: i64, v: i64) -> bool {
+    if t.root == NONE {
+        let r = alloc(mut t, true)
+        t.nodes[r].keys[0] = k
+        t.nodes[r].vals[0] = v
+        t.nodes[r].n = 1
+        t.root = r
+        t.len = 1
+        t.height = 1
+        return true
+    }
+    if count(t, t.root) == MAX_KEYS {
+        let s = alloc(mut t, false)
+        t.nodes[s].children[0] = t.root
+        t.root = s
+        split_child(mut t, s, 0)
+        t.height += 1
+    }
+    let mut x = t.root
+    loop {
+        let mut i = lower_bound(t, x, k)
+        let n = count(t, x)
+        if i < n && t.nodes[x].keys[i] == k {
+            t.nodes[x].vals[i] = v
+            return false
+        }
+        if t.nodes[x].leaf {
+            let mut j = n
+            while j > i {
+                t.nodes[x].keys[j] = t.nodes[x].keys[j - 1]
+                t.nodes[x].vals[j] = t.nodes[x].vals[j - 1]
+                j -= 1
+            }
+            t.nodes[x].keys[i] = k
+            t.nodes[x].vals[i] = v
+            t.nodes[x].n = int.narrow(n + 1)
+            t.len += 1
+            return true
+        }
+        let c = t.nodes[x].children[i]
+        if count(t, c) == MAX_KEYS {
+            split_child(mut t, x, i)
+            let median = t.nodes[x].keys[i]
+            if k == median {
+                t.nodes[x].vals[i] = v
+                return false
+            }
+            if k > median {
+                i += 1
+            }
+        }
+        x = t.nodes[x].children[i]
+    }
+}
+
+// Merge child i+1 of x and the separator key i into child i.
+fn merge(mut t: BTree, x: u32, i: u64) {
+    let l = t.nodes[x].children[i]
+    let r = t.nodes[x].children[i + 1]
+    let ln = count(t, l)
+    let rn = count(t, r)
+    t.nodes[l].keys[ln] = t.nodes[x].keys[i]
+    t.nodes[l].vals[ln] = t.nodes[x].vals[i]
+    for j in 0u64 .. rn {
+        t.nodes[l].keys[ln + 1 + j] = t.nodes[r].keys[j]
+        t.nodes[l].vals[ln + 1 + j] = t.nodes[r].vals[j]
+    }
+    if !t.nodes[l].leaf {
+        for j in 0u64 .. rn + 1 {
+            t.nodes[l].children[ln + 1 + j] = t.nodes[r].children[j]
+        }
+    }
+    t.nodes[l].n = int.narrow(ln + 1 + rn)
+    let n = count(t, x)
+    for j in i .. n - 1 {
+        t.nodes[x].keys[j] = t.nodes[x].keys[j + 1]
+        t.nodes[x].vals[j] = t.nodes[x].vals[j + 1]
+        t.nodes[x].children[j + 1] = t.nodes[x].children[j + 2]
+    }
+    t.nodes[x].n = int.narrow(n - 1)
+    list.push(mut t.free, r)
+}
+
+// Restore the minimum of child i of x after a removal below it.
+fn fix_child(mut t: BTree, x: u32, i: u64) {
+    let c = t.nodes[x].children[i]
+    if count(t, c) >= MIN_KEYS {
+        return
+    }
+    let n = count(t, x)
+    let leaf = t.nodes[c].leaf
+    if i > 0 && count(t, t.nodes[x].children[i - 1]) > MIN_KEYS {
+        let l = t.nodes[x].children[i - 1]
+        let cn = count(t, c)
+        let ln = count(t, l)
+        let mut j = cn
+        while j > 0 {
+            t.nodes[c].keys[j] = t.nodes[c].keys[j - 1]
+            t.nodes[c].vals[j] = t.nodes[c].vals[j - 1]
+            j -= 1
+        }
+        if !leaf {
+            let mut q = cn + 1
+            while q > 0 {
+                t.nodes[c].children[q] = t.nodes[c].children[q - 1]
+                q -= 1
+            }
+            t.nodes[c].children[0] = t.nodes[l].children[ln]
+        }
+        t.nodes[c].keys[0] = t.nodes[x].keys[i - 1]
+        t.nodes[c].vals[0] = t.nodes[x].vals[i - 1]
+        t.nodes[x].keys[i - 1] = t.nodes[l].keys[ln - 1]
+        t.nodes[x].vals[i - 1] = t.nodes[l].vals[ln - 1]
+        t.nodes[l].n = int.narrow(ln - 1)
+        t.nodes[c].n = int.narrow(cn + 1)
+    } else if i < n && count(t, t.nodes[x].children[i + 1]) > MIN_KEYS {
+        let r = t.nodes[x].children[i + 1]
+        let cn = count(t, c)
+        let rn = count(t, r)
+        t.nodes[c].keys[cn] = t.nodes[x].keys[i]
+        t.nodes[c].vals[cn] = t.nodes[x].vals[i]
+        if !leaf {
+            t.nodes[c].children[cn + 1] = t.nodes[r].children[0]
+        }
+        t.nodes[x].keys[i] = t.nodes[r].keys[0]
+        t.nodes[x].vals[i] = t.nodes[r].vals[0]
+        for j in 0u64 .. rn - 1 {
+            t.nodes[r].keys[j] = t.nodes[r].keys[j + 1]
+            t.nodes[r].vals[j] = t.nodes[r].vals[j + 1]
+        }
+        if !leaf {
+            for j in 0u64 .. rn {
+                t.nodes[r].children[j] = t.nodes[r].children[j + 1]
+            }
+        }
+        t.nodes[r].n = int.narrow(rn - 1)
+        t.nodes[c].n = int.narrow(cn + 1)
+    } else if i < n {
+        merge(mut t, x, i)
+    } else {
+        merge(mut t, x, i - 1)
+    }
+}
+
+fn remove_max(mut t: BTree, x: u32) -> Kv {
+    let n = count(t, x)
+    if t.nodes[x].leaf {
+        t.nodes[x].n = int.narrow(n - 1)
+        return Kv(key: t.nodes[x].keys[n - 1], value: t.nodes[x].vals[n - 1])
+    }
+    let e = remove_max(mut t, t.nodes[x].children[n])
+    fix_child(mut t, x, n)
+    e
+}
+
+fn remove_from(mut t: BTree, x: u32, k: i64) -> bool {
+    let i = lower_bound(t, x, k)
+    let n = count(t, x)
+    if i < n && t.nodes[x].keys[i] == k {
+        if t.nodes[x].leaf {
+            for j in i .. n - 1 {
+                t.nodes[x].keys[j] = t.nodes[x].keys[j + 1]
+                t.nodes[x].vals[j] = t.nodes[x].vals[j + 1]
+            }
+            t.nodes[x].n = int.narrow(n - 1)
+        } else {
+            let p = remove_max(mut t, t.nodes[x].children[i])
+            t.nodes[x].keys[i] = p.key
+            t.nodes[x].vals[i] = p.value
+            fix_child(mut t, x, i)
+        }
+        return true
+    }
+    if t.nodes[x].leaf {
+        return false
+    }
+    let removed = remove_from(mut t, t.nodes[x].children[i], k)
+    if removed {
+        fix_child(mut t, x, i)
+    }
+    removed
+}
+
+pub fn remove(mut t: BTree, k: i64) -> bool {
+    if t.root == NONE || !remove_from(mut t, t.root, k) {
+        return false
+    }
+    t.len -= 1
+    let r = t.root
+    if t.nodes[r].n == 0 {
+        list.push(mut t.free, r)
+        if t.nodes[r].leaf {
+            t.root = NONE
+        } else {
+            t.root = t.nodes[r].children[0]
+        }
+        t.height -= 1
+    }
+    true
+}
+
+// Push the next entries with lo <= key <= hi; true once done.
+fn range_from(t: BTree, x: u32, lo: i64, hi: i64, limit: u64, mut out: List[Kv]) -> bool {
+    let mut i = lower_bound(t, x, lo)
+    let n = count(t, x)
+    let leaf = t.nodes[x].leaf
+    loop {
+        if !leaf && range_from(t, t.nodes[x].children[i], lo, hi, limit, mut out) {
+            return true
+        }
+        if i == n {
+            return false
+        }
+        let k = t.nodes[x].keys[i]
+        if k > hi {
+            return true
+        }
+        list.push(mut out, Kv(key: k, value: t.nodes[x].vals[i]))
+        if list.len(out) == limit {
+            return true
+        }
+        i += 1
+    }
+}
+
+pub fn range(t: BTree, lo: i64, hi: i64, limit: u64, mut out: List[Kv]) -> u64 {
+    list.clear(mut out)
+    if lo <= hi && limit > 0 && t.root != NONE {
+        let _ = range_from(t, t.root, lo, hi, limit, mut out)
+    }
+    list.len(out)
+}
+
+// ---------------------------------------------------------------- cases
+
+fn ascending(a: i64, b: i64) -> Order {
+    order.compare(a, b)
+}
+
+fn sat_add(a: i64, span: i64) -> i64 {
+    if a > support.I64_MAX - span {
+        support.I64_MAX
+    } else {
+        a + span
+    }
+}
+
+fn hit_value(mut acc: u64, got: Option[i64]) {
+    match got {
+        Some(v) => support.add(mut acc, int.wrapping_add(support.u(v), 1)),
+        None => {}
+    }
+}
+
+fn fold_get(mut h: u64, t: BTree, k: i64) {
+    match get(t, k) {
+        Some(v) => {
+            support.fold(mut h, 1)
+            support.fold(mut h, support.u(v))
+        },
+        None => {
+            support.fold(mut h, 0)
+            support.fold(mut h, 0)
+        }
+    }
+}
+
+fn fold_range(mut h: u64, out: List[Kv]) {
+    support.fold(mut h, list.len(out))
+    for i in 0u64 .. list.len(out) {
+        support.fold(mut h, support.u(out[i].key))
+        support.fold(mut h, support.u(out[i].value))
+    }
+}
+
+fn sum_range(mut acc: u64, c: u64, out: List[Kv]) {
+    support.add(mut acc, c)
+    for i in 0u64 .. list.len(out) {
+        support.add(mut acc, support.u(out[i].key))
+        support.add(mut acc, support.u(out[i].value))
+    }
+}
+
+fn verify_full(n: u64, t: BTree) -> u64 {
+    let mut h = support.FOLD_INIT
+    let size = t.len
+    support.fold(mut h, size)
+    let mut out: List[Kv] = list.new()
+    let _ = range(t, support.I64_MIN, support.I64_MAX, size + 1, mut out)
+    fold_range(mut h, out)
+    for j in 0u64 .. 64 {
+        fold_get(mut h, t, support.key_at(support.rnd(101, j) % (2 * n)))
+    }
+    let span = (support.I64_MAX / support.s(size + 64)) * 16
+    for j in 0u64 .. 32 {
+        let lo = support.s(support.rnd(102, j))
+        let _ = range(t, lo, sat_add(lo, span), 8, mut out)
+        fold_range(mut h, out)
+    }
+    let _ = range(t, -5, 5, 8, mut out)
+    fold_range(mut h, out)
+    support.fold(mut h, range(t, 5, 4, 8, mut out))
+    support.fold(mut h, range(t, support.I64_MIN, support.I64_MAX, 0, mut out))
+    h
+}
+
+fn filled(n: u64) -> BTree {
+    let mut t = new()
+    for i in 0u64 .. n {
+        let k = support.key_at(i)
+        let _ = insert(mut t, k, support.val_of(k))
+    }
+    t
+}
+
+pub fn insert_random(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut ks: List[i64] = list.with_capacity(n)
+    let mut vs: List[i64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        let k = support.key_at(i)
+        list.push(mut ks, k)
+        list.push(mut vs, support.val_of(k))
+    }
+    let mut t = new()
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for i in 0u64 .. n {
+        acc += support.bit(insert(mut t, ks[i], vs[i]))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: n, checksum: acc, verify: verify_full(n, t))
+}
+
+pub fn get_hit(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let t = filled(n)
+    let mut q: List[i64] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        list.push(mut q, support.key_at(support.rnd(3, j) % n))
+    }
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. n {
+        hit_value(mut acc, get(t, q[j]))
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: n, checksum: acc, verify: verify_full(n, t))
+}
+
+pub fn range_short(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let t = filled(n)
+    let mut sorted: List[i64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut sorted, support.key_at(i))
+    }
+    list.sort(mut sorted, ascending)
+    let span = support.min(n, 100)
+    let q = support.max(n / 10, 1)
+    let mut lo: List[i64] = list.with_capacity(q)
+    let mut hi: List[i64] = list.with_capacity(q)
+    for j in 0u64 .. q {
+        let start = support.rnd(5, j) % (n - span + 1)
+        list.push(mut lo, sorted[start])
+        list.push(mut hi, sorted[start + span - 1])
+    }
+    let mut out: List[Kv] = list.with_capacity(128)
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. q {
+        let c = range(t, lo[j], hi[j], 128, mut out)
+        sum_range(mut acc, c, out)
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: q, checksum: acc, verify: verify_full(n, t))
+}
+
+pub fn delete_random(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut t = filled(n)
+    let m = n / 2
+    let mut d: List[i64] = list.with_capacity(m)
+    for j in 0u64 .. m {
+        list.push(mut d, support.key_at(2 * j + 1))
+    }
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. m {
+        acc += support.bit(remove(mut t, d[j]))
+    }
+    support.stop(mut g, t0)
+    let mut h = verify_full(n, t)
+    for i in 0u64 .. n {
+        fold_get(mut h, t, support.key_at(i))
+    }
+    for j in 0u64 .. 16 {
+        support.fold(mut h, support.bit(remove(mut t, support.key_at(n + j))))
+    }
+    if n >= 2 {
+        support.fold(mut h, support.bit(remove(mut t, support.key_at(1))))
+    }
+    support.fold(mut h, t.len)
+    support.Outcome(ops: m, checksum: acc, verify: h)
+}
+
+pub fn mixed(n: u64, mut g: support.Gate) -> support.Outcome waits {
+    let mut t = filled(n)
+    let span = (support.I64_MAX / support.s(n + 64)) * 64
+    let mut op: List[u8] = list.with_capacity(n)
+    let mut a: List[i64] = list.with_capacity(n)
+    let mut b: List[i64] = list.with_capacity(n)
+    for j in 0u64 .. n {
+        let r = support.rnd(9, j)
+        let p = r % 100
+        let k = support.key_at((r >> 8) % (2 * n))
+        list.push(mut a, k)
+        if p < 70 {
+            list.push(mut op, 0)
+            list.push(mut b, 0)
+        } else if p < 82 {
+            list.push(mut op, 1)
+            list.push(mut b, support.s(support.mix64(r) | 1))
+        } else if p < 94 {
+            list.push(mut op, 2)
+            list.push(mut b, 0)
+        } else {
+            list.push(mut op, 3)
+            list.push(mut b, sat_add(k, span))
+        }
+    }
+    let mut out: List[Kv] = list.with_capacity(64)
+    let t0 = support.start(mut g)
+    let mut acc = 0u64
+    for j in 0u64 .. n {
+        let o = op[j]
+        if o == 0 {
+            hit_value(mut acc, get(t, a[j]))
+        } else if o == 1 {
+            acc += support.bit(insert(mut t, a[j], b[j]))
+        } else if o == 2 {
+            acc += support.bit(remove(mut t, a[j]))
+        } else {
+            let c = range(t, a[j], b[j], 64, mut out)
+            sum_range(mut acc, c, out)
+        }
+    }
+    support.stop(mut g, t0)
+    support.Outcome(ops: n, checksum: acc, verify: verify_full(n, t))
+}
+
+pub fn layout(n: u64) -> (u64, u64) {
+    let t = filled(n)
+    (bytes_held(t), t.len)
+}
