@@ -4,27 +4,23 @@
 use super::{Class, DEDICATED_REUSE_MARGIN, DEDICATED_REUSE_WASTE, Page, PagePointer, page_bytes};
 use crate::abi_layout::own_prefix;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
-// Both indexes order a shape's candidates by size and then newest first.
-// A born-stride bucket uses size zero, since only its retain order matters.
+// Each lookup orders a shape's pages by stride or used bytes, then newest first.
 type Candidate = (usize, Reverse<u64>);
 // Extent::allocate aligns every payload to at least SLAB and reserves either
 // zero or one slab of ownership headroom. Over-aligned requests still check
 // the actual address in `fit`.
-type Shapes = [BTreeSet<Candidate>; 2];
+type PageIndex = BTreeMap<Candidate, PagePointer>;
+type Shapes = [PageIndex; 2];
 
 #[derive(Default)]
 pub(super) struct DedicatedCache {
-    /// Empty pages with resident backing, keyed by retain order (oldest
-    /// first). A retained page's backing is not touched until it is removed,
+    /// Empty pages with resident backing, keyed by (zero, newest first). A retained page's backing is not touched until it is removed,
     /// so the two indexes below stay exact.
-    pub(super) retained: BTreeMap<u64, PagePointer>,
-    /// Retained pages by the stride their backing was born for, then by
-    /// shape: whether the extent has ownership headroom, which decides the
-    /// ownership prefix a page can serve. A lookup skips whole
-    /// shapes that cannot fit instead of testing their pages one by one.
-    by_born: HashMap<usize, Shapes>,
+    retained: PageIndex,
+    /// Retained pages by backing prefix, then by their original stride.
+    by_born: Shapes,
     /// Retained pages whose extent has not grown, by shape, then by used
     /// bytes, newest first among equal sizes.
     ungrown: Shapes,
@@ -36,6 +32,11 @@ pub(super) struct DedicatedCache {
 }
 
 impl DedicatedCache {
+    /// Drain retained pages in eviction order when the heap closes.
+    pub(super) fn into_pages(self) -> impl Iterator<Item = PagePointer> {
+        self.retained.into_values().rev()
+    }
+
     /// When backing grows, return older stock above the live high-water mark.
     /// Reusing a reservation can bring back a later phase of the same
     /// workload, so leave room for its other extents.
@@ -86,32 +87,29 @@ impl DedicatedCache {
         // reusing their warm extents instead of evicting them for fresh ones.
         // Both are found through the indexes, not by scanning every page.
         let first_shape = usize::from(own_prefix(class.kind) != 0);
-        let mut best = None;
-        let born = self.by_born.get(&class.stride);
-        for seqs in born.into_iter().flat_map(|shapes| &shapes[first_shape..]) {
-            if let Some(&(_, Reverse(seq))) = seqs
-                .iter()
-                .find(|(_, Reverse(seq))| fit(self.retained[seq]))
-                && best.is_none_or(|newest| seq > newest)
-            {
-                best = Some(seq);
-            }
-        }
-        if best.is_none() {
-            let mut smallest: Option<Candidate> = None;
-            for sizes in &self.ungrown[first_shape..] {
-                if let Some(&key) = sizes
-                    .range((needed, Reverse(u64::MAX))..)
-                    .take_while(|(used, _)| used / DEDICATED_REUSE_WASTE <= needed)
-                    .find(|(_, Reverse(seq))| fit(self.retained[seq]))
-                    && smallest.is_none_or(|current| key < current)
-                {
-                    smallest = Some(key);
-                }
-            }
-            best = smallest.map(|(_, Reverse(seq))| seq);
-        }
-        let page = self.remove_retained(best?);
+        let born = (class.stride, Reverse(u64::MAX))..=(class.stride, Reverse(0));
+        let candidate = self.by_born[first_shape..]
+            .iter()
+            .filter_map(|index| {
+                index
+                    .range(born.clone())
+                    .find(|(_, page)| fit(**page))
+                    .map(|(key, _)| *key)
+            })
+            .min()
+            .or_else(|| {
+                self.ungrown[first_shape..]
+                    .iter()
+                    .filter_map(|index| {
+                        index
+                            .range((needed, Reverse(u64::MAX))..)
+                            .take_while(|((used, _), _)| used / DEDICATED_REUSE_WASTE <= needed)
+                            .find(|(_, page)| fit(**page))
+                            .map(|(key, _)| *key)
+                    })
+                    .min()
+            })?;
+        let page = self.remove_retained(candidate.1);
         // SAFETY: the page has been taken off the cache and has no live slots.
         unsafe {
             let header = page.as_ref();
@@ -145,13 +143,13 @@ impl DedicatedCache {
         };
         self.demand -= bytes;
         self.retained_bytes += bytes;
-        let seq = self.next_retained;
+        let seq = Reverse(self.next_retained);
         self.next_retained += 1;
-        self.retained.insert(seq, page);
+        self.retained.insert((0, seq), page);
         let (born, shape, used, grown) = Self::retained_key(page);
-        self.by_born.entry(born).or_default()[shape].insert((0, Reverse(seq)));
+        self.by_born[shape].insert((born, seq), page);
         if !grown {
-            self.ungrown[shape].insert((used, Reverse(seq)));
+            self.ungrown[shape].insert((used, seq), page);
         }
     }
 
@@ -173,20 +171,16 @@ impl DedicatedCache {
     }
 
     pub(super) fn remove_oldest(&mut self) -> Option<PagePointer> {
-        let (&seq, _) = self.retained.first_key_value()?;
+        let (&(_, seq), _) = self.retained.last_key_value()?;
         Some(self.remove_retained(seq))
     }
 
-    fn remove_retained(&mut self, seq: u64) -> PagePointer {
-        let page = self.retained.remove(&seq).unwrap();
+    fn remove_retained(&mut self, seq: Reverse<u64>) -> PagePointer {
+        let page = self.retained.remove(&(0, seq)).unwrap();
         let (born, shape, used, grown) = Self::retained_key(page);
-        let shapes = self.by_born.get_mut(&born).unwrap();
-        shapes[shape].remove(&(0, Reverse(seq)));
-        if shapes.iter().all(BTreeSet::is_empty) {
-            self.by_born.remove(&born);
-        }
+        self.by_born[shape].remove(&(born, seq));
         if !grown {
-            self.ungrown[shape].remove(&(used, Reverse(seq)));
+            self.ungrown[shape].remove(&(used, seq));
         }
         // SAFETY: this heap exclusively owns the removed empty page.
         self.retained_bytes -= unsafe {

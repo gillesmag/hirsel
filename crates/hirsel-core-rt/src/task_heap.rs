@@ -1029,7 +1029,7 @@ impl Heap {
                     RETAINING_HEAPS.fetch_sub(1, Ordering::Relaxed);
                 }
             }
-            for page in cache.dedicated.retained.into_values().chain(cache.slabs) {
+            for page in cache.dedicated.into_pages().chain(cache.slabs) {
                 // SAFETY: detached from the cache, with no outstanding slots.
                 unsafe { Page::destroy(page) };
             }
