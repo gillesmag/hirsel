@@ -974,8 +974,8 @@ impl Emitter {
             != 0;
         if possible {
             match t.kind(ty).clone() {
-                TyKind::Tuple(_) => {
-                    if let Some((of, rows)) = self.tuple_codec_rows(p, t, ty) {
+                TyKind::Tuple(_) | TyKind::Array(..) => {
+                    if let Some((of, rows)) = self.product_codec_rows(p, t, ty) {
                         self.generic_codecs
                             .insert(row, CodecRecipe::Tuple { of, rows });
                     }

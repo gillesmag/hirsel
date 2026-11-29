@@ -345,7 +345,7 @@ impl Emitter {
         for ((generic, &row), &ty) in fd.generics.iter().zip(&rows).zip(arguments) {
             if generic.bounds & crate::decls::CODEC != 0 {
                 // `of` through the instance reaches the argument's maker by its row.
-                self.tuple_codec(p, t, ty, row);
+                self.product_codec(p, t, ty, row);
                 if has_param(t, ty) {
                     self.structural_codec(p, t, ty, row);
                 }
@@ -595,7 +595,7 @@ impl Emitter {
             }
         }
         for (row, ty) in tuples {
-            self.tuple_codec(p, t, ty, TypeId(row.0));
+            self.product_codec(p, t, ty, TypeId(row.0));
         }
         for (row, ty) in keys {
             self.ordered_codec(p, t, ty, TypeId(row.0));

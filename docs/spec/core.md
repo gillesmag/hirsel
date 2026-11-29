@@ -86,7 +86,7 @@ the format's u32 field. Fixed-width scalar and key writers return unit.
 | integers, floats | plain | `shareable`, `send`, `codec`; integers `key`, `ordered` | width | nothing |
 | `bool`, `char`, `()` | plain | `shareable`, `send`, `key`, `ordered`, `codec` | 1, 4, 0 | nothing |
 | tuples, `Option[T]`, `Result[T, E]` | OWN-3 | `shareable`, `send`, `key`, `ordered`, `codec` when T | tuple: sum; variant rule (MEM-24) | T's |
-| `Inline[T, n]` | T's kind (plain or own) | `shareable`, `send`, `key`, `ordered` when T | n × size(T) | T's |
+| `Inline[T, n]` | T's kind (plain or own) | `shareable`, `send`, `key`, `ordered`, `codec` when T | n × size(T) | T's |
 | [`Simd[T, n]`](semantics.md#sem-11-vectors) | plain | `shareable`, `send` | n × size(T) | nothing |
 | `Never` | plain | `shareable`, `send`, `key`, `ordered`, `codec` (SEM-10: no valid encoding) | 0 | nothing |
 | `String` | own | `shareable`, `send`, `key`, `ordered`, `codec` | 24 | nothing |

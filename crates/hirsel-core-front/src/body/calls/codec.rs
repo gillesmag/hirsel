@@ -84,13 +84,13 @@ impl Cx<'_, '_, '_> {
             }
             return Some(self.emit_call(maker as usize, &args, vals, result, n));
         }
-        // A tuple's maker is the one the front derives, its row's codec hook.
-        if let TyKind::Tuple(_) = self.t.kind(ty) {
+        // A tuple or inline array uses the structural maker on its type row.
+        if let TyKind::Tuple(_) | TyKind::Array(..) = self.t.kind(ty) {
             let Some(row) = self.e.type_row(self.p, &mut self.t, ty) else {
                 self.gap(n, "codec type layout is not built");
                 return Some(None);
             };
-            self.e.tuple_codec(self.p, &mut self.t, ty, row);
+            self.e.product_codec(self.p, &mut self.t, ty, row);
             let maker = self.e.module.types[row.index()].codec;
             return Some(match maker {
                 Some(maker) if self.codec_built(ty) => self.call_maker(FuncId(maker.0), result, n),
@@ -125,6 +125,7 @@ impl Cx<'_, '_, '_> {
         match self.t.kind(ty).clone() {
             TyKind::Param(_) => true,
             TyKind::Tuple(xs) => xs.into_iter().all(|x| self.codec_built(x)),
+            TyKind::Array(x, _) => self.codec_built(x),
             TyKind::Adt(d, _)
                 if self.p.decls[d.index()]
                     .codec()

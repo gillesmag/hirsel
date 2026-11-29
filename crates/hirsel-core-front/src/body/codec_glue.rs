@@ -6,6 +6,8 @@ use hirsel_core_layout::{Body as ShapeBody, FieldTy};
 
 mod describe;
 mod field;
+mod inline;
+use inline::for_elements;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CodecOp {
@@ -399,7 +401,8 @@ impl Derive<'_> {
     fn of_body(&mut self, c: &mut Code, dest: ValueId) -> Result<(), String> {
         let mut least = c.constant(0);
         let mut empty = c.boolean(false);
-        for i in 0..if self.rows.format == Format::Value {
+        let count = self.inline_array().map(|(_, count)| count);
+        for i in 0..if self.rows.format == Format::Value && count != Some(0) {
             self.rows.parts.len()
         } else {
             0
@@ -412,7 +415,21 @@ impl Derive<'_> {
                 PlaceTy::Value(Ty::Scalar(Scalar::U64)),
             );
             let n = c.read_at(n, Ty::Scalar(Scalar::U64));
-            least = c.binary(BinaryOp::Add, least, n);
+            least = if let Some(count) = count {
+                let count = c.constant(count);
+                let result = c.value(Ty::Scalar(Scalar::U64));
+                c.inst(Inst::IntArith {
+                    result,
+                    flag: None,
+                    op: ArithOp::Mul,
+                    mode: ArithMode::Saturating,
+                    left: n,
+                    right: count,
+                });
+                result
+            } else {
+                c.binary(BinaryOp::Add, least, n)
+            };
             let flag = Self::address(
                 c,
                 AddressBase::Address(at),
@@ -560,6 +577,43 @@ impl Derive<'_> {
             &[],
             scalar_abi::mut_place(&self.module.types, rows.output),
         );
+        if let (Some((item, count)), Some((failed, result))) = (self.inline_array(), outcome) {
+            c.inst(Inst::SetCase {
+                address: result,
+                case: 0,
+            });
+            if count == 0 {
+                Self::returns(c);
+                c.start(failed);
+                Self::returns(c);
+                return Ok(());
+            }
+            let array = c.project_field_pointer(tuple, None, 0);
+            let count = c.constant(count);
+            let stride = c.field_size(&item);
+            for_elements(c, count, |c, index| {
+                let part = rows.parts[0].ty;
+                let mut args = vec![Arg::Address(result)];
+                let carried = self.module.types[part.index()].carried;
+                if carried != Carried::Nothing {
+                    let offset = c.mul(index, stride);
+                    let ptr = c.offset_value(array, offset);
+                    args.push(if let Carried::Value(ty) = carried {
+                        Arg::Value(c.read(ptr, ty))
+                    } else {
+                        Arg::Address(c.address(ptr, PlaceTy::Declared(part)))
+                    });
+                }
+                args.push(Arg::Address(out));
+                self.call_part(c, 0, CodecOp::Encode, args)?;
+                Self::unless_failed(c, result, failed);
+                Ok(())
+            })?;
+            Self::returns(c);
+            c.start(failed);
+            Self::returns(c);
+            return Ok(());
+        }
         if rows.format == Format::Desc {
             let key = self.part_codec(c, 0)?;
             let (put, signature) = self.desc_helper(CodecOp::Encode);
@@ -655,6 +709,9 @@ impl Derive<'_> {
             &[],
             PlaceTy::Value(Ty::Scalar(Scalar::U64)),
         );
+        if let Some((item, count)) = self.inline_array() {
+            return self.decode_inline(c, result, input, position, error, &item, count);
+        }
         if rows.format == Format::Desc {
             let key = self.part_codec(c, 0)?;
             let (take, signature) = self.desc_helper(CodecOp::Decode);
@@ -700,24 +757,7 @@ impl Derive<'_> {
                     });
                 }
             }
-            c.inst(Inst::SetCase {
-                address: result,
-                case: 1,
-            });
-            let to = Self::address(
-                c,
-                AddressBase::Address(result),
-                &[Step::CaseField { case: 1, field: 0 }],
-                PlaceTy::Declared(error),
-            );
-            let from = Self::address(
-                c,
-                AddressBase::Address(slot),
-                &[Step::CaseField { case: 1, field: 0 }],
-                PlaceTy::Declared(error),
-            );
-            let bytes = c.field_size(&FieldTy::Inline(TypeRef(error.0)));
-            c.inst(Inst::Copy { to, from, bytes });
+            Self::decode_error(c, slot, result, error);
             Self::returns(c);
             c.start(next);
             decoded.push(slot);
@@ -838,16 +878,19 @@ impl Derive<'_> {
 }
 
 impl Emitter {
-    /// Gives the row of `ty`, when it is a tuple, its maker as its codec hook: the tuple
-    /// codec's `$tuple_of` at the rows it reads. Each component's row is asked first, so
-    /// a nested tuple has its own. A tuple holding a parameter gets the operation's
-    /// generic row, which substitution instantiates with the row; a program without
-    /// std.codec gives none.
-    pub(super) fn tuple_codec(&mut self, p: &Program, t: &mut impl TyRead, ty: TyId, row: TypeId) {
+    /// Install a tuple or inline array's value codec hook. A parameterized product
+    /// gets a generic row for substitution. Each component has its own codec hook.
+    pub(super) fn product_codec(
+        &mut self,
+        p: &Program,
+        t: &mut impl TyRead,
+        ty: TyId,
+        row: TypeId,
+    ) {
         if self.module.types[row.index()].codec.is_some() {
             return;
         }
-        let Some((of, rows)) = self.tuple_codec_rows(p, t, ty) else {
+        let Some((of, rows)) = self.product_codec_rows(p, t, ty) else {
             return;
         };
         let op = CodecOp::Of;
@@ -874,14 +917,16 @@ impl Emitter {
         std::sync::Arc::make_mut(&mut self.module.types[row.index()]).codec =
             Some(hirsel_core_layout::FuncRef(f.0));
     }
-    pub(super) fn tuple_codec_rows(
+    pub(super) fn product_codec_rows(
         &mut self,
         p: &Program,
         t: &mut impl TyRead,
         ty: TyId,
     ) -> Option<(DefPath, Rows)> {
-        let TyKind::Tuple(xs) = t.kind(ty).clone() else {
-            return None;
+        let xs = match t.kind(ty).clone() {
+            TyKind::Tuple(xs) => xs,
+            TyKind::Array(x, _) => vec![x],
+            _ => return None,
         };
         let protocol = p.tuple_codec_protocol()?;
         let rows_of = |e: &mut Self, t: &mut _, x: TyId| -> Option<(TypeId, TypeId, TypeId)> {

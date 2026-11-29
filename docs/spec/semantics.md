@@ -342,13 +342,15 @@ admits nothing, and a call at a type without the bound is refused at that call
 codec`. Its `T` is fixed as every type argument is, by the expected type or an earlier
 argument (`let c: codec.Codec[u8] = codec.of()`); `of[T]` names an instance in prose, never a
 call. Each call resolves at its instance's `T`: to the built-in codec of a scalar, `()`,
-`String`, `Never` or a tuple, and to the codec generated from the declaration of a nominal
+`String`, `Never`, a tuple or an inline array, and to the codec generated from the declaration of a nominal
 type.
 
-**Tuples and `Never`.** A tuple's codec is componentwise: it encodes its components in
+**Tuples, inline arrays and `Never`.** A tuple's codec is componentwise: it encodes its components in
 order, each with its own codec, decodes them in the same order, and its schema is the
 sequence of theirs, so a tuple is `codec` exactly when each component is, and `(u8, String)`
-and `(String, u8)` are different schemas. `Never` is `codec` with zero valid encodings:
+and `(String, u8)` are different schemas. `Inline[T, n]` is `codec` when `T` is. It encodes
+exactly `n` elements in index order with no count in the value bytes. Its schema is the
+tuple schema with `n` components of type `T`. `Never` is `codec` with zero valid encodings:
 no bytes decode to a `Never`, and an item that would carry one is `Invalid` at the place it
 begins. Its schema is its own, equal to no other type's, `()` included. So `Result[T,
 Never]` is encoded as every `Result` is: an `Ok` is tag 0 and its `T`, unchanged, and tag 1,

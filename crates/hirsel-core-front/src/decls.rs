@@ -2734,7 +2734,7 @@ fn missing_codec_declarations(
                     visit(decls, types, arg, params, out);
                 }
             }
-            TyKind::Anchored(inner, _) => visit(decls, types, *inner, params, out),
+            TyKind::Anchored(x, _) | TyKind::Array(x, _) => visit(decls, types, *x, params, out),
             _ => {}
         }
     }
@@ -2841,7 +2841,7 @@ fn bounds_inner<const ENCODING: bool>(
                 TyKind::Tuple(xs) => meet(xs) | encoded(),
                 TyKind::Region(_) => 0,
                 TyKind::Anchored(x, _) => bounds_inner::<ENCODING>(decls, t, *x, params),
-                TyKind::Array(x, _) => bounds_inner::<ENCODING>(decls, t, *x, params) & all,
+                TyKind::Array(x, _) => meet(&[*x]),
                 TyKind::Vector(_) => PLAIN | SHAREABLE | SEND | CROSS,
                 TyKind::View(x) => bounds_inner::<ENCODING>(decls, t, *x, params) & (KEY | ORDERED),
                 TyKind::Param(i) => params.get(*i as usize).copied().unwrap_or(0),

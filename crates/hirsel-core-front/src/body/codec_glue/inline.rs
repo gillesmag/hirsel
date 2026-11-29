@@ -1,0 +1,135 @@
+use super::*;
+
+impl Derive<'_> {
+    pub(super) fn inline_array(&self) -> Option<(FieldTy, u64)> {
+        if self.rows.format == Format::Value
+            && let Some(FieldTy::Array(item, count)) =
+                &self.module.types[self.rows.tuple.index()].held
+        {
+            return Some(((**item).clone(), *count));
+        }
+        None
+    }
+
+    /// Decode into the result in order, dropping the initialized prefix on refusal.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn decode_inline(
+        &mut self,
+        c: &mut Code,
+        result: AddressId,
+        input: AddressId,
+        position: AddressId,
+        error: TypeId,
+        item: &FieldTy,
+        count: u64,
+    ) -> Result<(), String> {
+        c.inst(Inst::SetCase {
+            address: result,
+            case: 0,
+        });
+        if count == 0 {
+            Self::returns(c);
+            return Ok(());
+        }
+        let array = c.project_field_pointer(result, Some(0), 0);
+        let part = self.rows.parts[0];
+        let slot = Self::slot(c, part.decoded);
+        let count = c.constant(count);
+        let stride = c.field_size(item);
+        let has_value =
+            hirsel_core_layout::field_size(&self.module.types, &self.recipes, item).0 != 0;
+        let drop = self.recipes[part.ty.index()].drop.is_some();
+        for_elements(c, count, |c, index| {
+            self.call_part(
+                c,
+                0,
+                CodecOp::Decode,
+                vec![
+                    Arg::Address(slot),
+                    Arg::Address(input),
+                    Arg::Address(position),
+                ],
+            )?;
+            let failed = c.block(&[]);
+            Self::unless_failed(c, slot, failed);
+            let next = c.current();
+            c.start(failed);
+            if drop {
+                let one = c.constant(1);
+                for_elements(c, index, |c, i| {
+                    let remaining = c.binary(BinaryOp::Sub, index, i);
+                    let earlier = c.binary(BinaryOp::Sub, remaining, one);
+                    let offset = c.mul(earlier, stride);
+                    let ptr = c.offset_value(array, offset);
+                    let address = c.address(ptr, PlaceTy::Declared(part.ty));
+                    c.inst(Inst::Drop {
+                        address,
+                        ty: part.ty,
+                        fail: None,
+                    });
+                    Ok(())
+                })?;
+            }
+            Self::decode_error(c, slot, result, error);
+            Self::returns(c);
+            c.start(next);
+            if has_value {
+                let place = self.part_place(part.ty);
+                let from = Self::address(
+                    c,
+                    AddressBase::Address(slot),
+                    &[Step::CaseField { case: 0, field: 0 }],
+                    place,
+                );
+                let offset = c.mul(index, stride);
+                let ptr = c.offset_value(array, offset);
+                let to = c.address(ptr, place);
+                c.inst(Inst::Copy {
+                    to,
+                    from,
+                    bytes: stride,
+                });
+            }
+            Ok(())
+        })?;
+        Self::returns(c);
+        Ok(())
+    }
+
+    pub(super) fn decode_error(c: &mut Code, slot: AddressId, result: AddressId, error: TypeId) {
+        c.inst(Inst::SetCase {
+            address: result,
+            case: 1,
+        });
+        let field = [Step::CaseField { case: 1, field: 0 }];
+        let place = PlaceTy::Declared(error);
+        let to = Self::address(c, AddressBase::Address(result), &field, place);
+        let from = Self::address(c, AddressBase::Address(slot), &field, place);
+        let bytes = c.field_size(&FieldTy::Inline(TypeRef(error.0)));
+        c.inst(Inst::Copy { to, from, bytes });
+    }
+}
+
+/// Visit the fixed array's items without growing the generated code with its length.
+pub(super) fn for_elements(
+    c: &mut Code,
+    count: ValueId,
+    body: impl FnOnce(&mut Code, ValueId) -> Result<(), String>,
+) -> Result<(), String> {
+    let zero = c.constant(0);
+    let one = c.constant(1);
+    let head = c.block(&[Ty::Scalar(Scalar::U64)]);
+    let step = c.block(&[]);
+    let done = c.block(&[]);
+    c.jump(head, &[zero]);
+    c.start(head);
+    let index = c.params(head)[0];
+    let more = c.compare(CompareOp::Lt, index, count);
+    c.branch(more, step, done);
+    c.start(step);
+    body(c, index)?;
+    let next = c.binary(BinaryOp::Add, index, one);
+    c.jump(head, &[next]);
+    c.start(done);
+    Ok(())
+}

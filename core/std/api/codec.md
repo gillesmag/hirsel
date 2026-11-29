@@ -88,7 +88,10 @@ A `Desc` component matches as a whole because it inverts its payload's bytes.
 little-endian; bool one byte; `()` nothing. String, Bytes, List and Map: a u32 count, then the
 bytes, the elements, or key and value per entry in insertion order. Option, Result and a
 sum: a u32 tag (None 0, Some 1; Ok 0, Error 1; a sum's declared index), then the payload.
-A record or tuple: its fields in order. LEAST is 4 for String, Bytes, List and Map and 4 for
+A record or tuple: its fields in order. An `Inline[T, n]`: exactly `n` elements in index order,
+with no count in the value bytes. Its schema is a tuple with `n` components of type `T`.
+LEAST is `n` times the element's LEAST, capped at u64::MAX, and is zero when `n` is zero.
+LEAST is 4 for String, Bytes, List and Map and 4 for
 Option and Result. A value schema is version 03; a key schema is version 04. Definitions, fields,
 variants, tuple arities, type arguments, definition indices and UTF-8 names use u32
 counts or lengths, all four bytes little-endian. The root type uses opcodes 0-21.
