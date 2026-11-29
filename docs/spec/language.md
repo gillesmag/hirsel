@@ -941,8 +941,8 @@ shift takes a scalar count of its lane type. A compound assignment `a op= b` typ
 | `+ - * /` | one integer type, or one float type | the operand type |
 | `%` | one integer type | the operand type |
 | unary `-` | a signed integer type, or a float type | the operand type |
-| `& \| ^`, unary `~` | one integer type, or one vector type ([SEM-11](semantics.md#sem-11-vectors)) | the operand type |
-| `<< >>` | an integer left operand and a count of its type ([SEM-1](semantics.md#sem-1-integers)), or a `Simd[T, n]` left operand and a count of type `T` (SEM-11) | the left type |
+| `& \| ^`, unary `~` | one integer type, or one integer vector type ([SEM-11](semantics.md#sem-11-vectors)) | the operand type |
+| `<< >>` | an integer left operand and a count of its type ([SEM-1](semantics.md#sem-1-integers)), or a `Simd[T, n]` left operand with integer lanes and a count of type `T` (SEM-11) | the left type |
 | unary `!`, `&&`, `\|\|` | `bool` | `bool` |
 | `== !=` | one `key` type ([SEM-7](semantics.md#sem-7-equality-and-order)) | `bool` |
 | `< <= > >=` | one `ordered` type (SEM-7) | `bool` |

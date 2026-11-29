@@ -1,0 +1,82 @@
+pub fn gemm(a: List[f64], b: List[f64], mut c: List[f64], n: u64) {
+    for i in 0 .. n {
+        let mut j = 0u64
+        while n - j >= 4 {
+            let mut x0 = 0.0f64
+            let mut x1 = 0.0f64
+            let mut x2 = 0.0f64
+            let mut x3 = 0.0f64
+            for k in 0 .. n {
+                let x = a[i * n + k]
+                let at = k * n + j
+                x0 += x * b[at]
+                x1 += x * b[at + 1]
+                x2 += x * b[at + 2]
+                x3 += x * b[at + 3]
+            }
+            let at = i * n + j;
+            c[at] = x0;
+            c[at + 1] = x1;
+            c[at + 2] = x2;
+            c[at + 3] = x3
+            j += 4
+        }
+        while j < n {
+            let mut x = 0.0f64
+            for k in 0 .. n {
+                x += a[i * n + k] * b[k * n + j]
+            }
+            c[i * n + j] = x
+            j += 1
+        }
+    }
+}
+
+pub fn fft(re: List[f64], im: List[f64], wr: List[f64], wi: List[f64], mut out: List[f64], h: u64) {
+    for j in 0 .. h {
+        let x = re[h + j] * wr[j] - im[h + j] * wi[j]
+        let y = re[h + j] * wi[j] + im[h + j] * wr[j];
+        out[j] = re[j] + x;
+        out[h + j] = re[j] - x;
+        out[2 * h + j] = im[j] + y;
+        out[3 * h + j] = im[j] - y
+    }
+}
+
+pub fn score(a: List[f32], b: List[f32], l2: bool) -> f32 {
+    let n = list.len(a)
+    let mut acc: Inline[f32, 8] =[0.0f32; 8]
+    let mut i = 0u64
+    while n - i >= 8 {
+        for j in 0u64 .. 8 {
+            let x = a[i + j]
+            let y = b[i + j]
+            let d = x - y;
+            acc[j] += if l2 {
+                d * d
+            } else {
+                x * y
+            }
+        }
+        i += 8
+    }
+    let lo = (acc[0] + acc[1]) + (acc[2] + acc[3])
+    let hi = (acc[4] + acc[5]) + (acc[6] + acc[7])
+    let mut sum = lo + hi
+    while i < n {
+        let x = a[i]
+        let y = b[i]
+        let d = x - y
+        sum += if l2 {
+            d * d
+        } else {
+            x * y
+        }
+        i += 1
+    }
+    if l2 {
+        -sum
+    } else {
+        sum
+    }
+}

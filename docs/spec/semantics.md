@@ -47,6 +47,9 @@ round to nearest even. [core](core.md) lists every numeric conversion. `%` is in
 Floats are neither `key` nor `ordered`; `float.total_order` orders them by IEEE 754
 totalOrder. The predicates `float.eq`, `float.lt`, `float.le`, `float.gt` and `float.ge`
 perform the IEEE 754 quiet comparisons described in [core](core.md#contracts-the-signatures-do-not-state).
+These rules apply at each float lane and reduction node of [SEM-11](#sem-11-vectors),
+including on entry to Hirsel, after a foreign call and on resumption. A native entry
+preserves its embedder's floating-point control state on return.
 
 ```hirsel
 fn hypotenuse[F: float](x: F, y: F) -> F { float.sqrt(x * x + y * y) }
@@ -672,7 +675,7 @@ pub type Tag: codec { id: u64, removed note: String, note: u64 }   // refused: S
 
 ### SEM-11: Vectors
 
-`Simd[T, n]`, where `T` is an integer type, `n` is an integer literal and n × size(`T`) is
+`Simd[T, n]`, where `T` is an integer type, `f32` or `f64`, `n` is an integer literal and n × size(`T`) is
 16 or 32, is a **vector** of `n` **lanes** of type `T`, numbered from 0. It is plain and
 copyable, `shareable` and `send` and nothing else, and its size is n × size(`T`). Any other
 `T` or `n` is refused at the type. A vector type is the type of a local, a parameter, a
@@ -681,8 +684,9 @@ argument, a callable type or a capture it is refused.
 
 Each operation below is typed by its own rule at the call, as `int.widen` is
 ([SEM-1](#sem-1-integers)): none is a generic function, and `n`, where the rule says so, is
-taken from the expected type. Each computes each lane by SEM-1 at `T`'s width, and none
-depends on the engine, the build or the CPU.
+taken from the expected type. The integer operations below follow SEM-1 at the lane width.
+Construction and memory access use the same rules for integer and float lanes.
+The float operation table gives the comparison result types.
 
 - **Bitwise.** `& | ^` and unary `~` work lane by lane. `<<` and `>>` shift every lane by
   one count of type `T`, which fails with `Overflow` once, at the operator, when it is
@@ -726,24 +730,65 @@ depends on the engine, the build or the CPU.
   every target.
 - **Reductions.** `simd.any(v)` is `true` when some lane is not 0. `simd.bitmask(v)` is a
   `u64` whose bit k is the top bit of lane k; the bits from `n` upward are 0.
-- **Loads and stores.** `list.lanes(xs, at)`, with `xs: List[T]` and `T` an integer type,
-  reads the `n` elements of `xs` from `at` as a `Simd[T, n]`, lane i from element `at + i`,
-  `n` taken from the expected type, and fails with `Bounds` unless `at + n ≤ len` with no
-  overflow, checked once for the whole read. `at` counts elements, so lanes are elements and
-  no byte order enters. `list.put_lanes(mut xs, v, k)` appends lanes 0 to `k − 1` of a
-  `Simd[T, n]`. It fails with `Bounds` when `k > n`, before changing anything; otherwise it
-  grows `xs` as [MEM-24](budgets.md#mem-24-logical-charges) says with `needed` = `len + k`,
-  and a refused growth leaves `xs` unchanged.
-  `list.set_lanes(mut xs, at, v)` overwrites the `n` elements of `xs` from `at` with the
-  lanes of a `Simd[T, n]` under the same check, made before any write, and keeps the length.
-  `inline.lanes(a, at)` and `inline.set_lanes(mut a, at, v)` do the same on an
-  `Inline[T, N]`, failing with `Bounds` unless `at + n ≤ N` with no overflow. A vector whose
-  lane type is not the element type, or an element type that is not an integer, is refused
-  at compile time. No load or store assumes an alignment: an engine reads and writes the
-  elements wherever the List's backing or the array lies.
+- **Loads and stores.** `list.lanes(xs, at)` reads the expected packet, with lane i
+  from element `at + i`. `list.set_lanes(mut xs, at, v)` overwrites those elements.
+  The lane type must exactly match the element type, including in a generic body.
+  For live length L, both operations check `at ≤ L` and `n ≤ L − at` before any
+  access to the packet. Failure raises `Bounds` at the call. Neither access requires
+  packet alignment. Both preserve length and capacity and admit no bytes.
+  A slice uses its own base and length. A named record column uses its row count,
+  field visibility and borrow. Only the length-preserving overwrite may borrow the
+  column mutably. `inline.lanes` and `inline.set_lanes` apply the same rules to an
+  `Inline[T, N]` of length N. For `Columns[f32]` and `Columns[f64]`, `columns.lanes`
+  and `columns.set_lanes` apply them to the sole column.
+  `list.put_lanes(mut xs, v, k)` appends the first k lanes in order. It checks
+  `k ≤ n` before reserve or raises `Bounds`. Growth follows
+  [MEM-24](budgets.md#mem-24-logical-charges) for `len + k`; refusal preserves the
+  old elements and length. When k is zero it accesses no lane storage.
 
-Each `simd` and `list` operation is a core call and takes one step, and the operators take
-none ([MEM-30](budgets.md#mem-30-step-bounds)).
+The float shapes are `Simd[f32, 4]`, `Simd[f32, 8]`, `Simd[f64, 2]` and
+`Simd[f64, 4]`. In the table, V is one shape, F is its lane type, n its lane
+count, and U its unsigned integer shape with the same lane count and width.
+Repeated letters require identical types. Each operation belongs to `simd`.
+SEM-2 applies to all float observations, including bit conversion, extraction,
+memory and returned values.
+
+| Operation | Operands → result | Rule |
+|---|---|---|
+| `add`, `sub`, `mul`, `div` | V, V → V | Apply scalar arithmetic per lane, rounding each operation to F. |
+| `neg`, `abs`, `sqrt` | V → V | Negate, take absolute value, or take the correctly rounded square root. The square root of negative zero is negative zero. |
+| `mul_add` | V, V, V → V | Round the exact product plus addend once per lane, with IEEE 754 fusedMultiplyAdd exceptional cases. |
+| `min`, `max` | V, V → V | IEEE 754-2019 minimumNumber and maximumNumber on Hirsel values. One NaN gives the number, two give canonical NaN. On a zero tie min takes the OR of the signs and max their AND. |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | V, V → U | Quiet comparison. On unordered inputs only `ne` is true. Signed zeros compare equal. True sets every lane bit, false clears every bit. |
+| `is_nan`, `is_finite` | V → U | Classify each lane with the same mask encoding. Both zeros and subnormals are finite. |
+| `select` | U, V, V → V | A set high bit in the mask selects the entire corresponding lane of the second operand. A clear high bit selects the third. |
+| `shuffle` | V, V, `Inline[u8, n]` literal → V | Each index selects a lane in the first packet followed by the second. Exactly n literal indices in `0 .. 2n` are required. Indices may repeat. |
+| `extract` | V, `u8` literal → F | Return the indexed lane. The literal must be in `0 .. n`. |
+| `sum`, `reduce_min`, `reduce_max` | V → F | Reduce adjacent pairs using add, min or max as defined below. |
+| `dot` | V, V → F | Round each product to F, then reduce the products with the sum tree. |
+| `to_bits`, `from_bits` | V → U, U → V | Read or construct each SEM-2 word. Every NaN word denotes the canonical NaN. |
+| `widen`, `narrow` | f32×4 → f64×4, f64×4 → f32×4 | Convert all four lanes in order. Widen numbers exactly. Narrow with one SEM-2 rounding. NaNs take the destination's canonical word. |
+| `widen_low`, `widen_high` | f32×n → f64×(n/2) | Widen the contiguous low or high half in order. |
+| `narrow_pair` | f64×m, f64×m → f32×(2m) | Narrow the lanes of the first packet followed by those of the second. |
+| `from_int` | `Simd[I, n]` or `Inline[I, n]` → V | Convert each integer directly to the expected float lane type with one nearest-even rounding. |
+| `to_int` | V → `Result[Inline[I, n], FloatError]` | The expected result supplies the integer type I. Return the whole array on success or the error from the lowest-index invalid lane. |
+
+I is any signed or unsigned 8-, 16-, 32- or 64-bit integer. Each lane of
+`to_int` truncates toward zero. NaN gives `NaN`; infinity or a truncated integer
+outside I gives `OutOfRange`. For example, conversion to `u64` accepts −0.75 as
+zero and refuses 2^64. A shape mismatch or invalid immediate is refused at check time.
+Integer casts accept only integer endpoints. Float bit observation uses `to_bits`.
+
+A reduction starts with the lanes in order and no seed. Each stage combines
+lanes (0, 1), (2, 3), and so on, in that operand order. The next stage takes
+these rounded results in order, down to a single result. In particular, four
+lanes sum as `(a + b) + (c + d)` at every instruction-set level.
+
+Every named packet operation, including each memory operation, costs one source
+Step ([MEM-30](budgets.md#mem-30-step-bounds)). Operators cost none. Only prefix
+append may admit bytes. A loop optimization must preserve each source failure
+site, the effects before it and the order of Steps. A skipped iteration accesses
+no packet; every accessed element must belong to the view.
 
 A function is **versioned** when, after it is type-checked, any of its parameters, its
 result, a binding or an expression in it has a vector type. That is decided one function at

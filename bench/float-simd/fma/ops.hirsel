@@ -1,0 +1,11 @@
+pub fn fused32(x: u32, y: u32, z: u32) -> u32 {
+    float.to_bits32(float.mul_add(float.from_bits32(x), float.from_bits32(y), float.from_bits32(z)))
+}
+
+pub fn fused64(x: u64, y: u64, z: u64) -> u64 {
+    float.to_bits64(float.mul_add(float.from_bits64(x), float.from_bits64(y), float.from_bits64(z)))
+}
+
+pub fn gradual(x: u64) -> u64 {
+    float.to_bits64(float.from_bits64(x) + float.from_bits64(x))
+}

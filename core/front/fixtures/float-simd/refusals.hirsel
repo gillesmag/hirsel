@@ -1,0 +1,48 @@
+// Each declaration is a separate check-time refusal under SEM-11 or LANG-21.
+fn signed_mask(m: Simd[i32, 4], a: Simd[f32, 4]) -> Simd[f32, 4] {
+    simd.select(m, a, a)
+}
+
+fn mask_width(m: Simd[u64, 2], a: Simd[f32, 4]) -> Simd[f32, 4] {
+    simd.select(m, a, a)
+}
+
+fn mixed(a: Simd[f64, 2], b: Simd[f32, 4]) -> Simd[f64, 2] {
+    simd.add(a, b)
+}
+
+fn count[N](v: Simd[f32, N]) {}
+
+fn bad_length(v: Simd[f32, 4]) -> Simd[f32, 4] {
+    simd.shuffle(v, v,[0, 1, 2])
+}
+
+fn bad_index(v: Simd[f32, 4]) -> Simd[f32, 4] {
+    simd.shuffle(v, v,[0, 1, 2, 8])
+}
+
+fn dynamic(v: Simd[f32, 4], i: u8) -> f32 {
+    simd.extract(v, i)
+}
+
+fn past_end(v: Simd[f64, 2]) -> f64 {
+    simd.extract(v, 2)
+}
+
+fn wrong_bits(v: Simd[f32, 4]) -> Simd[u32, 4] {
+    simd.cast(v)
+}
+
+fn integer_only(v: Simd[f32, 4]) -> u64 {
+    simd.bitmask(v)
+}
+
+fn bitwise(v: Simd[f64, 4]) -> Simd[f64, 4] {
+    v & v
+}
+
+fn field(v: List[Simd[f32, 4]]) {}
+
+fn bad_int_result(v: Simd[f32, 8]) -> Result[Inline[i32, 4], FloatError] {
+    simd.to_int(v)
+}

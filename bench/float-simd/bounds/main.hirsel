@@ -1,0 +1,31 @@
+fn copy_range(mut dst: List[u32], src: List[u32], start: u64, count: u64) -> bool {
+    let a = list.len(dst)
+    let b = list.len(src)
+    if start > a || count > a - start || start > b || count > b - start {
+        return false
+    }
+    let mut i = 0u64
+    while count - i >= 8 {
+        let v: Simd[u32, 8] = list.lanes(src, start + i)
+        list.set_lanes(mut dst, start + i, v)
+        i += 8
+    }
+    while i < count {
+        dst[start + i] = src[start + i]
+        i += 1
+    }
+    true
+}
+
+pub fn main(argv: Args) -> Result[(), Exit] {
+    let start = args.len(argv) + 1
+    let mut a: List[u32] = list.new()
+    let mut b: List[u32] = list.new()
+    list.fill(mut a, 258, 17)
+    list.fill(mut b, 258, 19)
+    let ok = copy_range(mut a, b, start, 257)
+    if !ok || a[0] != 17 || a[257] != 19 {
+        return Error(Exit(status: 1))
+    }
+    Ok(())
+}

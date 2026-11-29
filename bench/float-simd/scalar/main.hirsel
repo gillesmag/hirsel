@@ -1,0 +1,61 @@
+fn filled(n: u64, x: f64) -> List[f64] {
+    let mut xs: List[f64] = list.with_capacity(n)
+    list.fill(mut xs, n, x)
+    take xs
+}
+
+fn report(out: Stdout, kernel: String, t: u64) waits {
+    let mut line = string.from(kernel)
+    string.push(mut line, " ")
+    string.push_u64(mut line, t)
+    string.push(mut line, "\n")
+    let _ = stdout.write(out, line)
+}
+
+pub fn main(clock: Clock, out: Stdout) -> Result[(), Exit] waits {
+    let n = 32u64
+    let h = 512u64
+    let a = filled(n * n, 0.5)
+    let b = filled(n * n, 0.25)
+    let wr = filled(h, 0.5)
+    let wi = filled(h, -0.25)
+    let mut c = filled(n * n, 0.0)
+    let mut fft = filled(4 * h, 0.0)
+    let mut x: List[f32] = list.new()
+    let mut y: List[f32] = list.new()
+    list.fill(mut x, 385, 0.5f32)
+    list.fill(mut y, 385, 0.25f32)
+    for trial in 0u64 .. 16 {
+        let start = host.mono_ns(clock)
+        kernels.gemm(a, b, mut c, n)
+        let t1 = host.mono_ns(clock)
+        kernels.fft(a, b, wr, wi, mut fft, h)
+        let t2 = host.mono_ns(clock)
+        let dot = kernels.score(x, y, false)
+        let t3 = host.mono_ns(clock)
+        let l2 = kernels.score(x, y, true)
+        let end = host.mono_ns(clock)
+        for v in c {
+            if float.to_bits64(v) != float.to_bits64(4.0) {
+                return Error(Exit(status: 1))
+            }
+        }
+        let expected: Inline[f64, 4] =[0.8125, 0.1875, 0.25, 0.25]
+        for j in 0 .. 4 * h {
+            if float.to_bits64(fft[j]) != float.to_bits64(expected[j / h]) {
+                return Error(Exit(status: 2))
+            }
+        }
+        if float.to_bits32(dot) != float.to_bits32(48.125f32) || float.to_bits32(l2) !=
+            float.to_bits32(-24.0625f32) {
+            return Error(Exit(status: 3))
+        }
+        if trial > 0 {
+            report(out, "gemm", t1 - start)
+            report(out, "fft", t2 - t1)
+            report(out, "dot", t3 - t2)
+            report(out, "l2", end - t3)
+        }
+    }
+    Ok(())
+}
