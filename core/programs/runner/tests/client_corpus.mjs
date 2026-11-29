@@ -193,7 +193,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
   // version and no Fate.
   out.corpus_malformed_peers=async()=>{
     const good=corpus.cases.find(test=>test.name==='ordered_units').steps;
-    for(const shape of ['invalid_late_group']) {
+    for(const shape of ['delta_without_value', 'delta_with_value']) {
       const p=await peer(true);
       for(const step of good.slice(1,3))step.up ? await up(p,codec.decode(unhex(step.up))) : await down(p,[step],true);
       await up(p,codec.decode(unhex(good[3].up))); await down(p,[good[4]],true);
@@ -202,7 +202,9 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
       const [version,groups,outcomes]=update.values;
       const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
       late.id=p.subscribes().at(-1).values[0];
-      const frame={tag:'Batch',values:[version,[groups[0],{tag:'Delta',values:[late.id,...groups[0].values.slice(1)]}],outcomes,[]]};
+      const value=shape==='delta_with_value' ? {tag:'Some',value:bytes(9)} : {tag:'None'};
+      const lateDelta={tag:'Delta',values:[late.id,value,groups[0].values[2],[]]};
+      const frame={tag:'Batch',values:[version,[groups[0],lateDelta],outcomes,[]]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();
       // The protocol error ends the session, which invalidates the image. Nothing else is published.

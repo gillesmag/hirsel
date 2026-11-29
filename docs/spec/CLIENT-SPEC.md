@@ -51,6 +51,8 @@ A pull yields one whole unit at a time, in delivery order. The step validates th
 
 **Groups.** A group is a `Complete` or a `Delta` (RUNNER-SPEC §3 "Groups"). The step applies one instance's groups in wire order: a `Complete` replaces the image from empty, and a `Delta` applies to the image held. A `Delta` before the instance's first `Complete`, or an event in a group of an entry that is not an Event, is malformed.
 
+A typed query subscription binds its argument at subscribe time and its result codec to the handle. Reading its image returns the version, decoded query result and slot rows together. A Complete decodes even a zero-byte result. A Delta with a present value replaces the result and keeps untouched rows. An absent value keeps the previous result. Rows with equal keys in different slots are distinct.
+
 **Handles.** Every ID in a published unit is a host handle. The step maps each wire subscription ID to its handle in the receiving attempt and never publishes a wire ID. The step ignores traffic for a retired instance, as Runner's instance rules allow.
 
 A Batch applies all its content, including each `Complete` replacement from empty. A Gap invalidates the affected images and reports the loss to each established event handle. An Ended ends the handle its reason names, or the session. The step applies or invalidates content before it exposes the Fates that came with it, so a reader observes the new content, the pending set and the settlement together. An adapter may combine redraws across publications. The step keeps every exact event in emission order and keeps equal payloads as separate events. It orders events that tie across handles by increasing wire subscription ID. Each new instance starts from a `Complete`.

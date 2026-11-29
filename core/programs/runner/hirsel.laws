@@ -1,5 +1,5 @@
 hirsel.laws 1
-runner@1/client/event_client_held_call src=d00b12c6f994de54 sig=6cbfb1046dae0c7e run=dbf6722727633166 bug=- oracle=- rows=pending
+runner@1/client/event_client_held_call src=bacfe402e096e21b sig=d69c6c8dec3c78d0 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/grant_mint_model/grant_mints_v267_shared_fails src=9831462adb3eaec9 sig=17bb3fbf5244dd8a run=c2c0c6612d4cbb79 bug=dc93619197d69383 oracle=29fcfa93e0579655 rows=pending
 runner@1/grant_mint_model/grant_mints_v269_closed src=65a7bd57a7ea2d7b sig=0b430c83bda6d810 run=c2c0c6612d4cbb79 bug=1ba03595acb46c9e oracle=a372c6d9816fff1b rows=pending
 runner@1/grant_mint_model/grant_trace_refused_as_gone_diverges src=5741708334230f0e sig=d492be64f6e93763 run=c2c0c6612d4cbb79 bug=931dfda67c30b699 oracle=dd8fcd4cef496e24 rows=pending
@@ -214,7 +214,7 @@ runner@1/runner_calls/test_stop_unstarted src=a7120899341901a7 sig=3f6f017e3c951
 runner@1/runner_calls/test_subs_wired src=f2f97cf74ed06de1 sig=c4b7bf2ca8ae10ec run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner_calls/test_trigger_no_grant_refuses src=4159b76c25e8c79a sig=b744df81926990d6 run=17f88dfe2c327fab bug=- oracle=- rows=pending
 runner@1/runner_calls/test_trigger_timer_wall_wait src=52df168feac3ecb9 sig=3598ec24add854b0 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
-runner@1/runner_calls/unrecovered_send_once src=26b3e62b6dda8866 sig=99504e1e19f271e9 run=17f88dfe2c327fab bug=8199fbdf0c9521f6 oracle=bab91e48cf43ebd9 rows=pending
+runner@1/runner_calls/unrecovered_send_once src=26b3e62b6dda8866 sig=1802cf9273d2f364 run=17f88dfe2c327fab bug=8199fbdf0c9521f6 oracle=bab91e48cf43ebd9 rows=pending
 runner@1/runner_laws/derived_budgets src=d2acd5346cd7cf41 sig=e42e2b155c533dc4 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner_laws/test_granted_tasks_copy_steps src=b5d17a2510e4b1c4 sig=a76b31a1a32eb1a8 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner_laws/test_l4_malformed_flood src=20bf5e4536dde678 sig=fa7944baac2c9980 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending

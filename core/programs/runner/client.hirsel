@@ -13,14 +13,28 @@ pub type Replied[R] {
     version: u64
 }
 
-pub type Seen {
+pub opaque type Subscription[R]: shareable + send {
+    id: u32,
+    key: Bytes,
+    reply: std.codec.Codec[R]
+}
+
+pub fn subscription_id[R](handle: Subscription[R]) -> u32 {
+    handle.id
+}
+
+pub type Seen[R] {
     version: u64,
-    rows: List[runner.SubRow]
+    value: R,
+    rows: List[runner.Row]
 }
 
 type Sub {
-    ready: bool,
-    rows: Map[Bytes, runner.SubRow],
+    slot: u32,
+    event: bool,
+    validate: own[send] fn(Bytes) -> Result[(), std.codec.DecodeError],
+    value: Option[Bytes],
+    rows: Map[(u16, Bytes), runner.Row],
 }
 
 type In: send = Frame(runner.Frame) | Ping(std.websocket.Control) | Wake | Alarm | Gone
@@ -56,7 +70,7 @@ pub opaque type Client {
     next_local: u64,
     next_sub: u32,
     subs: Map[u32, Sub],
-    events: Option[Map[u32, EventMember]],
+    event_mode: bool,
     version: u64,
     clock: Clock,
     window: wire_client.ClientWindow,
@@ -198,8 +212,8 @@ fn client_over(take made: Result[(std.wsock.Reader, std.wsock.Writer, std.wsock.
     }, next_p: match resume {
         Some(r) => r.next,
         None => 0u64,
-    }, next_local: 0u64, next_sub: 0u32, subs: map.new(), events: None, version: 0u64, clock: clock,
-        window: window))
+    }, next_local: 0u64, next_sub: 0u32, subs: map.new(), event_mode: false, version: 0u64,
+        clock: clock, window: window))
 }
 
 // `client_at` on an in-process place, through the dialer its host's lease holds
@@ -295,26 +309,30 @@ pub fn close(take c: Client) -> () waits {
 // Groups apply in wire order: a Complete replaces the sub's image, a Delta edits it.
 fn apply(mut c: Client, version: u64, take groups: List[runner.Group]) {
     for take group in take groups {
-        let (sub, replace_image, take rows) = match take group {
-            Complete(sub, _, take rows) => (sub, true, take rows),
-            Delta(sub, _, take rows, _) => (sub, false, take rows),
-        }
+        let sub = runner.group_sub(group)
         let Some(take held) = map.remove(mut c.subs, sub) else {
             continue
         }
-        let mut s = if replace_image {
-            Sub(ready: true, rows: map.new())
-        } else {
-            take held
+        let mut s = take held
+        let rows = match take group {
+            Complete(_, take value, take rows) => {
+                s.value = Some(take value)
+                s.rows = map.new()
+                take rows
+            },
+            Delta(_, take value, take rows, _) => {
+                if let Some(take raw_value) = take value {
+                    s.value = Some(take raw_value)
+                }
+                take rows
+            },
         }
         for take row in take rows {
-            let runner.Row(key: take key, value: take value, ..) = take row
-            match take value {
-                Some(take data) => map.insert(mut s.rows, clone(key), runner.SubRow(sub: sub,
-                    key: take key, value: Some(take data))),
-                None => {
-                    let _ = map.remove(mut s.rows, key)
-                },
+            let key: (u16, Bytes) = (row.slot, clone(row.key))
+            if row.value != None {
+                map.insert(mut s.rows, take key, take row)
+            } else {
+                let _ = map.remove(mut s.rows, key)
             }
         }
         map.insert(mut c.subs, sub, take s)
@@ -401,24 +419,17 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
     runner.Outcome], CallError] waits {
     match take f {
         Batch(version, take groups, take done, take local) => {
-            let events = if let Some(_) = c.events {
-                Some(stage_events(c, groups)?)
-            } else {
-                None
-            }
+            let events = stage_events(c, groups)?
             apply(mut c, version, take groups)
             let reply = awaited_reply(mut c, want, take done, take local)
-            if let Some(take edits) = take events {
-                visit_events(mut c, version, take edits, visit)
-            }
+            visit_events(c, version, take events, visit)
             return Ok(take reply)
         },
         Ended(sub, _) => {
             let _ = map.remove(mut c.subs, sub)
-            remove_event_member(mut c, sub)
         },
         Reset(version, take done, take local) => {
-            if let None = c.events {
+            if !c.event_mode {
                 return Error(Protocol("Reset"))
             }
             event_gap(mut c, visit)
@@ -614,7 +625,7 @@ fn opened(c: Client, sub: u32, version: u64) -> Result[bool, CallError] {
     let Some(s) = map.get(c.subs, sub) else {
         return Error(Closed)
     }
-    Ok(s.ready && c.version >= version)
+    Ok(s.value != None && c.version >= version)
 }
 
 fn wait_until(mut c: Client, sub: u32, version: u64, within_ms: u64, visit: EventVisitor) -> Result[
@@ -627,79 +638,99 @@ fn wait_until(mut c: Client, sub: u32, version: u64, within_ms: u64, visit: Even
     Ok(())
 }
 
-pub fn subscribe[A: codec](mut c: Client, e: Callee[A, ()], take a: A, within_ms: u64) -> Result[
-    u32, CallError] waits {
+pub fn subscribe[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, within_ms: u64) -> Result[
+    Subscription[R], CallError] waits {
+    subscribe_visiting(mut c, e, take a, within_ms, ignore_event)
+}
+
+fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) -> Result[
+    Subscription[R], CallError] waits {
     let Some(slot) = slot_of(c, e.key) else {
         return Error(Protocol("entry not in the place"))
     }
     let arg = encoded(e.args, a)?
     let id = c.next_sub
     c.next_sub += 1u32
-    start_subscription(mut c, id, slot, take arg, within_ms, ignore_event)
+    write(mut c, Subscribe(id, slot, take arg, None))?
+    let event = e.kind == Event
+    c.event_mode = c.event_mode || event
+    let codec = e.reply
+    let validate = fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
+        std.codec.validate(codec, raw)
+    }
+    map.insert(mut c.subs, id, Sub(slot: slot, event: event, validate: take validate, value: None,
+        rows: map.new()))
+    Ok(Subscription(id: id, key: clone(e.key), reply: e.reply))
 }
 
-fn start_subscription(mut c: Client, id: u32, slot: u32, take arg: Bytes, within_ms: u64,
-    visit: EventVisitor) -> Result[u32, CallError] waits {
-    map.insert(mut c.subs, id, Sub(ready: false, rows: map.new()))
-    let sent = write(mut c, Subscribe(id, slot, take arg, None))
-    let initial = match take sent {
-        Ok(()) => wait_until(mut c, id, 0u64, within_ms, visit),
-        Error(take problem) => Error(take problem),
+fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, within_ms: u64,
+    visit: EventVisitor) -> Result[Subscription[R], CallError] waits {
+    let handle = begin_subscription(mut c, e, take a)?
+    if let Error(take problem) = wait_until(mut c, handle.id, 0u64, within_ms, visit) {
+        let _ = map.remove(mut c.subs, handle.id)
+        return Error(take problem)
     }
-    match take initial {
-        Ok(()) => Ok(id),
-        Error(take problem) => {
-            let _ = map.remove(mut c.subs, id)
-            remove_event_member(mut c, id)
-            Error(take problem)
-        },
-    }
+    Ok(take handle)
 }
 
-pub fn unsubscribe(mut c: Client, sub: u32) -> () waits {
-    remove_event_member(mut c, sub)
-    if let Some(_) = map.remove(mut c.subs, sub) {
-        let _ = write(mut c, Unsubscribe(sub))
+pub fn unsubscribe[R](mut c: Client, handle: Subscription[R]) -> () waits {
+    let sub = handle.id
+    {
+        let Some(s) = map.get(c.subs, sub) else {
+            return
+        }
+        if c.keys[int.widen(s.slot)] != handle.key {
+            return
+        }
     }
+    let _ = map.remove(mut c.subs, sub)
+    let _ = write(mut c, Unsubscribe(sub))
 }
 
-pub fn current(c: Client, sub: u32, version: u64) -> Result[Option[Seen], CallError] {
-    if !opened(c, sub, version)? {
+pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Option[Seen[R]],
+    CallError] {
+    let Some(s) = map.get(c.subs, handle.id) else {
+        return Error(Closed)
+    }
+    if c.keys[int.widen(s.slot)] != handle.key {
+        return Error(Protocol("entry does not match subscription"))
+    }
+    if c.version < version {
         return Ok(None)
     }
-    let s = option.unwrap(map.get(c.subs, sub))
-    let mut rows: List[runner.SubRow] = list.with_capacity(map.len(s.rows))
+    let Some(raw_value) = view s.value else {
+        return Ok(None)
+    }
+    let value = std.codec.decode(handle.reply, raw_value) ?=> Decode
+    let mut rows: List[runner.Row] = list.with_capacity(map.len(s.rows))
     for (_, row) in s.rows {
         list.push(mut rows, clone(row))
     }
-    std.list.sort(mut rows, fn(a: runner.SubRow, b: runner.SubRow) -> Order {
-        list.compare_bytes(a.key, b.key)
+    std.list.sort(mut rows, fn(a: runner.Row, b: runner.Row) -> Order {
+        if a.slot == b.slot {
+            list.compare_bytes(a.key, b.key)
+        } else {
+            std.order.compare(a.slot, b.slot)
+        }
     })
-    Ok(Some(Seen(version: c.version, rows: take rows)))
+    Ok(Some(Seen(version: c.version, value: take value, rows: take rows)))
 }
 
-pub fn seen_at(mut c: Client, sub: u32, version: u64, within_ms: u64) -> Result[Seen,
-    CallError] waits {
-    wait_until(mut c, sub, version, within_ms, ignore_event)?
+pub fn seen_at[R](mut c: Client, sub: Subscription[R], version: u64, within_ms: u64) -> Result[Seen[
+    R], CallError] waits {
+    wait_until(mut c, sub.id, version, within_ms, ignore_event)?
     Ok(option.unwrap(current(c, sub, version)?))
 }
 
-pub fn fence[A: codec](mut c: Client, e: Callee[A, ()], take a: A, tasks: Tasks, within_ms: u64) ->
-    Result[Seen, CallError] waits {
-    let Some(slot) = slot_of(c, e.key) else {
-        return Error(Protocol("entry not in the place"))
-    }
-    let arg = encoded(e.args, a)?
-    let id = c.next_sub
-    c.next_sub += 1u32
-    map.insert(mut c.subs, id, Sub(ready: false, rows: map.new()))
-    write(mut c, Subscribe(id, slot, take arg, None))?
+pub fn fence[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, tasks: Tasks,
+    within_ms: u64) -> Result[Seen[R], CallError] waits {
+    let handle = begin_subscription(mut c, e, take a)?
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     let alarm = schedule(c, tasks, until)
     let mut pending = false
-    let image = fenced(mut c, id, until, within_ms, mut pending)
+    let image = fenced(mut c, handle, until, within_ms, mut pending)
     let _ = task.cancel_join(take alarm)
-    unsubscribe(mut c, id)
+    unsubscribe(mut c, handle)
     if pending {
         let Some(held) = view c.following else {
             fail("client is not following")
@@ -709,8 +740,8 @@ pub fn fence[A: codec](mut c: Client, e: Callee[A, ()], take a: A, tasks: Tasks,
     image
 }
 
-fn fenced(mut c: Client, sub: u32, until: u64, within_ms: u64, mut pending: bool) -> Result[Seen,
-    CallError] waits {
+fn fenced[R](mut c: Client, sub: Subscription[R], until: u64, within_ms: u64, mut pending: bool) ->
+    Result[Seen[R], CallError] waits {
     loop {
         if let Some(take s) = current(c, sub, 0u64)? {
             return Ok(take s)

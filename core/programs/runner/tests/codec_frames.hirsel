@@ -102,10 +102,10 @@ fn sample(i: u64, state: u64) -> runner.Frame {
         6 => {
             let r = runner.Row(slot: 0u16, key: raw("01"), value: Some(raw("03")))
             let d = runner.Done(stream: stream, p: p, outcome: Returned(raw("04")))
-            let group: runner.Group = if state % 2 == 0 {
-                Complete(id, list.new(), singleton(take r))
-            } else {
-                Delta(id, None, singleton(take r), list.new())
+            let group: runner.Group = match (i / 12) % 3 {
+                0 => Complete(id, raw("05"), singleton(take r)),
+                1 => Delta(id, Some(raw("05")), singleton(take r), list.new()),
+                _ => Delta(id, None, singleton(take r), list.new()),
             }
             Batch(state, singleton(take group), singleton(take d), list.new())
         }

@@ -137,7 +137,14 @@ export function differential(c,frame) {
       case 3: value={tag:'Unsubscribe',value:i}; break;
       case 4: value={tag:'Welcome',values:[{issuer:2,subject:bytes('0102')},4n,windowGrant,262144,n,bytes('03'),'t',16777216n,p,5184000000n]}; break;
       case 5: value={tag:'Placed',value:state%3 === 0 ? {tag:'Ready',value:i} : state%3 === 1 ? {tag:'Resolve',values:[i,bytes('09')]} : {tag:'Gone'}}; break;
-      case 6: value={tag:'Batch',values:[n,[state%2 === 0 ? {tag:'Complete',values:[i,bytes(''),[{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}]]} : {tag:'Delta',values:[i,{tag:'None'},[{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}],[]]}],[{stream,p,outcome:{tag:'Returned',value:bytes('04')}}],[]]}; break;
+      case 6: {
+        const rows = [{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}];
+        const arm = Math.floor(i / 12) % 3;
+        const group = arm === 0 ? {tag:'Complete',values:[i,bytes('05'),rows]}
+          : {tag:'Delta',values:[i,arm === 1 ? {tag:'Some',value:bytes('05')} : {tag:'None'},rows,[]]};
+        value={tag:'Batch',values:[n,[group],[{stream,p,outcome:{tag:'Returned',value:bytes('04')}}],[]]};
+        break;
+      }
       case 7: value={tag:'Ended',values:[i,i%2 === 0 ? {tag:'Failed',value:{tag:'Raised',value:state}} : {tag:'Refused',value:{tag:'Deadline'}}]}; break;
       case 8: value={tag:'Reset',values:[n,[{stream,p,outcome:[{tag:'Abandoned'},{tag:'InDoubt'},{tag:'Refused',value:{tag:'RequestMismatch'}},{tag:'Refused',value:{tag:'HistoryUnavailable'}}][state%4]}],[]]}; break;
       case 9: value={tag:'Window',values:[n,want,1n,50n]}; break;
