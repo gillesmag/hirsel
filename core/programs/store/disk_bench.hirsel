@@ -80,7 +80,7 @@ fn disk_bench_commit(mut db: Db, t: Table[u64, DiskAccount], c: u64) -> Ticket w
 fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mode: String) ->
     Result[(), Exit] waits {
     let child = disk_test_directory(d)
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     let mut db = result.unwrap(open(tasks, child, c, r, options))
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
     result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
@@ -135,7 +135,7 @@ fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mo
     }
     let closed_at = snapshot(db).head
     result.unwrap(close(take db))
-    options.create = false
+    options.settings.create = Some(false)
     let mut reopened = result.unwrap(open(tasks, child, c, r, options))
     let s = snapshot(reopened)
     if s.head != closed_at {
@@ -227,10 +227,10 @@ fn disk_bench_burst(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, widt
     let mut name = string.with_capacity(64)
     string.push(mut name, "store-law-")
     let child = result.unwrap(host.mkdtemp(d, mut name))
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     // Keep the measured log in one segment for every row, including 64 × 4096.
-    options.checkpoint_bytes = 1073741824
-    options.journal_limit = options.checkpoint_bytes + FRAME_LIMIT
+    options.settings.checkpoint_bytes = Some(1073741824u64)
+    options.settings.journal_limit = Some(1073741824u64 + FRAME_LIMIT)
     let mut db = result.unwrap(open(tasks, child, c, r, options))
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
     result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
@@ -361,7 +361,7 @@ fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u6
     result.unwrap(stdout.write(out, said))
     disk_bench_wait(mut gate, mut byte)?
     let opening_at = host.mono_ns(c)
-    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let options = writer_opening(Directory, 2147483648u64, default_settings())
     let mut db = result.unwrap(open(tasks, child, c, r, options))
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
     result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
@@ -418,7 +418,7 @@ fn disk_bench_bl15(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u6
 fn disk_bench_bl15_follower(d: Dir, c: Clock, tasks: Tasks, out: Stdout, name: String,
     target: u64) -> Result[(), Exit] waits {
     let child = result.unwrap(host.open_dir(d, name))
-    let options = result.unwrap(bind_settings(Directory, 536870912u64, default_settings()))
+    let options = writer_opening(Directory, 536870912u64, default_settings())
     let plan = result.unwrap(follower_plan(Directory, options))
     let service = result.unwrap(follower_law_service(tasks, plan, 1))
     let mut ids = followers()
@@ -515,7 +515,7 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         started = host.mono_ns(c)
     }
     let child = disk_test_directory(d)
-    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     // The journal worker allowance and resident limit keep their defaults.
     let mut db = result.unwrap(open(tasks, child, c, r, options))
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
@@ -567,7 +567,7 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     }
     let mut timing: Option[CutTiming] = None
     if mode == "R7" || mode == "R8-open" {
-        options.create = false
+        options.settings.create = Some(false)
         let opened = result.unwrap(open(tasks, child, c, r, options))
         list.push(mut holder, take opened)
     } else if mode == "R6" {
@@ -653,7 +653,8 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
     let mut pages: u64 = 0
     for seq in first_pack .. page_manifest.next_pack {
         let path = result.unwrap(manifest.paged_pack_path(seq))
-        let raw = result.unwrap(manifest.disk_read_file(child, path, options.pack_bytes + 72))
+        let raw = result.unwrap(manifest.disk_read_file(child, path, disk_state(
+            holder[0]).options.pack_bytes + 72))
         written += list.len(raw)
         let ctx = result.unwrap(manifest.disk_read_header(path, raw, 3, Some(seq), Some(
             store_key_to_rep(id)))).context
