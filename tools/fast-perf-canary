@@ -18,11 +18,10 @@ import time
 from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT, build_bundle,
                                command, fingerprint, install_contract, load_plan, measure, probe_home,
                                row_contract, stop_owned, submit_inputs, unqualified)
-from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
+from perf_canary_state import (COMMIT_CAP, COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
                               Store, atomic_file, build_key, compare, metric_keys, ordinary_candidate,
                               qualification, read_json, readiness, render, select_candidate, utc, write_json)
 
-BASE = Path.home() / '.local/share/hirsel-perf-canary'
 BRIEFS = Path('/workspace/code/hirsel-briefs')
 SERVICE = 'hirsel-perf-canary'
 MAX_DELIVERY = 8 * 1024 ** 2
@@ -148,7 +147,7 @@ class Controller:
             if not selection and not state.get('bisect') and not state.get('confirmation') and not warning_work(state):
                 return False
             due = self.due(state, selection)
-            if due and readiness(state, due, self.wall())['status'] not in ('ready', 'failed'):
+            if due and readiness(state, due, self.wall())['status'] not in ('ready', 'unbuildable'):
                 return False
             if selection:
                 saved = state.get('pending')
@@ -188,7 +187,8 @@ class Controller:
             work.append((upcoming['sha'], TARGET))
             if not upcoming.get('kind') and upcoming['sha'] != tip:
                 rest = history[history.index(upcoming['sha']) + 1:]
-                work.append((ordinary_candidate(tip, rest, {}, 'hourly')['sha'], TARGET))
+                next_candidate = ordinary_candidate(tip, rest, {'builds': state.get('builds')}, 'hourly')
+                work.append((next_candidate['sha'], TARGET))
         if bisect := state.get('bisect'):
             work.append((bisect['sha'], self.target(bisect['row'])))
         if pending_warning := warning_work(state):
@@ -205,7 +205,7 @@ class Controller:
         now = self.wall()
         for sha, target in work:
             key = build_key(sha, target)
-            if readiness(state, key, now)['status'] in ('ready', 'failed') or key in live.values():
+            if readiness(state, key, now)['status'] in ('ready', 'unbuildable') or key in live.values():
                 continue
             free = [slot for slot in range(PREBUILD_SLOTS) if slot not in live]
             if not free:
@@ -226,6 +226,8 @@ class Controller:
             write_json(self.root / f'prebuild-{slot}.json', {'key': key})
             start, now = self.clock(), self.wall()
             existing = (self.store.state().get('builds') or {}).get(key) or {}
+            if existing.get('status') == 'unbuildable':
+                return existing
             deadline = clock_budget(self.clock, start, PREBUILD_LIMIT)
             self.store.prebuild(key, sha=sha, target=target, status='submitted', slot=slot, started=now,
                                 submitted=existing.get('submitted', now),
@@ -233,13 +235,14 @@ class Controller:
             work = self.root / 'prebuilds' / str(slot)
             shutil.rmtree(work, ignore_errors=True)
             work.mkdir(parents=True)
-            fields = dict(status='failed', ready=None, execution=None)
+            fields = dict(status='deferred', ready=None, execution=None)
             try:
                 fields.update(execution=self.prebuilder(slot, sha, target, work, deadline),
                               status='ready', reason=None)
             except Refused as error:
-                fields.update(status='deferred' if error.status == 'host-deferred' else 'failed',
-                              reason=str(error))
+                if error.status == 'unbuildable':
+                    fields['status'] = 'unbuildable'
+                fields['reason'] = str(error)
             except (TimeoutError, subprocess.TimeoutExpired):
                 fields['reason'] = f'prebuild deadline of {PREBUILD_LIMIT} s for {target}'
             except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as error:
@@ -345,7 +348,8 @@ class Controller:
                            distance=len(interval) if interval is not None else None,
                            range_shas=interval or [], lag=(len(successors) - len(interval)
                                                          if successors and interval is not None else 0),
-                           pending_sha=tip if sha != tip or selection.get('refuse') else None)
+                           pending_sha=tip if sha != tip or selection.get('refuse') else None,
+                           skipped_prebuilds=selection.get('skipped_prebuilds', []))
             if green and interval:
                 receipt['commits'] = self.git.run(deadline, 'log', '--first-parent', '--oneline', f'{green}..{sha}').splitlines()
             write_json(self.active, receipt)
@@ -360,8 +364,8 @@ class Controller:
             key = build_key(sha, self.target(receipt['row']) if receipt['row'] else TARGET)
             receipt['readiness'] = readiness(state, key, self.wall())
             write_json(self.active, receipt)
-            if receipt['readiness']['status'] == 'failed':
-                raise Refused('build-failure', f'prebuild failed: {receipt["readiness"]["reason"]}')
+            if receipt['readiness']['status'] == 'unbuildable':
+                raise Refused('build-failure', f'prebuild unbuildable: {receipt["readiness"]["reason"]}')
             if receipt['readiness']['status'] != 'ready':
                 raise Refused('not-ready', 'inputs are not in the RE cache; the pending check submits the prebuild')
             work = self.root / 'runs' / receipt['id']
@@ -442,7 +446,7 @@ class Controller:
                 evidence = qualification(candidate_contract, sha, qualify, sampled)
             observations.update(measured)
             pending = state.get('pending') or {}
-            receipt['coverage_alert'] = (bool(successors and len(successors) > 25) or
+            receipt['coverage_alert'] = (bool(successors and len(successors) > COMMIT_CAP) or
                                          (tip != original and pending and
                                           self.wall() - pending['since'] >= COVERAGE_AGE))
         except Refused as error:
@@ -504,6 +508,7 @@ class Controller:
                     probes=receipt.get('probes', {}), oldest_undelivered=self.store.oldest(),
                     warning_check=receipt.get('warning_check'),
                     range_shas=receipt.get('range_shas', []), commits=receipt.get('commits', []),
+                    skipped_prebuilds=receipt.get('skipped_prebuilds', []),
                     coverage_alert=bool(receipt.get('coverage_alert')))
 
     def recover(self, deadline):
@@ -648,7 +653,7 @@ def acknowledge(briefs, recipient, event):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=BASE)
+    parser.add_argument('--root', type=Path, default=Path.home() / '.local/share/hirsel-perf-canary')
     sub = parser.add_subparsers(dest='command', required=True)
     run = sub.add_parser('run')
     run.add_argument('--trigger', choices=['hourly', 'manual'], default='hourly')

@@ -34,6 +34,8 @@ COVERAGE_AGE = 7200
 READY_AFTER_LANDING = 900
 BUILDS_KEPT = 16
 PREBUILD_SLOTS = 2
+TARGET = '//:fast-perf-canary-inputs'
+COMMIT_CAP = 25
 
 
 def digest(value):
@@ -81,29 +83,42 @@ def select_candidate(tip, successors, state, trigger, forced=None):
             successors.index(forced) + 1 if forced in successors else 0 if forced == tip and not successors else None)}
     if successors is None:
         return {'sha': tip, 'distance': None, 'refuse': 'rewritten-history'}
-    selection = ordinary_candidate(tip, successors, state, trigger)
-    pinned = state.get('pinned')
-    if selection and not selection.get('kind') and pinned in successors:
-        # The in-flight candidate keeps its prebuild until it is measured.
-        selection = {'sha': pinned, 'distance': successors.index(pinned) + 1}
-    return selection
+    return ordinary_candidate(tip, successors, state, trigger)
 
 
 def ordinary_candidate(tip, successors, state, trigger):
     distance = len(successors)
     incident = state.get('incident')
-    pending = state.get('pending')
     current = state.get('current') or {}
     confirmation = state.get('confirmation')
-    if not incident and distance > 25:
-        return {'sha': successors[24], 'distance': 25}
-    if current.get('candidate_sha') == tip and (current.get('settled') or current.get('status') == 'warning'):
-        if confirmation:
-            return {'sha': confirmation['sha'], 'distance': 0, 'kind': 'confirmation'}
+    capped = not incident and distance > COMMIT_CAP
+    if not capped:
+        if current.get('candidate_sha') == tip and (current.get('settled') or current.get('status') == 'warning'):
+            if confirmation:
+                return {'sha': confirmation['sha'], 'distance': 0, 'kind': 'confirmation'}
+            return None
+        if trigger == 'pending' and not (distance >= 5 or state.get('pending') or not state.get('green')):
+            return None
+
+    builds = state.get('builds') or {}
+
+    def unbuildable(sha):
+        return builds.get(build_key(sha, TARGET), {}).get('status') == 'unbuildable'
+
+    pinned = state.get('pinned')
+    window = [] if incident else successors[:COMMIT_CAP]
+    if pinned in successors and not unbuildable(pinned):
+        sha = pinned
+    else:
+        sha = next((sha for sha in reversed(window) if not unbuildable(sha)), tip)
+    if sha == current.get('candidate_sha') and current.get('unbuildable') and unbuildable(sha):
         return None
-    if trigger == 'pending' and not (distance >= 5 or pending or not state.get('green')):
-        return None
-    return {'sha': tip, 'distance': distance}
+    skipped = [{'sha': skipped_sha, 'reason': builds[build_key(skipped_sha, TARGET)]['reason']}
+               for skipped_sha in window if skipped_sha != sha and unbuildable(skipped_sha)]
+    selection = {'sha': sha, 'distance': distance if sha == tip else successors.index(sha) + 1}
+    if skipped:
+        selection['skipped_prebuilds'] = skipped
+    return selection
 
 
 def build_key(sha, target):
@@ -348,6 +363,12 @@ def render(report):
              f'[Immutable run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', '']
     if report.get('reason'):
         lines.extend([report['reason'], ''])
+    if report.get('skipped_prebuilds'):
+        lines.append('Skipped unbuildable prebuilds')
+        for skipped in report['skipped_prebuilds']:
+            lines.extend(['', f'- {skipped["sha"]}', '',
+                          *(f'      {line}' for line in skipped['reason'].splitlines())])
+        lines.append('')
     if waiting:
         lines.extend([f'Gated rows: {len(rows) - len(waiting)}; unbaselined rows awaiting qualification: '
                       f'{len(waiting)} ({", ".join(waiting)})', ''])
@@ -412,15 +433,17 @@ class Store:
             self.save(db, state)
 
     def prebuild(self, key, **fields):
-        """Record one readiness transition; the newest records and the pinned candidate are kept."""
+        """Keep unbuildable decisions as well as recent and pinned readiness records."""
         with self.transaction() as db:
             state = self.state(db)
             builds = state.setdefault('builds', {})
             builds[key] = (builds.get(key) or {}) | fields
-            keep = sorted(builds, key=lambda item: builds[item].get('submitted') or 0)[-BUILDS_KEPT:]
+            retryable = (item for item, value in builds.items() if value['status'] != 'unbuildable')
+            keep = sorted(retryable, key=lambda item: builds[item].get('submitted') or 0)[-BUILDS_KEPT:]
             pinned = state.get('pinned')
             state['builds'] = {item: value for item, value in builds.items()
-                               if item in keep or item.split(' ', 1)[0] == pinned}
+                               if value['status'] == 'unbuildable' or item == key or item in keep
+                               or item.split(' ', 1)[0] == pinned}
             self.save(db, state)
             return state['builds'][key]
 
@@ -611,6 +634,7 @@ class Store:
                             state['pinned'] = None
                         state['current'] = {'id': report['id'], 'candidate_sha': report['candidate_sha'],
                                             'status': report['status'], 'complete': report['complete'],
+                                            'unbuildable': report.get('readiness_status') == 'unbuildable',
                                             'settled': (report['status'] in ('red', 'green') and report['complete'])}
                         if report.get('tip'):
                             since = (state.get('pending') or {}).get('since', report['started_epoch'])

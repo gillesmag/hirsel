@@ -34,10 +34,9 @@ import subprocess
 import sys
 import time
 
-from perf_canary_state import RULES, accept_row, digest, read_json, sync_dir, write_json
+from perf_canary_state import RULES, TARGET, accept_row, digest, read_json, sync_dir, write_json
 
 GIB = 1024 ** 3
-TARGET = '//:fast-perf-canary-inputs'
 EXACT = 'cpu_class_exact'
 PMU = 'cpu_core/instructions/u'
 GROUPS = (
@@ -64,12 +63,29 @@ CARGO_FETCH = ('import pathlib, subprocess, sys\n'
                'import rust_environment\n'
                'env = rust_environment.environment(pathlib.Path.cwd())\n'
                'sys.exit(subprocess.run([env["CARGO"], "fetch", "--locked", "--quiet"], env=env).returncode)\n')
+# A bootstrap subprocess uses exit 1 for both source errors and host failures.
+BOOTSTRAP_BUILD_ERROR = re.compile(
+    r'^error\[E\d{4}\]:|^error: linking with .* failed:|^SyntaxError:|'
+    r'^LLVM tree (?:omits required paths:|entry is not a file:)', re.MULTILINE)
+# Buck2's CLI distinguishes a user/build error from infrastructure, timeout and interruption.
+BUCK_USER_ERROR = 3
 
 
 class Refused(Exception):
     def __init__(self, status, reason):
         super().__init__(reason)
         self.status = status
+
+
+class CommandError(RuntimeError):
+    def __init__(self, argv, result):
+        self.returncode = result.returncode
+        self.stderr = (result.stderr.decode(errors='replace') if isinstance(result.stderr, bytes)
+                       else result.stderr).strip()
+        excerpt = self.stderr
+        if len(excerpt) > 4000:
+            excerpt = f'{excerpt[:2000]}\n[...]\n{excerpt[-2000:]}'
+        super().__init__(f'{argv[0]} exited {self.returncode}: {excerpt}')
 
 
 @dataclass(frozen=True)
@@ -91,11 +107,7 @@ def command(argv, deadline, *, cwd=None, data=None, binary=False, check=True):
     result = subprocess.run([str(part) for part in argv], input=data, cwd=cwd, check=False,
                             timeout=deadline.remaining(), capture_output=True, text=not binary)
     if check and result.returncode:
-        stderr = (result.stderr.decode(errors='replace') if binary else result.stderr).strip()
-        # The first error usually names the cause; the tail names the failing step.
-        if len(stderr) > 4000:
-            stderr = f'{stderr[:2000]}\n[...]\n{stderr[-2000:]}'
-        raise RuntimeError(f'{argv[0]} exited {result.returncode}: {stderr}')
+        raise CommandError(argv, result)
     return result
 
 
@@ -570,7 +582,12 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
     """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
     command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
-    command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
+    try:
+        command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
+    except CommandError as error:
+        if not materialize and BOOTSTRAP_BUILD_ERROR.search(error.stderr):
+            raise Refused('unbuildable', str(error)) from error
+        raise
     if not config.read(checkout / '.buckconfig.local'):
         raise Refused('build-failure', 'missing generated Buck2 RE configuration')
     advertised = check_execution_capability(config['buck2_re_client'], deadline)
@@ -578,16 +595,21 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
     buck = checkout / '.buck2/bin/buck2'
     config_args = ['--target-platforms', '//tools/buck2:release',
                    '-c', 'hirsel.execution=remote', '-c', f'hirsel.remote_properties={routing}']
-    audit = command([buck, 'cquery', f'deps({build_target})', '--json', '--output-attribute',
-                     '^buck\\.execution_platform$', *config_args], deadline, cwd=checkout).stdout
-    nodes = json.loads(audit)
-    if not nodes or any(not target['buck.execution_platform'].startswith('root//tools/buck2:pool_')
-                        for target in nodes.values()):
-        raise Refused('build-failure', 'an input target resolved outside the Kiln execution platforms')
-    (work / 'execution-platforms.json').write_text(audit)
-    materializations = [] if materialize else ['--materializations', 'none']
-    built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output', *materializations,
-                     *config_args, build_target], deadline, cwd=checkout)
+    try:
+        audit = command([buck, 'cquery', f'deps({build_target})', '--json', '--output-attribute',
+                         '^buck\\.execution_platform$', *config_args], deadline, cwd=checkout).stdout
+        nodes = json.loads(audit)
+        if not nodes or any(not target['buck.execution_platform'].startswith('root//tools/buck2:pool_')
+                            for target in nodes.values()):
+            raise Refused('build-failure', 'an input target resolved outside the Kiln execution platforms')
+        (work / 'execution-platforms.json').write_text(audit)
+        materializations = [] if materialize else ['--materializations', 'none']
+        built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output', *materializations,
+                         *config_args, build_target], deadline, cwd=checkout)
+    except CommandError as error:
+        if not materialize and error.returncode == BUCK_USER_ERROR:
+            raise Refused('unbuildable', str(error)) from error
+        raise
     (work / 'build-output.json').write_text(built.stdout)
     trace = command([buck, 'log', 'what-ran', '--format', 'json'], deadline, cwd=checkout).stdout
     (work / 're-actions.jsonl').write_text(trace)

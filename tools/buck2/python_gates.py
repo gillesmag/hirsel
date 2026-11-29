@@ -99,10 +99,11 @@ def python_gates(out, call, Raw):
                            script="tools/tests/test_board_freshness.py", host=True,
                            data=["tools/board-environment.sh", "tools/board-freshness.py", "tools/hirsel-board.service",
                                  "tools/hirsel-alert@.service", "tools/nightly-board.sh"]))
-    out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", host=True, needs_llvm=False,
-                           script="tools/tests/test_fast_perf_canary.py",
-                           data=["tools/fast-perf-canary", "tools/perf_canary_runner.py",
-                                 "tools/perf_canary_state.py"]))
+    canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
+              "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py"]}
+    out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", args=["CanaryLaw"], **canary))
+    out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary-host", host=True,
+                           args=["CanaryHostLaw"], **canary))
     out.append("\n" + call("hirsel_script_test", name="test-fmt", script="tools/tests/fmt.py", host=True,
                            data=["//tools/buck2:fmt.py"],
                            files_env={"HIRSEL_TEST_CASE_FORMATTER": "//:hirsel-core-syntax-bin-hirsel-core-syntax"}))

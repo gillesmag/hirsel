@@ -14,10 +14,11 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from perf_canary_runner import (TARGET, Deadline, Git, Refused, execution_properties, fingerprint, probe_home,
-                                properties, run_group)
+                                properties, run_group, submit_inputs)
 from perf_canary_state import (Store, build_key, compare, qualification, read_json, select_candidate,
                                store_scaling, utc, write_json)
 
@@ -60,7 +61,7 @@ def fixture(count=1_000_000, size=100_000, rechecked=2):
             for row, values in zip(PLAN, metrics, strict=True)}
 
 
-class CanaryLaw(unittest.TestCase):
+class CanaryFixture(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -87,6 +88,8 @@ class CanaryLaw(unittest.TestCase):
         self.assertTrue(all(run['status'] == 'unbaselined' for run in runs))
         self.store.seed(runs, note='synthetic law')
 
+
+class CanaryLaw(CanaryFixture):
     def test_known_ten_percent_slowdown_queues_one_routed_alert(self):
         self.seed()
         red = self.store.publish(self.report(SHA2, fixture(1_100_000)))
@@ -230,27 +233,6 @@ class CanaryLaw(unittest.TestCase):
         self.assertEqual([(item['a'], item['b']) for item in red], [(256, 2048)])
         self.assertGreater(red[0]['left'], red[0]['right'])
         self.assertEqual(store_scaling({256: 256 * 4, 2048: 2048 * 5}), [])
-
-    def test_dirty_checkout_and_rewritten_first_parent(self):
-        def git(*args):
-            return subprocess.check_output(['git', '-C', self.root, *args], text=True).strip()
-
-        git('init', '-q')
-        identity = 'Samuel Galanakis <47306720+SamGalanakis@users.noreply.github.com>'
-        subprocess.run(['git', '-C', self.root, 'fast-import', '--quiet'], input=(
-            f'commit refs/heads/fixture\nmark :1\ncommitter {identity} 1 +0000\ndata 6\nanchor\n\n'
-            f'commit refs/heads/fixture\ncommitter {identity} 2 +0000\ndata 3\ntip\nfrom :1\n\n'),
-            text=True, check=True)
-        tip = git('rev-parse', 'fixture')
-        anchor = git('rev-parse', 'fixture^')
-        git('checkout', '-q', '--detach', tip)
-        deadline = Deadline(time.monotonic, time.monotonic() + 1)
-        client = Git(self.root)
-        self.assertEqual(client.first_parent(anchor, tip, deadline), [tip])
-        self.assertIsNone(client.first_parent(tip, anchor, deadline))
-        self.assertEqual(select_candidate(anchor, None, {}, 'hourly')['refuse'], 'rewritten-history')
-        with self.assertRaisesRegex(Refused, 'tracked or untracked'):
-            client.clean(deadline)
 
     def test_duplicate_triggers_record_coalescence_without_checkout(self):
         c = entry.Controller(self.root, clock=lambda: 20, wall=lambda: self.now)
@@ -410,6 +392,71 @@ class CanaryLaw(unittest.TestCase):
         self.assertEqual(self.store.state()['pinned'], SHA2)
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
+    def test_unbuildable_cap_candidate_steps_back_and_is_reported(self):
+        shas = [f'{0xa0 + index:040x}' for index in range(26)]
+        git = FakeGit(self.root / 'main', history=shas)
+        c, measured = self.measuring(git)
+        self.store.pin(shas[24])
+
+        head, tail = 'error[E0308]: mismatched types', 'bootstrap compilation failed'
+        stderr = f'{head}\n' + 'a' * 5000 + f'\n{tail}'
+
+        def compile_error(slot, sha, target, work, deadline):
+            fetch = subprocess.CompletedProcess('cargo fetch', 0, '', '')
+            prepare = subprocess.CompletedProcess('prepare.py', 1, '', stderr)
+            with patch('perf_canary_runner.subprocess.run', side_effect=[fetch, prepare]):
+                return submit_inputs(git.checkout, work, deadline, target, materialize=False)
+
+        c.prebuilder = compile_error
+        c.prebuild(0, shas[24], TARGET)
+        self.ready(shas[23])
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+        self.assertEqual(measured, [shas[23]])
+        final = read_json(self.root / 'current/canary.json')
+        skipped, = final['skipped_prebuilds']
+        self.assertEqual(skipped['sha'], shas[24])
+        self.assertIn(head, skipped['reason'])
+        self.assertTrue(skipped['reason'].endswith(tail))
+        self.assertIn(shas[24], (self.root / 'current/CURRENT-CANARY.md').read_text())
+
+    def test_cap_prebuild_timeout_is_retried_at_the_same_sha(self):
+        shas = [f'{0xa0 + index:040x}' for index in range(26)]
+        git = FakeGit(self.root / 'main', history=shas)
+        c, measured = self.measuring(git)
+        self.store.pin(shas[24])
+        (git.checkout / '.buckconfig.local').write_text(
+            '[buck2_re_client]\n[hirsel]\nremote_properties = kiln_executor_runtime=fixture\n')
+
+        def failed_build(slot, sha, target, work, deadline):
+            ok = subprocess.CompletedProcess('bootstrap', 0, '', '')
+            audit = subprocess.CompletedProcess('cquery', 0, json.dumps({
+                target: {'buck.execution_platform': 'root//tools/buck2:pool_fixture'}}), '')
+            with patch('perf_canary_runner.check_execution_capability'), patch(
+                    'perf_canary_runner.subprocess.run', side_effect=[ok, ok, audit, failure]):
+                return submit_inputs(git.checkout, work, deadline, target, materialize=False)
+
+        c.prebuilder = failed_build
+        for failure in (subprocess.CompletedProcess('buck2', 2, '', 'Kiln RE unavailable'),
+                        subprocess.TimeoutExpired('buck2', entry.PREBUILD_LIMIT)):
+            with self.subTest(failure=failure):
+                self.assertEqual(c.prebuild(0, shas[24], TARGET)['status'], 'deferred')
+                launched = []
+                c.launch = lambda root, slot, sha, target, deadline: launched.append(sha)
+                with patch.object(entry, 'command', side_effect=AssertionError('started the measurement unit')):
+                    self.assertFalse(c.pending())
+                self.assertEqual(launched[0], shas[24])
+                self.assertEqual(select_candidate(shas[-1], shas, self.store.state(), 'pending')['sha'], shas[24])
+        self.assertEqual(measured, [])
+
+    def test_exhausted_cap_window_selects_tip(self):
+        shas = [f'{0xa0 + index:040x}' for index in range(27)]
+        self.store.pin(shas[24])
+        for sha in shas[:25]:
+            self.store.prebuild(build_key(sha, TARGET), sha=sha, target=TARGET, status='unbuildable',
+                                submitted=self.now, reason='deterministic link failure')
+        self.assertEqual(select_candidate(shas[-1], shas, self.store.state(), 'hourly')['sha'], shas[-1])
+
     def test_stale_readiness_age_alerts_coverage_on_scheduled_runs(self):
         for age, trigger, alerts in ((900, 'hourly', 0), (901, 'hourly', 1), (901, 'manual', 0)):
             with self.subTest(age=age, trigger=trigger):
@@ -518,6 +565,29 @@ class CanaryLaw(unittest.TestCase):
         self.assertEqual([finding['rule'] for finding in rows['elf']['findings']], ['elf'] * 3)
         self.assertEqual(self.rows_measured, [['elf', 'compile'], ['towers']])
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
+
+
+class CanaryHostLaw(CanaryFixture):
+    def test_dirty_checkout_and_rewritten_first_parent(self):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', self.root, *args], text=True).strip()
+
+        git('init', '-q')
+        identity = 'Samuel Galanakis <47306720+SamGalanakis@users.noreply.github.com>'
+        subprocess.run(['git', '-C', self.root, 'fast-import', '--quiet'], input=(
+            f'commit refs/heads/fixture\nmark :1\ncommitter {identity} 1 +0000\ndata 6\nanchor\n\n'
+            f'commit refs/heads/fixture\ncommitter {identity} 2 +0000\ndata 3\ntip\nfrom :1\n\n'),
+            text=True, check=True)
+        tip = git('rev-parse', 'fixture')
+        anchor = git('rev-parse', 'fixture^')
+        git('checkout', '-q', '--detach', tip)
+        deadline = Deadline(time.monotonic, time.monotonic() + 1)
+        client = Git(self.root)
+        self.assertEqual(client.first_parent(anchor, tip, deadline), [tip])
+        self.assertIsNone(client.first_parent(tip, anchor, deadline))
+        self.assertEqual(select_candidate(anchor, None, {}, 'hourly')['refuse'], 'rewritten-history')
+        with self.assertRaisesRegex(Refused, 'tracked or untracked'):
+            client.clean(deadline)
 
     def test_hanging_groups_stop_owned_children_and_allow_independent_probe(self):
         self.seed()
