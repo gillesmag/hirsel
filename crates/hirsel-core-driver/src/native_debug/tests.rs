@@ -584,6 +584,7 @@ fn link_macho(
     let held = crate::native::link_input::Bundle::of(&objects, ObjectFormat::MachO).unwrap();
     let bundle = held.path().unwrap();
     let recipe = crate::tool_inputs::LinkRecipe {
+        native_foreign: None,
         schema: 0,
         target: Target::Aarch64Darwin.triple().into(),
         linker: crate::tool_inputs::LinkEditor::named(linker.to_owned(), "ld64.lld"),

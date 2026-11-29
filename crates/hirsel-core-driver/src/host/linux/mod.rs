@@ -45,10 +45,15 @@ pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
     open
 }
 
+#[cfg(test)]
+pub(crate) fn child_maps(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap()
+}
+
 /// The executable address range of process `pid`'s mapping of `image`.
 #[cfg(test)]
 pub(crate) fn child_code_range(pid: u32, image: &Path) -> std::ops::Range<u64> {
-    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
+    let maps = child_maps(pid);
     let hex = |at: &str| u64::from_str_radix(at, 16).unwrap();
     let range = maps
         .lines()
@@ -68,7 +73,7 @@ pub(crate) fn child_code_range(pid: u32, image: &Path) -> std::ops::Range<u64> {
 #[cfg(test)]
 pub(crate) fn child_memory_hits(pid: u32, needle: &[u8]) -> Option<usize> {
     use std::os::unix::fs::FileExt;
-    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
+    let maps = child_maps(pid);
     let mem = File::open(format!("/proc/{pid}/mem"))
         .expect("the test must be able to read its child's memory (ptrace)");
     let (mut hits, mut scanned) = (0, 0);

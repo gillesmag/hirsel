@@ -13,7 +13,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `runtime/*/*/hirsel-exec-helper` | the executable that supervises embedded Exec children, per desktop target | Hirsel; the Rust standard library; crates linked into `runtime/*/*/hirsel-exec-helper`, below |
 | `hirsel-core-toolchain.json` | the installation record | Hirsel |
 | `link/*.json` | the bundle-relative link recipe | Hirsel |
-| `link/kit/*-linux-gnu/*` | glibc 2.28 startup objects and link-only stubs, LLVM CRT and libunwind | `link-kit-glibc`, `link-kit-llvm` |
+| `link/kit/*-linux-gnu/*` | glibc dynamic startup objects and stubs, static PIE startup objects and libc archives, LLVM CRT and libunwind | `link-kit-glibc`, `link-kit-llvm` |
 | `link/kit/aarch64-apple-darwin/*.tbd` | link-only text stubs generated from Hirsel's Darwin symbol allowlists | Hirsel |
 | `link/kit/aarch64-apple-ios*/*.tbd` | link-only text stubs generated from Hirsel's iOS symbol allowlists | Hirsel |
 | `core-packages/*` | the core and std package images and the Store source archive | Hirsel |
@@ -392,7 +392,7 @@ AlmaLinux 8.10 in manylinux_2_28 glibc-devel and glibc-static 2.28-251.el8_10.53
 
 ### link-kit-glibc
 
-Debian 10 libc6 and libc6-dev 2.28-10+deb10u1. Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. tools/buck2/native-toolchain/link_kit.py derives the link-only stubs from the pinned release and copies its startup objects and libc_nonshared archive.
+Debian and Arm glibc startup objects, stubs and static archives Debian 2.28-10+deb10u1 and 2.36-9+deb12u14, Arm GNU Toolchain 14.3.rel1. Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. The x86-64 static archives are from https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.36-9+deb12u14.dsc. The arm64 static archives come from the sysroot of Arm GNU Toolchain 14.3.rel1. Arm provides its sources at https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads. tools/native-toolchain/native.lock.json identifies the exact binary distributions and tools/buck2/native-toolchain/link_kit.py selects the startup files and archives.
 
 | Text | From | SHA-256 |
 |---|---|---|
@@ -2471,7 +2471,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the compiler, launcher and embedded platform host",
    "crates": "root//:hirsel-cli-bin-hirsel",
-   "package": "hirsel-core-driver",
+   "package": "hirsel-cli",
    "path": "hirsel"
   },
   {
@@ -2495,7 +2495,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "path": "link/*.json"
   },
   {
-   "contents": "glibc 2.28 startup objects and link-only stubs, LLVM CRT and libunwind",
+   "contents": "glibc dynamic startup objects and stubs, static PIE startup objects and libc archives, LLVM CRT and libunwind",
    "path": "link/kit/*-linux-gnu/*",
    "runtimes": [
     "link-kit-glibc",
@@ -2619,9 +2619,9 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "version": "2.28-251.el8_10.53"
   },
   "link-kit-glibc": {
-   "distribution": "Debian 10",
-   "package": "libc6 and libc6-dev",
-   "source": "Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. tools/buck2/native-toolchain/link_kit.py derives the link-only stubs from the pinned release and copies its startup objects and libc_nonshared archive.",
+   "distribution": "Debian and Arm",
+   "package": "glibc startup objects, stubs and static archives",
+   "source": "Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. The x86-64 static archives are from https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.36-9+deb12u14.dsc. The arm64 static archives come from the sysroot of Arm GNU Toolchain 14.3.rel1. Arm provides its sources at https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads. tools/native-toolchain/native.lock.json identifies the exact binary distributions and tools/buck2/native-toolchain/link_kit.py selects the startup files and archives.",
    "texts": [
     {
      "path": "tools/toolchain-dist/licenses/common-licenses/GPL-2",
@@ -2639,7 +2639,7 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
      "upstream": "/usr/share/doc/libc6-dev/copyright"
     }
    ],
-   "version": "2.28-10+deb10u1"
+   "version": "Debian 2.28-10+deb10u1 and 2.36-9+deb12u14, Arm GNU Toolchain 14.3.rel1"
   },
   "link-kit-llvm": {
    "distribution": "LLVM",

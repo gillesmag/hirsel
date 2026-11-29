@@ -186,7 +186,10 @@ impl CheckProduct {
         }
         let mut symbols = sealed.definitions(&Debit::unlimited())?;
         if let Some((runtime, link, _)) = link {
-            symbols.check_tool_inputs(runtime, link)?;
+            symbols.check_tool_inputs(
+                runtime,
+                sealed.link_recipe(link, hirsel_core_layout::OutputKind::Executable),
+            )?;
         }
         Ok((selected, sealed))
     }

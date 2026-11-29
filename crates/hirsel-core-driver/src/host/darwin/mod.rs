@@ -76,6 +76,11 @@ pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
     open
 }
 
+#[cfg(test)]
+pub(crate) fn child_maps(_pid: u32) -> String {
+    panic!("Linux mapping fixtures require procfs")
+}
+
 /// `hirsel prof attach` refuses on macOS (it needs `task_for_pid`), so a
 /// Darwin test that needs a child's code range has no capture to compare.
 #[cfg(test)]

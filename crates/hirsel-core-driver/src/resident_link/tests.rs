@@ -49,6 +49,7 @@ fn lld(dir: &Path, objects: &[&[u8]]) -> Vec<u8> {
             .join("libSystem.tbd"),
     );
     let recipe = crate::tool_inputs::LinkRecipe {
+        native_foreign: None,
         schema: 0,
         target: TARGET.into(),
         linker: crate::tool_inputs::LinkEditor::named(bin().join("ld.lld"), "ld64.lld"),

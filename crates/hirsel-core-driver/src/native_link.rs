@@ -148,15 +148,10 @@ pub(crate) fn direct_link(
             return macho_link(process, directory, recipe, inputs, whole, output, optimize);
         }
     }
+    // Both profiles discard unreferenced runtime sections and keep the offline revision.
+    process.args(["--gc-sections", "--undefined=hirsel_code_revision"]);
     let _layout = if optimize {
-        // Keep the executable's code revision even when no tape reads it.
-        process.args([
-            "--gc-sections",
-            "--undefined=hirsel_code_revision",
-            "--icf=safe",
-            "-z",
-            "keep-text-section-prefix",
-        ]);
+        process.args(["--icf=safe", "-z", "keep-text-section-prefix"]);
         // Put the failure-only site table after the unwind metadata so it can
         // share a page with that metadata without padding the file.
         let layout = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;

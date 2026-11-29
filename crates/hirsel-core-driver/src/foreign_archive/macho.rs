@@ -447,6 +447,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             trust: Trust::Settled,
         };
         let plan = LinkRecipe {
+            native_foreign: None,
             schema: 0,
             target: target.into(),
             linker: crate::tool_inputs::LinkEditor::named(llvm.join("ld.lld"), "ld64.lld"),

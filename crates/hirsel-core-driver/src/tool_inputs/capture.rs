@@ -420,6 +420,7 @@ fn link_recipe(
         &closure,
     )?;
     let recipe = LinkRecipe {
+        native_foreign: None,
         schema: LINK_RECIPE_SCHEMA,
         target: target.into(),
         linker,

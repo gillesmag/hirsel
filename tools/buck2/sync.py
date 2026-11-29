@@ -581,6 +581,13 @@ def first_party(meta: dict, fixture_deps) -> str:
     core_gates(out, call, Raw, fixture_deps)
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native", included=[":core-driver-record-native", ":core-driver-backend-native"], data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="cli-native", owner="hirsel-cli", data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-cli/Cargo.toml", "crates/hirsel-cli/src/testdata/**", "core/programs/runner/**", "core/programs/store/**", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-static-pie",
+                           case_filter="tool_inputs::tests::static_pie::", data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/**/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/sqlite/*.a"]) + ["crates/hirsel-core-driver/Cargo.toml"]'),
+                           files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                      "HIRSEL_ARM_RUNTIME": "//:hirsel-core-rt-archives[aarch64]",
+                                      "HIRSEL_ARCHIVE_RUST": "toolchains//:test-rustc",
+                                      "HIRSEL_TOOLCHAIN_ARM": "//tools/buck2/native-toolchain:arm",
+                                      "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit"}))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-sites", case_filter="native::tests::failure_sites_",
                            data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-provider-m3", case_filter="native::tests::provider_m3::",

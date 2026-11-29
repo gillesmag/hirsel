@@ -428,12 +428,14 @@ def main():
             for name in ("Scrt1.o", "crti.o", "crtn.o", "libc_nonshared.a"):
                 shutil.copyfile(development / name, directory / name)
                 record(name, source=f"libc6-dev {target['deb']}: usr/lib/{target['multiarch']}/{name}")
-            # The release's fixed-address static startup and archives. Keep these apart
+            # The static PIE startup and archives come from one sysroot, apart
             # from the link-only DSOs used by hosts, images and shared foreign
             # calls. In particular libm.a may be an absolute-path linker script;
             # select the actual archives it names, never the invoking sysroot.
-            shutil.copyfile(static_development / "crt1.o", directory / "crt1.o")
-            record("crt1.o", source=f"{static_source}/crt1.o")
+            (directory / "static").mkdir()
+            for name in ("rcrt1.o", "crti.o", "crtn.o"):
+                shutil.copyfile(static_development / name, directory / "static" / name)
+                record("static/" + name, source=f"{static_source}/{name}")
             static_libraries = []
             # Static glibc before 2.34 needs pthread's private definitions to
             # precede libc's archive fallbacks, as on GCC's -lpthread -lc line.
@@ -449,7 +451,6 @@ def main():
                         if library == "m" and name == "libm.a":
                             continue
                         raise SystemExit(f"{triple} {name}: static library is not an archive")
-                    (directory / "static").mkdir(exist_ok=True)
                     shutil.copyfile(original, directory / "static" / name)
                     static_libraries.append("static/" + name)
                     record("static/" + name, source=f"{static_source}/{name}")
@@ -520,7 +521,8 @@ def main():
                 "nonshared": "libc_nonshared.a",
                 "end": ["crtendS.o", "crtn.o"],
                 "static": {
-                    "start": ["crt1.o", "crti.o", "crtbeginS.o"],
+                    "start": ["static/rcrt1.o", "static/crti.o", "crtbeginS.o"],
+                    "end": ["crtendS.o", "static/crtn.o"],
                     "libraries": static_libraries,
                     "personality": "libcompiler_rt_personality.a",
                 },

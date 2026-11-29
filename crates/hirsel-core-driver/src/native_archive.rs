@@ -646,6 +646,7 @@ mod tests {
         let weak = reference(true);
         let strong = reference(false);
         let recipe = LinkRecipe {
+            native_foreign: None,
             schema: 0,
             target: Target::X86_64Linux.triple().into(),
             linker: crate::tool_inputs::LinkEditor::named("ld.lld".into(), "ld.lld"),

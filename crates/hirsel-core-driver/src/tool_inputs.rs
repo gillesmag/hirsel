@@ -20,6 +20,7 @@ mod install_recipe;
 pub(crate) use archive_tools::{tool_digest, tool_dir};
 pub(crate) use capture::LinkEditor;
 pub(crate) use install_recipe::install_recipe;
+use install_recipe::installed_toolchain;
 pub(crate) const INPUT_MARKER: &str = "__HIRSEL_LINK_INPUTS__";
 const LINK_RECIPE_SCHEMA: u32 = 9;
 const TOOLCHAIN_SCHEMA: u32 = 2;
@@ -58,6 +59,8 @@ struct ToolchainManifest {
 }
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub(crate) struct LinkRecipe {
+    /// Installed Linux link for FFI-3 native archives and embedded hosts.
+    pub(crate) native_foreign: Option<Box<LinkRecipe>>,
     pub(crate) schema: u32,
     pub(crate) target: String,
     pub(crate) linker: LinkEditor,
@@ -111,7 +114,15 @@ impl LinkRecipe {
                         && (matches!(
                             file.path.file_name().and_then(OsStr::to_str),
                             Some(
-                                "libunwind.a"
+                                "rcrt1.o"
+                                    | "libc.a"
+                                    | "libm.a"
+                                    | "libm-2.36.a"
+                                    | "libm-2.40.a"
+                                    | "libmvec.a"
+                                    | "libresolv.a"
+                                    | "libcompiler_rt_personality.a"
+                                    | "libunwind.a"
                                     | "libpthread.so.0"
                                     | "libdl.so.2"
                                     | "librt.so.1"
@@ -243,12 +254,13 @@ pub(crate) fn recapture_link_recipe(link: &Link, target: &str) -> io::Result<Lin
 /// An installed link's argv. File operands are relative to the bundle root.
 #[derive(Serialize, serde::Deserialize)]
 struct InstalledRecipe {
+    native_foreign: Option<Vec<String>>,
     schema: u32,
     target: String,
     args: Vec<String>,
     archive_tools: std::collections::BTreeMap<String, ContentHash>,
 }
-const INSTALLED_RECIPE_SCHEMA: u32 = 3;
+const INSTALLED_RECIPE_SCHEMA: u32 = 4;
 /// The link editor's place in an installation.
 pub(crate) const INSTALLED_LINKER: &str = "bin/ld.lld";
 
@@ -315,6 +327,7 @@ pub(crate) fn module_toolchain(target: &str) -> (Toolchain, LinkRecipe) {
     let runtime = runtime_identity(abi);
     let environment = ContentHash::of_parts("hirsel.module-environment.v1", [target.as_bytes()]);
     let recipe = LinkRecipe {
+        native_foreign: None,
         schema: LINK_RECIPE_SCHEMA,
         target: target.to_owned(),
         linker: LinkEditor::default(),
@@ -334,145 +347,6 @@ pub(crate) fn module_toolchain(target: &str) -> (Toolchain, LinkRecipe) {
         },
         recipe,
     )
-}
-
-/// Hash the installed argv, resolved bundle files, and runtime. Resolve
-/// relative paths only for the link so the key survives relocation.
-fn installed_toolchain(
-    path: &Path,
-    target: &str,
-    runtime: &Path,
-) -> io::Result<(Toolchain, LinkRecipe)> {
-    let refused = |what: String| {
-        io::Error::other(format!(
-            "the installation's link recipe {} {what}; reinstall the toolchain",
-            path.display()
-        ))
-    };
-    let bytes = std::fs::read(path).map_err(|error| refused(format!("cannot be read: {error}")))?;
-    let installed: InstalledRecipe =
-        serde_json::from_slice(&bytes).map_err(|error| refused(format!("is damaged: {error}")))?;
-    if installed.schema != INSTALLED_RECIPE_SCHEMA || installed.target != target {
-        return Err(refused(format!(
-            "is not a {target} recipe of this compiler"
-        )));
-    }
-    let root = path
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| refused("has no installation around it".into()))?;
-    let target_kind =
-        Target::from_triple(target).ok_or_else(|| refused("names no target".into()))?;
-    let format = target_kind.object_format();
-    let linker = LinkEditor::installed(root.join(INSTALLED_LINKER), format);
-    if !linker.path.is_file() {
-        return Err(refused(format!(
-            "names missing inputs: {}",
-            linker.path.display()
-        )));
-    }
-    let interpreter = match target_kind {
-        Target::X86_64Linux => Some("/lib64/ld-linux-x86-64.so.2"),
-        Target::Aarch64Linux => Some("/lib/ld-linux-aarch64.so.1"),
-        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => None,
-    };
-    let mut args = Vec::new();
-    if let Some(interpreter) = interpreter {
-        args.extend(["-dynamic-linker".into(), interpreter.into()]);
-    }
-    for arg in &installed.args {
-        if arg.starts_with("link/kit/") {
-            let path = root.join(kit_path(arg)?);
-            args.push(
-                path.to_str()
-                    .ok_or_else(|| refused("has a non-UTF-8 path".into()))?
-                    .to_owned(),
-            );
-        } else {
-            args.push(arg.clone());
-        }
-    }
-    let closure = match format {
-        ObjectFormat::Elf => hirsel_native_link::link_closure::closure(&args, INPUT_MARKER, true)
-            .map_err(|error| refused(error.to_string()))?,
-        // ld64 searches nothing for this recipe: its files are its operands.
-        ObjectFormat::MachO => {
-            let files: Vec<PathBuf> = installed
-                .args
-                .iter()
-                .filter(|arg| arg.starts_with("link/kit/"))
-                .map(|arg| root.join(arg))
-                .collect();
-            hirsel_native_link::link_closure::Closure {
-                binaries: files.clone(),
-                files,
-                absent: Vec::new(),
-                directories: Vec::new(),
-            }
-        }
-    };
-    let mut paths = closure.files;
-    paths.push(linker.path.clone());
-    paths.extend(hirsel_host_tools::INSTALLED_LINKER_LIBRARY.map(|library| root.join(library)));
-    let real_root = root.canonicalize()?;
-    if paths.iter().any(|path| {
-        !path
-            .canonicalize()
-            .is_ok_and(|real| real.starts_with(&real_root))
-    }) {
-        return Err(refused("names inputs outside the installation".into()));
-    }
-    let store = host_tools()?;
-    let files = paths
-        .iter()
-        .map(|path| recorded(path, &store))
-        .collect::<io::Result<Vec<_>>>()?;
-    let archive = recorded(runtime, &store)?;
-    // A relocated installation keeps its identity and its prebuilt objects.
-    let placed = files
-        .iter()
-        .map(|file| {
-            (
-                file.path.strip_prefix(root).unwrap_or(&file.path),
-                &file.content,
-            )
-        })
-        .collect::<Vec<_>>();
-    let identity = ContentHash::of_parts(
-        "hirsel.installed-link-recipe.v5",
-        [crate::encode(&(
-            INSTALLED_RECIPE_SCHEMA,
-            target,
-            interpreter,
-            Path::new(INSTALLED_LINKER),
-            &linker.name,
-            &installed.args,
-            placed,
-            &closure.absent,
-        ))?
-        .as_slice()],
-    );
-    let toolchain = Toolchain {
-        image: ContentHash::of_parts(
-            "hirsel.installed-toolchain-image.v2",
-            [crate::encode(&(identity, &archive.content, &installed.archive_tools))?.as_slice()],
-        ),
-        runtime: runtime_identity(archive.content),
-        environment: keyed_environment(&[]),
-    };
-    let recipe = LinkRecipe {
-        schema: LINK_RECIPE_SCHEMA,
-        target: target.into(),
-        linker,
-        args,
-        files,
-        source_files: Vec::new(),
-        absent: closure.absent,
-        directories: closure.directories,
-        binaries: closure.binaries,
-        identity,
-    };
-    Ok((toolchain, recipe))
 }
 
 fn driver_toolchain(

@@ -1,0 +1,362 @@
+use super::*;
+use crate::native::Backend;
+use hirsel_core_ids::DefPath;
+use hirsel_core_ir::release_recipe::GrantKind;
+use object::read::elf::{Dyn, ElfFile64, FileHeader, ProgramHeader};
+use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SymbolKind, elf};
+use std::io::{BufRead, BufReader};
+
+fn check_elf(path: &Path, machine: elf::Machine) {
+    let bytes = std::fs::read(path).unwrap();
+    let image = ElfFile64::<object::LittleEndian>::parse(&*bytes).unwrap();
+    let endian = image.endian();
+    let header = image.elf_header();
+    assert_eq!(header.e_type(endian), elf::ET_DYN);
+    assert_eq!(header.e_machine(endian), machine);
+    let segments = image.elf_program_headers();
+    assert!(
+        !segments
+            .iter()
+            .any(|ph| ph.p_type(endian) == elf::PT_INTERP),
+        "Place requires an interpreter"
+    );
+    let exec: Vec<_> = segments
+        .iter()
+        .filter(|ph| {
+            ph.p_type(endian) == elf::PT_LOAD && ph.p_flags(endian) & elf::PF_X == elf::PF_X
+        })
+        .collect();
+    assert_eq!(exec.len(), 1);
+    assert_eq!(exec[0].p_flags(endian), elf::PF_R | elf::PF_X);
+    let tls = segments
+        .iter()
+        .find(|ph| ph.p_type(endian) == elf::PT_TLS)
+        .unwrap();
+    assert!(tls.p_filesz(endian) > 0 && tls.p_memsz(endian) > tls.p_filesz(endian));
+    for ph in segments {
+        if let Some(entries) = ph.dynamic(endian, &*bytes).unwrap() {
+            for entry in entries {
+                assert_ne!(entry.tag(endian), elf::DT_NEEDED);
+                assert_ne!(entry.tag(endian), elf::DT_TEXTREL);
+            }
+        }
+    }
+    let mut tls_symbols = 0;
+    for symbol in image
+        .symbols()
+        .filter(|s| s.kind() == SymbolKind::Tls && !s.is_undefined())
+    {
+        assert!(
+            symbol.address().checked_add(symbol.size()).unwrap() <= tls.p_memsz(endian),
+            "{:?}",
+            symbol.name()
+        );
+        tls_symbols += 1;
+    }
+    assert!(tls_symbols > 0);
+    let allowed = match machine {
+        elf::EM_X86_64 => [elf::R_X86_64_RELATIVE, elf::R_X86_64_IRELATIVE],
+        elf::EM_AARCH64 => [elf::R_AARCH64_RELATIVE, elf::R_AARCH64_IRELATIVE],
+        _ => unreachable!(),
+    };
+    for (_, relocation) in image.dynamic_relocations().into_iter().flatten() {
+        assert!(
+            matches!(relocation.flags(), RelocationFlags::Elf { r_type } if allowed.contains(&r_type)),
+            "{relocation:?}"
+        );
+    }
+}
+
+fn check_place(image: &Path, revision: ContentHash) {
+    let file = std::fs::File::open(image).unwrap();
+    assert!(crate::native_entry::launch_config::is_place(&file));
+    let bytes = std::fs::read(image).unwrap();
+    let elf = object::File::parse(&*bytes).unwrap();
+    let symbol = elf.symbol_by_name("hirsel_code_revision").unwrap();
+    let section = elf
+        .section_by_index(symbol.section_index().unwrap())
+        .unwrap();
+    assert_eq!(
+        section.data_range(symbol.address(), 32).unwrap().unwrap(),
+        revision.0
+    );
+}
+
+fn sample(image: &Path) {
+    let mut child = Command::new(image)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready, "ready\n");
+    let maps = crate::host::child_maps(child.id());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    let executable: Vec<_> = maps
+        .lines()
+        .filter(|row| row.split_whitespace().nth(1).unwrap().as_bytes()[2] == b'x')
+        .collect();
+    eprintln!(
+        "{} raw executable mappings:\n{}",
+        executable.len(),
+        executable.join("\n")
+    );
+    assert!(executable.len() <= 4);
+}
+
+fn foreign_link(prefix: &Path, target: Target, recipe: &LinkRecipe, runtime: &Path, clang: &Path) {
+    use crate::foreign_archive::LinkArchives;
+    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ObjectRef};
+    use hirsel_core_layout::OutputKind;
+
+    let mut archives = LinkArchives::default();
+    archives.contain(ContentHash::default(), Vec::new());
+    assert_eq!(
+        archives
+            .link_recipe(recipe, OutputKind::Executable)
+            .identity,
+        recipe.identity
+    );
+    let archive = match target {
+        Target::X86_64Linux => "libhirsel_sqlite.a",
+        Target::Aarch64Linux => "libhirsel_sqlite-aarch64-unknown-linux-gnu.a",
+        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
+    };
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../core/programs/sqlite")
+            .join(archive),
+    )
+    .unwrap();
+    let pin = ObjectRef {
+        hash: crate::code_store::ObjectKind::ForeignArchive.hash(&bytes),
+        len: bytes.len() as u64,
+    };
+    let leaf = ForeignLeaf {
+        module: DefPath::from_full("sqlite@1/native").unwrap(),
+        symbols: "hsq_".into(),
+        code: ForeignCode::Native(Vec::new()),
+        functions: Vec::new(),
+    };
+    archives
+        .admit(
+            pin,
+            &leaf,
+            target.triple(),
+            Some(archive),
+            &Debit::unlimited(),
+            || Ok(bytes),
+        )
+        .unwrap();
+    let dynamic = archives.link_recipe(recipe, OutputKind::Executable);
+    assert_ne!(dynamic.identity, recipe.identity);
+    let c = prefix.join("foreign.c");
+    std::fs::write(
+        &c,
+        "extern int hsq_close(void *); int main(void) { return hsq_close(0); }",
+    )
+    .unwrap();
+    let object = c.with_extension("o");
+    crate::native::command(
+        Command::new(clang)
+            .arg(format!("--target={}", target.triple()))
+            .args(["-fPIC", "-c"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&object),
+    )
+    .unwrap();
+    let mut inputs = vec![object];
+    archives
+        .append_link_inputs(&mut inputs, &[], runtime, dynamic)
+        .unwrap();
+    inputs.push(runtime.to_owned());
+    let output = prefix.join("foreign");
+    crate::native::direct_link(dynamic, &inputs, None, &output, false, false, false).unwrap();
+    let bytes = std::fs::read(output).unwrap();
+    let image = ElfFile64::<object::LittleEndian>::parse(&*bytes).unwrap();
+    let segments = image.elf_program_headers();
+    assert!(
+        segments
+            .iter()
+            .any(|ph| ph.p_type(image.endian()) == elf::PT_INTERP)
+    );
+    assert!(
+        image
+            .import_libraries()
+            .unwrap()
+            .any(|library| library.unwrap().name() == b"libc.so.6")
+    );
+}
+
+fn thread_law(
+    prefix: &Path,
+    target: Target,
+    recipe: &LinkRecipe,
+    machine: elf::Machine,
+    rustc: &Path,
+    clang: &Path,
+    arm_sysroot: &Path,
+) {
+    let c = prefix.join("threads.c");
+    let rust = prefix.join("threads.rs");
+    std::fs::write(&c, include_str!("static_pie/threads.c")).unwrap();
+    std::fs::write(&rust, include_str!("static_pie/threads.rs")).unwrap();
+    let object = c.with_extension("o");
+    let archive = rust.with_extension("a");
+    let mut cc = Command::new(clang);
+    cc.arg(format!("--target={}", target.triple()))
+        .args(["-fPIC", "-O2", "-c"]);
+    match target {
+        Target::X86_64Linux => {}
+        Target::Aarch64Linux => {
+            cc.arg(format!("--sysroot={}", arm_sysroot.display()));
+        }
+        Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
+    }
+    crate::native::command(cc.arg(&c).arg("-o").arg(&object)).unwrap();
+    crate::native::command(
+        Command::new(rustc)
+            .args([
+                "--edition=2024",
+                "--crate-type=staticlib",
+                "-Crelocation-model=pic",
+                "-Cpanic=abort",
+                "--target",
+                target.triple(),
+            ])
+            .arg(&rust)
+            .arg("-o")
+            .arg(&archive),
+    )
+    .unwrap();
+    let executable = prefix.join("threads");
+    crate::native::direct_link(
+        recipe,
+        &[object, archive],
+        None,
+        &executable,
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    check_elf(&executable, machine);
+    if target == crate::host::HOST_TARGET {
+        let run = Command::new(executable).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        eprintln!(
+            "{} main and worker TLS, destructors and alternate stacks passed",
+            target.triple()
+        );
+    }
+}
+
+#[test]
+#[ignore = "runs on the Linux link-kit executor"]
+fn ordinary_linux_place_static_pie() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input = |name| {
+        root.join(std::env::var_os(name).unwrap())
+            .canonicalize()
+            .unwrap()
+    };
+    let kit = input("HIRSEL_LINK_KIT");
+    let llvm = input("LLVM_SYS_231_PREFIX").join("bin");
+    let linker = std::fs::read(kit.join("ld.lld")).unwrap();
+    let source = r#"pub fn main(i: Stdin, out: Stdout) -> Result[(), Exit] waits {
+        if runner.reader_bytes() == 0u64 { return Error(Exit(status: 1u8)) }
+        result.unwrap(stdout.write(out, "ready\n"))
+        let mut go: Bytes = list.with_capacity(1)
+        let _ = result.unwrap(stdin.read(i, mut go, Never))
+        Ok(())
+    }"#;
+    let mut request =
+        crate::CheckRequest::libraries(&root.join("core"), &dir.join("store")).unwrap();
+    for (name, dependencies) in [
+        ("store", vec!["core", "std"]),
+        ("runner", vec!["core", "std", "store"]),
+    ] {
+        let directory = root.join("core/programs").join(name);
+        let hirsel_config_schema::pkg_v1::Package { sources, .. } =
+            hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
+        request.inputs.packages.push(crate::PackageManifest {
+            namespace: None,
+            package: crate::package(name),
+            sources: sources
+                .into_iter()
+                .map(|(file, module)| hirsel_core_resolve::ModuleSource {
+                    file: directory.join(file),
+                    modules: module.split('.').map(str::to_owned).collect(),
+                    signatures: false,
+                    captured: None,
+                    foreign: None,
+                })
+                .collect(),
+            dependencies: dependencies.into_iter().map(crate::package).collect(),
+            toolchain: true,
+        });
+    }
+    let mut app = hirsel_driver_fixtures::request_inputs(source, dir)
+        .packages
+        .remove(0);
+    app.dependencies = vec![crate::package("core"), crate::package("runner")];
+    request.inputs.packages.push(app);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    request.entry = Some(entry.clone());
+    let product = crate::Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut crate::Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    for (target, runtime, machine) in [
+        (
+            Target::X86_64Linux,
+            "HIRSEL_CORE_RT_ARCHIVE",
+            elf::EM_X86_64,
+        ),
+        (Target::Aarch64Linux, "HIRSEL_ARM_RUNTIME", elf::EM_AARCH64),
+    ] {
+        let prefix = dir.join(target.triple());
+        let installed = install_recipe(&kit, &linker, &llvm, target.triple(), &prefix).unwrap();
+        let runtime = input(runtime);
+        let (_, recipe) =
+            installed_toolchain(&prefix.join(&installed), target.triple(), &runtime).unwrap();
+        foreign_link(&prefix, target, &recipe, &runtime, &llvm.join("clang"));
+        thread_law(
+            &prefix,
+            target,
+            &recipe,
+            machine,
+            &input("HIRSEL_ARCHIVE_RUST").join("bin/rustc"),
+            &llvm.join("clang"),
+            &input("HIRSEL_TOOLCHAIN_ARM").join("aarch64-none-linux-gnu/libc"),
+        );
+        for backend in [Backend::Cranelift, Backend::Llvm] {
+            let mut options =
+                crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir);
+            options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
+            options.optimize = matches!(backend, Backend::Llvm);
+            options.link = Link::Installed(prefix.join(&installed));
+            options.target = target.triple().into();
+            options.runtime = runtime.clone();
+            options.grant_mask = (1 << GrantKind::Stdout as u8) | (1 << GrantKind::Stdin as u8);
+            let built = product.build(&entry, &options).unwrap();
+            check_elf(&built.executable, machine);
+            check_place(&built.executable, built.revision);
+            eprintln!(
+                "{} {backend:?} ordinary Place passed the ELF law",
+                target.triple()
+            );
+            if target == crate::host::HOST_TARGET {
+                sample(&built.executable);
+            }
+        }
+    }
+}

@@ -24,7 +24,7 @@
       "contents": "the bundle-relative link recipe"
     },
     "link/kit/*-linux-gnu/*": {
-      "contents": "glibc 2.28 startup objects and link-only stubs, LLVM CRT and libunwind",
+      "contents": "glibc dynamic startup objects and stubs, static PIE startup objects and libc archives, LLVM CRT and libunwind",
       "runtimes": [
         "link-kit-glibc",
         "link-kit-llvm"
@@ -177,15 +177,15 @@
       "source": "Corresponding source: https://vault.almalinux.org/8.10/AppStream/Source/Packages/gcc-toolset-14-gcc-14.2.1-11.el8_10.src.rpm. The GCC Runtime Library Exception applies."
     },
     "link-kit-glibc": {
-      "package": "libc6 and libc6-dev",
-      "version": "2.28-10+deb10u1",
-      "distribution": "Debian 10",
+      "package": "glibc startup objects, stubs and static archives",
+      "version": "Debian 2.28-10+deb10u1 and 2.36-9+deb12u14, Arm GNU Toolchain 14.3.rel1",
+      "distribution": "Debian and Arm",
       "texts": {
         "tools/toolchain-dist/licenses/link-kit/libc6-dev.copyright": "/usr/share/doc/libc6-dev/copyright",
         "tools/toolchain-dist/licenses/common-licenses/LGPL-2.1": "/usr/share/common-licenses/LGPL-2.1",
         "tools/toolchain-dist/licenses/common-licenses/GPL-2": "/usr/share/common-licenses/GPL-2"
       },
-      "source": "Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. tools/buck2/native-toolchain/link_kit.py derives the link-only stubs from the pinned release and copies its startup objects and libc_nonshared archive."
+      "source": "Corresponding source: https://archive.debian.org/debian/pool/main/g/glibc/glibc_2.28-10+deb10u1.dsc. The x86-64 static archives are from https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.36-9+deb12u14.dsc. The arm64 static archives come from the sysroot of Arm GNU Toolchain 14.3.rel1. Arm provides its sources at https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads. tools/native-toolchain/native.lock.json identifies the exact binary distributions and tools/buck2/native-toolchain/link_kit.py selects the startup files and archives."
     },
     "link-kit-llvm": {
       "package": "compiler-rt and libunwind",

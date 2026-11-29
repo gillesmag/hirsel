@@ -210,6 +210,7 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
         String::from_utf8_lossy(&compiled.stderr)
     );
     let plan = LinkRecipe {
+        native_foreign: None,
         schema: 0,
         target: target.into(),
         linker: LinkEditor::named(llvm.join("ld.lld"), "ld.lld"),
@@ -541,6 +542,7 @@ fn a_relocated_installation_keys_the_same_toolchain() {
             std::fs::write(root.join(library), b"linker library").unwrap();
         }
         let installed = InstalledRecipe {
+            native_foreign: None,
             schema: INSTALLED_RECIPE_SCHEMA,
             target: target.into(),
             args: vec![crt.into(), INPUT_MARKER.into()],
@@ -671,6 +673,7 @@ fn capture_key(cc: &Path) -> String {
 
 fn recipe(input: &Path) -> LinkRecipe {
     LinkRecipe {
+        native_foreign: None,
         schema: LINK_RECIPE_SCHEMA,
         target: "x86_64-unknown-linux-gnu".into(),
         linker: LinkEditor::named(input.to_owned(), input.file_name().unwrap()),
@@ -751,3 +754,4 @@ fn macho_recipe_closes_over_sdk_libraries_and_frameworks() {
 }
 
 mod link_editor;
+mod static_pie;

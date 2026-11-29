@@ -515,6 +515,10 @@ impl Publication {
                 crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
             }
         };
+        let link = self
+            .link_archives
+            .link_recipe(&link, options.output_kind)
+            .clone();
         let optimised = options.llvm_release();
         if optimised != std.is_some() {
             return Err(NativeStop::Entry(

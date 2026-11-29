@@ -104,6 +104,7 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("m", Kind::Value),
     ("no-allow-shlib-undefined", Kind::Flag),
     ("no-as-needed", Kind::Flag),
+    ("no-dynamic-linker", Kind::Flag),
     ("no-eh-frame-hdr", Kind::Flag),
     ("no-gc-sections", Kind::Flag),
     ("no-pie", Kind::Flag),

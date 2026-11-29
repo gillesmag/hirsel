@@ -159,14 +159,22 @@ action inputs inside the pool's networkless sandbox, with its private `/tmp`.
 
 `native.lock.json`'s `link_kit` pins the inputs of the link kit
 (`//tools/buck2/native-toolchain:kit`, `../buck2/native-toolchain/link_kit.py`),
-which every executable links with instead of a compiler driver:
+used for links from an installed compiler:
 
 - Debian's glibc 2.28-10+deb10u1 `libc6` and `libc6-dev` and Linux 4.19
   `linux-libc-dev` for amd64 and arm64 (archive.debian.org);
 - LLVM 23.1.5's `libunwind` and `compiler-rt` from its combined source archive;
 - Zig's `lib/libc/glibc/abilists` and `lib/libc/darwin/libSystem.tbd` at `bff490a2`.
 
-Per target the kit holds `Scrt1.o`, `crti.o`, `crtn.o` and `libc_nonshared.a`
+The installed compiler links ordinary Linux images as static PIE. The static
+startup objects (`rcrt1.o`, `crti.o`, `crtn.o`) and libc archives come from
+Debian 2.36-9+deb12u14 on x86-64 and the Arm GNU Toolchain 14.3.rel1 sysroot
+on arm64. The link uses PIC inputs and the static LLVM unwinder. It roots
+`__cxa_thread_atexit_impl` because Rust std references it weakly. Images
+whose closure includes an FFI-3 native archive use the dynamic recipe.
+Contained Wasm adds no native archive to that closure.
+
+For the dynamic recipe the kit holds `Scrt1.o`, `crti.o`, `crtn.o` and `libc_nonshared.a`
 from glibc 2.28 unchanged; stub DSOs for libc, libm, libpthread, libdl, librt,
 libutil, libresolv and the loader generated (Zig's `.symver` technique) from
 the 2.28 libraries' public versioned symbols with their kinds, sizes, bindings
@@ -176,8 +184,7 @@ LLVM's own static configuration against the 2.28 headers. `manifest.json`
 records each file's SHA-256, source and flags, the clang and lld versions and
 the SHA-256 of `ld.lld` and libLLVM; `digest` (the manifest's SHA-256) is the
 kit's identity and enters every build ID. The runtime archive's own
-`compiler_builtins` provides every compiler builtin, so the kit carries no
-compiler-rt builtins.
+`compiler_builtins` provides every compiler builtin, and the kit supplies the C unwind personality for static glibc.
 
 For `aarch64-apple-darwin` the kit holds one TBD v4 text stub per library, each
 exporting exactly the names in `darwin/<library>.symbols`, so an import off a list

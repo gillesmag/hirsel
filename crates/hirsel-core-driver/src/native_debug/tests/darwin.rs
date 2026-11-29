@@ -90,6 +90,7 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
         trust: Trust::Settled,
     };
     let recipe = LinkRecipe {
+        native_foreign: None,
         schema: 0,
         target: target.into(),
         linker: crate::tool_inputs::LinkEditor::named(linker.clone(), "ld64.lld"),

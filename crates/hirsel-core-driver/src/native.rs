@@ -561,11 +561,8 @@ impl CheckProduct {
             self.build_objects(entry, &reached, options)
         }
     }
-    /// Link the development objects of a walk for `options`. A stored
-    /// object whose bytes fail their check at the link is removed, and the
-    /// build walks again with the instances refused by that link rebuilt; an
-    /// instance rebuilt by an earlier pass is reused like any other, and the
-    /// link checks it again. The product's work counters are every pass's.
+    /// Link the development objects, rebuilding any whose stored bytes fail
+    /// verification. Each pass verifies its inputs and contributes to the work counters.
     pub fn build_objects(
         &self,
         entry: &DefPath,
@@ -773,7 +770,9 @@ impl CheckProduct {
                 Ok((std::sync::Arc::new(map?), None))
             },
             inputs.toolchain.image,
-            inputs.recipe.clone(),
+            link_archives
+                .link_recipe(&inputs.recipe, options.output_kind)
+                .clone(),
             false,
             counters,
             record,
@@ -1220,7 +1219,7 @@ fn link_objects(
     let link_mode = if options.optimize {
         "release-link-gc-icf-sites-after-unwind"
     } else {
-        "development-link-O0"
+        "development-link-gc-O0"
     };
     let identities: Vec<_> = objects.iter().map(|o| o.identity).collect();
     let archive_pins: Vec<_> = link_archives.pins().collect();

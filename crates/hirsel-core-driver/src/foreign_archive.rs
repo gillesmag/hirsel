@@ -110,6 +110,18 @@ struct StagedArchive {
 }
 
 impl LinkArchives {
+    pub(crate) fn link_recipe<'a>(
+        &self,
+        recipe: &'a crate::tool_inputs::LinkRecipe,
+        output: hirsel_core_layout::OutputKind,
+    ) -> &'a crate::tool_inputs::LinkRecipe {
+        if !self.0.is_empty() || output == hirsel_core_layout::OutputKind::StaticLibrary {
+            recipe.native_foreign.as_deref().unwrap_or(recipe)
+        } else {
+            recipe
+        }
+    }
+
     pub(crate) fn admit(
         &mut self,
         object: ObjectRef,
