@@ -1,6 +1,14 @@
 """Build targets for the core script gates: M1, M2b, check cost and the SQLite native laws."""
 
 
+# Buck resolves these feature sets against the same Cargo units it links.
+_NATIVE = ["testing", "memcheck", "charge-observation"]
+NATIVE_RUNTIME_FIXTURES = {
+    "hirsel-core-rt-native-fixture": _NATIVE,
+    "hirsel-core-rt-record-native-fixture": [*_NATIVE, "record"],
+}
+
+
 def core_gates(out, call, Raw, libc_deps):
     lsp = "crates/hirsel-core-driver/src/lsp"
     out.append("\n" + call(

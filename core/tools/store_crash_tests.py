@@ -284,7 +284,7 @@ def sector_images(executable, scenarios, engine, env):
     return failed
 
 
-# test_provider.rs SECTOR_SUBSET: the seed's low bits name the candidate
+# hirsel_rt_crash_model::crash::SECTOR_SUBSET: the seed's low bits name the candidate
 # sectors that land.
 SECTOR_SUBSET = 1 << 62
 TAIL_MAX_SECTORS = 12

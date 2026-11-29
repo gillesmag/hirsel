@@ -2,10 +2,7 @@
 //! No store rules live here; the compiled Hirsel program checks recovered rows.
 use std::{collections::BTreeMap, ffi::c_void, slice};
 
-#[allow(dead_code)]
-#[path = "../../crates/hirsel-core-rt/src/test_provider.rs"]
-mod test_provider;
-use test_provider::crash::{FileSystem, Op, Snapshot};
+use hirsel_rt_crash_model::crash::{FileSystem, Op, Snapshot};
 
 const ORPHAN_END_SYNC_FAILURE: u8 = 6;
 /// runner_crash.c's poison-segment: fail the second armed segment sync.

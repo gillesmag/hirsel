@@ -100,7 +100,7 @@ mod task_heap;
 pub mod tasks;
 mod term_restore;
 #[cfg(feature = "testing")]
-pub mod test_provider;
+extern crate hirsel_rt_crash_model as _;
 pub mod test_teardown;
 pub mod tls;
 pub mod tls_server;

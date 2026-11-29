@@ -18,7 +18,7 @@ required-features = ["record"]
 standalone = []
 record = ["dep:hirsel-tape-format"]
 prof = ["dep:hirsel-observation-format"]
-testing = []
+testing = ["dep:hirsel-rt-crash-model"]
 memcheck = []
 charge-observation = []
 allocation-count = []
@@ -30,6 +30,7 @@ sanitizer-tsan = ["hirsel-stack/sanitizer-tsan"]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }
 
 [dependencies]
+hirsel-rt-crash-model = { path = "../hirsel-rt-crash-model", optional = true }
 hirsel-data = { path = "../hirsel-data" }
 foldhash = { version = "0.2.0", default-features = false }
 hirsel-core-net = { path = "../hirsel-core-net" }

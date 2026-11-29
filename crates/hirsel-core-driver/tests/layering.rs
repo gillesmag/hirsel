@@ -20,7 +20,7 @@ enum Class {
     LeafUtility,
     /// The driver composes implementation crates.
     Wiring,
-    /// Test support crates that production and build edges may never reach.
+    /// Test support crates reached only by dev dependencies or an explicit testing feature.
     TestFixture,
     /// Tools beside the compiler: never a compiler dependency.
     Tool,
@@ -32,6 +32,7 @@ const CRATES: &[(&str, Class)] = &[
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
+    ("hirsel-rt-crash-model", Class::TestFixture),
     ("hirsel-build-inputs", Class::Data),
     ("hirsel-bundled", Class::Data),
     ("hirsel-sdk", Class::Data),
@@ -77,7 +78,11 @@ const CRATES: &[(&str, Class)] = &[
 ];
 
 /// Shared utilities and data crates that take no external production dependency.
-const NO_EXTERNAL_PRODUCTION: &[&str] = &["hirsel-core-ir", "hirsel-core-layout"];
+const NO_EXTERNAL_PRODUCTION: &[&str] = &[
+    "hirsel-core-ir",
+    "hirsel-core-layout",
+    "hirsel-rt-crash-model",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
@@ -123,7 +128,9 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if from == "hirsel-sdk" => {
             matches!(to, "hirsel-core-ids" | "hirsel-core-layout") && kind == Kind::Production
         }
+        _ if to == "hirsel-rt-crash-model" => from == "hirsel-core-rt" && kind == Kind::Production,
         (_, Class::TestFixture) => false,
+        _ if from == "hirsel-rt-crash-model" => false,
         (Class::TestFixture, _) => to == "hirsel-core-ids" && kind == Kind::Production,
         _ if from == "hirsel-store-retain" => {
             matches!(to, "hirsel-core-driver" | "hirsel-core-rt" | "hirsel-guard")
@@ -238,6 +245,23 @@ fn edges(metadata: &Value) -> (Vec<String>, Vec<EdgeRow>) {
                 Some("build") => Kind::Build,
                 Some(other) => panic!("unknown dependency kind {other}"),
             };
+            if from == "hirsel-core-rt" && dependency["name"] == "hirsel-rt-crash-model" {
+                assert_eq!(dependency["optional"], true);
+                let owners: Vec<_> = package["features"]
+                    .as_object()
+                    .expect("features")
+                    .iter()
+                    .filter(|(_, features)| {
+                        features
+                            .as_array()
+                            .expect("feature list")
+                            .iter()
+                            .any(|feature| feature == "dep:hirsel-rt-crash-model")
+                    })
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                assert_eq!(owners, ["testing"]);
+            }
             edges.push(EdgeRow {
                 from: from.clone(),
                 to: dependency["name"].as_str().expect("dependency name").into(),
