@@ -71,3 +71,33 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(name == "audio.example", "H1: the generator named the wrong conflict")
     Ok(())
 }
+
+// launch.md H1 and turn.md TURN-2: a TURN front may idle for its whole maximum allocation
+// lifetime, while unrelated HTTP and stream routes impose no such floor. The boundary is
+// 3,600 seconds in milliseconds because RFC 8656 §7 expires a maximum-lifetime grant then.
+@test
+fn front_turn_idle_timeout_lifetime() -> Result[(), ()] {
+    let mut plain: List[Route] = list.new()
+    list.push(mut plain, Route(group: "audio", listen: "127.0.0.1:6443", front: Some(front_with(
+        "audio.example", Stream))))
+    list.push(mut plain, Route(group: "web", listen: "127.0.0.1:8080", front: Some(front_with(
+        "web.example", Http))))
+    let Ok(_) = haproxy(plain, "/etc/haproxy/certs", 300000u32) else {
+        fail("TURN-2: non-TURN routes imposed an allocation-lifetime floor")
+    }
+    let mut turn_names: List[String] = list.new()
+    list.push(mut turn_names, string.from("turn.example"))
+    let mut turn_routes: List[Route] = list.new()
+    list.push(mut turn_routes, Route(group: "turn", listen: "10.1.0.30:5349", front: Some(
+        operator.Front(names: take turn_names, forward: Turn(3600u32)))))
+    let Ok(_) = haproxy(turn_routes, "/etc/haproxy/certs", 3600000u32) else {
+        fail("TURN-2: the TURN front refused its exact lifetime boundary")
+    }
+    let Error(TurnIdleTimeoutBelowLifetimeMax(setting: setting, lifetime: lifetime)) = haproxy(
+        turn_routes, "/etc/haproxy/certs", 3599999u32) else {
+        fail("TURN-2: the TURN front accepted one millisecond below its lifetime boundary")
+    }
+    expect(setting == "place.turn.idle_timeout" && lifetime == "place.turn.lifetime_max_s",
+        "TURN-2: the TURN front refusal did not name both settings")
+    Ok(())
+}

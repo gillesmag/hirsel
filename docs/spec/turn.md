@@ -35,8 +35,10 @@ The installed packages support simulation and explicit recording and replay unde
 The relay accepts a plaintext stream. A direct TCP listener reads no PROXY
 header and uses the accepted connection's addresses. On the shared TLS port
 (TURN-11), a separate TLS front routes on the TURN hostname in SNI without
-requiring ALPN. The front's idle timeout must exceed
-`lifetime_max_s` so the front does not cut short a quiet allocation.
+requiring ALPN. The front binds
+[`place.turn.idle_timeout`](../operator-settings.md#place-turn-idle-timeout)
+in milliseconds at activation. The exact cross-owner bound with the allocation lifetime
+is part of the relay settings below.
 
 [Launch H1](launch.md#stream-ingress-behind-a-tls-front) defines the trusted front
 and its required PROXY protocol v2 header. A listener configured behind H1 calls
@@ -361,6 +363,7 @@ pub type RelayConfig: send {
     sources: u32,
     challenge_per_s: u16,
     derive_per_source_s: u16,
+    idle_timeout: u32,
     policy: PeerPolicy
 }
 pub type RelaySettings: send {
@@ -377,10 +380,12 @@ pub type RelaySettings: send {
     sources: Option[u32],
     challenge_per_s: Option[u16],
     derive_per_source_s: Option[u16],
+    idle_timeout: Option[u32],
 }
 
 pub type RelaySettingsError: key = Lifetime | LifetimeMax | NonceLifetime | CredentialLifetime
     | Quota | PermissionCount | BindingCount | StreamCount | SourceStreams | AllocateTime | Sources
+    | IdleTimeout | IdleTimeoutBelowLifetimeMax
 
 pub type Ingress: key = Udp(Addr) | Stream(u64)
 pub type Origin: key { ingress: Ingress, client: Addr }
@@ -442,8 +447,30 @@ The front and authentication gate bind
 [`place.turn.streams_per_source`](../operator-settings.md#place-turn-streams-per-source),
 [`place.turn.allocate_s`](../operator-settings.md#place-turn-allocate-s),
 [`place.turn.sources`](../operator-settings.md#place-turn-sources),
-[`place.turn.challenge_per_s`](../operator-settings.md#place-turn-challenge-per-s)
-and [`place.turn.derive_per_source_s`](../operator-settings.md#place-turn-derive-per-source-s).
+[`place.turn.challenge_per_s`](../operator-settings.md#place-turn-challenge-per-s),
+[`place.turn.derive_per_source_s`](../operator-settings.md#place-turn-derive-per-source-s)
+and [`place.turn.idle_timeout`](../operator-settings.md#place-turn-idle-timeout).
+
+The TURN front's exact cross-owner bound is
+
+```text
+place.turn.idle_timeout >= 1000 * place.turn.lifetime_max_s
+```
+
+`place.turn.idle_timeout` is milliseconds and `place.turn.lifetime_max_s` is seconds.
+A shorter front timeout refuses before activation with the typed relation
+`IdleTimeoutBelowLifetimeMax`, which names the `place.turn.idle_timeout` /
+`place.turn.lifetime_max_s` relation; platform generation of its TLS-front route refuses
+the same relation as `TurnIdleTimeoutBelowLifetimeMax` with both setting names. Equality is the
+accepted boundary. RFC 8656 §7 caps the grant at the server's maximum allowed lifetime,
+and §8 requires a client preserving the allocation to refresh it before expiry. Under the
+[`place.turn.refresh_margin`](../operator-settings.md#place-turn-refresh-margin) rule a
+positive grant longer than the margin refreshes at lifetime minus the positive margin,
+while a grant at or below the margin refreshes after half its lifetime. Both send times are
+strictly before allocation expiry, so a timeout equal to the maximum expiry cannot close
+the connection before the refresh send. Conversely, one millisecond below the maximum
+lifetime is not enough: an arbitrarily small positive margin can send the refresh less than
+one millisecond before expiry.
 
 #### Allocation and refusal order
 

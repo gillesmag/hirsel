@@ -48,6 +48,7 @@ pub type RelayConfig: send {
     sources: u32,
     challenge_per_s: u16,
     derive_per_source_s: u16,
+    idle_timeout: u32,
     policy: PeerPolicy
 }
 
@@ -85,10 +86,15 @@ pub type RelaySettings: send {
     /// Default 10 key derivations per second per source slot for each transport.
     /// Zero disables derivations.
     derive_per_source_s: Option[u16],
+    /// Default 3,600,000 milliseconds. Zero or a value above 2,147,483,647 refuses with
+    /// IdleTimeout. The timeout in milliseconds must be at least 1,000 times lifetime_max_s;
+    /// a shorter timeout refuses with IdleTimeoutBelowLifetimeMax.
+    idle_timeout: Option[u32],
 }
 
 pub type RelaySettingsError: key = Lifetime | LifetimeMax | NonceLifetime | CredentialLifetime
     | Quota | PermissionCount | BindingCount | StreamCount | SourceStreams | AllocateTime | Sources
+    | IdleTimeout | IdleTimeoutBelowLifetimeMax
 
 pub fn read_relay_settings(input: Bytes, limits: std.data.Limits) -> Result[RelaySettings,
     std.data.DataError] {
@@ -183,8 +189,8 @@ pub fn relay_defaults(realm: Bytes) -> RelayConfig {
     RelayConfig(realm: take name, lifetime_s: 600, lifetime_max_s: 3600, nonce_s: 600,
         credential_max_s: 86400, quota: 12, permissions: 64, channels: 64, streams: 4096,
         streams_per_source: 64, stream_allocate_s: 60, sources: 65536, challenge_per_s: 10,
-        derive_per_source_s: 10, policy: PeerPolicy(deny: list.new(), allow: list.new(),
-        local: list.new()))
+        derive_per_source_s: 10, idle_timeout: 3600000, policy: PeerPolicy(deny: list.new(),
+        allow: list.new(), local: list.new()))
 }
 
 pub fn relay_config(realm: Bytes, settings: RelaySettings) -> RelayConfig {
@@ -202,6 +208,7 @@ pub fn relay_config(realm: Bytes, settings: RelaySettings) -> RelayConfig {
     d.sources = defaulted(settings.sources, d.sources)
     d.challenge_per_s = defaulted(settings.challenge_per_s, d.challenge_per_s)
     d.derive_per_source_s = defaulted(settings.derive_per_source_s, d.derive_per_source_s)
+    d.idle_timeout = defaulted(settings.idle_timeout, d.idle_timeout)
     take d
 }
 
@@ -230,6 +237,12 @@ pub fn check_relay(c: RelayConfig) -> Result[(), TurnError] {
     }
     if c.stream_allocate_s == 0 {
         return Error(RelaySetting(AllocateTime))
+    }
+    if c.idle_timeout == 0 || c.idle_timeout > 2147483647u32 {
+        return Error(RelaySetting(IdleTimeout))
+    }
+    if c.idle_timeout / 1000u32 < c.lifetime_max_s {
+        return Error(RelaySetting(IdleTimeoutBelowLifetimeMax))
     }
     check_gate_settings(c.nonce_s, c.credential_max_s, c.sources) ?=> RelaySetting
     if !policy_ok(c.policy) {

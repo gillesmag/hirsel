@@ -66,7 +66,7 @@ pub type Group {
     recording_policy: Option[RecordingPolicy],
 }
 
-pub type Front = Http(List[String]) | Stream(List[String])
+pub type Front = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
 
 pub type Tape {
     dir: String,

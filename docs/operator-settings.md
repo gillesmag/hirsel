@@ -1113,3 +1113,9 @@ TURN binds this `u16` at relay creation. Default 10 UDP challenges per second pe
 ## `place.turn.derive_per_source_s`
 
 TURN binds this `u16` at relay creation. Default 10 key derivations per second per source slot for each transport. Zero disables derivations.
+
+<a id="place-turn-idle-timeout"></a>
+
+## `place.turn.idle_timeout`
+
+TURN binds this `u32` at relay creation. Default 3,600,000 milliseconds. Zero or a value above 2,147,483,647 refuses with IdleTimeout. The timeout in milliseconds must be at least 1,000 times lifetime_max_s; a shorter timeout refuses with IdleTimeoutBelowLifetimeMax.

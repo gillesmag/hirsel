@@ -367,7 +367,7 @@ fn relay_settings_before_admission(tasks: Tasks) -> Result[(), turn.TurnError] w
         }
     }
     let settings = result.unwrap(turn.read_relay_settings(
-        b"turn.RelaySettings(lifetime_s: Some(900), streams: Some(2), streams_per_source: Some(1))",
+        b"turn.RelaySettings(lifetime_s: Some(900), streams: Some(2), streams_per_source: Some(1), idle_timeout: Some(3600000))",
         limits))
     let c = turn.relay_config(b"example.org", settings)
     let mut bad: turn.RelayConfig = clone(c)
@@ -404,6 +404,15 @@ fn relay_settings_before_admission(tasks: Tasks) -> Result[(), turn.TurnError] w
     bad = clone(c)
     bad.stream_allocate_s = 0
     require_relay_refusal(bad, AllocateTime)
+    bad = clone(c)
+    bad.idle_timeout = 0
+    require_relay_refusal(bad, IdleTimeout)
+    bad = clone(c)
+    bad.idle_timeout = 2147483648u32
+    require_relay_refusal(bad, IdleTimeout)
+    bad = clone(c)
+    bad.idle_timeout = 3599999
+    require_relay_refusal(bad, IdleTimeoutBelowLifetimeMax)
     bad = clone(c)
     bad.sources = 0
     require_relay_refusal(bad, Sources)

@@ -133,6 +133,10 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
                 names,
                 forward: Forward::Stream,
             },
+            h::Front::Turn(names, lifetime_max_s) => Front {
+                names,
+                forward: Forward::Turn(lifetime_max_s),
+            },
         });
         let packages = g
             .package_roots

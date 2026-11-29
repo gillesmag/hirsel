@@ -5,7 +5,8 @@ pub type Route: send {
 }
 
 pub type FrontError: send = NoNames | InvalidName(String) | NameTaken(String) | InvalidListener(
-    String) | InvalidCertificates | InvalidIdleTimeout
+    String) | InvalidCertificates | InvalidIdleTimeout | TurnIdleTimeoutBelowLifetimeMax(
+    setting: String, lifetime: String)
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
@@ -151,6 +152,16 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
     if idle_ms == 0u32 || idle_ms > 2147483647u32 {
         return Error(InvalidIdleTimeout)
     }
+    for route in routes {
+        if let Some(f) = route.front {
+            if let Turn(lifetime_max_s) = f.forward {
+                if idle_ms / 1000u32 < lifetime_max_s {
+                    return Error(TurnIdleTimeoutBelowLifetimeMax(setting: "place.turn.idle_timeout",
+                        lifetime: "place.turn.lifetime_max_s"))
+                }
+            }
+        }
+    }
     let mut config = string.from("defaults\n    timeout connect 5s\n    timeout client ")
     string.push_u64(mut config, int.widen(idle_ms))
     string.push(mut config, "ms\n    timeout server ")
@@ -185,11 +196,13 @@ pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Resul
                 Http => string.push(mut backends,
                     "\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n"),
                 Stream => string.push(mut backends, "\n    mode tcp\n"),
+                Turn(_) => string.push(mut backends, "\n    mode tcp\n"),
             }
             string.push(mut backends, "    server listener ")
             string.push(mut backends, route.listen)
-            if let Stream = f.forward {
-                string.push(mut backends, " send-proxy-v2")
+            match f.forward {
+                Http => (),
+                _ => string.push(mut backends, " send-proxy-v2"),
             }
             string.push(mut backends, "\n")
         }

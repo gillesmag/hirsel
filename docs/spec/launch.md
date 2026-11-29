@@ -2538,13 +2538,16 @@ Those prefixes come from the same place configuration as HTTP's `ingress` field 
 `Config.ingress`, "configured proxies").
 
 For a hosted group, the catalog's `groups` row gains `front: Option[Front]`, with
-`Front { names: List[String], forward: Http | Stream }`. These are the SNI names the front
-routes to the group's one listener, and the way it forwards them: as HTTP with
-`X-Forwarded-For`, or as a stream with a PROXY v2 header. A group serves either HTTP or one
-stream protocol on its listener, never both. The host's routing table carries `front`, and the
-front's configuration is written from that table. The host still never proxies bytes, and no
-group sees another's names. *Reversible:* the field is catalog data. A generator that writes
-the front's configuration from the table is slice H1-c.
+`Front { names: List[String], forward: Http | Stream | Turn(u32) }`. These are the SNI
+names the front routes to the group's one listener, and the way it forwards them: as HTTP
+with `X-Forwarded-For`, or as a stream with a PROXY v2 header. A `Turn` forward carries the
+Place's resolved [`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s)
+in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
+A group serves either HTTP or one stream protocol on its listener, never both. The host's
+routing table carries `front`, and the front's configuration is written from that table.
+The host still never proxies bytes, and no group sees another's names. *Reversible:* the
+field is catalog data. A generator that writes the front's configuration from the table is
+slice H1-c.
 
 ### Routing by SNI
 
@@ -2573,8 +2576,9 @@ as any accepted TCP socket (NET-1). The front ends TLS both ways:
 - the client's `close_notify`, a TLS failure or a TCP end closes the upstream connection, and
   the program sees end of stream (receive returns 0, or `Reset`), which is its "disconnected";
 - the program closing its socket makes the front send `close_notify` to the client;
-- the front's idle timeout must be longer than the program's own idle rule, so the front never
-  cuts a stream the program still counts as live.
+- the front's idle timeout must be long enough for the program's own idle or refresh rule,
+  so the front never cuts a stream the program still counts as live. TURN routes carry the
+  allocation lifetime and apply the exact bound in [TURN-2](turn.md#turn-2-the-tcp-fallback).
 
 `host.accept`'s `Addr` and `net.peer_addr` stay the kernel's peer, which is the front. The
 client's address is a value that `proxy.accept` returns. The std implementation splits
