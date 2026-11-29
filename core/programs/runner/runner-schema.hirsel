@@ -39,6 +39,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             InstallFrom(_) => true,
             _ => store.version(store.snapshot(db)) == 0u64,
         }
+        check_live_session_contract(db, reg) ?=> Store
         let h = if installing {
             let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
             let made = (code.callable(schema))(mut declaration) ?=> Migrate
@@ -110,6 +111,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
         },
     }
     let reg = (take registration) ?=> Place
+    check_live_session_contract(db, reg) ?=> Store
     let (take description, take record) = match take prepared {
         Some(take pair) => take pair,
         None => prepare_activation(reg, n_place, list.new()) ?=> Place,

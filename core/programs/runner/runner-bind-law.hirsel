@@ -370,13 +370,81 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     Ok(id)
 }
 
+type AdmissionDisk: send {
+    port: Served[DirOp],
+    gates: Receiver[Sender[Sender[()]]],
+    clock: Clock
+}
+
+fn admission_disk(take disk: AdmissionDisk) waits {
+    let AdmissionDisk(port: take port, gates: take gates, clock: time) = take disk
+    let mut image = std.sim.fs.new()
+    let mut plan = std.sim.world.plan(3760u64)
+    std.sim.fs.serve_with_write_gate(mut image, mut plan, time, take port, take gates)
+}
+
+fn settle_lifecycle(time: Clock, mut hand: ClockHand, tasks: Tasks) waits {
+    let at = host.mono_ns(time) + 1u64
+    let tick = task.spawn(tasks, bytes 0u64, (time, at), fn(take timer: (Clock, u64)) waits {
+        host.sleep_until(timer.0, timer.1)
+    })
+    if clock.idle(mut hand) != Some(at) { fail("lifecycle observation missed its clock tick") }
+    clock.advance_to(mut hand, at)
+    result.unwrap(task.join(take tick))
+}
+
+fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_keys: List[Bytes],
+    socket: std.wsock.Config, gates: Sender[Sender[Sender[()]]],
+    tasks: Tasks) -> Result[(), String] waits {
+    let (observe, held): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+    if let Error(_) = channel.send(gates, take observe) { return Error("journal gate closed") }
+    let connected = result.unwrap(std.wsock.local_client(dialer, socket, time, random))
+    let std.wsock.Connected(reader: take input, writer: take output, outgoing: take encoder, ..) = take connected
+    let mut writer = take output
+    let mut outgoing = take encoder
+    let (observed, replies): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let reading = task.spawn(tasks, bytes 1048576u64, (take input, take observed), fn(take job) waits {
+        let (take raw, take feedback) = take job
+        let mut reader = take raw
+        loop {
+            match std.wsock.read(mut reader, Never) {
+                Ok(Need) => (),
+                Ok(Message(take bytes_in)) => {
+                    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+                    let welcome = match std.codec.decode(codec, bytes_in) { Ok(Welcome(..)) => true, _ => false }
+                    result.unwrap(channel.send(feedback, welcome))
+                    return
+                },
+                _ => { result.unwrap(channel.send(feedback, false)); return },
+            }
+        }
+    })
+    let hello: runner.Frame = Hello(Some(b"admit"), wire_client.wants(entry_keys),
+        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32))
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, hello, mut encoded))
+    result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, encoded, time))
+    let release = result.unwrap(channel.receive(held))
+    let observe_until = clock.deadline_after_ms(host.mono_ns(time), 10u64)
+    if let Error(Empty) = channel.receive_until(replies, At(time, observe_until)) {} else {
+        return Error("peer received output before connect durability")
+    }
+    result.unwrap(channel.send(release, ()))
+    if !result.unwrap(channel.receive(replies)) { return Error("missing Welcome after durable commit") }
+    result.unwrap(task.join(take reading))
+    Ok(())
+}
+
 @test
-fn lifecycle_deny_before_service(parent: Dir, time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
     String] waits {
-    let (_, ticks) = provide.clock(0u64, 1000u64)
+    let (ticks_clock, ticks) = provide.clock(0u64, 1000u64)
     let mut hand = take ticks
-    let mut name = string.with_capacity(32u64)
-    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let (dir, port) = provide.dir(bytes 1048576u64)
+    let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(1u64)
+    let serving_disk = task.spawn(tasks, bytes 67108864u64, AdmissionDisk(port: take port, gates: take arms,
+        clock: time), admission_disk)
     let (dialer, dials) = result.unwrap(std.wsock.dials(2u64))
     let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
@@ -420,7 +488,7 @@ fn lifecycle_deny_before_service(parent: Dir, time: Clock, random: Random, tasks
         result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, time))
     }
     let resume = result.unwrap(channel.receive(waiting))
-    let _ = clock.idle(mut hand)
+    settle_lifecycle(ticks_clock, mut hand, tasks)
     if let Error(Empty) = channel.try_receive(first) {} else {
         return Error("peer received output during binding")
     }
@@ -433,11 +501,12 @@ fn lifecycle_deny_before_service(parent: Dir, time: Clock, random: Random, tasks
     let _ = take writer
     let bad = wire_client.connect_dial(tasks, dialer, time, random, entry_keys, Some(b"bad"), base.session.socket)
     if let Error(Protocol(1008u16)) = take bad {} else { return Error("bind refusal must precede hooks") }
+    held_admission(dialer, time, random, entry_keys, base.session.socket, gates, tasks)?
     let mut ids: List[u64] = list.new()
     for _ in 0u64 .. 2u64 {
         let id = accepted_session(dialer, time, random, entry_keys, base.session.socket)?
         list.push(mut ids, id)
-        let _ = clock.idle(mut hand)
+        settle_lifecycle(ticks_clock, mut hand, tasks)
     }
     if ids[0u64] >= ids[1u64] { return Error("reconnect reused the admitted session ID") }
     result.unwrap(channel.send(halt, ()))
@@ -466,6 +535,8 @@ fn lifecycle_deny_before_service(parent: Dir, time: Clock, random: Random, tasks
         }
     }
     result.unwrap(store.close(take db))
-    result.unwrap(std.dir.remove_all(parent, name))
+    drop(take base)
+    drop(take dir)
+    result.unwrap(task.join(take serving_disk))
     Ok(())
 }

@@ -135,4 +135,12 @@ def crash_part(args, root, work, engine, name, inputs_path, stop_cases, part):
                                 event_build, engine, entry='runner@1/runner/event_crash_main',
                                 adapter='runner_crash.c', scenarios=(),
                                 count_only=('event-before-ack', 'event-after-ack')))
+        sessions = build / 'sessions'
+        sessions.mkdir()
+        rows.extend(run_crashes(root, args.compiler, args.runtime, args.bridge, args.cc, inputs_path,
+                                sessions, engine, entry='runner@1/runner/session_crash_main',
+                                adapter='runner_crash.c', scenarios=(),
+                                count_only=('session-before-connect', 'session-after-connect',
+                                            'session-during-disconnect', 'session-after-disconnect',
+                                            'session-during-orphan')))
     return rows

@@ -230,3 +230,136 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     staged_crash_cut(out)
     fail("L61: host survived the pre-flush cut")
 }
+
+fn crash_connect(mut tx: store.Tx, h: Qh, who: Caller, id: SessionId) -> Result[(), ConnectRefusal] {
+    if who != law_caller(7u64) { return Error(Denied) }
+    result.unwrap(store.put(mut tx, h.t, id.version, 1u64))
+    Ok(())
+}
+
+fn crash_disconnect(mut tx: store.Tx, h: Qh, who: Caller, id: SessionId, cause: CloseCause) ->
+    Result[(), store.Error] {
+    if who != law_caller(7u64) { return Error(Changed("disconnect caller")) }
+    let digit = match cause { Clean => 2u64, Orphaned => 3u64, _ => 9u64 }
+    let previous = option.unwrap(store.fetch(tx, h.t, id.version)?)
+    store.put(mut tx, h.t, id.version, previous * 10u64 + digit)?
+    let order_key = 100u64
+    let prior = match store.fetch(tx, h.t, order_key)? { Some(n) => n, None => 0u64 }
+    store.put(mut tx, h.t, order_key, prior * 10u64 + id.version)?;
+    if let Some(_) = store.fetch(tx, h.t, 101u64)? { return Error(Changed("disconnect fault")) }
+    Ok(())
+}
+
+fn crash_session_place(mut reg: Registry[(), Qh]) -> Result[(), RegisterError] {
+    on_connect(mut reg, code.describe(crash_connect), 65536u64, DEFAULT_STEPS)?
+    on_disconnect(mut reg, code.describe(crash_disconnect), 65536u64, DEFAULT_STEPS)
+}
+
+fn crash_session_open(mut db: store.Db, h: Arc[Qh], hooks: Arc[SessionHooks[Qh]]) -> SessionId waits {
+    let body = OpenSessionBody(handles: arc.share(h), hooks: arc.share(hooks),
+        debt: Some(result.unwrap(session_table(db))), caller: law_caller(7u64))
+    let committed = result.unwrap(store.run(mut db, Some(DEFAULT_STEPS), take body, admit_session))
+    let Committed(done) = committed else { fail("session admission failed") }
+    result.unwrap(store.durable(mut db, done.ticket))
+    done.value
+}
+
+fn session_crash_cut(out: Stdout) waits {
+    result.unwrap(stdout.write(out, "CUT SESSION"))
+    fail("session crash cut returned")
+}
+
+fn cut_submitted_session(take observing: (Receiver[u32], Sender[()], Stdout)) waits {
+    if result.unwrap(channel.receive(observing.0)) != 1u32 { fail("wrong session journal group") }
+    session_crash_cut(observing.2)
+}
+
+pub fn session_crash_main(dir: Dir, time: Clock, random: Random, tasks: Tasks, argv: Args,
+    out: Stdout) -> Result[(), Exit] waits {
+    let phase = option.unwrap(args.get(argv, 0u64))
+    let scenario = option.unwrap(args.get(argv, 1u64))
+    let before = scenario == "session-before-connect"
+    let during_close = scenario == "session-during-disconnect"
+    let after_close = scenario == "session-after-disconnect"
+    let recovering = scenario == "session-during-orphan"
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, store.writer_opening(Directory,
+        48u64 * 1048576u64, store.default_settings())))
+    let reg = result.unwrap(placed(code.describe(crash_session_place), 1048576u64))
+    if phase == "init" {
+        let mut d = result.unwrap(store.declare(db, Migrate))
+        let _ = result.unwrap(subs_data(mut d))
+        let mut stage = result.unwrap(store.finish_migration(db, take d))
+        result.unwrap(stage_session_table(reg, mut stage))
+        result.unwrap(store.install_activation(mut db, take stage))
+        result.unwrap(store.close(take db))
+        return Ok(())
+    }
+    let data = result.unwrap(store.table(mut db, "data", std.codec.key_u64(), std.codec.of_u64()))
+    let h = arc.new(Qh(t: clone(data)))
+    let hooks = match view reg.lifecycle { Some(v) => arc.share(v), None => fail("missing session hooks") }
+    if phase == "read" {
+        let table = result.unwrap(session_table(db))
+        let first = result.unwrap(first_obligation(db, table))
+        if before || after_close {
+            if let Some(_) = first { fail("unexpected recovered obligation") }
+        } else {
+            let Some((first_id, row)) = first else { fail("missing recovered obligation") }
+            if first_id.version != 2u64 || row.caller != law_caller(7u64) { fail("wrong recovered obligation") }
+            let empty: Registry[(), Qh] = registry()
+            if let Error(Changed(_)) = check_live_session_contract(db, empty) {} else {
+                fail("removing an owed disconnect was accepted")
+            }
+        }
+        if recovering {
+            set(mut db, data, 101u64, 1u64)
+            if let Error(Changed(_)) = recover_sessions(mut db, reg, h) {} else { fail("faulting orphan cleanup was accepted") }
+            if result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), data, 2u64)) != Some(1u64) {
+                fail("failed orphan cleanup committed an application write")
+            }
+            let removed = result.unwrap(store.run(mut db, None, data, fn(mut tx, t) -> Result[(), store.Error] {
+                let _ = store.delete(mut tx, t, 101u64)?
+                Ok(())
+            }))
+            let Committed(done) = removed else { fail("could not clear fixture fault") }
+            result.unwrap(store.durable(mut db, done.ticket))
+        }
+        for pass in 0u64 .. 2u64 {
+            if pass == 1u64 {
+                result.unwrap(store.close(take db))
+                db = result.unwrap(store.open(tasks, dir, time, random, store.writer_opening(Directory,
+                    48u64 * 1048576u64, store.default_settings())))
+            }
+            result.unwrap(recover_sessions(mut db, reg, h))
+            let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+            let snap = store.snapshot(db)
+            let expected: Option[u64] = if before { None } else if after_close { Some(12u64) } else { Some(13u64) }
+            if result.unwrap(store.get(read, snap, data, 2u64)) != expected { fail("wrong committed disconnect count or cause") }
+            let ordered: Option[u64] = if before { None } else if recovering { Some(23u64) } else { Some(2u64) }
+            if result.unwrap(store.get(read, snap, data, 100u64)) != ordered { fail("disconnect order or multiplicity changed") }
+            if recovering && result.unwrap(store.get(read, snap, data, 3u64)) != Some(13u64) { fail("second orphan not cleaned") }
+            if let Some(_) = result.unwrap(first_obligation(db, table)) { fail("cleanup left a debt") }
+        }
+        result.unwrap(store.close(take db))
+        return Ok(())
+    }
+    let id: Option[SessionId] = if before { None } else { Some(crash_session_open(mut db, h, hooks)) }
+    if recovering { let _ = crash_session_open(mut db, h, hooks) }
+    let mut observer: Option[Task[()]] = None
+    let mut forwarder: Option[Task[()]] = None
+    if before || during_close || recovering {
+        let store.FixtureSyncLatch(submitted: take submitted, release: take release, forwarder: take forward) =
+            store.fixture_hold_group(mut db, tasks)
+        observer = Some(task.spawn(tasks, bytes 65536u64, (take submitted, take release, out), cut_submitted_session))
+        forwarder = Some(take forward)
+    }
+    if before { let _ = crash_session_open(mut db, h, hooks) }
+    if during_close || after_close {
+        let hook: DisconnectHook[Qh] = option.unwrap(clone(hooks.disconnect))
+        let ticket = result.unwrap(run_session_cleanup(mut db, h, hook, option.unwrap(id), Clean))
+        result.unwrap(store.durable(mut db, ticket))
+    }
+    if recovering { result.unwrap(recover_sessions(mut db, reg, h)) }
+    if !none(observer) || !none(forwarder) { fail("session passed held journal") }
+    session_crash_cut(out)
+    Ok(())
+}

@@ -157,26 +157,11 @@ fn response_length(r: Response) -> u64 {
     }
 }
 
-fn reserved_field(name: Bytes) -> bool {
-    http1.equal_ascii(name, string.as_bytes("content-length")) || http1.equal_ascii(name,
-        string.as_bytes("transfer-encoding")) || http1.equal_ascii(name, string.as_bytes(
-        "connection")) || http1.equal_ascii(name, string.as_bytes("idempotent-outcome")) ||
-        http1.equal_ascii(name, b"hirsel-refused")
-}
-
-fn valid_field(name: Bytes, value: Bytes) -> bool {
-    if !http1.valid_field(name, value) {
-        return false
-    }
-    let n = list.len(value)
-    n == 0 || value[0] > 32 && value[n - 1] > 32
-}
-
 pub fn check_response_field(name: Bytes, value: Bytes) -> Result[(), HandlerError] {
-    if reserved_field(name) {
+    if http_connection_fields.reserved_field(name) {
         return Error(HeaderReserved)
     }
-    if !valid_field(name, value) {
+    if !http_connection_fields.valid_field(name, value) {
         return Error(HeaderInvalid)
     }
     Ok(())
@@ -660,7 +645,7 @@ pub fn mark_refused(mut reply: Response, request: Request, kind: Bytes) -> Resul
     let mut value = copy_bytes(kind)
     list.append(mut value, b";key=")
     list.append(mut value, key)
-    if !valid_field(b"Hirsel-Refused", value) {
+    if !http_connection_fields.valid_field(b"Hirsel-Refused", value) {
         return Error(HeaderInvalid)
     }
     push_field(mut reply, bytebuf.freeze(copy_bytes(b"Hirsel-Refused")), bytebuf.freeze(take value))
@@ -1219,6 +1204,8 @@ type UpgradeOffer: send {
 
 type Handover: send = ToUpgrade(UpgradeOffer) | ToStream(stream.Offer)
 
+pub type RequestEnd: send = Completed | PeerLost | TimedOut | Draining | Transferred
+
 type Step = Keep(u64, u64) | RepliedAndClose | CloseConnection | MoveSocket(Handover)
 
 fn discard(take bytes_to_drop: Bytes) {}
@@ -1328,10 +1315,10 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
     head_text(mut out, spec.protocol)?
     head_text(mut out, "\r\n")?
     for (name, value) in spec.fields {
-        if reserved_field(name) || http1.equal_ascii(name, string.as_bytes("upgrade")) {
+        if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes("upgrade")) {
             return Error(HeaderReserved)
         }
-        if !valid_field(name, value) {
+        if !http_connection_fields.valid_field(name, value) {
             return Error(HeaderInvalid)
         }
         append_head(mut out, name)?
@@ -1800,7 +1787,7 @@ type ConnectionStart[S: send]: send {
     slot: u64,
     stop: Option[DrainSignal],
     completion: Completion,
-    request_done: Option[fn(S) waits]
+    request_done: Option[fn(S, RequestEnd) waits]
 }
 
 fn commit_phase(inbox: Sender[ConnectionSignal], slot: u64, active: bool) -> bool waits {
@@ -1873,7 +1860,7 @@ fn secured_connection[S: shareable + send](take opening: ConnectionStart[S], sec
 
 fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Config, peer: Ip,
     accepted: u64, routes: router.Router[S], state: S, inbox: Sender[ConnectionSignal], slot: u64,
-    signal: Option[DrainSignal], request_done: Option[fn(S) waits]) -> u64 waits {
+    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits]) -> u64 waits {
     let mut reader = take r
     let mut writer = take w
     let mut input: Bytes = list.with_capacity(cfg.head_max + cfg.pipeline_max + cfg.body_inline)
@@ -1976,7 +1963,15 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
             let (step, remaining) = handle(input, parsed, policy, frame, peer, take initial,
                 mut out, cfg, routes, state, mut date)
             if let Some(finished_request) = request_done {
-                finished_request(state)
+                let ending: RequestEnd = match step {
+                    MoveSocket(_) => Transferred,
+                    _ if stop_deadline(signal) != None => Draining,
+                    Keep(..) => Completed,
+                    RepliedAndClose => Completed,
+                    CloseConnection => if host.mono_ns(c) >= clock.deadline_after_ms(completed,
+                        cfg.handler_ms) { TimedOut } else { PeerLost },
+                }
+                finished_request(state, ending)
             }
             let mut body = match take remaining {
                 Some(take resumed) => take resumed,
@@ -2503,7 +2498,7 @@ pub type ConnectionPlan[S: send, R: send]: send {
 
 pub fn serve_with_connection_plan[S: send, R: send](take listeners: List[Listener], c: Clock,
     tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S) waits,
+    plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
     needs_retirement: fn(R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[
     u64]]) -> Result[(), ServeError] waits {
     let unused: scoped[view] fn(Option[R]) -> Option[()] = fn(_retirement: Option[R]) -> Option[
@@ -2518,7 +2513,7 @@ pub fn serve_with_connection_plan[S: send, R: send](take listeners: List[Listene
 /// owners only after the supervisor has reserved a stream slot.
 pub fn serve_with_stream_factory[S: send, Q: send, R: send](take listeners: List[Listener],
     c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S) waits,
+    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
     needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
     make_stream: scoped[view] fn() -> Q, drive: fn(take stream.Work, take Q) waits,
     retired: scoped[view] fn(), take incoming: Option[Receiver[u64]]) -> Result[(),
@@ -2535,7 +2530,7 @@ pub fn serve_with_stream_factory[S: send, Q: send, R: send](take listeners: List
 /// Supplies a promoted stream's context using the originating connection's supervisor state.
 pub fn serve_with_stream_context[S: send, Q: send, R: send](take listeners: List[Listener],
     c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S) waits,
+    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
     needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
     make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
     retired: scoped[view] fn(), take incoming: Option[Receiver[u64]]) -> Result[(),
@@ -2564,7 +2559,7 @@ pub fn serve_with_stream_context[S: send, Q: send, R: send](take listeners: List
 fn serve_internal[S: send, E: send, Q: send, R: send](take listeners: List[Listener], c: Clock,
     tasks: Tasks, take cfg: Config, take routes: router.Router[S], make_state: scoped[view] fn() ->
     Result[ConnectionPlan[E, R], Capacity], run: fn(take ConnectionStart[S], E) waits,
-    hooks: StreamHooks[Q, R], request_done: Option[fn(S) waits], needs_retirement: fn(R) -> bool,
+    hooks: StreamHooks[Q, R], request_done: Option[fn(S, RequestEnd) waits], needs_retirement: fn(R) -> bool,
     retire: fn(take R) waits, take incoming: Option[Receiver[u64]]) -> Result[(),
     ServeError] waits {
     if !valid_config(cfg) {

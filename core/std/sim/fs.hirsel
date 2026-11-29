@@ -1050,7 +1050,7 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
 /// Runs a mounted filesystem until quiescence. Fault sites are the zero-based
 /// order in which operations are taken from this port, excluding releases.
 pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) waits {
-    let _ = serve_with(mut fs, mut plan, c, take port, None, None)
+    let _ = serve_with(mut fs, mut plan, c, take port, None, None, None)
 }
 
 /// Serves as `serve` does and also sends a `Receipt` on `tap` before it
@@ -1058,23 +1058,42 @@ pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[D
 /// plan, so a tapped serve takes the same decisions as an untapped one.
 pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
     take tap: Sender[sim.world.Receipt]) waits {
-    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None)
+    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None, None)
 }
 
 /// Returns successful file changes and barriers when the mount closes.
 pub fn serve_observed(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) ->
     List[IoEvent] waits {
-    option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(list.new())))
+    option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(list.new()), None))
+}
+
+/// Pauses the next direct write after a permit is supplied. The request is
+/// still outstanding when the observer receives its release sender.
+pub fn serve_with_write_gate(mut fs: Fs, mut plan: sim.world.Plan, c: Clock,
+    take port: Served[DirOp], take gates: Receiver[Sender[Sender[()]]]) waits {
+    let _ = serve_with(mut fs, mut plan, c, take port, None, None, Some(take gates))
 }
 
 fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
-    take tap: Option[Sender[sim.world.Receipt]], take io_trace: Option[List[IoEvent]]) -> Option[
+    take tap: Option[Sender[sim.world.Receipt]], take io_trace: Option[List[IoEvent]],
+    take gates: Option[Receiver[Sender[Sender[()]]]]) -> Option[
     List[IoEvent]] waits {
     fs.mounts += 1
     let mut s = take port
     let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(),
         listings: map.new(), tap: take tap, io_trace: take io_trace, reported: map.new())
     while let Some(take call) = provide.next(mut s) {
+        if let Some(armed) = view gates {
+            if let WriteAt(file: id, ..) = provide.dir_op(call) {
+                if file_handle(session, id).direct {
+                    if let Ok(take observer) = channel.try_receive(armed) {
+                        let (resume, wait): (Sender[()], Receiver[()]) = channel.new(1u64)
+                        result.unwrap(channel.send(observer, take resume))
+                        result.unwrap(channel.receive(wait))
+                    }
+                }
+            }
+        }
         let modified: i64 = int.truncate(order.min(host.mono_ns(c), 9223372036854775807))
         request(mut fs, mut session, mut plan, modified, mut s, take call)
     }

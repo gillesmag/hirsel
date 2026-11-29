@@ -24,14 +24,14 @@ type WireAccept[C: send]: send {
 }
 
 fn wire_accepted[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] waits {
-    accept_session(take x, false)
+    accept_session(take x, ())
 }
 
 fn wire_hooked[C: send](take x: WireAccept[C]) -> Result[(), std.wsock.Error] waits {
     accept_session(take x, true)
 }
 
-fn accept_session[C: send](take x: WireAccept[C], hooked: bool) -> Result[(), std.wsock.Error] waits {
+fn accept_session[C: send, K: send](take x: WireAccept[C], take ingress: K) -> Result[(), std.wsock.Error] waits {
     let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted,
         wire_slot: take wire_slot, proxies: take proxies, service: take service,
         publisher: take pub_to, c: c, reclaim_ns, clock: clock, tasks: tasks, control: take control,
@@ -67,15 +67,15 @@ fn accept_session[C: send](take x: WireAccept[C], hooked: bool) -> Result[(), st
         },
     }
     let _ = take proxies
-    let tail: WireTail = if hooked {
+    let tail: WireTail = if bytes[K] != 0u64 {
         Hooked(take completion)
     } else {
         Served(take completion)
     }
     let ended: Result[(), std.wsock.Error] = match take received {
-        Ok(Some(take up)) => return wire_owner(WireOwner(upgraded: take up, service: take service,
+        Ok(Some(take up)) => return wire_owner_selected(WireOwner(upgraded: take up, service: take service,
             publisher: take pub_to, config: c, reclaim_ns, clock: clock, tasks: tasks,
-            managed: take control, allocate: None), take allocation, take credit_returns, take tail),
+            managed: take control, allocate: None), take allocation, take credit_returns, take tail, take ingress),
         Ok(None) => Ok(()),
         Error(e) => Error(e),
     }
@@ -86,7 +86,7 @@ fn accept_session[C: send](take x: WireAccept[C], hooked: bool) -> Result[(), st
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[
     WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire
     | CheckServeIdle | AcceptIdle | SessionOpening(Box[SessionOpening]) | SessionDecided(u64, SessionDecision)
-    | SessionClosed(u64) | SessionEnding(u64, CloseCause)
+    | SessionClosed(u64) | SessionEnding(u64, CloseCause) | HttpReserve(Box[HttpReservation])
 
 type OwnerControl: send {
     id: u64,
@@ -296,15 +296,16 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
         bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
         inbox: take inbox, to: take to)
-    let (take sessions, accept): (Option[SessionOwners], fn(take WireAccept[WireSession[G]]) -> Result[(), std.wsock.Error] waits) = if none(registered.lifecycle) {
-        (None, wire_accepted)
+    let (take sessions, take limiter, accept): (Option[SessionOwners], Option[Task[()]], fn(take WireAccept[WireSession[G]]) -> Result[(), std.wsock.Error] waits) = if none(registered.lifecycle) {
+        (None, None, wire_accepted)
     } else {
-        (Some(SessionOwners(head: channel.sender(head_to), admissions: map.new(), reasons: map.new(), pending: 0u64,
-            bucket: AdmissionBucket(tokens: SESSION_BURST, at: 0u64))), wire_hooked)
+        let (limits, take owner) = start_admission_owner(tasks, clock, limit)
+        (Some(new_session_owners(head_to, limits)), Some(take owner), wire_hooked)
     }
     let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
         window: take drain, status: take status, idle: idle, first_write: take first_write,
         report: report)), make, wire_allocator(take registered, n_place), take sessions, accept)
+    if let Some(take driver) = take limiter { let _ = task.join(take driver) }
     if let Some((_, take relay_task)) = take relay {
         let _ = task.cancel_join(take relay_task)
     }
@@ -467,6 +468,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     }
                 }
             },
+            HttpReserve(_) => fail("HTTP reservation reached a socket listener"),
             SessionOpening(take opening) => if let Some(mut tracked) = session_owners {
                 let allowed = map.contains(owners, opening.owner) && !retiring && !serve_closing(lifecycle, time)
                 start_session_open(mut tracked, box.unbox(take opening), to, allowed)
@@ -481,6 +483,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             },
             SessionClosed(id) => if let Some(mut tracked) = session_owners {
                 let _ = map.remove(mut tracked.admissions, id)
+                let _ = map.remove(mut tracked.capacity, id)
             },
             OwnerEnded(id, count) => {
                 abandoned += count
@@ -519,11 +522,17 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 let _ = channel.try_send(permit, accept_at)
                 let id = serial
                 serial += 1u64
-                let permitted = match session_owners {
-                    Some(mut tracked) => admit_transport(mut tracked, host.mono_ns(time), limit),
-                    None => true,
+                let reservation = match session_owners {
+                    Some(tracked) => match admit_transport(tracked.limits) {
+                        Some(take capacity) => Some(take capacity),
+                        None => {
+                            start_socket_refusal(tasks, take arrival, time, at, config, to, id, mut refusing)
+                            continue
+                        },
+                    },
+                    None => None,
                 }
-                let pending: Option[std.wsock.Pending] = if !permitted || map.len(owners) >= limit {
+                let pending: Option[std.wsock.Pending] = if map.len(owners) >= limit {
                     None
                 } else {
                     match std.wsock.acquire(pool) {
@@ -575,8 +584,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     None => None
                 })
                 if let Some(mut tracked) = session_owners {
-                    map.insert(mut tracked.admissions, id, Binding)
-                    tracked.pending += 1u64
+                    map.insert(mut tracked.admissions, id, AwaitBind)
+                    map.insert(mut tracked.capacity, id, option.unwrap(take reservation))
                 }
                 let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes() +
                     config.n_granted + bind_term + room_owner_bytes), take job, run)

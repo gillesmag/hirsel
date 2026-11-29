@@ -140,6 +140,7 @@ static void stop(Child *child) {
 }
 static int publication_cut(const char *scenario) {
     return !strcmp(scenario,"l61-before-release") || !strcmp(scenario,"l61-before-flush")
+        || !strncmp(scenario,"session-",8)
         || !strcmp(scenario,"event-before-ack") || !strcmp(scenario,"event-after-ack");
 }
 static void service(void *state,Child *child,int server,int phase,int stop_case,int l61_case,int peer_out) {
@@ -152,7 +153,7 @@ static void service(void *state,Child *child,int server,int phase,int stop_case,
     uint8_t *path=malloc(q.path_len?q.path_len:1),*data=calloc(capacity?capacity:1,1);
     if(!path || !data) abort();
     transfer(child->fd,path,q.path_len,0);transfer(child->fd,data,q.len,0);
-    if(l61_case && server && phase==1 && q.op==12 && ((q.len==7 && !memcmp(data,"CUT L61",7)) || (q.len==9 && !memcmp(data,"CUT EVENT",9)))) {
+    if(l61_case && server && phase==1 && q.op==12 && ((q.len==7 && !memcmp(data,"CUT L61",7)) || (q.len==9 && !memcmp(data,"CUT EVENT",9)) || (q.len==11 && !memcmp(data,"CUT SESSION",11)))) {
         signal_child(child,SIGKILL);
         close(child->fd);child->fd=-1;
         free(path);free(data);

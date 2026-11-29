@@ -51,7 +51,8 @@ fn wire_tail[C: send](take tail: WireTail, take pool: Sender[WireAllocation[C]],
 // The owner's steady phase owns all it needs, so nothing of the setup is
 // left to finish after it, and the task enters it in place of its setup's
 // frames (returnable.rs, transfer sites).
-type WireSteady[C: send] {
+type WireSteady[C: send, K: send] {
+    ingress: K,
     st: WireLoop[C],
     service: Box[Service[C]],
     pool: Sender[WireAllocation[C]],
@@ -123,7 +124,12 @@ type WireStep = Go(Option[Frame]) | Again | Stop(Result[(), std.wsock.Error])
 
 fn wire_owner[C: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]],
     take returns: Sender[CreditRelease], take tail: WireTail) -> Result[(), std.wsock.Error] waits {
-    let read_window = match tail { Hooked(_) => 1u64, _ => WIRE_OWNER_INBOX }
+    wire_owner_selected(take x, take pool, take returns, take tail, ())
+}
+
+fn wire_owner_selected[C: send, K: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]],
+    take returns: Sender[CreditRelease], take tail: WireTail, take ingress: K) -> Result[(), std.wsock.Error] waits {
+    let read_window = if bytes[K] == 0u64 { WIRE_OWNER_INBOX } else { 1u64 }
     let (take st, take service) = match wire_owner_setup(take x, pool, take returns, read_window) {
         Ok(take ready) => take ready,
         Error(take done) => {
@@ -131,7 +137,7 @@ fn wire_owner[C: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]
             return take done
         },
     }
-    wire_owner_run(WireSteady(st: take st, service: take service, pool: take pool, tail: take tail))
+    wire_owner_run(WireSteady(ingress: take ingress, st: take st, service: take service, pool: take pool, tail: take tail))
 }
 
 // Error(r) is the owner's result when it ends before its loop.
@@ -218,9 +224,9 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
     Ok((take st, take service))
 }
 
-fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Error] waits {
+fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(), std.wsock.Error] waits {
     let WireSteady(st: take initial, service: take initial_service, pool: take pool,
-        tail: take tail) = take job
+        tail: take tail, ..) = take job
     let mut abandoned = 0u64
     let mut st = take initial
     let mut service = take initial_service
@@ -235,7 +241,8 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
             Some(take e) => take e,
             None => break Ok(()),
         }
-        if let Hooked(control) = view tail {
+        if bytes[K] != 0u64 {
+            let Hooked(control) = view tail else { fail("hooked ingress needs an owner") }
             let observed: Option[CloseCause] = match received {
                 ReadClosed(cause, ..) => Some(cause),
                 AuthExpired => Some(AuthExpired),
@@ -310,7 +317,8 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
                         guard: take guard)) => (Ok(take caller), end, take guard),
                     Error(why) => (Error(why), None, None),
                 }
-                if let Hooked(control) = view tail {
+                if bytes[K] != 0u64 {
+                    let Hooked(control) = view tail else { fail("hooked ingress needs an owner") }
                     if let Ok(caller) = view identity_result {
                         if list.len(caller.subject) > SUBJECT_MAX {
                             wire_owner_refuse(mut st, 1008u16)

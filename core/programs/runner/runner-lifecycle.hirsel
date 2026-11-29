@@ -235,15 +235,15 @@ type SessionOpening: send {
     waiting: Sender[SessionDecision]
 }
 
-type OwnerAdmission: send = Binding | Opening(Sender[SessionDecision]) | Accepted(SessionId)
+type OwnerAdmission: send = AwaitBind | Opening(Sender[SessionDecision]) | Accepted(SessionId)
     | Closing(CloseCause)
 
 type SessionOwners: send {
     head: Sender[HeadInput],
     admissions: Map[u64, OwnerAdmission],
     reasons: Map[u64, CloseCause],
-    pending: u64,
-    bucket: AdmissionBucket
+    limits: Sender[AdmissionAsk],
+    capacity: Map[u64, SessionCapacity]
 }
 
 // One token refills every 1/64 second. Discard time accumulated while full.
@@ -266,9 +266,69 @@ fn spend_arrival(mut bucket: AdmissionBucket, now: u64) -> bool {
     true
 }
 
-fn admit_transport(mut owners: SessionOwners, now: u64, limit: u64) -> bool {
-    spend_arrival(mut owners.bucket, now) && owners.pending < order.min(limit, SESSION_BURST) &&
-        map.len(owners.admissions) < limit
+// The two credits return independently. Each resource owns one space in its
+// return channel, including while a losing caller drops a late response.
+resource type SessionCredit: send { returned: Sender[()] } drop(credit) {
+    let _ = channel.try_send(credit.returned, ())
+}
+
+type SessionCapacity: send { opening: Option[SessionCredit], live: SessionCredit }
+type AdmissionAsk: send { answer: Sender[Option[SessionCapacity]] }
+
+type AdmissionOwner: send {
+    requests: Receiver[AdmissionAsk],
+    clock: Clock,
+    slot_limit: u64
+}
+
+fn admission_owner(take owner: AdmissionOwner) waits {
+    let pending_limit = order.min(SESSION_BURST, owner.slot_limit)
+    let (binding_to, bindings): (Sender[()], Receiver[()]) = channel.new(pending_limit)
+    let (live_to, closed): (Sender[()], Receiver[()]) = channel.new(owner.slot_limit)
+    let mut bucket = AdmissionBucket(tokens: SESSION_BURST, at: host.mono_ns(owner.clock))
+    let mut pending = 0u64
+    let mut live = 0u64
+    while let Ok(take request) = channel.receive(owner.requests) {
+        while let Ok(()) = channel.try_receive(bindings) { pending -= 1u64 }
+        while let Ok(()) = channel.try_receive(closed) { live -= 1u64 }
+        let spent = spend_arrival(mut bucket, host.mono_ns(owner.clock))
+        let grant: Option[SessionCapacity] = if spent && pending < pending_limit && live < owner.slot_limit {
+            pending += 1u64
+            live += 1u64
+            Some(SessionCapacity(opening: Some(result.unwrap(SessionCredit(returned: channel.sender(binding_to)))),
+                live: result.unwrap(SessionCredit(returned: channel.sender(live_to)))))
+        } else { None }
+        let _ = channel.try_send(request.answer, take grant)
+    }
+}
+
+fn admission_task_bytes(slot_limit: u64) -> u64 {
+    4096u64 + option.unwrap(charge.channel(bytes[()], slot_limit)) +
+        option.unwrap(charge.channel(bytes[()], order.min(SESSION_BURST, slot_limit)))
+}
+
+fn start_admission_owner(tasks: Tasks, time: Clock, slot_limit: u64) -> (Sender[AdmissionAsk], Task[()]) {
+    let (to, requests): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(order.min(SESSION_BURST, slot_limit))
+    let driver = task.spawn(tasks, bytes admission_task_bytes(slot_limit),
+        AdmissionOwner(requests: take requests, clock: time, slot_limit: slot_limit), admission_owner)
+    (take to, take driver)
+}
+
+fn new_session_owners(head: Sender[HeadInput], limits: Sender[AdmissionAsk]) -> SessionOwners {
+    SessionOwners(head: channel.sender(head), admissions: map.new(), reasons: map.new(),
+        limits: channel.sender(limits), capacity: map.new())
+}
+
+fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] waits {
+    let (answer, grant): (Sender[Option[SessionCapacity]], Receiver[Option[SessionCapacity]]) = channel.new(1u64)
+    if let Error(_) = channel.try_send(limits, AdmissionAsk(answer: take answer)) { return None }
+    match channel.receive(grant) { Ok(take accepted) => take accepted, Error(_) => None }
+}
+
+fn release_opening(mut state: SessionOwners, owner: u64) {
+    let _ = map.update(mut state.capacity, owner, scoped fn(mut credit: SessionCapacity) {
+        credit.opening = None
+    })
 }
 
 fn start_session_open(mut state: SessionOwners, take opening: SessionOpening,
@@ -299,20 +359,20 @@ fn finish_session_open(mut state: SessionOwners, owner: u64, decision: SessionDe
     }
     match take prior {
         Opening(take waiting) => {
-            state.pending -= 1u64
+            release_opening(mut state, owner)
             if let Accepted(id) = decision {
                 map.insert(mut state.admissions, owner, Accepted(id))
-            }
+            } else { let _ = map.remove(mut state.capacity, owner) }
             let _ = channel.try_send(waiting, decision)
         },
         Closing(reason) => {
-            state.pending -= 1u64
+            release_opening(mut state, owner)
             if let Accepted(id) = decision {
                 map.insert(mut state.admissions, owner, Closing(reason))
                 send_session_close(state, id, reason, owner, supervisor)
-            }
+            } else { let _ = map.remove(mut state.capacity, owner) }
         },
-        Binding => fail("runner: admission result before opening"),
+        AwaitBind => fail("runner: admission result before opening"),
         Accepted(_) => fail("runner: duplicate admission result"),
     }
 }
@@ -323,7 +383,7 @@ fn finish_session_owner(mut state: SessionOwners, owner: u64, reason: CloseCause
         return
     }
     match take prior {
-        Binding => { state.pending -= 1u64 },
+        AwaitBind => { let _ = map.remove(mut state.capacity, owner) },
         Opening(_) => { map.insert(mut state.admissions, owner, Closing(reason)) },
         Closing(latched) => { map.insert(mut state.admissions, owner, Closing(latched)) },
         Accepted(id) => {
@@ -359,6 +419,38 @@ fn first_obligation(db: store.Db, table: SessionTable) -> Result[Option[(Session
     store.next(reader, mut rows)
 }
 
+fn check_session_contract[G: send, H: shareable + inert + send](reg: Registry[G, H],
+    take first: Result[Option[(SessionId, SessionDebt)], store.Error]) -> Result[(), store.Error] {
+    let (id, take owed) = match take first {
+        Error(Missing(_)) => return Ok(()),
+        Error(take problem) => return Error(take problem),
+        Ok(None) => return Ok(()),
+        Ok(Some(take row)) => take row,
+    }
+    if let Some(hooks) = view reg.lifecycle {
+        if let Some(hook) = hooks.disconnect {
+            if hook_contract(Disconnect, hook.run, hook.n, hook.s) == owed.contract { return Ok(()) }
+        }
+    }
+    let mut detail = string.from("outstanding disconnect ")
+    string.push(mut detail, std.hex.encode(owed.contract.identity))
+    string.push(mut detail, " at session ")
+    let codec: std.codec.Key[SessionId] = std.codec.key_of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode_key(codec, id, mut raw)
+    string.push(mut detail, std.hex.encode(raw))
+    Error(Changed(take detail))
+}
+
+fn check_live_session_contract[G: send, H: shareable + inert + send](db: store.Db,
+    reg: Registry[G, H]) -> Result[(), store.Error] waits {
+    let first = match session_table(db) {
+        Ok(table) => first_obligation(db, table),
+        Error(take problem) => Error(take problem),
+    }
+    check_session_contract(reg, take first)
+}
+
 fn recover_sessions[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
     handles: Arc[H]) -> Result[(), store.Error] waits {
     let Some(hooks) = view reg.lifecycle else { return Ok(()) }
@@ -386,9 +478,14 @@ fn close_session[G: send, H: shareable + inert + send](mut hd: Head[G, H], reque
 }
 
 fn session_wire_decision(control: OwnerCompletion, caller: Caller, time: Clock, until: Option[u64]) -> Result[(), u16] waits {
+    session_decision(control.to, control.id, caller, time, until)
+}
+
+fn session_decision(to: Sender[ServeInput], owner: u64, caller: Caller, time: Clock,
+    until: Option[u64]) -> Result[(), u16] waits {
     let (told, waiting): (Sender[SessionDecision], Receiver[SessionDecision]) = channel.new(1u64)
-    let opening = SessionOpening(owner: control.id, caller: clone(caller), waiting: take told)
-    channel.send(control.to, SessionOpening(box.new(take opening))) ?=> |_| 1013u16
+    let opening = SessionOpening(owner, caller: clone(caller), waiting: take told)
+    channel.send(to, SessionOpening(box.new(take opening))) ?=> |_| 1013u16
     let limit: Until = match until { Some(at) => At(time, at), None => Never }
     match channel.receive_until(waiting, limit) {
         Error(Empty) => Error(1008u16),
@@ -396,4 +493,107 @@ fn session_wire_decision(control: OwnerCompletion, caller: Caller, time: Clock, 
         Ok(Denied) => Error(4403u16),
         _ => Error(1013u16),
     }
+}
+
+// HTTP connections keep the current request's owner across response writing.
+// A stream takes its own copy at promotion.
+type HttpSessionPhase: shareable + send = Vacant | Active(u64) | Offering(u64) | Promoted(u64)
+fn current_http_phase(phase: HttpSessionPhase) -> HttpSessionPhase { phase }
+
+type HttpSessions: send { to: Sender[ServeInput], phase: Latest[HttpSessionPhase] }
+
+fn copy_http_sessions(source: HttpSessions) -> HttpSessions {
+    HttpSessions(to: channel.sender(source.to), phase: latest.handle(source.phase))
+}
+
+type HttpReservation: send {
+    phase: Latest[HttpSessionPhase],
+    answer: Sender[bool]
+}
+
+type HttpSessionHub: send {
+    state: SessionOwners,
+    to: Sender[ServeInput],
+    inbox: Receiver[ServeInput]
+}
+
+fn run_http_sessions(take hub: HttpSessionHub) waits {
+    let HttpSessionHub(state: take starting, to: take to, inbox: take inbox) = take hub
+    let mut state = take starting
+    let mut serial = 0u64
+    let mut retired = false
+    loop {
+        if retired && map.len(state.admissions) == 0u64 { return }
+        let Ok(take input) = channel.receive(inbox) else { return }
+        match take input {
+            HttpReserve(take ask) => {
+                if !retired {
+                    if let Some(take capacity) = admit_transport(state.limits) {
+                        let id = serial
+                        serial += 1u64
+                        map.insert(mut state.capacity, id, take capacity)
+                        map.insert(mut state.admissions, id, AwaitBind)
+                        latest.publish(ask.phase, arc.new(Active(id)))
+                        if let Error(_) = channel.try_send(ask.answer, true) {
+                            finish_session_owner(mut state, id, PeerLost, to)
+                            latest.publish(ask.phase, arc.new(Vacant))
+                        }
+                        continue
+                    }
+                }
+                let _ = channel.try_send(ask.answer, false)
+            },
+            SessionOpening(take opening) => start_session_open(mut state, box.unbox(take opening), to, !retired),
+            SessionDecided(id, decision) => finish_session_open(mut state, id, decision, to),
+            SessionEnding(id, reason) => finish_session_owner(mut state, id, reason, to),
+            SessionClosed(id) => {
+                let _ = map.remove(mut state.admissions, id)
+                let _ = map.remove(mut state.capacity, id)
+            },
+            ServeRetire => {
+                retired = true
+                let mut owed: List[u64] = list.with_capacity(map.len(state.admissions))
+                for (id, _) in state.admissions { list.push(mut owed, id) }
+                for id in owed { finish_session_owner(mut state, id, Draining, to) }
+            },
+            _ => fail("unexpected HTTP session control"),
+        }
+    }
+}
+
+fn start_http_sessions(tasks: Tasks, head: Sender[HeadInput], limits: Sender[AdmissionAsk], slot_limit: u64) ->
+    (Sender[ServeInput], Task[()]) {
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(slot_limit))
+    let state = new_session_owners(head, limits)
+    let job = HttpSessionHub(state: take state, to: channel.sender(to), inbox: take inbox)
+    let owner = task.spawn(tasks, bytes (65536u64 + slot_limit * 512u64), take job, run_http_sessions)
+    (take to, take owner)
+}
+
+fn reserve_http_session(port: Option[Box[HttpSessions]], clock: Clock, deadline: u64) -> bool waits {
+    let Some(link) = view port else { return true }
+    let (answer, result_to): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let ask = HttpReservation(phase: latest.handle(link.phase), answer: take answer)
+    if let Error(_) = channel.try_send(link.to, HttpReserve(box.new(take ask))) { return false }
+    match channel.receive_until(result_to, At(clock, deadline)) { Ok(true) => true, _ => false }
+}
+
+fn open_http_session(port: Option[Box[HttpSessions]], who: Caller, clock: Clock, deadline: u64) ->
+    Result[(), u16] waits {
+    let Some(link) = view port else { return Ok(()) }
+    let Active(id) = current_http_phase(latest.read(link.phase)) else { return Error(503u16) }
+    match session_decision(link.to, id, who, clock, Some(deadline)) {
+        Ok(()) => Ok(()),
+        Error(4403u16) => Error(403u16),
+        Error(_) => Error(503u16),
+    }
+}
+
+fn end_http_session(link: HttpSessions, reason: CloseCause) waits {
+    let id = match current_http_phase(latest.read(link.phase)) {
+        Active(id) => id, Offering(id) => id, Promoted(id) => id,
+        Vacant => return,
+    }
+    latest.publish(link.phase, arc.new(Vacant))
+    let _ = channel.send(link.to, SessionEnding(id, reason))
 }

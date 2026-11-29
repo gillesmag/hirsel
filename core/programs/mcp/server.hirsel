@@ -95,7 +95,7 @@ pub fn serve[Ctx: send](take listeners: List[Listener], clock: Clock, tasks: Tas
         stream, drive_tool, retired, take stop)
 }
 
-fn request_done[Ctx: send](_endpoint: Endpoint[Ctx]) {}
+fn request_done[Ctx: send](_endpoint: Endpoint[Ctx], _end: std.http.RequestEnd) {}
 
 fn no_retirement[Ctx: send](_handoff: Receiver[Invocation[Ctx]]) -> bool {
     false

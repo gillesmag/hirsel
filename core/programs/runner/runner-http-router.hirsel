@@ -30,6 +30,7 @@ pub opaque type HttpConnection[G: send, H: shareable + inert + send]: send {
     budget: u64,
     reads: Option[HttpReadAccess],
     retire: Latest[Option[Bytes]],
+    sessions: Option[Box[HttpSessions]],
 }
 
 pub fn http_connection[G: send, H: shareable + inert + send](take registered: Registry[G, H],
@@ -41,7 +42,7 @@ pub fn http_connection[G: send, H: shareable + inert + send](take registered: Re
     }
     HttpConnection(registered: take registry_copy, routes: take routes, wire: take supplied,
         grants: None, relay: take relay, random: random, clock: clock, tasks: tasks, budget: budget,
-        reads: None, retire: latest.new(arc.new(None)))
+        reads: None, retire: latest.new(arc.new(None)), sessions: None)
 }
 
 // A keyed claim runs with a G from the place's claim mint (http.md K-2, RUNNER-SPEC v2.69).
@@ -446,6 +447,9 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
     let retry_s = state.routes.policy.refusal_retry_s
     let operation = view state.routes.operations[std.http.route_tag(req) - 1u64]
     let binding = view operation.binding
+    if !reserve_http_session(state.sessions, state.clock, std.http.handler_deadline(req)) {
+        return Ok(Reply(http_reply(503u16, "", false, None, false)?))
+    }
     if binding.mode == Keyed {
         return http_keyed_handler(req, mut resp, state, operation)
     }
@@ -472,6 +476,13 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Ok(take admit) => take admit,
         Error(take problem) => return Ok(Reply(http_binding_error(take problem,
             state.routes.policy)?)),
+    }
+    if let Error(status) = open_http_session(state.sessions, context.caller, state.clock, deadline) {
+        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    }
+    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
+        if let Some(link) = view state.sessions { end_http_session(link, AuthExpired) }
+        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     if binding.mode == Stream {
         match http_check_caller(req, context.caller) {
@@ -693,6 +704,9 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
     if host.mono_ns(state.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
+    if let Error(status) = open_http_session(state.sessions, caller, state.clock, horizon) {
+        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    }
     let digest = store.request_digest(binding.entry, raw)
     let stream = store.StreamKey(caller: take caller, id: store.StreamId(t: 0, n: 0))
     let sent = Send(stream: take stream, key: clone(name), p: 0, arg: take raw, digest,
@@ -716,16 +730,32 @@ fn http_retire_request(relay: Relay, register: Latest[Option[Bytes]]) waits {
     }
 }
 
-fn http_request_finished[G: send, H: shareable + inert + send](state: HttpConnection[G, H]) waits {
+fn http_request_finished[G: send, H: shareable + inert + send](state: HttpConnection[G, H],
+    end: std.http.RequestEnd) waits {
+    if let Some(link) = view state.sessions {
+        match end {
+            Transferred => if let Active(id) = current_http_phase(latest.read(link.phase)) {
+                latest.publish(link.phase, arc.new(Offering(id)))
+            },
+            Completed => end_http_session(link, Clean),
+            Draining => end_http_session(link, Draining),
+            TimedOut => end_http_session(link, TimedOut),
+            PeerLost => end_http_session(link, PeerLost),
+        }
+    }
     http_retire_request(state.relay, state.retire)
 }
 
 type HttpConnectionRetirement: send {
     relay: Relay,
-    register: Latest[Option[Bytes]]
+    register: Latest[Option[Bytes]],
+    sessions: Option[Box[HttpSessions]]
 }
 
 fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
+    if let Some(link) = view ended.sessions {
+        match current_http_phase(latest.read(link.phase)) { Active(_) => return true, Offering(_) => return true, _ => () }
+    }
     let state: Option[Bytes] = http_retire_subject(latest.read(ended.register))
     match state {
         Some(_) => true,
@@ -734,6 +764,9 @@ fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
 }
 
 fn http_retire_connection(take ended: HttpConnectionRetirement) waits {
+    if let Some(link) = view ended.sessions {
+        match current_http_phase(latest.read(link.phase)) { Promoted(_) => (), _ => end_http_session(link, PeerLost) }
+    }
     http_retire_request(ended.relay, ended.register)
 }
 
@@ -741,7 +774,11 @@ fn http_connection_plan[G: send, H: shareable + inert + send](take state: HttpCo
     std.http.ConnectionPlan[HttpConnection[G, H], HttpConnectionRetirement] {
     let register = latest.handle(state.retire)
     let relay = relay_endpoint(state.relay)
-    let cleanup = HttpConnectionRetirement(relay: take relay, register: take register)
+    let sessions = match state.sessions {
+        Some(link) => Some(box.new(copy_http_sessions(link))),
+        None => None,
+    }
+    let cleanup = HttpConnectionRetirement(relay: take relay, register: take register, sessions: take sessions)
     std.http.ConnectionPlan(state: take state, retire: Some(take cleanup))
 }
 
@@ -754,7 +791,7 @@ pub fn http_serve_connections[G: send, H: shareable + inert + send](take listene
         HttpConnectionRetirement] {
         http_connection_plan(make_state())
     }
-    let request_done: fn(HttpConnection[G, H]) waits = http_request_finished
+    let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
     std.http.serve_with_connection_plan(take listeners, clock, tasks, take cfg, take routes,
         state_bytes, plan, request_done, http_needs_retirement, http_retire_connection, take stop)
 }

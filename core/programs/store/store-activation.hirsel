@@ -484,3 +484,12 @@ pub fn stage_session_contract[V](mut staged: StagedMigration, codec: std.codec.C
     let manifest = stage_system_table(mut staged.plan, "hirsel.runner.session_contract", std.codec.key_u8(), codec)?
     stage_system_put(mut staged.plan, manifest, 0u8, contracts)
 }
+
+/// Reads the first persisted obligation from the exported activation.
+pub fn first_exported_session[K, V](source: Preparation, key: std.codec.Key[K],
+    value: std.codec.Codec[V]) -> Result[Option[(K, V)], Error] waits {
+    let selected = system_table(source.db, "hirsel.runner.sessions", key, value)?
+    let handle = staged_reader(source, READER_PIN_MIN)?
+    let mut rows = scan(handle, snapshot(source.db), selected, Unbounded, Unbounded)?
+    next(handle, mut rows)
+}

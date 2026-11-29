@@ -127,11 +127,21 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
     let handler_index = std.http.route_tag(req) - list.len(state.routes.operations) - 1u64
     let route = view state.routes.handlers[handler_index]
     let deadline = std.http.handler_deadline(req)
+    if !reserve_http_session(state.sessions, state.clock, deadline) {
+        return Ok(Reply(http_reply(503u16, "", false, None, false)?))
+    }
     let context = match bind_http(state.wire, http_credential(req), list.new(), state.random,
         state.clock, state.tasks, deadline, state.budget, route.arg_max) {
         Ok(take identity) => take identity,
         Error(take problem) => return Ok(Reply(http_binding_error(take problem,
             state.routes.policy)?)),
+    }
+    if let Error(status) = open_http_session(state.sessions, context.caller, state.clock, deadline) {
+        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    }
+    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
+        if let Some(link) = view state.sessions { end_http_session(link, AuthExpired) }
+        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     let invoke: scoped[view] fn(take CallWant) -> Outcome waits = fn(take want: CallWant) ->
         Outcome waits {
