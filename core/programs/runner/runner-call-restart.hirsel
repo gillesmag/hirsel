@@ -31,7 +31,14 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64) -> bool waits {
 }
 
 pub fn law_drain_answers_once(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    drained(result.unwrap(store.memory(c, r, disk_options())), tasks, host.wall_ms(c))
+    let mut settings = store.default_settings()
+    settings.resident_limit = Some(1048576u64)
+    settings.group_commits = Some(2u32)
+    settings.group_bytes = Some(1048576u64)
+    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
+        settings)))
+    let birth = store.keyed_time(db)
+    drained(take db, tasks, birth)
 }
 
 @test

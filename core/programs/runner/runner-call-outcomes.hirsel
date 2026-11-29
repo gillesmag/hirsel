@@ -28,15 +28,15 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
 // (followups to runner-spec-1020). The count is tally's TRY_SEND events, which the
 // harness reads from the evaluator's event log: exactly 1 for this case. A head that
 // runs the body again for a Duplicate and discards the run gives 4. The data half runs
-// on every engine: p0 is admitted at 3 and its reply kept alone at 4, and each of the
+// on every engine: only the terminal reply commits, at 2, and each of the
 // three re-sends returns that stored reply.
 fn drive_runs_once(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
     for _ in 0u64 .. 4u64 {
         ask(s0, d.clock, 0u64, 0u64, k_tally(), u64_arg(5u64), LATER)
         let f = frame(s0)
-        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 3u64,
-            "runs_once: Failed(Raised(2)) at 3")
+        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 2u64,
+            "runs_once: Failed(Raised(2)) at 2")
     }
     hang(take s0)
 }
@@ -124,7 +124,7 @@ fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits
     } else {
         (take first, 1u64)
     }
-    let successor = predecessor + 2u64
+    let successor = predecessor + 1u64
     want(batch.version == successor && list.len(batch.rows) == 0u64 && list.len(batch.outcomes) ==
         offset + sends, "held call: successor Batch version and outcome count")
     for i in offset .. offset + sends {
@@ -136,56 +136,56 @@ fn held_replies(cn: Conn, stream: u64, predecessor: u64, sends: u64) -> () waits
 }
 
 // Rule 5: every send ends in exactly one Outcome (review 1042, law_abandoned_no_resend).
-// Each position runs once, as an admit and an effect commit after the schema commit. A new
+// Each position runs once, with one terminal commit after the schema commit. A new
 // stream admits only p0 (STORE-SPEC §1.8), so each stream first commits p0.
-// - Stream 0: p0 at 3. p2 sent alone before p1 is Abandoned at its deadline. p1 commits
-//   at 5; p2 runs behind it at 7 and produces no further outcome row.
-// - Another stream proceeds at 9, then stream 0's p3 commits at 11.
-// - Stream 2: p0 at 13. Two sends of p2 wait behind p1 (15) and receive two outcomes in
-//   one frame at 17, which can also carry p1.
-// - Stream 3: p0 at 19. A p2 that expires and is re-sent twice waits behind p1 (21) and
-//   receives two outcomes at 23. Its next position commits at 25.
-// - Stream 4: p0 at 27. p2 Abandoned in a session that then ends: a different session
-//   can send p1, p2 and p3, with one answer for each position (29, 31, 33).
+// - Stream 0: p0 at 2. p2 sent alone before p1 is Abandoned at its deadline. p1 commits
+//   at 3; p2 runs behind it at 4 and produces no further outcome row.
+// - Another stream proceeds at 5, then stream 0's p3 commits at 6.
+// - Stream 2: p0 at 7. Two sends of p2 wait behind p1 (8) and receive two outcomes in
+//   one frame at 9, which can also carry p1.
+// - Stream 3: p0 at 10. A p2 that expires and is re-sent twice waits behind p1 (11) and
+//   receives two outcomes at 12. Its next position commits at 13.
+// - Stream 4: p0 at 14. p2 Abandoned in a session that then ends: a different session
+//   can send p1, p2 and p3, with one answer for each position (15, 16, 17).
 fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     let s0 = conn(d, 2u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(0u64), LATER)
     let b = frame(s0)
-    want(b.p == 0u64 && ok_value(b.outcome) == Some(3u64), "one_outcome: p0 at 3")
+    want(b.p == 0u64 && ok_value(b.outcome) == Some(2u64), "one_outcome: p0 at 2")
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(2u64), 2000000u64)
     let a = frame(s0)
     want(a.p == 2u64 && is(a.outcome, Abandoned), "one_outcome: p2 Abandoned")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(1u64), LATER)
     let b1 = frame(s0)
-    want(b1.p == 1u64 && ok_value(b1.outcome) == Some(5u64), "one_outcome: p1 at 5")
+    want(b1.p == 1u64 && ok_value(b1.outcome) == Some(3u64), "one_outcome: p1 at 3")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(100u64), LATER)
     let other = frame(s0)
-    want(other.stream == sid(1u64) && other.p == 0u64 && ok_value(other.outcome) == Some(9u64),
+    want(other.stream == sid(1u64) && other.p == 0u64 && ok_value(other.outcome) == Some(5u64),
         "one_outcome: another stream proceeds, and p2's run has no Outcome")
     ask(s0, d.clock, 0u64, 3u64, k_write(), u64_arg(3u64), LATER)
     let c = frame(s0)
-    want(c.stream == sid(0u64) && c.p == 3u64 && ok_value(c.outcome) == Some(11u64),
+    want(c.stream == sid(0u64) && c.p == 3u64 && ok_value(c.outcome) == Some(6u64),
         "one_outcome: p3 next, and p2 ran once with no Outcome")
     ask(s0, d.clock, 2u64, 0u64, k_write(), u64_arg(200u64), LATER)
-    want(ok_value(frame(s0).outcome) == Some(13u64), "one_outcome: stream 2 p0 at 13")
+    want(ok_value(frame(s0).outcome) == Some(7u64), "one_outcome: stream 2 p0 at 7")
     ask(s0, d.clock, 2u64, 2u64, k_write(), u64_arg(202u64), LATER)
     ask(s0, d.clock, 2u64, 2u64, k_write(), u64_arg(202u64), LATER)
     ask(s0, d.clock, 2u64, 1u64, k_write(), u64_arg(201u64), LATER)
-    held_replies(s0, 2u64, 15u64, 2u64)
+    held_replies(s0, 2u64, 8u64, 2u64)
     ask(s0, d.clock, 3u64, 0u64, k_write(), u64_arg(300u64), LATER)
-    want(ok_value(frame(s0).outcome) == Some(19u64), "one_outcome: stream 3 p0 at 19")
+    want(ok_value(frame(s0).outcome) == Some(10u64), "one_outcome: stream 3 p0 at 10")
     ask(s0, d.clock, 3u64, 2u64, k_write(), u64_arg(302u64), 2000000u64)
     let e = frame(s0)
     want(e.p == 2u64 && is(e.outcome, Abandoned), "one_outcome: stream 3 p2 Abandoned")
     ask(s0, d.clock, 3u64, 2u64, k_write(), u64_arg(302u64), LATER)
     ask(s0, d.clock, 3u64, 2u64, k_write(), u64_arg(302u64), LATER)
     ask(s0, d.clock, 3u64, 1u64, k_write(), u64_arg(301u64), LATER)
-    held_replies(s0, 3u64, 21u64, 2u64)
+    held_replies(s0, 3u64, 11u64, 2u64)
     ask(s0, d.clock, 3u64, 3u64, k_write(), u64_arg(303u64), LATER)
     let e3 = frame(s0)
-    want(e3.p == 3u64 && ok_value(e3.outcome) == Some(25u64), "one_outcome: stream 3 p3 next")
+    want(e3.p == 3u64 && ok_value(e3.outcome) == Some(13u64), "one_outcome: stream 3 p3 next")
     ask(s0, d.clock, 4u64, 0u64, k_write(), u64_arg(400u64), LATER)
-    want(ok_value(frame(s0).outcome) == Some(27u64), "one_outcome: stream 4 p0 at 27")
+    want(ok_value(frame(s0).outcome) == Some(14u64), "one_outcome: stream 4 p0 at 14")
     let s1 = conn(d, 1u64)
     ask(s1, d.clock, 4u64, 2u64, k_write(), u64_arg(402u64), 2000000u64)
     let f = frame(s1)
@@ -193,14 +193,14 @@ fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     hang(take s1)
     ask(s0, d.clock, 4u64, 1u64, k_write(), u64_arg(401u64), LATER)
     let f1 = frame(s0)
-    want(f1.p == 1u64 && ok_value(f1.outcome) == Some(29u64), "one_outcome: stream 4 p1 at 29")
+    want(f1.p == 1u64 && ok_value(f1.outcome) == Some(15u64), "one_outcome: stream 4 p1 at 15")
     ask(s0, d.clock, 4u64, 2u64, k_write(), u64_arg(402u64), LATER)
     let f2 = frame(s0)
-    want(f2.p == 2u64 && ok_value(f2.outcome) == Some(31u64),
+    want(f2.p == 2u64 && ok_value(f2.outcome) == Some(16u64),
         "one_outcome: replacement session sends p2")
     ask(s0, d.clock, 4u64, 3u64, k_write(), u64_arg(403u64), LATER)
     let f3 = frame(s0)
-    want(f3.p == 3u64 && ok_value(f3.outcome) == Some(33u64),
+    want(f3.p == 3u64 && ok_value(f3.outcome) == Some(17u64),
         "one_outcome: stream 4 p3 after the replacement p2")
     hang(take s0)
 }
@@ -209,29 +209,30 @@ pub fn law_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net)
     served(c, r, tasks, n, drive_one_outcome_per_send)
 }
 
-// L7/deadline_held (v2.4), on the real head. p0 commits at 3. p2, sent before p1, waits in
+// L7/deadline_held (v2.4), on the real head. p0 commits at 2. p2, sent before p1, waits in
 // the head's FIFO (S7: Rejected(0)); the session answers Abandoned at its deadline (V1), at
-// its last version 3, and keeps the slot (V2). Then p1 is sent and p2 re-sent: p1 commits
-// at 5, and p2, which the re-send joins locally, runs once and commits at 7. The
-// publisher can deliver both replies in the Batch at 7. The next position is the next
-// frame, at 9, so p2 was answered once. (A new stream admits only
+// its last version 2, and keeps the slot (V2). Then p1 is sent and p2 re-sent: p1 commits
+// at 3, and p2, which the re-send joins locally, runs once and commits at 4. The
+// publisher can deliver both replies in the Batch at 4. The next position is the next
+// frame, at 5, so p2 was answered once. (A new stream admits only
 // p0, STORE-SPEC §1.8, so the held successor follows a committed p0.)
 fn drive_deadline_held(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
     let f0 = frame(s0)
-    want(f0.p == 0u64 && ok_value(f0.outcome) == Some(3u64) && f0.version == 3u64,
-        "deadline_held: p0 at 3")
+    want(f0.p == 0u64 && ok_value(f0.outcome) == Some(2u64) && f0.version == 2u64,
+        "deadline_held: p0 at 2")
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), 2000000u64)
     let a = frame(s0)
-    want(is(a.outcome, Abandoned) && a.p == 2u64 && a.version == 3u64,
+    want(is(a.outcome, Abandoned) && a.p == 2u64 && a.version == 2u64,
         "deadline_held: Abandoned at the deadline")
-    ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(11u64), LATER)
+    // Join p2 while p1 is still absent, so its retained head request must answer the re-send.
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), LATER)
-    held_replies(s0, 0u64, 5u64, 1u64)
+    ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(11u64), LATER)
+    held_replies(s0, 0u64, 3u64, 1u64)
     ask(s0, d.clock, 0u64, 3u64, k_write(), u64_arg(13u64), LATER)
     let f3 = frame(s0)
-    want(f3.p == 3u64 && ok_value(f3.outcome) == Some(9u64), "deadline_held: p2 answered once")
+    want(f3.p == 3u64 && ok_value(f3.outcome) == Some(5u64), "deadline_held: p2 answered once")
     hang(take s0)
 }
 
@@ -239,19 +240,11 @@ pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net) -> boo
     served(c, r, tasks, n, drive_deadline_held)
 }
 
-// The session's V1 and V2 logic against a head that holds every request and answers none
-// (a held-head case; not L7/deadline_hung, which waits on D5):
-// - q = 0: A p0 is Abandoned at its deadline (V1) and keeps its slot (V2), so B p0 is
-//   Overloaded at once, and the head holds one request (C6, queue_outside_account);
-//   a re-send of A p0 joins locally and is Abandoned again, still one request;
-// - q = 1: p0 and p1 of one stream both forwarded and both Abandoned at their deadlines,
-//   though the head answers neither (deadline_rides_release);
-// - L15, each send at its own deadline: A (2 ms) then B (50 ms) of one held position, and
-//   A's Abandoned arrives before B's deadline, then B's (latest_deadline);
-// - L15, a joined send takes a slot: with q = 0 a second send of a held position is
-//   Overloaded at once, and the first is Abandoned at its deadline (join_outside_account).
-// The held head answers only a Hello's stream-time read, so a session can mint its stream,
-// and keeps every other input in `hold` unanswered.
+// The head answers the Hello stream-time read and holds each distinct request.
+// A credited send reaches its own deadline (V1). The position stays live (V2),
+// so another send for that position joins the held request. Distinct positions
+// reach the head independently, including two positions of the same stream.
+// L15 requires a terminal reply at each send's deadline, including equal joins.
 type Holding: send {
     from: Receiver[runner.HeadInput],
     hold: Sender[runner.HeadInput],
@@ -321,13 +314,13 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     let a = frame(s0)
     want(is(a.outcome, Abandoned) && a.version == 0u64, "held_head: Abandoned at the deadline")
-    ask(s0, c, 1u64, 0u64, k_write(), u64_arg(2u64), LATER)
-    want(is(frame(s0).outcome, Refused(Overloaded)), "held_head: the slot stays held")
+    ask(s0, c, 1u64, 0u64, k_write(), u64_arg(2u64), 2000000u64)
+    want(is(frame(s0).outcome, Abandoned), "held_head: another credited stream reaches the head")
     let mut held = 0u64
     while !empty(inbox) {
         held += 1u64
     }
-    want(held == 1u64, "held_head: the head holds 1 + q")
+    want(held == 2u64, "held_head: the head holds both distinct positions")
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     want(is(frame(s0).outcome, Abandoned), "held_head: a re-send joins locally")
     want(empty(inbox), "held_head: a re-send is not forwarded")
@@ -351,8 +344,7 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let s2 = conn(d, 0u64)
     ask(s2, c, 0u64, 9u64, k_write(), u64_arg(9u64), 2000000u64)
     ask(s2, c, 0u64, 9u64, k_write(), u64_arg(9u64), 2000000u64)
-    want(is(frame(s2).outcome, Refused(Overloaded)),
-        "held_head: with q = 0 a join takes the second slot")
+    want(is(frame(s2).outcome, Abandoned), "held_head: the credited join has its own deadline")
     want(is(frame(s2).outcome, Abandoned), "held_head: the first send is still answered")
     hang(take s2)
     task.cancel(mut holder)
@@ -362,25 +354,25 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
 
 // H2 and V2: a live successor may wait for a predecessor from another session.
 // A departed session's successor no longer owns a position in that FIFO. Stream 0 first
-// commits p0 at 3, since a new stream admits only p0 (STORE-SPEC §1.8).
+// commits p0 at 2, since a new stream admits only p0 (STORE-SPEC §1.8).
 fn drive_retired_head(take d: Drive) -> () waits {
     let old = conn(d, 0u64)
     ask(old, d.clock, 0u64, 0u64, k_write(), u64_arg(9u64), LATER)
-    want(ok_value(frame(old).outcome) == Some(3u64), "retired head: p0 commits")
+    want(ok_value(frame(old).outcome) == Some(2u64), "retired head: p0 commits")
     ask(old, d.clock, 0u64, 2u64, k_write(), u64_arg(99u64), 2000000u64)
     want(is(frame(old).outcome, Abandoned), "retired head: the parked send reaches its deadline")
     hang(take old)
     let next = conn(d, 1u64)
     let prior = conn(d, 1u64)
     ask(prior, d.clock, 0u64, 1u64, k_write(), u64_arg(10u64), LATER)
-    want(ok_value(frame(prior).outcome) == Some(5u64), "retired head: the predecessor commits")
+    want(ok_value(frame(prior).outcome) == Some(3u64), "retired head: the predecessor commits")
     ask(prior, d.clock, 1u64, 0u64, k_write(), u64_arg(11u64), LATER)
-    want(ok_value(frame(prior).outcome) == Some(7u64),
+    want(ok_value(frame(prior).outcome) == Some(4u64),
         "retired head: the departed successor consumed no commit")
     ask(next, d.clock, 0u64, 3u64, k_write(), u64_arg(13u64), LATER)
     ask(prior, d.clock, 0u64, 2u64, k_write(), u64_arg(12u64), LATER)
-    want(ok_value(frame(prior).outcome) == Some(9u64), "retired head: the replacement commits")
-    want(ok_value(frame(next).outcome) == Some(11u64),
+    want(ok_value(frame(prior).outcome) == Some(5u64), "retired head: the replacement commits")
+    want(ok_value(frame(next).outcome) == Some(6u64),
         "retired head: the live successor follows on its other session")
     hang(take next)
     hang(take prior)

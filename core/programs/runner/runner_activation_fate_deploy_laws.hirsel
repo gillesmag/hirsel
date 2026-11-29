@@ -14,7 +14,7 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
     options: store.Opening, activation: Bytes) -> () waits {
     let mut submitted = result.unwrap(decode_description(activation))
     let (marker, supported) = submitted.layout
-    let newer = supported + 1u32
+    let newer = DESCRIBE_HOOKS_VERSION + 1u32
     submitted.layout = (marker, newer)
     let description = result.unwrap(encode_describe(submitted))
     let release = trigger_scan_law_bytes(32u64, 3u8)

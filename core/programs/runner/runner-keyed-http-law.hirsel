@@ -727,7 +727,8 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(182375272u64)
     let mut options = store.writer_opening(Directory, 2147483648u64, sizes)
-    let mut seeding = result.unwrap(store.open(tasks, dir, clock, random, options))
+    let mut seeding = result.unwrap(store.open(tasks, dir, clock, random, tiered_fixture_source(
+        options)))
     let (_, take seeded, _) = result.unwrap(head_prepare(mut seeding, Install(fate.none()), false,
         definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let put = store.run(mut seeding, None, store.copy_env(seeded.counter), fn(mut tx: store.Tx,

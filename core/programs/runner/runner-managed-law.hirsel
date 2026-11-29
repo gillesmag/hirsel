@@ -85,7 +85,8 @@ fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, 
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = Addr(ip: V4(0x7f000001u32), port: 0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
-    let small = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    let mut small = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    small.sizes.limits = Some(store.small_place_limits())
     let (allowance, need) = managed_budget(small)
     match try_start_managed(tasks, take small, true, allowance - 1) {
         Error(Full(cap)) if cap.requested == need && cap.available == need - 1 => (),

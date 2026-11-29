@@ -1,9 +1,9 @@
 // L17 on the wire (RUNNER-SPEC §8.2; v2.12's one publisher inbox): a Subscribe reaches the
 // publisher in order with the head's Releases. Query `everything` covers keys 0 to 1,000 of
-// "data". On stream 0: write(10) commits at 3; Subscribe 1 is then answered by one Batch at
-// 3 naming 1 in `complete`, holding row 10; write(20) commits at 5, its row in a Batch at 5
-// with the outcome; after Unsubscribe 1, write(30) commits at 7 with no row; Subscribe 2
-// is one Batch at 7 holding rows 10, 20 and 30 in key order; a Subscribe on a transact key
+// "data". On stream 0: write(10) commits at 2; Subscribe 1 is then answered by one Batch at
+// 2 naming 1 in `complete`, holding row 10; write(20) commits at 3, its row in a Batch at 3
+// with the outcome; after Unsubscribe 1, write(30) commits at 4 with no row; Subscribe 2
+// is one Batch at 4 holding rows 10, 20 and 30 in key order; a Subscribe on a transact key
 // is Ended(3, Refused(NoEntry)). A row's key is "data"'s table id 1 as 4 bytes big-endian,
 // then the u64 key big-endian; its value is the u64 codec's 8 bytes little-endian (L16).
 fn data_key(k: u8) -> Bytes {
@@ -129,24 +129,24 @@ fn written(g: Got, version: u64) -> bool {
 fn drive_subs_wired(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(10u64), LATER)
-    want(written(frame(s0), 3u64), "wired: write(10) at 3")
+    want(written(frame(s0), 2u64), "wired: write(10) at 2")
     subscribe(s0, 1u32, k_everything())
-    want(content(down(s0), 3u64, Some(1u32), 1u32, keys(10u8, 1u8)),
-        "wired: Subscribe 1 is one Batch at 3 naming it (L17)")
+    want(content(down(s0), 2u64, Some(1u32), 1u32, keys(10u8, 1u8)),
+        "wired: Subscribe 1 is one Batch at 2 naming it (L17)")
     ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(20u64), LATER)
     want(match down(s0) {
-        Batched(b) => b.version == 5u64 && list.len(b.complete) == 0u64 && list.len(b.rows) ==
+        Batched(b) => b.version == 3u64 && list.len(b.complete) == 0u64 && list.len(b.rows) ==
             1u64 && b.rows[0].sub == 1u32 && b.rows[0].key == data_key(20u8) && b.rows[0].value ==
             Some(data_value(20u8)) && list.len(b.outcomes) == 1u64 && b.outcomes[0].stream == sid(
-            0u64) && b.outcomes[0].p == 1u64 && ok_value(b.outcomes[0].outcome) == Some(5u64),
+            0u64) && b.outcomes[0].p == 1u64 && ok_value(b.outcomes[0].outcome) == Some(3u64),
         _ => false,
-    }, "wired: row 20 and the outcome are in the same Batch at 5")
+    }, "wired: row 20 and the outcome are in the same Batch at 3")
     unsubscribe(s0, 1u32)
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(30u64), LATER)
-    want(written(frame(s0), 7u64), "wired: write(30) at 7, with no row after Unsubscribe 1")
+    want(written(frame(s0), 4u64), "wired: write(30) at 4, with no row after Unsubscribe 1")
     subscribe(s0, 2u32, k_everything())
-    want(content(down(s0), 7u64, Some(2u32), 2u32, keys(10u8, 3u8)),
-        "wired: Subscribe 2 is one Batch at 7 naming it")
+    want(content(down(s0), 4u64, Some(2u32), 2u32, keys(10u8, 3u8)),
+        "wired: Subscribe 2 is one Batch at 4 naming it")
     subscribe(s0, 3u32, k_write())
     want(match down(s0) {
         Ended(sub, o) => sub == 3u32 && is(o, Refused(NoEntry)),
@@ -177,7 +177,7 @@ fn row_value(k: u64) -> Bytes {
 
 // A's cache of sub 1 as a client keeps it (WIRE §3): every `complete` replaces it from empty,
 // and a row sets or removes its key. `at` is the version the cache is current at; a diff is
-// applied only at `at` + 2 (each of B's writes is one round, two versions apart), so a
+// applied only at `at` + 1 (each of B's writes commits once), so a
 // diff past a hole fails. `repairs` counts the `complete`s after the first.
 type Cache {
     rows: Map[Bytes, Bytes],
@@ -201,7 +201,7 @@ fn apply(mut c: Cache, take d: runner.Down) {
                 c.rows = map.new()
                 c.completes += 1u64
             } else {
-                want(version == c.at + 2u64, "repair: a diff crosses a hole in A's cache")
+                want(version == c.at + 1u64, "repair: a diff crosses a hole in A's cache")
             }
             for take row in rows {
                 want(row.sub == 1u32, "repair: A's rows are sub 1's")
@@ -222,7 +222,7 @@ fn apply(mut c: Cache, take d: runner.Down) {
 
 // The exact image after writes 0 .. n: every key once, with its value, at write n - 1's version.
 fn exact(c: Cache, n: u64) -> bool {
-    if c.at != 3u64 + 2u64 * (n - 1u64) || map.len(c.rows) != n {
+    if c.at != n + 1u64 || map.len(c.rows) != n {
         return false
     }
     for k in 0u64 .. n {
@@ -239,7 +239,7 @@ fn exact(c: Cache, n: u64) -> bool {
 // B's write i, answered in its own round with its row and outcome.
 fn wrote(b: Conn, clock: Clock, i: u64) -> () waits {
     ask(b, clock, 0u64, i, k_write(), u64_arg(i), LATER)
-    let v = 3u64 + 2u64 * i
+    let v = 2u64 + i
     want(match down(b) {
         Batched(x) => x.version == v && list.len(x.rows) == 1u64 && list.len(x.outcomes) == 1u64 &&
             x.outcomes[0].p == i && ok_value(x.outcomes[0].outcome) == Some(v),
@@ -258,7 +258,7 @@ fn stall(b: Conn, clock: Clock, from: u64) -> () waits {
 // repair (L24).
 fn quiet_repair(a: Conn, mut c: Cache, n: u64) -> () waits {
     let before = c.completes
-    while c.at != 3u64 + 2u64 * (n - 1u64) || c.completes == before {
+    while c.at != n + 1u64 || c.completes == before {
         apply(mut c, down(a))
     }
     want(exact(c, n), "repair: A's image after a quiet drain is exact")
@@ -288,7 +288,7 @@ fn drive_publisher_never_blocks(take d: Drive) -> () waits {
             },
         }
     }
-    while c.at != 3u64 + 2u64 * (n - 1u64) {
+    while c.at != n + 1u64 {
         apply(mut c, down(a))
     }
     want(exact(c, n), "never_blocks: A's image is exact after its repair")
@@ -417,21 +417,21 @@ fn image_at(cn: Conn, mut i: Image, version: u64, completes: u64, ks: List[u64],
     }
 }
 
-// W's write of key k at position p, committed at 3 + 2p.
+// W's write of key k at position p, committed at 2 + p.
 fn put_at(w: Conn, clock: Clock, p: u64, k: u64) -> () waits {
     ask(w, clock, 0u64, p, k_write(), u64_arg(k), LATER)
-    want(written(frame(w), 3u64 + 2u64 * p), "query_as: W's write commits in order")
+    want(written(frame(w), 2u64 + p), "query_as: W's write commits in order")
 }
 
 // query_as_caller (RUNNER-SPEC rule 2, L32 for subscriptions): A and B, bound to Callers with
 // subject bytes 1 and 2, subscribe the same sub id to the same caller-dependent query with the
 // same argument. `mine` covers keys from the subject byte up, so each image is worked out by
 // hand from the writes: key 1 is A's alone.
-// - Subscribe: W wrote key 1 at 3. A's image is {1}; B's is empty.
-// - Rerun: W writes key 0 at 5, which both runs read, so both re-run; then key 3 at 7. Run
+// - Subscribe: W wrote key 1 at 2. A's image is {1}; B's is empty.
+// - Rerun: W writes key 0 at 3, which both runs read, so both re-run; then key 3 at 4. Run
 //   with its own Caller, each Cover is unchanged, so A's image is {1, 3} and B's is {3}.
-// - Repair: A and B stop reading while W writes keys 100 to 249 at 9 to 307, so both inboxes
-//   fill and both subs fall due. Each one's replacing `complete` at 307 holds its own rows:
+// - Repair: A and B stop reading while W writes keys 100 to 249 at 5 to 154, so both inboxes
+//   fill and both subs fall due. Each one's replacing `complete` at 154 holds its own rows:
 //   A's {1, 3, 100..249} and B's {3, 100..249}.
 fn drive_query_as_caller(take d: Drive) -> () waits {
     let w = conn(d, 1u64)
@@ -442,23 +442,23 @@ fn drive_query_as_caller(take d: Drive) -> () waits {
     subscribe(b, 1u32, k_mine())
     let mut ia = Image(rows: map.new(), at: 0u64, completes: 0u64)
     let mut ib = Image(rows: map.new(), at: 0u64, completes: 0u64)
-    image_at(a, mut ia, 3u64, 1u64, key_list(Some(1u64), None), string.from(
-        "query_as: A's initial image is {1} at 3"))
-    image_at(b, mut ib, 3u64, 1u64, list.new(), string.from(
-        "query_as: B's initial image is empty at 3"))
+    image_at(a, mut ia, 2u64, 1u64, key_list(Some(1u64), None), string.from(
+        "query_as: A's initial image is {1} at 2"))
+    image_at(b, mut ib, 2u64, 1u64, list.new(), string.from(
+        "query_as: B's initial image is empty at 2"))
     put_at(w, d.clock, 1u64, 0u64)
     put_at(w, d.clock, 2u64, 3u64)
-    image_at(a, mut ia, 7u64, 1u64, key_list(Some(1u64), Some(3u64)), string.from(
-        "query_as: A's image after the rerun is {1, 3} at 7"))
-    image_at(b, mut ib, 7u64, 1u64, key_list(Some(3u64), None), string.from(
-        "query_as: B's image after the rerun is {3} at 7"))
+    image_at(a, mut ia, 4u64, 1u64, key_list(Some(1u64), Some(3u64)), string.from(
+        "query_as: A's image after the rerun is {1, 3} at 4"))
+    image_at(b, mut ib, 4u64, 1u64, key_list(Some(3u64), None), string.from(
+        "query_as: B's image after the rerun is {3} at 4"))
     let mut shared: List[u64] = list.new()
     for p in 3u64 .. 3u64 + STALL_WRITES {
         let k = 97u64 + p
         put_at(w, d.clock, p, k)
         list.push(mut shared, k)
     }
-    let last = 3u64 + 2u64 * (2u64 + STALL_WRITES)
+    let last = 4u64 + STALL_WRITES
     let mut own_a = key_list(Some(1u64), Some(3u64))
     let mut own_b = key_list(Some(3u64), None)
     for k in shared {

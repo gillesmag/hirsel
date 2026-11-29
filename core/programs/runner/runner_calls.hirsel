@@ -45,7 +45,7 @@ pub fn law_release_digest() -> bool {
     list.push(mut exported, take left)
     list.push(mut exported, take right)
     if !digest_matches(exported,
-        "733dcaf399e0bc57b9ad79b0245dc2f30673271337edc80d5d66c1b53adad2fc") {
+        "b49416fdf3ef23a963026d13af0074fd279a7fb9026b33edc20afd3bb413c69a") {
         return false
     }
     let second = list.remove(mut exported, 1u64)
@@ -53,11 +53,11 @@ pub fn law_release_digest() -> bool {
     list.push(mut exported, take second)
     list.push(mut exported, take first)
     if !digest_matches(exported,
-        "ecfa56f2b7013163dbe7a52d8aa2b2f346751d7619af96ca2d476bdcb4cade39") {
+        "35375da663fd9fdccfc5ddfd6b461fced05e057bd020760db8ad18d6be953c47") {
         return false
     }
     exported[1u64].revision = digest_bytes("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
-    digest_matches(exported, "ffc3202a22ae75d9f4c3a24b7ddfd0ab94d912ef6dd2cf7ff6f03597c6c52a48")
+    digest_matches(exported, "35bb49dcad6d5cfa7f79e01fde84bf72addee422f4bb16a4b270b0e64d2fc6c2")
 }
 
 @test
@@ -946,7 +946,7 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     wire_client.send_call(wire, wire.stream, 0u64, write_slot, 10000u32, u64_arg(5u64))
     let transacted = match wire_client.next(wire) {
         Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 0u64 => ok_value(
-            done[0u64].outcome) == Some(3u64),
+            done[0u64].outcome) == Some(2u64),
         _ => false,
     }
     want(transacted, "granted budget: the transact returned")

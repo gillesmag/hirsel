@@ -120,7 +120,7 @@ fn budget_task(n: u64) -> u64 {
 // Head: 256 KiB Registry + the publisher's own 256 KiB Registry beside its 1 MiB staging,
 // then its own bytes: three 64 KiB relays, the 4 KiB claim timer, the 65-slot inbox, the
 // pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
-// Serving: the supervisor (64 KiB state + one owner at 6,711, 1,024 pending tokens, two
+// Serving: the supervisor (64 KiB state + one owner at 6,711, 1,024 pending tokens, three
 // allocation slots, a 24-slot inbox, the 8 KiB acceptor, 16 refusal tasks of 16 KiB, the
 // pool record, 64 KiB n_service) + the 64 KiB owner floor + 256 KiB for the Registry +
 // the 4 MiB pool. Operate holds 256 KiB and keeps 64 KiB plus the Template's 256 KiB.
@@ -130,7 +130,7 @@ fn budget_runner_bytes() -> u64 {
         option.unwrap(charge.block(bytes[()], 0u64))
     let head = 262144u64 + (262144u64 + 1048576u64) + head_own
     let supervisor = 65536u64 + 6711u64 + option.unwrap(charge.channel(bytes[()], 1024u64)) +
-        option.unwrap(charge.channel(bytes[WireAllocation[()]], 2u64)) + option.unwrap(
+        option.unwrap(charge.channel(bytes[WireAllocation[()]], 3u64)) + option.unwrap(
         charge.channel(bytes[ServeInput], 24u64)) + budget_task(8192u64) + 16u64 * budget_task(
         16384u64) + budget_task(0u64) + 65536u64
     let serving = supervisor + 65536u64 + 262144u64 + 4194304u64
@@ -382,6 +382,19 @@ fn cold_budget_backing(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: Stri
     take selected
 }
 
+// Keep the floor plan's pager partitions and fund the seeded catalog and rows
+// during first live promotion (STORE-SPEC §1.1). Reopen at the original floor.
+fn tiered_fixture_source(opening: store.Opening) -> store.Opening {
+    let pager = result.unwrap(store.writer_sizes(opening))
+    let mut source: store.Opening = clone(opening)
+    source.settings.writer_pin_bytes = Some(pager.writer_pin_bytes)
+    source.settings.cache_bytes = Some(pager.cache_bytes)
+    source.settings.dirty_bytes = Some(pager.dirty_bytes)
+    source.settings.pager_task_bytes = Some(pager.pager_task_bytes)
+    source.settings.resident_limit = Some(pager.resident_limit + 1048576u64)
+    take source
+}
+
 fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String,
     key: Secret) -> Result[(), String] waits {
     let mut sizes = store.default_settings()
@@ -391,7 +404,8 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     sizes.checkpoint_bytes = Some(65536u64)
     let directory = store.writer_opening(Directory, 2147483648u64, sizes)
     let backup = triggers.law_directory(d)
-    let mut parent = result.unwrap(store.open(tasks, triggers.law_directory(d), c, r, directory))
+    let mut parent = result.unwrap(store.open(tasks, triggers.law_directory(d), c, r,
+        tiered_fixture_source(directory)))
     let data = result.unwrap(install_subs_data(mut parent))
     set(mut parent, data.t, 0, 1)
     set(mut parent, data.t, 1, 27)
