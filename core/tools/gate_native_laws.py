@@ -32,6 +32,9 @@ def ffi_laws(args, root, backend):
         command = [compiler, 'test', '.', *native, '-o', str(Path(store) / 'tests'),
                    '--test-timeout', '20', '--json']
         env = os.environ | {'XDG_CACHE_HOME': str(Path(store) / 'cache')}
+        # Buck's loader path would make the driver treat every test as live.
+        env.pop('LD_LIBRARY_PATH', None)
+
         def request(extra):
             output = subprocess.run(command + extra, cwd=fixture, env=env,
                                     capture_output=True, text=True, check=False)
