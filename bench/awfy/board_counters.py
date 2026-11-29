@@ -28,8 +28,8 @@ from bench.turn import cost as turn
 
 CAP = ROOT / "tools/capped"
 BOAT = ROOT / "tools/boat-dispatch"
-# A Disk Store VM lives for every phase invocation at its deadline, plus upload and fetch.
-DISK_STORE_TTL = 900 + len(store_disk_bench.PROFILES) * int(sum(
+# A store VM lives for every tmpfs phase invocation at its deadline, the disk fsync row, upload and fetch.
+STORE_VM_TTL = 900 + int(store_disk_bench.FSYNC_DEADLINE_S) + len(store_disk_bench.PROFILES) * int(sum(
     store_disk_bench.DEADLINES_S[phase] * len(store_disk_bench.phase_indexes(phase))
     for phase in store_disk_bench.PHASES))
 JOBS = 4
@@ -44,6 +44,9 @@ ALLOCATIONS = "allocations_per_packet"
 INSTRUCTIONS = "instructions_per_packet"
 CHURN = "Place churn"
 CHURN_ROW = "1,000 wake/refuse cycles"
+# The Store phase fixtures run on tmpfs. The fsync row runs one phase in a directory on the VM's disk.
+TMPFS_STORE = "Store phases (tmpfs)"
+FSYNC_STORE = "Store fsync (disk)"
 RESOURCES = tuple(f"{process}_{metric}" for process in ("launcher", "platform")
                   for metric in ("fds", "threads"))
 EXPECTED = {
@@ -52,20 +55,26 @@ EXPECTED = {
                   for operation in (srtp.ALL_OPERATIONS if profile == "gcm128" else srtp.OPERATIONS)),
     "TURN": tuple(f"{op}/{live} live" for op in turn.OPERATIONS for live in (1, turn.ALLOCATIONS_WIDE)),
     "Memory Store": tuple(f"{profile}/{phase}" for profile in store_bench.PROFILES for phase in store_bench.EXPECTED),
-    "Disk Store": tuple(f"{profile}/{phase}/i{index}" for profile in store_disk_bench.PROFILES
-                        for phase in store_disk_bench.PHASES for index in store_disk_bench.phase_indexes(phase)),
+    TMPFS_STORE: tuple(f"{profile}/{phase}/i{index}" for profile in store_disk_bench.PROFILES
+                       for phase in store_disk_bench.PHASES for index in store_disk_bench.phase_indexes(phase)),
+    FSYNC_STORE: (f"{store_disk_bench.FSYNC_PROFILE}/{store_disk_bench.FSYNC_PHASE}/i0",),
     "Multicore S0": tuple(multicore.S0_SIZES),
     "Notes release": ("cold", "edit"),
     CHURN: (CHURN_ROW,),
 }
-# Absolute ceilings hold for every row, with or without a reference: 10 minutes of wall time for a Store,
-# Multicore or Notes row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Notes peak RSS.
+# R5 commits for a fixed time, so its instructions are gated per commit (DONE reports the commit count).
+PER_COMMIT = "instructions_per_commit"
+# Absolute ceilings hold for every row, with or without a reference: 10 minutes of wall time for a Multicore
+# or Notes row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Notes peak RSS.
 CEILINGS = {"seconds": 600, INSTRUCTIONS: 1_000_000, "peak_rss_kib": 2 * 1024 * 1024}
-RELATIVE = (INSTRUCTIONS, "instructions", "peak_rss_kib")
-NOTE = ("The unshielded tier gates instructions at +2% and Notes peak RSS at +5% over the promoted baseline, or "
-        "over the newest history value when no baseline has the row, packet allocations at zero, launcher and "
-        "platform FDs and threads at their starting counts, and every row under its absolute ceiling (600 s wall "
-        "time, 1,000,000 instructions per packet, 2 GiB Notes peak RSS). Notes patch work is a trend.")
+RELATIVE = (INSTRUCTIONS, "instructions", PER_COMMIT, "peak_rss_kib")
+# Reported and trended by the history detector, never gated here.
+TRENDED = ("wall_seconds", "kernel_instructions")
+NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and Notes peak RSS at +5% over the "
+        "promoted baseline, or over the newest history value when no baseline has the row, packet allocations at "
+        "zero, launcher and platform FDs and threads at their starting counts, and every row under its absolute "
+        "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Notes peak RSS). Store phases run on "
+        "tmpfs. The disk fsync row's wall time and kernel instructions and Notes patch work are trends.")
 
 
 def fields_for(goal, row, values):
@@ -74,7 +83,11 @@ def fields_for(goal, row, values):
         return (ALLOCATIONS, INSTRUCTIONS)
     if goal in ("SRTP", "TURN"):
         return (INSTRUCTIONS,)
-    if goal in ("Memory Store", "Disk Store", "Multicore S0"):
+    if goal in ("Memory Store", TMPFS_STORE):
+        return (PER_COMMIT,) if row.split("/")[1] == "R5" else ("instructions",)
+    if goal == FSYNC_STORE:
+        return TRENDED
+    if goal == "Multicore S0":
         return ("instructions", "seconds")
     if goal == "Notes release":
         return ("instructions", "peak_rss_kib", "seconds",
@@ -149,7 +162,7 @@ def compare(report, baseline=None, history=None):
         else:
             previous = (history or {}).get((goal, name))
         for metric in row["metrics"]:
-            if metric.startswith("work/"):
+            if metric.startswith("work/") or metric in TRENDED:
                 continue
             if metric in RELATIVE and metric in (previous or {}) and not metric_valid(metric, previous[metric]):
                 raise ValueError(f"{goal}/{name}/{metric}: invalid nightly counter baseline")
@@ -166,7 +179,7 @@ def compare(report, baseline=None, history=None):
 
 def identity():
     return {"cpu_model": board_host.facts(())["cpu_model"], "jobs": JOBS, "notes_revision": NOTES_REV,
-            "notes_allocator": LOW_MEMORY_ALLOCATOR, "notes_edit": list(NOTES_EDIT), "version": 1}
+            "notes_allocator": LOW_MEMORY_ALLOCATOR, "notes_edit": list(NOTES_EDIT), "version": 2}
 
 
 def run_script(path, out, env, *args, allow_gate_fail=False):
@@ -206,7 +219,7 @@ def media_rows(board, out, env, goal, *options):
 
 
 def store_rows(board, out, env, artifacts, goal, name, *options):
-    # The stores are phase fixtures, with no requirement to measure real disk latency.
+    # The stores are phase fixtures on tmpfs; the fsync row is the one real-disk measurement.
     with tempfile.TemporaryDirectory(prefix="hirsel-board-store-", dir="/dev/shm") as scratch:
         work = Path(scratch)
         script = f"core/tools/{name}.py"
@@ -217,11 +230,14 @@ def store_rows(board, out, env, artifacts, goal, name, *options):
     store_samples(board, out, goal, samples)
 
 
-def disk_store_rows(board, out, env, artifacts):
+def store_vm_rows(board, out, env, artifacts):
     """Compile here and measure on a Boat VM: store benches never run on the shared build host.
 
     The binaries bake their host directory, so the guest copies the prepared work directory to
     the same absolute path, on its own tmpfs like the local fixtures the phase deadlines assume.
+    The fsync row then points that host directory at Boat's disk-backed job scratch and
+    runs release R4 (10,000 durable commits) pinned to the VM's last core, counting kernel
+    instructions beside wall time. It runs after the tmpfs phases so their exit status stands.
     """
     with tempfile.TemporaryDirectory(prefix="hirsel-board-store-disk-", dir="/dev/shm") as scratch:
         scratch = Path(scratch)
@@ -238,28 +254,44 @@ def disk_store_rows(board, out, env, artifacts):
             shutil.copy2(scratch / name if name.startswith("work/") else ROOT / name, bundle / name)
         shutil.copy2(artifacts, bundle / "artifacts.json")
         guest = shlex.quote(str(work))
+        bench = (f"env HIRSEL_MEMORY_LIMIT=2G HIRSEL_JOBS={JOBS} LC_ALL=C python3 {script} --out {guest} "
+                 f"--artifacts artifacts.json --unshielded --measure")
         command = (f"sudo -n sysctl -q kernel.perf_event_paranoid=1 && mkdir -p {guest} && cp -a work/. {guest}/ && "
-                   f"{{ HIRSEL_MEMORY_LIMIT=2G HIRSEL_JOBS={JOBS} LC_ALL=C python3 {script} --out {guest} "
-                   f"--artifacts artifacts.json --unshielded --measure; status=$?; "
-                   f"cp {guest}/samples.json work/ && exit $status; }}")
-        run_script(BOAT, out, env, "--ttl", str(DISK_STORE_TTL), "--log-dir", out.with_name(f"{out.name}-boat-logs"),
+                   f"{{ {bench}; status=$?; cp {guest}/samples.json work/ || exit; "
+                   # The job directory is the VM's disk-backed scratch; refuse to call tmpfs a disk.
+                   f"disk=\"$HIRSEL_BOAT_DISK_TMPDIR/disk-host\" && mkdir \"$disk\" && "
+                   f"[ \"$(stat -f -c %T \"$disk\")\" != tmpfs ] && rm -rf {guest}/host && ln -s \"$disk\" {guest}/host && "
+                   f"taskset -c \"$(($(nproc) - 1))\" {bench} --fsync; cp {guest}/samples-fsync.json work/; "
+                   f"exit $status; }}")
+        run_script(BOAT, out, env, "--ttl", str(STORE_VM_TTL), "--log-dir", out.with_name(f"{out.name}-boat-logs"),
                    "--bundle-cache", scratch / "cache", "--fetch", f"work/samples.json:{out}",
-                   "board-store-disk", bundle, command, allow_gate_fail=True)
+                   "--fetch", f"work/samples-fsync.json:{out}", "board-store-disk", bundle, command,
+                   allow_gate_fail=True)
         samples = receipt.read(out / "samples.json")
-    store_samples(board, out, "Disk Store", samples)
+        fsync = receipt.read(out / "samples-fsync.json") if (out / "samples-fsync.json").exists() else []
+    store_samples(board, out, TMPFS_STORE, samples)
+    store_samples(board, out.with_name(f"{out.name}-fsync"), FSYNC_STORE, fsync)
+
+
+def store_values(goal, row):
+    if goal == FSYNC_STORE:
+        return {"wall_seconds": row["wall_ns"] / 1e9, "kernel_instructions": row["kernel_instructions"]}
+    if row["workload"] == "R5":
+        return {PER_COMMIT: row["instructions"] / row["done_result"]}
+    return {"instructions": row["instructions"]}
 
 
 def store_samples(board, out, goal, samples):
     receipt.write(out.with_suffix(".json"), samples)
     for row in samples:
         label = f"{row['profile']}/{row['workload']}"
-        if goal == "Disk Store":
+        if goal != "Memory Store":
             label += f"/i{row['indexes']}"
         if not row["complete"] or row["instruction_active_percent"] != 100:
             board.row(goal, label, {"hirsel": {"status": row["censored"] or "inactive-counter"}},
                       fields_for(goal, label, {}))
         else:
-            add(board, goal, label, {"instructions": row["instructions"], "seconds": row["wall_ns"] / 1e9})
+            add(board, goal, label, store_values(goal, row))
 
 
 def multicore_rows(board, out, env, artifacts):
@@ -386,7 +418,7 @@ def collect(board, artifact_file, artifacts):
     board.attempt("TURN counters", media_rows, board, out / "turn", env, "TURN", "--counters-only")
     board.attempt("Memory Store counters", store_rows, board, out / "store", env,
                   artifact_file, "Memory Store", "store_bench", "--only-language", "hirsel")
-    board.attempt("Disk Store counters", disk_store_rows, board, out / "store-disk", env, artifact_file)
+    board.attempt("Store VM counters", store_vm_rows, board, out / "store-disk", env, artifact_file)
     board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts)
     toolchain = board.attempt("Counter toolchain build", lambda: build_outputs([BUNDLE], threads=JOBS)[BUNDLE])
     if toolchain:

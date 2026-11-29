@@ -48,6 +48,23 @@ DEADLINES_S = {
 }
 
 
+# The board's one real-disk row: release R4 (10,000 durable one-key commits) in a host
+# directory on disk, counting the target's kernel instructions beside its own. On a
+# virtio disk each durable commit is a few milliseconds, so 300 s is roughly 3x.
+FSYNC_PROFILE = 'release'
+FSYNC_PHASE = 'R4'
+FSYNC_DEADLINE_S = 300.0
+FSYNC_EVENTS = 'instructions:u,instructions:k'
+
+
+def fsync_result(row):
+    """Kernel instructions cover the target's fsync and write paths; both counters must run throughout."""
+    kernel = row['counts'].get('instructions:k')
+    if row['complete'] and (kernel is None or row['kernel_active_percent'] != 100):
+        row.update(complete=False, censored='kernel instruction counter missing or multiplexed')
+    row['kernel_instructions'] = kernel
+
+
 def phase_indexes(mode):
     return (0, 1) if mode.startswith('R8') else (0,)
 
@@ -489,12 +506,16 @@ def main():
     p.add_argument('--index', action='append', type=int, choices=[0, 1])
     p.add_argument('--timing-hold', action='store_true', help='shield CPU 16 for each measured sample')
     p.add_argument('--unshielded', action='store_true', help='count phase instructions on the build pool')
+    p.add_argument('--fsync', action='store_true',
+                   help=f'measure only the real-disk row: {FSYNC_PROFILE} {FSYNC_PHASE} with kernel instructions')
     args = p.parse_args()
     deadlines = parse_deadlines(p, args.deadline)
     if args.unshielded and (args.timing_hold or set(args.workload or ()) & {'BL15', 'RB'}):
         p.error('--unshielded is for phase counters')
     if args.check_burst and args.measure:
         p.error('--check-burst and --measure are separate runs')
+    if args.fsync and (not args.measure or args.allocations or args.profile or args.workload or args.index):
+        p.error('--fsync measures its one fixed row')
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     host = out / 'host'
@@ -510,7 +531,9 @@ def main():
         suffix = '-allocations'
     env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G',
                         'LD_LIBRARY_PATH': str(ROOT / 'tools/buck2/toolchains/llvm-files/lib')}
-    profiles = args.profile or PROFILES
+    profiles = [FSYNC_PROFILE] if args.fsync else args.profile or PROFILES
+    if args.fsync:
+        deadlines[FSYNC_PHASE] = FSYNC_DEADLINE_S
     if args.prepare:
         # Only preparation executes the pinned compiler and runtime. A measure run executes the
         # prepared binaries, which may be on another host (the board measures on Boat).
@@ -556,7 +579,7 @@ def main():
                     lock = locks.enter_context(open('/tmp/' + name, 'a'))
                     fcntl.flock(lock, fcntl.LOCK_EX)
             for profile in profiles:
-                for mode in args.workload or PHASES:
+                for mode in [FSYNC_PHASE] if args.fsync else args.workload or PHASES:
                     if mode == 'BL15':
                         for follower in (False, True):
                             with hold(REGIMES, BOARD) if args.timing_hold else nullcontext():
@@ -579,7 +602,7 @@ def main():
                     for index in indexes:
                         # R4's DONE is the sum of c over 64..10064; R5's is its commit count.
                         n = {'R4': 50635000, 'R5': None}.get(mode, 1000000 if mode.startswith('R8') else 100000)
-                        tag = f'{profile}-{mode}-i{index}{suffix}'
+                        tag = f'{profile}-{mode}-i{index}{suffix}' + ('-fsync' if args.fsync else '')
                         before = None
                         existing = set(host.glob('store-law-*'))
 
@@ -593,7 +616,8 @@ def main():
 
                         with hold(REGIMES, BOARD) if args.timing_hold else nullcontext():
                             row = measure([out / (profile + suffix), mode, str(index)], out, env, tag, n,
-                                          host_directory=host, events=None if args.allocations else 'instructions:u',
+                                          host_directory=host, events=(None if args.allocations else
+                                                                       FSYNC_EVENTS if args.fsync else 'instructions:u'),
                                           before_phase=before_phase if mode == 'R6' else None,
                                           unshielded=args.unshielded, deadline_s=deadlines[mode], phase=mode)
                         text = (out / tag / 'stdout').read_text()
@@ -601,6 +625,8 @@ def main():
                         row.update(profile=profile, workload=mode, indexes=index, artifacts=identity)
                         if mode in ('R4', 'R5'):
                             journal_result(row, mode, text)
+                            if args.fsync:
+                                fsync_result(row)
                         elif extra:
                             row.update(pack_bytes=int(extra[1]), new_pages=int(extra[2]), account=int(extra[3]))
                         else:
@@ -622,7 +648,7 @@ def main():
                         rows.append(row)
                         (out / (tag + '-sample.json')).write_text(json.dumps(row, indent=2) + '\n')
                         print(tag, json.dumps(row), flush=True)
-        (out / f'samples{suffix}.json').write_text(json.dumps(rows, indent=2) + '\n')
+        (out / f'samples{suffix}{"-fsync" if args.fsync else ""}.json').write_text(json.dumps(rows, indent=2) + '\n')
         return int(not all(row['complete'] for row in rows))
     return 0
 

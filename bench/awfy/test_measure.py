@@ -258,6 +258,7 @@ class BoardCompletion(unittest.TestCase):
                     starting = dict.fromkeys(board_counters.RESOURCES, 4)
                     values = {"allocations_per_packet": 0, "instructions_per_packet": 100,
                               "instructions": 100, "peak_rss_kib": 100, "seconds": 1,
+                              board_counters.PER_COMMIT: 100, "wall_seconds": 1, "kernel_instructions": 100,
                               "work/compiled_parts": 1, "starting": starting, **starting}
                     board_counters.add(board, goal, name, values)
                     continue
@@ -328,6 +329,28 @@ class BoardCompletion(unittest.TestCase):
         for rate, failed in ((0.1, False), (0.1001, True)):
             current["metrics"]["idle_instructions_per_second"] = rate
             self.assertEqual(list(place_density.compare(current, density))[-1][0], failed)
+
+    def test_fixed_time_r5_is_gated_per_commit_from_its_done_count(self):
+        # R5 commits for 10 s, so a faster store does more commits and more instructions in total.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = {}
+            for name, instructions, commits in (("base", 6_400_000, 640), ("faster", 12_800_000, 1280),
+                                                ("costlier", 13_107_200, 1280)):
+                (root / name).mkdir()
+                board = self.board_fixture(root / name)
+                board.report["rows"] = [row for row in board.report["rows"]
+                                        if (row["goal"], row["row"]) != (board_counters.TMPFS_STORE, "dev/R5/i0")]
+                board_counters.store_samples(board, root / name / "store", board_counters.TMPFS_STORE, [{
+                    "profile": "dev", "workload": "R5", "indexes": 0, "complete": True, "censored": None,
+                    "instruction_active_percent": 100, "instructions": instructions,
+                    "done_result": commits, "wall_ns": 10_000_000_000}])
+                reports[name] = board.report
+            for name, value, status in (("faster", 10_000, "pass"), ("costlier", 10_240, "fail")):
+                gate, = (gate for gate in board_counters.compare(reports[name], reports["base"])
+                         if (gate["goal"], gate["row"]) == (board_counters.TMPFS_STORE, "dev/R5/i0"))
+                self.assertEqual((gate["metric"], gate["value"], gate["status"]),
+                                 (board_counters.PER_COMMIT, value, status))
 
     def test_counter_row_with_history_but_no_baseline_is_gated(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

@@ -31,6 +31,8 @@ NUMERIC = r"([0-9,.]+)"
 COMPARE = re.compile(rf"(.+) {NUMERIC} -> {NUMERIC}( B/session| B| KiB)? \(.*")
 TIME_WINDOW = 7
 WEEKLY_GOAL = "Weekly capacity"
+# Noisy metrics go through the seven-sample trend test instead of the step test.
+TRENDED = ("seconds", "wall_seconds", "kernel_instructions")
 
 
 def read(path):
@@ -193,7 +195,7 @@ def detect(db, only=None):
             changed = direction and direction != directions.get(key)
             directions[key] = direction
             kind = "change-point"
-        elif metric in ("seconds", "wall_seconds"):
+        elif metric in TRENDED:
             window.append(value)
             direction = trend(window)
             changed = direction and direction != directions.get(key)

@@ -375,6 +375,7 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
           and (not use_perf or recording or instructions is not None))
     row = dict(tag=tag, exit=code, complete=ok, instructions=instructions, counts=counts,
                instruction_active_percent=active.get(event),
+               kernel_active_percent=active.get('instructions:k'),
                done_result=int(match[1]) if match else None,
                wall_ns=int(match[2]) if match and use_perf else None,
                resident_before_kib=start_resident['VmRSS'] if start_resident else None,
