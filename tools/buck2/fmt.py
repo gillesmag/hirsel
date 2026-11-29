@@ -10,6 +10,12 @@ and the std operation index must match the code. Package law locks must be curre
 manifest, source, foreign-code, lock or transitive workspace-dependency inputs changed
 (core/tools/law_board.py). Compiler, std/core, toolchain, law-lock tooling and
 unclassified changes run every package, as does `--full-tree`.
+`--budget SECONDS` (default 300) bounds the whole run's wall time: if the laws stage is
+still running at the deadline, its process group is killed and the run finishes on the
+host-rules lint fallback (rustfmt, file lengths, spec narration, boundaries, target,
+Apple, parser corpus and doc references have already run; the changed-case `hirsel fmt`
+check still runs). A spent budget is not a failure. The last line is the verdict:
+`fmt: <status> via full laws | scoped laws | no laws | budget-exceeded->fallback`.
 Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
@@ -22,14 +28,17 @@ spec corpus. Explicit
 expectation comments exclude refusal/gap fixtures to preserve diagnostic coordinates.
 """
 
+import contextlib
 import json
 import os
 import posixpath
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 
@@ -286,6 +295,8 @@ def law_lock_plan(changed_only, compiler=None):
     except Exception as error:
         return None, f'lock input set unavailable: {error}', None
     selected, reason = select_law_lock_packages(changed_paths(), index)
+    if reason not in ('affected', 'no law-lock inputs changed'):
+        return None, reason, len(index['packages'])
     return selected, reason, len(index['packages'])
 
 
@@ -356,27 +367,59 @@ def build_executable(target):
     return ROOT / json.loads(built)[target]
 
 
-def check_compiler_metadata(changed_only=False):
+DEFAULT_BUDGET = 300
+
+
+def run_bounded(command, deadline):
+    """Run command in its own process group; None when the deadline stopped it."""
+    process = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
+    try:
+        return process.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                process.wait(timeout=grace)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        # The leader may exit before its children; sweep the group once more.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        return None
+
+
+def check_compiler_metadata(changed_only=False, deadline=float('inf')):
+    """Status and the laws path taken: full laws, scoped laws, no laws or budget-exceeded."""
     compiler = build_executable('root//:hirsel-core-driver-bin-hirsel')
     with tempfile.TemporaryDirectory(prefix='hirsel-api-index-') as work:
         index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
                                cwd=work, env=dict(os.environ, HIRSEL=str(compiler)))
     if index.returncode:
-        return index.returncode
+        return index.returncode, 'no laws'
     recipes = subprocess.run(
         [sys.executable, str(ROOT / 'core/tools/check_std_api_recipes.py'), '--compiler', str(compiler)],
         cwd=ROOT)
     if recipes.returncode:
-        return recipes.returncode
+        return recipes.returncode, 'no laws'
     plan = law_lock_plan(changed_only, compiler)
     selected = plan[0]
     print_law_lock_plan(plan)
     if selected is not None and not selected:
-        return 0
+        return 0, 'no laws'
     command = [sys.executable, str(ROOT / 'core/tools/law_board.py'), 'check', '--compiler', str(compiler)]
     if selected is not None:
         command += ['--packages', *sorted(selected)]
-    return subprocess.run(command, cwd=ROOT).returncode
+    status = run_bounded(command, deadline)
+    if status is None:
+        print('law locks: budget exceeded; stopped the laws stage and ran the lint fallback',
+              flush=True)
+        return 0, 'budget-exceeded->fallback'
+    return status, 'full laws' if selected is None else 'scoped laws'
 
 
 def check_cases(paths):
@@ -438,14 +481,34 @@ def rust_roots():
     return roots
 
 
+def parse_budget(args):
+    """The argument list without `--budget SECONDS`, and that budget."""
+    if '--budget' not in args:
+        return args, DEFAULT_BUDGET
+    at = args.index('--budget')
+    try:
+        budget = float(args[at + 1])
+    except (IndexError, ValueError):
+        raise SystemExit('fmt: --budget takes a number of seconds')
+    return args[:at] + args[at + 2:], budget
+
+
 def main():
-    if sys.argv[1:] == ['--darwin-import-law']:
-        return check_darwin_import_law()
+    started = time.monotonic()
+    args, budget = parse_budget(sys.argv[1:])
+    status, laws = run(args, started + budget)
+    print(f'fmt: {"fail" if status else "pass"} via {laws}', flush=True)
+    return status
+
+
+def run(argv, deadline):
+    if argv == ['--darwin-import-law']:
+        return check_darwin_import_law(), 'no laws'
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
             or not check_boundaries(ROOT) or not check_target(ROOT)):
-        return 1
-    flags = [arg for arg in sys.argv[1:] if arg != '--full-tree']
-    changed_only = '--check' in flags and '--full-tree' not in sys.argv[1:]
+        return 1, 'no laws'
+    flags = [arg for arg in argv if arg != '--full-tree']
+    changed_only = '--check' in flags and '--full-tree' not in argv
     roots = changed_rust_roots() if changed_only else rust_roots()
     if changed_only:
         flags.extend(('--config', 'skip_children=true'))
@@ -455,23 +518,27 @@ def main():
         status = subprocess.run(command, cwd=ROOT).returncode or status
     synced = subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], cwd=ROOT)
     if synced.returncode:
-        return synced.returncode
+        return synced.returncode, 'no laws'
     if apple_check.rust_changed():
         status = apple_check.check() or status
     if status:
-        return status
+        return status, 'no laws'
     status = check_darwin_import_law()
     if status:
-        return status
+        return status, 'no laws'
     corpus = subprocess.run(
         [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
     if corpus.returncode:
-        return corpus.returncode
+        return corpus.returncode, 'no laws'
+    laws = 'no laws'
     try:
         docs = subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT)
-        return docs.returncode or not check_runners(ROOT) or check_compiler_metadata(changed_only) or check_cases(changed_cases())
+        if docs.returncode or not check_runners(ROOT):
+            return docs.returncode or 1, laws
+        status, laws = check_compiler_metadata(changed_only, deadline)
+        return status or check_cases(changed_cases()), laws
     except subprocess.CalledProcessError as error:
-        return error.returncode
+        return error.returncode, laws
 
 
 if __name__ == '__main__':

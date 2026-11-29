@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -167,7 +168,8 @@ sys.exit(index.read_text() != 'current')
                 args = ('--check',) if index % 2 == 0 else ('--darwin-import-law',)
                 with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
                     status, output = self.run_fmt_result(*args)
-                self.assertEqual((status, output.strip()), (9, 'Darwin archive import law'))
+                self.assertEqual((status, sorted(output.strip().splitlines())),
+                                 (9, ['Darwin archive import law', 'fmt: fail via no laws']))
                 if path == 'src/lib.rs':
                     self.git('checkout', 'HEAD', '--', path)
                 else:
@@ -282,6 +284,24 @@ print('law-board-args ' + ' '.join(sys.argv[1:]))
         self.assertIn('law locks: affected leaf (1/4 packages)', output)
         compiler = str(self.root / '.buck2/bin/hirsel')
         self.assertIn(f'law-board-args check --compiler {compiler} --packages leaf', output)
+
+    def test_spent_budget_kills_the_laws_group_and_passes_on_the_fallback(self):
+        child_pid = self.root / 'law-child.pid'
+        self.write('core/tools/law_board.py', f'''import subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+Path({str(child_pid)!r}).write_text(str(child.pid))
+time.sleep(600)
+''')
+        with patch.object(fmt, 'law_lock_plan', return_value=(None, 'test full run', None)):
+            started = time.monotonic()
+            status, output = self.run_fmt_result('--check', '--budget', '5')
+        self.assertEqual(status, 0)
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual(output.strip().splitlines()[-1], 'fmt: pass via budget-exceeded->fallback')
+        pid = int(child_pid.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
     def test_law_lock_check_covers_the_full_workspace(self):
         self.write('core/tools/law_board.py', '''import sys
