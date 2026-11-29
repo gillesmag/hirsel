@@ -136,6 +136,8 @@ pub fn disk_exists(d: Dir, path: String) -> Result[bool, types.Failure] waits {
 }
 
 pub type DiskStartup: send {
+    credit: format.KeyedCredit,
+    pager_plan: Option[pager.TieredPagerFunding],
     store: types.StoreKey,
     fence: u32,
     state: pages.State,

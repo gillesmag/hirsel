@@ -12,15 +12,7 @@ pub fn start_tiered_pager_link(tasks: Tasks, owner: types.StoreKey, opened: u64,
     let Some(shared) = int.checked_sub(funding.cache_bytes, funding.writer_pin_bytes) else {
         return Error(Missing("cache_bytes"))
     }
-    let cut_room = if funding.cut_pins {
-        pager.CUT_PIN_BYTES
-    } else {
-        0u64
-    }
-    let Some(cache_and_task) = int.checked_add(funding.cache_bytes, funding.pager_task_bytes) else {
-        return Error(Missing("cache_bytes"))
-    }
-    let Some(task_limit) = int.checked_add(cache_and_task, cut_room) else {
+    let Some(task_limit) = pager.pager_task_grant(funding) else {
         return Error(Missing("cache_bytes"))
     }
     let (take requests, take incoming) = manifest.disk_allocation(scoped fn() -> Result[(Sender[

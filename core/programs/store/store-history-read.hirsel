@@ -28,6 +28,7 @@ fn history_apply_entry(domain: core.Cell[u64], mut client: std.object.Client, de
                 take other => take other,
             }
             journal_apply(path, mut replay, take secured)?
+            replay.uncovered = int.saturating_add(replay.uncovered, current.end - at)
             if let Some(ceiling_bytes) = ceiling {
                 failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
                     journal.journal_account(replay))?, ceiling_bytes))?

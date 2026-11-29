@@ -156,7 +156,7 @@ pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object
     take workers: Option[std.object.Workers], take src_bucket: std.object.Bucket,
     take register: history.HistoryRegister, take metadata: Bytes,
     take workspace: history.HistoryBuffers, op_ms: u64, sweep: manifest.SweepCursor,
-    generation: u64, next_pack: u64, take names_in_order: List[String],
+    generation: u64, uncovered: u64, next_pack: u64, take names_in_order: List[String],
     take locator: history.HistoryLocator, cache: Option[pager.ObjectsCache], take link: Option[
     host_stream.SlotLink]) -> Result[(ObjectWriterState, bool), (std.object.Requests, Option[
     std.object.Workers])] waits {
@@ -216,7 +216,7 @@ pub fn activate_worker(take opening: ObjectWorkerOpen, take requests: std.object
         entries: head.entry.seq - head.checkpoint.seq, failed: None, stream: attached_sid, attached,
         has_sealed, drop_attach_on_cut: false, cache, head_entry_seq: head.entry.seq,
         draft_offset: 72, journal: take frames, acks: take journal_received,
-        accounting: journal.queue_accounting(0), written: take written_receive,
+        accounting: journal.queue_accounting(uncovered), written: take written_receive,
         written_send: take written_send, synced: Some(take synced_receive), writer: take work,
         timer: take timer)
     Ok((take object, force_open_cut))

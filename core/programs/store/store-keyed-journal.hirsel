@@ -4,7 +4,7 @@ pub type KeyedEdit: shareable + send {
     value: Option[Bytes]
 }
 
-pub type KeyedCredit {
+pub type KeyedCredit: send {
     resident: u64,
     padding: u64,
     journal: u64

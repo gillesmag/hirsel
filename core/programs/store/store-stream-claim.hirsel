@@ -103,6 +103,7 @@ fn stream_tail_apply(domain: core.Cell[u64], mut client: std.object.Client, pref
                     Error(take problem) => return Error(take problem),
                 }
                 journal_apply(key, mut replay, take secured)?
+                replay.uncovered = int.saturating_add(replay.uncovered, frame.end - at)
                 if let Some(ceiling_bytes) = ceiling {
                     failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
                         journal.journal_account(replay))?, ceiling_bytes))?

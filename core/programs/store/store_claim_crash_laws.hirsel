@@ -17,19 +17,20 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
     let _ = conclude_claim(mut db, take one, b"done")?
     let expiry = pages.holder_heads(db.holders)[0u64].at + 10000
-    let reserved = db.call_streams.keyed_credit.resident
     let cut = checkpoint(mut db)?
     durable(mut db, cut)?
     close(take db)?
     options.create = false
-    let reopened = open(tasks, directory, c, r, options)?
+    options.resident_limit = 67108864
+    let mut reopened = open(tasks, directory, c, r, options)?
     let op = b"\x03pay"
     let principal = b"\x03pay\x02\x05alice"
     let replied = b"\x03pay\x02\x05alice\x03one"
     let admitted = b"\x03pay\x02\x05alice\x03two"
     {
         let trees = pages.holder_heads(reopened.holders)[0u64].roots.keyed
-        if list.len(trees) != 7 || reopened.call_streams.keyed_credit.resident != reserved {
+        let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 21 + 2) * 32768
+        if list.len(trees) != 7 || reopened.call_streams.keyed_credit.resident != reserve {
             fail("checkpoint lost a keyed root or reserve")
         }
         let expected: Inline[u64, 7] =[1u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64]
@@ -75,7 +76,122 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
             fail("replied claim remained open")
         }
     }
+    let Ownerless(again) = admit_claim(mut reopened, second, digest, b"args", None)? else {
+        fail("lost admitted claim at 64 MiB")
+    }
+    let _ = conclude_claim(mut reopened, take again, b"finished")?
     close(take reopened)
+}
+
+@test
+fn claim_terminal_after_over_limit_open(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = journal_crash_options()
+    options.resident_limit = 134217728
+    let mut db = open(tasks, dir, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = archive_hold_put(mut db, rows, 1, 7, 1048576)?
+    let mut payload: Bytes = list.with_capacity(8192)
+    list.fill(mut payload, 8192, 42u8)
+    let key = claim_law_key(b"two")
+    let digest = request_digest(b"charge", payload)
+    let mut policy = claim_law_policy()
+    policy.arg_max = 8192
+    let Accepted(_) = admit_claim(mut db, key, digest, payload, Some(take policy))? else {
+        fail("admission failed")
+    }
+    let held = snapshot(db)
+    let pin_ticket = pin(mut db, "pre-reply", held)?
+    durable(mut db, pin_ticket)?
+    let recovered = accounts(db)
+    close(take db)?
+    options.create = false
+    options.resident_limit = 1048576
+    let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 15 + 2) * 32768
+    match open(tasks, dir, c, r, options) {
+        Error(Full(Resident(room))) if room.requested == recovered.logical + reserve &&
+            room.available == options.resident_limit => (),
+        _ => fail("over-limit pinned claim did not refuse with its resident shortfall"),
+    }
+    options.resident_limit = 134217728
+    let mut high = open(tasks, dir, c, r, options)?
+    if !accounts(high).exact || accounts(high).logical != recovered.logical {
+        fail("refusal changed recovered rows")
+    }
+    let Ownerless(second) = admit_claim(mut high, key, digest, payload, None)? else {
+        fail("lost admitted claim after refusal")
+    }
+    let _ = conclude_claim(mut high, take second, payload)?
+    let cut = checkpoint(mut high)?
+    durable(mut high, cut)?
+    let after = accounts(high)
+    if !after.exact || after.logical != recovered.logical + 8514 {
+        let mut message = string.from("AP15 exact before/after ")
+        string.push_u64(mut message, recovered.logical)
+        string.push(mut message, "/")
+        string.push_u64(mut message, after.logical)
+        fail(take message)
+    }
+    close(take high)
+}
+
+fn claim_fill_tiered_fixture(mut db: Db, rows: Table[u64, Bytes], key: u64, width: u64) -> Result[
+    (), Error] waits {
+    let mut payload: Bytes = list.with_capacity(width)
+    list.fill(mut payload, width, 7u8)
+    match run(mut db, Some(50000000u64), (copy_env(rows), key, take payload), fn(mut tx: Tx, args: (
+        Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+        put(mut tx, args.0, args.1, args.2)
+    })? {
+        Committed(done) => durable(mut db, done.ticket),
+        Aborted(Undone(value: take why, ..)) => Error(take why),
+        Refused(problem) => Error(Full(problem)),
+        _ => fail("Tiered fixture write did not commit"),
+    }
+}
+
+@test
+fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let mut db = open(tasks, dir, c, r, l70_open_options(536870912)?)?
+    let (take cold, take rows) = law_pair(mut db, "cold", std.codec.key_u64(), std.codec.of_u32(),
+        "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    set_residency(mut db, cold.id, Tiered)?
+    let mut payload: Bytes = list.with_capacity(8192)
+    list.fill(mut payload, 8192, 42u8)
+    let mut policy = claim_law_policy()
+    policy.arg_max = 8192
+    let key = claim_law_key(b"two")
+    let digest = request_digest(b"charge", payload)
+    let Accepted(_) = admit_claim(mut db, key, digest, payload, Some(take policy))? else {
+        fail("tiered claim admission")
+    }
+    let room = 67108864u64
+    for i in 0u64 .. 7u64 {
+        claim_fill_tiered_fixture(mut db, rows, i, 8388608)?
+    }
+    claim_fill_tiered_fixture(mut db, rows, 7, 8)?
+    let before = accounts(db)
+    let extra = (room - (before.logical - before.tiered)) / 8 * 8
+    claim_fill_tiered_fixture(mut db, rows, 7, 8 + extra)?
+    let held = snapshot(db)
+    let ticket = pin(mut db, "pre-reply", held)?
+    durable(mut db, ticket)?
+    let settled = accounts(db)
+    let charge = settled.logical - settled.tiered
+    if !settled.exact || charge > room || room - charge > 7 {
+        fail("fixture did not fill the plan's Memory-row allowance")
+    }
+    close(take db)?
+    let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 23 + 2) * 32768
+    match open(tasks, dir, c, r, l70_open_options(182375272)?) {
+        Error(Full(Resident(cause))) if cause.available == room && cause.requested == charge +
+            reserve => Ok(()),
+        _ => fail("Tiered reopen spent cache, cut, dirty or pager bytes on a keyed claim"),
+    }
 }
 
 fn claim_law_policy() -> KeyedPolicy {
@@ -109,8 +225,7 @@ fn claim_terminal_credit_survives_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     let Accepted(_) = admit_claim(mut db, second, digest, b"args", Some(clone(policy)))? else {
         fail("second admit")
     }
-    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387) +
-        198
+    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
     // A 128 MiB ceiling gives ceil(log2(floor(134217728 / 70) + 1)) = 21.
     let hand_resident: u64 = 526 + 590 + hand_frame + 4 * (6 * 22 + 2) * 32768
     if db.call_streams.keyed_credit.journal != 2 * hand_frame ||
@@ -856,8 +971,7 @@ fn claim_terminal_reserve_is_per_claim(c: Clock) -> Result[(), Error] waits {
         clone(policy)))? else {
         fail("second admission")
     }
-    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387) +
-        198
+    let hand_frame: u64 = 37 + 5 + (10 + 387 + 41 + 8192) + (10 + 460) + (10 + 526) + (6 + 387)
     // A 40 MiB ceiling: floor(41943040 / 70) + 1 = 599187 rows, 20 halvings
     // to one, so a keyed page height of 21.
     let hand_resident: u64 = 526 + 590 + hand_frame + 4 * (6 * 21 + 2) * 32768
@@ -958,4 +1072,65 @@ fn claim_dropped_op_clock_floor_and_skip(d: Dir, r: Random, tasks: Tasks) -> Res
         fail("L91 E4: expired claim resurrected after backward-clock reopen")
     }
     close(take reopened)
+}
+
+@test
+fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let mut options = l70_open_options(536870912)?
+    options.free_budget = 1
+    let mut db = open(tasks, dir, c, r, options)?
+    let (take cold, take rows) = law_pair(mut db, "cold", std.codec.key_u64(), std.codec.of_bytes(),
+        "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let Committed(_) = run(mut db, None, copy_env(cold), fn(mut tx: Tx, tbl: Table[u64, Bytes]) ->
+        Result[(), Error] {
+        let mut bytes_out: Bytes = list.with_capacity(256)
+        list.fill(mut bytes_out, 256, 1u8)
+        for i in 0u64 .. 256u64 {
+            put(mut tx, tbl, i, bytes_out)?
+        }
+        Ok(())
+    })? else {
+        fail("Cold fixture rows")
+    }
+    set_residency(mut db, cold.id, Tiered)?
+    set_residency(mut db, cold.id, Memory)?
+    let mut payload: Bytes = list.with_capacity(8192)
+    list.fill(mut payload, 8192, 42u8)
+    let mut policy = claim_law_policy()
+    policy.arg_max = 8192
+    let key = claim_law_key(b"two")
+    let digest = request_digest(b"charge", payload)
+    let Accepted(_) = admit_claim(mut db, key, digest, payload, Some(take policy))? else {
+        fail("claim admission")
+    }
+    let limit = 33554432u64
+    let cut_pins = 19944296u64
+    let room = limit - cut_pins
+    claim_fill_tiered_fixture(mut db, rows, 7, 8)?
+    let before = accounts(db)
+    let extra = (room - before.logical) / 8 * 8
+    claim_fill_tiered_fixture(mut db, rows, 7, 8 + extra)?
+    let held = snapshot(db)
+    let ticket = pin(mut db, "pre-reply", held)?
+    durable(mut db, ticket)?
+    let recovered = accounts(db)
+    if store_has_tiered(db) || list.len(l87_queue(db)?) == 0 || !recovered.exact ||
+        recovered.logical > room || room - recovered.logical > 7 {
+        fail("a queued, all-Memory catalog must reach the cut-pin boundary")
+    }
+    close(take db)?
+    let mut low = l70_open_options(limit)?
+    low.create = false
+    low.free_budget = 1
+    if low.cache_bytes != 0 || low.dirty_bytes != 0 || low.pager_task_bytes != 0 {
+        fail("the planned profile must leave only the fixed cut-pin reservation")
+    }
+    let reserved = 16001971u64
+    match open(tasks, dir, c, r, low) {
+        Error(Full(Resident(short))) if short.available == room && short.requested ==
+            recovered.logical + reserved && short.requested - short.available == 16001967 => Ok(()),
+        _ => fail("queued pager and pinned claim must refuse with the recovered shortfall"),
+    }
 }

@@ -540,6 +540,8 @@ pkg_v1.Package(
             ("store@1/store/test_l66_directory_follower_o1_ends_capture", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_l66_directory_follower_floor_o1", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_l107_directory_follower_image_ends_capture", TestRun(root_limit: Some(1073741824))),
+            ("store@1/store/claim_reopen_respects_tiered_memory_room", TestRun(root_limit: Some(1073741824))),
+            ("store@1/store/claim_queue_cut_pins_fit_after_reopen", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_l70_tiered_open_at_floor", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l68_cut_emits_hot_tiered_write", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l68_served_write_to_cold_tiered", TestRun(root_limit: Some(268435456))),

@@ -7,12 +7,13 @@ pub type AccountingState {
     // The changes count at which resident was last exact (I4).
     settled: u64,
     ceiling: u64,
+    tiered_reserve: u64,
     checkpointed: u64,
 }
 
 pub fn new_accounting(ceiling: u64) -> AccountingState {
     AccountingState(resident: 0, tiered: 0, page_resident: 0, changes: 0, settled: 0,
-        ceiling: ceiling, checkpointed: 0)
+        ceiling: ceiling, tiered_reserve: 0, checkpointed: 0)
 }
 
 pub type CallStreamState {
@@ -55,11 +56,16 @@ pub fn new_call_streams(retention_ms: u64, per_caller_max: u64, streams_max: u64
         streams_max: streams_max, stream_sweep_after: None)
 }
 
-pub fn available_resident(accounting: AccountingState, credit: format.KeyedCredit) -> u64 {
-    resident_with_credit(accounting.ceiling, credit)
+pub fn memory_row_allowance(ceiling: u64, reserved: u64) -> u64 {
+    int.saturating_sub(ceiling, reserved)
 }
 
-fn resident_with_credit(ceiling: u64, credit: format.KeyedCredit) -> u64 {
+pub fn available_resident(accounting: AccountingState, credit: format.KeyedCredit) -> u64 {
+    resident_with_credit(memory_row_allowance(accounting.ceiling, accounting.tiered_reserve),
+        credit)
+}
+
+pub fn resident_with_credit(ceiling: u64, credit: format.KeyedCredit) -> u64 {
     int.saturating_sub(int.saturating_sub(ceiling, credit.resident), credit.padding)
 }
 

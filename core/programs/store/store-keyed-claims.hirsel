@@ -144,7 +144,7 @@ pub fn admit_claim(mut db: Db, key: ClaimKey, d: RequestDigest, args: Bytes, tak
         return Error(Limit(Value))
     }
     let width = 41 + list.len(args)
-    let exclusive_credit = claim_terminal_credit(db.accounting.ceiling, policy, width)
+    let exclusive_credit = claim_terminal_credit(claim_resident_limit(db), policy, width)
     if exclusive_credit.journal > FRAME_LIMIT {
         return Error(Limit(Transaction))
     }
@@ -192,7 +192,7 @@ pub fn conclude_claim(mut db: Db, take completion: ClaimCompletion, reply_bytes:
     journal_poll(mut db)?
     healthy(db)?
     validate_claim_completion(db, completion)?
-    let own_credit = claim_terminal_credit(db.accounting.ceiling, completion.policy,
+    let own_credit = claim_terminal_credit(claim_resident_limit(db), completion.policy,
         completion.admitted_width)
     let after = txn.remove_keyed_credit(db.call_streams.keyed_credit, own_credit)
     let keep: Option[fn(Error) -> bool] = None
@@ -211,10 +211,10 @@ pub fn conclude_claim(mut db: Db, take completion: ClaimCompletion, reply_bytes:
     }
 }
 
-fn rebuild_keyed_credit(mut db: Db, uncovered: u64, journal_limit: u64) -> Result[(), Error] {
-    let roots = pages.holder_heads(db.holders)[0u64].roots
+fn recovered_keyed_credit(roots: pages.Roots, resident: u64, allowance: u64, uncovered: u64,
+    options: Options) -> Result[format.KeyedCredit, Error] {
     if list.len(roots.keyed) == 0 {
-        return Ok(())
+        return Ok(format.no_keyed_credit())
     }
     let credit = disk_allocation(scoped fn() -> Result[format.KeyedCredit, Error] {
         let open_slot: u64 = int.widen(txn.CLAIM_OPEN)
@@ -231,16 +231,23 @@ fn rebuild_keyed_credit(mut db: Db, uncovered: u64, journal_limit: u64) -> Resul
                 return Error(failure_from_rep(pages.malformed(0)))
             }
             let policy = read_keyed_policy(raw_policy)?
-            recovered = txn.add_keyed_credit(recovered, claim_terminal_credit(db.accounting.ceiling,
-                policy, list.len(raw_claim)))
+            recovered = txn.add_keyed_credit(recovered, claim_terminal_credit(
+                options.resident_limit, policy, list.len(raw_claim)))
         }
         Ok(recovered)
     })?
-    if let Some(room) = txn.journal_refusal(uncovered, credit.journal, journal_limit) {
+    if credit.journal == 0 {
+        return Ok(credit)
+    }
+    if let Some(room) = txn.journal_refusal(uncovered, credit.journal, options.journal_limit) {
         return Error(Full(Journal(room)))
     }
-    db.call_streams.keyed_credit = credit
-    Ok(())
+    let reserve = int.saturating_add(credit.padding, credit.resident)
+    if reserve > allowance || resident > allowance - reserve {
+        return Error(Full(Resident(Capacity(requested: int.saturating_add(resident, reserve),
+            available: allowance))))
+    }
+    Ok(credit)
 }
 
 type KeyedRun {
@@ -260,12 +267,19 @@ fn keyed_completion_credit(db: Db, completion: Completion) -> Option[format.Keye
     let Some(keyed) = view completion.keyed else {
         return None
     }
-    let held = claim_terminal_credit(db.accounting.ceiling, keyed.policy, keyed.admitted_width)
+    let held = claim_terminal_credit(claim_resident_limit(db), keyed.policy, keyed.admitted_width)
     Some(txn.remove_keyed_credit(db.call_streams.keyed_credit, held))
 }
 
 fn claim_parse(raw: Bytes) -> Result[txn.ClaimRow, Error] {
     failure_result_from_rep(txn.claim_parse(raw))
+}
+
+fn claim_resident_limit(db: Db) -> u64 {
+    match db.disk {
+        Some(state) => state.options.resident_limit,
+        None => db.accounting.ceiling,
+    }
 }
 
 fn claim_terminal_credit(ceiling: u64, policy: KeyedPolicy, admitted_width: u64) ->

@@ -94,7 +94,7 @@ fn stream_q4_prepublication(take client: std.object.Client, slot: JournalSlot, c
 
 fn stream_q4_new_admission(c: Clock, id: StoreId, options: Options, replay: pager.JournalReplay) ->
     Result[(), Error] {
-    let (take db, _) = prepare_recovered_object_state(c, id, options, replay)?
+    let (take db, _, _) = prepare_recovered_object_state(c, id, options, replay, false)?
     let before = accounts(db).logical
     let mut declaration = declare(db, Migrate)?
     let Error(Full(Resident(room))) = declare_table(mut declaration, "extra", std.codec.key_u64(),

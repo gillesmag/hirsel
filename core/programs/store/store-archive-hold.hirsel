@@ -183,11 +183,12 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
             let genesis = failure_result_from_rep(types.capacity(pages.main_state(
                 pages.empty_roots(), 0, 0)))?
             let page_disk = manifest.genesis_pack_disk()
-            return Ok(journal.DiskStartup(store: id, fence: 0, state: take genesis, live: 0,
-                tiered: 0, resident_pages: 0, uncovered: 0, next_node: 0, next_table: 1,
-                generation: 1, cut_first: 1, archive_prev_first: 1, binding_id: 0,
-                held_receipts: list.new(), seq: 1, segment: take segment, end_file: take end_file,
-                header: take header, creation: take creation, pages: take page_disk, limits))
+            return Ok(journal.DiskStartup(credit: format.no_keyed_credit(), pager_plan: None,
+                store: id, fence: 0, state: take genesis, live: 0, tiered: 0, resident_pages: 0,
+                uncovered: 0, next_node: 0, next_table: 1, generation: 1, cut_first: 1,
+                archive_prev_first: 1, binding_id: 0, held_receipts: list.new(), seq: 1,
+                segment: take segment, end_file: take end_file, header: take header,
+                creation: take creation, pages: take page_disk, limits))
         },
         Error(take problem) => return Error(take problem),
     }
@@ -216,11 +217,21 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
         forked: take forked, ..) = take replay
     failure_result_from_rep(txn.check_stream_quota(state.tips[0u64].roots.streams,
         options.streams_max))?
-    let resident_pages = disk_allocation(scoped fn() -> Result[u64, Error] {
+    let (resident_pages, pager_plan) = disk_allocation(scoped fn() -> Result[(u64, Option[
+        pager.TieredPagerFunding]), Error] {
         let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
-        Ok(int.saturating_add(manifest.resident_images(roots, Some(view loaded.lists)),
-            manifest.location_storage_charge(loaded.locations)))
+        let plan = if pages.holders_tiered(roots) || std.page.count(std.page.image_of(
+            loaded.lists.deferred)) != 0 {
+            Some(writer_pager_funding(options))
+        } else {
+            None
+        }
+        Ok((int.saturating_add(manifest.resident_images(roots, Some(view loaded.lists)),
+            manifest.location_storage_charge(loaded.locations)), plan))
     })?
+    let credit = recovered_keyed_credit(state.tips[0u64].roots, live_bytes,
+        txn.memory_row_allowance(options.resident_limit, writer_pager_reserve(pager_plan,
+        options.dirty_bytes)), uncovered, options)?
     let Some(seq) = int.checked_add(last_seq, 1) else {
         return Error(Limit(Ids))
     }
@@ -245,9 +256,9 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: Options, mode: Arc
     let mut creation = failure_result_from_rep(journal.disk_creation_block())?
     let (take segment, take end_file, take header) = failure_result_from_rep(
         journal.disk_new_segment(d, c, id, seq, last_end, mut creation))?
-    Ok(journal.DiskStartup(store: id, fence: page_record.fence, state: take state, live: live_bytes,
-        tiered: tiered.total, resident_pages: resident_pages, uncovered: uncovered,
-        next_node: next_node, next_table: page_record.next_table,
+    Ok(journal.DiskStartup(credit, pager_plan, store: id, fence: page_record.fence,
+        state: take state, live: live_bytes, tiered: tiered.total, resident_pages: resident_pages,
+        uncovered: uncovered, next_node: next_node, next_table: page_record.next_table,
         generation: page_record.generation, cut_first: page_record.first_live,
         archive_prev_first: page_record.prev_first, binding_id: page_record.binding_id,
         held_receipts: take kept_receipts, seq: seq, segment: take segment, end_file: take end_file,
@@ -453,10 +464,10 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
     pager.PreviewRead]) -> Result[Db, Error] waits {
     let journal.DiskSession(lock: take lock, startup: take startup) = take session
     let zero_extension = failure_result_from_rep(manifest.disk_io(host.zero_extension(d)))?
-    let journal.DiskStartup(store: store, fence: fence, state: take recovered, live: live_bytes,
-        tiered: tiered, resident_pages: resident_pages, uncovered: uncovered, next_node: next_node,
-        next_table: next_table, generation: generation, cut_first: cut_first,
-        archive_prev_first: archive_prev_first, binding_id: binding_id,
+    let journal.DiskStartup(credit: credit, pager_plan, store: store, fence: fence,
+        state: take recovered, live: live_bytes, tiered: tiered, resident_pages: resident_pages,
+        uncovered: uncovered, next_node: next_node, next_table: next_table, generation: generation,
+        cut_first: cut_first, archive_prev_first: archive_prev_first, binding_id: binding_id,
         held_receipts: take held_receipts, seq: seq, segment: take segment, end_file: take end_file,
         header: take header, creation: take creation, pages: take page_disk, limits: limits) =
         take startup
@@ -477,14 +488,11 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
     }
     open_heads(mut db, take state)?
     db.accounting.resident = live_bytes
-    rebuild_keyed_credit(mut db, uncovered, options.journal_limit)?
+    db.call_streams.keyed_credit = credit
+    db.accounting.tiered_reserve = writer_pager_reserve(pager_plan, options.dirty_bytes)
     // The pager starts before the journal tasks, so a refusal leaves none. It
     // reserves C + K + P (§1.1); a queued Cold frame needs it to drain (§13.6).
-    let pager_task: Option[Task[()]] = if store_has_tiered(db) || std.page.count(std.page.image_of(
-        manifest.pack_lists(page_disk).deferred)) != 0 {
-        let funding = pager.TieredPagerFunding(cache_bytes: options.cache_bytes,
-            writer_pin_bytes: options.writer_pin_bytes, pager_task_bytes: options.pager_task_bytes,
-            cut_pins: true)
+    let pager_task: Option[Task[()]] = if let Some(funding) = pager_plan {
         let authority = directory_pager(d, preview)
         let link = failure_result_from_rep(object_writer.start_tiered_pager_link(tasks,
             store_key_to_rep(id), seq, take authority, funding, pager.TIERED_PAGER_QUEUE))?

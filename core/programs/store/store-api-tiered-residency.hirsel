@@ -51,8 +51,20 @@ fn admit_tiered_plan(db: Db) -> Result[(), Error] {
 
 // C + K + D + P: what the Tiered plan reserves inside `resident_limit`.
 fn tiered_plan_reserve(o: Options) -> u64 {
-    int.saturating_add(int.saturating_add(o.cache_bytes, pager.CUT_PIN_BYTES), int.saturating_add(
-        o.dirty_bytes, o.pager_task_bytes))
+    writer_pager_reserve(Some(writer_pager_funding(o)), o.dirty_bytes)
+}
+
+fn writer_pager_funding(o: Options) -> pager.TieredPagerFunding {
+    pager.TieredPagerFunding(cache_bytes: o.cache_bytes, writer_pin_bytes: o.writer_pin_bytes,
+        pager_task_bytes: o.pager_task_bytes, cut_pins: true)
+}
+
+fn writer_pager_reserve(plan: Option[pager.TieredPagerFunding], dirty: u64) -> u64 {
+    match plan {
+        Some(funding) => int.saturating_add(history.size_or(pager.pager_task_grant(funding),
+            18446744073709551615u64), dirty),
+        None => 0u64,
+    }
 }
 
 // The Memory rows' room under the Tiered plan (§1.1, v2.76).
@@ -65,13 +77,12 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
     let link = {
         let state = disk_state(db)
         let o = state.options
-        let funding = pager.TieredPagerFunding(cache_bytes: o.cache_bytes,
-            writer_pin_bytes: o.writer_pin_bytes, pager_task_bytes: o.pager_task_bytes,
-            cut_pins: true)
+        let funding = writer_pager_funding(o)
         failure_result_from_rep(object_writer.start_tiered_pager_link(state.tasks, store_key_to_rep(
             db.store), state.open, directory_pager(d, state.preview), funding,
             pager.TIERED_PAGER_QUEUE))?
     }
+    db.accounting.tiered_reserve = tiered_plan_reserve(disk_state(db).options)
     let worker = attach_tiered_pager(mut db, take link)
     write_disk(mut db.disk, take worker, scoped fn(mut state: DiskState, take running: Task[()]) {
         pager.set_worker(mut state.tiered, take running)
@@ -83,6 +94,7 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
 fn stop_residency_pager(mut db: Db) waits {
     clear_parked(mut db)
     pager.disconnect_pager(mut db.pager)
+    db.accounting.tiered_reserve = 0
     let running = edit_disk(mut db.disk, scoped fn(mut state: DiskState) -> Option[Task[()]] {
         pager.take_worker(mut state.tiered)
     })

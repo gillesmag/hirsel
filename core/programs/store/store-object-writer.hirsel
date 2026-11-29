@@ -103,6 +103,7 @@ pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Rand
 }
 
 type ObjectWriterOpen {
+    uncovered: u64,
     db: Db,
     register: history.HistoryRegister,
     metadata: Bytes,
@@ -183,13 +184,11 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         take genesis_authority, mut workspace, op_ms, mut link, scoped fn(id: StoreId, epoch: u64,
         deferred: bool, client: std.object.Client, replay: pager.JournalReplay) -> Result[(Db,
         pager.DiskPagerState), Error] {
-        let (take state, take disk_pager) = prepare_recovered_object_state(c, id, options, replay)?
+        let (take state, take disk_pager, plan) = prepare_recovered_object_state(c, id, options,
+            replay, deferred)?
         let mut prepared = take state
         let mut tiered = take disk_pager
-        let pager_task = if deferred || store_has_tiered(prepared) {
-            let funding = pager.TieredPagerFunding(cache_bytes: options.cache_bytes,
-                writer_pin_bytes: options.writer_pin_bytes,
-                pager_task_bytes: options.pager_task_bytes, cut_pins: true)
+        let pager_task = if let Some(funding) = plan {
             let authority = disk_allocation(scoped fn() -> Result[pager.TieredPagerSource, Error] {
                 match preview {
                     Some(s) => Ok(PreviewBucket(std.object.opener(client), op_ms, cache,
@@ -215,7 +214,8 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         }
     }
     // The journaled forks after the checkpoint wait for the next cut's rows.
-    let pager.JournalReplay(forked: take forked, claim_packs: take claim, ..) = take opened
+    let pager.JournalReplay(uncovered, forked: take forked, claim_packs: take claim, ..) =
+        take opened
     let uninstalled: Option[List[manifest.LineageFork]] = match opening {
         Some(mut source) => match source.admitted_base {
             Some(mut admitted) => {
@@ -230,14 +230,15 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         history.set_open_base_forks(mut blank, take forks)
     }
     let history.HistoryConfig(levels: take names_in_order, ..) = take declaration
-    Ok(ObjectWriterOpen(db: take started, register: take register, metadata: take metadata,
-        workspace: take workspace, blank: take blank, journal_worker: take journal_worker,
-        tiered: take tiered, claim: take claim, options: take held_options,
-        levels: take names_in_order, link: take link))
+    Ok(ObjectWriterOpen(uncovered, db: take started, register: take register,
+        metadata: take metadata, workspace: take workspace, blank: take blank,
+        journal_worker: take journal_worker, tiered: take tiered, claim: take claim,
+        options: take held_options, levels: take names_in_order, link: take link))
 }
 
 fn prepare_recovered_object_state(c: Clock, id: StoreId, options: Options,
-    replay: pager.JournalReplay) -> Result[(Db, pager.DiskPagerState), Error] {
+    replay: pager.JournalReplay, deferred: bool) -> Result[(Db, pager.DiskPagerState, Option[
+    pager.TieredPagerFunding]), Error] {
     failure_result_from_rep(txn.check_stream_quota(replay.state.tips[0u64].roots.streams,
         options.streams_max))?
     let mut state = failure_result_from_rep(host_stream.copy_follow_state(replay.state))?
@@ -252,8 +253,20 @@ fn prepare_recovered_object_state(c: Clock, id: StoreId, options: Options,
     catalog.set_next_table(mut db.schema, replay.state.next_table)
     db.accounting.tiered = replay.tiered.total
     db.accounting.resident = failure_result_from_rep(journal.journal_account(replay))?
-    rebuild_keyed_credit(mut db, 0, options.journal_limit)?
-    Ok((take db, take tiered))
+    let tiered_catalog = store_has_tiered(db)
+    if tiered_catalog && !tiered_open_funded(options) {
+        return Error(Missing("cache_bytes"))
+    }
+    let plan = if tiered_catalog || deferred {
+        Some(writer_pager_funding(options))
+    } else {
+        None
+    }
+    db.accounting.tiered_reserve = writer_pager_reserve(plan, options.dirty_bytes)
+    db.call_streams.keyed_credit = recovered_keyed_credit(replay.state.tips[0u64].roots,
+        db.accounting.resident, txn.memory_row_allowance(options.resident_limit,
+        db.accounting.tiered_reserve), replay.uncovered, options)?
+    Ok((take db, take tiered, plan))
 }
 
 fn wrap_object_authority(take config: ObjectAuthorityConfig, kind: u8) -> Authority {
@@ -302,10 +315,10 @@ fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
                 archive: take archive), authority_kind)))
         },
     }
-    let ObjectWriterOpen(db: take started, register: take register, metadata: take metadata,
-        workspace: take workspace, blank: take blank, journal_worker: take journal_worker,
-        tiered: take tiered, claim: take claim, options: take held_options,
-        levels: take names_in_order, link: take link) = take prepared
+    let ObjectWriterOpen(uncovered, db: take started, register: take register,
+        metadata: take metadata, workspace: take workspace, blank: take blank,
+        journal_worker: take journal_worker, tiered: take tiered, claim: take claim,
+        options: take held_options, levels: take names_in_order, link: take link) = take prepared
     let mut db = take started
     let head = history.register_head(register)
     let history.ObjectPackRead(preview: take source_preview, client: take owned_client,
@@ -327,7 +340,8 @@ fn open_object_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     let (take requests, take workers) = std.object.split(take owned_client)
     let activation = object_writer.activate_worker(take journal_worker, take requests, take workers,
         take src_bucket, take register, take metadata, take workspace, op_ms, sweep, generation,
-        manifest.pack_allocation_next(pages), take names_in_order, take locator, cache, take link)
+        uncovered, manifest.pack_allocation_next(pages), take names_in_order, take locator, cache,
+        take link)
     let (take object, force_open_cut) = match take activation {
         Ok(take active) => take active,
         Error((take returned, take returned_workers)) => {

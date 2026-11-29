@@ -241,6 +241,7 @@ pub type ClaimPacks {
 }
 
 pub type JournalReplay {
+    uncovered: u64,
     claim_packs: Option[ClaimPacks],
     state: pages.State,
     immutable: bool,
@@ -275,9 +276,9 @@ pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.Lim
     })?
     let tiered = ReplayTieredAccount(total: 0, exact: list.len(state.tips) == 1 && list.len(
         state.pins) == 0)
-    Ok(JournalReplay(claim_packs: None, state: take state, immutable: false, names: take names,
-        record_bytes: total, next_node: next_node, tiered: tiered, forked: list.new(),
-        superseded: list.new(), deferred_frees: list.new(), limits: limits))
+    Ok(JournalReplay(uncovered: 0, claim_packs: None, state: take state, immutable: false,
+        names: take names, record_bytes: total, next_node: next_node, tiered: tiered,
+        forked: list.new(), superseded: list.new(), deferred_frees: list.new(), limits: limits))
 }
 
 // The call multiplexer (§13.3a): the Db task's queue of served calls whose

@@ -323,14 +323,16 @@ pub fn reserve_import(mut db: Db, take validated: ValidatedImport) -> Result[Imp
     // An import pin still held is stale: this import's keep replaces it.
     let exact = install_account(db, pages.share_roots(pages.holder_heads(db.holders)[0u64].roots),
         import_pin_slot(db))?
-    let reserve_delta = if has_tiered && !store_has_tiered(db) {
+    let reserve = if has_tiered {
         tiered_plan_reserve(disk_state(db).options)
     } else {
-        0u64
+        db.accounting.tiered_reserve
     }
-    let requested = int.saturating_add(int.saturating_add(exact, payload.charge), reserve_delta)
-    if requested > current {
-        return Error(Store(Full(Resident(Capacity(requested: requested, available: current)))))
+    let available = txn.resident_with_credit(txn.memory_row_allowance(current, reserve),
+        db.call_streams.keyed_credit)
+    let requested = int.saturating_add(exact, payload.charge)
+    if requested > available {
+        return Error(Store(Full(Resident(Capacity(requested, available)))))
     }
     let low = pages.holder_next_node(db.holders)
     let inline = pages.holder_heads(db.holders)[0u64].roots.collections.inline

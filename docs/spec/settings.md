@@ -84,10 +84,16 @@ An entry's recovery choice is part of its entry key (RUNNER-SPEC §1.2
 old key gets `Placed(Gone)`.
 
 A limit below the obligations already granted is accepted. New admissions
-use the new limit at once. Outstanding terminal credits, resident rows,
-journal bytes, leases and pinned generations keep their grants until they
-drain. The Store's genesis-recorded limits are the exception and refuse as
-above. An increase still requires the corresponding budget.
+use the new limit at once. Resident rows, uncovered journal bytes,
+leases and pinned generations keep their grants until they drain. The Store
+checks genesis-recorded limits as above. A writable reopen with outstanding
+keyed claims also checks both terminal credits before admission or recovery.
+Recovered uncovered bytes plus the claims' terminal frame bounds must fit the
+new journal limit. The exact recovered Memory charge, outstanding claim-row
+padding and terminal reserves priced at the new resident limit must fit the
+Memory-row allowance left after funding the recovered writer's reservations
+(Store AP15). A non-empty deferred-free queue funds the pager even with an
+all-Memory catalog. An increase still requires the corresponding budget.
 A failed open or activation releases provisional reservations and preserves
 the existing instance, durable roots and grants. Writer exclusion and Store
 identity checks still apply.
