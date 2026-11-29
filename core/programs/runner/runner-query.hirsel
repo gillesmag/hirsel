@@ -225,7 +225,34 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     }
     insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller,
         bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)),
-        Some(checked_argument(ca, n, s)))
+        Some(checked_argument(ca, n, s)))?
+    if keeps_rows(r) {
+        let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], List[BoundSlot],
+            PublisherReads, store.Reader, Outer, Caller, Bytes, store.Snapshot, store.Snapshot, Log[
+            Row], Option[View[List[Cover]]]) -> Queried waits] = bound_adapter(bound_query)
+        bind_row(mut r, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
+            select: select, n: n, s: s), n, s)
+    }
+    Ok(())
+}
+
+// The typed capture of a packed query registration and its closed adapter (PACK-17).
+type BoundQuery[Outer, H, A, R]: send {
+    body: QueryBody[H, A, R],
+    ca: std.codec.Codec[A],
+    cr: std.codec.Codec[R],
+    select: fn(Outer) -> H,
+    n: u64,
+    s: u64
+}
+
+fn bound_query[Outer: shareable + inert + send, H: shareable + inert + send, A, R](
+    capture: BoundQuery[Outer, H, A, R], declared: Slots[Outer], bindings: List[BoundSlot],
+    access: PublisherReads, read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes,
+    newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[
+    Cover]]]) -> Queried waits {
+    adapt_query(capture.body, capture.ca, capture.cr, declared, bindings, access, read_handle, h,
+        capture.select, caller, arg, capture.n, capture.s, newest, prior, rows, old)
 }
 
 fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(),

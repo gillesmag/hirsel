@@ -165,7 +165,9 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
     relocate(&mut object, dead, 1, unknown, elf::R_X86_64_PLT32, -4);
     let bytes = object.write().unwrap();
 
-    let image = link(header(), &[&bytes], &root(), vec![]).unwrap().encode();
+    let image = link(header(), &[&bytes], &root(), vec![], None)
+        .unwrap()
+        .encode();
     let module = Module::parse(&image).unwrap();
     let text = module.text();
     // `.text.a` at 0, `.text.b` at the next multiple of 16 past its 20 bytes.
@@ -285,7 +287,9 @@ fn a_link_resolves_the_aarch64_reference_forms() {
         target: Target::Aarch64Linux,
         ..header()
     };
-    let image = link(header, &[&bytes], &root(), vec![]).unwrap().encode();
+    let image = link(header, &[&bytes], &root(), vec![], None)
+        .unwrap()
+        .encode();
     let module = Module::parse(&image).unwrap();
     let text = module.text();
     assert_eq!(text.len(), 36);
@@ -340,9 +344,9 @@ fn a_link_resolves_the_aarch64_reference_forms() {
 /// writable static data has no module (PACK-2, PACK-7).
 #[test]
 fn a_link_refuses_what_a_module_cannot_hold() {
-    let stop = |objects: &[&[u8]]| link(header(), objects, &root(), vec![]).unwrap_err();
+    let stop = |objects: &[&[u8]]| link(header(), objects, &root(), vec![], None).unwrap_err();
     let fine = reaching("hirsel_core_alloc", SectionKind::Text);
-    link(header(), &[&fine], &root(), vec![]).unwrap();
+    link(header(), &[&fine], &root(), vec![], None).unwrap();
     assert_eq!(
         stop(&[&reaching("not_a_row", SectionKind::Text)]),
         "import not_a_row is not in the row table"
@@ -430,7 +434,7 @@ fn local_data_aarch64_relocations_keep_the_symbol_offset() {
         target: Target::Aarch64Linux,
         ..header()
     };
-    let image = link(header, &[&obj.write().unwrap()], &root(), vec![])
+    let image = link(header, &[&obj.write().unwrap()], &root(), vec![], None)
         .unwrap()
         .encode();
     let module = Module::parse(&image).unwrap();
@@ -463,7 +467,7 @@ fn local_data_pc32_uses_instruction_end_and_checks_target() {
         let data = section(&mut obj, ".rodata", SectionKind::ReadOnlyData, &[0; 16], 1);
         let k = symbol(&mut obj, "k", Some((data, 16)), false);
         relocate(&mut obj, code, 2, k, elf::R_X86_64_PC32, addend);
-        link(header(), &[&obj.write().unwrap()], &root(), vec![])
+        link(header(), &[&obj.write().unwrap()], &root(), vec![], None)
     };
     for offset in [0, 1, 15, 16] {
         let bytes = link_cmp(offset - 5).unwrap().encode();
@@ -490,7 +494,7 @@ fn pc32_text_accepts_both_signed_limits_and_refuses_overflow() {
         let section = section(&mut obj, ".text", SectionKind::Text, &[0xe9, 0, 0, 0, 0], 1);
         let target = symbol(&mut obj, ENTRY, Some((section, 5)), true);
         relocate(&mut obj, section, 1, target, elf::R_X86_64_PC32, addend);
-        link(header(), &[&obj.write().unwrap()], &root(), vec![])
+        link(header(), &[&obj.write().unwrap()], &root(), vec![], None)
     };
     // S = 0, P = 1: the displacement is A - 1.
     for limit in [i32::MIN, i32::MAX] {

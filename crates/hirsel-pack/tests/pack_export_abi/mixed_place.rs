@@ -76,6 +76,22 @@ fn compile(
     }
 }
 
+fn place_loader() -> &'static Loader {
+    static LOADER: OnceLock<&'static Loader> = OnceLock::new();
+    LOADER.get_or_init(|| {
+        let mask =
+            hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
+        hirsel_pack::start(hirsel_pack::config(
+            0,
+            mask,
+            256 << 20,
+            256 << 20,
+            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        ))
+        .unwrap()
+    })
+}
+
 #[test]
 fn closed_generic_registration_keys() {
     let _alone = alone();
@@ -96,19 +112,7 @@ fn closed_generic_registration_keys() {
             let module = Module::parse(&bytes).unwrap();
             let entry = module.entries().next().unwrap();
             assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
-            let mask =
-                hirsel_mod::Mask::of(&[Class::Pure, Class::Metered, Class::Task, Class::Provider]);
-            static LOADER: OnceLock<&'static Loader> = OnceLock::new();
-            let loader = LOADER.get_or_init(|| {
-                hirsel_pack::start(hirsel_pack::config(
-                    0,
-                    mask,
-                    64 << 20,
-                    32 << 20,
-                    hirsel_compiler::DEFAULT_RETIRED_BYTES,
-                ))
-                .unwrap()
-            });
+            let loader = place_loader();
             loader.admit_module(&bytes).unwrap();
             let installed = loader.image(&bytes, true).unwrap();
             let ptr = installed.descriptor(&entry.identity).unwrap();
@@ -141,6 +145,7 @@ fn mixed_place_registration_uses_its_activation_budget() {
         DefPath::from_full("local/mixed@1/main/place").unwrap(),
     );
     let mut directories = Vec::new();
+    let mut tables = Vec::new();
     for backend in ["cranelift", "llvm"] {
         let bytes = compile(dir.path(), &fixture, backend, &root).unwrap();
         let module = Module::parse(&bytes).unwrap();
@@ -171,21 +176,101 @@ fn mixed_place_registration_uses_its_activation_budget() {
         directories.push(
             candidates
                 .iter()
-                .map(|r| {
-                    (
-                        r.kind,
-                        r.identity,
-                        r.signature,
-                        r.capture,
-                        r.size,
-                        r.align,
-                        r.waits,
-                        r.cleanup.is_some(),
-                    )
-                })
+                .map(|r| (r.kind, r.identity, r.signature, r.size, r.align, r.waits))
                 .collect::<Vec<_>>(),
         );
+
+        use RegistrationKind::{Compute, FencedAttempt, Granted, Query, Transact};
+        let loader = place_loader();
+        loader.admit_module(&bytes).unwrap();
+        let installed = loader.image(&bytes, true).unwrap();
+        let bindings = || installed.bindings(&bytes).unwrap().unwrap();
+        let text = bindings().activator;
+        let mut budgets = Vec::new();
+        for (n_place, order, steps) in [
+            (
+                262144u64,
+                [Transact, FencedAttempt, Query, Granted, Compute],
+                719u64,
+            ),
+            (
+                4194304,
+                [Compute, Transact, FencedAttempt, Query, Granted],
+                917,
+            ),
+        ] {
+            let (first, second) = (bindings(), bindings());
+            let mut seen = None;
+            let status = run_in_worker(64 << 20, |ctx| {
+                // SAFETY: ctx is this worker's and the image is in its loader's pool.
+                unsafe {
+                    let held = hirsel_pack::BoundTable::activate(first, ctx, n_place).unwrap();
+                    let before = held.rows(ctx).unwrap();
+                    let other = hirsel_pack::BoundTable::activate(second, ctx, n_place).unwrap();
+                    let again = other.rows(ctx).unwrap();
+                    other.release(ctx).unwrap();
+                    let after = held.rows(ctx).unwrap();
+                    held.release(ctx).unwrap();
+                    seen = Some((before, again, after));
+                }
+                0
+            });
+            assert_eq!(status, Ok(0), "{backend} at {n_place}");
+            let (before, again, after) = seen.unwrap();
+            assert_eq!(
+                before, after,
+                "{backend} at {n_place}: a second table moved the first"
+            );
+            let facts = |rows: &[hirsel_pack::BoundRow]| {
+                rows.iter()
+                    .map(|r| {
+                        (
+                            r.candidate.kind,
+                            r.bytes,
+                            r.steps,
+                            r.key.clone(),
+                            r.candidate,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(facts(&before), facts(&again), "{backend} at {n_place}");
+            assert_eq!(
+                before
+                    .iter()
+                    .map(|r| (r.candidate.kind, r.bytes, r.steps))
+                    .collect::<Vec<_>>(),
+                order.map(|kind| (kind, 65536, steps)),
+                "{backend} at {n_place}"
+            );
+            for (a, b) in before.iter().zip(&again) {
+                assert_ne!(
+                    a.capture, b.capture,
+                    "{backend}: two tables share a capture"
+                );
+                assert_eq!(a.capture % a.candidate.align as usize, 0);
+            }
+            let keys: std::collections::BTreeSet<_> = before.iter().map(|r| &r.key).collect();
+            assert_eq!(keys.len(), 5, "{backend} at {n_place}: entry keys collide");
+            budgets.push(
+                before
+                    .into_iter()
+                    .map(|r| {
+                        let c = r.candidate;
+                        (c.kind, c.identity, c.signature, r.key, r.bytes, r.steps)
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        tables.push(budgets);
+        drop(installed);
+        loader.reclaim().unwrap();
+        assert!(
+            loader.resolve(text).is_none(),
+            "{backend}: a released table kept its image"
+        );
     }
+    assert_eq!(tables[0], tables[1], "backends disagree on bound rows");
     assert_eq!(
         directories[0], directories[1],
         "backends disagree on checked candidates"

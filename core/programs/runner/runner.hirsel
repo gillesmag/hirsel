@@ -980,34 +980,14 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
         adapt_compute(f, ca, cr, arg, n, s)
     }
     insert(mut r, take key, code.identity(f), take d, Compute(made), Some(checked_argument(ca, n,
-        s)))
-}
-
-pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: Registry[G, H],
-    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits], n: u64, s: u64) -> Result[(),
-    RegisterError] {
-    let ca: std.codec.Codec[A] = std.codec.of()
-    let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes,
-        Exported), RegisterError] {
-        Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
-    })?
-    let made = fn() -> GrantedLaunch[G] {
-        GrantedLaunch(go: fn(tasks: Tasks, take g: JobGrant[G], take caller: Caller,
-            take arg: Bytes, take notice: Option[JobReport]) -> Result[Task[Outcome], Capacity] {
-            let j = Job(f: f, ca: ca, cr: cr, grant: take g, caller: take caller, arg: take arg,
-                steps: s)
-            if let Some(take report) = take notice {
-                let watched = WatchedJob(job: take j, report: take report, tasks: tasks,
-                    allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, 4096u64), take watched,
-                    watch_granted) ?=> |(cap, _)| cap)
-            }
-            Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
-        })
+        s)))?
+    if keeps_rows(r) {
+        let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(
+            bound_compute)
+        bind_row(mut r, 0u64, descriptor_word(adapter), BoundCompute(f: f, ca: ca, cr: cr, n: n,
+            s: s), n, s)
     }
-    insert(mut r, take key, code.identity(f), take d, Granted(made), Some(checked_argument(ca, n,
-        s)))
+    Ok(())
 }
 
 fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits {

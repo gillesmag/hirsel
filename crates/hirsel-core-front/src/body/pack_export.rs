@@ -455,10 +455,11 @@ impl Cx<'_, '_, '_> {
         args: &[TyId],
         ty: TyId,
         result: TyId,
+        private: bool,
         n: NodeId,
     ) -> Option<ValueId> {
         let dependent = args.iter().any(|&a| has_param(&self.t, a));
-        let adapter_sig = if dependent {
+        let adapter_sig = if dependent || private {
             let TyKind::Fn(params, output, _, Callable::Plain) = self.t.kind(ty).clone() else {
                 return None;
             };
@@ -527,6 +528,11 @@ impl Cx<'_, '_, '_> {
             },
             n,
         );
+        if private {
+            let word = self.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n);
+            self.temp(result, word);
+            return word;
+        }
         let [handle, ..] = self.runtime_row(RtOp::CodeBind, &[Arg::Value(descriptor)], n)?;
         self.runtime_carrier(result, handle, n)
     }

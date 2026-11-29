@@ -247,6 +247,7 @@ impl Cx<'_, '_, '_> {
         f: usize,
         argument: NodeId,
         want: Option<Want>,
+        private: bool,
         n: NodeId,
     ) -> (TyId, Option<ValueId>) {
         let Some(item) = self.named_callee(argument) else {
@@ -273,7 +274,15 @@ impl Cx<'_, '_, '_> {
             return (ERROR, None);
         };
         let expected = want.and_then(|w| match self.t.kind(w.ty) {
-            TyKind::Adt(d, a) if self.p.decls[d.index()].path.is_core("core.Code") => Some(a[0]),
+            TyKind::Adt(d, a)
+                if if private {
+                    self.p.decls[d.index()].role == Some(Role::StaticFn)
+                } else {
+                    self.p.decls[d.index()].path.is_core("core.Code")
+                } =>
+            {
+                Some(a[0])
+            }
             _ => None,
         });
         let fd = &self.p.fns[item];
@@ -350,11 +359,59 @@ impl Cx<'_, '_, '_> {
             return (ERROR, None);
         }
         let result = subst(&mut self.t, self.p.fns[f].result, &[ty]);
-        if !self.check_pack_outputs(ty, false, n) {
+        // A PACK-17 binding adapter is private to its table, which owns the image.
+        if !private && !self.check_pack_outputs(ty, false, n) {
             return (ERROR, None);
         }
         self.builtin_use(f, n);
-        (result, self.lower_code_bind(item, &args, ty, result, n))
+        (
+            result,
+            self.lower_code_bind(item, &args, ty, result, private, n),
+        )
+    }
+
+    /// The toolchain Runner's PACK-17 binding operation that `f` declares.
+    pub(super) fn runner_binding(&self, f: usize) -> Option<&'static str> {
+        let path = &self.p.fns[f].path.0;
+        if !path
+            .package
+            .is_toolchain_runner(self.p.index.supplied_by_toolchain(&path.package))
+            || path.modules != ["runner"]
+        {
+            return None;
+        }
+        ["bound_adapter", "descriptor_word", "capture_word"]
+            .into_iter()
+            .find(|name| path.name == *name)
+    }
+
+    /// A private adapter's descriptor address, or the address of a typed capture,
+    /// as the word a binding row carries.
+    fn binding_word(
+        &mut self,
+        f: usize,
+        vals: &[Option<ValueId>],
+        n: NodeId,
+    ) -> Option<Option<ValueId>> {
+        let name = self.runner_binding(f)?;
+        self.builtin_use(f, n);
+        if !self.live() {
+            return Some(None);
+        }
+        let word = Ty::Scalar(Scalar::U64);
+        let Some(value) = vals[0] else {
+            return Some(None);
+        };
+        let carried = self.b.values[value.index()];
+        let out = match (name, carried) {
+            ("descriptor_word", ty) if ty == word => Some(value),
+            (_, Ty::Ptr) => self.reinterpret(value, Ty::Ptr, word, n),
+            _ => None,
+        };
+        if out.is_none() {
+            self.gap(n, "the binding operand has no address");
+        }
+        Some(out)
     }
 
     pub(super) fn pack_named_call(
@@ -366,6 +423,9 @@ impl Cx<'_, '_, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<(TyId, Option<ValueId>)> {
+        if let Some(word) = self.binding_word(f, vals, n) {
+            return Some((result, word));
+        }
         let g = &self.p.fns[f];
         if !(g.path.0.modules == ["code"] && g.path.package_is("core", "1")) {
             return None;

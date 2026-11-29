@@ -1,10 +1,11 @@
-//! The private PACK-17 activation calls Runner's checked, budgeted registration.
+//! The private PACK-17 activation runs Runner's budgeted registration into an owned
+//! binding table.
 use super::*;
 
 /// The private adapter, its specialized Runner dependency and its result row.
 #[derive(Clone, Copy)]
 pub struct PackActivation {
-    pub placed: FuncId,
+    pub activator: FuncId,
     pub output: TypeId,
 }
 
@@ -63,7 +64,7 @@ impl Emitter {
         let mut c = Cx::new(p, item, self);
         let callable_ty = subst(&mut c.t, fd.callable, types);
         let args = registration_types(p, &c.t, callable_ty)?;
-        let helper = p.function_id(&DefPath::from_full("runner@1/runner/placed")?)?;
+        let helper = p.function_id(&DefPath::from_full("runner@1/runner/bound_place")?)?;
         c.generated = true;
         c.entry = false;
         let n = c.header;
@@ -104,7 +105,7 @@ impl Emitter {
             n,
         );
         let word = c.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n)?;
-        let (placed, _) = c.instance_row(helper, &args).ok()?;
+        let (activator, _) = c.instance_row(helper, &args).ok()?;
         let result = c.emit_call(
             helper,
             &args,
@@ -132,6 +133,6 @@ impl Emitter {
             signature,
             waits: false,
         };
-        Some((meta, PackActivation { placed, output }))
+        Some((meta, PackActivation { activator, output }))
     }
 }

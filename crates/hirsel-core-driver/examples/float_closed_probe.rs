@@ -34,7 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         signature: entry.signature,
         waits: false,
     };
-    let image = module_link::link(header, &inputs, &[root], module.sites().to_vec())?.encode();
+    let image =
+        module_link::link(header, &inputs, &[root], module.sites().to_vec(), None)?.encode();
     let linked = hirsel_mod::Module::parse(&image).map_err(|e| format!("linked probe: {e:?}"))?;
     if linked.imports().len() != 0 {
         return Err("FMA probe has host imports".into());

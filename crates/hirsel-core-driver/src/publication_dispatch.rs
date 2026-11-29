@@ -108,7 +108,8 @@ fn prepare_publication_call(
     let site_bytes =
         crate::native_entry::encode_module_sources(&sources).map_err(NativeStop::Link)?;
     let inputs = objects.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let image = link::link(header, &inputs, &[root], site_bytes).map_err(NativeStop::Module)?;
+    let image =
+        link::link(header, &inputs, &[root], site_bytes, None).map_err(NativeStop::Module)?;
     Ok(image.encode())
 }
 

@@ -8,7 +8,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
 
 mod binding;
-pub use binding::{ACTIVATOR, BindingCandidate, RegistrationKind};
+pub use binding::{ACTIVATOR, BindingCandidate, BindingTable, RegistrationKind};
 mod descriptor;
 pub use descriptor::Descriptor;
 

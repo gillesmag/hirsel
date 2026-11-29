@@ -353,8 +353,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.mapper_mode(n, g.params.first().map(|q| q.mode)) {
             return (ERROR, None);
         }
-        if g.path.is_core("code.bind") {
-            return self.code_bind(f, args[0], want, n);
+        if g.path.is_core("code.bind") || self.runner_binding(f) == Some("bound_adapter") {
+            return self.code_bind(f, args[0], want, !g.path.is_core("code.bind"), n);
         }
         if g.path.is_core("code.describe") {
             self.builtin_use(f, n);

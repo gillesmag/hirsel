@@ -11,7 +11,9 @@ mod read;
 mod rows;
 mod write;
 
-pub use read::{ACTIVATOR, BindingCandidate, Descriptor, Malformed, Module, RegistrationKind};
+pub use read::{
+    ACTIVATOR, BindingCandidate, BindingTable, Descriptor, Malformed, Module, RegistrationKind,
+};
 pub use rows::ROWS;
 
 #[cfg(test)]

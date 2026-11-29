@@ -896,26 +896,44 @@ its private activation and binding adapters. PACK-7 admits the resulting import
 table before activation. A process-hosted Place enters through the Serve root.
 
 The private activation span is named `hirsel_pack_place_bind`. Its directory
-ends the literal band with consecutive candidate records followed by their
-little-endian `u32` count. The records have no padding or data fixups.
-The directory orders rows by the closed adapter's instance digest.
-Each row contains the 32-byte instance digest, the 32-byte PACK-15 signature, the
-32-byte PACK-16 witness of its capture type, then little-endian `u32` words for
-registration kind, adapter text offset, capture size, capture alignment and cleanup
-text offset and flags. Bit 0 of flags records `waits`; all other bits are zero.
+ends the literal band with consecutive candidate records, then a table record,
+then the candidates' little-endian `u32` count. The records have no padding or
+data fixups. The directory orders rows by the closed adapter's instance digest.
+Each row contains the 32-byte instance digest and the 32-byte PACK-15 signature,
+then little-endian `u32` words for registration kind, adapter text offset, capture
+size, capture alignment and flags. The instance digest fixes the capture type and
+its cleanup, so the row carries no separate witness or cleanup offset. Bit 0 of
+flags records `waits`; all other bits are zero.
 Kind tags are compute (0), granted (1), transact (2), query (3) and
-fenced attempt (4). Text offsets name function starts in the same image. An all-ones
-cleanup offset denotes a capture with no cleanup. A private adapter can be invoked
-only through its selected registration.
+fenced attempt (4). Text offsets name function starts in the same image. A private
+adapter can be invoked only through its selected registration.
+
+The table record is five little-endian `u32` words: the text offsets of the
+table's `fact`, `key` and `release` functions, then the table's size and
+alignment. The activation writes one table of that layout into storage its caller
+supplies. The host holds that storage and reads it only through those functions,
+which are PACK-15 adapters taking the table as their first argument.
+`fact(table, row, field)` returns a `u64`: field 0 is the refusal code and field 1
+the row count, both for any `row`. For a row, field 2 is its kind, 3 the address of
+its adapter's local callable descriptor, 4 the address of its capture, 5 its byte
+bound, 6 its step bound and 7 its key's length. Any other field or row is a
+language failure. `key(table, row, at)` returns up to eight key bytes from `at`,
+little-endian. `release(table)` takes the table and runs every capture's cleanup.
+Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` (3),
+`RoomBounds` (4), `InvalidBinding` (5) and `Diverged` (6). A refused table has no
+rows and is released like any other. A refusal, a language failure of the
+activation and a stopped execution stay distinct outcomes.
 
 A successful activation produces rows in insertion order. Each row names its
-candidate by directory index and owns the entry key, byte and step bounds, and an
-aligned value of the candidate's closed capture type. Compute and granted capture
+candidate by the address of that adapter's local callable descriptor (PACK-14),
+which the reader resolves to the directory row of the same instance digest. A
+descriptor the directory does not list, or one of another kind, refuses the table.
+The row owns the entry key, byte and step bounds, and an aligned value of the
+candidate's closed capture type, whose address stays fixed while the table lives. Compute and granted capture
 the selected function and codecs. Transact and fenced attempt capture the actual run
-function, its typed environment and codecs. A transact row carries its recovery
-mode. A query captures the selected function, caller mode, handle projection, ordered
-slot declarations and their selectors. Slot names and schemas come from the same
-registration that supplied the key. Store handles and grants enter at invocation.
+function, its typed environment and codecs. A query captures the selected function,
+codecs and handle projection. Slot declarations and their bindings, Store handles and
+grants enter at invocation.
 
 A transaction or fenced body borrows the Store attempt's draft exclusively.
 The draft holds its row state and call information. The Store lends index

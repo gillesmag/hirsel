@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+mod bindings;
 mod descriptors;
 mod fixup;
 mod host;
@@ -25,6 +26,7 @@ mod runs;
 mod slot;
 mod table;
 
+pub use bindings::Bindings;
 use host::Access;
 pub use raw::RawCode;
 use retire::Retire;

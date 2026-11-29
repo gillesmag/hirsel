@@ -33,6 +33,18 @@ pub(crate) struct Root<'a> {
     pub waits: bool,
 }
 
+/// The closed adapters a Place's instances define for its binding table, named
+/// by the code identity of each one's local callable descriptor.
+#[derive(Default)]
+pub(crate) struct Binding {
+    /// One row per closed adapter; its text offset is filled at link.
+    pub candidates: Vec<hirsel_mod::BindingCandidate>,
+    /// The table's `fact`, `key` and `release` adapters.
+    pub accessors: [Option<ContentHash>; 3],
+    /// The table's size and alignment.
+    pub table: (u32, u32),
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Band {
     Text,
@@ -321,6 +333,7 @@ pub(crate) fn link(
     objects: &[&[u8]],
     roots: &[Root<'_>],
     sites: Vec<u8>,
+    binding: Option<Binding>,
 ) -> Result<Image, String> {
     let arch = header.target.arch();
     let mut link = Link {
@@ -789,7 +802,35 @@ pub(crate) fn link(
     }
     local_callables(&link, &mut image)?;
     if activation.is_some() {
-        image.append_bindings(&mut [])?;
+        let binding = binding.ok_or("an activation has no binding table")?;
+        // An adapter the Place's code never names has no descriptor and no row.
+        let texts: BTreeMap<ContentHash, u32> = image
+            .entries
+            .iter()
+            .filter(|entry| entry.role == hirsel_mod::EntryRole::LocalCallable)
+            .map(|entry| (entry.identity, entry.text))
+            .collect();
+        let mut rows: Vec<_> = binding
+            .candidates
+            .into_iter()
+            .filter_map(|mut row| {
+                row.adapter = *texts.get(&row.identity)?;
+                Some(row)
+            })
+            .collect();
+        let accessor = |at: usize| {
+            binding.accessors[at]
+                .and_then(|identity| texts.get(&identity).copied())
+                .ok_or("the binding table lacks an accessor")
+        };
+        let table = hirsel_mod::BindingTable {
+            fact: accessor(0)?,
+            key: accessor(1)?,
+            release: accessor(2)?,
+            size: binding.table.0,
+            align: binding.table.1,
+        };
+        image.append_bindings(&mut rows, table)?;
     }
     Ok(image)
 }

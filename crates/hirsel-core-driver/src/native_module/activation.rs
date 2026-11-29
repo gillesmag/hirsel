@@ -7,6 +7,97 @@ pub(super) struct Dependencies {
     pub items: BTreeSet<DefPath>,
     pub revisions: BTreeMap<Identity, ContentHash>,
     pub addresses: Vec<ContentHash>,
+    /// The closed binding adapters an activation's instances define.
+    pub binding: Option<link::Binding>,
+}
+
+/// The Runner functions whose closed adapters a binding row can name, with the
+/// registration kind each serves.
+const CANDIDATES: [(&str, hirsel_mod::RegistrationKind); 5] = [
+    ("bound_compute", hirsel_mod::RegistrationKind::Compute),
+    ("bound_granted", hirsel_mod::RegistrationKind::Granted),
+    ("bound_transact", hirsel_mod::RegistrationKind::Transact),
+    ("bound_query", hirsel_mod::RegistrationKind::Query),
+    ("bound_fenced", hirsel_mod::RegistrationKind::FencedAttempt),
+];
+const ACCESSORS: [&str; 3] = ["bound_fact", "bound_key", "bound_release"];
+
+/// Size and alignment of the declared place an adapter's first parameter lends.
+fn first_place(
+    module: &hirsel_core_ir::Module,
+    function: hirsel_core_ir::FuncId,
+) -> Result<(u32, u32), NativeStop> {
+    let signature = &module.signatures[module.functions[function.index()].signature.index()];
+    // The adapter's context and result place precede the entry's own parameters.
+    let row = signature
+        .params
+        .iter()
+        .find_map(|param| match param {
+            hirsel_core_ir::Param::Address {
+                place: hirsel_core_ir::PlaceTy::Declared(row),
+                ..
+            } => Some(*row),
+            _ => None,
+        })
+        .ok_or_else(|| build_error("a binding adapter takes no declared place"))?;
+    let recipes = hirsel_core_layout::compute(&module.types)
+        .map_err(|e| build_error(format_args!("binding capture layout: {e:?}")))?;
+    let (size, align, _) = hirsel_core_layout::field_size(
+        &module.types,
+        &recipes,
+        &hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row.0)),
+    );
+    let narrow = |n: u64| {
+        u32::try_from(n).map_err(|_| build_error("a binding capture exceeds the row's width"))
+    };
+    Ok((narrow(size)?, narrow(align)?))
+}
+
+/// Every closed adapter of a Runner binding function among `ids`, by the code
+/// identity its local callable descriptor carries.
+fn binding(
+    ids: &[Identity],
+    materialized: &crate::instances::InstanceSet,
+) -> Result<link::Binding, NativeStop> {
+    let mut found = link::Binding::default();
+    for id in ids {
+        let module = materialized.get(id).ir()?;
+        for (i, function) in module.functions.iter().enumerate() {
+            if !function.pack_export || function.body.is_none() {
+                continue;
+            }
+            let definition = &module.instances[function.instance.index()].definition.0;
+            if !definition.package.is_toolchain_runner(true) || definition.modules != ["runner"] {
+                continue;
+            }
+            let Some((source, _)) = definition.name.split_once("$pack_export") else {
+                continue;
+            };
+            let row = hirsel_core_ir::FuncId(i as u32);
+            let identity = module.code_identity(row);
+            if let Some(at) = ACCESSORS.iter().position(|name| *name == source) {
+                found.accessors[at] = Some(identity);
+                if at == 0 {
+                    found.table = first_place(module, row)?;
+                }
+            } else if let Some((_, kind)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
+                let (size, align) = first_place(module, row)?;
+                found.candidates.push(hirsel_mod::BindingCandidate {
+                    identity,
+                    signature: hirsel_core_ir::normal::signature(module, row),
+                    kind: *kind,
+                    waits: matches!(
+                        kind,
+                        hirsel_mod::RegistrationKind::Granted | hirsel_mod::RegistrationKind::Query
+                    ),
+                    adapter: 0,
+                    size,
+                    align,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Seed the ordinary instance walk with the closed arguments the checked
@@ -54,7 +145,7 @@ pub(super) fn dependencies(
         .revisions(&ids, None)
         .ok_or_else(|| build_error("missing export revisions"))?;
     let mut addresses = Vec::new();
-    for row in std::iter::once(decl.root).chain(decl.activation.map(|a| a.placed)) {
+    for row in std::iter::once(decl.root).chain(decl.activation.map(|a| a.activator)) {
         let instance = decl
             .module
             .identity(decl.module.functions[row.index()].instance);
@@ -69,10 +160,15 @@ pub(super) fn dependencies(
         items.extend(materialized.items(id)?.iter().cloned());
     }
     let (objects, _) = product.emit_instances(&ids, &materialized, &inputs, None, options)?;
+    let binding = decl
+        .activation
+        .map(|_| binding(&ids, &materialized))
+        .transpose()?;
     Ok(Dependencies {
         objects,
         items,
         revisions,
         addresses,
+        binding,
     })
 }

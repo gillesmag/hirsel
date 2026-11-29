@@ -193,8 +193,8 @@ pub(super) fn pack(
             };
             let site_bytes =
                 crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
-            let image =
-                link::link(header, &inputs, &roots, site_bytes).map_err(NativeStop::Module)?;
+            let image = link::link(header, &inputs, &roots, site_bytes, None)
+                .map_err(NativeStop::Module)?;
             let bytes = image.encode();
             hirsel_mod::Module::parse(&bytes)
                 .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;
@@ -314,11 +314,13 @@ impl CheckProduct {
         let mut all_items: BTreeSet<DefPath> = BTreeSet::new();
         let mut address_parts: Vec<ContentHash> = Vec::with_capacity(exports.len());
         let mut adapter_objects = Vec::with_capacity(decls.len());
+        let mut binding = None;
         for decl in &decls {
             let deps = activation::dependencies(self, decl, options, target)?;
             address_parts.extend(deps.addresses);
             all_revisions.extend(deps.revisions);
             all_items.extend(deps.items);
+            binding = binding.or(deps.binding);
             let objects = deps.objects;
             let mut counters = crate::reach::ReachCounters::default();
             let refs: Vec<_> = objects.iter().collect();
@@ -369,7 +371,8 @@ impl CheckProduct {
         let roots: Vec<link::Root<'_>> = decls.iter().map(|decl| decl.link_root()).collect();
         let site_bytes =
             crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
-        let image = link::link(header, &inputs, &roots, site_bytes).map_err(NativeStop::Module)?;
+        let image =
+            link::link(header, &inputs, &roots, site_bytes, binding).map_err(NativeStop::Module)?;
         let bytes = image.encode();
         hirsel_mod::Module::parse(&bytes)
             .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;

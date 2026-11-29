@@ -3,7 +3,9 @@ use crate::{Image, Malformed, Module, SPAN};
 use hirsel_core_ids::ContentHash;
 
 pub const ACTIVATOR: &str = "hirsel_pack_place_bind";
-const WIDTH: usize = 3 * 32 + 6 * 4;
+const WIDTH: usize = 2 * 32 + 5 * 4;
+/// Three accessor text offsets, the table's size and alignment, and the row count.
+const FOOTER: usize = 6 * 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -32,13 +34,25 @@ impl RegistrationKind {
 pub struct BindingCandidate {
     pub identity: ContentHash,
     pub signature: ContentHash,
-    pub capture: ContentHash,
     pub kind: RegistrationKind,
     pub waits: bool,
     pub adapter: u32,
     pub size: u32,
     pub align: u32,
-    pub cleanup: Option<u32>,
+}
+
+/// The native contract of an activation's result. The reader holds the table as
+/// `size` bytes at `align` and reaches it only through these functions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BindingTable {
+    /// `fact(table, row, field) -> u64`.
+    pub fact: u32,
+    /// `key(table, row, at) -> u64`: up to eight key bytes, little-endian.
+    pub key: u32,
+    /// `release(take table)`.
+    pub release: u32,
+    pub size: u32,
+    pub align: u32,
 }
 
 impl Image {
@@ -46,6 +60,7 @@ impl Image {
     pub fn append_bindings(
         &mut self,
         candidates: &mut [BindingCandidate],
+        table: BindingTable,
     ) -> Result<(), &'static str> {
         let count = u32::try_from(candidates.len()).map_err(|_| "too many binding candidates")?;
         candidates.sort_unstable_by_key(|row| row.identity);
@@ -58,19 +73,26 @@ impl Image {
         for row in candidates {
             self.data.extend_from_slice(&row.identity.0);
             self.data.extend_from_slice(&row.signature.0);
-            self.data.extend_from_slice(&row.capture.0);
             for word in [
                 row.kind as u32,
                 row.adapter,
                 row.size,
                 row.align,
-                row.cleanup.unwrap_or(u32::MAX),
                 u32::from(row.waits),
             ] {
                 self.data.extend_from_slice(&word.to_le_bytes());
             }
         }
-        self.data.extend_from_slice(&count.to_le_bytes());
+        for word in [
+            table.fact,
+            table.key,
+            table.release,
+            table.size,
+            table.align,
+            count,
+        ] {
+            self.data.extend_from_slice(&word.to_le_bytes());
+        }
         Ok(())
     }
 }
@@ -81,6 +103,24 @@ impl Module<'_> {
     pub fn binding_candidates(
         &self,
     ) -> Result<Option<impl ExactSizeIterator<Item = BindingCandidate> + '_>, Malformed> {
+        Ok(self.bindings()?.map(|(_, rows)| rows))
+    }
+
+    /// The activation result's native contract.
+    pub fn binding_table(&self) -> Result<Option<BindingTable>, Malformed> {
+        Ok(self.bindings()?.map(|(table, _)| table))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn bindings(
+        &self,
+    ) -> Result<
+        Option<(
+            BindingTable,
+            impl ExactSizeIterator<Item = BindingCandidate> + '_,
+        )>,
+        Malformed,
+    > {
         let mut activators = self
             .spans()
             .enumerate()
@@ -101,9 +141,23 @@ impl Module<'_> {
         let end = self
             .data()
             .len()
-            .checked_sub(4)
+            .checked_sub(FOOTER)
             .ok_or(Malformed::Bindings)?;
-        let count = u32::from_le_bytes(self.data()[end..].try_into().unwrap()) as usize;
+        let footer = |i: usize| {
+            u32::from_le_bytes(
+                self.data()[end + 4 * i..end + 4 * i + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let table = BindingTable {
+            fact: footer(0),
+            key: footer(1),
+            release: footer(2),
+            size: footer(3),
+            align: footer(4),
+        };
+        let count = footer(5) as usize;
         let width = count.checked_mul(WIDTH).ok_or(Malformed::Bindings)?;
         let start = end.checked_sub(width).ok_or(Malformed::Bindings)?;
         if start < self.literals().start
@@ -128,32 +182,38 @@ impl Module<'_> {
                 || !text_start(row.adapter)
                 || !row.align.is_power_of_two()
                 || !row.size.is_multiple_of(row.align)
-                || row.cleanup.is_some_and(|offset| !text_start(offset))
             {
                 return Err(Malformed::Bindings);
             }
             previous = Some(row.identity);
         }
-        Ok(Some(
+        if ![table.fact, table.key, table.release]
+            .into_iter()
+            .all(text_start)
+            || !table.align.is_power_of_two()
+            || table.size == 0
+            || !table.size.is_multiple_of(table.align)
+        {
+            return Err(Malformed::Bindings);
+        }
+        Ok(Some((
+            table,
             records.map(|r| decode(r).expect("validated binding record")),
-        ))
+        )))
     }
 }
 
 fn decode(record: &[u8]) -> Option<BindingCandidate> {
     let hash = |at| ContentHash(record[at..at + 32].try_into().unwrap());
     let word = |at| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
-    let cleanup = word(112);
     Some(BindingCandidate {
         identity: hash(0),
         signature: hash(32),
-        capture: hash(64),
-        kind: RegistrationKind::from_word(word(96))?,
-        adapter: word(100),
-        size: word(104),
-        align: word(108),
-        cleanup: (cleanup != u32::MAX).then_some(cleanup),
-        waits: match word(116) {
+        kind: RegistrationKind::from_word(word(64))?,
+        adapter: word(68),
+        size: word(72),
+        align: word(76),
+        waits: match word(80) {
             0 => false,
             1 => true,
             _ => return None,

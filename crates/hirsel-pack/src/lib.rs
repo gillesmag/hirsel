@@ -15,8 +15,10 @@ use hirsel_core_rt::{
 };
 use hirsel_mod::Mask;
 
+mod binding;
 mod place;
 mod publication;
+pub use binding::{ActivationError, BoundRow, BoundTable, RegisterRefusal};
 pub use place::{DispatchError, Place, PlaceError, PlaceSlot};
 pub use publication::{PublicationRefusal, invoke_publication};
 pub mod rows;
