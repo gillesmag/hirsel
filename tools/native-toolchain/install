@@ -15,16 +15,17 @@ usage() { echo "usage: install [--unpack DIR | --bolt-tools DIR | --source]" >&2
 
 lock_value() {
   local value
-  value="$(awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' "$lock")" \
+  value="$(awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' <<< "$records")" \
     || fail "llvm-23.lock has no '$1' record"
   printf '%s\n' "$value"
 }
 
+records="$(python3 "$here/llvm_lock.py" "$lock")"
 case "${1:-}" in
   "")
     (( $# == 0 )) || usage
     printf '%q --unpack DIR\n' "$here/install"
-    for key in bootstrap_llvm static_lld engine_llvm bolt_tools; do
+    for key in bootstrap_llvm static_lld wasm_lld engine_llvm bolt_tools; do
       read -r _ _ asset <<< "$(lock_value "$key")"
       echo "# $(lock_value asset_pool)/$asset"
     done

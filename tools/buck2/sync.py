@@ -49,6 +49,7 @@ import tomllib
 
 from action_sizes_from_log import CALIBRATED_CPUS, CPU_CLASSES, MAX_CPUS, compile_cpus
 import apple_records
+from bootstrap_llvm import parse_lock
 import generated
 from generated import write
 import prepare
@@ -759,7 +760,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                                        **{f"HIRSEL_TEST_{name.upper()}": f"//tools/buck2:{name}.bzl"
                                           for name in ("platforms", "test_requirements", "test_sizes", "exec_sizes")}}))
     out.append("\n" + call("hirsel_script_test", name="gate-native-toolchain-pin", script="tools/native-toolchain/check",
-                            data=Raw(f"glob({starlark(['tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/check', 'tools/native-toolchain/fixtures/**', 'Cargo.lock'], 4)})")))
+                            data=Raw(f"glob({starlark(['tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/llvm_lock.py', 'tools/native-toolchain/check', 'tools/native-toolchain/fixtures/**', 'Cargo.lock'], 4)})")))
     return "".join(out)
 
 
@@ -949,19 +950,19 @@ def check_production_features(buck: str, policy: dict, strict: bool = False, pla
 
 def native_toolchain_pins() -> str:
     directory = ROOT / "tools/native-toolchain"
-    records = [line.split() for line in READS.text(directory / "llvm-23.lock").splitlines()
-               if line and not line.startswith("#")]
-    scalars = {row[0]: " ".join(row[1:]) for row in records if row[0] != "deb"}
+    records = parse_lock(READS.text(directory / "llvm-23.lock"))
+    READS.bytes(directory / "llvm_lock.py")
+    (pool,) = records["asset_pool"]
     def llvm_asset(name):
-        sha, size, asset = scalars[name].split()
-        return {"url": f"{scalars['asset_pool']}/{asset}", "sha256": sha, "size": int(size)}
+        sha, size, asset = records[name]
+        return {"url": f"{pool}/{asset}", "sha256": sha, "size": int(size)}
     pins = json.loads(READS.text(directory / "native.lock.json"))
     valgrind_runtime = pins.pop("valgrind_runtime")
     link_kit = pins.pop("link_kit")
     return (HEADER + "BOOTSTRAP_LLVM = " + json.dumps(llvm_asset("bootstrap_llvm"), indent=4)
             + "\nSTATIC_LLD = " + json.dumps(llvm_asset("static_lld"), indent=4)
-            + "\nWASM_LLD = " + json.dumps(llvm_asset("wasm_lld") if "wasm_lld" in scalars else {}, indent=4)
-            + "\nLLVM_SOURCE = " + json.dumps({"url": scalars["source_url"], "sha256": scalars["source_sha256"]}, indent=4)
+            + "\nWASM_LLD = " + json.dumps(llvm_asset("wasm_lld"), indent=4)
+            + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
             + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'buck2'
 sys.path.insert(0, str(SCRIPTS))
@@ -32,6 +33,27 @@ class LlvmWrappers(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, '\none argument\ntwo\n')
+
+
+class LlvmLock(unittest.TestCase):
+    def test_refuses_unknown_records_and_unverified_assets_before_fetch(self):
+        lock = llvm.LOCK.read_text()
+        assets = [line.split() for line in lock.splitlines()
+                  if line and not line.startswith('#') and len(line.split()) == 4]
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / 'llvm-23.lock'
+            cases = {'unknown': lock + 'wasm_linker unknown\n'}
+            for name, digest, size, location in assets:
+                row = f'{name} {digest} {size} {location}'
+                cases[f'{name} digest'] = lock.replace(row, f'{name} invalid {size} {location}')
+                cases[f'{name} size'] = lock.replace(row, f'{name} {digest} 0 {location}')
+            with patch.object(llvm, 'LOCK', path), patch.object(llvm, 'fetch') as fetch:
+                for name, invalid in cases.items():
+                    with self.subTest(name=name):
+                        path.write_text(invalid)
+                        with self.assertRaises(SystemExit):
+                            llvm.fetch_built('static_lld', path.parent)
+                fetch.assert_not_called()
 
 
 if __name__ == '__main__':

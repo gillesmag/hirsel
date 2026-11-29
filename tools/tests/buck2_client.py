@@ -77,6 +77,7 @@ class BuckClient(unittest.TestCase):
         lock = self.root / 'tools/native-toolchain/llvm-23.lock'
         lock.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(bootstrap_llvm.LOCK, lock)
+        shutil.copy(bootstrap_llvm.LOCK.with_name('llvm_lock.py'), lock.parent)
 
     def run_client(self, *args):
         return subprocess.run([str(self.client), *args], cwd=self.root, capture_output=True, text=True)

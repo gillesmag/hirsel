@@ -38,7 +38,9 @@ import bootstrap_store
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/native-toolchain"))
 sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
+from llvm_lock import parse_lock  # noqa: E402
 import product  # noqa: E402
 
 LOCK = ROOT / "tools/native-toolchain/llvm-23.lock"
@@ -90,9 +92,11 @@ exec "$tree/bin/%s" "$@"
 
 
 def identity() -> dict:
+    lock = LOCK.read_bytes()
+    parse_lock(lock.decode("utf-8"))
     return {
         "layout": LAYOUT,
-        "lock_sha256": hashlib.sha256(LOCK.read_bytes()).hexdigest(),
+        "lock_sha256": hashlib.sha256(lock).hexdigest(),
         "cxx_headers_lock_sha256": hashlib.sha256(CXX_LOCK.read_bytes()).hexdigest(),
     }
 
@@ -153,12 +157,7 @@ def fetch(pin: dict, directory: pathlib.Path) -> pathlib.Path:
 
 
 def lock_records() -> dict[str, list[str]]:
-    records = {}
-    for line in LOCK.read_text(encoding="utf-8").splitlines():
-        fields = line.split()
-        if fields and not fields[0].startswith("#"):
-            records[fields[0]] = fields[1:]
-    return records
+    return parse_lock(LOCK.read_text(encoding="utf-8"))
 
 
 def fetch_built(record: str, directory: pathlib.Path) -> pathlib.Path:

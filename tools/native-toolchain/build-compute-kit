@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import urllib.request
 
+from llvm_lock import parse_lock
 from wasm32.runtime_archive import build as build_guest_runtime
 
 HERE = Path(__file__).resolve().parent
@@ -35,7 +36,9 @@ def fetch(path, url, checksum):
         verify(path, checksum)
 
 
-def verify(path, checksum):
+def verify(path, checksum, size=None):
+    if size is not None and path.stat().st_size != size:
+        raise SystemExit(f"{path}: byte size differs from the pinned build input")
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != checksum:
             raise SystemExit(f"{path}: SHA-256 differs from the pinned build input")
@@ -105,15 +108,17 @@ def install(args):
     destination = args.prefix.resolve() / "compute"
     destination.parent.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
-    lock = dict(line.split(" ", 1) for line in (HERE / "llvm-23.lock").read_text().splitlines()
-                if line and not line.startswith("#"))
+    lock = parse_lock((HERE / "llvm-23.lock").read_text())
+    (source_url,) = lock["source_url"]
+    (source_sha256,) = lock["source_sha256"]
     archive = args.source_archive or work / "llvm.tar.xz"
     if args.source_archive is None:
-        fetch(archive, lock["source_url"], lock["source_sha256"])
+        fetch(archive, source_url, source_sha256)
     else:
-        verify(archive, lock["source_sha256"])
+        verify(archive, source_sha256)
     if args.wasm_ld is not None:
-        verify(args.wasm_ld, lock["wasm_lld"].split()[0])
+        digest, size, _ = lock["wasm_lld"]
+        verify(args.wasm_ld, digest, int(size))
     with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         with tarfile.open(archive) as tar:
             tar.extractall(extracted, filter="tar")
@@ -122,7 +127,7 @@ def install(args):
         for directory in ("bin", "include"):
             (kit / directory).mkdir(parents=True)
         library = llvm / "lib"
-        major = lock["llvm_version"].split(".", 1)[0]
+        major = lock["llvm_version"][0].split(".", 1)[0]
         resources = library / "clang" / major / "include"
         for path in (*resources.glob("__stddef*.h"), resources / "stddef.h", resources / "stdint.h"):
             shutil.copyfile(path, kit / "include" / path.name)

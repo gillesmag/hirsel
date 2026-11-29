@@ -34,13 +34,10 @@ def archive_slots(reads):
             if "buck_suffix" in slot}
 
 
-def compute_kit_gate(out, call, Raw, reads):
-    lock = reads.text(reads.root / "tools/native-toolchain/llvm-23.lock")
-    if not any(line.startswith("wasm_lld ") for line in lock.splitlines()):
-        return None
+def compute_kit_gate(out, call, Raw):
     kit = "//:wasm32-compute-kit"
     out.append("\n" + call("genrule", name="wasm32-compute-kit", out="compute",
-                            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock"]'),
+                            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
                             cmd='python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" x86_64-unknown-linux-gnu '
                                 '$(location toolchains//:clang) "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" '
                                 '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
@@ -206,7 +203,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 "foreign-lto.cmake", "prepare-inputs.py", "zig-headers.lock.json",
                             )]))
     out.append("\n" + call("hirsel_std_release", name="std-release", hirsel="//:hirsel-cli-bin-hirsel"))
-    compute_kit = compute_kit_gate(out, call, Raw, reads)
+    compute_kit = compute_kit_gate(out, call, Raw)
     out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
                             runtimes=runtimes,
                             embed_runtime="//:hirsel-core-rt-ios-embed-archives",

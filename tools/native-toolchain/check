@@ -17,7 +17,7 @@ fail() { echo "native-toolchain check: $*" >&2; exit 1; }
 # Prints the value of a scalar `key` record.
 lock_value() {
   local value
-  value="$(awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' "$lock")" \
+  value="$(awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; found = 1 } END { exit !found }' <<< "$records")" \
     || fail "llvm-23.lock has no '$1' record"
   printf '%s\n' "$value"
 }
@@ -32,6 +32,7 @@ done
 prefix="${prefix:-${LLVM_SYS_231_PREFIX:-}}"
 [[ -n "$prefix" && "$prefix" == /* ]] || fail "--prefix or LLVM_SYS_231_PREFIX must name an absolute input directory"
 
+records="$(python3 "$here/llvm_lock.py" "$lock")"
 version="$(lock_value llvm_version)"
 major="${version%%.*}"
 llvm_config="$prefix/bin/llvm-config"

@@ -69,8 +69,8 @@ TEST_FILES_ENV = {
 # and sees only its declared inputs on the pool. Those inputs are part of its
 # cached verdict's key.
 RUNTIME_DATA = {
-    # tools/native-toolchain/check reads Cargo.lock's llvm-sys pin.
-    "hirsel-llvm": ["core/core/**", "crates/hirsel-core-ir/samples/**", "crates/hirsel-core-rt/include/**", "core/front/**", "Cargo.lock", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/check", "tools/native-toolchain/fixtures/**"],
+    # tools/native-toolchain/check reads the LLVM lock and Cargo.lock's llvm-sys pin.
+    "hirsel-llvm": ["core/core/**", "crates/hirsel-core-ir/samples/**", "crates/hirsel-core-rt/include/**", "core/front/**", "Cargo.lock", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", "tools/native-toolchain/check", "tools/native-toolchain/fixtures/**"],
 }
 
 # What a test binary reads at run time from its own crate, beyond the non-Rust
