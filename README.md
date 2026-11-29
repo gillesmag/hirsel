@@ -216,7 +216,7 @@ build against an installed toolchain.
 - [archive](https://github.com/hirsel-lang/archive) (`hirsel.ai/archive`) — reads and writes TAR and ZIP archives with explicit safety limits.
 - [decimal](https://github.com/hirsel-lang/decimal) (`hirsel.ai/decimal`) — exact fixed-point decimal arithmetic with explicit rounding and canonical text codecs.
 - [dns](https://github.com/hirsel-lang/dns) (`hirsel.ai/dns`) provides a bounded DNS wire codec and a UDP resolver client with TCP fallback.
-- [nats](https://github.com/hirsel-lang/nats) (`hirsel.ai/nats`) provides a bounded NATS wire codec and a client with TLS, NKey authentication, and reconnect.
+- [nats](https://github.com/hirsel-lang/nats) (`hirsel.ai/nats`) provides a bounded wire codec and a NATS client with TLS, NKey authentication, reconnect, and JetStream support for publishing, pulling, and acknowledging messages.
 - [proto](https://github.com/hirsel-lang/proto) (`hirsel.ai/proto`, `hirsel.ai/protoc_gen`) provides bounded proto3 wire codecs and a descriptor-driven protoc plugin.
 - [smtp](https://github.com/hirsel-lang/smtp) (`hirsel.ai/smtp`) submits MIME messages over STARTTLS and implicit TLS.
 - [search](https://github.com/hirsel-lang/search) (`hirsel.ai/hybrid`) — fuses ranked lists by exact reciprocal rank fusion.
