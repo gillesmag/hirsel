@@ -545,8 +545,8 @@ fn accept(take seed: Accept) -> () waits {
     let mut l = take listener
     let mut config = runner.wire_defaults(65536u64)
     // The replay sends up to three calls per owner. Reserve those outcomes
-    // within the fixture's 32 KiB frame limit.
-    config.socket.max_frame = 32768u64
+    // within the fixture's frame limit.
+    config.socket.max_frame = runner.wire_socket_frame_floor()
     let pool = result.unwrap(std.wsock.pending(config.socket))
     let binds = runner.ingress.bind_task(tasks)
     let mut owners: List[Task[Result[(), std.wsock.Error]]] = list.new()

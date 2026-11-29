@@ -465,7 +465,7 @@ pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c: Clock
     Result[(Conn, Task[Result[(), std.wsock.Error]]), std.wsock.Error] waits {
     let mut config = runner.wire_defaults(524288u64)
     config.budget = 65536u64
-    config.socket.max_frame = 32768u64
+    config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
     pair_config(tasks, n, c, random, take session_wire, take no_grants, head, post, place, keys,
         take token, config, n_session)
@@ -516,8 +516,10 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, c
         Ok(take cn) => Ok((take cn, take h)),
         Error(e) => {
             task.cancel(mut h);
-            let _ = task.join(take h);
-            Error(e)
+            match task.join(take h) {
+                Ok(Error(take server_error)) => Error(take server_error),
+                _ => Error(e),
+            }
         },
     }
 }

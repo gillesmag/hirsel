@@ -873,7 +873,7 @@ fn drive_granted_copies(take d: Drive) -> () waits {
         std.codec.of_u64(), None))
     let mut config = runner.wire_defaults(524288u64)
     config.budget = 65536u64
-    config.socket.max_frame = 32768u64
+    config.socket.max_frame = runner.wire_socket_frame_floor()
     config.n_granted = 131072u64
     let given: runner.Grants[WireStamp, (), WireStamp] = runner.Grants(attempt: None, call: Some(
         runner.CallMint(mint: runner.Mint(seed: WireStamp(clock: d.clock, offset: 40u64),
@@ -935,7 +935,7 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     let stamp_slot = wire_client.slot(requested, take stamp_key)
     let mut config = runner.wire_defaults(524288u64)
     config.budget = 65536u64
-    config.socket.max_frame = 32768u64
+    config.socket.max_frame = runner.wire_socket_frame_floor()
     let given: runner.Grants[WireStamp, (), WireStamp] = runner.Grants(attempt: None, call: Some(
         runner.CallMint(mint: runner.Mint(seed: WireStamp(clock: d.clock, offset: 40u64),
         mint: stamp_mint, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),

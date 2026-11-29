@@ -1,7 +1,7 @@
 // A small dialed Place fits a 4 MiB place budget (place-budget-overhead-2890, RUNNER-SPEC
 // §12.1 "What operate_bytes charges", §14.11). The place declares: n_place and n_publisher
 // 128 KiB, two transact entries of n 16 KiB, the unit bind mint, one in-process session
-// with 16 KiB frames, q 0, a 64 KiB publication budget, 64 KiB n_service and a 512 KiB
+// with 64 KiB frames, a 64 KiB publication budget, 64 KiB n_service and a 512 KiB
 // pool, and a store of 1 MiB resident (Store's floor), 64 KiB pack and group bytes at
 // the small place limits. Its charge, summed by hand from those limits and the tasks and
 // channels each part makes (records and channel slots rounded up):
@@ -13,7 +13,7 @@
 //             inboxes, 8 KiB forwarder, 64 KiB n_service)                    <=   660 KiB
 //   operate   256 KiB own + PLACE_KEEP 64 KiB + place task 64 KiB            =   384 KiB
 //   store     the writer's need at these sizes (STORE-SPEC §1.1)           <= 1,800 KiB
-// = at most 4,126 KiB (measured: 4,030,555 B). Before 2890 the same place cost about
+// = at most 4,126 KiB. Before 2890 the same place cost about
 // 8.2 MiB: the head's own 2 MiB, the supervisor's 2 MiB and the 1 MiB keep replaced
 // terms of 0.5 MiB, 0.15 MiB and 64 KiB, so the start was refused Full. The child runs at
 // exactly its charge: its head, serving task and session run at their allowances, so a
@@ -49,7 +49,7 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     config.n_place = 131072u64
     config.n_publisher = 131072u64
     config.session.n_pool = 524288u64
-    config.session.socket.max_frame = 16384u64
+    config.session.socket.max_frame = runner.wire_socket_frame_floor()
     config.session.budget = 65536u64
     Ok(take config)
 }
@@ -79,7 +79,7 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
     }
     let wanted = small_keys()
     let mut socket = local_wire().socket
-    socket.max_frame = 16384u64
+    socket.max_frame = runner.wire_socket_frame_floor()
     let dialer = option.unwrap(local.dialer(held))
     let client = match runner.wire_client.connect_dial(tasks, take dialer, clock, random, wanted,
         Some(runner.ingress.credential(random)), socket) {

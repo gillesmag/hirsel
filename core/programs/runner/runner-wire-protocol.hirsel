@@ -44,6 +44,16 @@ const WIRE_FRAME_MAX: u64 = 262144u64
 
 const BATCH_HEADER_BYTES: u64 = 28u64
 
+pub const WIRE_FRAME_FLOOR: u64 = DONE_FRAME_RESERVE + BATCH_HEADER_BYTES
+
+fn socket_frame_at_least(floor: u64) -> u64 {
+    1u64 << int.widen(64u32 - int.leading_zeros(floor - 1u64))
+}
+
+pub fn wire_socket_frame_floor() -> u64 {
+    socket_frame_at_least(WIRE_FRAME_FLOOR)
+}
+
 const RESET_HEADER_BYTES: u64 = 20u64
 
 pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, take arg: Bytes) ->
@@ -408,7 +418,7 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     } else {
         125u64
     }
-    let floor = std.order.max(mandatory, DONE_FRAME_RESERVE + 28u64)
+    let floor = std.order.max(mandatory, WIRE_FRAME_FLOOR)
     if c.socket.max_frame < floor {
         return Some(Missing("socket.max_frame (below the Welcome and outcome frames)"))
     }
