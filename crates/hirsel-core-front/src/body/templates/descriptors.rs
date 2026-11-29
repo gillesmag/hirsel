@@ -2,6 +2,37 @@ use super::*;
 use hirsel_core_ir::StaticId;
 
 impl Substitution<'_> {
+    pub(super) fn composite_codec(
+        &mut self,
+        of: &DefPath,
+        mut rows: codec_glue::Rows,
+        available: impl Fn(&Module, TypeId) -> bool,
+    ) -> Option<FuncId> {
+        rows.tuple = self.ty(rows.tuple);
+        for part in &mut rows.parts {
+            part.ty = self.ty(part.ty);
+        }
+        if !rows.parts.iter().all(|p| available(self.module, p.ty)) {
+            return None;
+        }
+        rows.codec = self.ty(rows.codec);
+        rows.decoded = self.ty(rows.decoded);
+        rows.written = self.ty(rows.written);
+        rows.bytes = self.ty(rows.bytes);
+        rows.output = self.ty(rows.output);
+        rows.schema = self.ty(rows.schema);
+        for part in &mut rows.parts {
+            part.codec = self.ty(part.codec);
+            part.decoded = self.ty(part.decoded);
+        }
+        Some(codec_glue::row(
+            self.module,
+            of,
+            &rows,
+            codec_glue::CodecOp::Of,
+        ))
+    }
+
     pub(super) fn descriptor_adapter_key(&mut self, raw: FuncId, packed: bool) -> InstanceKey {
         // Only the adapter's name needs the raw key here. Specialize the raw
         // signature from the adapter body, which has its call's ABI recipe.

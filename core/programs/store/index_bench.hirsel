@@ -5,10 +5,10 @@ pub type Account: send {
     balance: i64
 }
 
-fn account_put(a: Account, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(a.id, mut b)
-    std.codec.put_i64(a.balance, mut b)
-    std.codec.put_string(a.owner, mut b)
+fn account_put(a: Account, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(a.id, b)
+    std.codec_sink.write_i64(a.balance, b)
+    std.codec_sink.write_string(a.owner, b)
 }
 
 fn account_take(b: Bytes, mut at: u64) -> Result[Account, std.codec.DecodeError] {

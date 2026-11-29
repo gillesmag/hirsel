@@ -553,36 +553,6 @@ impl Substitution<'_> {
         }
     }
 
-    fn composite_codec(
-        &mut self,
-        of: &DefPath,
-        mut rows: codec_glue::Rows,
-        available: impl Fn(&Module, TypeId) -> bool,
-    ) -> Option<FuncId> {
-        rows.tuple = self.ty(rows.tuple);
-        for part in &mut rows.parts {
-            part.ty = self.ty(part.ty);
-        }
-        if !rows.parts.iter().all(|p| available(self.module, p.ty)) {
-            return None;
-        }
-        rows.codec = self.ty(rows.codec);
-        rows.decoded = self.ty(rows.decoded);
-        rows.written = self.ty(rows.written);
-        rows.bytes = self.ty(rows.bytes);
-        rows.schema = self.ty(rows.schema);
-        for part in &mut rows.parts {
-            part.codec = self.ty(part.codec);
-            part.decoded = self.ty(part.decoded);
-        }
-        Some(codec_glue::row(
-            self.module,
-            of,
-            &rows,
-            codec_glue::CodecOp::Of,
-        ))
-    }
-
     /// The template field `ty` at the instance's arguments, written as a source row
     /// writes it (FORM #109): a row held inline whose type a holder writes otherwise
     /// (a parameter's scalar, list, box, region value, ..) becomes its `held` field,

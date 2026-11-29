@@ -316,9 +316,9 @@ type Drift = DriftExtractor | DriftProjection | DriftDefault | DriftFrom | Drift
 
 // A u64 on the wire as `{v, w: u64 = 7}`, read back as v + w: a row codec
 // whose default and `via`-style `from` are the parts each drift changes.
-fn drift_put(x: u64, mut out: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(x, mut out)
-    std.codec.put_u64(0, mut out)
+fn drift_put(x: u64, out: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(x, out)
+    std.codec_sink.write_u64(0, out)
     Ok(())
 }
 

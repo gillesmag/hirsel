@@ -1,6 +1,6 @@
 hirsel.laws 1
 hirsel.ai/fleet@1/laws/advisory_k10_lattice_laws src=a917f481e0eca63d sig=0bbe28368f6edee4 run=5ffc56bae06a36d7 bug=e14b4a927dd5d856 oracle=cc71362f98e760cb rows=pending
-hirsel.ai/fleet@1/laws/barrier_freeze_codec_keys_and_k13_outcomes src=49c382b6c76fb22b sig=15855db114ad23f4 run=5ffc56bae06a36d7 bug=9d01041b06ba1d00 oracle=c260ffd58c319cdc rows=pending
+hirsel.ai/fleet@1/laws/barrier_freeze_codec_keys_and_k13_outcomes src=49c382b6c76fb22b sig=7bf8e91ccc9be46c run=5ffc56bae06a36d7 bug=9d01041b06ba1d00 oracle=c260ffd58c319cdc rows=pending
 hirsel.ai/fleet@1/laws/directory_claim_reserves_without_granting_time src=cf25f8802d6101d0 sig=67b0893600bc68e3 run=5ffc56bae06a36d7 bug=73c603ec1ce0bb71 oracle=6fba169929d9af22 rows=pending
 hirsel.ai/fleet@1/laws/directory_epoch_does_not_wrap src=1b92f744f4bd5b42 sig=d04c5040afbb2fb6 run=5ffc56bae06a36d7 bug=f356e8db1dd71ad6 oracle=f1d9aa4add7e70cb rows=pending
 hirsel.ai/fleet@1/laws/directory_quarantine_renewal_preserves_exclusion_on_release src=a4c5c701549947f9 sig=31480ec643554a3c run=5ffc56bae06a36d7 bug=64b322d55f4f2814 oracle=d4a61f44a48a8fe8 rows=pending
@@ -16,7 +16,7 @@ hirsel.ai/fleet@1/laws/fleet_settlement_restarted_target src=ca5fa818346eaf97 si
 hirsel.ai/fleet@1/laws/fleet_settlement_static_serving src=4a59c1437daae229 sig=04b328002eba4121 run=f15c0159d71d23d4 bug=aef68ff9cbaf3bc0 oracle=fd414347b5179cb3 rows=pending
 hirsel.ai/fleet@1/laws/fleet_settlement_two_node_cordon src=c452f2e2d694fda4 sig=9f7bede53dff8ca8 run=f15c0159d71d23d4 bug=164ebe89bba88fa0 oracle=d150549b5e380f94 rows=pending
 hirsel.ai/fleet@1/laws/fleet_stale_move_claims_change_nothing src=a834e9940227aaf7 sig=62981fa4f32810c5 run=f15c0159d71d23d4 bug=239f36c58ce2cba3 oracle=0556d52d26973c6e rows=pending
-hirsel.ai/fleet@1/laws/fleet_three_host_quic src=ac5c892f566c592e sig=aac51c46df7e1e26 run=9b627159106c7eb4 bug=c8226cdc74597105 oracle=da0c967ce2ee09d4 rows=pending
+hirsel.ai/fleet@1/laws/fleet_three_host_quic src=ac5c892f566c592e sig=6c2896e5d3e9436d run=9b627159106c7eb4 bug=c8226cdc74597105 oracle=da0c967ce2ee09d4 rows=pending
 hirsel.ai/fleet@1/laws/head_stamp_provenance src=d1d5c034c9c5e823 sig=997ecfff1335687e run=626a024fd8ac6b97 bug=a83b9d819770ef80 oracle=92bfb1acae1fdfa9 rows=pending
 hirsel.ai/fleet@1/laws/move_kernel_closes_three_stale_races_and_lost_h src=068b886f9bff537a sig=4de9d20fffe51ddf run=5ffc56bae06a36d7 bug=6b0679117cf1e660 oracle=10ef25ab43d64531 rows=pending
 hirsel.ai/fleet@1/laws/origin_wire_49_bytes_and_o3_o4 src=bb13dbb9e326d1e6 sig=961be5a8690c5dd1 run=5ffc56bae06a36d7 bug=e470365b53736031 oracle=682b692ae1f95af1 rows=pending
@@ -33,6 +33,6 @@ hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts src=a1a7869aa12603cb sig=07869
 hirsel.ai/fleet@1/laws/sim_fleet_scale_50_hosts src=d40ac136f2cbe4e4 sig=0786978be7f50337 run=b8720e32dc0c26eb bug=00026f91da7ce7d2 oracle=08f576a2f697148b rows=pending
 hirsel.ai/fleet@1/laws/sim_lost_head_write_before_claim_settles_readonly src=2941244e1d091ee6 sig=f2c0ba4838a183b1 run=b8720e32dc0c26eb bug=106b3735f4b720b2 oracle=cadfa3430e4244cb rows=pending
 hirsel.ai/fleet@1/laws/sim_sieve_stale_controller_and_scoped_barrier src=e7e96d7158e65648 sig=442898b4c51cd0d7 run=b8720e32dc0c26eb bug=8d6d415facd53ec1 oracle=c4d3051b3b030e54 rows=pending
-hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=63dad407868fe8cb sig=ea675c00bf95966e run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
+hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf src=c36327713ffbaaef sig=60f0bbd50fc30cff run=9fb8ef06378478a6 bug=29e74cfa2f7a46fd oracle=9fffe4b7fe3de7d9 rows=pending
 hirsel.ai/fleet@1/laws/sim_three_stale_open_races_with_message_hold src=21985c3f7ba6ca91 sig=d6f5bc6ec64414de run=b8720e32dc0c26eb bug=a4cdfb4659042089 oracle=0538449336f9c901 rows=pending
 hirsel.ai/fleet@1/laws/writer_open_quarantine src=28670d53446accb6 sig=89f5547d50897cc8 run=3b49842eaf384dfb bug=802c9cbaaf242439 oracle=655d892b2ccfaa80 rows=pending

@@ -108,6 +108,7 @@ pub(crate) struct ItemInfo {
 struct TupleCodecProtocol {
     of: DefPath,
     bytes: TyId,
+    output: TyId,
     codec: TyId,
     decoded: TyId,
     written: TyId,
@@ -303,9 +304,10 @@ pub const SIBLING_READS: [(&str, &str, &str, SiblingReads); 12] = {
 };
 /// Codec row construction reads these signatures even when the source never
 /// calls a maker. The driver's prelude component records them.
-pub const TUPLE_CODEC_READS: [&str; 5] = [
+pub const TUPLE_CODEC_READS: [&str; 6] = [
     "take_with",
-    "put_with",
+    "emit_with",
+    "put_key_with",
     "schema_of",
     "take_key_with",
     "schema_key",
@@ -521,49 +523,6 @@ impl<'a> Program<'a> {
                     .collect(),
                 bytes: self.core_decl("List").zip(maker(BYTES_CODEC)),
             }
-        })
-    }
-    /// Shared tuple codec signatures. The name index avoids demand-decoding the
-    /// published function prefix just to find the three protocol declarations.
-    fn tuple_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
-        self.tuple_codec_protocol
-            .get_or_init(|| self.codec_protocol("take_with", "schema_of"))
-            .as_ref()
-    }
-
-    fn ordered_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
-        self.ordered_codec_protocol
-            .get_or_init(|| self.codec_protocol("take_key_with", "schema_key"))
-            .as_ref()
-    }
-
-    fn codec_protocol(&self, take: &str, describe: &str) -> Option<TupleCodecProtocol> {
-        let std = |name: &str| {
-            self.index
-                .packages
-                .iter()
-                .filter(|p| self.index.symbols.text(p.name) == "std")
-                .filter_map(|p| {
-                    self.function_id(&DefPath(hirsel_core_ids::ItemPath {
-                        package: hirsel_core_ids::PackageId {
-                            name: "std".into(),
-                            version: self.index.symbols.text(p.version).into(),
-                        },
-                        modules: vec!["codec".into()],
-                        name: name.into(),
-                    }))
-                })
-                .min()
-        };
-        let (take, describe) = (std(take)?, std(describe)?);
-        let fd = &self.fns[take];
-        Some(TupleCodecProtocol {
-            of: fd.path.clone(),
-            bytes: fd.params[0].ty,
-            codec: fd.params[2].ty,
-            decoded: fd.result,
-            written: self.fns[describe].result,
-            schema: self.fns[describe].params[0].ty,
         })
     }
     fn core_decl_uncached(&self, name: &str) -> Option<DeclId> {

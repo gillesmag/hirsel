@@ -26,7 +26,7 @@ import time
 import tomllib
 
 from std_contracts import (Contract, discover, evaluator_meter, host_parameter, matches_filter,
-                           native_meter, reached_sites, test_module, contract_dir_fixture, authority_contract)
+                           native_meter, reached_sites, test_module, contract_dir_fixture, native_compiler_contract)
 from case_progress import Case
 # library_sources and wait_load are re-exported for the bench scripts.
 from contract_exec import Evaluator, first_stop, library_sources, native_build, source_manifest, wait_load  # noqa: F401
@@ -813,8 +813,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                         if cause:
                             row['cause'] = f'with {name}={value}: {cause}'
                             break
-                if row['cause'] is None and case.name == 'core.compiler:admission':
-                    row['cause'] = authority_contract(compiler, runtime, root / 'core', scratch, progress.run, cc)
+                if row['cause'] is None:
+                    row['cause'] = native_compiler_contract(case.name, compiler, runtime, root, scratch, progress.run, cc)
                 row['passed'] = row['cause'] is None
                 if coverage_out and row['passed'] and coverage_out.exists():
                     profiles.setdefault((row['test'], row['file']), {})[(engine, profile)] = reached_sites(coverage_out)

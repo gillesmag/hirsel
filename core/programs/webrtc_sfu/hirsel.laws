@@ -57,7 +57,7 @@ webrtc_sfu@1/laws/reattach_to_higher_term_suspends_old_lease src=9f9d7f2aa200710
 webrtc_sfu@1/laws/red_recovers_bursty_loss_10 src=86deb2927d5d5e4c sig=99dc88e092557b85 run=c7b2a52baff70a63 bug=513bd4978f532620 oracle=30a91c9f8d207370 rows=pending
 webrtc_sfu@1/laws/red_recovers_bursty_loss_20 src=c9a42b104cd72c43 sig=99dc88e092557b85 run=c7b2a52baff70a63 bug=e0eb19fd67a493c8 oracle=d8746b772842d1dc rows=pending
 webrtc_sfu@1/laws/red_steps_down_on_a_clean_leg src=4942c42b608eb393 sig=4a88aa7b2c571ee7 run=c2c0c6612d4cbb79 bug=ec31ef3d23898fc9 oracle=e3ca2027776b7da1 rows=pending
-webrtc_sfu@1/laws/relay_only_session src=2363b2658e527cb8 sig=4ad63e3e04421b94 run=c2c0c6612d4cbb79 bug=d5afab3f74383985 oracle=3a10fc0b90aceff2 rows=pending
+webrtc_sfu@1/laws/relay_only_session src=2363b2658e527cb8 sig=a3126a116a3885e9 run=c2c0c6612d4cbb79 bug=d5afab3f74383985 oracle=3a10fc0b90aceff2 rows=pending
 webrtc_sfu@1/laws/relay_plan_binds_the_seventeenth_allocation src=2d31c040e718a2e2 sig=c74eb955e264ae5f run=5ee3ac062e6ba2d5 bug=a50bb6e0528dd578 oracle=b80dd5522b20d9b3 rows=pending
 webrtc_sfu@1/laws/repair_is_edge_local src=abdf0664d834711f sig=8a55b5cf8ccac500 run=c7b2a52baff70a63 bug=0d7408b2ed323104 oracle=fdf107cf435070b5 rows=pending
 webrtc_sfu@1/laws/repair_keeps_the_first_packet_at_high_rate src=5edccb1466c6ad54 sig=6af340a6ce8c66aa run=c2c0c6612d4cbb79 bug=9fa4c510e222785e oracle=f11925bc6fe89511 rows=pending
@@ -81,7 +81,7 @@ webrtc_sfu@1/laws/sdp_rfc_examples src=0ea2d844771dbeb2 sig=b2bbe468b11154ca run
 webrtc_sfu@1/laws/sdp_totality_property src=663202c21826e3ae sig=34de31124321a58f run=c2c0c6612d4cbb79 bug=6bc05837b8c94a60 oracle=96fd3db1c0ac4d07 rows=pending
 webrtc_sfu@1/laws/sdp_write_no_ice_credentials src=b7bbe1d40f5d2e1c sig=eaf02a56bdb49b61 run=c2c0c6612d4cbb79 bug=9691099e65aa7c77 oracle=23847bbbd557caa6 rows=pending
 webrtc_sfu@1/laws/sdp_write_parse_property src=5ffcf6067449ab67 sig=45e793508e1bf984 run=c2c0c6612d4cbb79 bug=057461000f91ca41 oracle=4fbeb753100b1165 rows=pending
-webrtc_sfu@1/laws/service_answers_over_the_room src=31f54c0def625e5c sig=969784915a3bf162 run=1fae34646ea48cfc bug=5cd9251c1d61fe0c oracle=42b0def1a9812cc5 rows=pending
+webrtc_sfu@1/laws/service_answers_over_the_room src=31f54c0def625e5c sig=04118b004f9db4c1 run=1fae34646ea48cfc bug=5cd9251c1d61fe0c oracle=42b0def1a9812cc5 rows=pending
 webrtc_sfu@1/laws/sfu_dtls_fragments_to_the_session_mtu src=6b6491f55320b219 sig=4e3b88a30a45440e run=c2c0c6612d4cbb79 bug=caeb121d21feeb91 oracle=b18b66e71ec207d8 rows=pending
 webrtc_sfu@1/laws/signaling_loss_fails_closed src=db274f887dfd7082 sig=9be0a3b49fca6839 run=c7b2a52baff70a63 bug=1d8c89257f64b087 oracle=1bc13dab3fdd6e00 rows=pending
 webrtc_sfu@1/laws/silent_stream_moves_its_viewers src=13390e7bd8a56c54 sig=c8c95f71db5fcc8c run=c2c0c6612d4cbb79 bug=8f8efcf4d03bed97 oracle=768b2f02a319b188 rows=pending

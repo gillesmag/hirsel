@@ -9,15 +9,15 @@ pub type Account: codec {
     balance: i64
 }
 
-// One field, so its bytes are the list's: the derive's inline put_list path. Both rows
+// One field, so its bytes are the list's: the derive's inline emit_list path. Both rows
 // routes take Account's derived codec; a second Account codec in the program would share
-// put_list[Account] with it and leave the element codec a run-time value.
+// emit_list[Account] with it and leave the element codec a run-time value.
 pub type Ledger: codec {
     accounts: List[Account]
 }
 
-fn floats_encode(x: List[f64], mut out: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_list(x, std.codec.of_f64(), mut out)
+fn floats_encode(x: List[f64], out: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec.emit_list(x, std.codec.of_f64(), out)
 }
 
 fn floats_decode(b: Bytes, mut at: u64) -> Result[List[f64], std.codec.DecodeError] {
@@ -34,8 +34,8 @@ fn floats() -> std.codec.Codec[List[f64]] {
         floats_schema), 4)
 }
 
-fn strings_encode(x: List[String], mut out: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_list(x, std.codec.of_string(), mut out)
+fn strings_encode(x: List[String], out: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec.emit_list(x, std.codec.of_string(), out)
 }
 
 fn strings_decode(b: Bytes, mut at: u64) -> Result[List[String], std.codec.DecodeError] {

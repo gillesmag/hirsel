@@ -1,8 +1,34 @@
 //! Wire operations for the fields of a derived codec.
-use super::{Body, Gen, Ty};
+use super::{Body, Entry, Gen, Ty};
 use std::fmt::Write;
 
 impl<'a> Gen<'a> {
+    pub(super) fn record_encode(&mut self, entries: &'a [Entry<'a>]) -> String {
+        let steps: Vec<_> = entries
+            .iter()
+            .filter(|e| !e.removed)
+            .map(|e| {
+                let code = self.put(&e.ty, &format!("x$.{}", e.name));
+                self.mapped.mark(e.source, code)
+            })
+            .collect();
+        let mut body = String::new();
+        if let Some(size) = self.scalar_record().filter(|&n| n > 0) {
+            // A refused reservation leaves the usual incremental prefix available.
+            writeln!(
+                body,
+                "    {}reserve_hint({size}u64, out$)",
+                self.sink_module()
+            )
+            .unwrap();
+        }
+        body + &Self::sequence(&steps, "    ")
+    }
+    pub(super) fn sink_module(&self) -> String {
+        let package = self.c.strip_suffix("codec.").unwrap_or("");
+        format!("{package}codec_sink.")
+    }
+
     /// Small leaf records have one exact size and need no constructed value to validate.
     pub(super) fn scalar_record(&self) -> Option<u64> {
         let Body::Record(fields) = &self.decl.body else {
@@ -40,17 +66,17 @@ impl<'a> Gen<'a> {
     pub(super) fn put(&mut self, ty: &Ty<'a>, v: &str) -> String {
         let c = self.c;
         let mut stmt = match *ty {
-            Ty::Scalar(x, _) => format!("{c}put_{x}({v}, mut out$)"),
-            Ty::List("u8", _) => format!("{c}put_bytes({v}, mut out$)"),
-            Ty::List(e, source) => format!("{c}put_list({v}, {}, mut out$)", self.of_at(e, source)),
-            Ty::Option(e) => format!("{c}put_option({v}, {}, mut out$)", self.of(e)),
-            Ty::Map(k, w) => format!("{c}put_map({v}, {}, {}, mut out$)", self.of(k), self.of(w)),
-            Ty::Result(t, e) => format!(
-                "{c}put_result({v}, {}, {}, mut out$)",
-                self.of(t),
-                self.of(e)
-            ),
-            Ty::With(t) => format!("{c}put_with({v}, {}, mut out$)", self.of(t)),
+            Ty::Scalar("string", _) => format!("{}write_string({v}, out$)", self.sink_module()),
+            Ty::Scalar("unit", _) => format!("{}unit({v}, out$)", self.sink_module()),
+            Ty::Scalar(x, _) => format!("{}write_{x}({v}, out$)", self.sink_module()),
+            Ty::List("u8", _) => format!("{}write_bytes({v}, out$)", self.sink_module()),
+            Ty::List(e, source) => format!("{c}emit_list({v}, {}, out$)", self.of_at(e, source)),
+            Ty::Option(e) => format!("{c}emit_option({v}, {}, out$)", self.of(e)),
+            Ty::Map(k, w) => format!("{c}emit_map({v}, {}, {}, out$)", self.of(k), self.of(w)),
+            Ty::Result(t, e) => {
+                format!("{c}emit_result({v}, {}, {}, out$)", self.of(t), self.of(e))
+            }
+            Ty::With(t) => format!("{c}emit_with({v}, {}, out$)", self.of(t)),
         };
         if !matches!(*ty, Ty::Scalar(name, _) if name != "string") {
             stmt.push('?');

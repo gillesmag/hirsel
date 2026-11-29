@@ -87,7 +87,7 @@ pre-encoded reader defaults. The `schema_root`, `schema_definition`,
 operations walk that description. [Typed JSON](json.md#json-for-codec-types)
 uses it to prepare its format and passes assembled bytes to `decode`.
 
-**Structural codecs.** Each is `put_list`, `take_list` and `schema_list` (and the Map,
+**Structural codecs.** Each is `emit_list`, `take_list` and `schema_list` (and the Map,
 Option and Result twins) over `of()` of its arguments, which is the code a derived field
 of that type runs. So `of[List[E]]` and a derived `List[E]` field have equal bytes, schema,
 fingerprint and LEAST (law `structural_of`), and `type T: codec via List[E]` derives
@@ -98,9 +98,13 @@ u32 decode sample was 66.74M (Rust 55.74M, 1.20x); this encode-only fix leaves d
 unchanged. See
 [the twin measurement](../../twins/codec/MEASURE.md) for the before/after results.
 
-**Writing a codec by hand.** `make(code.describe(e), code.describe(d), code.describe(w), n)` supplies the parts of a hand-written codec, and `key_make(code.describe(e), code.describe(d), code.describe(w))` those of a key codec. `put_X`/`take_X`,
-`put_with`/`take_with`, `take_via`, and `define`, `record`, `sum`, `via`, `field`,
-`removed_field`, `variant`, `removed_variant` and `close` for the schema are its protocol.
+**Writing a codec by hand.** `make(code.describe(e), code.describe(d), code.describe(w), n)` supplies the parts of a hand-written codec, and `key_make(code.describe(e), code.describe(d), code.describe(w))` those of a key codec. The value encoder has type
+`fn(T, codec.Sink) -> Result[(), codec.EncodeError]`. Pass the sink to
+`codec_sink.write_u64`, `codec_sink.write_string`, and the other fragment writers.
+Use `codec.emit_with` with a component codec, or `emit_list`, `emit_map`, `emit_option`
+and `emit_result` with their element codecs. Decode with `take_X`, `take_with` and
+`take_via`. The schema writer uses `define`, `record`, `sum`, `via`, `field`,
+`removed_field`, `variant`, `removed_variant` and `close`.
 `need` checks that bytes remain, `take_count` bounds a count by the bytes left, `room`
 returns an empty list with room for exactly n elements. Fixed-width scalar
 writers return unit. The encoder and schema-writer callbacks return

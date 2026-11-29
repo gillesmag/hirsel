@@ -355,6 +355,32 @@ def contract_dir_fixture(case_name, host, scratch):
     (host / 'abslink').symlink_to('/etc/passwd')
 
 
+def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc):
+    if name == 'core.compiler:admission':
+        return authority_contract(compiler, runtime, root / 'core', scratch, run, cc)
+    if name != 'codec_refusals:value_determined':
+        return None
+
+    from contract_exec import source_manifest
+    source = root / 'core/std/tests/refusals/codec.hirsel'
+    inputs = scratch / 'codec-refusals.json'
+    inputs.write_text(json.dumps(source_manifest(root, 'std', ['tests', 'refusals', 'codec_checks'], source)))
+    checked = run([str(compiler), 'check', '--source-core', '--inputs', str(inputs),
+                   '--store', str(scratch / 'check-store'), '--json'], capture_output=True)
+    if checked.returncode != 1:
+        return f'codec refusal check exited {checked.returncode}: {checked.stdout!r} {checked.stderr!r}'
+    product = json.loads(checked.stdout)
+    diagnostics = product['diagnostics']
+    expected = [('LANG-11', 'code.describe(old_put)', 'std@1/codec_sink/Sink'),
+                ('SEM-10', 'fn project(', 'a codec via projection must return a field view'),
+                ('SEM-10', 'let mut b: Bytes', 'a codec walk may inspect fields')]
+    if (product['accepted'] or product['incomplete'] or product['resources'] or len(diagnostics) != len(expected)
+            or not all(any(d['rule'] == rule and site in d['primary']['line_text'] and message in d['message']
+                           for d in diagnostics) for rule, site, message in expected)):
+        return f'expected the raw encoder, via projection and scratch helper refusals: {diagnostics!r}'
+    return None
+
+
 def authority_contract(compiler, runtime, libraries, scratch, run, cc=None):
     """Exercise launch-grant and dependency-ceiling refusal for core.compiler."""
     project = scratch / 'authority'

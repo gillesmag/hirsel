@@ -256,10 +256,10 @@ type Account: send {
   tier: u64
 }
 
-fn account_put(a: Account, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-  std.codec.put_u64(a.id, mut b)
-  std.codec.put_u64(a.tier, mut b)
-  std.codec.put_string(a.owner, mut b)
+fn account_put(a: Account, out: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+  std.codec_sink.write_u64(a.id, out)
+  std.codec_sink.write_u64(a.tier, out)
+  std.codec_sink.write_string(a.owner, out)
 }
 
 fn account_take(b: Bytes, mut at: u64) -> Result[Account, std.codec.DecodeError] {

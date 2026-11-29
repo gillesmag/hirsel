@@ -27,8 +27,8 @@ pub fn digest(key: Bytes, args: Bytes) -> Bytes {
     let mut input: Bytes = list.new()
     list.push(mut input, 17u8)
     list.append(mut input, string.as_bytes("hirsel.request.v1"))
-    result.unwrap(std.codec.put_list(key, std.codec.of_u8(), mut input))
-    result.unwrap(std.codec.put_list(args, std.codec.of_u8(), mut input))
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), key, mut input))
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), args, mut input))
     let sum = std.sha256.hash(input)
     let mut out_digest: Bytes = list.new()
     for byte in sum {

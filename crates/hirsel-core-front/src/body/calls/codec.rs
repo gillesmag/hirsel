@@ -1,5 +1,7 @@
 use super::*;
 
+mod walk;
+
 impl Cx<'_, '_, '_> {
     pub(in crate::body) fn is_codec_projection(&self, f: usize) -> bool {
         let [parameter] = self.fd.params.as_slice() else {

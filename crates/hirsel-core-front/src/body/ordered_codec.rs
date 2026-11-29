@@ -155,6 +155,7 @@ impl Emitter {
                 decoded: self.type_row(p, t, decoded)?,
                 written: self.type_row(p, t, protocol.written)?,
                 bytes: self.type_row(p, t, protocol.bytes)?,
+                output: self.type_row(p, t, protocol.output)?,
                 schema: self.type_row(p, t, protocol.schema)?,
                 parts,
             },

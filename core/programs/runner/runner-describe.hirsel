@@ -8,7 +8,7 @@ pub fn describe[G: send, H: shareable + inert + send](r: Registry[G, H], mut out
     }
     std.codec.put_u32(int.truncate(count), mut out)
     for entry in r.t.exported {
-        std.codec.put_with(entry.described, c, mut out)?
+        std.codec.encode(c, entry.described, mut out)?
     }
     Ok(())
 }

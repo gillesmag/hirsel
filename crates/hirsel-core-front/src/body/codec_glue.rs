@@ -11,7 +11,7 @@ mod field;
 pub enum CodecOp {
     /// `() -> Codec[T]`: the maker, the tuple row's codec hook.
     Of,
-    /// The encoder `fn(T, mut Bytes) -> Result[(), EncodeError]`.
+    /// The encoder `fn(T, Sink) -> Result[(), EncodeError]`.
     Encode,
     /// The decoder `fn(Bytes, mut u64) -> Result[T, DecodeError]`.
     Decode,
@@ -53,7 +53,7 @@ const OPS: [CodecOp; 4] = [
 
 /// The rows a tuple codec's operations read, which are its key's arguments in this
 /// order: the tuple, `Codec[T]`, `Result[T, DecodeError]`, `Result[(), EncodeError]`, `Bytes`,
-/// `Schema`, then per component its row, `Codec` and `Result[_, DecodeError]`. Naming the
+/// `Schema`, the output destination, then per component its row, `Codec` and `Result[_, DecodeError]`. Naming the
 /// components keeps their types in the key's closures, where a field alone would not
 /// (a String field is the `seq u8` a Bytes field is).
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -64,6 +64,7 @@ pub struct Rows {
     pub decoded: TypeId,
     pub written: TypeId,
     pub bytes: TypeId,
+    pub output: TypeId,
     pub schema: TypeId,
     pub parts: Vec<Part>,
 }
@@ -82,6 +83,7 @@ impl Rows {
             self.written,
             self.bytes,
             self.schema,
+            self.output,
         ];
         for p in &self.parts {
             xs.extend([p.ty, p.codec, p.decoded]);
@@ -89,7 +91,7 @@ impl Rows {
         xs
     }
     fn from(format: Format, xs: &[TypeId]) -> Option<Self> {
-        let (head, parts) = xs.split_at_checked(6)?;
+        let (head, parts) = xs.split_at_checked(7)?;
         if parts.len() % 3 != 0 {
             return None;
         }
@@ -101,6 +103,7 @@ impl Rows {
             written: head[3],
             bytes: head[4],
             schema: head[5],
+            output: head[6],
             parts: parts
                 .chunks(3)
                 .map(|p| Part {
@@ -170,7 +173,15 @@ impl CodecOp {
         let (params, dest) = match self {
             Self::Of => (vec![], Some(codec)),
             Self::Encode => (
-                vec![env, view(value), out(rows.bytes)],
+                vec![
+                    env,
+                    view(value),
+                    if format == Format::Value {
+                        view(rows.output)
+                    } else {
+                        out(rows.output)
+                    },
+                ],
                 (format == Format::Value).then_some(rows.written),
             ),
             Self::Decode => (
@@ -555,7 +566,7 @@ impl Derive<'_> {
             c,
             AddressBase::Value(bytes),
             &[],
-            scalar_abi::mut_place(&self.module.types, rows.bytes),
+            scalar_abi::mut_place(&self.module.types, rows.output),
         );
         if rows.format == Format::Desc {
             let key = self.part_codec(c, 0)?;
@@ -774,7 +785,7 @@ impl Derive<'_> {
             CodecOp::Encode => (
                 "put_key_desc",
                 vec![part.ty],
-                vec![view(rows.tuple), view(part.codec), out(rows.bytes)],
+                vec![view(rows.tuple), view(part.codec), out(rows.output)],
                 None,
             ),
             CodecOp::Decode => (
@@ -916,6 +927,7 @@ impl Emitter {
                 decoded: decoded_row,
                 written,
                 bytes,
+                output: self.type_row(p, t, protocol.output)?,
                 schema,
                 parts,
             },

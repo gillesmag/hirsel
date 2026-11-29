@@ -385,6 +385,15 @@ migration program. No other codec form exists, and no owner writes bytes. A type
 validates after a derived decode is written `via` a private record that derives its codec,
 as `Range` below.
 
+A value encoder's bytes and typed refusals depend only on its codec and input.
+An authored encoder borrows its inputs and ends its parameter list with a scoped
+append-only `std.codec.Sink`. The checker admits field projections, literals,
+variant matches, scalar comparisons with literals, and calls to fragment writers
+or other checked encoders. A component codec can be a parameter or a fixed codec
+constructed from described functions. A walk propagates a component's refusal
+or returns `Error(CountOverflow(count))` for an unencodable value. No operation
+in the walk observes output length, output capacity or an allocation outcome.
+
 **Revision.** A codec's encoder, decoder and describer are described functions
 ([PROG-9](programs.md#prog-9-code-descriptors)): a hand-made codec is
 `codec.make(code.describe(e), code.describe(d), code.describe(w), least)`, a key codec

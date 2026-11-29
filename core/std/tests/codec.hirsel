@@ -332,14 +332,13 @@ type Mix {
     pair: (u8, bool)
 }
 
-fn mix_encode(x: Mix, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_option(x.tag, codec.of_string(), mut out)?
-    codec.put_result(x.res, codec.of_u16(), codec.of_string(), mut out)?
-    codec.put_map(x.m, codec.of_string(), codec.of_u8(), mut out)?
-    codec.put_list(x.xs, codec.of_i32(), mut out)?
-    let (p0, p1) = x.pair
-    codec.put_u8(p0, mut out)
-    codec.put_bool(p1, mut out)
+fn mix_encode(x: Mix, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec.emit_option(x.tag, codec.of_string(), out)?
+    codec.emit_result(x.res, codec.of_u16(), codec.of_string(), out)?
+    codec.emit_map(x.m, codec.of_string(), codec.of_u8(), out)?
+    codec.emit_list(x.xs, codec.of_i32(), out)?
+    codec_sink.write_u8(x.pair.0, out)
+    codec_sink.write_bool(x.pair.1, out)
     Ok(())
 }
 
@@ -465,10 +464,10 @@ type Row {
     score: i64
 }
 
-fn row_encode(x: Row, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.id, mut out)
-    codec.put_string(x.name, mut out)?
-    codec.put_i64(x.score, mut out)
+fn row_encode(x: Row, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.id, out)
+    codec_sink.write_string(x.name, out)?
+    codec_sink.write_i64(x.score, out)
     Ok(())
 }
 
@@ -498,9 +497,9 @@ fn rows() -> codec.Codec[Row] {
 }
 
 // Version 1: `{ id: u64, name: String }`.
-fn v1_encode(x: Row, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.id, mut out)
-    codec.put_string(x.name, mut out)
+fn v1_encode(x: Row, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.id, out)
+    codec_sink.write_string(x.name, out)
 }
 
 fn v1_schema(mut s: codec.Schema, c: codec.Codec[Row]) -> Result[(), codec.EncodeError] {
@@ -521,9 +520,9 @@ fn rows_v1() -> codec.Codec[Row] {
 }
 
 // `{ name: String, id: u64 }`: the same fields, reordered.
-fn swapped_encode(x: Row, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_string(x.name, mut out)?
-    codec.put_u64(x.id, mut out)
+fn swapped_encode(x: Row, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_string(x.name, out)?
+    codec_sink.write_u64(x.id, out)
     Ok(())
 }
 
@@ -546,10 +545,10 @@ fn rows_swapped() -> codec.Codec[Row] {
 }
 
 // `{ id: u64, note: String, name: String }`: note is "n" in every value written.
-fn noted_encode(x: Row, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.id, mut out)
-    codec.put_string("n", mut out)?
-    codec.put_string(x.name, mut out)
+fn noted_encode(x: Row, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.id, out)
+    codec_sink.write_string("n", out)?
+    codec_sink.write_string(x.name, out)
 }
 
 fn noted_schema(mut s: codec.Schema, c: codec.Codec[Row]) -> Result[(), codec.EncodeError] {
@@ -860,17 +859,17 @@ fn resolution_checks_writer_bytes() -> (u64, u64, u64) {
 // version had Dot and Circle; a later one removed Rect by tombstone.
 type Shape = Dot | Circle(f64) | Rect(u64, u64)
 
-fn shape_encode(x: Shape, mut out: Bytes) -> Result[(), codec.EncodeError] {
+fn shape_encode(x: Shape, out: codec.Sink) -> Result[(), codec.EncodeError] {
     match x {
-        Dot => codec.put_tag(0, mut out),
+        Dot => codec_sink.write_u32(0, out),
         Circle(r) => {
-            codec.put_tag(1, mut out)
-            codec.put_f64(r, mut out)
+            codec_sink.write_u32(1, out)
+            codec_sink.write_f64(r, out)
         }
         Rect(w, h) => {
-            codec.put_tag(2, mut out)
-            codec.put_u64(w, mut out)
-            codec.put_u64(h, mut out)
+            codec_sink.write_u32(2, out)
+            codec_sink.write_u64(w, out)
+            codec_sink.write_u64(h, out)
         }
     }
     Ok(())
@@ -1053,10 +1052,10 @@ type Pair[T] {
     right: T
 }
 
-fn pair_encode_with[T](x: Pair[T], c: codec.Codec[T], mut out: Bytes) -> Result[(),
+fn pair_encode_with[T](x: Pair[T], c: codec.Codec[T], out: codec.Sink) -> Result[(),
     codec.EncodeError] {
-    codec.put_with(x.left, c, mut out)?
-    codec.put_with(x.right, c, mut out)
+    codec.emit_with(x.left, c, out)?
+    codec.emit_with(x.right, c, out)
 }
 
 fn pair_decode_with[T](b: Bytes, mut at: u64, c: codec.Codec[T]) -> Result[Pair[T],
@@ -1080,8 +1079,8 @@ fn pair_schema_with[T](mut s: codec.Schema, c: codec.Codec[T]) -> Result[(), cod
     Ok(())
 }
 
-fn pair_u64_encode(x: Pair[u64], mut out: Bytes) -> Result[(), codec.EncodeError] {
-    pair_encode_with(x, codec.of_u64(), mut out)
+fn pair_u64_encode(x: Pair[u64], out: codec.Sink) -> Result[(), codec.EncodeError] {
+    pair_encode_with(x, codec.of_u64(), out)
 }
 
 fn pair_u64_decode(b: Bytes, mut at: u64) -> Result[Pair[u64], codec.DecodeError] {
@@ -1098,8 +1097,8 @@ fn pairs_u64() -> codec.Codec[Pair[u64]] {
         pair_u64_schema), 16)
 }
 
-fn pair_string_encode(x: Pair[String], mut out: Bytes) -> Result[(), codec.EncodeError] {
-    pair_encode_with(x, codec.of_string(), mut out)
+fn pair_string_encode(x: Pair[String], out: codec.Sink) -> Result[(), codec.EncodeError] {
+    pair_encode_with(x, codec.of_string(), out)
 }
 
 fn pair_string_decode(b: Bytes, mut at: u64) -> Result[Pair[String], codec.DecodeError] {
@@ -1143,9 +1142,10 @@ type TreeFrame {
     left: u64
 }
 
-fn tree_encode(x: Tree, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.label, mut out)
-    codec.put_list(x.kids, trees(), mut out)
+fn tree_encode(x: Tree, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.label, out)
+    codec.emit_list(x.kids, codec.make(code.describe(tree_encode), code.describe(tree_decode),
+        code.describe(tree_schema), 12), out)
 }
 
 fn tree_decode(b: Bytes, mut at: u64) -> Result[Tree, codec.DecodeError] {
@@ -1194,9 +1194,10 @@ fn trees() -> codec.Codec[Tree] {
 }
 
 // An earlier Tree with its fields the other way round, as a writer.
-fn swapped_tree_encode(x: Tree, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_list(x.kids, swapped_trees(), mut out)?
-    codec.put_u64(x.label, mut out)
+fn swapped_tree_encode(x: Tree, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec.emit_list(x.kids, codec.make(code.describe(swapped_tree_encode), code.describe(
+        tree_decode), code.describe(swapped_tree_schema), 12), out)?
+    codec_sink.write_u64(x.label, out)
     Ok(())
 }
 
@@ -1361,9 +1362,9 @@ type Failure {
     why: codec.DecodeError
 }
 
-fn failure_encode(x: Failure, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.at, mut out)
-    codec.put_with(x.why, codec.of_decode_error(), mut out)
+fn failure_encode(x: Failure, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.at, out)
+    codec.emit_with(x.why, codec.of_decode_error(), out)
 }
 
 fn failure_decode(b: Bytes, mut at: u64) -> Result[Failure, codec.DecodeError] {
@@ -1415,10 +1416,6 @@ type Range {
     w: RangeWire
 }
 
-fn wire(r: Range) -> View[RangeWire] in r {
-    view r.w
-}
-
 fn check(take w: RangeWire) -> Result[Range, ()] {
     if w.lo <= w.hi {
         Ok(Range(w))
@@ -1427,9 +1424,9 @@ fn check(take w: RangeWire) -> Result[Range, ()] {
     }
 }
 
-fn range_wire_encode(x: RangeWire, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_u64(x.lo, mut out)
-    codec.put_u64(x.hi, mut out)
+fn range_wire_encode(x: RangeWire, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_u64(x.lo, out)
+    codec_sink.write_u64(x.hi, out)
     Ok(())
 }
 
@@ -1458,8 +1455,9 @@ fn range_wires() -> codec.Codec[RangeWire] {
         range_wire_schema), 16)
 }
 
-fn range_encode(x: Range, mut out: Bytes) -> Result[(), codec.EncodeError] {
-    codec.put_with(wire(x), range_wires(), mut out)
+fn range_encode(x: Range, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec.emit_with(x.w, codec.make(code.describe(range_wire_encode), code.describe(
+        range_wire_decode), code.describe(range_wire_schema), 16), out)
 }
 
 fn range_decode(b: Bytes, mut at: u64) -> Result[Range, codec.DecodeError] {

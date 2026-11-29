@@ -241,3 +241,50 @@ impl Program<'_> {
         }
     }
 }
+
+impl Program<'_> {
+    /// Shared tuple codec signatures. The name index avoids demand-decoding the
+    /// published function prefix just to find the three protocol declarations.
+    pub(crate) fn tuple_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
+        self.tuple_codec_protocol
+            .get_or_init(|| self.codec_protocol("emit_with", "take_with", "schema_of"))
+            .as_ref()
+    }
+
+    pub(crate) fn ordered_codec_protocol(&self) -> Option<&TupleCodecProtocol> {
+        self.ordered_codec_protocol
+            .get_or_init(|| self.codec_protocol("put_key_with", "take_key_with", "schema_key"))
+            .as_ref()
+    }
+
+    fn codec_protocol(&self, put: &str, take: &str, describe: &str) -> Option<TupleCodecProtocol> {
+        let std = |name: &str| {
+            self.index
+                .packages
+                .iter()
+                .filter(|p| self.index.symbols.text(p.name) == "std")
+                .filter_map(|p| {
+                    self.function_id(&DefPath(hirsel_core_ids::ItemPath {
+                        package: hirsel_core_ids::PackageId {
+                            name: "std".into(),
+                            version: self.index.symbols.text(p.version).into(),
+                        },
+                        modules: vec!["codec".into()],
+                        name: name.into(),
+                    }))
+                })
+                .min()
+        };
+        let (take, describe) = (std(take)?, std(describe)?);
+        let fd = &self.fns[take];
+        Some(TupleCodecProtocol {
+            of: fd.path.clone(),
+            bytes: fd.params[0].ty,
+            output: self.fns[std(put)?].params.get(2)?.ty,
+            codec: fd.params[2].ty,
+            decoded: fd.result,
+            written: self.fns[describe].result,
+            schema: self.fns[describe].params[0].ty,
+        })
+    }
+}

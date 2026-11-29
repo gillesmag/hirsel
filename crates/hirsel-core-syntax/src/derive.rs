@@ -1293,13 +1293,13 @@ impl<'a> Gen<'a> {
         let body = match (&decl.via, &decl.body) {
             (Some(v), _) => {
                 let r = self.of(v.wire);
-                format!("    {c}put_with({}(x$), {r}, mut out$)\n", v.to)
+                format!("    {c}emit_with({}(x$), {r}, out$)\n", v.to)
             }
             (None, Body::Record(entries)) => self.record_encode(entries),
             (None, Body::Sum(variants)) => self.sum_encode(variants),
         };
         let header = format!(
-            "fn {name}$encode{generics}(x$: {ty}, mut out$: Bytes) -> Result[(), {c}EncodeError]"
+            "fn {name}$encode{generics}(x$: {ty}, out$: {c}Sink) -> Result[(), {c}EncodeError]"
         );
         self.function(out, &header, &body);
         let body = match (&decl.via, self.group, &decl.body) {
@@ -1337,22 +1337,6 @@ impl<'a> Gen<'a> {
         let body = format!("{lets}    {make}\n");
         self.function(out, &header, &body);
     }
-    fn record_encode(&mut self, entries: &'a [Entry<'a>]) -> String {
-        let steps: Vec<_> = entries
-            .iter()
-            .filter(|e| !e.removed)
-            .map(|e| {
-                let code = self.put(&e.ty, &format!("x$.{}", e.name));
-                self.mapped.mark(e.source, code)
-            })
-            .collect();
-        let mut body = String::new();
-        if let Some(size) = self.scalar_record().filter(|&n| n > 0) {
-            // A refused reservation leaves the usual incremental prefix available.
-            writeln!(body, "    let _ = list.try_reserve(mut out$, {size}u64)").unwrap();
-        }
-        body + &Self::sequence(&steps, "    ")
-    }
     /// The construction, its fields in declared order, each the value its take returns.
     fn record_decode(&mut self, entries: &'a [Entry<'a>]) -> String {
         let args: String = entries
@@ -1370,11 +1354,10 @@ impl<'a> Gen<'a> {
         format!("    Ok({}(\n{args}    ))\n", self.decl.name)
     }
     fn sum_encode(&mut self, variants: &'a [Variant<'a>]) -> String {
-        let c = self.c;
         let mut arms = String::new();
         for (tag, v) in variants.iter().enumerate().filter(|(_, v)| !v.removed) {
             let start = arms.len();
-            let mut steps = vec![format!("{c}put_tag({tag}, mut out$)")];
+            let mut steps = vec![format!("{}write_u32({tag}, out$)", self.sink_module())];
             let binds: Vec<_> = v
                 .payload
                 .iter()

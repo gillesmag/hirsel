@@ -174,8 +174,8 @@ fn test_typed_indexes(c: Clock) -> Result[(), ()] waits {
     }
 }
 
-fn old_put(v: OldAccount, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(v.balance, mut b)
+fn old_put(v: OldAccount, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(v.balance, b)
     Ok(())
 }
 
@@ -195,9 +195,9 @@ fn old_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[OldAccount]) 
     Ok(())
 }
 
-fn new_put(v: NewAccount, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(v.balance, mut b)
-    std.codec.put_u64(v.bonus, mut b)
+fn new_put(v: NewAccount, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(v.balance, b)
+    std.codec_sink.write_u64(v.bonus, b)
     Ok(())
 }
 
@@ -878,11 +878,11 @@ pub fn law_index_refusal(c: Clock) -> bool waits {
     }
 }
 
-fn write_validation_encode(value: u64, mut raw: Bytes) -> Result[(), std.codec.EncodeError] {
+fn write_validation_encode(value: u64, raw: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
     if value == 999 {
         return Error(CountOverflow(4294967296u64))
     }
-    std.codec.put_u64(value, mut raw)
+    std.codec_sink.write_u64(value, raw)
     Ok(())
 }
 

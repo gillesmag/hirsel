@@ -9,8 +9,8 @@ type Old {
     balance: u64
 }
 
-fn old_put(v: Old, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(v.balance, mut b)
+fn old_put(v: Old, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(v.balance, b)
     Ok(())
 }
 
@@ -30,9 +30,9 @@ fn old_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[Old]) -> Resu
     Ok(())
 }
 
-fn new_put(v: New, mut b: Bytes) -> Result[(), std.codec.EncodeError] {
-    std.codec.put_u64(v.balance, mut b)
-    std.codec.put_u64(v.bonus, mut b)
+fn new_put(v: New, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    std.codec_sink.write_u64(v.balance, b)
+    std.codec_sink.write_u64(v.bonus, b)
     Ok(())
 }
 

@@ -1,0 +1,26 @@
+fn write(x: String, out: codec.Sink) -> Result[(), codec.EncodeError] {
+    codec_sink.write_string(x, out)
+}
+
+fn describe(mut s: codec.Schema, _c: codec.Codec[String]) -> Result[(), codec.EncodeError] {
+    codec.schema_string(mut s)
+    Ok(())
+}
+
+// expect: run value_determined() = true
+fn value_determined() -> bool {
+    let c = codec.make(code.describe(write), code.describe(codec.take_string), code.describe(
+        describe), 4)
+    let mut a: Bytes = list.with_capacity(16)
+    let mut b: Bytes = list.with_capacity(32)
+    let left = bound bytes 0 {
+        codec.encode(c, "long", mut a)
+    }
+    let right = bound bytes 0 {
+        codec.encode(c, "long", mut b)
+    }
+    match (left, right) {
+        (Ok(Ok(())), Ok(Ok(()))) => a == b && a == b"\x04\x00\x00\x00long",
+        _ => false
+    }
+}

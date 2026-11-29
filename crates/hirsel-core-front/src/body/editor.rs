@@ -42,6 +42,9 @@ impl Cx<'_, '_, '_> {
         if !self.admit_type(self.fd.callable, self.header) {
             return;
         }
+        if !self.check_codec_walk(body) {
+            return;
+        }
         if self.is_codec_projection(f) && !self.direct_codec_projection(body) {
             self.refuse(
                 "SEM-10",

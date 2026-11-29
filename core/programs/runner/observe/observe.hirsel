@@ -287,7 +287,7 @@ pub fn wire_state() -> State {
 pub fn key(conn: u64, stream: Bytes, p: u64) -> Bytes {
     let mut b: Bytes = list.new()
     std.codec.put_u64(conn, mut b)
-    result.unwrap(std.codec.put_list(stream, std.codec.of_u8(), mut b))
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), stream, mut b))
     std.codec.put_u64(p, mut b)
     b
 }

@@ -1,0 +1,150 @@
+/// A scoped append-only destination for a value codec. Only std can construct it.
+pub opaque scoped type Sink {
+    emit: scoped fn(u64, scoped fn(mut Bytes))
+}
+
+pub fn append[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T, mut out: Bytes) ->
+    Result[(), codec.EncodeError] {
+    let s = Sink(emit: scoped fn(_n: u64, write: scoped fn(mut Bytes)) {
+        write(mut out)
+    })
+    (code.callable(e))(x, s)
+}
+
+// Check the wire width before any narrowing or output admission.
+pub fn checked_count(n: u64) -> Result[u32, codec.EncodeError] {
+    if n > 0xffffffff {
+        return Error(CountOverflow(n))
+    }
+    Ok(int.truncate(n))
+}
+
+pub fn put_count(n: u64, mut out: Bytes) -> Result[(), codec.EncodeError] {
+    let mut bits = checked_count(n)?
+    list.fill(mut out, 4, 0u8)
+    let end = list.len(out)
+    for i in end - 4 .. end {
+        out[i] = int.truncate(bits)
+        bits = bits >> 8
+    }
+    Ok(())
+}
+
+pub fn append_octets(xs: Bytes, mut out: Bytes) {
+    let n = list.len(xs)
+    let mut i: u64 = 0
+    while i < n {
+        let space = list.capacity(out) - list.len(out)
+        if space == 0 {
+            // Growth only where put_byte's push would grow out, by MEM-24 as it does.
+            list.push(mut out, xs[i])
+            i += 1
+        } else {
+            let k = if space < n - i {
+                space
+            } else {
+                n - i
+            }
+            list.append(mut out, list.slice(xs, i, i + k))
+            i += k
+        }
+    }
+}
+
+pub fn unit(x: (), s: Sink) {}
+
+pub fn write_bool(x: bool, s: Sink) {
+    (s.emit)(1, scoped fn(mut b: Bytes) {
+        codec.put_bool(x, mut b)
+    })
+}
+
+pub fn write_char(x: char, s: Sink) {
+    (s.emit)(4, scoped fn(mut b: Bytes) {
+        codec.put_char(x, mut b)
+    })
+}
+
+pub fn write_u8(x: u8, s: Sink) {
+    (s.emit)(1, scoped fn(mut b: Bytes) {
+        codec.put_u8(x, mut b)
+    })
+}
+
+pub fn write_u16(x: u16, s: Sink) {
+    (s.emit)(2, scoped fn(mut b: Bytes) {
+        codec.put_u16(x, mut b)
+    })
+}
+
+pub fn write_u32(x: u32, s: Sink) {
+    (s.emit)(4, scoped fn(mut b: Bytes) {
+        codec.put_u32(x, mut b)
+    })
+}
+
+pub fn write_u64(x: u64, s: Sink) {
+    (s.emit)(8, scoped fn(mut b: Bytes) {
+        codec.put_u64(x, mut b)
+    })
+}
+
+pub fn write_i8(x: i8, s: Sink) {
+    (s.emit)(1, scoped fn(mut b: Bytes) {
+        codec.put_i8(x, mut b)
+    })
+}
+
+pub fn write_i16(x: i16, s: Sink) {
+    (s.emit)(2, scoped fn(mut b: Bytes) {
+        codec.put_i16(x, mut b)
+    })
+}
+
+pub fn write_i32(x: i32, s: Sink) {
+    (s.emit)(4, scoped fn(mut b: Bytes) {
+        codec.put_i32(x, mut b)
+    })
+}
+
+pub fn write_i64(x: i64, s: Sink) {
+    (s.emit)(8, scoped fn(mut b: Bytes) {
+        codec.put_i64(x, mut b)
+    })
+}
+
+pub fn write_f32(x: f32, s: Sink) {
+    (s.emit)(4, scoped fn(mut b: Bytes) {
+        codec.put_f32(x, mut b)
+    })
+}
+
+pub fn write_f64(x: f64, s: Sink) {
+    (s.emit)(8, scoped fn(mut b: Bytes) {
+        codec.put_f64(x, mut b)
+    })
+}
+
+pub fn write_string(x: String, out: Sink) -> Result[(), codec.EncodeError] {
+    let n = checked_count(string.byte_len(x))?
+    write_u32(n, out)
+    (out.emit)(string.byte_len(x), scoped fn(mut b: Bytes) {
+        list.append(mut b, string.as_bytes(x))
+    })
+    Ok(())
+}
+
+pub fn write_bytes(xs: Bytes, out: Sink) -> Result[(), codec.EncodeError] {
+    let n = checked_count(list.len(xs))?
+    write_u32(n, out)
+    (out.emit)(list.len(xs), scoped fn(mut b: Bytes) {
+        append_octets(xs, mut b)
+    })
+    Ok(())
+}
+
+pub fn reserve_hint(n: u64, s: Sink) {
+    (s.emit)(0, scoped fn(mut b: Bytes) {
+        let _ = list.try_reserve(mut b, n)
+    })
+}

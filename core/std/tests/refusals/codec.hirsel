@@ -1,0 +1,52 @@
+// A hand-written encoder that chose five or eight bytes by destination capacity.
+fn old_put(x: (), mut out: Bytes) -> Result[(), codec.EncodeError] {
+    if list.capacity(out) == 16 {
+        codec.put_string("s", mut out)
+    } else {
+        codec.put_string("long", mut out)
+    }
+}
+
+fn read(b: Bytes, mut at: u64) -> Result[(), codec.DecodeError] {
+    let _ = codec.take_string(b, mut at)?
+    Ok(())
+}
+
+fn describe(mut s: codec.Schema, _c: codec.Codec[()]) -> Result[(), codec.EncodeError] {
+    codec.schema_string(mut s)
+    Ok(())
+}
+
+pub fn register() -> codec.Codec[()] {
+    codec.make(code.describe(old_put), code.describe(read), code.describe(describe), 4)
+}
+
+type Spelling: codec via String(to: project, from: restore) {
+    short: String,
+    long: String
+}
+
+fn project(x: Spelling) -> View[String] in x {
+    let mut b: Bytes = list.new()
+    match list.try_reserve(mut b, 64u64) {
+        Ok(()) => view x.long,
+        Error(_) => view x.short
+    }
+}
+
+fn restore(take _text: String) -> Result[Spelling, codec.DecodeError] {
+    Ok(Spelling(short: string.from("s"), long: string.from("long")))
+}
+
+// Moving the scratch allocation into a helper must also fail.
+pub fn write(x: (), out: codec.Sink) -> Result[(), codec.EncodeError] {
+    helper(x, out)
+}
+
+fn helper(x: (), out: codec.Sink) -> Result[(), codec.EncodeError] {
+    let mut b: Bytes = list.new()
+    match list.try_reserve(mut b, 64u64) {
+        Ok(()) => codec_sink.write_string("long", out),
+        Error(_) => codec_sink.write_string("s", out)
+    }
+}
