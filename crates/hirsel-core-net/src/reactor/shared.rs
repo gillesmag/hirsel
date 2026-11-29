@@ -28,7 +28,7 @@ pub(super) struct Member {
 
 impl Member {
     /// A readable or terminal edge of the member whose read half is `key`.
-    pub(super) fn readable(&mut self, key: u64, sets: &mut [Option<Set>]) {
+    fn readable(&mut self, key: u64, sets: &mut [Option<Set>]) {
         if self.receive.is_none() && !self.queued && !self.done {
             self.queued = true;
             sets[self.set as usize]
@@ -41,11 +41,40 @@ impl Member {
 }
 
 #[derive(Default)]
-pub(super) struct Set {
+struct Set {
     /// Read halves to try, oldest edge first.
     ready: VecDeque<u64>,
     #[cfg(target_os = "linux")]
     arrivals: Arc<uring::recv::Arrivals>,
+}
+
+/// Opening the first shared receive installs its edge and teardown code.
+/// Before then the entries are an empty vector with no storage to release.
+#[derive(Default)]
+pub(super) struct Sets {
+    entries: ManuallyDrop<Vec<Option<Set>>>,
+    operations: Option<&'static Operations>,
+}
+
+struct Operations {
+    readable: fn(&mut Member, u64, &mut [Option<Set>]),
+    close_all: fn(&mut Sockets),
+    release_entries: fn(&mut Vec<Option<Set>>),
+}
+
+impl Sets {
+    pub(super) fn readable(&mut self, member: &mut Member, key: u64) {
+        let operations = self.operations.unwrap();
+        (operations.readable)(member, key, &mut self.entries);
+    }
+}
+
+impl Drop for Sets {
+    fn drop(&mut self) {
+        if let Some(operations) = self.operations {
+            (operations.release_entries)(&mut self.entries);
+        }
+    }
 }
 
 /// One take from a shared receive. `key` is the name the socket was added
@@ -76,14 +105,20 @@ fn slot_of(key: u64) -> usize {
 impl Sockets {
     /// A new shared receive with no sockets.
     pub fn shared_open(&mut self) -> u32 {
-        let set = match self.sets.iter().position(Option::is_none) {
+        self.sets.operations = Some(&Operations {
+            readable: Member::readable,
+            close_all: Self::shared_close_all,
+            release_entries: |entries| drop(std::mem::take(entries)),
+        });
+        let entries = &mut self.sets.entries;
+        let set = match entries.iter().position(Option::is_none) {
             Some(set) => set,
             None => {
-                self.sets.push(None);
-                self.sets.len() - 1
+                entries.push(None);
+                entries.len() - 1
             }
         };
-        self.sets[set] = Some(Set::default());
+        entries[set] = Some(Set::default());
         set as u32
     }
 
@@ -97,12 +132,18 @@ impl Sockets {
                 self.shared_remove(key);
             }
         }
-        self.sets[set as usize] = None;
+        self.sets.entries[set as usize] = None;
     }
 
-    pub(super) fn shared_close_all(&mut self) {
-        for set in 0..self.sets.len() {
-            if self.sets[set].is_some() {
+    pub(super) fn close_shared(&mut self) {
+        if let Some(operations) = self.sets.operations {
+            (operations.close_all)(self);
+        }
+    }
+
+    fn shared_close_all(&mut self) {
+        for set in 0..self.sets.entries.len() {
+            if self.sets.entries[set].is_some() {
                 self.shared_close(set as u32);
             }
         }
@@ -128,7 +169,11 @@ impl Sockets {
             let record = self.record(key);
             let (poller, owner) = self.home(record.home);
             if let Backend::Uring(ring) = &poller.backend {
-                let arrivals = self.sets[set as usize].as_ref().unwrap().arrivals.clone();
+                let arrivals = self.sets.entries[set as usize]
+                    .as_ref()
+                    .unwrap()
+                    .arrivals
+                    .clone();
                 member.receive =
                     Some(ring.receive_add(tag, key, record.home, record.fd.clone(), arrivals)?);
                 // The receive reports what arrives; the poll keeps the rest.
@@ -138,7 +183,7 @@ impl Sockets {
         }
         if member.receive.is_none() {
             member.queued = true;
-            self.sets[set as usize]
+            self.sets.entries[set as usize]
                 .as_mut()
                 .unwrap()
                 .ready
@@ -156,7 +201,7 @@ impl Sockets {
             return false;
         };
         if member.queued {
-            let set = self.sets[member.set as usize].as_mut().unwrap();
+            let set = self.sets.entries[member.set as usize].as_mut().unwrap();
             set.ready.retain(|&queued| queued != key);
         }
         #[cfg(target_os = "linux")]
@@ -172,7 +217,10 @@ impl Sockets {
             ring.receive_remove(receive);
             // The ring gives back every buffer it completes from here on, so
             // this drops the socket's last queued arrivals.
-            let arrivals = &self.sets[member.set as usize].as_ref().unwrap().arrivals;
+            let arrivals = &self.sets.entries[member.set as usize]
+                .as_ref()
+                .unwrap()
+                .arrivals;
             let mut dropped = Vec::new();
             arrivals.queue().retain(|arrival| {
                 if arrival.socket == key {
@@ -193,7 +241,7 @@ impl Sockets {
 
     /// Whether a take from `set` would find something to try.
     pub fn shared_pending(&self, set: u32) -> bool {
-        let set = self.sets[set as usize].as_ref().unwrap();
+        let set = self.sets.entries[set as usize].as_ref().unwrap();
         #[cfg(target_os = "linux")]
         if !set.arrivals.queue().is_empty() {
             return true;
@@ -215,7 +263,7 @@ impl Sockets {
     #[cfg(target_os = "linux")]
     fn take_arrival(&mut self, set: u32, out: &mut [u8]) -> Option<SharedTaken> {
         loop {
-            let arrivals = &self.sets[set as usize].as_ref().unwrap().arrivals;
+            let arrivals = &self.sets.entries[set as usize].as_ref().unwrap().arrivals;
             let mut arrival = arrivals.queue().pop_front()?;
             let (poller, owner) = match &self.shared {
                 Some(shared) => (
@@ -283,7 +331,7 @@ impl Sockets {
 
     fn take_ready(&mut self, set: u32, out: &mut [u8]) -> SharedTaken {
         loop {
-            let ready = &mut self.sets[set as usize].as_mut().unwrap().ready;
+            let ready = &mut self.sets.entries[set as usize].as_mut().unwrap().ready;
             let Some(socket) = ready.pop_front() else {
                 return SharedTaken::Empty;
             };

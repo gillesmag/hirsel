@@ -612,7 +612,7 @@ pub struct Sockets {
     /// mc-units-light: registered in the pool's slot pollers as this unit.
     shared: Option<Shared>,
     /// Shared receives, by id.
-    sets: Vec<Option<shared::Set>>,
+    sets: shared::Sets,
 }
 struct Shared {
     unit: u32,
@@ -978,7 +978,7 @@ impl Sockets {
 }
 impl Drop for Sockets {
     fn drop(&mut self) {
-        self.shared_close_all();
+        self.close_shared();
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             let generation = slot.generation;
@@ -987,7 +987,6 @@ impl Drop for Sockets {
                     let tag = Self::registration_tag(self.shared_unit(), index, generation);
                     let _ = self.unregister(&r, tag, r.own_listener);
                 }
-                drop(r);
             }
         }
     }

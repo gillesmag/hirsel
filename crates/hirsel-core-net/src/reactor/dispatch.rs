@@ -6,7 +6,7 @@ use crate::ready::Ready;
 pub(super) struct Edges<'a> {
     pub(super) slots: &'a mut [Slot],
     pub(super) waiting: &'a mut usize,
-    pub(super) sets: &'a mut [Option<shared::Set>],
+    pub(super) sets: &'a mut shared::Sets,
 }
 
 impl Sockets {
@@ -79,7 +79,7 @@ impl Sockets {
             }
             if let Some(member) = r.shared.as_mut() {
                 let key = (u64::from(slot.generation) << 34) | ((index as u64) << 2) | 1;
-                member.readable(key, sets);
+                sets.readable(member, key);
             }
         }
         if (failed || flags.is_writable())
