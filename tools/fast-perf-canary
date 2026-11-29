@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Run the Hirsel performance canary, drain its outbox, or receive a delivery."""
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import secrets
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT,
+                               build_bundle, command, fingerprint, load_plan, measure,
+                               stop_owned)
+from perf_canary_state import (EVENT_ID, RECIPIENTS, RUN_ID, SCHEMA, SHA, Store, atomic_file,
+                              compare, read_json, render, select_candidate, utc, write_json)
+
+BASE = Path.home() / '.local/share/hirsel-perf-canary'
+BRIEFS = Path('/workspace/code/hirsel-briefs')
+SERVICE = 'hirsel-perf-canary'
+MAX_DELIVERY = 8 * 1024 ** 2
+
+
+@contextmanager
+def lock(path, *, blocking=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def clock_budget(clock, start, seconds):
+    return Deadline(clock, start + seconds)
+
+
+def run_id(now, sha, nonce):
+    stamp = datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    return f'{stamp}-{sha or "unknown"}-{nonce}'
+
+
+def checked_sha(sha):
+    if not SHA.fullmatch(sha):
+        raise ValueError('expected a full lowercase commit SHA')
+    return sha
+
+
+def notify_unit(deadline):
+    command(['systemctl', '--user', 'start', '--no-block', f'{SERVICE}-notify.service'],
+            deadline, check=False)
+
+
+def next_main(state):
+    pending = state.get('pending') or {}
+    current = state.get('current') or {}
+    return bool(pending and pending['sha'] != current.get('candidate_sha') and
+                current.get('status') == 'green' and current.get('complete') and not state.get('incident'))
+
+
+def warning_work(state):
+    current = (state.get('current') or {}).get('candidate_sha')
+    return next(((key, job) for key, job in (state.get('warnings') or {}).items()
+                 if job['arms'] and job['sha'] == current), None)
+
+
+def schedule_followup(deadline, nonce):
+    command(['systemd-run', '--user', '--quiet', f'--unit={SERVICE}-continue-{nonce}',
+             '--on-active=2s', f'--timer-property=After={SERVICE}.service',
+             'systemctl', '--user', 'start', '--no-block', f'{SERVICE}-pending.service'],
+            deadline, check=False)
+
+
+class Controller:
+    def __init__(self, root, *, clock=time.monotonic, wall=time.time, git=None, host=Host,
+                 build=None, measurements=measure):
+        self.root = Path(root)
+        self.clock, self.wall = clock, wall
+        self.store = Store(self.root)
+        self.git = git or Git(self.root / 'main')
+        self.host = host
+        self.build = build or self.scoped_build
+        self.measurements = measurements
+        self.active = self.root / 'active.json'
+
+    def new(self, trigger, kind, sha=None):
+        now = self.wall()
+        nonce = secrets.token_hex(6)
+        return dict(id=run_id(now, sha, nonce), nonce=nonce, trigger=trigger, kind=kind, sha=sha,
+                    monotonic=self.clock(), started_epoch=now, started=utc(now),
+                    stage='fetch-select-admit', stages={}, row=None)
+
+    def plan(self):
+        manifest = self.root / 'rows.json'
+        if not manifest.is_file():
+            raise Refused('contract-mismatch', 'trusted Lane 1 rows.json has not been installed')
+        return load_plan(manifest)
+
+    def pending(self):
+        deadline = clock_budget(self.clock, self.clock(), STAGES['fetch-select-admit'])
+        with lock(self.root / 'run.lock') as owned:
+            if not owned:
+                self.coalesced('pending')
+                return False
+            self.recover(deadline)
+            state = self.store.state()
+            green = (state.get('green') or {}).get('sha')
+            tip = checked_sha(self.git.fetch(deadline))
+            history = self.git.first_parent(green, tip, deadline)
+            selection = select_candidate(tip, history, state, 'pending')
+            if not selection and not state.get('bisect') and not state.get('confirmation') and not warning_work(state):
+                return False
+            if selection:
+                saved = state.get('pending')
+                if not saved and selection['sha'] == tip:
+                    self.store.pending(tip, self.wall())
+            try:
+                self.host(self.root, self.root, self.git.checkout).admit(build=True)
+            except Refused:
+                # An admitted run publishes the deferral. Pending checks avoid
+                # repeatedly starting jobs until admission or coverage changes.
+                pending = self.store.state().get('pending') or {}
+                if not pending or self.wall() - pending['since'] < 7200:
+                    return False
+            atomic_file(self.root / 'pending-trigger', b'pending\n')
+        command(['systemctl', '--user', 'start', '--no-block', f'{SERVICE}.service'], deadline)
+        return True
+
+    def coalesced(self, trigger):
+        event = self.new(trigger, 'coalesced')
+        write_json(self.root / 'triggers' / f'{event["id"]}.json',
+                   {'trigger': trigger, 'at': event['started'], 'status': 'coalesced'})
+
+    def supervise(self, trigger, kind, sha, row):
+        start = self.clock()
+        with lock(self.root / 'run.lock') as owned:
+            if not owned:
+                self.coalesced(trigger)
+                return
+            self.recover(clock_budget(self.clock, start, STAGES['fetch-select-admit']))
+            if (self.root / 'pending-trigger').exists() and trigger == 'hourly':
+                (self.root / 'pending-trigger').unlink()
+                trigger = 'pending'
+            receipt = self.new(trigger, kind, sha)
+            receipt['monotonic'] = start
+            receipt['row'] = row
+            write_json(self.active, receipt)
+            worker = subprocess.Popen([sys.executable, Path(__file__).resolve(), '--root', self.root, '_work'],
+                                      start_new_session=True)
+            try:
+                worker.wait(timeout=clock_budget(self.clock, start, WORK_LIMIT).remaining())
+            except (TimeoutError, subprocess.TimeoutExpired):
+                if worker.poll() is None:
+                    process = subprocess.run(['ps', '-o', 'comm=', '-p', str(worker.pid)],
+                                             capture_output=True, text=True, check=False, timeout=1)
+                    if process.stdout.strip().startswith('python'):
+                        os.killpg(worker.pid, signal.SIGKILL)
+                worker.wait(timeout=2)
+            self.recover(clock_budget(self.clock, start, WORK_LIMIT + STAGES['terminate']))
+            tail = clock_budget(self.clock, start, WORK_LIMIT + STAGES['terminate'])
+            if self.store.oldest():
+                notify_unit(tail)
+            state = self.store.state()
+            if next_main(state) or state.get('confirmation') or state.get('bisect') or warning_work(state):
+                schedule_followup(tail, receipt['nonce'])
+
+    def work(self):
+        receipt = read_json(self.active)
+        started = receipt['monotonic']
+        outer = clock_budget(self.clock, started, WORK_LIMIT)
+        failure, reason = None, None
+        rows, observations, host_info, build, contract = [], {}, None, {}, None
+        state = self.store.state()
+        bisect, warning = None, None
+        stage = receipt['stage']
+        enter = started
+        deadline = outer.cap(STAGES[stage])
+        deadline = Deadline(self.clock, min(deadline.end, started + STAGES[stage]))
+        try:
+            tip = checked_sha(self.git.fetch(deadline))
+            green = (state.get('green') or {}).get('sha')
+            successors = self.git.first_parent(green, tip, deadline)
+            original = (state.get('current') or {}).get('candidate_sha')
+            selection = select_candidate(tip, successors, state, receipt['trigger'], receipt['sha'])
+            bisect = state.get('bisect')
+            if receipt['kind'] == 'main' and not selection:
+                if bisect:
+                    selection = {'sha': bisect['sha'], 'distance': None, 'kind': 'bisect'}
+                elif pending_warning := warning_work(state):
+                    key, warning = pending_warning
+                    receipt.update(row=warning['row'], warning_check=key)
+                    selection = {'sha': warning['arms'][0], 'distance': None, 'kind': 'confirmation'}
+            if selection is None:
+                self.active.unlink()
+                return
+            sha = selection['sha']
+            if receipt['kind'] == 'main':
+                receipt['kind'] = selection.get('kind', receipt['kind'])
+            if receipt['kind'] == 'bisect' and bisect and bisect['sha'] == sha:
+                receipt['row'] = bisect['row']
+                state = state | {'green': bisect['reference'], 'anchor': None, 'best': {}}
+                green = bisect['green']
+            interval = self.git.first_parent(green, sha, deadline)
+            receipt.update(id=run_id(receipt['started_epoch'], sha, receipt['nonce']), sha=sha, tip=tip,
+                           distance=len(interval) if interval is not None else None,
+                           range_shas=interval or [], lag=(len(successors) - len(interval)
+                                                         if successors and interval is not None else 0),
+                           pending_sha=tip if sha != tip or selection.get('refuse') else None)
+            if green and interval:
+                receipt['commits'] = self.git.run(deadline, 'log', '--first-parent', '--oneline', f'{green}..{sha}').splitlines()
+            write_json(self.active, receipt)
+            if selection.get('refuse'):
+                raise Refused(selection['refuse'], 'last green is outside the fetched first-parent chain')
+            self.git.clean(deadline)
+            if receipt['kind'] in ('main', 'confirmation') and warning is None:
+                if interval is None:
+                    raise Refused('rewritten-history', 'candidate is outside last green first-parent history')
+                if sha != tip and self.git.first_parent(sha, tip, deadline) is None:
+                    raise Refused('rewritten-history', 'candidate is outside the fetched first-parent history')
+            work = self.root / 'runs' / receipt['id']
+            work.mkdir(parents=True, exist_ok=True)
+            host = self.host(self.root, work, self.git.checkout)
+            host.admit(build=True)
+            self.git.checkout_sha(sha, deadline)
+            plan = self.plan()
+            rows = plan['rows']
+            candidate = self.git.checkout / 'bench/perf-canary/rows.json'
+            driver = candidate.with_name('probes.py')
+            if (not candidate.is_file() or read_json(candidate) != plan or not driver.is_file()
+                    or driver.read_bytes() != (self.root / 'probes.py').read_bytes()):
+                raise Refused('contract-mismatch', 'candidate manifest or probe driver differs from the installed contract')
+            if receipt['row']:
+                rows = [row for row in rows if row['id'] == receipt['row']]
+                if not rows:
+                    raise Refused('contract-mismatch', 'diagnostic row is outside the installed manifest')
+            stage, enter, deadline = self.stage(receipt, stage, enter, 'build', outer)
+            build = self.build(host, work, deadline, rows[0] if receipt['row'] else None)
+            stage, enter, deadline = self.stage(receipt, stage, enter, 'measure', outer)
+            host.admit(build=False)
+            host_info = host.lease()
+            self.pmu(host, work, deadline)
+            contract = fingerprint(plan, host_info, build['provenance'], self.root)
+            if state.get('anchor') and state['anchor']['contract'] != contract:
+                raise Refused('contract-mismatch', 'the host, tools or measurement contract changed')
+            if receipt['kind'] == 'bisect' and bisect and bisect['contract'] != contract:
+                raise Refused('contract-mismatch', 'bisect host or contract changed')
+            observations, receipt['probes'] = self.measurements(host, plan | {'rows': rows}, build, work,
+                                                                 deadline, self.clock)
+            pending = state.get('pending') or {}
+            receipt['coverage_alert'] = (bool(successors and len(successors) > 25) or
+                                         (tip != original and pending and self.wall() - pending['since'] >= 7200))
+        except Refused as error:
+            failure, reason = error.status, str(error)
+        except (TimeoutError, subprocess.TimeoutExpired):
+            failure, reason = 'timeout', f'{stage} deadline' + (f' for {TARGET}' if stage == 'build' else '')
+        except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as error:
+            failure = 'build-failure' if stage == 'build' else 'probe-failure'
+            reason = str(error)
+        if not rows:
+            try:
+                rows = self.plan()['rows']
+            except (Refused, OSError, ValueError, KeyError):
+                pass
+        failed_stage = stage if failure else None
+        stage, enter, deadline = self.stage(receipt, stage, enter, 'publish', outer)
+        against = state if warning is None else state | {'green': None, 'anchor': None, 'best': {}}
+        result = compare(rows, observations, against, contract, failure)
+        if receipt['kind'] == 'bisect' and bisect:
+            result['bisect'] = bisect | self.bisect_interval(result, bisect)
+        if not result['complete'] and receipt.get('tip') and receipt['kind'] == 'main':
+            receipt['pending_sha'] = receipt['tip']
+        pending = state.get('pending') or {}
+        now = self.wall()
+        if pending and now - pending['since'] >= 7200 and pending['sha'] != (state.get('green') or {}).get('sha'):
+            receipt['coverage_alert'] = True
+        receipt['stages'][stage] = self.stage_receipt(stage, enter)
+        report = self.report(receipt, state, now) | result | dict(
+            contract=contract, host=host_info, reason=reason, failed_stage=failed_stage,
+            provenance=build.get('provenance'), execution=build.get('execution'))
+        deadline.remaining()
+        self.store.publish(report)
+        stop_owned(self.root / 'runs' / receipt['id'], deadline)
+        self.active.unlink()
+
+    def stage_receipt(self, stage, enter):
+        return {'limit_s': STAGES[stage], 'elapsed_s': self.clock() - enter}
+
+    def stage(self, receipt, previous, enter, stage, outer):
+        receipt['stages'][previous] = self.stage_receipt(previous, enter)
+        receipt['stage'] = stage
+        write_json(self.active, receipt)
+        return stage, self.clock(), outer.cap(STAGES[stage])
+
+    def report(self, receipt, state, now):
+        green, anchor = state.get('green') or {}, state.get('anchor') or {}
+        pending = state.get('pending') or {}
+        return dict(schema=SCHEMA, epoch=state['epoch'], id=receipt['id'], trigger=receipt['trigger'],
+                    kind=receipt['kind'], tip=receipt.get('tip'), candidate_sha=receipt['sha'],
+                    previous_green_sha=green.get('sha'), pinned_anchor_sha=anchor.get('sha'),
+                    last_green_at=green.get('finished'), distance=receipt.get('distance'),
+                    tip_lag=receipt.get('lag'), pending_sha=receipt.get('pending_sha'),
+                    pending_age_s=now - pending['since'] if pending else 0,
+                    started=receipt['started'], started_epoch=receipt['started_epoch'], finished=utc(now),
+                    duration_s=self.clock() - receipt['monotonic'], stages=receipt['stages'],
+                    probes=receipt.get('probes', {}), oldest_undelivered=self.store.oldest(),
+                    warning_check=receipt.get('warning_check'),
+                    range_shas=receipt.get('range_shas', []), commits=receipt.get('commits', []),
+                    coverage_alert=bool(receipt.get('coverage_alert')))
+
+    def recover(self, deadline):
+        if not self.active.is_file():
+            return
+        receipt = read_json(self.active)
+        work = self.root / 'runs' / receipt['id']
+        stop_owned(work, deadline)
+        tmp = Path('/dev/shm') / f'{SERVICE}-{work.name}'
+        if tmp.is_dir():
+            shutil.rmtree(tmp)
+        final = work / 'canary.json'
+        if final.is_file():
+            report = read_json(final)
+        else:
+            state = self.store.state()
+            try:
+                rows = self.plan()['rows']
+            except (Refused, OSError, ValueError, KeyError):
+                rows = []
+            stage = receipt['stage']
+            result = compare(rows, {}, state, None, 'timeout')
+            receipt['pending_sha'] = receipt.get('tip')
+            report = self.report(receipt, state, self.wall()) | result | dict(
+                reason=f'watchdog finalized an interrupted attempt during {stage}', failed_stage=stage,
+                contract=None, host=None, provenance=None, execution=None)
+        self.store.publish(report)
+        self.active.unlink()
+
+    def scoped_build(self, host, work, deadline, row):
+        scope = host.scope('build')
+        path = work / 'build-request.json'
+        write_json(path, {'checkout': str(self.git.checkout), 'work': str(work), 'deadline': deadline.end, 'row': row})
+        with (work / 'build-stderr').open('wb') as err:
+            inner = Deadline(self.clock, deadline.end - 0.5)
+            process = scope.start([sys.executable, Path(__file__).resolve(), '--root', self.root,
+                                   '_build', '--request', path], inner, err)
+            try:
+                stdout, _ = process.communicate(timeout=inner.remaining())
+                result = json.loads(stdout or '{}')
+                if 'refusal' in result:
+                    raise Refused(result['refusal'], result['reason'])
+                if process.returncode:
+                    raise RuntimeError(f'build service exited {process.returncode}, target {TARGET}')
+                return result
+            finally:
+                scope.stop(deadline)
+                process.wait(timeout=deadline.remaining())
+
+    def pmu(self, host, work, deadline):
+        for cpu in host.config['cpus']:
+            scope = host.scope(f'pmu-{cpu}', cpu)
+            budget = deadline.cap(2)
+            with (work / f'pmu-{cpu}.log').open('w+b') as err:
+                process = scope.start(['perf', 'stat', '--no-big-num', '-x,', '-e', PMU, '--', '/usr/bin/true'],
+                                      Deadline(self.clock, budget.end - 0.5), err)
+                try:
+                    process.communicate(timeout=budget.remaining())
+                    err.seek(0)
+                    counters = [line.split(',') for line in err.read().decode().splitlines()
+                                if f',{PMU},' in line]
+                    if (process.returncode or len(counters) != 1 or len(counters[0]) < 5 or
+                            not counters[0][0].isdigit() or int(counters[0][0]) <= 0 or
+                            counters[0][4] != '100.00'):
+                        raise Refused('pmu-invalid', f'CPU {cpu} PMU could not produce a 100% count')
+                finally:
+                    scope.stop(budget)
+
+    def bisect_interval(self, result, bisect):
+        rule = bisect['finding']['rule']
+        metric = bisect['finding'].get('metric')
+        relevant = any(item['rule'] == rule and item.get('metric') == metric and item.get('severity') != 'warning'
+                       for row in result['rows'] for item in row['findings'])
+        if result['status'] == 'red' and relevant:
+            return {'narrowed': [bisect['green'], bisect['sha']]}
+        if result['complete'] and result['status'] == 'unbaselined':
+            return {'narrowed': [bisect['sha'], bisect['red']]}
+        return {'narrowed': None}
+
+
+def deliver(store, transport, clock=time.monotonic, wall=time.time):
+    deadline = clock_budget(clock, clock(), 30)
+    with lock(store.root / 'notify.lock') as owned:
+        if not owned:
+            return
+        for item in store.deliveries():
+            payload = item
+            if item['type'] == 'run':
+                report = read_json(store.root / 'runs' / item['run'] / 'canary.json')
+                payload = {'type': 'run', 'report': report}
+            transport(payload, deadline.cap(3))
+            store.delivered(item['id'], utc(wall()))
+
+
+def receive(briefs, payload):
+    """The forced command has a single writable root and two envelope types."""
+    canary = briefs / 'fast-perf-canary'
+    with lock(canary / '.receive.lock', blocking=True):
+        if payload['type'] == 'alert':
+            event = payload['id']
+            recipients = payload['recipients']
+            if (not EVENT_ID.fullmatch(event) or not RUN_ID.fullmatch(payload['receipt']) or
+                    recipients not in (list(RECIPIENTS), list(RECIPIENTS[:1]))):
+                raise ValueError('invalid alert identity or recipients')
+            for recipient in recipients:
+                destination = canary / 'alerts' / recipient / f'{event}.json'
+                if destination.exists():
+                    if read_json(destination) != payload:
+                        raise ValueError('alert id already exists with different contents')
+                else:
+                    write_json(destination, payload)
+        elif payload['type'] == 'run':
+            report = payload['report']
+            run = report['id']
+            if (not RUN_ID.fullmatch(run) or report['schema'] != SCHEMA or
+                    report['kind'] not in ('main', 'historical', 'confirmation', 'bisect')):
+                raise ValueError('invalid run identity')
+            region = canary / 'runs' / run
+            destination = region / 'canary.json'
+            if destination.exists() and read_json(destination) != report:
+                raise ValueError('run id already exists with different contents')
+            if not destination.exists():
+                write_json(destination, report)
+            summary = render(report).encode()
+            atomic_file(region / 'CURRENT-CANARY.md', summary)
+            current = briefs / 'CURRENT-CANARY.md'
+            last = None
+            if current.is_file():
+                last = re.search(r'fast-perf-canary/runs/(' + RUN_ID.pattern + r')/canary\.json',
+                                 current.read_text())
+            if report['kind'] == 'main' and (last is None or run >= last[1]):
+                atomic_file(current, summary)
+        else:
+            raise ValueError('unknown delivery type')
+
+
+def acknowledge(briefs, recipient, event):
+    if recipient not in RECIPIENTS or not EVENT_ID.fullmatch(event):
+        raise ValueError('invalid recipient or event')
+    directory = briefs / 'fast-perf-canary' / 'alerts' / recipient
+    if not (directory / f'{event}.json').is_file():
+        raise ValueError('no delivered event for recipient')
+    write_json(directory / 'acknowledged' / f'{event}.json',
+               {'id': event, 'recipient': recipient, 'acknowledged': utc(time.time())})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=BASE)
+    sub = parser.add_subparsers(dest='command', required=True)
+    run = sub.add_parser('run')
+    run.add_argument('--trigger', choices=['hourly', 'manual'], default='hourly')
+    run.add_argument('--kind', choices=['main', 'historical', 'bisect'], default='main')
+    run.add_argument('--sha', type=checked_sha)
+    run.add_argument('--force', action='store_true')
+    run.add_argument('--row')
+    sub.add_parser('pending')
+    sub.add_parser('notify')
+    sub.add_parser('finalize')
+    sub.add_parser('receive')
+    sub.add_parser('_work')
+    build = sub.add_parser('_build')
+    build.add_argument('--request', type=Path, required=True)
+    seed = sub.add_parser('seed')
+    seed.add_argument('receipts', nargs=3)
+    seed.add_argument('--new-epoch', action='store_true')
+    seed.add_argument('--note', required=True)
+    ack = sub.add_parser('ack')
+    ack.add_argument('recipient', choices=RECIPIENTS)
+    ack.add_argument('id')
+    args = parser.parse_args()
+    if args.command == 'receive':
+        if os.environ.get('SSH_ORIGINAL_COMMAND'):
+            raise ValueError('the canary receiver accepts only an empty SSH command')
+        data = sys.stdin.buffer.read(MAX_DELIVERY + 1)
+        if len(data) > MAX_DELIVERY:
+            raise ValueError('delivery too large')
+        receive(BRIEFS, json.loads(data))
+        return
+    if args.command == 'ack':
+        acknowledge(BRIEFS, args.recipient, args.id)
+        return
+    args.root = args.root.resolve()
+    if args.command == '_build':
+        request = read_json(args.request)
+        checkout, work = Path(request['checkout']), Path(request['work'])
+        try:
+            print(json.dumps(build_bundle(checkout, args.root, work,
+                                          Deadline(time.monotonic, request['deadline']), request['row'])))
+        except Refused as error:
+            print(json.dumps(dict(refusal=error.status, reason=str(error))))
+        return
+    controller = Controller(args.root)
+    if args.command == '_work':
+        controller.work()
+    elif args.command == 'run':
+        if args.force != bool(args.sha) or (args.kind != 'main' and not args.sha):
+            parser.error('an explicit SHA requires --force, and diagnostics require an explicit SHA')
+        if args.kind == 'bisect' and not args.row:
+            parser.error('an explicit bisect requires --row')
+        if args.kind != 'bisect' and args.row:
+            parser.error('--row applies to bisect only')
+        controller.supervise('manual' if args.force else args.trigger, args.kind, args.sha, args.row)
+    elif args.command == 'pending':
+        controller.pending()
+    elif args.command == 'notify':
+        destination = read_json(args.root / 'host.json')['receive_ssh']
+        deliver(controller.store, lambda item, deadline: command(
+            ['ssh', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-i', args.root / 'mirror-key',
+             '-o', f'UserKnownHostsFile={args.root / "mirror-known-hosts"}', '-o', 'StrictHostKeyChecking=yes',
+             '-T', destination], deadline, data=json.dumps(item)))
+    elif args.command == 'finalize':
+        with lock(args.root / 'run.lock') as owned:
+            if owned:
+                controller.recover(clock_budget(time.monotonic, time.monotonic(), 5))
+    elif args.command == 'seed':
+        ids = args.receipts
+        if any(not RUN_ID.fullmatch(item) for item in ids):
+            parser.error('invalid receipt id')
+        with lock(args.root / 'run.lock') as owned:
+            if not owned:
+                raise RuntimeError('canary active')
+            reports = [read_json(args.root / 'runs' / item / 'canary.json') for item in ids]
+            controller.store.seed(reports, new_epoch=args.new_epoch, note=args.note)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, KeyError, Refused, subprocess.SubprocessError) as error:
+        print(f'{SERVICE}: {error}', file=sys.stderr)
+        sys.exit(1)

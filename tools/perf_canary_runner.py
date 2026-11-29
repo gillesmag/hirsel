@@ -1,0 +1,547 @@
+"""Host execution and the Lane 1 interface.
+
+Install a reviewed rows.json and probes.py together. rows.json has version 1,
+a contract object, and rows with id, selector, group, oracle, optional fixed
+work, and metrics (each with name, units and rule). The candidate's manifest
+must match this installed manifest. probes.py is the installed driver:
+
+  probes.py stage --bundle PATH --scratch PATH
+      Check the materialized images and emit one JSON object with input/image
+      digests and tool/mount fingerprints.
+  probes.py measure --request PATH
+      The request contains scratch/bundle/checkout paths, CPU, PMU, selectors,
+      phase deadlines and the stage receipt. Emit JSON lines `ready`,
+      `result` (row, state, observed, work, metrics, argv, checksums and
+      optional evidence), and `done`. A result is an oracle-validated receipt.
+      Flush lines immediately. Read one acknowledgement per result on stdin.
+      For Store insert prefixes send cumulative rungs for the same row until
+      the runner acknowledges `stop` or all three rungs finish. The runner
+      retains a proved red from the prefix and marks absent work explicitly.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from configparser import ConfigParser
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+from perf_canary_state import (PRIMARY, SECONDARY, accept_row, digest, read_json, valid_pmu, write_json)
+
+GIB = 1024 ** 3
+TARGET = '//:fast-perf-canary-inputs'
+EXACT = 'cpu_class_exact'
+PMU = 'cpu_core/instructions/u'
+GROUPS = (
+    (('store-insert', 5), ('store-scan-delete', 15), ('awfy', 28), ('langarena-runtime', 32),
+     ('r4', 24), ('r5', 20), ('omap', 14), ('doc', 6), ('vector', 8), ('sdk', 12), ('runner', 22)),
+    (('langarena-cold', 25), ('langarena-edit', 20), ('dev', 115), ('place-density', 23),
+     ('place-churn', 20)),
+)
+DEV_PHASES = {'initial': 50, 'unchanged': 15, 'relink': 50}
+STAGES = {'fetch-select-admit': 8, 'build': 105, 'measure': 205, 'publish': 17, 'terminate': 25}
+WORK_LIMIT = 335
+SERVICE = 'hirsel-perf-canary'
+MEASUREMENT_SLICE = 'hirsel_canary.slice'
+CGROUP = Path('/sys/fs/cgroup')
+
+
+class Refused(Exception):
+    def __init__(self, status, reason):
+        super().__init__(reason)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Deadline:
+    clock: object
+    end: float
+
+    def remaining(self):
+        remaining = self.end - self.clock()
+        if remaining <= 0:
+            raise TimeoutError('deadline reached')
+        return remaining
+
+    def cap(self, seconds):
+        return Deadline(self.clock, min(self.end, self.clock() + seconds))
+
+
+def command(argv, deadline, *, cwd=None, data=None, binary=False, check=True):
+    result = subprocess.run([str(part) for part in argv], input=data, cwd=cwd, check=False,
+                            timeout=deadline.remaining(), capture_output=True, text=not binary)
+    if check and result.returncode:
+        stderr = result.stderr.decode(errors='replace') if binary else result.stderr
+        raise RuntimeError(f'{argv[0]} exited {result.returncode}: {stderr[-2000:].strip()}')
+    return result
+
+
+def cpus(text):
+    result = set()
+    for entry in text.strip().split(','):
+        if not entry:
+            continue
+        low, _, high = entry.partition('-')
+        result.update(range(int(low), int(high or low) + 1))
+    return result
+
+
+def cgroup_populated(path):
+    events = path / 'cgroup.events'
+    return events.is_file() and 'populated 1' in events.read_text().splitlines()
+
+
+def properties(raw):
+    result = {}
+    for pair in raw.split(','):
+        if pair.strip():
+            key, value = map(str.strip, pair.split('=', 1))
+            result[key] = value
+    if 'kiln_executor_runtime' not in result:
+        raise ValueError('missing Kiln runtime property')
+    result[EXACT] = 'fast'
+    return ','.join(f'{key}={value}' for key, value in result.items())
+
+
+def protobuf_fields(payload):
+    """The REAPI capability reply uses varints and length-delimited fields."""
+    def varint(offset):
+        value = 0
+        for shift in range(0, 70, 7):
+            byte = payload[offset]
+            offset += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value, offset
+        raise ValueError('invalid protobuf varint')
+
+    offset = 0
+    while offset < len(payload):
+        field, offset = varint(offset)
+        wire = field & 7
+        if wire == 0:
+            value, offset = varint(offset)
+        elif wire == 2:
+            size, offset = varint(offset)
+            end = offset + size
+            if end > len(payload):
+                raise ValueError('truncated protobuf field')
+            value, offset = payload[offset:end], end
+        else:
+            raise ValueError('unexpected protobuf field type')
+        yield field >> 3, value
+
+
+def execution_properties(raw):
+    if len(raw) < 5:
+        raise ValueError('no REAPI capability response')
+    flag, size = struct.unpack('>BI', raw[:5])
+    if flag or size != len(raw) - 5:
+        raise ValueError('invalid gRPC capability frame')
+    execution = dict(protobuf_fields(raw[5:]))[2]
+    fields = list(protobuf_fields(execution))
+    if (2, 1) not in fields:
+        raise ValueError('remote execution disabled')
+    return sorted(value.decode('ascii') for key, value in fields if key == 4)
+
+
+def check_execution_capability(client, deadline):
+    instance = client['instance_name'].encode()
+    if len(instance) >= 128 or client.get('tls') != 'true':
+        raise ValueError('expected one mutual-TLS Kiln instance')
+    request = bytes([10, len(instance)]) + instance
+    address = client['engine_address'].removeprefix('grpcs://').removeprefix('https://')
+    url = 'https://' + address + '/build.bazel.remote.execution.v2.Capabilities/GetCapabilities'
+    raw = command(['curl', '--silent', '--show-error', '--fail', '--http2', '--noproxy', '*',
+                   '--cacert', client['tls_ca_certs'], '--cert', client['tls_client_cert'],
+                   '-H', 'content-type: application/grpc', '-H', 'te: trailers',
+                   '--data-binary', '@-', url], deadline, data=struct.pack('>BI', 0, len(request)) + request,
+                  binary=True).stdout
+    result = execution_properties(raw)
+    if EXACT not in result:
+        raise Refused('build-failure', f'Kiln does not advertise {EXACT}; no action was submitted')
+    return result
+
+
+def load_plan(path):
+    plan = read_json(path)
+    allowed_groups = {name for core in GROUPS for name, _ in core}
+    rows = plan['rows']
+    if (plan['version'] != 1 or not isinstance(plan['contract'], dict) or not rows or
+            len({row['id'] for row in rows}) != len(rows)):
+        raise ValueError('invalid or empty canary manifest')
+    for row in rows:
+        if (row['group'] not in allowed_groups or not row['id'] or not row['selector'] or
+                row['oracle'] is None or not row['metrics'] or
+                len({metric['name'] for metric in row['metrics']}) != len(row['metrics'])):
+            raise ValueError(f'invalid row {row["id"]}')
+        if row['group'] == 'dev' and row.get('phase') not in DEV_PHASES:
+            raise ValueError(f'missing dev phase for {row["id"]}')
+        if any(metric['rule'] not in PRIMARY.keys() | SECONDARY.keys() | {'scaling'}
+               for metric in row['metrics']):
+            raise ValueError(f'unknown metric rule in {row["id"]}')
+    return plan
+
+
+class Git:
+    def __init__(self, checkout):
+        self.checkout = checkout
+
+    def run(self, deadline, *args):
+        return command(['git', '-C', self.checkout, *args], deadline).stdout.strip()
+
+    def fetch(self, deadline):
+        self.run(deadline, 'fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+        return self.run(deadline, 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}')
+
+    def clean(self, deadline):
+        if self.run(deadline, 'status', '--porcelain=v1', '--untracked-files=all'):
+            raise Refused('dirty-checkout', 'the dedicated checkout has tracked or untracked changes')
+        branch = command(['git', '-C', self.checkout, 'symbolic-ref', '-q', 'HEAD'],
+                         deadline, check=False)
+        if branch.returncode != 1:
+            raise Refused('dirty-checkout', 'the dedicated checkout must be detached')
+
+    def first_parent(self, base, tip, deadline):
+        if not base or base == tip:
+            return []
+        revisions = self.run(deadline, 'rev-list', '--first-parent', tip, f'^{base}').splitlines()
+        oldest = revisions[-1] if revisions else tip
+        parent = command(['git', '-C', self.checkout, 'rev-parse', '--verify', f'{oldest}^1'],
+                         deadline, check=False)
+        if parent.returncode != 0 or parent.stdout.strip() != base:
+            return None
+        return list(reversed(revisions))
+
+    def checkout_sha(self, sha, deadline):
+        self.clean(deadline)
+        self.run(deadline, 'checkout', '--quiet', '--detach', sha)
+        self.clean(deadline)
+        if self.run(deadline, 'rev-parse', 'HEAD') != sha:
+            raise Refused('dirty-checkout', 'checkout SHA did not match the selection')
+
+
+class Host:
+    def __init__(self, root, work, checkout):
+        self.root, self.work, self.checkout = root, work, checkout
+        self.config = read_json(root / 'host.json')
+
+    def admit(self, *, build):
+        memory = re.search(r'^MemAvailable:\s+(\d+) kB$', Path('/proc/meminfo').read_text(), re.M)
+        if (not memory or int(memory[1]) * 1024 < (28 if build else 25) * GIB or
+                os.getloadavg()[0] >= 24 or shutil.disk_usage('/dev/shm').free < 10 * GIB):
+            raise Refused('host-deferred', 'MemAvailable, Buck daemon headroom, load or tmpfs admission')
+        if socket.gethostname() != self.config['hostname'] or self.config['hostname'] != 'bazelbox-05':
+            raise Refused('contract-mismatch', 'controller host changed')
+
+    def lease(self):
+        reserved = set(self.config['reserved'])
+        measured = self.config['cpus']
+        core_pmu = Path('/sys/bus/event_source/devices/cpu_core')
+        siblings = [cpus(Path(f'/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list').read_text())
+                    for cpu in measured]
+        online = cpus(Path('/sys/devices/system/cpu/online').read_text())
+        if (len(measured) != 2 or any(len(pair) != 2 for pair in siblings) or
+                len(reserved) != 4 or set.union(*siblings) != reserved or
+                not reserved.issubset(cpus((core_pmu / 'cpus').read_text()))):
+            raise Refused('contract-mismatch', 'reserved CPU topology changed')
+        for path in CGROUP.iterdir():
+            if not (path / 'cpuset.cpus.effective').is_file() or path.name == MEASUREMENT_SLICE:
+                continue
+            effective = cpus((path / 'cpuset.cpus.effective').read_text())
+            if path.name.endswith(('.slice', '.scope')) and effective & reserved:
+                raise Refused('host-deferred', f'{path.name} can run on measurement CPUs')
+        measured_group = CGROUP / MEASUREMENT_SLICE
+        measured_mask = measured_group / 'cpuset.cpus.effective'
+        executor_mask = CGROUP / 'kiln.slice/kiln-executor.slice/kiln-executor.service/cpuset.cpus.effective'
+        if (not measured_mask.is_file() or cpus(measured_mask.read_text()) != reserved or
+                not executor_mask.is_file() or cpus(executor_mask.read_text()) != online - reserved):
+            raise Refused('host-deferred', 'effective canary or executor mask changed')
+        if ((measured_group / 'memory.max').read_text().strip() != str(8 * GIB) or
+                (measured_group / 'memory.swap.max').read_text().strip() != '0'):
+            raise Refused('host-deferred', 'canary slice memory or swap cap changed')
+        if shutil.disk_usage(self.root).free < 2 * GIB:
+            raise Refused('host-deferred', 'insufficient disk-backed scratch')
+        model = re.search(r'^model name\s*:\s*(.*)$', Path('/proc/cpuinfo').read_text(), re.M)
+        return {'host': socket.gethostname(), 'kernel': os.uname().release,
+                'cpu_model': model[1] if model else None, 'affinity': measured, 'reserved': sorted(reserved),
+                'pmu': PMU, 'scope_memory_bytes': 2 * GIB, 'scope_swap_bytes': 0,
+                'measurements_in_parallel': 2}
+
+    def scope(self, group, cpu=None):
+        return Scope(self.work, group, self.checkout, cpu)
+
+
+class Scope:
+    def __init__(self, work, group, checkout, cpu):
+        self.work = work
+        self.group = group
+        self.checkout = checkout
+        self.cpu = cpu
+        self.name = f'{SERVICE}-{work.name.rsplit("-", 1)[-1]}-{group}.service'
+        self.user = cpu is None
+        self.control = ['systemctl', '--user'] if self.user else ['sudo', '-n', 'systemctl']
+        self.runtime = ['systemd-run', '--user'] if self.user else ['sudo', '-n', 'systemd-run']
+
+    def start(self, argv, deadline, stderr):
+        write_json(scope_journal(self.work) / f'{self.group}.json', {'name': self.name, 'user': self.user})
+        setup = ['--quiet', '--wait', '--pipe', '--service-type=exec', '--unit', self.name,
+                 '--working-directory', str(self.checkout), '-p', 'KillMode=control-group',
+                 '-p', 'TimeoutStopSec=200ms', '-p', f'RuntimeMaxSec={deadline.remaining():.3f}s',
+                 '-p', 'MemorySwapMax=0', '-p', 'NoNewPrivileges=yes',
+                 '--setenv=LC_ALL=C', '--setenv=PYTHONDONTWRITEBYTECODE=1',
+                 '-p', 'ProtectHome=read-only', '-p', 'PrivateMounts=yes']
+        if self.user:
+            cache = self.checkout.parent / 'build-cache'
+            cache.mkdir(exist_ok=True)
+            setup.extend(['-p', 'MemoryMax=8G', '--setenv=XDG_CACHE_HOME=' + str(cache),
+                          '-p', f'ReadWritePaths={self.checkout} {self.work} {cache}'])
+        else:
+            scratch = self.work / self.group
+            if scratch.exists():
+                setup.extend(['-p', f'ReadWritePaths={scratch}'])
+            setup.extend(['--uid', str(os.getuid()), '--slice', MEASUREMENT_SLICE,
+                          '-p', f'AllowedCPUs={self.cpu}', '-p', f'CPUAffinity={self.cpu}',
+                          '-p', 'MemoryMax=2G', '-p', 'AmbientCapabilities=CAP_PERFMON'])
+        return subprocess.Popen([*self.runtime, *setup, '--', *map(str, argv)], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=stderr)
+
+    def result(self, deadline):
+        return command([*self.control, 'show', '-p', 'Result', '--value', self.name],
+                       deadline, check=False).stdout.strip()
+
+    def stop(self, deadline):
+        terminate(self.control, self.name, deadline)
+
+
+def terminate(control, name, deadline):
+    status = command([*control, 'show', '-p', 'ControlGroup', '--value', name], deadline, check=False)
+    group = status.stdout.strip()
+    command([*control, 'stop', name], deadline, check=False)
+    if group.startswith('/') and cgroup_populated(CGROUP / group.lstrip('/')):
+        raise RuntimeError(f'owned cgroup did not empty: {name}')
+
+
+class Pipe:
+    """A partial line never extends the absolute READY/DONE deadline."""
+    def __init__(self, stdout, raw):
+        self.stdout, self.raw = stdout, raw
+        self.pending = bytearray()
+
+    def line(self, deadline):
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.stdout, selectors.EVENT_READ)
+            while b'\n' not in self.pending:
+                if not selector.select(deadline.remaining()):
+                    raise TimeoutError('probe output deadline')
+                data = os.read(self.stdout.fileno(), 65536)
+                if not data:
+                    if self.pending:
+                        raise ValueError('truncated probe result')
+                    return None
+                self.raw.write(data)
+                self.raw.flush()
+                self.pending.extend(data)
+                if len(self.pending) > 1_048_576:
+                    raise ValueError('probe record exceeds 1 MiB')
+        first, _, rest = self.pending.partition(b'\n')
+        self.pending = rest
+        return json.loads(first)
+
+
+def scope_journal(work):
+    return work.parent.parent / 'owned-scopes' / work.name
+
+
+def stop_owned(work, deadline):
+    journal = scope_journal(work)
+    for path in journal.glob('*.json'):
+        unit = read_json(path)
+        name = unit['name']
+        suffix = work.name.rsplit('-', 1)[-1]
+        if not re.fullmatch(rf'{SERVICE}-{suffix}-[a-z0-9-]+\.service', name):
+            raise ValueError('invalid owned scope')
+        control = ['systemctl', '--user'] if unit['user'] else ['sudo', '-n', 'systemctl']
+        terminate(control, name, deadline)
+        path.unlink()
+    if journal.is_dir():
+        journal.rmdir()
+
+
+def run_group(scope, argv, specs, scope_budget, directory, phases=None):
+    observations = {}
+    planned = {row['id']: row for row in specs}
+    stopped_early = set()
+    milestone = 'start'
+    outcome, reason = 'probe-failure', 'probe did not complete'
+    process = None
+    start = scope_budget.clock()
+    inner = Deadline(scope_budget.clock, scope_budget.end - min(0.5, scope_budget.remaining() / 4))
+    raw_path = directory / 'stdout.jsonl'
+    try:
+        with raw_path.open('wb') as raw, (directory / 'stderr').open('wb') as error:
+            process = scope.start(argv, inner, error)
+            with process.stdout, process.stdin:
+                stream = Pipe(process.stdout, raw)
+                deadline = inner
+                remaining_phases = list(phases or {})
+                if remaining_phases:
+                    deadline = inner.cap(phases[remaining_phases[0]])
+                while (message := stream.line(deadline)) is not None:
+                    event = message['event']
+                    if event == 'ready' and milestone == 'start':
+                        milestone = 'ready'
+                    elif event == 'result' and milestone.startswith(('ready', 'result')):
+                        row = message['row']
+                        spec = planned[row]
+                        previous = observations.get(row)
+                        prefix_metric = next((m['name'] for m in spec['metrics'] if m['rule'] == 'scaling'), None)
+                        if previous:
+                            old = previous['metrics'][prefix_metric]
+                            new = message['metrics'][prefix_metric]
+                            if row in stopped_early or not old.items() < new.items():
+                                raise ValueError('duplicate or changed result')
+                        if phases and (not remaining_phases or spec['phase'] != remaining_phases[0]):
+                            raise ValueError('out-of-order dev phase')
+                        message['raw_path'] = str(raw_path)
+                        observations[row] = message
+                        milestone = f'result:{row}'
+                        validated = accept_row(spec, message)
+                        early = scope.group == 'store-insert' and any(
+                            finding['rule'] == 'store-scaling' for finding in validated['findings'])
+                        if early:
+                            stopped_early.add(row)
+                        process.stdin.write(b'stop\n' if early else b'continue\n')
+                        process.stdin.flush()
+                        if remaining_phases and all(r['id'] in observations for r in specs
+                                                   if r['phase'] == remaining_phases[0]):
+                            remaining_phases.pop(0)
+                            if remaining_phases:
+                                deadline = inner.cap(phases[remaining_phases[0]])
+                    elif event == 'done' and milestone.startswith(('ready', 'result')):
+                        milestone = 'done'
+                    else:
+                        raise ValueError(f'unexpected probe event {event} after {milestone}')
+                code = process.wait(timeout=deadline.remaining())
+                if code == 0 and milestone == 'done':
+                    outcome, reason = 'unavailable', 'probe finished without a result for this row'
+                    if stopped_early:
+                        reason = 'Store insert prefix proved a regression'
+                elif code:
+                    status = scope.result(scope_budget)
+                    outcome = {'oom-kill': 'cap-exceeded', 'timeout': 'timeout'}.get(status, 'probe-failure')
+                    reason = f'probe service exited {code}' + (f' ({status})' if status else '')
+    except (TimeoutError, subprocess.TimeoutExpired):
+        outcome, reason = 'timeout', 'probe deadline'
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as error:
+        reason = str(error)
+    finally:
+        if process:
+            scope.stop(scope_budget)
+            process.wait(timeout=scope_budget.remaining())
+    receipt = {'last_milestone': milestone, 'elapsed_s': scope_budget.clock() - start,
+               'reason': reason, 'state': outcome, 'raw_path': str(raw_path)}
+    if outcome != 'unavailable':
+        # A successful oracle before expiry can prove an early Store red, but
+        # a hung teardown cannot supply a completed performance count.
+        observations = {row: message for row, message in observations.items() if row in stopped_early}
+    for row in planned:
+        observations.setdefault(row, receipt | {'row': row})
+    return observations, receipt
+
+
+def build_bundle(checkout, root, work, deadline, row=None):
+    config = ConfigParser(interpolation=None)
+    command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
+    if not config.read(checkout / '.buckconfig.local'):
+        raise Refused('build-failure', 'missing generated Buck2 RE configuration')
+    advertised = check_execution_capability(config['buck2_re_client'], deadline)
+    routing = properties(config['hirsel']['remote_properties'])
+    buck = checkout / '.buck2/bin/buck2'
+    build_target = TARGET if row is None else row['build_target']
+    config_args = ['--target-platforms', '//tools/buck2:release',
+                   '-c', 'hirsel.execution=remote', '-c', f'hirsel.remote_properties={routing}']
+    audit = command([buck, 'cquery', f'deps({build_target})', '--json', '--output-attribute',
+                     '^buck\\.execution_platform$', *config_args], deadline, cwd=checkout).stdout
+    nodes = json.loads(audit)
+    if not nodes or any(not target['buck.execution_platform'].startswith('root//tools/buck2:pool_')
+                        for target in nodes.values()):
+        raise Refused('build-failure', 'an input target resolved outside the Kiln execution platforms')
+    (work / 'execution-platforms.json').write_text(audit)
+    built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output',
+                     *config_args, build_target], deadline, cwd=checkout)
+    (work / 'build-output.json').write_text(built.stdout)
+    outputs = json.loads(built.stdout)
+    if len(outputs) != 1:
+        raise ValueError('expected exactly one materialized bundle')
+    bundle = checkout / next(iter(outputs.values()))
+    if not bundle.exists():
+        raise ValueError('build output missing')
+    trace = command([buck, 'log', 'what-ran', '--format', 'json'], deadline, cwd=checkout).stdout
+    (work / 're-actions.jsonl').write_text(trace)
+    stage = command([sys.executable, root / 'probes.py', 'stage', '--bundle', bundle,
+                     '--scratch', work], deadline, cwd=checkout)
+    inputs = json.loads(stage.stdout)
+    if any(not inputs.get(key) for key in ('inputs', 'images', 'tools', 'mounts')):
+        raise ValueError('materialization omitted required provenance')
+    return {'bundle': str(bundle), 'provenance': inputs,
+            'execution': {'mode': 'remote-only', 'properties': routing,
+                          'capabilities': advertised, 'targets': len(nodes),
+                          'platforms': str(work / 'execution-platforms.json'),
+                          'trace': str(work / 're-actions.jsonl')}}
+
+
+def measure(host, plan, build, work, deadline, clock):
+    observations = {}
+    stages = {}
+    tmp = Path('/dev/shm') / f'{SERVICE}-{work.name}'
+    tmp.mkdir(mode=0o700)
+    root = host.root
+    cpus_for_groups = host.config['cpus']
+
+    def schedule(index):
+        local, timings = {}, {}
+        for group, limit in GROUPS[index]:
+            specs = [row for row in plan['rows'] if row['group'] == group]
+            if not specs:
+                continue
+            scope_budget = deadline.cap(limit)
+            scratch = work / group
+            scratch.mkdir()
+            request = scratch / 'request.json'
+            phases = DEV_PHASES if group == 'dev' else None
+            write_json(request, dict(cpu=cpus_for_groups[index], pmu=PMU, rows=specs, bundle=build['bundle'],
+                                     checkout=str(host.checkout), scratch=str(scratch), tmpfs=str(tmp / str(index)),
+                                     deadline=scope_budget.end, phase_limits=phases,
+                                     native_row_limit_s=10, fixture=plan['contract']))
+            argv = [sys.executable, root / 'probes.py', 'measure', '--request', request]
+            received, timings[group] = run_group(host.scope(group, cpus_for_groups[index]), argv, specs,
+                                                  scope_budget, scratch, phases)
+            local.update(received)
+        return local, timings
+
+    try:
+        for index in range(2):
+            (tmp / str(index)).mkdir()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(schedule, 0)
+            second = executor.submit(schedule, 1)
+            for future in (first, second):
+                results, receipt = future.result()
+                observations.update(results)
+                stages.update(receipt)
+    finally:
+        shutil.rmtree(tmp)
+    return observations, stages
+
+
+def fingerprint(plan, host, provenance, root):
+    return digest({'plan': plan, 'host': host, 'tools': provenance['tools'], 'mounts': provenance['mounts'],
+                   'probe_driver': digest((root / 'probes.py').read_text())})

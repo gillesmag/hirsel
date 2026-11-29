@@ -1,0 +1,568 @@
+"""Trusted comparison, run publication and delivery state for the fast canary."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from fractions import Fraction
+import hashlib
+from itertools import combinations
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+
+SCHEMA = 1
+SHA = re.compile(r'[0-9a-f]{40}')
+RUN_ID = re.compile(r'\d{8}T\d{12}Z-(?:[0-9a-f]{40}|unknown)-[0-9a-f]{12}')
+EVENT_ID = re.compile(r'[0-9a-f]{64}')
+RECIPIENTS = ('verification', 'store-runner')
+RUNGS = (256, 2048, 8192)
+PRIMARY = {'instructions-3': 3, 'instructions-5': 5, 'elf': 0, 'rechecked': 0, 'switches': 10}
+SECONDARY = {'dev-rss': (10, 4096), 'place-rss': (10, 256), 'dev-time': (25, 100_000_000),
+             'throughput': (-20, 0), 'churn-rss': (0, 4096), 'churn-resources': (0, 0)}
+ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'cap-exceeded', 'probe-failure'}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def utc(now):
+    return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='microseconds')
+
+
+def atomic_file(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(temporary, path)
+            sync_dir(path.parent)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_json(path, value):
+    atomic_file(path, (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + '\n').encode())
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def select_candidate(tip, successors, state, trigger, forced=None):
+    """successors is None if the old green is outside the fetched first-parent chain."""
+    if forced:
+        return {'sha': forced, 'distance': None if successors is None else (
+            successors.index(forced) + 1 if forced in successors else 0 if forced == tip and not successors else None)}
+    if successors is None:
+        return {'sha': tip, 'distance': None, 'refuse': 'rewritten-history'}
+    distance = len(successors)
+    incident = state.get('incident')
+    pending = state.get('pending')
+    current = state.get('current') or {}
+    confirmation = state.get('confirmation')
+    if not incident and distance > 25:
+        return {'sha': successors[24], 'distance': 25}
+    if current.get('candidate_sha') == tip and (current.get('settled') or current.get('status') == 'warning'):
+        if confirmation:
+            return {'sha': confirmation['sha'], 'distance': 0, 'kind': 'confirmation'}
+        return None
+    if trigger == 'pending' and not (distance >= 5 or pending or not state.get('green')):
+        return None
+    return {'sha': tip, 'distance': distance}
+
+
+def store_scaling(rungs):
+    return [{'rule': 'store-scaling', 'a': a, 'b': b, 'left': 4 * rungs[b] * a,
+             'right': 5 * rungs[a] * b, 'values': [[rungs[a], a], [rungs[b], b]]}
+            for a, b in combinations(sorted(rungs), 2) if 4 * rungs[b] * a > 5 * rungs[a] * b]
+
+
+def valid_count(value, *, positive=False):
+    return type(value) is int and (not positive or value > 0)
+
+
+def valid_pmu(perf):
+    return (isinstance(perf, dict) and perf.get('event') == 'cpu_core/instructions/u'
+            and DecimalPercent.fullmatch(str(perf.get('active_percent'))) is not None
+            and valid_count(perf.get('value'), positive=True))
+
+
+DecimalPercent = re.compile(r'100(?:\.0+)?')
+
+
+def evidence_for(spec, observed):
+    row = {'row': spec['id'], 'selector': spec['selector'], 'phase_scope': spec['group'],
+           'expected': spec['oracle'], 'units': {metric['name']: metric['units'] for metric in spec['metrics']},
+           'argv': [], 'observed': None, 'work': None, 'events': None, 'checksums': None,
+           'raw_path': None, 'last_milestone': None, 'elapsed_s': None,
+           'metrics': {}, 'comparisons': [], 'findings': [],
+           'state': 'unavailable', 'reason': 'no result received'}
+    if observed:
+        for name in ('argv', 'observed', 'work', 'events', 'checksums', 'raw_path', 'state', 'reason',
+                     'last_milestone', 'elapsed_s'):
+            if name in observed:
+                row[name] = observed[name]
+    return row
+
+
+def accept_row(spec, observed):
+    row = evidence_for(spec, observed)
+    if not observed or row['state'] in ROW_FAILURES:
+        return row
+    if row['state'] != 'ok':
+        return row | {'state': 'probe-failure', 'reason': 'unknown result state'}
+    if digest(row['observed']) != digest(spec['oracle']):
+        row['findings'].append({'rule': 'oracle', 'expected': spec['oracle'], 'observed': row['observed']})
+        return row | {'state': 'correctness-red', 'reason': 'oracle did not match'}
+    if (not valid_count(row['work'], positive=True) or
+            ('work' in spec and row['work'] != spec['work'])):
+        return row | {'state': 'probe-failure', 'reason': 'missing or invalid completed work'}
+    metrics = observed.get('metrics')
+    if not isinstance(metrics, dict):
+        return row | {'state': 'probe-failure', 'reason': 'no metrics received'}
+    for metric in spec['metrics']:
+        name, rule = metric['name'], metric['rule']
+        raw = metrics.get(name)
+        if rule == 'scaling':
+            valid = isinstance(raw, dict) and all(
+                key in map(str, RUNGS) and valid_pmu(value) for key, value in raw.items())
+        elif rule.startswith('instructions-'):
+            valid = valid_pmu(raw)
+        else:
+            valid = valid_count(raw, positive=rule in ('elf', 'throughput'))
+        if not valid:
+            return row | {'state': 'pmu-invalid' if rule == 'scaling' or rule.startswith('instructions-')
+                          else 'probe-failure', 'reason': f'missing or invalid {name}'}
+        if rule == 'scaling':
+            rungs = {int(key): value['value'] for key, value in raw.items()}
+            row['findings'].extend(store_scaling(rungs))
+            row['metrics'].update({f'{name}/{n}': [count, n] for n, count in rungs.items()})
+            row['events'] = raw
+            if len(rungs) != len(RUNGS):
+                row.update(state='unavailable', reason='incomplete Store ladder')
+        elif rule.startswith('instructions-'):
+            row['metrics'][name] = [raw['value'], row['work']]
+            row['events'] = raw
+        else:
+            row['metrics'][name] = [raw, row['work'] if rule in ('throughput', 'switches') else 1]
+    if row['state'] == 'ok':
+        row['reason'] = None
+    return row
+
+
+def comparison(rule, value, reference):
+    before = Fraction(*reference)
+    after = Fraction(*value)
+    delta = after - before
+    if rule.startswith('instructions-') or rule == 'store-cost':
+        limit = PRIMARY[rule] if rule in PRIMARY else 5
+        return 100 * delta > limit * before
+    if rule == 'elf':
+        return delta > 2048
+    if rule == 'rechecked':
+        return delta > 0
+    if rule == 'switches':
+        return delta > 1 and 100 * delta > 10 * before
+    percent, absolute = SECONDARY[rule]
+    if rule == 'throughput':
+        return 100 * after < (100 + percent) * before
+    if rule == 'churn-rss':
+        return after > 0 and delta > absolute
+    if rule == 'churn-resources':
+        return after > 0
+    return delta > absolute and 100 * delta > percent * before
+
+
+def metrics_for(rows, plan):
+    for row, spec in zip(rows, plan, strict=True):
+        for metric in spec['metrics']:
+            name, rule = metric['name'], metric['rule']
+            names = ((f'{name}/{n}', 'store-cost') for n in RUNGS) if rule == 'scaling' else [(name, rule)]
+            for key, comparator in names:
+                if key in row['metrics']:
+                    yield row, f'{row["row"]}/{key}', comparator, row['metrics'][key]
+
+
+def compare(plan, observations, state, contract, failure=None, *, repeat=None):
+    rows = [accept_row(spec, observations.get(spec['id'])) for spec in plan]
+    anchor = state.get('anchor')
+    green = state.get('green')
+    best = state.get('best', {})
+    if anchor and contract is not None and anchor['contract'] != contract:
+        failure = 'contract-mismatch'
+    values = {}
+    rules = {}
+    for row, key, rule, value in metrics_for(rows, plan):
+        values[key], rules[key] = value, rule
+        if failure == 'contract-mismatch':
+            continue
+        references = [('previous-green', green), ('pinned-anchor', anchor)]
+        if rule not in SECONDARY and key in best:
+            references.append(('confirmed-best', best[key]))
+        for label, reference in references:
+            if not reference or key not in reference['values']:
+                continue
+            old = reference['values'][key]
+            delta = Fraction(*value) - Fraction(*old)
+            breach = comparison(rule, value, old)
+            match = {'rule': rule, 'metric': key, 'reference': label, 'sha': reference['sha'],
+                     'value': value, 'reference_value': old, 'delta': [delta.numerator, delta.denominator],
+                     'breach': breach}
+            row['comparisons'].append(match)
+            if breach:
+                if rule == 'switches':
+                    confirmed = repeat and comparison(rule, repeat.get(key, [0, 1]), old)
+                    match['severity'] = 'red' if confirmed else 'warning'
+                else:
+                    match['severity'] = 'warning' if rule in SECONDARY else 'red'
+                row['findings'].append(match)
+    complete = bool(plan) and not failure and all(row['state'] == 'ok' for row in rows)
+    red = any(f.get('severity', 'red') == 'red' for row in rows for f in row['findings'])
+    warning = any(f.get('severity') == 'warning' for row in rows for f in row['findings'])
+    if failure == 'contract-mismatch':
+        verdict = 'contract-mismatch'
+    elif red:
+        verdict = 'red'
+    elif failure:
+        verdict = failure
+    elif not complete:
+        verdict = next((status for status in ('timeout', 'cap-exceeded', 'pmu-invalid', 'probe-failure')
+                        if any(row['state'] == status for row in rows)), 'incomplete')
+    elif warning:
+        verdict = 'warning'
+    else:
+        verdict = 'green' if anchor else 'unbaselined'
+    return dict(status=verdict, complete=complete, rows=rows, values=values, rules=rules,
+                infrastructure=failure)
+
+
+def reference(report):
+    return {'sha': report['candidate_sha'], 'contract': report['contract'], 'values': report['values'],
+            'ids': [report['id']], 'finished': report['finished']}
+
+
+def render(report):
+    rows = report.get('rows', [])
+    first = next((r for r in rows if r['findings'] or r['state'] != 'ok'), None)
+    lines = [f'# Canary {report["status"]}', '',
+             f'Measured SHA: {report.get("candidate_sha") or "unavailable"}',
+             f'Previous green: {report.get("previous_green_sha") or "unavailable"}',
+             f'Tip lag: {report.get("tip_lag", "unknown")}',
+             f'Duration: {report["duration_s"]:.3f} s',
+             f'First failing row: {first["row"] if first else "none"}',
+             f'Last attempt: {report["finished"]}',
+             f'Last complete green: {report.get("last_green_at") or "none"}',
+             f'First-parent distance: {report.get("distance")}',
+             f'Queued tip: {report.get("pending_sha") or "none"}',
+             f'Oldest undelivered event: {report.get("oldest_undelivered") or "none"}',
+             f'[Immutable run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', '']
+    if report.get('reason'):
+        lines.extend([report['reason'], ''])
+    for row in rows:
+        for finding in row['findings']:
+            lines.append(f'- {row["row"]}: {finding["rule"]} {json.dumps(finding, sort_keys=True)}')
+        if row['state'] != 'ok':
+            lines.append(f'- {row["row"]}: {row["state"]} ({row["reason"]})')
+    if report.get('commits'):
+        lines.extend(['', '```text', *report['commits'], '```'])
+    return '\n'.join(lines) + '\n'
+
+
+class Store:
+    """SQLite owns baseline pointers and delivery. Immutable JSON precedes the commit."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.db = self.root / 'state.sqlite3'
+        with self.transaction() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO state VALUES (1, ?)', (json.dumps({'epoch': 1, 'best': {}}),))
+            db.execute('CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY)')
+            db.execute('CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, payload TEXT NOT NULL, '
+                       'since TEXT NOT NULL, delivered TEXT)')
+
+    @contextmanager
+    def transaction(self):
+        db = sqlite3.connect(self.db, timeout=2, isolation_level=None)
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            yield db
+            db.execute('COMMIT')
+        finally:
+            db.close()
+
+    def state(self, db=None):
+        if db is None:
+            with self.transaction() as db:
+                return self.state(db)
+        return json.loads(db.execute('SELECT payload FROM state WHERE id = 1').fetchone()[0])
+
+    def save(self, db, state):
+        db.execute('UPDATE state SET payload = ? WHERE id = 1', (json.dumps(state, allow_nan=False),))
+
+    def pending(self, candidate, now):
+        with self.transaction() as db:
+            state = self.state(db)
+            since = (state.get('pending') or {}).get('since', now)
+            state['pending'] = None if not candidate else {'sha': candidate, 'since': since}
+            self.save(db, state)
+
+    def enqueue(self, db, item, since):
+        db.execute('INSERT OR IGNORE INTO outbox (id, payload, since) VALUES (?, ?, ?)',
+                   (item['id'], json.dumps(item, allow_nan=False), since))
+
+    def oldest(self):
+        with self.transaction() as db:
+            return db.execute('SELECT min(since) FROM outbox WHERE delivered IS NULL').fetchone()[0]
+
+    def deliveries(self):
+        with self.transaction() as db:
+            return [json.loads(payload) for (payload,) in db.execute(
+                'SELECT payload FROM outbox WHERE delivered IS NULL ORDER BY since, rowid')]
+
+    def delivered(self, event, now):
+        with self.transaction() as db:
+            db.execute('UPDATE outbox SET delivered = ? WHERE id = ? AND delivered IS NULL', (now, event))
+
+    def event(self, db, report, key, category, recipients, **detail):
+        event_id = digest([report['epoch'], category, *key])
+        event = {'type': 'alert', 'id': event_id, 'category': category, 'recipients': list(recipients),
+                 'epoch': report['epoch'], 'receipt': report['id'], 'sha': report.get('candidate_sha'),
+                 'range': [report.get('previous_green_sha'), report.get('candidate_sha')], **detail}
+        local = self.root / 'alerts' / f'{event_id}.json'
+        if local.exists():
+            event = read_json(local)
+        else:
+            write_json(local, event)
+        self.enqueue(db, event, report['finished'])
+        return event_id
+
+    def incidents(self, db, state, report):
+        sha, status = report['candidate_sha'], report['status']
+        incident = state.get('incident')
+        if status == 'red':
+            first = incident or {'sha': sha, 'green': report.get('previous_green_sha'), 'events': [],
+                                 'receipt': report['id']}
+            for row in report['rows']:
+                for finding in row['findings']:
+                    if finding.get('severity', 'red') != 'red':
+                        continue
+                    key = [first['sha'], row['row'], finding['rule']]
+                    event_id = digest([report['epoch'], 'product-red', *key])
+                    if event_id in first['events']:
+                        continue
+                    first['events'].append(self.event(db, report, key, 'product-red', RECIPIENTS,
+                                                      row=row['row'], finding=finding))
+                    if not state.get('bisect') and not incident:
+                        commits = report.get('range_shas', [])
+                        if len(commits) > 1:
+                            frozen = (dict(sha=finding['sha'], values={
+                                finding['metric']: finding['reference_value']}) if 'reference' in finding else None)
+                            state['bisect'] = {'sha': commits[(len(commits) - 1) // 2],
+                                               'green': first['green'], 'red': first['sha'],
+                                               'row': row['row'], 'reference': frozen,
+                                               'contract': report['contract'], 'finding': finding}
+            state['incident'] = first
+        elif incident and status == 'green' and report['complete']:
+            self.event(db, report, [incident['receipt']], 'recovery', RECIPIENTS, incident=incident)
+            state['incident'] = None
+        infra = {'timeout', 'pmu-invalid', 'cap-exceeded', 'build-failure', 'probe-failure',
+                 'contract-mismatch', 'rewritten-history', 'dirty-checkout'}
+        stage = report.get('failed_stage')
+        category = report.get('infrastructure') or status
+        if category in infra:
+            self.event(db, report, [sha, category, stage], 'infrastructure', RECIPIENTS[:1],
+                       status=category, stage=stage)
+        if stage is None:
+            for row in report['rows']:
+                if row['state'] in ROW_FAILURES - {'unavailable'} and row['state'] != category:
+                    self.event(db, report, [sha, row['state'], row['row']], 'infrastructure', RECIPIENTS[:1],
+                               status=row['state'], stage='measure', row=row['row'])
+        if report.get('coverage_alert'):
+            pending = state.get('pending') or {}
+            self.event(db, report, [pending.get('since'), sha if not pending else None],
+                       'coverage', RECIPIENTS[:1], tip=report.get('tip'))
+
+    def stage_warnings(self, state, report):
+        if report['kind'] != 'main' or not report['complete']:
+            return
+        if report['status'] == 'green':
+            state.pop('warnings', None)
+            return
+        if report['status'] != 'warning':
+            return
+        jobs = {key: job for key, job in (state.get('warnings') or {}).items()
+                if job['sha'] == report['candidate_sha']}
+        state['warnings'] = jobs
+        for row in report['rows']:
+            for finding in row['findings']:
+                if finding.get('severity') != 'warning':
+                    continue
+                key = digest([report['candidate_sha'], finding['metric'], finding['reference']])
+                if key in jobs:
+                    continue
+                arms = ([report['candidate_sha']] if finding['rule'] == 'switches' else
+                        [finding['sha'], report['candidate_sha']] * 2)
+                jobs[key] = {'row': row['row'], 'sha': report['candidate_sha'],
+                             'origin': report['id'], 'contract': report['contract'], 'finding': finding,
+                             'arms': arms, 'evidence': []}
+
+    def resolve_warning(self, db, state, report):
+        key = report['warning_check']
+        job = (state.get('warnings') or {}).get(key)
+        if not job or not job['arms'] or job['arms'][0] != report['candidate_sha']:
+            return
+        finding = job['finding']
+        value = report['values'].get(finding['metric'])
+        job['arms'].pop(0)
+        job['evidence'].append({'id': report['id'], 'sha': report['candidate_sha'], 'value': value})
+        if not report['complete'] or value is None:
+            job['arms'] = []
+            return
+        if job['arms']:
+            return
+        evidence = job['evidence']
+        if finding['rule'] == 'switches':
+            if comparison('switches', value, finding['reference_value']):
+                incident = state.get('incident')
+                origin = read_json(self.root / 'runs' / job['origin'] / 'canary.json')
+                detail = finding | {'severity': 'red', 'confirmation': evidence[0]}
+                origin['rows'] = [{'row': job['row'], 'findings': [detail]}]
+                origin.update(status='red', infrastructure=None)
+                self.incidents(db, state, origin)
+                if not incident and state.get('incident'):
+                    state['incident']['confirmation'] = report['id']
+        elif all(comparison(finding['rule'], candidate['value'], previous['value'])
+                 for previous, candidate in zip(evidence[::2], evidence[1::2], strict=True)):
+            origin = read_json(self.root / 'runs' / job['origin'] / 'canary.json')
+            self.event(db, origin, [job['sha'], job['row'], finding['metric']], 'confirmed-warning',
+                       RECIPIENTS, row=job['row'], finding=finding, evidence=evidence)
+
+    def promote(self, state, report):
+        anchor = state.get('anchor')
+        if not anchor or not report['complete'] or report['status'] != 'green':
+            return
+        new = reference(report)
+        pending = state.get('confirmation') or {}
+        confirming = pending.get('sha') == new['sha'] and pending.get('receipt') != report['id']
+        next_confirmation = {}
+        for key, value in new['values'].items():
+            rule = report['rules'][key]
+            if rule in SECONDARY:
+                continue
+            old = state['best'][key]
+            threshold = Fraction(*old['values'][key])
+            candidate = Fraction(*value)
+            if rule in ('elf', 'rechecked') and candidate < threshold:
+                state['best'][key] = new | {'values': {key: value}}
+            elif candidate * 100 <= threshold * 99 and candidate < threshold:
+                first = pending.get('values', {}).get(key) if confirming else None
+                if first:
+                    worst = max([first, value], key=lambda item: Fraction(*item))
+                    state['best'][key] = new | {'values': {key: worst},
+                                               'ids': [pending['receipt'], report['id']]}
+                elif rule not in ('elf', 'rechecked'):
+                    next_confirmation[key] = value
+        state['confirmation'] = (dict(sha=new['sha'], receipt=report['id'], values=next_confirmation)
+                                 if next_confirmation else None)
+        if report['kind'] != 'confirmation' or (state.get('green') or {}).get('sha') == new['sha']:
+            state['green'] = new
+
+    def publish(self, report, *, after_json=None):
+        run = self.root / 'runs' / report['id']
+        if not RUN_ID.fullmatch(report['id']):
+            raise ValueError('invalid run id')
+        if (run / 'canary.json').exists():
+            report = read_json(run / 'canary.json')
+        else:
+            write_json(run / 'canary.json', report)
+        if after_json:
+            after_json()
+        atomic_file(run / 'CURRENT-CANARY.md', render(report).encode())
+        with self.transaction() as db:
+            state = self.state(db)
+            new = db.execute('INSERT OR IGNORE INTO attempts VALUES (?)', (report['id'],)).rowcount
+            if new:
+                current = state.get('current') or {}
+                if report['kind'] in ('main', 'confirmation') and report['id'] > current.get('id', ''):
+                    if report['kind'] == 'main':
+                        state['current'] = {'id': report['id'], 'candidate_sha': report['candidate_sha'],
+                                            'status': report['status'], 'complete': report['complete'],
+                                            'settled': (report['status'] in ('red', 'green') and report['complete'])}
+                        if report.get('tip'):
+                            since = (state.get('pending') or {}).get('since', report['started_epoch'])
+                            state['pending'] = (dict(sha=report['pending_sha'], since=since)
+                                                if report.get('pending_sha') else None)
+                    if report['epoch'] == state['epoch']:
+                        if report.get('warning_check'):
+                            self.resolve_warning(db, state, report)
+                        else:
+                            self.incidents(db, state, report)
+                            self.promote(state, report)
+                            self.stage_warnings(state, report)
+                if report['kind'] == 'bisect' and (state.get('bisect') or {}).get('sha') == report['candidate_sha']:
+                    state.pop('bisect', None)
+                self.enqueue(db, {'type': 'run', 'id': f'run:{report["id"]}', 'run': report['id']},
+                             report['finished'])
+                self.save(db, state)
+            current = (state.get('current') or {}).get('id')
+        if current:
+            self.pointer(current)
+        return report
+
+    def pointer(self, current):
+        # A lock on the calling run keeps generation changes in order.
+        destination = self.root / 'current'
+        if destination.is_symlink() and os.readlink(destination) == f'runs/{current}':
+            return
+        temporary = self.root / f'.current-{current}'
+        temporary.unlink(missing_ok=True)
+        temporary.symlink_to(f'runs/{current}')
+        os.replace(temporary, destination)
+        sync_dir(self.root)
+
+    def seed(self, reports, *, new_epoch=False, note):
+        if len(reports) != 3 or len({report['id'] for report in reports}) != 3:
+            raise ValueError('qualification requires three independent receipts')
+        first = reports[0]
+        if any(not r['complete'] or r['contract'] != first['contract'] or
+               r['candidate_sha'] != first['candidate_sha'] or r['status'] not in ('unbaselined', 'green')
+               or r['values'].keys() != first['values'].keys() for r in reports):
+            raise ValueError('qualification requires complete same-SHA, same-contract receipts')
+        pinned = reference(first)
+        pinned.update(ids=[r['id'] for r in reports], note=note, values={})
+        for key, rule in first['rules'].items():
+            samples = sorted((r['values'][key] for r in reports), key=lambda value: Fraction(*value))
+            low, middle, high = (Fraction(*value) for value in samples)
+            if rule in ('elf', 'rechecked') and high != low:
+                raise ValueError(f'{key} must agree exactly')
+            if rule.startswith('instructions-') or rule in ('store-cost', 'switches'):
+                limit = PRIMARY.get(rule, 5)
+                if 200 * (high - low) > limit * low:
+                    raise ValueError(f'{key} exceeded half the primary margin')
+            pinned['values'][key] = samples[1]
+        with self.transaction() as db:
+            state = self.state(db)
+            if bool(state.get('anchor')) != new_epoch:
+                raise ValueError('explicit epoch change required for an existing anchor')
+            if new_epoch:
+                state.setdefault('prior_epochs', []).append({'epoch': state['epoch'], 'anchor': state['anchor']})
+                state = {'epoch': state['epoch'] + 1, 'prior_epochs': state['prior_epochs']}
+            state.update(anchor=pinned, green=pinned, best={
+                key: pinned | {'values': {key: value}} for key, value in pinned['values'].items()
+                if first['rules'][key] not in SECONDARY})
+            self.save(db, state)
