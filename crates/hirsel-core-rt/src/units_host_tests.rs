@@ -1,8 +1,8 @@
 use super::*;
 use crate::units::{
-    Job, here,
+    here,
     launch::launch_planned,
-    now, park,
+    now, one_turn, park,
     plan::{HostEnvelope, ReactorChoice, UntiedPlan},
     running, spawn_job, wake,
 };
@@ -87,7 +87,7 @@ fn run_host_pool_case() {
 }
 
 fn spawn(job: impl FnOnce() + Send + 'static) {
-    assert!(spawn_job(Box::new(job) as Job).is_ok());
+    assert!(spawn_job(one_turn(job)).is_ok());
 }
 
 fn until(mut ready: impl FnMut() -> bool) {

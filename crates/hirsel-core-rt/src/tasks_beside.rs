@@ -49,7 +49,7 @@ pub(crate) unsafe fn run_beside(jobs: &mut [&mut (dyn FnMut() + '_)]) -> bool {
             std::mem::transmute::<*mut (dyn FnMut() + '_), *mut (dyn FnMut() + 'static)>(job)
         };
         let beside = Job(job, &left);
-        if crate::units::spawn_job(Box::new(move || beside.run())).is_err() {
+        if crate::units::spawn_job(crate::units::one_turn(move || beside.run())).is_err() {
             // The directory rejected this reservation before publishing it.
             // SAFETY: this job's memory is exclusively ours by the contract.
             unsafe { (*job)() };

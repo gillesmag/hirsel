@@ -88,6 +88,8 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
+            mounted: 0,
+            vacates: false,
         };
         let mut context = context::new(1 << 20);
         let layout = ValueLayout {

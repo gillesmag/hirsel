@@ -1,13 +1,14 @@
 //! Fund the untied scheduler's resources before it starts any units.
 use super::Unit;
 use hirsel_core_net::{RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
-use hirsel_rt_kernel::fiber::reserve;
 pub(super) use hirsel_rt_kernel::host::envelope::HostEnvelope;
 use hirsel_rt_kernel::host::envelope::{HAS_IO_URING, min_limit};
 
 const KIB: usize = 1024;
 const MIB: usize = KIB * KIB;
 const THREAD_HEADROOM: usize = 4;
+/// The heap-held run of a parked Unit, as the plan charges it.
+const PARKED_RUN_BYTES: usize = 2 * KIB;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReactorChoice {
@@ -45,8 +46,6 @@ pub(super) struct UntiedPlan {
     pub(super) host_idle_ms: u64,
     pub(super) reactor: ReactorPlan,
     pub(super) retained_bytes: usize,
-    pub(super) worker_pair_stock: usize,
-    pub(super) pair_refill_batch: usize,
     pub(super) reclaim_bytes: usize,
     pub(super) reclaim_slots: usize,
     pub(super) ready_scratch_bytes: usize,
@@ -127,7 +126,6 @@ impl UntiedPlan {
         let memory_stack = 256 * KIB;
         let unit_stack = MIB;
         let commit = hirsel_rt_kernel::fiber::commit_for_page(page);
-        let pair_va = unit_stack + reserve() + 2 * page;
         let (reactor, pinned, io_workers) = reactor_plan(w, host, choice)?;
         let fixed_threads = w + 1 + io_workers;
         let occupied = fixed_threads + THREAD_HEADROOM;
@@ -171,9 +169,11 @@ impl UntiedPlan {
             .min(host_thread_capacity)
             .min(memory_threads.unwrap_or(usize::MAX))
             .max(1);
+        // A parked Unit holds no stack (PACK-18): its record and its run's
+        // heap state are all it is charged.
         let physical_units = min_limit(
-            memory_left.map(|m| m / (page + commit + size_of::<Unit>())),
-            address_left.map(|a| a / pair_va),
+            memory_left.map(|m| m / (size_of::<Unit>() + PARKED_RUN_BYTES)),
+            address_left.map(|a| a / (size_of::<Unit>() + PARKED_RUN_BYTES)),
         )
         .unwrap_or(usize::MAX);
         if physical_units < k {
@@ -196,15 +196,6 @@ impl UntiedPlan {
             .clamp(2 * MIB, worker_retention)
             .min(host_retention);
         let retained = retained / page * page;
-        let pair_retained = (unit_stack + page) + (commit + page);
-        let va_stock_total = address_left.map_or(usize::MAX, |a| (a / 4) / pair_va);
-        let mem_stock_total = retained / pair_retained;
-        let worker_pair_stock = (mem_stock_total.min(va_stock_total) / w).min(8);
-        let pair_refill_batch = if worker_pair_stock == 0 {
-            0
-        } else {
-            (worker_pair_stock / 2).clamp(1, 4).min(worker_pair_stock)
-        };
         let reclaim = if retained == 0 {
             0
         } else {
@@ -233,8 +224,6 @@ impl UntiedPlan {
             host_idle_ms: 10_000,
             reactor,
             retained_bytes: retained,
-            worker_pair_stock,
-            pair_refill_batch,
             reclaim_bytes: reclaim,
             reclaim_slots,
             ready_scratch_bytes: 2

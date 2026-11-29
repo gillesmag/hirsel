@@ -174,12 +174,10 @@ fn ready_scratch_uses_byte_bounds() {
 }
 
 fn check_retention_accounting(memory: &Memory) -> usize {
-    let worker_bytes: usize = memory.workers.iter().map(|w| w.lock().unwrap().bytes).sum();
     let shared_bytes = memory.retention.lock().unwrap().used;
     let total = memory.retained_used.load(Ordering::Acquire);
     assert_eq!(
-        total,
-        worker_bytes + shared_bytes,
+        total, shared_bytes,
         "every stocked stack byte must be accounted in retained_used"
     );
     assert!(
@@ -190,268 +188,69 @@ fn check_retention_accounting(memory: &Memory) -> usize {
     total
 }
 
+/// PACK-18: a Unit whose turn ended `Parked` holds no stack, however many
+/// wait, and a wake starts each one's next turn on its own job and state.
 #[test]
-fn stack_pair_admission_charging_and_guard_pages() {
+fn parked_turns_hold_no_stack_and_resume_their_own_state() {
     if crate::test_process::run_isolated(
-        "units::memory::tests::stack_pair_admission_charging_and_guard_pages",
+        "units::memory::tests::parked_turns_hold_no_stack_and_resume_their_own_state",
     ) {
         return;
     }
-    let mut plan = UntiedPlan::derive(
-        1,
-        2,
-        64 * MIB as u64,
-        HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness,
-    )
-    .unwrap();
-    plan.idle_release_ms = 20;
-    // Only recycling contributes retained bytes in this fixture.
-    plan.pair_refill_batch = 0;
-    let pollers = hirsel_core_net::slot_readiness_pollers(2, here).unwrap();
-    let status = launch_planned(
-        plan,
-        pollers,
-        &|| {
-            let pool = super::super::pool();
-            let memory = &pool.memory;
-            let page = hirsel_rt_kernel::extent::page_bytes();
-            let pair_bytes = memory.pair_retained_bytes();
-
-            // The initial root unit already has both guarded stacks admitted
-            // before dispatch, charged to itself and not to retention.
-            let owner = super::super::running().unwrap();
-            // SAFETY: this worker exclusively runs `owner`.
-            let admitted = unsafe { &*owner.stack.get() };
-            let unit_stack = admitted.unit.as_ref().expect("unit stack admitted");
-            let root_stack = admitted.root.as_ref().expect("root task stack admitted");
-            let (u_lo, u_hi) = unit_stack.guard_bounds();
-            assert_eq!(u_hi - u_lo, page, "unit stack must keep its guard page");
-            let (t_lo, t_hi, _) = root_stack.bounds();
-            assert_eq!(
-                t_hi - t_lo,
-                page,
-                "root task stack must keep its guard page"
-            );
-            assert_eq!(admitted.charged_bytes, pair_bytes);
-            assert_eq!(memory.admitted_bytes.load(Ordering::Acquire), pair_bytes);
-            assert_eq!(check_retention_accounting(memory), 0);
-
-            // Spawn 8 helpers and hold them until all are admitted and running.
-            let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-            let entered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for _ in 0..8 {
-                let hold = hold.clone();
-                let entered = entered.clone();
-                assert!(
-                    super::super::spawn_job(Box::new(move || {
-                        let me = super::super::running().unwrap();
-                        // SAFETY: this worker exclusively runs `me`.
-                        let s = unsafe { &*me.stack.get() };
-                        assert!(s.unit.is_some() && s.root.is_some());
-                        assert_eq!(s.charged_bytes, pair_bytes);
-                        if entered.fetch_add(1, Ordering::AcqRel) + 1 == 8 {
-                            super::super::wake(owner);
-                        }
-                        while hold.load(Ordering::Acquire) {
-                            super::super::park(Some(super::super::now() + 1_000_000));
-                        }
-                    }))
-                    .is_ok()
-                );
-            }
-            while entered.load(Ordering::Acquire) < 8 {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            // All 9 live units are charged for their admitted pairs; stocked pairs
-            // remain accounted against retained_bytes.
-            assert_eq!(
-                memory.admitted_bytes.load(Ordering::Acquire),
-                9 * pair_bytes
-            );
-            // No worker is moving pairs while all helpers hold their stacks.
-            // Sample on the memory thread to serialize with idle purging.
-            memory.map(move || check_retention_accounting(memory));
-
-            hold.store(false, Ordering::Release);
-            // After::Done recycles the stacks before retiring the live unit.
-            while super::super::LIVE.load(Ordering::Acquire) != 1 {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            assert_eq!(memory.admitted_bytes.load(Ordering::Acquire), pair_bytes);
-            memory.map(move || check_retention_accounting(memory));
-            let peak = memory.retained_peak.load(Ordering::Acquire);
-            assert!(peak > 0, "recycled pairs should enter worker/shared stock");
-            assert!(peak <= memory.plan.retained_bytes);
-
-            // Idle purge must drain per-worker stocks as well as shared retention.
-            super::super::park(Some(super::super::now() + 200_000_000));
-            assert_eq!(memory.map(move || check_retention_accounting(memory)), 0);
-            assert!(!memory.has_retained());
-            0
-        },
-        0,
-    )
-    .unwrap();
-    assert_eq!(status, 0);
-}
-
-#[test]
-fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
-    if crate::test_process::run_isolated(
-        "units::memory::tests::batched_refill_coalescing_and_cross_unit_stack_scrub",
-    ) {
-        return;
-    }
-    let plan = UntiedPlan::derive(
-        1,
-        2,
-        128 * MIB as u64,
-        HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness,
-    )
-    .unwrap();
-    let pollers = hirsel_core_net::slot_readiness_pollers(2, here).unwrap();
-    let status = launch_planned(
-        plan,
-        pollers,
-        &|| {
-            use crate::tasks::run_root;
-            use hirsel_rt_kernel::Context;
-            use hirsel_rt_kernel::tasks::SchedulerProvider;
-            const SENTINEL: u64 = 0xDEAD_BEEF_CAFE_BABE;
-
-            unsafe extern "C" fn scribble_deep(
-                _: *mut Context,
-                out: *mut u8,
-                input: *mut u8,
-            ) -> u8 {
-                // Grow the root task stack well past COMMIT, inspect deep slot,
-                // then write SENTINEL when mode == 0.
-                let mode = unsafe { *input };
-                let (base, guard_end, top) = hirsel_rt_kernel::fiber::guarded();
-                assert!(guard_end > base && top > guard_end);
-                let deep = std::ptr::with_exposed_provenance_mut::<u64>(top - 512 * 1024);
-                // SAFETY: inside the active guarded stack reservation; fault
-                // handler commits the page on touch.
-                let seen = unsafe {
-                    let v = deep.read_volatile();
-                    if mode == 0 {
-                        deep.write_volatile(SENTINEL);
-                    }
-                    v
+    const UNITS: usize = 50_000;
+    static PARKED: AtomicUsize = AtomicUsize::new(0);
+    static ENDED: AtomicUsize = AtomicUsize::new(0);
+    static UNIT: [std::sync::atomic::AtomicPtr<crate::units::Unit>; UNITS] =
+        [const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; UNITS];
+    static SENT: [std::sync::atomic::AtomicU64; UNITS] =
+        [const { std::sync::atomic::AtomicU64::new(0) }; UNITS];
+    static ANSWER: [std::sync::atomic::AtomicU64; UNITS] =
+        [const { std::sync::atomic::AtomicU64::new(0) }; UNITS];
+    let until = |ready: &dyn Fn() -> bool| {
+        let limit = crate::units::now() + 60_000_000_000;
+        while !ready() {
+            assert!(crate::units::now() < limit);
+            crate::units::park(Some(crate::units::now() + 1_000_000));
+        }
+    };
+    run(plan(), || {
+        let memory = &super::super::pool().memory;
+        for i in 0..UNITS {
+            // Each Unit keeps 1 KiB of its own across the park.
+            let mut live = Some(vec![(i % 251) as u8; 1024]);
+            let job: crate::units::Job = Box::new(move || {
+                let Some(kept) = live.take_if(|_| !UNIT[i].load(Ordering::Acquire).is_null())
+                else {
+                    let me = std::ptr::from_ref(crate::units::running().unwrap()).cast_mut();
+                    UNIT[i].store(me, Ordering::Release);
+                    PARKED.fetch_add(1, Ordering::AcqRel);
+                    return crate::tasks::Turn::Parked(None);
                 };
-                unsafe { out.cast::<u64>().write(seen) };
-                0
-            }
-
-            let pool = super::super::pool();
-            let memory = &pool.memory;
-            let owner = super::super::running().unwrap();
-            let pair_bytes = memory.pair_retained_bytes();
-            let committed_fresh =
-                hirsel_rt_kernel::fiber::commit_for_page(hirsel_rt_kernel::extent::page_bytes())
-                    + hirsel_rt_kernel::extent::page_bytes();
-
-            // Wave 1: 16 cold helpers grow their root task stacks deep and exit.
-            let done1 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for _ in 0..16 {
-                let done1 = done1.clone();
-                assert!(
-                    super::super::spawn_job(Box::new(move || {
-                        let mut ctx = context::with_unit_heap(MIB as u64, context::default_keys());
-                        hirsel_rt_kernel::causes::task_start(&mut ctx).unwrap();
-                        let mut mode = 0u8;
-                        let mut seen = u64::MAX;
-                        // SAFETY: pinned local operands.
-                        let failed = unsafe {
-                            run_root(
-                                &mut ctx,
-                                scribble_deep,
-                                &mut mode,
-                                (&raw mut seen).cast(),
-                                1,
-                                8,
-                                SchedulerProvider::default(),
-                            )
-                        };
-                        assert_eq!(failed, 0);
-                        assert_eq!(seen, 0);
-                        // Root stack returned trimmed to its unit before After::Done.
-                        let me = super::super::running().unwrap();
-                        // SAFETY: exclusive unit access.
-                        let s = unsafe { &*me.stack.get() };
-                        assert_eq!(s.root.as_ref().unwrap().committed_bytes(), committed_fresh);
-                        if done1.fetch_add(1, Ordering::AcqRel) + 1 == 16 {
-                            super::super::wake(owner);
-                        }
-                    }))
-                    .is_ok()
-                );
-            }
-            while done1.load(Ordering::Acquire) < 16 {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            while memory.admitted_bytes.load(Ordering::Acquire) > pair_bytes {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            let peak_q = memory.work.lock().unwrap().trace.map_queue_peak;
-            assert!(
-                peak_q <= 16,
-                "coalesced refill queue must stay bounded, saw peak={peak_q}"
+                let sum: u64 = kept.iter().map(|&b| u64::from(b)).sum();
+                ANSWER[i].store(SENT[i].load(Ordering::Acquire) + sum, Ordering::Release);
+                ENDED.fetch_add(1, Ordering::AcqRel);
+                crate::tasks::Turn::Done
+            });
+            assert!(crate::units::spawn_job(job).is_ok());
+        }
+        // Only the root, which runs this body, is left on a stack.
+        until(&|| {
+            PARKED.load(Ordering::Acquire) == UNITS
+                && memory.turn_stacks.load(Ordering::Acquire) == 1
+        });
+        for i in 0..UNITS {
+            SENT[i].store(7 * i as u64 + 1, Ordering::Release);
+            // SAFETY: Unit records are never freed.
+            crate::units::wake(unsafe { &*UNIT[i].load(Ordering::Acquire) });
+        }
+        until(&|| ENDED.load(Ordering::Acquire) == UNITS);
+        for i in 0..UNITS {
+            assert_eq!(
+                ANSWER[i].load(Ordering::Acquire),
+                7 * i as u64 + 1 + 1024 * (i % 251) as u64
             );
-            check_retention_accounting(memory);
-
-            // Wave 2: reuse stocked pairs across new units; deep stack memory
-            // must read zero (trimmed/scrubbed) and reuse must hit worker stock.
-            let done2 = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for _ in 0..8 {
-                let done2 = done2.clone();
-                assert!(
-                    super::super::spawn_job(Box::new(move || {
-                        let mut ctx = context::with_unit_heap(MIB as u64, context::default_keys());
-                        hirsel_rt_kernel::causes::task_start(&mut ctx).unwrap();
-                        let mut mode = 1u8;
-                        let mut seen = u64::MAX;
-                        // SAFETY: pinned local operands.
-                        let failed = unsafe {
-                            run_root(
-                                &mut ctx,
-                                scribble_deep,
-                                &mut mode,
-                                (&raw mut seen).cast(),
-                                1,
-                                8,
-                                SchedulerProvider::default(),
-                            )
-                        };
-                        assert_eq!(failed, 0);
-                        assert_eq!(
-                            seen, 0,
-                            "reused root stack leaked grown pages from a prior unit"
-                        );
-                        if done2.fetch_add(1, Ordering::AcqRel) + 1 == 8 {
-                            super::super::wake(owner);
-                        }
-                    }))
-                    .is_ok()
-                );
-            }
-            while done2.load(Ordering::Acquire) < 8 {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            while memory.admitted_bytes.load(Ordering::Acquire) > pair_bytes {
-                super::super::park(Some(super::super::now() + 1_000_000));
-            }
-            let hits: usize = memory.workers.iter().map(|w| w.lock().unwrap().hits).sum();
-            assert!(hits > 0, "wave 2 must hit per-worker stack-pair stock");
-            check_retention_accounting(memory);
-            0
-        },
-        0,
-    )
-    .unwrap();
-    assert_eq!(status, 0);
+        }
+    });
 }
 
 #[test]

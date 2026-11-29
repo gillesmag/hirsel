@@ -25,7 +25,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
             if unsafe { h.inbox.0.owner_side() }.seal_taken {
                 break;
             }
-            if tasks::park_unit_alone(tasks::current_task(), || false) {
+            if tasks::park_unit_alone(tasks::current_task(), false, || false) {
                 spun = true;
                 continue;
             }
@@ -312,7 +312,7 @@ unsafe fn conn_receive<const REC: bool>(
                 tasks::event(tasks::RECEIVE, event_object, CHANNEL_EMPTY);
                 return out(3, 0, 0);
             }
-            if tasks::park_unit_alone(task, || (*unit).ctx.port.spin_before_park(None)) {
+            if tasks::park_unit_alone(task, REC, || (*unit).ctx.port.spin_before_park(None)) {
                 spun = true;
                 continue;
             }

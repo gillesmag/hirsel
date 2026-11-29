@@ -305,6 +305,10 @@ struct Scheduler {
     stacks: crate::units::Stock,
     spare_task: Option<Storage>,
     idle: *mut u8,
+    /// Tasks that hold a stack. At zero the run has nothing on any stack.
+    mounted: usize,
+    /// A pooled run whose turns leave the dispatcher on a park (PACK-18).
+    vacates: bool,
     timers: TimerHeap<Task>,
     all: *mut Task,
     next: u64,
@@ -694,31 +698,38 @@ impl Scheduler {
         }
     }
 
-    fn idle(&mut self) {
+    /// Wait for something to run. With `vacate`, a pooled run that holds no
+    /// stack returns its park deadline instead of parking here: the caller
+    /// leaves the dispatcher and [`Scheduler::after_idle_park`] runs when the
+    /// Unit is next entered.
+    fn idle(&mut self, vacate: bool) -> Option<Option<u64>> {
         if hirsel_rt_kernel::run_stop::is_ended()
             || self.readies.has_pending()
             || !self.cancels.is_empty()
         {
-            return;
+            return None;
         }
         let deadline = self.timers.deadline();
         if deadline.is_none() && !self.has_outside_wait() {
             match self.quiet() {
-                hirsel_rt_kernel::readiness::quiescence::Decision::Run => return self.active(),
+                hirsel_rt_kernel::readiness::quiescence::Decision::Run => {
+                    self.active();
+                    return None;
+                }
                 hirsel_rt_kernel::readiness::quiescence::Decision::Deadlock => {
                     self.stop_quiescent();
-                    return;
+                    return None;
                 }
                 hirsel_rt_kernel::readiness::quiescence::Decision::Park => {}
             }
         }
         if hirsel_rt_kernel::unit::untied() {
-            crate::units::park(deadline);
-            self.active();
-            if !self.net.is_null() {
-                self.poll_net(0);
+            if vacate && self.mounted == 0 {
+                return Some(deadline);
             }
-            return;
+            crate::units::park(deadline);
+            self.after_idle_park();
+            return None;
         }
         crate::code::worker_park();
         // The scheduler thread waits here, never in a provider: readiness from
@@ -751,6 +762,15 @@ impl Scheduler {
         self.active();
         if release && !self.readies.has_pending() {
             self.release_net_idle();
+        }
+        None
+    }
+
+    /// The pooled Unit was entered again after its run parked idle.
+    fn after_idle_park(&mut self) {
+        self.active();
+        if !self.net.is_null() {
+            self.poll_net(0);
         }
     }
 
@@ -2222,7 +2242,11 @@ unsafe fn lang_unit_slow(mut task: *mut Task) -> *mut crate::units_lang::LangUni
 /// a pump that readies another task sends the next wait the long way.
 /// # Safety
 /// The caller holds no commit and pins its condition across the park.
-pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> bool) -> bool {
+pub(crate) unsafe fn park_unit_alone(
+    task: *mut Task,
+    returnable: bool,
+    spin: impl FnOnce() -> bool,
+) -> bool {
     if task.is_null() || !hirsel_rt_kernel::unit::untied() || !CALLBACK_TASK.get().is_null() {
         return false;
     }
@@ -2245,6 +2269,11 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
         }
         if spin() {
             return true;
+        }
+        // A returnable task's wait gives its stack back, and its Unit's with
+        // it: parking here would hold both for the length of the wait.
+        if returnable && run.vacates {
+            return false;
         }
         leave_task_tls();
         hirsel_rt_kernel::funding::Funding::unbind();
@@ -2514,6 +2543,7 @@ unsafe fn mount(task: *mut Task, stack: Stack) {
     unsafe {
         (*task).sp = stack.prepare(start, task.cast(), ptr::null_mut());
         (*task).stack = Some(stack);
+        (*(*task).run).mounted += 1;
         (*task).sanitizer.reset();
     }
 }
@@ -2525,6 +2555,7 @@ unsafe fn unmount(task: *mut Task) -> Stack {
     unsafe {
         (*task).stackless = false;
         let stack = (*task).stack.take().unwrap();
+        (*(*task).run).mounted -= 1;
         #[cfg(any(test, debug_assertions, feature = "testing"))]
         stack.poison_above((*task).sp);
         (*task).sp = ptr::null_mut();
@@ -2645,6 +2676,10 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
     }
 }
 
+mod root_run;
+use root_run::Resume;
+pub(crate) use root_run::{OwnThread, RootRun, Turn};
+
 /// The root scheduler loop of [`run_root_with_unit_contained`].
 /// # Safety
 /// As for [`run_root`].
@@ -2666,181 +2701,21 @@ unsafe fn run_root_scheduler(
     hirsel_rt_kernel::fiber::arm_embedded().map_err(|e| EndReason::RunStop(e.into()))?;
     let _alt =
         hirsel_rt_kernel::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
-    let view = unit.as_ref().and_then(|u| u.run_view());
-    let root_member = view.is_none().then(|| Member::of(RunView::new()));
-    let mut run = Scheduler {
-        #[cfg(feature = "prof")]
-        prof_id: prof::run_id(),
-        share_heap: true,
-        runnable: ReadyQueues::new(),
-        stacks: Default::default(),
-        spare_task: None,
-        idle: ptr::null_mut(),
-
-        timers: TimerHeap::default(),
-        all: ptr::null_mut(),
-        next: 1,
-        warm: ptr::null_mut(),
-        test_chooser: if unit.is_none() {
-            #[cfg(feature = "record")]
-            let unrecorded = group.is_none();
-            #[cfg(not(feature = "record"))]
-            let unrecorded = true;
-            unrecorded.then(TestChooser::from_launch).flatten()
-        } else {
-            None
-        },
-        provider,
-        #[cfg(any(test, feature = "testing"))]
-        script: crate::schedule_script::installed(),
-        readies: Readies::in_run(
-            crate::units::current(),
-            view.or_else(|| root_member.as_ref().map(Member::view))
-                .unwrap(),
-        ),
-        ready_tokens: Vec::new(),
-        ready_arms: Vec::new(),
-        cancels: Vec::new(),
-        #[cfg(feature = "record")]
-        outside_cancels: Vec::new(),
-        #[cfg(feature = "record")]
-        tape: group,
-        net: ptr::null_mut(),
-        shared: Default::default(),
-        probes_left: LIVE_PROBE_INTERVAL,
-        parked: WaitArms::default(),
-        lang: ptr::null_mut(),
-        lang_owned: false,
-    };
-    if let Some(unit) = unit {
-        unit.attach(&run.readies);
-        run.lang = unit;
-    }
-    // A helper's entry can carry sockets already registered for this unit.
-    // SAFETY: the caller pins the context and its registry through the run.
-    if let Some(sockets) = unsafe { (*context).host_files.as_mut() }
-        && let Some(poller) = sockets.active_poller()
-    {
-        run.net = sockets;
-        *run.readies.net.lock().unwrap() = Some(poller);
-    }
-    let registered = Registered::new(run.readies.clone());
-    let descriptor = ValueLayout {
-        bytes: input_bytes,
-        align: 16,
-        logical: 0,
-        clean: None,
-    };
-    let input_storage = Storage::try_new(input_bytes, 16).map_err(EndReason::RunStop)?;
-    let result_storage = Storage::try_new(result_bytes, 16).map_err(EndReason::RunStop)?;
-    let root_stack = match crate::units::take_root_stack() {
-        Some(stack) => stack,
-        None => run.stacks.try_take().map_err(EndReason::RunStop)?,
-    };
-    let mut root = Box::new(Task {
-        owned_context: None,
-        run: &mut run,
-        ready: ptr::null_mut(),
-        waiters: Waiters::default(),
-        waiting_on: ptr::null_mut(),
-        wait_previous: ptr::null_mut(),
-        wait_next: ptr::null_mut(),
-        timer: Default::default(),
-        operation: ptr::null_mut(),
-        all: ptr::null_mut(),
-        all_previous: ptr::null_mut(),
-        warm_next: ptr::null_mut(),
-        warm_previous: ptr::null_mut(),
-        warm: false,
-        #[cfg(feature = "record")]
-        channel_tape: ChannelTape::None,
-        state: State::Ready,
-        running: hirsel_rt_kernel::tasks::running::RunningTask {
-            context,
-            ..hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN)
-        },
-        stack: Some(root_stack),
-        sp: ptr::null_mut(),
-        body,
-        input: input_storage.as_ptr(),
-        result: result_storage.as_ptr(),
-        storage_layout: Layout::new::<Task>(),
-        layout: TaskLayout {
-            input: descriptor,
-            result: ValueLayout {
-                bytes: result_bytes,
-                ..descriptor
-            },
-        },
-        failed: 0,
-        record: None,
-        frame: None,
-        stackless: false,
-        moved: Moved::Spawned,
-        transfer: None,
-        holder: std::mem::MaybeUninit::uninit(),
-        cursor: 0,
-        code_pins: Vec::new(),
-        _recipe_pins: Box::default(),
-        sanitizer: hirsel_stack::sanitizer::FiberState::new(),
-    });
-    #[cfg(feature = "record")]
-    group.inspect(|&g| tape_tasks::join(&mut root, g));
-    #[cfg(not(feature = "record"))]
-    let () = group;
-    crate::backing_observation::observe!(
-        allocate,
-        (&*root as *const Task).cast(),
-        size_of::<Task>(),
-        TaskStorage,
-    );
-    // SAFETY: root's stable allocation and both stacks stay live through the loop.
+    // SAFETY: forwarded caller contract; the run stays on this stack's turn.
     unsafe {
-        ptr::copy_nonoverlapping(argument, root.input, input_bytes);
-        let root_pointer: *mut Task = &mut *root;
-        if !run.lang.is_null() {
-            (*run.lang).root = root_pointer;
-        }
-        (*context).events = root_pointer.expose_provenance();
-        root.sp = root
-            .stack
-            .as_ref()
-            .unwrap()
-            .prepare(start, root_pointer.cast(), ptr::null_mut());
-        root.sanitizer.reset();
-        #[cfg(feature = "prof")]
-        prof_created(root_pointer, ptr::null_mut());
-        run.all = root_pointer;
-        root.running.arc_hooks = run.arc_hooks(&root);
-        run.ready(root_pointer);
-        RunPtr(&mut run).dispatch_serial(root_pointer);
-        if hirsel_rt_kernel::run_stop::is_ended() {
-            let end = stop::teardown_ended(&mut run, root_pointer);
-            (*context).events = 0;
-            if run.lang_owned {
-                crate::units_lang::LangUnit::end_root(run.lang);
-            }
-            drop(registered);
-            crate::backing_observation::observe!(free, root_pointer.cast(), size_of::<Task>());
-            drop(root);
-            drop(input_storage);
-            drop(result_storage);
-            return Err(end);
-        }
-        if root.failed == 0 {
-            ptr::copy_nonoverlapping(root.result, destination, result_bytes);
-        }
-        (*context).events = 0;
-        if run.lang_owned {
-            crate::units_lang::LangUnit::end_root(run.lang);
-        }
-        drop(registered);
-        let failed = root.failed;
-        crate::backing_observation::observe!(free, root_pointer.cast(), size_of::<Task>());
-        drop(root);
-        drop(input_storage);
-        drop(result_storage);
-        Ok(failed)
+        let mut run = RootRun::begin(
+            context,
+            body,
+            argument,
+            destination,
+            input_bytes,
+            result_bytes,
+            provider,
+            unit,
+            group,
+        )?;
+        let _ = run.turn(false);
+        run.finish()
     }
 }
 
@@ -2848,14 +2723,25 @@ unsafe fn run_root_scheduler(
 struct RunPtr(*mut Scheduler);
 
 impl RunPtr {
-    /// The dispatcher exclusively owns the run.
-    unsafe fn dispatch_serial(self, root: *mut Task) {
+    /// The dispatcher exclusively owns the run. With `resume`, a pooled run
+    /// whose tasks all gave their stacks back leaves the dispatcher instead
+    /// of parking its Unit inside it: the turn ends `Parked` with nothing of
+    /// the run on this stack, and the next turn continues from `resume`.
+    unsafe fn dispatch_serial(self, root: *mut Task, mut resume: Option<&mut Resume>) -> Turn {
         // SAFETY: only this thread reads or writes task and scheduler state.
         unsafe {
             let run = self.0;
             let idle = &raw mut (*run).idle;
             let previous = crate::tasks::current_task();
             let mut direct = ptr::null_mut::<Task>();
+            let mut resumed = match &mut resume {
+                Some(resume) => std::mem::replace(&mut **resume, Resume::Fresh),
+                None => Resume::Fresh,
+            };
+            if resumed == Resume::Idle {
+                resumed = Resume::Fresh;
+                (*run).after_idle_park();
+            }
             loop {
                 if (*root).state == State::Ended || hirsel_rt_kernel::run_stop::is_ended() {
                     break;
@@ -2866,39 +2752,52 @@ impl RunPtr {
                     // An idle native run can collect readiness in its wait.
                     // Ready tokens are still applied before any expired timer.
                     let run = &mut *run;
-                    #[cfg(feature = "record")]
-                    let no_live_tapes = run.tape.is_none();
-                    #[cfg(not(feature = "record"))]
-                    let no_live_tapes = true;
-                    let wait_for_net = !run.net.is_null()
-                        && run.runnable.is_empty()
-                        && no_live_tapes
-                        && run.cancels.is_empty()
-                        && !run.readies.has_pending()
-                        && (run.has_outside_wait() || run.lang_waits());
-                    let untied = hirsel_rt_kernel::unit::untied();
-                    if wait_for_net {
-                        trim_run_heap(root);
-                    }
-                    let (timeout, release) = if wait_for_net && untied {
-                        (HostDeadline::poll_timeout(run.timers.deadline()), None)
-                    } else if wait_for_net {
-                        run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
-                    } else {
-                        (0, None)
-                    };
-                    // mc-units-proto: HIRSEL_XSPIN busy-polls instead of sleeping.
-                    let timeout = if crate::units::spin() { 0 } else { timeout };
-                    if untied && timeout != 0 {
-                        // mc-units-untied: the unit parks; any worker resumes it.
-                        crate::units::park(run.timers.deadline());
+                    let (wait_for_net, release) = if resumed == Resume::Net {
+                        resumed = Resume::Fresh;
                         run.take_wakes(0);
+                        (true, None)
                     } else {
-                        if untied {
-                            crate::units::maybe_yield();
+                        #[cfg(feature = "record")]
+                        let no_live_tapes = run.tape.is_none();
+                        #[cfg(not(feature = "record"))]
+                        let no_live_tapes = true;
+                        let wait_for_net = !run.net.is_null()
+                            && run.runnable.is_empty()
+                            && no_live_tapes
+                            && run.cancels.is_empty()
+                            && !run.readies.has_pending()
+                            && (run.has_outside_wait() || run.lang_waits());
+                        let untied = hirsel_rt_kernel::unit::untied();
+                        if wait_for_net {
+                            trim_run_heap(root);
                         }
-                        run.take_wakes(timeout);
-                    }
+                        let (timeout, release) = if wait_for_net && untied {
+                            (HostDeadline::poll_timeout(run.timers.deadline()), None)
+                        } else if wait_for_net {
+                            run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
+                        } else {
+                            (0, None)
+                        };
+                        // mc-units-proto: HIRSEL_XSPIN busy-polls instead of sleeping.
+                        let timeout = if crate::units::spin() { 0 } else { timeout };
+                        if untied && timeout != 0 {
+                            // mc-units-untied: the unit parks; any worker resumes it.
+                            if run.mounted == 0
+                                && let Some(resume) = &mut resume
+                            {
+                                **resume = Resume::Net;
+                                return Turn::Parked(run.timers.deadline());
+                            }
+                            crate::units::park(run.timers.deadline());
+                            run.take_wakes(0);
+                        } else {
+                            if untied {
+                                crate::units::maybe_yield();
+                            }
+                            run.take_wakes(timeout);
+                        }
+                        (wait_for_net, release)
+                    };
                     let task = run.pop();
                     if task.is_null() {
                         if release.is_some_and(HostDeadline::expired) {
@@ -2908,7 +2807,12 @@ impl RunPtr {
                             if run.share_heap {
                                 trim_run_heap(root);
                             }
-                            run.idle();
+                            if let Some(deadline) = run.idle(resume.is_some())
+                                && let Some(resume) = &mut resume
+                            {
+                                **resume = Resume::Idle;
+                                return Turn::Parked(deadline);
+                            }
                         }
                         continue;
                     }
@@ -2950,7 +2854,7 @@ impl RunPtr {
                     break;
                 }
                 match (*task).state {
-                    State::Ended => recycle_ended(self.0, root, task),
+                    State::Ended => recycle_ended(self.0, task),
                     State::Provider => {
                         if (*task).stackless {
                             (*self.0).stacks.recycle(unmount(task));
@@ -2965,6 +2869,7 @@ impl RunPtr {
                     _ => {}
                 }
             }
+            Turn::Done
         }
     }
 }
@@ -3074,6 +2979,7 @@ unsafe fn spawn_in(
             .unwrap()
             .prepare(start, task.cast(), ptr::null_mut());
         (*task).sanitizer.reset();
+        (*run).mounted += 1;
         if !(*task).all.is_null() {
             (*(*task).all).all_previous = task;
         }

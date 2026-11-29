@@ -288,37 +288,29 @@ pub(crate) unsafe fn start_helper(
                 }),
         )
     };
-    let job = SendPtr((
-        hctx, data, entry, run, foreign, map_keys, registry, n, steps, helper,
-    ));
-    let start = move || {
-        let job = job;
-        let (hctx, data, entry, run, foreign, map_keys, registry, n, steps, helper) = job.0;
-        helper_main(
-            hctx,
-            data,
-            None,
-            entry.x.bytes,
-            entry.x.owned(),
-            entry.r.bytes,
-            entry.r.owned(),
-            run,
-            foreign,
-            map_keys,
-            registry,
-            entry.bridge,
-            entry.layout,
-            n,
-            steps,
-            Arc::new(HelperShared(
-                hirsel_rt_kernel::readiness::quiescence::Member::of(
-                    hirsel_rt_kernel::readiness::quiescence::RunView::new(),
-                ),
-            )),
-            Some(Box::new(helper)),
-        );
-    };
-    let start: crate::units::Job = Box::new(start);
+    let start = helper_job(
+        hctx,
+        data,
+        None,
+        entry.x.bytes,
+        entry.x.owned(),
+        entry.r.bytes,
+        entry.r.owned(),
+        run,
+        foreign,
+        map_keys,
+        registry,
+        entry.bridge,
+        entry.layout,
+        n,
+        steps,
+        Arc::new(HelperShared(
+            hirsel_rt_kernel::readiness::quiescence::Member::of(
+                hirsel_rt_kernel::readiness::quiescence::RunView::new(),
+            ),
+        )),
+        Some(Box::new(helper)),
+    );
     crate::units::spawn_language_job(start);
 }
 

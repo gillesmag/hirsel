@@ -1078,6 +1078,15 @@ root then sends every helper a number of its own, joins it and compares the answ
 A run in which any helper fails to spawn, to register or to answer with its own
 payload fails the gate. A smaller count is never reported in place of 50,000.
 
+A parked helper Unit holds no stack. Its run lives in heap records, and a worker
+runs one turn of it on a guarded stack from the pool's stock. A turn ends when the
+root task ends or when the run has nothing to run and every task has given its stack
+back; the Unit then returns the turn's stack to the stock before it is marked parked,
+and a wake starts its next turn on whichever stock stack the waking worker takes. A
+Unit keeps its turn's stack across a wait only while one of its tasks still holds a
+stack of its own, while it waits inside a host call, or when it is a root Unit. The
+plan charges a Unit its record and its run's heap state, and no stack.
+
 G8a parks helpers that hold no state of their own. G8b parks helpers that each keep
 1 KiB of live bytes across the receive and read them after the wake. Both report the
 empty pool's resident bytes and mappings apart from the growth the 50,000 Units add.

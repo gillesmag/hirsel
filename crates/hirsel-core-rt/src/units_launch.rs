@@ -96,11 +96,10 @@ pub(super) fn launch_executions(
                 })
                 .map(drop)
         });
-        // Start no program work until every worker exists; admit each initial
-        // unit's guarded stack pair before workers dispatch it.
+        // Start no program work until every worker exists.
         if result.is_ok() {
             for (i, execution) in roots.iter().enumerate() {
-                create_initial_unit(i as u32, execution);
+                create_unit(i as u32, execution);
             }
         }
         *ready.lock().unwrap() = Some(result.is_ok());

@@ -62,7 +62,7 @@ fn run_directory_case() {
             let remain = remain.clone();
             let highest = highest.clone();
             assert!(
-                spawn_job(Box::new(move || {
+                spawn_job(crate::units::one_turn(move || {
                     highest.fetch_max(current(), Ordering::Relaxed);
                     if remain.fetch_sub(1, Ordering::AcqRel) == 1 {
                         wake(owner);
@@ -90,7 +90,7 @@ fn run_directory_case() {
         unsafe impl Send for Pinned {}
         let pinned = Pinned(&reply);
         assert!(
-            spawn_job(Box::new(move || {
+            spawn_job(crate::units::one_turn(move || {
                 let pinned = pinned;
                 assert!(current() < capacity);
                 // SAFETY: the root awaits this sole completion.

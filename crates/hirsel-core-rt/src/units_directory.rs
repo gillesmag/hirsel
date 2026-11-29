@@ -229,25 +229,8 @@ pub(crate) fn spawn_language_job(job: Job) {
     }
 }
 
-#[cfg(test)]
 pub(super) fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
     publish_unit(new_unit(id, execution));
-}
-
-/// Create an initial unit with its guarded stack pair already admitted before
-/// any worker dispatches it.
-pub(super) fn create_initial_unit(id: u32, execution: &crate::run_stop::Execution) {
-    let unit = Box::leak(new_unit(id, execution));
-    let p = pool();
-    let pair = StackPair::new(p.plan.unit_stack_bytes);
-    // SAFETY: `unit` has not been published yet; nobody else holds it.
-    unsafe { p.memory.admit_pair_to_unit(unit, pair, true) };
-    p.units.install(unit);
-    if xstats_enabled() {
-        add_stat(S_CREATED, 1);
-        add_stat(S_CREATE_NS, now() - unit.created_ns);
-    }
-    enqueue(p, unit);
 }
 
 // A helper's job is set by its spawner before publication. Keeping the job
@@ -262,7 +245,7 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         observed_queue_cpu: AtomicU32::new(u32::MAX),
         sp: UnsafeCell::new(std::ptr::null_mut()),
         host: UnsafeCell::new(std::ptr::null_mut()),
-        stack: UnsafeCell::new(AdmittedStacks::EMPTY),
+        stack: UnsafeCell::new(None),
         heap: UnsafeCell::new(std::cell::OnceCell::new()),
         state: AtomicU8::new(QUEUED),
         inside: AtomicBool::new(false),

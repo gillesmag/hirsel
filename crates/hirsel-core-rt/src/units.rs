@@ -19,16 +19,14 @@ mod memory;
 #[cfg(feature = "testing")]
 #[path = "units_observe.rs"]
 pub(crate) mod observe;
-use memory::{AdmittedStacks, StackPair};
+use memory::UnitStack;
 pub(crate) use memory::{Memory, SharedMemory};
 #[cfg(test)]
 #[path = "units_check.rs"]
 mod check;
 #[path = "units_directory.rs"]
 mod directory;
-#[cfg(test)]
-use directory::create_unit;
-use directory::{UnitDirectory, create_initial_unit};
+use directory::{UnitDirectory, create_unit};
 pub(crate) use directory::{spawn_job, spawn_language_job};
 #[path = "units_env.rs"]
 mod env;
@@ -47,7 +45,7 @@ pub(crate) use launch::launch;
 #[path = "units_plan.rs"]
 mod plan;
 use hirsel_rt_kernel::unit::untied;
-pub(crate) use hooks::{Stock, take_root_stack};
+pub(crate) use hooks::Stock;
 use hooks::{install_pool, pool_hooks};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
@@ -108,10 +106,12 @@ pub(crate) fn spin() -> bool {
 // ================================================================== untied
 //
 // The pool: `HIRSEL_UNTIED=W` runs the root unit, and every helper unit made
-// later, on W worker threads. A unit is one order of events: its whole run (entry chain,
-// scheduler, tasks, reactor, budget) lives on its own stack and heap records,
-// and a worker runs it until it has nothing runnable or its slice ends. Then
-// the unit parks (switches back to the worker's host stack) or is requeued.
+// later, on W worker threads. A unit is one order of events: its run
+// (scheduler, tasks, reactor, budget) lives in heap records, and a worker runs
+// a turn of it on a stack from the pool's stock until it has nothing runnable
+// or its slice ends. A helper whose tasks all gave their stacks back ends the
+// turn and returns that stack (PACK-18); any other unit parks on it (switches
+// back to the worker's host stack) or is requeued.
 // At most one worker is inside a unit (checked on every entry). An idle
 // worker steals a whole unit from another worker's queue.
 //
@@ -147,6 +147,8 @@ const DONE: u8 = 4;
 enum After {
     Run,
     Wait(Option<u64>),
+    /// Wait with the turn's stack given back: the next entry starts a turn.
+    Vacate(Option<u64>),
     Yield,
     Done,
 }
@@ -160,7 +162,8 @@ pub(crate) struct Unit {
     sp: UnsafeCell<*mut u8>,
     /// The running worker's host stack slot.
     host: UnsafeCell<*mut *mut u8>,
-    pub(super) stack: UnsafeCell<AdmittedStacks>,
+    /// The stock stack this unit's turn is on, while one is.
+    stack: UnsafeCell<Option<UnitStack>>,
     /// Only the running unit reads or changes this heap owner.
     heap: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::task_heap::Heap>>>,
     state: AtomicU8,
@@ -207,8 +210,18 @@ impl Unit {
         unsafe { &*self.execution.load(Ordering::Acquire) }
     }
 }
-/// A helper unit's body.
-pub(crate) type Job = Box<dyn FnOnce() + Send>;
+/// A helper unit's body: each call is one turn of its run.
+pub(crate) type Job = Box<dyn FnMut() -> crate::tasks::Turn + Send>;
+/// A job whose whole body is one turn.
+pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
+    let mut body = Some(body);
+    Box::new(move || {
+        if let Some(body) = body.take() {
+            body();
+        }
+        crate::tasks::Turn::Done
+    })
+}
 // SAFETY: the Cells are touched only by the one worker inside the unit;
 // entry and exit are ordered by the state word and the queue locks.
 unsafe impl Sync for Unit {}
@@ -316,40 +329,41 @@ fn now() -> u64 {
     sync::monotonic_ns()
 }
 
-/// Admit a unit's guarded unit and root-task stack pair before dispatch.
+/// Start a turn of `u` on a stock stack.
 /// # Safety
-/// `u` is dequeued by worker `ix` and has never run.
-unsafe fn start_stack(p: &'static Pool, ix: usize, u: &Unit) -> bool {
-    // SAFETY: `u` was exclusively dequeued by this worker.
-    if let Some(unit_stack) = unsafe { (*u.stack.get()).unit.as_ref() } {
-        // SAFETY: `u` owns its admitted stack; preparing on the worker thread
-        // keeps the unit-stack page fault off the memory thread.
-        unsafe {
-            *u.sp.get() =
-                unit_stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
-            u.sanitizer.reset();
-        }
-        return true;
+/// `u` is dequeued by worker `ix` and no turn of it is on a stack.
+unsafe fn start_turn(p: &'static Pool, ix: usize, u: &Unit) {
+    let stack = p.memory.take_turn_stack(ix);
+    // SAFETY: by the contract; the stock stack is idle and this worker's.
+    unsafe {
+        *u.sp.get() = stack.prepare_frame(unit_entry, (u as *const Unit).cast_mut().cast());
+        u.sanitizer.reset();
+        *u.stack.get() = Some(stack);
     }
-    #[cfg(test)]
-    if check::modelled() {
-        let pair = StackPair::new(p.plan.unit_stack_bytes);
-        // SAFETY: by the contract.
-        unsafe { p.memory.admit_pair_to_unit(u, pair, true) };
-        return true;
-    }
-    // SAFETY: by the contract.
-    unsafe { p.memory.admit_or_refill(p, ix, u) }
 }
 
 pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
-    // SAFETY: the record outlives its stack; see create_unit.
+    // SAFETY: the record outlives every turn's stack; see create_unit.
     unsafe {
         let u = &*(a as *const Unit);
         let _ = u.sanitizer.entered();
         let status = match u.job.take() {
-            Some(job) => {
-                job();
+            Some(mut job) => {
+                if let crate::tasks::Turn::Parked(deadline) = job() {
+                    // The run holds nothing on this stack: the worker takes
+                    // it back and the next entry calls the job again.
+                    u.job.set(Some(job));
+                    if xstats_enabled() {
+                        add_stat(S_PARKS, 1);
+                        if !u.first_park.replace(true) {
+                            add_stat(S_READY_TO_PARK_NS, now() - u.created_ns);
+                        }
+                    }
+                    crate::tasks::check_idle_tls();
+                    u.after.set(After::Vacate(deadline));
+                    u.sanitizer.switch_exit(u.sp.get(), **u.host.get());
+                    std::process::abort()
+                }
                 0
             }
             None => (u.execution().launch.as_ref().unwrap().run)(),
@@ -555,14 +569,6 @@ pub(crate) fn in_unit() -> bool {
     !cur().is_null() && worker_ix() < pool().w
 }
 
-pub(super) fn publish_batch(p: &Pool, batch: Vec<UnitPointer<Unit>>) {
-    let n = batch.len();
-    p.work.push_batch(batch);
-    for _ in 0..n.min(p.w) {
-        notify_worker(p, 0);
-    }
-}
-
 /// Wake a sleeping worker unless the workers already searching cover the
 /// queued units. A handed worker counts as searching before the OS runs it,
 /// so a burst wakes several workers at once instead of one wake at a time.
@@ -640,9 +646,8 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         let _execution = crate::run_stop::ExecutionScope::enter(u.execution());
         #[cfg(feature = "testing")]
         let entry_ns = if observe::enabled() { now() } else { 0 };
-        if (*u.sp.get()).is_null() && !start_stack(p, ix, u) {
-            // The memory thread maps the stack pair and queues the unit.
-            return;
+        if (*u.sp.get()).is_null() {
+            start_turn(p, ix, u);
         }
         // Acquire readiness published while this entry was already queued.
         let _prior = u.state.swap(RUNNING, Ordering::SeqCst);
@@ -666,27 +671,34 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         *u.host.get() = host as *mut *mut u8;
         let timed = has_poll_sources(p, ix) || work_waiting(p, ix);
         u.slice_start.set(timed.then(now));
-        (*u.stack.get()).switch_in(&u.sanitizer, host as *mut *mut u8, *u.sp.get());
+        u.sanitizer.switch_in(
+            host as *mut *mut u8,
+            *u.sp.get(),
+            (*u.stack.get()).as_ref().unwrap().sanitizer_bounds(),
+        );
         u.stop_fd
             .set(hirsel_rt_kernel::process::set_stop_fd_here(prev_fd));
         hirsel_rt_kernel::unit::bind(std::ptr::null_mut());
         let after = u.after.replace(After::Run);
-        u.inside.store(false, Ordering::Release);
         let after = match after {
             After::Run if u.execution().is_ended() => After::Done,
             other => other,
         };
+        if matches!(after, After::Done | After::Vacate(_)) {
+            // The terminal switch of this turn returned to the host stack:
+            // nothing can resume the turn's stack, so the stock has it back.
+            u.sanitizer.clear();
+            *u.sp.get() = std::ptr::null_mut();
+            p.memory
+                .put_turn_stack(ix, (*u.stack.get()).take().unwrap());
+        }
+        u.inside.store(false, Ordering::Release);
         match after {
             After::Done => {
-                u.sanitizer.clear();
                 u.execution()
                     .worst
                     .fetch_max(u.status.load(Ordering::Relaxed), Ordering::Relaxed);
                 u.state.store(DONE, Ordering::SeqCst);
-                // The terminal switch returned to the host stack. DONE
-                // rejects further wakes, and nothing can resume this stack.
-                p.memory.release_unit_stacks(ix, (*u.stack.get()).take());
-                *u.sp.get() = std::ptr::null_mut();
                 if p.units.retire(up) {
                     host_calls::stop_pool(p);
                 }
@@ -698,7 +710,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                 p.work.push(None, up);
                 notify_worker(p, 0);
             }
-            After::Wait(deadline) => {
+            After::Wait(deadline) | After::Vacate(deadline) => {
                 if let Some(at) = deadline {
                     add_timer(p, ix, at, u);
                 }

@@ -607,7 +607,7 @@ unsafe fn conn_send<const REC: bool>(
                 continue;
             }
             if !replaying
-                && tasks::park_unit_alone(task, || {
+                && tasks::park_unit_alone(task, REC, || {
                     (*unit)
                         .ctx
                         .port
@@ -826,7 +826,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
                 unit_pins.push(pin);
             }
         }
-        let job = SendPtr((
+        let mut job = helper_job(
             hctx,
             data,
             sockets,
@@ -844,39 +844,17 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             steps,
             shared,
             tape,
-            unit_pins,
-        ));
-        let start = move || {
-            let job = job;
-            let (
-                hctx,
-                data,
-                sockets,
-                xb,
-                xo,
-                rb,
-                ro,
-                run,
-                foreign,
-                map_keys,
-                registry,
-                body,
-                layout,
-                n,
-                steps,
-                shared,
-                tape,
-                unit_pins,
-            ) = job.0;
-            helper_main(
-                hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
-                layout, n, steps, shared, tape,
-            );
-            drop(unit_pins);
-        };
+        );
+        let mut unit_pins = SendPtr(unit_pins);
         // On the pool the helper is a unit beside its owner; without one it
         // has a thread of its own.
-        let start: crate::units::Job = Box::new(start);
+        let start: crate::units::Job = Box::new(move || {
+            let turn = job();
+            if matches!(turn, tasks::Turn::Done) {
+                unit_pins.0.clear();
+            }
+            turn
+        });
         crate::units::spawn_language_job(start);
         SpawnUnit {
             task,
@@ -887,160 +865,8 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn helper_main(
-    hctx: Box<UnitCtx>,
-    data: Vec<u8>,
-    sockets: Option<CrossingSockets>,
-    xb: u64,
-    xo: Vec<[u64; 4]>,
-    rb: u64,
-    ro: Vec<[u64; 4]>,
-    run: *const hirsel_rt_kernel::process::Config,
-    foreign: *const std::ffi::c_void,
-    map_keys: hirsel_rt_kernel::MapKeys,
-    registry: host_file::Registry,
-    body: Body,
-    layout: TaskLayout,
-    n: u64,
-    steps: Option<u64>,
-    shared: Arc<HelperShared>,
-    tape: TapeHelper,
-) {
-    // SAFETY: this thread owns the helper's context and run for its life.
-    unsafe {
-        // The task record and primary cell are the owner's (outside n).
-        let mut context = context::with_unit_heap(n + 256 + 32, map_keys);
-        let grant = crate::steps::install_grant(&mut context, steps);
-        context.run = run;
-        context.foreign = foreign;
-        let mut files = host_file::Files::with_registry(registry);
-        #[cfg(feature = "record")]
-        tape.iter().for_each(|tape| tape.bind_files(files.handle()));
-        context.host_files = files.handle();
-        if causes::task_start(&mut context).is_err() {
-            stop_static(b"UnitLedger");
-        }
-        let mut input = vec![0u8; (xb as usize).max(layout.input.bytes)];
-        let payer = context.current.payer();
-        let xs = live_charge(data.as_ptr(), &xo);
-        if xs > 0 && block::admit_storage(payer, Some(xs)).is_err() {
-            stop_static(b"UnitLedger");
-        }
-        unpack(
-            &mut context,
-            payer,
-            &data,
-            sockets.as_ref(),
-            input.as_mut_ptr(),
-            xb,
-            &xo,
-        );
-        drop(data);
-        let mut lu = LangUnit::new(hctx, Some(shared));
-        #[cfg(feature = "record")]
-        {
-            lu.files = &raw mut files;
-            lu.set_tape(tape_group(&tape));
-        }
-        let mut result = vec![0u8; layout.result.bytes.max(rb as usize)];
-        let provider = if run.is_null() {
-            hirsel_rt_kernel::tasks::SchedulerProvider::default()
-        } else {
-            (*run).scheduler
-        };
-        let outcome = tasks::run_root_with_unit_contained(
-            &mut context,
-            body,
-            input.as_mut_ptr(),
-            result.as_mut_ptr(),
-            layout.input.bytes,
-            layout.result.bytes,
-            provider,
-            Some(&mut lu),
-            tape_group(&tape),
-            #[cfg(feature = "record")]
-            None,
-        );
-        let failed = match outcome {
-            Ok(failed) => failed,
-            Err(end) => {
-                if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
-                    hirsel_rt_kernel::run_stop::record(stop);
-                }
-                files.close_all(&mut context);
-                return;
-            }
-        };
-        // The owner carries the surviving connection and Shared node charges
-        // until their last release.
-        let survivors = lu
-            .retained
-            .drain()
-            .map(|(k, h)| (k, h.bytes))
-            .chain(lu.homed.drain())
-            .collect();
-        let payer = context.current.payer();
-        let charges = files.registry.run_grants().hand_over(payer);
-        let residual = grant.as_deref().map_or(0, crate::steps::residual);
-        let rl = live_rows(result.as_ptr(), if failed == 0 { &ro } else { &[] });
-        // The END writes each socket in the result as it leaves: detached first.
-        let sockets = if failed == 0 {
-            detach_sockets(&mut context, result.as_ptr(), socket_offsets(&rl))
-        } else {
-            None
-        };
-        let ended = Ended {
-            failed: failed != 0,
-            causes: CrossedCause::pack_chain(&context.causes),
-            result: if failed == 0 {
-                item_charge(result.as_ptr(), &rl)
-            } else {
-                0
-            },
-            survivors,
-            run_grants: payer.run_owned()
-                + lu.run_grants.drain(..).map(|held| held.bytes).sum::<u64>(),
-            charges,
-            residual,
-            #[cfg(feature = "record")]
-            tape_end: tape.as_ref().map(|tape| {
-                let causes: Vec<_> = context.causes.iter().collect();
-                tape.end(
-                    failed != 0,
-                    &causes,
-                    result.as_ptr(),
-                    rb,
-                    &ro,
-                    &raw const context,
-                    sockets.as_ref(),
-                    residual,
-                )
-            }),
-            #[cfg(feature = "record")]
-            replay_survivors: Vec::new(),
-        };
-        let mut ret = Value::empty();
-        if failed == 0 {
-            let data = pack(result.as_ptr(), rb, &rl);
-            ret.set_item(data, sockets);
-            free_owners(None, result.as_ptr(), &rl);
-        }
-        RESULTS
-            .lock()
-            .unwrap()
-            .insert(Arc::as_ptr(&lu.ctx.port) as usize, ended);
-        files.close_all(&mut context);
-        drop(files);
-        #[cfg(feature = "record")]
-        hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
-        // Its registry designated through the helper's sources until here.
-        drop(tape);
-        drop(context);
-        let LangUnit { ctx, .. } = *lu; // its helper stays active to the end
-        ctx.end_helper(Some(ret), false);
-    }
-}
+mod helper;
+use helper::helper_job;
 
 /// Consume an ended helper. A join delivers the result or the cause chain.
 /// The spawn's charge is released except what the delivered owners keep.

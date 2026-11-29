@@ -16,7 +16,6 @@ pub trait StackStock {
 /// statically by the scheduler that owns the stock.
 pub trait PoolStacks {
     fn memory() -> Option<&'static dyn StackStock>;
-    fn return_root(stack: Stack) -> Result<(), Stack>;
 }
 
 /// Idle stacks a worker's or run's spawns reuse.
@@ -90,33 +89,6 @@ impl<P: PoolStacks> Stock<P> {
             drop(stack);
             crate::run_stop::raise(stop);
         }
-        self.recycle_trimmed(stack);
-    }
-
-    /// Recycle a finished task's stack. A root task returns its trimmed stack
-    /// to its owning unit so the unit can recycle the guarded pair together.
-    #[inline]
-    pub fn recycle_ended(&mut self, is_root: bool, stack: Stack) {
-        if stack.is_retired() || crate::run_stop::is_ended() {
-            drop(stack);
-            return;
-        }
-        if let Err(stop) = stack.try_trim() {
-            drop(stack);
-            crate::run_stop::raise(stop);
-        }
-        let stack = if is_root {
-            match P::return_root(stack) {
-                Ok(()) => return,
-                Err(stack) => stack,
-            }
-        } else {
-            stack
-        };
-        self.recycle_trimmed(stack);
-    }
-
-    fn recycle_trimmed(&mut self, stack: Stack) {
         if let Some(memory) = P::memory() {
             memory.put_task_stack(stack);
             return;

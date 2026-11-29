@@ -151,7 +151,9 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
         .spawn(move || {
             // SAFETY: the parent scheduler joins this worker before its execution leaves.
             let _scope = generation.map(|g| unsafe { crate::run_stop::ExecutionScope::enter(g) });
-            job();
+            let mut job = job;
+            // A thread's own run never leaves its dispatcher on a park.
+            let _ = job();
         })
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::raise(Stop::from_static(b"HostThreads")));
     UNIT_THREADS.with_borrow_mut(|threads| {
@@ -316,13 +318,12 @@ pub(super) unsafe fn switch_to_task(task: *mut Task, idle: *mut *mut u8) {
     }
 }
 
-pub(super) unsafe fn recycle_ended(run: *mut Scheduler, root: *mut Task, task: *mut Task) {
+pub(super) unsafe fn recycle_ended(run: *mut Scheduler, task: *mut Task) {
     // SAFETY: task has exited its stack and returned to the idle dispatcher.
     unsafe {
         (*task).sanitizer.clear();
-        (*run)
-            .stacks
-            .recycle_ended(task == root, (*task).stack.take().unwrap());
+        (*run).mounted -= 1;
+        (*run).stacks.recycle((*task).stack.take().unwrap());
     }
 }
 
