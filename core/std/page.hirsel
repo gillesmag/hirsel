@@ -994,20 +994,42 @@ fn compressed(sum: u64, keys: u64, p: u64) -> u64 {
     HEADER + sum - (order.max(keys, 1) - 1) * p
 }
 
-/// Canonical size for layout planning without allocating a canonical image.
-pub fn sealed_size(image: Image) -> u64 {
+// Sum of the live entry and slot widths with each key written in full.
+fn uncompressed_width(image: Image) -> u64 {
     let n = count(image)
-    let first = first_key_slot(level(image))
-    let p = u16_at(image.raw, 4)
-    let keyed = n - order.min(first, n)
-    let mut sum = keyed * p + 2 * n
+    let keyed = n - order.min(first_key_slot(level(image)), n)
+    let mut sum = keyed * u16_at(image.raw, 4) + 2 * n
     for slot in 0u64 .. n {
         sum += entry_size(image, slot)
     }
-    if keyed == 0 {
-        return HEADER + sum
+    sum
+}
+
+/// Canonical size for layout planning without allocating a canonical image.
+pub fn sealed_size(image: Image) -> u64 {
+    let n = count(image)
+    let keyed = n - order.min(first_key_slot(level(image)), n)
+    compressed(uncompressed_width(image), keyed, u16_at(image.raw, 4) + sealed_extension(image))
+}
+
+// A branch join restores the separator on the right page's formerly unkeyed
+// first edge. In either kind of page the outer keys determine the new prefix.
+fn siblings_fit(left: Image, right: Image, divider: Bytes) -> bool {
+    let lvl = level(left)
+    let first = first_key_slot(lvl)
+    let n = count(left) + count(right)
+    let width = uncompressed_width(left) + uncompressed_width(right) + first * list.len(divider)
+    let lo = if count(left) > first {
+        option.unwrap(key_at(left, first))
+    } else {
+        clone(divider)
     }
-    compressed(sum, keyed, p + sealed_extension(image))
+    let hi = if count(right) > first {
+        option.unwrap(key_at(right, count(right) - 1))
+    } else {
+        clone(divider)
+    }
+    legal(lvl, n, compressed(width, n - first, common_prefix(lo, hi)))
 }
 
 // The bytes the first and last keyed suffixes share, which sealing adds to the prefix.
@@ -2240,14 +2262,6 @@ fn slot_size_with_prefix(items: List[PageSlot], lvl: u8, lo: u64, hi: u64, sum: 
     compressed(width, hi - first, common_prefix(items[first].row.key, items[hi - 1].row.key))
 }
 
-fn section_size(items: List[PageSlot], lvl: u8, lo: u64, hi: u64) -> u64 {
-    let mut sum = 0u64
-    for i in lo .. hi {
-        sum += full_size(items[i].row)
-    }
-    slot_size_with_prefix(items, lvl, lo, hi, sum)
-}
-
 fn split_slots(n: u64, lvl: u8, rightmost: bool, width_at: scoped fn(u64) -> u64,
     section: scoped fn(u64, u64, u64) -> u64) -> Result[(u64, u64), Error] {
     let mut total = 0u64
@@ -2642,26 +2656,27 @@ fn rebalance_child(mut page: Page, slot: u64, mut next: u64, load: scoped fn(Pag
     }
     let right = left + 1
     let left_page = edit_page(page.kids[left], lvl, load)?
-    let mut merged = owned_slots(left_page)
-    let first_right = list.len(merged)
     let right_page = edit_page(page.kids[right], lvl, load)?
-    let mut right_items = owned_slots(right_page)
-    if lvl != 0 {
-        right_items[0u64].row.key = option.unwrap(key_at(page.image, right))
-    }
-    for take item in take right_items {
-        list.push(mut merged, take item)
-    }
-    let combined = list.len(merged)
+    let divider = option.unwrap(key_at(page.image, right))
     let works = if unary {
-        combined <= 3
+        count(left_page.image) + count(right_page.image) <= 3
     } else {
-        legal(lvl, combined, section_size(merged, lvl, 0, combined))
+        siblings_fit(left_page.image, right_page.image, divider)
     }
     if !works && !unary {
         refresh_child(mut page, slot)
         return Ok(None)
     }
+    let mut merged = owned_slots(left_page)
+    let first_right = list.len(merged)
+    let mut right_items = owned_slots(right_page)
+    if lvl != 0 {
+        right_items[0u64].row.key = take divider
+    }
+    for take item in take right_items {
+        list.push(mut merged, take item)
+    }
+    let combined = list.len(merged)
     let domain = page.image.domain
     let mut parent = owned_slots(page)
     let left_separator: Bytes = clone(parent[left].row.key)
@@ -3018,6 +3033,10 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
             }
             let a = edit_page(a_edge, child_level, resident_edit_frame)?
             let b = edit_page(b_edge, child_level, resident_edit_frame)?
+            if !unary && !siblings_fit(a.image, b.image, rows[right].row.key) {
+                i += 1
+                continue
+            }
             let mut joined = owned_slots(a)
             let start = list.len(joined)
             let mut more = owned_slots(b)
@@ -3026,11 +3045,6 @@ fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, fir
             }
             for take item in take more {
                 list.push(mut joined, take item)
-            }
-            if !unary && !legal(child_level, list.len(joined), section_size(joined, child_level, 0,
-                list.len(joined))) {
-                i += 1
-                continue
             }
             if child_level != 0 {
                 batch_children(mut joined, domain, child_level - 1, first, mut next)?

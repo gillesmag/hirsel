@@ -778,6 +778,61 @@
       ]
     },
     {
+      "id": "runner/instructions",
+      "probe": "runner",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 22,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/settled serving cohort",
+      "unit": "acknowledged transfer",
+      "mode": "instructions",
+      "oracle": {
+        "acks": 128,
+        "balances_sha256": "82bc8320277498e0b6884de71e4a6e9acd975822d2a8b450861fa4f79f6371f6"
+      },
+      "group": "runner",
+      "selector": "runner/instructions",
+      "build_target": "//bench/perf-canary:inputs-runner",
+      "work": 128,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        }
+      ]
+    },
+    {
+      "id": "runner/switches",
+      "probe": "runner",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 22,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "READY/settled serving cohort",
+      "unit": "acknowledged transfer",
+      "mode": "switches",
+      "oracle": {
+        "acks": 128,
+        "balances_sha256": "82bc8320277498e0b6884de71e4a6e9acd975822d2a8b450861fa4f79f6371f6"
+      },
+      "group": "runner",
+      "selector": "runner/switches",
+      "build_target": "//bench/perf-canary:inputs-runner",
+      "work": 128,
+      "metrics": [
+        {
+          "name": "switches",
+          "units": "switches per acknowledged transfer",
+          "rule": "switches",
+          "field": "switches"
+        }
+      ]
+    },
+    {
       "id": "dev/initial",
       "probe": "dev",
       "core": "B",
