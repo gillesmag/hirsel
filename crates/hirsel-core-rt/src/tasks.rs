@@ -398,17 +398,6 @@ macro_rules! provider_callback {
     }};
 }
 
-impl hirsel_rt_kernel::provider::operation::Issue for ProviderPort {
-    #[inline(always)]
-    unsafe fn issue_parked(
-        &self,
-        request: *mut hirsel_rt_kernel::provider::Request,
-        token: u64,
-    ) -> Step {
-        provider_callback!(token, Issue, unsafe { self.issue(request, token) })
-    }
-}
-
 impl Scheduler {
     /// Whether something beyond a task's own tape observes Arc count events:
     /// the provider's event sink or a test schedule.
@@ -1005,7 +994,7 @@ enum Wake {
     Cancel,
     Timer,
 }
-use crate::host_input::ProviderPort;
+type ProviderPort = hirsel_rt_kernel::provider::port::ProviderPort<crate::provider::HostCallbacks>;
 use hirsel_rt_kernel::provider::operation::{Next, OperationState, Start};
 type Operation = hirsel_rt_kernel::provider::operation::Operation<ProviderPort>;
 use hirsel_rt_kernel::provider::{

@@ -5,8 +5,6 @@ mod udp;
 pub(crate) use udp::UdpHandles;
 mod deadline;
 pub(crate) use deadline::{DeadlineSite, Due, retire_deadline};
-mod provider;
-pub(crate) use provider::ProviderPort;
 mod unit;
 pub(crate) use unit::{UnitArrival, pump_unit, unit_pending};
 mod schedule;

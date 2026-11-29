@@ -5,6 +5,30 @@ pub use hirsel_core_ids::host_op::*;
 
 use hirsel_rt_kernel::provider::*;
 
+#[derive(Clone, Copy)]
+pub(crate) struct HostCallbacks;
+impl hirsel_rt_kernel::provider::port::HostCallbacks for HostCallbacks {
+    const WAIT: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait = crate::os::WAIT;
+    const DELIVER: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome = DELIVER;
+
+    #[cfg(feature = "prof")]
+    fn owns(provider: &Provider) -> bool {
+        crate::os::owns(provider)
+    }
+
+    #[inline(always)]
+    unsafe fn issue(provider: &Provider, request: *mut Request, token: u64) -> Step {
+        unsafe { issue(provider, request, token) }
+    }
+
+    #[inline(always)]
+    unsafe fn issue_parked(provider: &Provider, request: *mut Request, token: u64) -> Step {
+        #[cfg(feature = "prof")]
+        let _callback = crate::prof::Callback::begin(token, crate::prof::Phase::Issue);
+        unsafe { issue(provider, request, token) }
+    }
+}
+
 /// # Safety
 /// Provider and request obey the pinned callback contract for a first issue.
 #[inline(always)]
