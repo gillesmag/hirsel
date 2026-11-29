@@ -37,14 +37,14 @@ fn loader(directory: Dir, marker: String) -> List[server.Tool[()]] waits {
     let mut tools: List[server.Tool[()]] = list.new()
     list.push(mut tools, server.Tool(name: string.from("echo"), description: string.from(
         "Echo text"), input_schema: input_schema((result.unwrap(
-        std.json.interop()) : std.json.Format[EchoInput])), call: echo))
+        std.json.interop()) : std.json.Format[EchoInput])), call: Streamed(echo)))
     list.push(mut tools, server.Tool(name: string.from("progress"), description: string.from(
         "Report progress"), input_schema: input_schema((result.unwrap(
-        std.json.interop()) : std.json.Format[ProgressInput])), call: progress))
+        std.json.interop()) : std.json.Format[ProgressInput])), call: Streamed(progress)))
     if let Ok(_) = std.file.read_string(directory, marker) {
         list.push(mut tools, server.Tool(name: string.from("added"), description: string.from(
             "Added by the test"), input_schema: input_schema((result.unwrap(
-            std.json.interop()) : std.json.Format[EmptyInput])), call: echo))
+            std.json.interop()) : std.json.Format[EmptyInput])), call: Streamed(echo)))
     }
     take tools
 }

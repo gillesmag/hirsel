@@ -211,7 +211,9 @@ resource and availability refusals.
 The discovery tools share their arguments and results across MCP, HTTP
 (`POST /v1/discovery/<tool>`) and the read-only command (`--json <tool> <object>`).
 `code_search` finds matching physical lines of current releases and returns pinned
-source locations and numbered context. `symbol_search` searches checked exports and
+source locations and numbered context. It generates candidates from the least frequent
+query atom, ranks them by that atom's BM25 score, and verifies the full query against each
+candidate line that can rank. `symbol_search` searches checked exports and
 returns the defining line when the compiler can identify it. Both report eligible and
 indexed roots and reasons for excluded roots. A current release is the highest active
 stable version, or the highest active prerelease if all active versions are prereleases.
@@ -227,7 +229,8 @@ Before sending a successful content-bearing response, discovery verifies the cur
 signed status checkpoint against the prepared snapshot. If either its size or tree
 hash differs, or verification fails, the response is temporarily unavailable. The
 read-only command performs the same check. Content-bearing responses use
-`Cache-Control: no-store`.
+`Cache-Control: no-store`. A query that exhausts its read budget returns `query too broad`
+as a request error. Snapshot and checkpoint unavailability remain temporary failures.
 
 ## 3. The two logs
 

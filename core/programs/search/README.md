@@ -89,6 +89,11 @@ key codec bytes. One store state therefore gives one result.
 While the statistics build, a query answers `NotReady` with their name.
 Before the projector first publishes, a query scores every row.
 
+Use `search.query_rarest` when a predicate requires every analyzed term to
+occur. A missing term gives an empty result. The least frequent term supplies
+the candidates and the BM25 score, with ties between terms resolved by query
+order. The caller's predicate still verifies each candidate that can rank.
+
 `search.rank(texts, text, params)` ranks a list of strings without a store. A hit's
 key is the string's position.
 

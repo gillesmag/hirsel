@@ -313,6 +313,10 @@ fn weather(mut call: server.Call, c: Clock, _caller: server.Caller[()]) -> serve
     Text(string.from(WEATHER_TEXT))
 }
 
+fn refused_weather[Ctx: send](_arguments: String, _caller: server.Caller[Ctx]) -> server.ToolReply {
+    Refused("query too broad")
+}
+
 type LiveServer: send {
     listener: Listener,
     clock: Clock,
@@ -393,7 +397,10 @@ fn serve_weather_with[App: send, Ctx: send](take job: LiveServer, handler: fn(mu
     let schema = result.unwrap(server.schema(format, list.new()))
     let mut tools: List[server.Tool[Ctx]] = list.new()
     list.push(mut tools, server.Tool(name: string.from("get_weather"), description: string.from(
-        "Get current weather"), input_schema: take schema, call: handler))
+        "Get current weather"), input_schema: take schema, call: Streamed(handler)))
+    list.push(mut tools, server.Tool(name: "refused_weather", description: "Refuse a weather query",
+        input_schema: result.unwrap(server.schema(format, list.new())), call: Immediate(
+        refused_weather)))
     let identity = rpc.Identity(name: string.from("ExampleServer"), version: string.from("1.0.0"))
     let state = server.Server(identity: take identity, origins: list.new(), tools: Fixed(
         take tools), resources: list.new(), event_max: 4096, producer_bytes: 65536,
@@ -420,6 +427,7 @@ type WireReply {
     session: Option[String],
     media: Option[String],
     challenge: Option[String],
+    cached_or_retry: bool,
     body: String
 }
 
@@ -461,6 +469,7 @@ fn wire_request(peer: WirePeer, method: String, payload: String, version: Option
     let mut assigned: Option[String] = None
     let mut media: Option[String] = None
     let mut challenge: Option[String] = None
+    let mut cached_or_retry = false
     let status = scoped fn() -> u16 {
         let head = std.http_client.head(connection)
         for i in 0u64 .. std.http_client.field_count(head) {
@@ -474,6 +483,10 @@ fn wire_request(peer: WirePeer, method: String, payload: String, version: Option
             if std.http1.equal_ascii(name, b"content-type") {
                 media = Some(result.unwrap(string.from_utf8(std.http.copy_bytes(value))))
             }
+            if std.http1.equal_ascii(name, b"cache-control") || std.http1.equal_ascii(name,
+                b"retry-after") {
+                cached_or_retry = true
+            }
         }
         std.http_client.status(head)
     }
@@ -481,7 +494,7 @@ fn wire_request(peer: WirePeer, method: String, payload: String, version: Option
     let mut body: Bytes = list.with_capacity(8192)
     while result.unwrap(std.http_client.read(mut connection, mut body)) != 0 {}
     WireReply(status: code, session: take assigned, media: take media, challenge: take challenge,
-        body: result.unwrap(string.from_utf8(take body)))
+        cached_or_retry, body: result.unwrap(string.from_utf8(take body)))
 }
 
 fn open_weather_session(peer: WirePeer, request: String, expected_version: String) -> String waits {
@@ -610,6 +623,17 @@ fn server_session_and_per_request(n: Net, c: Clock, tasks: Tasks) -> Result[(), 
     }
     expect_tool_text(wire_request(peer, "POST", LEGACY_WEATHER, legacy, session, false), false,
         WEATHER_TEXT, false)
+    let refusal_reply = wire_request(peer, "POST",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"refused_weather\"}}",
+        legacy, session, false)
+    let Rejected(fault) = result.unwrap(rpc.incoming(refusal_reply.body)) else {
+        fail("expected a JSON-RPC refusal")
+    }
+    if refusal_reply.status != 400 || refusal_reply.media != Some("application/json") ||
+        refusal_reply.cached_or_retry || fault.code != -32602 || fault.message !=
+        "query too broad" {
+        fail("the tool budget refusal must be an HTTP 400 without cache or retry headers")
+    }
     expect_tool_text(wire_request(peer, "POST", MODERN_WEATHER, Some("2026-07-28"), None, true),
         true, WEATHER_TEXT, false)
     let wrong = wire_request(peer, "POST", LEGACY_WEATHER, legacy, Some("unknown-session"), false)

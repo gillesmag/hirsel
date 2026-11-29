@@ -68,7 +68,7 @@ fn serve_game(take job: (LiveServer, Sender[Player])) waits {
     let mut tools: List[server.Tool[Visibility]] = list.new()
     let shape: std.json.Format[VisibilityInput] = result.unwrap(std.json.interop())
     list.push(mut tools, server.Tool(name: "visibility", description: "My map",
-        input_schema: result.unwrap(server.schema(shape, list.new())), call: visibility))
+        input_schema: result.unwrap(server.schema(shape, list.new())), call: Streamed(visibility)))
     let state = arc.new(server.Server(identity: rpc.Identity(name: "ExampleServer",
         version: "1.0.0"), origins: list.new(), tools: Fixed(take tools), resources: list.new(),
         event_max: 4096, producer_bytes: 65536, producer_steps: 1000000))

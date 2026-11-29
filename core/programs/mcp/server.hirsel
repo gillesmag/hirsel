@@ -2,8 +2,15 @@ pub type Tool[Ctx: send]: shareable + send {
     name: String,
     description: String,
     input_schema: InputSchema,
-    call: fn(mut Call, Clock, Caller[Ctx]) -> Step waits
+    call: Handler[Ctx]
 }
+
+pub type Handler[Ctx: send]: shareable + send = Streamed(fn(mut Call, Clock, Caller[Ctx]) ->
+    Step waits) | Immediate(fn(String, Caller[Ctx]) -> ToolReply waits)
+
+/// A tool with no progress events can reply with JSON and set request refusals
+/// before committing the HTTP response headers.
+pub type ToolReply: send = Value(String) | Failed(String) | Refused(String)
 
 pub opaque type InputSchema: shareable + send {
     document: String
@@ -309,7 +316,7 @@ fn event(message: String) -> Result[Option[Bytes], std.sse.SseError] {
     Ok(Some(std.sse.into_bytes(take buffer)))
 }
 
-fn tool_result(text: String, failed: bool) -> rpc.Fields {
+fn tool_result(text: String, failed: bool, info: String) -> rpc.Fields {
     let mut content: Map[String, String] = map.new()
     let _ = map.insert(mut content, string.from("type"), string.from("text"))
     let _ = map.insert(mut content, string.from("text"), string.from(text))
@@ -320,7 +327,35 @@ fn tool_result(text: String, failed: bool) -> rpc.Fields {
     if failed {
         rpc.put(mut body, "isError", string.from("true"))
     }
+    rpc.put(mut body, "_meta", string.from(info))
     take body
+}
+
+fn tool_response(state_info: String, id: rpc.Id, text: String, failed: bool) -> Result[
+    std.http.Outcome, std.http.HandlerError] {
+    let wire = rpc.encode_result(id, tool_result(text, failed, state_info))
+    let mut reply = std.http.response(200, string.into_bytes(take wire), false)?
+    std.http.content_type(mut reply, ApplicationJson)?
+    std.http.header(mut reply, b"Cache-Control", b"no-store")?
+    Ok(Reply(take reply))
+}
+
+fn immediate_tool[Ctx: send](state: Server[Ctx], id: rpc.Id, arguments: String, caller: Caller[Ctx],
+    handler: fn(String, Caller[Ctx]) -> ToolReply waits) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let answered = bound steps state.producer_steps {
+        bound bytes state.event_max {
+            match handler(arguments, caller) {
+                Value(text) => tool_response(server_info(state), id, text, false),
+                Failed(text) => tool_response(server_info(state), id, text, true),
+                Refused(text) => failure(400, id, -32602, text),
+            }
+        }
+    }
+    match take answered {
+        Ok(Ok(reply)) => take reply,
+        _ => failure(400, id, -32602, "Tool request exceeds its budget"),
+    }
 }
 
 pub opaque type Invocation[Ctx: send]: send {
@@ -376,9 +411,7 @@ fn next_tool[Ctx: send](mut job: ToolRun[Ctx]) -> Result[Option[Bytes], std.sse.
 fn finish_tool[Ctx: send](mut job: ToolRun[Ctx], text: String, failed: bool) -> Result[Option[
     Bytes], std.sse.SseError] {
     job.done = true
-    let mut fields = tool_result(text, failed)
-    rpc.put(mut fields, "_meta", string.from(job.invocation.info))
-    event(rpc.encode_result(job.invocation.id, fields))
+    event(rpc.encode_result(job.invocation.id, tool_result(text, failed, job.invocation.info)))
 }
 
 fn tool_source[Ctx: send](take seed: std.stream.Seed, clock: Clock, take invocation: Invocation[
@@ -415,17 +448,20 @@ fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, p
     if let Error(_) = rpc.object(arguments) {
         return failure(400, id, -32602, "Invalid tool arguments")
     }
-    let selected = with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Option[fn(mut Call, Clock,
-        Caller[Ctx]) -> Step waits] {
+    let selected = with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Option[Handler[Ctx]] {
         for tool in tools {
             if tool.name == name {
-                return Some(tool.call)
+                return Some(clone(tool.call))
             }
         }
         None
     })
-    let Some(handler) = selected else {
+    let Some(delivery) = selected else {
         return failure(400, id, -32602, "Unknown tool")
+    }
+    let handler = match delivery {
+        Immediate(call) => return immediate_tool(state, id, arguments, caller, call),
+        Streamed(call) => call,
     }
     let room = stream_bounds(state)
     let mut spec = std.stream.spec_contextual(req, 200, room)?

@@ -631,9 +631,8 @@ pub fn query[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm
 pub fn query_groups[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
     qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
     let corpus = store.totals(tx, s.stats, Corpus)?
-    let mut hits: List[Hit[K]] = list.new()
     if k == 0 || corpus.sum == 0 {
-        return Ok(take hits)
+        return Ok(list.new())
     }
     let n: f64 = float.from_int(corpus.count)
     let tokens: f64 = float.from_int(corpus.sum)
@@ -650,9 +649,47 @@ pub fn query_groups[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, par
         }
     }
     if list.len(terms) == 0 {
-        return Ok(take hits)
+        return Ok(list.new())
     }
     let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
+    query_ranked(tx, s, k, scoring, qualify)
+}
+
+/// Rank candidates by the least frequent term in `text`, for a predicate that
+/// requires every analyzed term. `qualify` still checks the full predicate.
+/// A missing term proves there can be no match. Ties use the first query term.
+pub fn query_rarest[K, V](tx: store.Tx, s: Text[K, V], text: String, k: u64, params: Bm25,
+    qualify: scoped fn(K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
+    let corpus = store.totals(tx, s.stats, Corpus)?
+    if k == 0 || corpus.sum == 0 {
+        return Ok(list.new())
+    }
+    let mut rarest: Option[(String, u64)] = None
+    for take term in tokenize(tokenizer(clone(s.stop_words)), text) {
+        let df = store.totals(tx, s.stats, Posting(clone(term), 0, 0))?.count
+        if df == 0 {
+            return Ok(list.new())
+        }
+        if let Some((_, smallest)) = view rarest {
+            if df >= smallest {
+                continue
+            }
+        }
+        rarest = Some((take term, df))
+    }
+    let Some((take term, df)) = take rarest else {
+        return Ok(list.new())
+    }
+    let mut terms: List[Weighted] = list.new()
+    list.push(mut terms, Weighted(term: take term, weight: inverse_frequency(corpus.count, df)))
+    let n: f64 = float.from_int(corpus.count)
+    let tokens: f64 = float.from_int(corpus.sum)
+    let scoring = Scoring(terms: take terms, params: params, mean: tokens / n)
+    query_ranked(tx, s, k, scoring, qualify)
+}
+
+fn query_ranked[K, V](tx: store.Tx, s: Text[K, V], k: u64, scoring: Scoring, qualify: scoped fn(
+    K) -> Result[Membership, store.Error]) -> Result[List[Hit[K]], store.Error] {
     let mut best: List[RankedHit[K]] = list.new()
     let mut tail: std.set.Set[Bytes] = std.set.new()
     let mut resume: Option[Bytes] = None
