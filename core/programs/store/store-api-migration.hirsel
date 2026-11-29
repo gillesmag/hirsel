@@ -2,7 +2,7 @@ pub opaque type Migration {
     plan: SchemaPlan
 }
 
-pub type CollectionKind: send = Table() | Cell() | Log()
+pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
 
 pub type CollectionInfo: send {
     name: String,
@@ -10,20 +10,31 @@ pub type CollectionInfo: send {
 }
 
 pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error] {
-    let mut rows = failure_result_from_rep(catalog.top_level_catalog(m.plan.schema.roots.catalog))?
     let mut collections: List[CollectionInfo] = list.new()
-    while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(mut rows))? {
-        let name = failure_result_from_rep(catalog.catalog_collection_name(key, 1))?
-        if !std.string.starts_with(name, "hirsel.") {
-            let mut at = 0u64
-            let kind: CollectionKind = match take_le(raw, mut at, 1)? {
-                1 => Table(),
-                3 => Cell(),
-                4 => Log(),
-                _ => return Error(failure_from_rep(pages.malformed(0))),
+    for tag in[1u8, 3u8] {
+        let previous_count = list.len(collections)
+        let mut rows = failure_result_from_rep(catalog.named_catalog(m.plan.schema.roots.catalog,
+            tag))?
+        while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
+            mut rows))? {
+            let name = failure_result_from_rep(catalog.catalog_collection_name(key, 1))?
+            if !std.string.starts_with(name, "hirsel.") {
+                let mut at = 0u64
+                let kind: CollectionKind = match take_le(raw, mut at, 1)? {
+                    1 => Table(),
+                    3 if tag == 3 => SeqTable(),
+                    3 => Cell(),
+                    4 => Log(),
+                    _ => return Error(failure_from_rep(pages.malformed(0))),
+                }
+                failure_result_from_rep(types.capacity(list.try_reserve(mut collections, 1)))?
+                list.push(mut collections, CollectionInfo(name: take name, kind: kind))
             }
-            failure_result_from_rep(types.capacity(list.try_reserve(mut collections, 1)))?
-            list.push(mut collections, CollectionInfo(name: take name, kind: kind))
+        }
+        if tag == 3 && previous_count != 0 && list.len(collections) != previous_count {
+            list.sort(mut collections, fn(a: CollectionInfo, b: CollectionInfo) -> Order {
+                order.compare(a.name, b.name)
+            })
         }
     }
     Ok(take collections)
@@ -216,8 +227,16 @@ fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCol
         let stored = decode_catalog(raw)?
         let kind = pages.descriptor_kind_byte(indexes.catalog_kind(stored.record))
         let name = failure_result_from_rep(catalog.catalog_collection_name(key, kind))?
+        if key[0] == 1 && std.string.starts_with(name, "hirsel.seq.") {
+            continue
+        }
+        let described_kind = if key[0] == 3 {
+            6u8
+        } else {
+            kind
+        }
         list.push(mut descriptions, DeclaredCollection(name: take name, id: stored.id,
-            owner: stored.owner, kind))
+            owner: stored.owner, kind: described_kind))
     }
     Ok(take descriptions)
 }

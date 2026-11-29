@@ -48,10 +48,10 @@ pub type ImportedRange: send {
 // or above the export's next_table are new.
 fn validate_catalog_key(key: Bytes, c: indexes.Catalog) -> bool {
     let is_index = indexes.catalog_kind(c.record) == IndexCollection
-    let prefix_tag = if is_index {
-        2u8
-    } else {
-        1u8
+    let prefix_tag = match c.record {
+        CatalogIndex(_) => 2u8,
+        CatalogSeqTable => 3u8,
+        _ => 1u8
     }
     if list.len(key) == 0 || key[0u64] != prefix_tag {
         return false
@@ -91,7 +91,15 @@ fn validate_catalog_key(key: Bytes, c: indexes.Catalog) -> bool {
         Error(_) => return false
     }
     match string.from_utf8(take text) {
-        Ok(name) => !std.string.starts_with(name, "hirsel."),
+        Ok(name) => if std.string.starts_with(name, "hirsel.") {
+            if let CatalogCell = c.record {
+                c.id > 1 && name == catalog.seq_counter_name(c.id - 1)
+            } else {
+                false
+            }
+        } else {
+            true
+        },
         Error(_) => false,
     }
 }
@@ -131,8 +139,59 @@ pub fn catalog_changes(base: pages.Roots, target: pages.Roots) -> Result[List[Ca
     Ok(take edits)
 }
 
+// A rename moves the catalog record while the row range stays in OLD.
+fn sequence_renames(edits: List[CatalogChange], initial: u32) -> Result[Map[u32, ()],
+    types.Failure] {
+    let mut removed: Map[u32, Bytes] = map.new()
+    let mut retained: Map[u32, ()] = map.new()
+    for edit in edits {
+        if edit.key[0] != 3 {
+            continue
+        }
+        let Some(before) = view edit.before else {
+            continue
+        }
+        let id = indexes.decode_catalog(before)?.id
+        if let Some(after) = view edit.after {
+            if indexes.decode_catalog(after)?.id == id {
+                continue
+            }
+        }
+        if map.contains(removed, id) {
+            return Error(pages.malformed(0))
+        }
+        map.insert(mut removed, id, types.copied(before)?)
+    }
+    for edit in edits {
+        let Some(after) = view edit.after else {
+            continue
+        }
+        let id = indexes.decode_catalog(after)?.id
+        if id >= initial {
+            continue
+        }
+        if let Some(before) = view edit.before {
+            if indexes.decode_catalog(before)?.id == id {
+                continue
+            }
+        }
+        let Some(prior) = map.get(removed, id) else {
+            return Error(pages.malformed(0))
+        }
+        if edit.key[0] != 3 || map.contains(retained, id) {
+            return Error(pages.malformed(0))
+        }
+        let moved = CatalogChange(key: types.copied(edit.key)?, before: Some(types.copied(prior)?),
+            after: Some(types.copied(after)?))
+        validate_delta(moved, initial) ?=> |_| pages.malformed(0)
+        map.insert(mut retained, id, ())
+    }
+    Ok(take retained)
+}
+
 pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -> Result[List[
     RangeChange], types.Failure] {
+    let renamed = sequence_renames(edits, initial)?
     let mut changes_by_id: List[RangeChange] = list.new()
     for change in edits {
         let old = match change.before {
@@ -155,10 +214,13 @@ pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -
             }
             continue
         }
-        if old != 0u32 {
+        if old != 0u32 && !map.contains(renamed, old) {
             list.push(mut changes_by_id, RangeChange(id: old, catalog: None))
         }
         if let Some(raw) = change.after {
+            if map.contains(renamed, new) {
+                continue
+            }
             list.push(mut changes_by_id, RangeChange(id: new, catalog: Some(types.copied(raw)?)))
         }
     }
@@ -255,7 +317,7 @@ pub fn validate_delta(change: CatalogChange, initial: u32) -> Result[(), DeployF
                 return Ok(())
             }
         }
-        if c.id < initial {
+        if c.id < initial && change.key[0] != 3 {
             return Error(ImportMalformed)
         }
     } else if let None = old {
@@ -273,6 +335,11 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
     let (kind, schema_number, unique) = match expected.catalog {
         Some(raw) => {
             let meta = deploy_result(indexes.decode_catalog(raw))?
+            if let CatalogSeqTable = view meta.record {
+                if desc.count != 0 {
+                    return Error(ImportMalformed)
+                }
+            }
             let unique = match meta.record {
                 CatalogIndex(indexes.IndexRecord(shape: Entries(UniqueEntry), ..)) => true,
                 _ => false,

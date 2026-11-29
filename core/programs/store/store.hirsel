@@ -1107,28 +1107,7 @@ pub fn system_table[K, V](db: Db, name: String, take key: std.codec.Key[K],
 
 fn stage_create_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.Key[K],
     value: std.codec.Codec[V]) -> Result[(), Error] {
-    let k = failure_result_from_rep(catalog.table_key(name))?
-    if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, k) {
-        return Error(Exists(failure_result_from_rep(catalog.named(name))?))
-    }
-    let schema = std.codec.schema(value) ?=> |_| Schema(0)
-    let mut schemas: List[catalog.ValueSchema] = list.new()
-    let fp = std.codec.fingerprint_of(schema)
-    list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: fp, schema: take schema))
-    let id = plan.schema.next_table
-    let c = indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-        key: (std.codec.key_schema(key) ?=> |_| Schema(0)), schemas: take schemas, next: 1,
-        by: list.new(), revision: list.new())
-    let raw = encode_catalog(c)?
-    let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, k, raw,
-        plan.schema.retained)
-    let base = pages.share_roots(plan.schema.roots)
-    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node, base,
-        k, raw))?
-    failure_result_from_rep(catalog.define_store_collection(mut roots.collections, id, 1,
-        mut plan.schema.next_node))?
-    plan.step_drift = true
-    keep_schema(mut plan, take roots, int.saturating_add(live_bytes, 126), id + 1)
+    stage_create_named(mut plan, name, key, value, 1)
 }
 
 fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schema: Bytes) -> Result[
@@ -1166,12 +1145,17 @@ pub fn table[K, V](mut db: Db, name: String, take key: std.codec.Key[K],
 
 fn stage_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
     take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
-    let k = failure_result_from_rep(catalog.table_key(name))?
+    stage_named_table(mut plan, name, take key, take value, 1)
+}
+
+fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key[K],
+    take value: std.codec.Codec[V], tag: u8) -> Result[Table[K, V], Error] {
+    let k = failure_result_from_rep(catalog.named_key(tag, name))?
     let mut c = match pages.get_page_row(plan.schema.roots.catalog, k) {
         Some(raw) => decode_catalog(raw)?,
         None => return Error(Missing(failure_result_from_rep(catalog.named(name))?))
     }
-    if indexes.catalog_kind(c.record) != TableCollection {
+    if !table_record_matches(c.record, tag) {
         return Error(Missing(failure_result_from_rep(catalog.named(name))?))
     }
     let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)
@@ -1211,12 +1195,18 @@ fn stage_table[K, V](mut plan: SchemaPlan, name: String, take key: std.codec.Key
 
 fn catalog_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
     take key: std.codec.Key[K], take value: std.codec.Codec[V]) -> Result[Table[K, V], Error] {
-    let k = failure_result_from_rep(catalog.table_key(name))?
+    named_table_handle(store_id, catalog_tree, take name, take key, take value, 1)
+}
+
+fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, take name: String,
+    take key: std.codec.Key[K], take value: std.codec.Codec[V], tag: u8) -> Result[Table[K, V],
+    Error] {
+    let k = failure_result_from_rep(catalog.named_key(tag, name))?
     let c = match pages.get_page_row(catalog_tree, k) {
         Some(raw) => decode_catalog(raw)?,
         None => return Error(Missing(take name))
     }
-    if indexes.catalog_kind(c.record) != TableCollection {
+    if !table_record_matches(c.record, tag) {
         return Error(Missing(take name))
     }
     let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)

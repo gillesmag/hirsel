@@ -785,7 +785,7 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
         }
     }
     let mut too_new = manifest.page_manifest_empty(limits_to_rep(default_limits()))
-    too_new.fence = 2
+    too_new.fence = 3
     result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(d, id, too_new)))
     let left: Bytes = list.new()
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", left)))

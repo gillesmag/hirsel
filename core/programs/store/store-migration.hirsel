@@ -1,7 +1,8 @@
-pub fn top_level_catalog(catalog: pages.PageTree) -> Result[pages.PageRange, types.Failure] {
+pub fn named_catalog(catalog: pages.PageTree, tag: u8) -> Result[pages.PageRange, types.Failure] {
     let mut upper: Bytes = list.new()
-    list.push(mut upper, 2u8)
-    pages.open_page_range(catalog, Some(table_key("")?), true, false, Some(types.copied(upper)?))
+    list.push(mut upper, tag + 1u8)
+    pages.open_page_range(catalog, Some(named_key(tag, "")?), true, false, Some(types.copied(
+        upper)?))
 }
 
 pub fn catalog_collection_name(key: Bytes, kind: u8) -> Result[String, types.Failure] {

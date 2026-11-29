@@ -323,7 +323,7 @@ pub fn open_export(d: Dir, c: Clock, attempt: Bytes, options: Options) -> Result
     open_copied(d, c, attempt, options, true)
 }
 
-// A deploy export comes from a runner store, so its FENCE level is 1. A backup
+// A deploy export comes from a runner store, so its FENCE level is at least 1. A backup
 // (§15.3 R4) keeps whatever supported level its source had.
 // Lazy AP21-T opener over the read-only recovery core (§13.7, §13.10a):
 // attaches only the Memory graph, keeps Tiered roots Cold with their read
@@ -338,7 +338,7 @@ fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: Options, deploy: bool)
         return Error(ExportMismatch)
     }
     let (id, take page_record) = deploy_result(read_page_manifest_file(d))?
-    if id.hi != stamp.store_hi || id.lo != stamp.store_lo || (deploy && page_record.fence != 1) ||
+    if id.hi != stamp.store_hi || id.lo != stamp.store_lo || (deploy && page_record.fence < 1) ||
         page_record.first_live > stamp.terminal || page_record.next_table > stamp.next_table {
         return Error(ExportMismatch)
     }
@@ -396,6 +396,7 @@ fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: Options, deploy: bool)
     deploy_result(open_heads(mut db, take state))?
     db.accounting.resident = live_bytes
     db.accounting.tiered = tiered_account.total
+    catalog.restore_fence(mut db.schema, selected.fence)
     db.limits = limits_from_rep(selected.limits)
     pages.set_next_node(mut db.holders, ids)
     catalog.set_next_table(mut db.schema, stamp.next_table)

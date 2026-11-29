@@ -16,7 +16,9 @@ pub fn next_table_id(schema: SchemaState) -> u32 {
 }
 
 pub fn propose_fence(mut schema: SchemaState, fence: u32) -> u32 {
-    replace(mut schema.fence, fence)
+    let previous = schema.fence
+    schema.fence = order.max(previous, fence)
+    previous
 }
 
 pub fn restore_fence(mut schema: SchemaState, previous: u32) {

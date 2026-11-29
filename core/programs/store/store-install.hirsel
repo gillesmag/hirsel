@@ -62,6 +62,7 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
     let ranges = transfer_result(transfer.kept_ranges(tree, kept))?
     schema_change.step_drift = true
     transfer_result(transfer.planned_ranges(mut schema_change.schema, ranges))?
+    check_fresh_seq_ranges(schema_change.schema.roots, delta, base.next_table)?
     let has_tiered = pages.tiered_collections(schema_change.schema.roots.collections.root) ||
         store_has_tiered(db)
     let started_pager = if has_tiered {
@@ -138,7 +139,8 @@ fn install_prepared[V](mut db: Db, request: Cutover, current_activation: u64, ol
     let StagedMigration(plan: take ready, ..) = take installation
     // The same cut drops the import pin: the installed main now holds its pages.
     let import_slot = import_pin_slot(db)
-    let installed = publish_schema_plan_binding(mut db, take ready, activation_update, import_slot)
+    let installed = publish_schema_plan_binding(mut db, take ready, activation_update, import_slot,
+        1)
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         transfer.set_target(mut state.transfer, None)
     })

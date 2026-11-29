@@ -34,7 +34,7 @@ pub fn import_authority(take authority: Authority, take source: Preparation, r: 
     let Preparation(db: take recovered, ..) = take source
     let mut draft = take recovered
     draft.store = store_key_from_rep(id)
-    catalog.restore_fence(mut draft.schema, 1)
+    let _ = catalog.propose_fence(mut draft.schema, 1)
     let (manifest, take locator) = history_import_base(mut client, draft, options, mut workspace,
         deadline)?
     match failure_result_from_rep(history.history_publish_base(mut client, store_key_to_rep(

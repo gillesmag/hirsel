@@ -244,8 +244,8 @@ fn sub_table[J, W](mut d: store.Declare, name: String, suffix: String, take key:
 pub fn declare[K, V](mut d: store.Declare, mut t: store.TableDecl[K, V], name: String,
     take stop_words: List[String], terms: StaticFn[fn(K, V) -> Result[Terms, Capacity]]) -> Result[
     Text[K, V], store.Error] {
+    let docs = store.declared_table(t)?
     let stats = store.aggregate(mut d, mut t, suffixed(name, ".stats"), terms, group_key())?
-    let docs = store.declared_table(t)
     let projection = store.projection(mut d, name)?
     let block_key: std.codec.Key[(u32, String, u32)] = std.codec.key_of()
     let block_value: std.codec.Codec[Block] = std.codec.of()

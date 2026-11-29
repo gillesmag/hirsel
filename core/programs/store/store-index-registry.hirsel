@@ -96,8 +96,8 @@ pub type Catalog {
     revision: Bytes
 }
 
-pub type CatalogRecord = CatalogTable | CatalogCell | CatalogLog | CatalogBlobs | CatalogIndex(
-    IndexRecord)
+pub type CatalogRecord = CatalogTable | CatalogSeqTable | CatalogCell | CatalogLog | CatalogBlobs
+    | CatalogIndex(IndexRecord)
 
 pub type IndexRecord {
     shape: IndexShape,
@@ -109,6 +109,7 @@ pub type IndexRecord {
 pub fn catalog_kind(record: CatalogRecord) -> std.page_descriptor.CollectionKind {
     match record {
         CatalogTable => TableCollection,
+        CatalogSeqTable => TableCollection,
         CatalogIndex(_) => IndexCollection,
         CatalogCell => CellCollection,
         CatalogLog => LogCollection,
@@ -208,10 +209,8 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
         return Error(pages.malformed(0))
     }
     let key = take_blob(raw, mut at)?
-    if kind == 3 && list.len(key) != 0 {
-        return Error(pages.malformed(17))
-    }
-    if kind == 4 {
+    let seq = kind == 3 && list.len(key) != 0
+    if kind == 4 || seq {
         let expected = std.codec.key_schema(std.codec.key_u64()) ?=> |_| pages.malformed(17)
         if key != expected {
             return Error(pages.malformed(17))
@@ -232,6 +231,7 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     let record: CatalogRecord = match kind {
         1 => CatalogTable,
         2 => CatalogIndex(decode_index_record(raw, mut at)?),
+        3 if seq => CatalogSeqTable,
         3 => CatalogCell,
         4 => CatalogLog,
         5 => CatalogBlobs,
@@ -301,8 +301,11 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
 
 pub fn encode_catalog(c: Catalog) -> Result[Bytes, types.Failure] {
     let mut raw: Bytes = list.new()
-    types.capacity(format.le(mut raw, int.widen(pages.descriptor_kind_byte(catalog_kind(c.record))),
-        1))?
+    let kind = match c.record {
+        CatalogSeqTable => 3u8,
+        _ => pages.descriptor_kind_byte(catalog_kind(c.record)),
+    }
+    types.capacity(format.le(mut raw, int.widen(kind), 1))?
     types.capacity(format.le(mut raw, int.widen(c.id), 4))?
     types.capacity(format.le(mut raw, int.widen(c.owner), 4))?
     types.capacity(format.le(mut raw, c.epoch, 8))?

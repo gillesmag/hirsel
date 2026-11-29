@@ -4,7 +4,7 @@
 /// What a catalog record declares. An index is Many or Unique; an aggregate
 /// holds per-group totals.
 pub type EntryForm: key + shareable + send = TableForm | IndexForm(IndexKind) | AggregateForm
-    | CellForm | LogForm | BlobsForm
+    | CellForm | LogForm | BlobsForm | SeqTableForm
 
 /// One catalog record and its collection's descriptor: `rows` and `charge`
 /// are the CollectionRoot's exact row count and row charge (AP4), and `tiered`
@@ -32,47 +32,58 @@ pub fn snapshot_identity(s: Snapshot) -> StoreId {
 pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
     let mut out: List[CatalogEntry] = list.new()
     let mut names: Map[u32, String] = map.new()
-    let mut end_key: Bytes = list.new()
-    list.push(mut end_key, 3u8)
-    let mut records = byte_cursor(s.roots.catalog, Included(failure_result_from_rep(
-        catalog.table_key(""))?), end_key)?
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
-        let record = decode_catalog(raw)?
-        let (name, owner_name, form, state) = if let CatalogIndex(index_meta) = view record.record {
-            let index_name = failure_result_from_rep(catalog.declaration_index_name(key))?
-            let table_name = match map.get(names, record.owner) {
-                Some(found) => string.from(found),
-                None => return Error(failure_from_rep(pages.malformed(0))),
+    for tag in[1u8, 3u8, 2u8] {
+        let previous_count = list.len(out)
+        let mut records = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, tag))?
+        while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
+            mut records))? {
+            let record = decode_catalog(raw)?
+            let (name, owner_name, form, state) = if let CatalogIndex(
+                index_meta) = view record.record {
+                let index_name = failure_result_from_rep(catalog.declaration_index_name(key))?
+                let table_name = match map.get(names, record.owner) {
+                    Some(found) => string.from(found),
+                    None => return Error(failure_from_rep(pages.malformed(0))),
+                }
+                let form = match index_meta.shape {
+                    Entries(kind) => IndexForm(public_index_kind(kind)),
+                    Sums => AggregateForm,
+                }
+                (take index_name, take table_name, form, public_index_state(index_meta.state)?)
+            } else {
+                let own = failure_result_from_rep(catalog.catalog_collection_name(key,
+                    pages.descriptor_kind_byte(indexes.catalog_kind(record.record))))?
+                if tag == 1 && std.string.starts_with(own, "hirsel.seq.") {
+                    continue
+                }
+                map.insert(mut names, record.id, string.from(own))
+                let form: EntryForm = match record.record {
+                    CatalogSeqTable => SeqTableForm,
+                    CatalogCell => CellForm,
+                    CatalogLog => LogForm,
+                    CatalogBlobs => BlobsForm,
+                    _ => TableForm,
+                }
+                (string.from(own), take own, form, Public)
             }
-            let form = match index_meta.shape {
-                Entries(kind) => IndexForm(public_index_kind(kind)),
-                Sums => AggregateForm,
+            let (rows, charge, tiered) = match std.page.collection_slot(s.roots.collections.root,
+                failure_result_from_rep(catalog.prefix(record.id))?) {
+                Some((_, map_value)) => {
+                    let descriptor = pages.collection_descriptor(map_value)
+                    (descriptor.rows, descriptor.row_bytes, descriptor.residency == ResidentTiered)
+                },
+                None => (0u64, 0u64, false),
             }
-            (take index_name, take table_name, form, public_index_state(index_meta.state)?)
-        } else {
-            let own = failure_result_from_rep(catalog.catalog_collection_name(key,
-                pages.descriptor_kind_byte(indexes.catalog_kind(record.record))))?
-            map.insert(mut names, record.id, string.from(own))
-            let form: EntryForm = match record.record {
-                CatalogCell => CellForm,
-                CatalogLog => LogForm,
-                CatalogBlobs => BlobsForm,
-                _ => TableForm,
-            }
-            (string.from(own), take own, form, Public)
+            failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
+            list.push(mut out, CatalogEntry(name: take name, table: take owner_name, id: record.id,
+                form: form, state: take state, revision: failure_result_from_rep(types.copied(
+                record.revision))?, rows: rows, charge: charge, tiered: tiered))
         }
-        let (rows, charge, tiered) = match std.page.collection_slot(s.roots.collections.root,
-            failure_result_from_rep(catalog.prefix(record.id))?) {
-            Some((_, map_value)) => {
-                let descriptor = pages.collection_descriptor(map_value)
-                (descriptor.rows, descriptor.row_bytes, descriptor.residency == ResidentTiered)
-            },
-            None => (0u64, 0u64, false),
+        if tag == 3 && previous_count != 0 && list.len(out) != previous_count {
+            list.sort(mut out, fn(a: CatalogEntry, b: CatalogEntry) -> Order {
+                order.compare(a.name, b.name)
+            })
         }
-        failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-        list.push(mut out, CatalogEntry(name: take name, table: take owner_name, id: record.id,
-            form: form, state: take state, revision: failure_result_from_rep(types.copied(
-            record.revision))?, rows: rows, charge: charge, tiered: tiered))
     }
     Ok(take out)
 }

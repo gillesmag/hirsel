@@ -1,0 +1,272 @@
+fn law_stage_seq_pair(mut db: Db) -> Result[(), Error] waits {
+    let mut pair = declare(db, Migrate)?
+    let builder = declare_seq_table(mut pair, "events", std.codec.of_u64())?
+    let row = finish_seq(mut pair, take builder)?
+    if row.rows.id != 1 {
+        fail("expected the genesis row id")
+    }
+    let _ = seal(mut db, take pair)?
+    Ok(())
+}
+
+@test
+fn test_seq_discarded_declaration_identity(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let prior = {
+        let mut plain = declare(db, Migrate)?
+        let t = declare_table(mut plain, "events", key, value)?
+        finish(mut plain, take t)?
+    }
+    law_stage_seq_pair(mut db)?
+    let snap = snapshot(db)
+    match failure_result_from_rep(catalog.readable(snap.roots, prior.catalog_key,
+        prior.catalog_page, prior.id)) {
+        Error(Stale(_)) => Ok(()),
+        Ok(()) => fail("discarded ordinary handle still matches the sequence row catalog identity"),
+        Error(take problem) => Error(take problem),
+    }
+}
+
+fn law_bind_seq(mut d: Declare, name: String) -> Result[SeqTable[u64], Error] {
+    let t = declare_seq_table(mut d, name, std.codec.of_u64())?
+    finish_seq(mut d, take t)
+}
+
+fn law_seq_rename(mut m: Migration) -> Result[(), Error] {
+    let listed = list_collections(m)?
+    if list.len(listed) != 1 || listed[0].name != "events" {
+        fail("sequence listing exposed the wrong names")
+    }
+    let SeqTable() = listed[0].kind else {
+        fail("sequence listing lost its kind")
+    }
+    rename_table(mut m, "events", "renamed")
+}
+
+fn law_seq_migration_names(mut m: Migration) -> Result[(), Error] {
+    if let Error(Exists(_)) = rename_table(mut m, "ordinary", "events") {} else {
+        fail("ordinary rename acquired a sequence name")
+    }
+    if let Error(Exists(_)) = rename_table(mut m, "events", "ordinary") {} else {
+        fail("sequence rename acquired an ordinary name")
+    }
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    if let Error(Exists(_)) = migrate_table(mut m, "ordinary", key, value, "events", key, value,
+        crash_thousand) {} else {
+        fail("generic migration acquired a sequence name")
+    }
+    if let Error(Exists(_)) = migrate_table(mut m, "events", key, value, "converted", key, value,
+        crash_thousand) {} else {
+        fail("generic migration rekeyed sequence rows")
+    }
+    Ok(())
+}
+
+fn law_seq_drop(mut m: Migration) -> Result[(), Error] {
+    drop_named_table(mut m, "renamed")
+}
+
+fn seq_incomplete(db: Db) -> Result[(), Error] {
+    let mut d = declare(db, Migrate)?
+    let _ = declare_seq_table(mut d, "events", std.codec.of_u64())?
+    match complete_declaration(d) {
+        Error(Undeclared(name)) if name == "events" => (),
+        _ => fail("unfinished sequence table passed declaration"),
+    }
+    let mut wrong = declare(db, Migrate)?
+    let seq = declare_seq_table(mut wrong, "events", std.codec.of_u64())?
+    if let Ok(_) = declared_table(seq) {
+        fail("unfinished sequence granted a table")
+    }
+    if let Ok(_) = finish(mut wrong, take seq) {
+        fail("ordinary finish accepted a sequence")
+    }
+    if let Ok(()) = complete_declaration(wrong) {
+        fail("wrong finish left a complete declaration")
+    }
+    let mut plain = declare(db, Migrate)?
+    let t = declare_table(mut plain, "events", std.codec.key_u64(), std.codec.of_u64())?
+    if let Ok(_) = finish_seq(mut plain, take t) {
+        fail("sequence finish accepted a table")
+    }
+    let mut existing = declare(db, Migrate)?
+    let ordinary = declare_table(mut existing, "events", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = finish(mut existing, take ordinary)?
+    if let Error(Exists(_)) = declare_seq_table(mut existing, "events",
+        std.codec.of_u64()) {} else {
+        fail("sequence declaration converted an ordinary table")
+    }
+    Ok(())
+}
+
+@test
+fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    seq_incomplete(db)?
+    for first in[4294967295u32, 4294967294u32] {
+        let mut exhausted = declare(db, Migrate)?
+        exhausted.plan.schema.next_table = first
+        if let Error(Limit(Ids)) = declare_seq_table(mut exhausted, "events",
+            std.codec.of_u64()) {} else {
+            fail("sequence declaration did not check both ID draws")
+        }
+        if let Ok(()) = complete_declaration(exhausted) {
+            fail("partially allocated pair could publish")
+        }
+    }
+    let mut candidate = declare(db, Migrate)?
+    let _ = law_bind_seq(mut candidate, "events")?
+    let room = db.accounting.ceiling
+    db.accounting.ceiling = 0
+    if let Error(Full(Resident(_))) = seal(mut db, take candidate) {} else {
+        fail("schema cut admitted without room")
+    }
+    db.accounting.ceiling = room
+    if version(snapshot(db)) != 0 || fence_level(db) != 0 || catalog.next_table_id(db.schema) !=
+        1 || page_row_count(snapshot(db).roots.catalog) != 0 {
+        fail("refused cut leaked sequence state")
+    }
+    law_stage_seq_pair(mut db)?
+    let mut opened = declare(db, Open)?
+    let original = law_bind_seq(mut opened, "events")?
+    let _ = seal(mut db, take opened)?
+    let historical = snapshot(db)
+    let mut duplicate = declare(db, Migrate)?
+    let _ = law_bind_seq(mut duplicate, "events")?
+    if let Error(Exists(_)) = declare_seq_table(mut duplicate, "events",
+        std.codec.of_u64()) {} else {
+        fail("duplicate sequence declaration accepted")
+    }
+    let mut alternate = declare(db, Open)?
+    if let Error(Missing(_)) = declare_seq_table(mut alternate, "events",
+        std.codec.of_bytes()) {} else {
+        fail("wrong value codec bound")
+    }
+    let mut wrong = declare(db, Open)?
+    if let Error(Changed(_)) = declare_cell(mut wrong, "events", std.codec.of_u64()) {} else {
+        fail("cell bound a sequence")
+    }
+    let mut private_decl = declare(db, Migrate)?
+    if let Error(Missing(_)) = declare_cell(mut private_decl, "hirsel.seq.1",
+        std.codec.of_u64()) {} else {
+        fail("private counter bound")
+    }
+    if let Ok(_) = system_table(db, "events", std.codec.key_u64(), std.codec.of_u64()) {
+        fail("ordinary system handle bound sequence rows")
+    }
+    {
+        let mut both = declare(db, Migrate)?
+        let _ = law_bind_seq(mut both, "events")?
+        let t = declare_table(mut both, "ordinary", std.codec.key_u64(), std.codec.of_u64())?
+        let _ = finish(mut both, take t)?
+        let Declare(plan: take plan, ..) = take both
+        let mut migration = Migration(plan: take plan)
+        law_seq_migration_names(mut migration)?
+    }
+    run_migration(mut db, tasks, code.describe(law_seq_rename))?
+    let mut renamed_decl = declare(db, Open)?
+    let renamed = law_bind_seq(mut renamed_decl, "renamed")?
+    let _ = seal(mut db, take renamed_decl)?
+    if renamed.rows.id != original.rows.id || renamed.counter.binding.id !=
+        original.counter.binding.id {
+        fail("rename changed sequence identities")
+    }
+    if let Error(Stale(_)) = seq_get(reader(db, 0)?, snapshot(db), original, 0) {} else {
+        fail("old name survived rename")
+    }
+    if seq_get(reader(db, 0)?, historical, original, 0)? != None {
+        fail("historical sequence changed")
+    }
+    run_migration(mut db, tasks, code.describe(law_seq_drop))?
+    if page_row_count(snapshot(db).roots.catalog) != 0 || fence_level(db) != 2 {
+        fail("drop lost fence or left a member")
+    }
+    let mut new_domain = declare(db, Migrate)?
+    let recreated = law_bind_seq(mut new_domain, "renamed")?
+    let _ = seal(mut db, take new_domain)?
+    if recreated.rows.id <= renamed.counter.binding.id {
+        fail("recreation reused an identity")
+    }
+    Ok(())
+}
+
+@test
+fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let options = disk_crash_options("install")
+    let location = disk_test_directory(d)
+    let mut db = deploy_result(open(tasks, location, c, r, options))?
+    let mut declaration = deploy_result(declare(db, Migrate))?
+    let original = deploy_result(law_bind_seq(mut declaration, "events"))?
+    let mut staging = deploy_result(finish_migration(db, take declaration))?
+    let description = install_fixture_bytes(32, 65)
+    deploy_result(stage_activation(mut staging, 1, None, description, std.codec.of_bytes(),
+        description))?
+    deploy_result(install_activation(mut db, take staging))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(original.counter), fn(mut tx: Tx,
+        counter: Cell[u64]) -> Result[(), Error] {
+        cell_set(mut tx, counter, 17)
+    }))? else {
+        fail("counter fixture did not commit")
+    }
+    let attempt = install_fixture_bytes(16, 7)
+    let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
+    let mut source = open_export(scratch, c, attempt, options)?
+    if fence_level(source.db) != 2 {
+        fail("PREPARED reader lost its source fence")
+    }
+    let mut dec = deploy_result(declare_export(source, tasks, Some(code.describe(law_seq_rename))))?
+    let _ = deploy_result(law_bind_seq(mut dec, "renamed"))?
+    let _ = deploy_result(law_bind_seq(mut dec, "new"))?
+    let staged = deploy_result(finish_export_declaration(source, take dec))?
+    write_prepared(mut source, staged, scratch, rewrite_law_target())?
+    let work = reserve_import(mut db, validate_prepared(scratch)?)?
+    let ready = import_trees(take work)?
+    let digest = imported_digest(ready)
+    keep_import(mut db, take ready)?
+    let _ = crash_apply(mut db, attempt, digest)?
+    deploy_result(close(take db))?
+    let mut reopened = deploy_result(open(tasks, location, c, r, options))?
+    let mut reopened_schema = deploy_result(declare(reopened, Open))?
+    let kept = deploy_result(law_bind_seq(mut reopened_schema, "renamed"))?
+    let new_domain = deploy_result(law_bind_seq(mut reopened_schema, "new"))?
+    let _ = deploy_result(seal(mut reopened, take reopened_schema))?
+    let snap = snapshot(reopened)
+    let read = deploy_result(reader(reopened, 0))?
+    if kept.rows.id != original.rows.id || deploy_result(cell_get(read, snap, kept.counter))? !=
+        Some(17u64) || new_domain.rows.id == kept.rows.id || deploy_result(cell_get(read, snap,
+        new_domain.counter))? != None || fence_level(reopened) != 2 {
+        fail("PREPARED install lost sequence state")
+    }
+    deploy_result(close(take reopened))
+}
+
+@test
+fn test_seq_refused_manifest(c: Clock, r: Random, tasks: Tasks, d: Dir) -> Result[(), Error] waits {
+    let directory = disk_test_directory(d)
+    let mut db = open(tasks, directory, c, r, disk_crash_options("install"))?
+    let mut candidate = declare(db, Migrate)?
+    let _ = law_bind_seq(mut candidate, "events")?
+    // Exhaust the cut generation after declaration admission. The Directory cut refuses
+    // after publish_schema_plan_binding has proposed the new fence.
+    let previous_generation = db.accounting.checkpointed
+    db.accounting.checkpointed = 18446744073709551615u64
+    if let Error(Limit(Ids)) = seal(mut db, take candidate) {} else {
+        fail("sequence cut accepted an exhausted MANIFEST generation")
+    }
+    db.accounting.checkpointed = previous_generation
+    if fence_level(db) != 0 || has_table(snapshot(db), "events")? || catalog.next_table_id(
+        db.schema) != 1 {
+        fail("refused MANIFEST published an in-memory pair or fence")
+    }
+    close(take db)?
+    let reopened = open(tasks, directory, c, r, disk_crash_options("install"))?
+    if fence_level(reopened) != 0 || page_row_count(snapshot(reopened).roots.catalog) != 0 ||
+        catalog.next_table_id(reopened.schema) != 1 {
+        fail("refused MANIFEST published a durable pair or fence")
+    }
+    close(take reopened)
+}

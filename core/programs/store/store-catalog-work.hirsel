@@ -174,11 +174,15 @@ pub fn prefix_after(raw: Bytes) -> Result[Bytes, types.Failure] {
 }
 
 pub fn table_key(name: String) -> Result[Bytes, types.Failure] {
+    named_key(1, name)
+}
+
+pub fn named_key(tag: u8, name: String) -> Result[Bytes, types.Failure] {
     if string.byte_len(name) > 255 {
         return Error(Limit(Name))
     }
     let mut k: Bytes = list.new()
-    list.push(mut k, 1u8)
+    list.push(mut k, tag)
     list.append(mut k, string.as_bytes(name))
     Ok(take k)
 }
@@ -320,4 +324,10 @@ pub type LogRetention: shareable + send {
     catalog_page: Arc[Bytes],
     // None: the declaration says Forever.
     keep: Option[u64]
+}
+
+pub fn seq_counter_name(id: u32) -> String {
+    let mut name = string.from("hirsel.seq.")
+    string.push_u64(mut name, int.widen(id))
+    take name
 }

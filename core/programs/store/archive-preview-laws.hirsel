@@ -95,6 +95,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let rows = deploy_result(finish(mut schema, take building))?
     let chunks = deploy_result(declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(
         chunk: 8192, max: 16384)))?
+    let event_builder = deploy_result(declare_seq_table(mut schema, "events", std.codec.of_u64()))?
+    let _ = deploy_result(finish_seq(mut schema, take event_builder))?
     let _ = deploy_result(seal(mut db, take schema))?
     let (_, collection) = blobs_identity(chunks)
     deploy_result(set_residency(mut db, collection, Tiered))?
@@ -478,6 +480,11 @@ fn la14_check_suffix(mut db: Db) -> Result[(), Error] waits {
     let mut schema = declare(db, Open)?
     let mut building = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = finish(mut schema, take building)?
+    let seq = declare_seq_table(mut schema, "events", std.codec.of_u64())?
+    let _ = finish_seq(mut schema, take seq)?
+    if fence_level(db) != 2 {
+        fail("Preview lost its source sequence fence")
+    }
     let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 8192,
         max: 16384))?
     let _ = seal(mut db, take schema)?

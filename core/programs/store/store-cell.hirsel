@@ -28,11 +28,17 @@ pub fn declare_cell[V](mut d: Declare, name: String, take value: std.codec.Codec
 
 fn declare_value_collection[V](mut d: Declare, name: String, take form: indexes.CatalogRecord,
     key_schema: Bytes, take value: std.codec.Codec[V]) -> Result[ValueCollection[V], Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    declare_value_named(mut d, name, take form, key_schema, take value)
+}
+
+fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.CatalogRecord,
+    key_schema: Bytes, take value: std.codec.Codec[V]) -> Result[ValueCollection[V], Error] {
     if d.failed {
         return Error(MigrationFault)
     }
     d.failed = true
-    failure_result_from_rep(catalog.declaration_name(name))?
+    check_declaration_kind(d, name, 1)?
     let key = failure_result_from_rep(catalog.table_key(name))?
     let schema = std.codec.schema(value) ?=> |_| Schema(0)
     let fp = std.codec.fingerprint_of(schema)

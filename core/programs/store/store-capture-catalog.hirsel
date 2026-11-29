@@ -22,6 +22,7 @@ pub fn capture_catalog_name(path: String, at: u64, key: Bytes) -> Result[String,
     }
     let name_at = match key[0] {
         1 => 1u64,
+        3 => 1u64,
         2 => 5u64,
         _ => return Error(format.disk_fault(path, at, Malformed)),
     }

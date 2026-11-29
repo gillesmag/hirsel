@@ -107,7 +107,7 @@ pub fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(types.StoreK
         }
         at = frame.end
     }
-    if fence > 1 {
+    if fence > 2 {
         return Error(Unsupported(0x0070))
     }
     let Some(take record) = take found else {

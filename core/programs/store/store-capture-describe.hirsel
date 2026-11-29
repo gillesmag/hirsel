@@ -38,6 +38,7 @@ fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.Desc
             1 => IndexForm(Unique),
             _ => AggregateForm,
         },
+        3 if key[0] == 3 => SeqTableForm,
         3 => CellForm,
         4 => LogForm,
         5 => BlobsForm,
@@ -145,6 +146,9 @@ fn describe_lines(p: PreparedCapture, mut packs: capture.CapturePacks, names: Li
         types.Failure] waits {
         let row = failure_result_to_rep(describe_collection(mut source, names, roots.collections,
             deltas, path, at, key, value))?
+        if key[0] == 1 && std.string.starts_with(row.name, "hirsel.seq.") {
+            return Ok(())
+        }
         failure_result_to_rep(line(DescribeCollection(take row)))
     }))?
     line(DescribeAccount(capture.prepared_manifest(p.state).generation, manifest.manifest_account(

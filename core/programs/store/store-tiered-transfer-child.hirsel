@@ -369,7 +369,8 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
     let tree = view lease.collections
     let mut cold_rows: List[(u32, Bytes, Bytes)] = list.new()
     for row in rewrites {
-        if row.id == 0 || row.id >= base_next_table {
+        if row.id == 0 || row.id >= base_next_table || deploy_result(seq_row_id(pages.holder_heads(
+            db.holders)[0].roots.catalog, row.id))? {
             return Error(ImportMalformed)
         }
         if let Ok(_) = list.binary_search_by(ranges, scoped fn(
@@ -452,6 +453,9 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
 fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
     transfer.ActivationRewrite]) -> Result[(), DeployError] waits {
     for row in rewrites {
+        if deploy_result(seq_row_id(plan.schema.roots.catalog, row.id))? {
+            return Error(ImportMalformed)
+        }
         let key = deploy_result(failure_result_from_rep(catalog.logical_key(row.id, row.key)))?
         let raw = deploy_result(failure_result_from_rep(types.copied(row.value)))?
         if !deploy_result(failure_result_from_rep(transfer.table_is_tiered(

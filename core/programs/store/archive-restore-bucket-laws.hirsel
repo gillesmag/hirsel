@@ -16,6 +16,13 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
     let mut db = deploy_result(open(tasks, source, sim.time, r, local_opts))?
     let parent = db.store
     let rows = deploy_result(archive_hold_table(mut db))?
+    let mut schema = deploy_result(declare(db, Migrate))?
+    let table_builder = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
+    let _ = deploy_result(finish(mut schema, take table_builder))?
+    let seq_builder = deploy_result(declare_seq_table(mut schema, "events", std.codec.of_u64()))?
+    let original = deploy_result(finish_seq(mut schema, take seq_builder))?
+    let _ = deploy_result(seal(mut db, take schema))?
     let _ = deploy_result(archive_hold_put(mut db, rows, 1, 0x71, 31))?
     let fork_source = snapshot(db)
     let (other, born) = deploy_result(fork(mut db, "selected", fork_source))?
@@ -57,8 +64,18 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
         Ok(take child_db) => take child_db,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    let own_rows = deploy_result(table(mut child, "rows", std.codec.key_u64(),
+    let mut child_schema = deploy_result(declare(child, Open))?
+    let row_builder = deploy_result(declare_table(mut child_schema, "rows", std.codec.key_u64(),
         std.codec.of_bytes()))?
+    let own_rows = deploy_result(finish(mut child_schema, take row_builder))?
+    let declared_seq = deploy_result(declare_seq_table(mut child_schema, "events",
+        std.codec.of_u64()))?
+    let own_seq = deploy_result(finish_seq(mut child_schema, take declared_seq))?
+    let _ = deploy_result(seal(mut child, take child_schema))?
+    if fence_level(child) != 2 || seq_table_identity(own_seq) != (result_child.child,
+        original.rows.id) {
+        fail("restored sequence binding lost its identity or FENCE")
+    }
     let old = deploy_result(get(deploy_result(reader(child, 0))?, snapshot(child), own_rows, 1u64))?
     let Some(payload) = old else {
         fail("Bucket lost restored row")

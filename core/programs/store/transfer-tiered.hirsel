@@ -59,8 +59,8 @@ pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sourc
     for change in delta {
         if let Some(raw) = view change.after {
             let record = indexes.decode_catalog(raw)?
-            if indexes.catalog_kind(record.record) == TableCollection && record.id >=
-                base_next_table {
+            if change.key[0] == 1 && indexes.catalog_kind(record.record) == TableCollection &&
+                record.id >= base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }
@@ -211,8 +211,8 @@ pub fn validate_source_map(source_map: List[MigrateSource], delta: List[CatalogC
     for change in delta {
         if let Some(raw) = view change.after {
             let record = deploy_result(indexes.decode_catalog(raw))?
-            if indexes.catalog_kind(record.record) == TableCollection && record.id >=
-                base_next_table {
+            if change.key[0] == 1 && indexes.catalog_kind(record.record) == TableCollection &&
+                record.id >= base_next_table {
                 map.insert(mut new_tables, record.id, ())
             }
         }

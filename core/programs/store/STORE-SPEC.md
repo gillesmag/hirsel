@@ -254,6 +254,8 @@ A table has one handle, and its index extractors live in the registry. A program
 ```hirsel
 pub opaque type Readers[V]: shareable + send   // Codec[V], current schema number, List[Option[codec.Reader[V]]] by number
 pub opaque type Table[K, V]: shareable + send  // StoreId, table id, catalog key, Key[K], Arc[Readers[V]]: reads and writes; no extractors, no epoch
+pub opaque type SeqTable[V]: shareable + send
+
 pub opaque type Index[J, K, V, P]: shareable + send // StoreId, index id, catalog key, kind, owning table id, Key[J], Key[K], Arc[Readers[V]], Arc[Readers[P]]
 pub type IndexKind = Many | Unique
 
@@ -261,6 +263,11 @@ pub type Mode = Migrate | Open | Follower
 pub opaque type Declare                          // not send: the mode, the captured base, the staged catalog, the index registry being built, the names declared
 pub opaque type TableDecl[K, V]                  // not send: a table being declared; unusable for reads and writes until `finish`
 pub fn declare_table[K, V](mut d: Declare, name: String, take key: codec.Key[K], take value: codec.Codec[V]) -> Result[TableDecl[K, V], Error]
+pub fn declare_seq_table[V](mut d: Declare, name: String, take value: codec.Codec[V]) -> Result[TableDecl[u64, V], Error]
+pub fn finish_seq[V](mut d: Declare, take t: TableDecl[u64, V]) -> Result[SeqTable[V], Error]
+pub fn seq_table_identity[V](t: SeqTable[V]) -> (StoreId, u32)
+pub fn declared_table[K, V](t: TableDecl[K, V]) -> Result[Table[K, V], Error]
+
 pub fn index[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
         by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: codec.Key[J]) -> Result[Index[J, K, V, ()], Error]
 pub fn covering[J, K, V, P](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
@@ -278,7 +285,7 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits  // Migr
 pub fn seal_follower(f: Follower, take d: Declare) -> Result[(), Error]  // checks undeclared names at the captured base
 
 pub opaque type Migration                        // not send: made for `on_migrate` only, in Migrate mode (AL4)
-pub type CollectionKind: send = Table() | Cell() | Log()
+pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
 pub type CollectionInfo: send { name: String, kind: CollectionKind }
 pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error]
 pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take key: codec.Key[K], take value: codec.Codec[V],
@@ -292,7 +299,13 @@ A `mut` lend lasts for one call (OWN-7, OWN-8), so `declare` captures a private 
 
 `list_collections` returns an owned list of top-level application collections in unsigned UTF-8 byte order by name. It reads the current staged catalog, so it sees collections created, renamed or dropped earlier in the same migration. It skips `hirsel.*` names and secondary indexes. An Edge appears once as `Table`, and Cells and Logs appear under their own kinds.
 
-It scans only the top-level key range and reads no collection rows. The scan and result allocations spend steps and bytes under the migration grant. The step cost grows with the top-level catalog scanned. A capacity refusal aborts the listing through the migration's `Full(Allocation(...))` path. Listing never changes the staged catalog.
+It scans the two named collection key ranges and reads no collection rows. The scan and result allocations spend steps and bytes under the migration grant. The step cost grows with the top-level catalog scanned. A capacity refusal aborts the listing through the migration's `Full(Allocation(...))` path. Listing never changes the staged catalog.
+
+A sequence declaration uses `key_u64()` for its row keys. Its unfinished builder admits the same index, covering, aggregate and expiry declarations as a table. Only `finish_seq` completes it. Ordinary `finish` and `declared_table` return `Schema(0)` for a sequence builder. A sequence builder grants no row handle. An unfinished application declaration makes sealing fail with `Undeclared(name)`. The listing shows one `SeqTable` under its application name. Its public collection identity names the rows for residency changes. Declaration descriptions use kind 6 for the logical sequence table.
+
+`Migrate` creates both collections in §14.2 in one schema cut. A plain table with that name gives `Exists(name)` in Migrate and `Changed(name)` in Open or Follower, including when it has zero rows. A duplicate declaration is `Exists(name)`. Open, Follower and read-only declarations bind against the captured catalog. An ordinary table constructor, system lookup or writable handle from a discarded declaration cannot acquire or address the sequence rows. Only the sequence binder can construct their writable handle.
+
+Renaming a sequence table preserves both IDs. Dropping it removes its rows, indexes and companion from main in the same cut. Recreating the name starts a new allocation domain. Value-schema changes that preserve the identity and keys retain the counter. Generic rekey, activation rewrite and prepared row replacement must refuse a change that could issue a retired ID or reset the counter. A prepared install may create a fresh empty pair or retain an existing pair and apply its committed tail.
 
 **The registry (DX Q1).** Each `Db` and each `Follower` owns one index registry: a map from table id to the erased extractors and projections of that table's indexes, in declaration order. Each entry is an owning `own[send] fn(K, V) -> Result[(List[Bytes], Bytes), Capacity]` that returns the sorted, deduplicated encoded keys and the encoded payload. `seal` installs it. A write `Tx` made by `run`, `run_on` or `serve` borrows the registry of its `Db` for its lifetime. `put` and `delete` look up the table id there, once per call. A table id the registry lacks (a `Table` from another `Declare` of this open) is `Stale(id)`. So there is no epoch: the catalog and the registry change together, at `seal`, and a handle names only an id. A `Follower`'s registry has no extractors, and its Tx cannot be a write Tx.
 
@@ -447,6 +460,12 @@ pub fn fetch[K, V](tx: Tx, t: Table[K, V], k: K) -> Result[Option[V], Error]    
 pub fn fetch_many[K, V](tx: Tx, t: Table[K, V], keys: List[K]) -> Result[List[Option[V]], Error]   // fetch per key, in order; Cold misses batched (§13.3)
 pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error]
 pub fn delete[K, V](mut tx: Tx, t: Table[K, V], k: K) -> Result[bool, Error]
+pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error]
+pub fn seq_fetch[V](tx: Tx, t: SeqTable[V], id: u64) -> Result[Option[V], Error]
+pub fn seq_get[V](r: Reader, s: Snapshot, t: SeqTable[V], id: u64) -> Result[Option[V], Error] waits
+pub fn seq_replace[V](mut tx: Tx, t: SeqTable[V], id: u64, v: V) -> Result[bool, Error]
+pub fn seq_delete[V](mut tx: Tx, t: SeqTable[V], id: u64) -> Result[bool, Error]
+
 pub fn pop_first[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Error]
 pub fn pop_last[K, V](mut tx: Tx, t: Table[K, V]) -> Result[Option[(K, V)], Error]
 pub fn range[K, V](tx: Tx, t: Table[K, V], lo: Bound[K], hi: Bound[K]) -> Result[TxRows[K, V], Error]   // stepped by next_in (§13.4)
@@ -476,6 +495,8 @@ pub fn next_entry[J, K, P](mut r: IndexEntries[J, K, P]) -> Result[Option[(J, K,
 pub scoped type I8Code = Lent(View[Bytes]) | Owned(List[i8])
 pub fn next_i8_entry[K, T](mut r: IndexEntries[(), K, List[i8]], visit: scoped[view] fn(take K, I8Code) -> T) -> Result[Option[T], Error]   // lends current-schema List[i8] codes from the page
 ```
+
+`put_next` reads the next ID from the transaction's staged Cell, including enclosing layers. The allocatable interval is 0 through `u64::MAX - 1`, inclusive. An exhausted counter returns `Limit(Ids)` before staging. An occupied candidate is corrupt. The operation stages the indexed row and counter advance atomically. A failed operation leaves neither edit, including when the caller catches the error. A discarded transaction layer also discards its allocations. `seq_replace` and `seq_delete` return false for an absent row. Deletion, expiry and popping rows preserve the counter.
 
 **Single-open index entry scan.** `entries` checks the index read (`Foreign`, `Stale`, `NotReady` and a malformed record, in that order), computes both bounds and takes the transaction's collection pages; it opens no cursor. The first `next_entry` or `next_i8_entry` opens one cursor on the index's collection, and every later step continues it. There is no probe, no second open and no outer cursor over the collection map. An index with no collection is exhausted at that first step.
 - **Read spans and key order.** Rows come in the collection's encoded key order. Each step records `Span(low, id ‖ suffix ‖ 0x00)` and moves `low` there before the row is decoded, so the span is in the read set even when the step then returns an error. Exhaustion records `Span(low, high)` once. These are the spans of the copying range scan.
@@ -659,6 +680,8 @@ pub fn find_next[J, K, V, P](read_handle: Reader, s: Snapshot, ix: Index[J, K, V
 
 ### 1.6 Tickets and durability
 
+The ID returned inside a transaction is provisional. The commit ticket covers the row, indexes and counter together, including a counter advance whose row was deleted in the same commit. Recovery and follower apply observe one such prefix. A repeated keyed call returns its recorded reply under the usual durability rules.
+
 ```hirsel
 pub type Mark = Journal(u64, u32, u64) | Cut(u64)   // journal frame sequence with the commit's branch id and version (§12.5); or checkpoint generation
 pub type Ticket { store: StoreId, open: u64, mark: Mark }
@@ -762,6 +785,8 @@ For a missing row at p = 0, apply the Caller's floor before considering admissio
 Issuer 1 is reserved for anonymous sessions. A head retires an anonymous Caller after its transport fences all forwarders. A quiet retirement deletes its rows and metadata in one commit and adjusts the Place count. At startup, the head walks the issuer-1 range with an in-memory cursor. Each step bounds both the Callers examined and the prior-open Callers reclaimed. Current-open Callers are skipped. The transport's 128-bit random subject and the binding's issuer-1 refusal prevent a later request from naming a retired anonymous Caller.
 
 ### 1.9 Pins and forks
+
+A sequence allocation belongs to one table identity on one branch lineage. Pins keep the captured rows and next ID. Forks and point-in-time restored children start with the counter at their boundary and may independently issue the same numeric ID. Fast-forward adoption takes the child's roots. Main advancing after the fork gives the usual `Diverged`.
 
 ```hirsel
 pub type Branch { store: StoreId, id: u32 }
@@ -1052,7 +1077,7 @@ AP1a sizes the data and streams sections of a one-key commit.
 [Catalog and stream keys (§2.4)](STORE-FORMAT.md#tree-keys)
 
 **Catalog identifiers.**
-- Catalog value `kind`: 1 = table, 2 = index, the same numbers as the catalog key prefix.
+- Prefix 1 holds tables (value kind 1), Cells (3), Logs (4) and Blobs (5). Prefix 2 holds indexes (2). Prefix 3 holds sequence tables (3) with the built-in u64 key schema. Names under prefixes 1 and 3 share one application namespace.
 - Table and index ids come from the one `next_table` counter; the first id issued is 1, and 0 is never issued.
 - A table's first value schema has number 0, and its next number starts at 1.
 - A new table's schema epoch is 1; 0 is never a valid epoch.
@@ -1075,9 +1100,13 @@ The §2.7 kind registry is defined in [the Store format reference](STORE-FORMAT.
 obligation level. Absence identifies an unfenced store. Zero, a duplicate, a
 wrong length or MUST = 0 is `Corrupt(Malformed)`. A level above the supported
 level returns `Unsupported(0x0070)` at open step 2. The first runner installation
-sets level 1 in its activation cut. Later cuts keep or raise the level, including
-reverse migrations. `fence_level(db)` returns the selected level, zero when
-absent.
+requires at least level 1. The disk schema cut that first publishes a sequence
+pair requires level 2. The obligation applies to the entire store, including
+pins and forks. Every later cut preserves the highest level reached, including
+activation, import, adopt, drop and reverse migration. Backup, restore and
+Preview carry the captured level into the child's genesis. A format-18 opener
+supporting level 1 returns `Unsupported(0x0070)` before claim or cleanup.
+Ordinary stores retain their existing level. `fence_level(db)` returns the selected level, or zero when the frame is absent.
 
 **The rule for adding a kind without a version.**
 1. A new kind takes the next unused number. 0x0002–0x00FF stays v1 space; nothing is ever renumbered.
@@ -2057,6 +2086,8 @@ A failure is `Corrupt(Checksum)`. A pack not listed, or an offset at which no fr
 
 ### 11.5 Per-collection roots
 
+A sequence domain occupies one table descriptor and one Memory Cell descriptor. The row descriptor may be Memory or Tiered. Schema admission charges both descriptors and both catalog records. Historical roots retain the pair together.
+
 **AP7. `Roots` becomes three page trees: `{collections, streams, catalog}`.**
 - `collections` is the collection map: a page tree keyed by `collection id u32 BE`. Its value is a `CollectionRoot`, always inline (vtag 0, vlen 56; a Cell's and a Log's descriptors are longer, §14.1) whatever the store's inline threshold (H8), and its root page is the leaf's kid for that slot (AP2).
 - Every table and every index is one collection, so `share_roots` stays three Arc shares. Dropping or swapping a collection changes one map entry.
@@ -2081,6 +2112,8 @@ A failure is `Corrupt(Checksum)`. A pack not listed, or an offset at which no fr
 **`drop_named_table` (H11).** A table owns one collection for its rows and one per index. `drop_named_table(mut m, name)` in a migration is one schema commit on main, made by one cut (§1.2): it deletes the table's map entry and every one of its indexes' map entries, and deletes the table's and indexes' catalog entries, in one map operation and one catalog operation. Its cost is O((1 + i) × the map's height) page edits for i indexes, independent of the table's row count. No other collection's root stamp changes. Branches and pins keep their own maps, so a branch or pin that still holds the table keeps every row and index range.
 
 ### 11.6 Values
+
+The private sequence Cell stores one schema-tagged `of_u64()` value inline when populated. An empty cell in a declared pair represents next ID zero. Deleting the last row preserves the stored value.
 
 **AP8. Inline values and BlobRef.** A stored value (schema number u16 ‖ codec bytes, D1) of v bytes in a table or index row, or in a streams or catalog row, is inline when v ≤ the store's inline threshold, and otherwise a BlobRef. A `CollectionRoot` is always inline (AP7). A Cell's value is inline in its descriptor by §14.1's 256-byte rule, never by this threshold; a spilled Cell's one row follows this rule.
 
@@ -2110,6 +2143,8 @@ Each failure is `Corrupt(Checksum)`. A pack not listed, or an offset at which no
 - **The threshold is a store-wide field (H8).** It is the MANIFEST `limits` field `inline`, 0–1024. Genesis chooses 1024. Every later MANIFEST writes the value its open loaded, so a store whose field is t keeps t across cuts and reopens; M1 offers no call that changes it. A reader accepts 0–1024 and never needs the field to read: the vtag says which form an entry has. A writer uses the store's field for every table, index, streams or catalog value it writes into a page, whether new or rewritten. List-tree rows (AP14) and collection descriptors have fixed inline layouts and never consult it, so a store whose field is 0 still writes each 21-byte pack-list value inline (S9). A page copied by a Tx (AP9) keeps each entry's existing form until that entry's value is rewritten. So a store whose field is t < 1024 holds inline values of at most t bytes written under it, and every entry obeys vlen ≤ 1024.
 
 ### 11.7 Writes
+
+Sequence allocations use ordinary row, index and Cell data operations. Multiple advances in a transaction coalesce at the Cell's physical key. The transaction accounts for the full set of operations. A plain table has no companion, and its handle, put path and encoded writes incur no sequence cost.
 
 **AP9. Staged transaction edits.**
 - A Tx starts from shares of its head's immutable roots. Its ordered data and stream operation tables keep the last put or delete for each logical key. A point read first checks the staged operation, including a delete, then reads the head if that key has no operation.
@@ -4993,6 +5028,10 @@ AP3's map-leaf decode rule ("vtag 0 and vlen 56") becomes "vtag 0, and vlen as t
 
 ### 14.2 Declaring
 
+A sequence table stores its row catalog record under `3 ‖ application name` with value kind 3. Its physical rows use a Table descriptor. A plain handle looks up its prefix-1 catalog key and gets `Stale` even if a discarded plan gave it the same numeric ID. Declare, rename and migrate check name uniqueness across both prefixes in the same plan. Rename preserves prefix 3.
+
+The companion of sequence row table `r` is an ordinary private `Cell[u64]` named `hirsel.seq.<r>`, with `r` in unsigned decimal without leading zeros. A new declaration checks both collection ID draws. Either draw exhausting the u32 collection-ID domain returns `Limit(Ids)` with neither collection published. Application lookups in the reserved namespace return `Missing(name)`. Binding and installation validate the row and Cell against the same catalog and collection map. A malformed pair, a missing descriptor or an invalid counter is corruption.
+
 ```hirsel
 pub opaque type Cell[V]: shareable + send   // StoreId, id, catalog key, Arc[Readers[V]]; reads and writes
 pub opaque type Log[V]: shareable + send    // StoreId, id, catalog key, Arc[Readers[V]]; reads and writes
@@ -5158,6 +5197,8 @@ The trim sorts first and the appends follow at next_seq. Example (§14.4's neste
 - **Payers (MEM-19).** Staging buffers and the Tx's Log state are the call's. Page edits and splits at apply are the writer's, preallocated by AP10's plan-then-apply. A trim's released pages are freed on the Db task (Memory) or by a cut's drain on the paused writer (Tiered, §13.6), whose reads are cut pins (§13.8).
 
 ### 14.8 `changes` over Cells and Logs
+
+`published_seq_value` uses the row ID and its value readers. Typed changes on a sequence table expose application rows. Raw changes and physical diffs retain the data operations for rows, indexes and the counter under their respective collection IDs. Counter edits do not enter scans or index extraction.
 
 **Types (D-Q2-5).** `changes` and `changes_page` return trimmed spans beside the per-key rows:
 
