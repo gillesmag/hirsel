@@ -1095,7 +1095,7 @@ pub type PoolLimits {
     unit_bytes: u64,
     rooms: u32,
     sessions: u32,
-    inflight: u16,
+    funding: signal.Funding,
     media_take: u32,
     room_pps: u32,
     open_pps: Option[u32]
@@ -1224,6 +1224,18 @@ The application chooses when to reclaim the room by `Close(name)`. The fence and
 refunds complete before `Closed(name, room, Asked)`.
 
 ### Sizing and admission
+
+Pool startup resolves the [inflight window](../operator-settings.md#place-sfu-inflight)
+and four CONC-17 content rooms. A worker reserves two connections with 64 inline
+slots each, using the [roster](../operator-settings.md#place-sfu-roster-bytes)
+and [build](../operator-settings.md#place-sfu-builds-bytes) byte allowances.
+Unit zero reserves 64 [hello](../operator-settings.md#place-sfu-hello-bytes)
+slots, 1,024 [finished](../operator-settings.md#place-sfu-finished-bytes)
+slots and the ready channel. Each connection costs 64 bytes plus slot count
+times item size plus content allowance. Build content must fit one maximum
+offer and its ICE credentials. Finished content must fit one maximum answer
+and both section lists. Before binding a socket, the pool checks each unit's
+control slot count, connection bounds and complete fixed byte price.
 
 `room_cost(limits, session)` prices reservations from the allocation bounds.
 `unit_bytes` is the grant per session-eligible unit. The ledger deducts fixed

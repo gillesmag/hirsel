@@ -163,8 +163,10 @@ fn service_answers_over_the_room(c: Clock, random: Random, tasks: Tasks, net: Ne
         16u64)
     let _ = channel.send(order_to, Open(name: signal.room_name(b"room"), dial: sfu_dial(tasks, net,
         c, random, address), limits: revoke_limits(), embed: take embed))
+    let mut funding = signal.DEFAULT_FUNDING
+    funding.inflight = 1
     let limits = signal.PoolLimits(units: 2, unit_bytes: 67108864, rooms: 1, sessions: 8,
-        inflight: 1, media_take: 1024, room_pps: 100000, open_pps: None)
+        funding: funding, media_take: 1024, room_pps: 100000, open_pps: None)
     let (take key, take certificate) = signal.unit_certificate(random, c) ?=> |_| 7u64
     let bridge_link = bridge.BridgeLink(bind: loopback(0), config: bridge.BridgeConfig(unit: 2,
         window: 16, max_wait_us: 5000, max_frame_bytes: 512, mode: StreamsAndDatagrams),
@@ -240,8 +242,10 @@ fn pool_cascade_refused_before_configuration(c: Clock, random: Random, tasks: Ta
         signal.Signal]]) = channel.new(1u64)
     let (reports, reported): (Sender[signal.PoolReport], Receiver[signal.PoolReport]) = channel.new(
         1u64)
+    let mut funding = signal.DEFAULT_FUNDING
+    funding.inflight = 1
     let limits = signal.PoolLimits(units: 1, unit_bytes: 67108864, rooms: 1, sessions: 1,
-        inflight: 1, media_take: 1024, room_pps: 1000, open_pps: None)
+        funding: funding, media_take: 1024, room_pps: 1000, open_pps: None)
     let (take key, take certificate) = signal.unit_certificate(random, c) ?=> |_| 1u64
     let cascade_link = cascade.CascadeLink(bind: loopback(0), unit: 1, node: cascade.node_id(
         b"pool-casc"), limits: cascade.default_link_limits(), certificate: take certificate,

@@ -185,8 +185,8 @@ fn media_plan(s: Settings, repair: webrtc_sfu.peer.RepairProfile, repair_slots: 
     let participants: u32 = int.widen(s.participants)
     let sessions = (s.rooms * participants + units - 1) / units
     let pool = webrtc_sfu.signal.PoolLimits(units: s.units, unit_bytes: s.unit_bytes,
-        rooms: s.rooms, sessions: sessions, inflight: webrtc_sfu.signal.INFLIGHT, media_take: 1024,
-        room_pps: 100000, open_pps: None)
+        rooms: s.rooms, sessions: sessions, funding: webrtc_sfu.signal.DEFAULT_FUNDING,
+        media_take: 1024, room_pps: 100000, open_pps: None)
     (limits, session, pool)
 }
 

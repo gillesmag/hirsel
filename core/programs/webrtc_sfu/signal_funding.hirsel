@@ -1,0 +1,89 @@
+/// CONC-17 content rooms and the per-pool window of live control calls.
+pub type Funding: key + cross {
+    roster_bytes: u64,
+    builds_bytes: u64,
+    hello_bytes: u64,
+    finished_bytes: u64,
+    inflight: u16
+}
+
+pub const DEFAULT_FUNDING: Funding = Funding(roster_bytes: 65536, builds_bytes: 4194304,
+    hello_bytes: 65536, finished_bytes: 4194304, inflight: 8)
+
+pub type FundingSettings {
+    /// Defaults to 65,536 content bytes per worker. Zero fits the inline roster message.
+    /// CONC-17 refuses more than 2^40 - 1 content bytes.
+    roster_bytes: Option[u64],
+    /// Defaults to 4,194,304 content bytes per worker. Must fit one maximum offer plus
+    /// eight ufrag and 24 password bytes. Refuses more than 2^40 - 1 bytes.
+    builds_bytes: Option[u64],
+    /// Defaults to 65,536 content bytes on unit zero. Zero fits the inline hello message.
+    /// CONC-17 refuses more than 2^40 - 1 content bytes.
+    hello_bytes: Option[u64],
+    /// Defaults to 4,194,304 content bytes on unit zero. Must fit a maximum answer and
+    /// both section lists for one session. Refuses more than 2^40 - 1 bytes.
+    finished_bytes: Option[u64],
+    /// Defaults to eight control calls. Must be positive. Every unit's control inbox
+    /// slot count must fit CONC-17 and its complete reservation must fit the unit grant.
+    inflight: Option[u16],
+}
+
+pub fn read_funding(input: Bytes, envelope: std.data.Limits) -> Result[Funding,
+    std.data.DataError] {
+    let witness: std.data.Witness[FundingSettings] = std.data.witness("signal")
+    let s = std.data.decode(witness, input, envelope)?
+    let mut f = DEFAULT_FUNDING
+    if let Some(n) = s.roster_bytes {
+        f.roster_bytes = n
+    }
+    if let Some(n) = s.builds_bytes {
+        f.builds_bytes = n
+    }
+    if let Some(n) = s.hello_bytes {
+        f.hello_bytes = n
+    }
+    if let Some(n) = s.finished_bytes {
+        f.finished_bytes = n
+    }
+    if let Some(n) = s.inflight {
+        f.inflight = n
+    }
+    Ok(f)
+}
+
+fn check_funding(f: Funding, sections: u8) -> Result[(), ServeError] {
+    let max_room = 1099511627775u64
+    if f.roster_bytes > max_room {
+        return Error(FundingBound("place.sfu.roster_bytes"))
+    }
+    if f.hello_bytes > max_room {
+        return Error(FundingBound("place.sfu.hello_bytes"))
+    }
+    if f.builds_bytes < OFFER_MAX + 32 || f.builds_bytes > max_room {
+        return Error(FundingBound("place.sfu.builds_bytes"))
+    }
+    let n: u64 = int.widen(sections)
+    let finished = sdp.TEXT_LIMIT + priced(bytes[u8], n) + priced(bytes[(u8, sdp.Media, sdp.Id)], n)
+    if f.finished_bytes < finished || f.finished_bytes > max_room {
+        return Error(FundingBound("place.sfu.finished_bytes"))
+    }
+    if f.inflight == 0 {
+        return Error(FundingBound("place.sfu.inflight"))
+    }
+    Ok(())
+}
+
+fn reserve_unit(index: u16, limits: PoolLimits, session: peer.PeerLimits,
+    queues: units.MediaQueues) -> Result[u64, ServeError] {
+    check_funding(limits.funding, session.sections)?
+    let plane = units.Plane(inflight: limits.funding.inflight, rooms: limits.rooms,
+        media_take: limits.media_take)
+    if units.control_slots(index, limits.units, plane) >= 4194304 {
+        return Error(FundingBound("place.sfu.inflight"))
+    }
+    let fixed = pool_unit_bytes(index, limits, session, queues)
+    if fixed == 0xffffffffffffffff || fixed > limits.unit_bytes {
+        return Error(Router(Capacity(Capacity(requested: fixed, available: limits.unit_bytes))))
+    }
+    Ok(limits.unit_bytes - fixed)
+}

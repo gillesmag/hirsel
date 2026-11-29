@@ -688,6 +688,36 @@ SFrame binds this `u64` at open. Defaults to zero, which allows any forward coun
 
 SFrame binds this `u8` at open. Defaults to zero for a receiver that only opens fixed keys. Refuses values above 16 or retention plus its current key above the key slot limit. A ratcheted generation requires retention at least as large as its forward allowance and space for both in its KID span.
 
+<a id="place-sfu-roster-bytes"></a>
+
+## `place.sfu.roster_bytes`
+
+The SFU binds this `u64` at open. Defaults to 65,536 content bytes per worker. Zero fits the inline roster message. CONC-17 refuses more than 2^40 - 1 content bytes.
+
+<a id="place-sfu-builds-bytes"></a>
+
+## `place.sfu.builds_bytes`
+
+The SFU binds this `u64` at open. Defaults to 4,194,304 content bytes per worker. Must fit one maximum offer plus eight ufrag and 24 password bytes. Refuses more than 2^40 - 1 bytes.
+
+<a id="place-sfu-hello-bytes"></a>
+
+## `place.sfu.hello_bytes`
+
+The SFU binds this `u64` at open. Defaults to 65,536 content bytes on unit zero. Zero fits the inline hello message. CONC-17 refuses more than 2^40 - 1 content bytes.
+
+<a id="place-sfu-finished-bytes"></a>
+
+## `place.sfu.finished_bytes`
+
+The SFU binds this `u64` at open. Defaults to 4,194,304 content bytes on unit zero. Must fit a maximum answer and both section lists for one session. Refuses more than 2^40 - 1 bytes.
+
+<a id="place-sfu-inflight"></a>
+
+## `place.sfu.inflight`
+
+The SFU binds this `u16` at open. Defaults to eight control calls. Must be positive. Every unit's control inbox slot count must fit CONC-17 and its complete reservation must fit the unit grant.
+
 <a id="place-sfu-idle-poll"></a>
 
 ## `place.sfu.idle_poll`

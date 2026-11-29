@@ -247,6 +247,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
                 Spawn => 102,
                 Units => 103,
                 Timers(_) => 104,
+                FundingBound(_) => 108,
                 Queues => 105,
                 Bridge(_) => 106,
                 CascadeUnavailable => 107,

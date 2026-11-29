@@ -178,8 +178,8 @@ pub fn queues_valid(q: MediaQueues) -> bool {
 }
 
 // CONC-17 reserves the connection header, its inline slots and its content room.
-fn connection_bytes(element: u64, slots: u64, content: u64) -> u64 {
-    64u64 + slots * element + content
+pub fn connection_bytes(element: u64, slots: u64, content: u64) -> u64 {
+    int.saturating_add(64u64, int.saturating_add(int.saturating_mul(slots, element), content))
 }
 
 /// What unit `index` of `units` allocates before any room (RTC-10 Sizing): its control

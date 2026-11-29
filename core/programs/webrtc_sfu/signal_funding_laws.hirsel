@@ -1,0 +1,68 @@
+/// bug: A pool can admit a grant missing inline connection slots or fail only after starting its worker.
+/// oracle: CONC-17 charges each worker two 64-slot connections. Each costs 64 plus slots times item size plus content. The selected roster has zero content and one maximum offer plus ICE needs 32,032 bytes.
+@test
+fn funded_signal_pool() -> Result[(), ()] {
+    let envelope = std.data.Limits(input_bytes: 512, depth: 8, nodes: 32, collection: 16,
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)
+    let f = result.unwrap(read_funding(
+        b"signal.FundingSettings(roster_bytes: Some(0), builds_bytes: Some(32032), hello_bytes: Some(0), finished_bytes: Some(64000), inflight: Some(3))",
+        envelope))
+    let session = peer.PeerLimits(sections: 2, down_tracks: 1, rtx_bytes: 1500, pacer_packets: 8,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR,
+        rtp_profile: peer.DEFAULT_RTP_PROFILE)
+    let queues = units.DEFAULT_MEDIA_QUEUES
+    let mut limits = PoolLimits(units: 2, unit_bytes: 0, rooms: 1, sessions: 2, funding: f,
+        media_take: 4, room_pps: 10, open_pps: None)
+    let plane = units.Plane(inflight: 3, rooms: 1, media_take: 4)
+    let bounds = router.pool_bounds(2, 1, 2, session)
+    let worker = units.fixed_bytes(1, 2, plane, queues, bounds) + 128 + 64 * bytes[Sibling] + 64 *
+        bytes[Build] + 32032
+    let entry = units.fixed_bytes(0, 2, plane, queues, bounds) + 128 + 64 * bytes[Hello] + 1024 *
+        bytes[Finished] + 64000 + option.unwrap(charge.channel(bytes[peer.RoomId], 2))
+    limits.unit_bytes = worker - 1
+    match reserve_unit(1, limits, session, queues) {
+        Error(Router(Capacity(c))) if c.requested == worker && c.available == worker - 1 => {},
+        _ => fail("underfunded worker opened"),
+    }
+    limits.unit_bytes = entry
+    if result.unwrap(reserve_unit(0, limits, session, queues)) != 0 {
+        fail("entry retained unexpected ledger bytes")
+    }
+    limits.unit_bytes = worker + 19
+    if result.unwrap(reserve_unit(1, limits, session, queues)) != 19 {
+        fail("worker did not retain its unreserved grant")
+    }
+    let mut bad = f
+    bad.roster_bytes = 1099511627776
+    funding_refused(bad, "place.sfu.roster_bytes")
+    bad = f
+    bad.hello_bytes = 1099511627776
+    funding_refused(bad, "place.sfu.hello_bytes")
+    bad = f
+    bad.builds_bytes = 32031
+    funding_refused(bad, "place.sfu.builds_bytes")
+    bad.builds_bytes = 1099511627776
+    funding_refused(bad, "place.sfu.builds_bytes")
+    bad = f
+    bad.finished_bytes = 32000 + option.unwrap(charge.seq(1, 2)) + option.unwrap(charge.seq(bytes[(
+        u8, sdp.Media, sdp.Id)], 2)) - 1
+    funding_refused(bad, "place.sfu.finished_bytes")
+    bad.finished_bytes = 1099511627776
+    funding_refused(bad, "place.sfu.finished_bytes")
+    bad = f
+    bad.inflight = 0
+    funding_refused(bad, "place.sfu.inflight")
+    limits.rooms = 4194301
+    match reserve_unit(1, limits, session, queues) {
+        Error(FundingBound(key)) if key == "place.sfu.inflight" => {},
+        _ => fail("too many live control slots"),
+    }
+    Ok(())
+}
+
+fn funding_refused(f: Funding, name: String) {
+    match check_funding(f, 2) {
+        Error(FundingBound(key)) if key == name => {},
+        _ => fail("wrong signal funding refusal"),
+    }
+}

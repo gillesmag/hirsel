@@ -154,6 +154,7 @@ def place_references():
         ("core/programs/webtransport/endpoint.hirsel", "Limits", "place.webtransport",
          "WebTransport", "at endpoint creation"),
         ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
+        ("core/programs/webrtc_sfu/signal_funding.hirsel", "FundingSettings", "place.sfu", "The SFU"),
         ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
         ("core/programs/moq/settings.hirsel", "DuplicateSettings", "place.moq", "MoQ"),
         (rtp, "Estimator", "place.rtp.bwe", "The estimator"),

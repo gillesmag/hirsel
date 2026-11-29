@@ -64,7 +64,7 @@ fn n3_offer(publisher: bool) -> Bytes {
 }
 
 fn n3_units(net: Net, clock: Clock, mut homes: List[Addr]) -> List[N3Unit] waits {
-    let plane = units.Plane(inflight: signal.INFLIGHT, rooms: int.narrow(N3_ROOMS),
+    let plane = units.Plane(inflight: signal.DEFAULT_FUNDING.inflight, rooms: int.narrow(N3_ROOMS),
         media_take: 1024)
     let mut binds: List[N3Bind] = list.with_capacity(N3_UNITS)
     let mut doors: List[units.Doors] = list.with_capacity(N3_UNITS)
