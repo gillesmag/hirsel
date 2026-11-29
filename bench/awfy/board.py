@@ -39,7 +39,6 @@ from checkbox_server import private_server
 from timing_shield import BOARD as LOCK, REGIMES, hold, measurement_affinity
 from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
 from bench_cpus import add_cpu_sets, sibling_cpus, smt_activity, validate_cpu_sets
-from measurement_artifacts import build_outputs
 
 ROOT = build.ROOT
 CAP = ROOT / "tools/capped"
@@ -968,10 +967,10 @@ def prepare_goose(out, args, env, *, jobs):
 
 def place_density_row(board, args):
     out = board.out / "place-density.json"
-    bundle = "//:hirsel-toolchain"
-    compiler = build_outputs([bundle], threads=4)[bundle] / "hirsel"
+    if args.toolchain is None:
+        raise ValueError("no //:hirsel-toolchain bundle: its build failed")
     cpus = ",".join(map(str, args.measure_cpus))
-    subprocess.run([sys.executable, place_density.__file__, "--hirsel", compiler, "--cpus", cpus,
+    subprocess.run([sys.executable, place_density.__file__, "--hirsel", args.toolchain / "hirsel", "--cpus", cpus,
                     "--lock", args.lock, out], cwd=ROOT, check=True)
     result = receipt.read(out)
     comparison = list(place_density.compare(result, receipt.read(place_density.BASELINE)))
@@ -1006,7 +1005,7 @@ def run_board(board, args):
     # The counter tier shares artifacts with the matched rows but runs without a timing hold.
     os.sched_setaffinity(0, args.unshielded_affinity)
     try:
-        board.attempt("Nightly counters", board_counters.collect, board, artifact_file, artifacts,
+        board.attempt("Nightly counters", board_counters.collect, board, artifact_file, artifacts, args.toolchain,
                       budget=board_counters.BUDGET, goals=COUNTER_GOALS)
     finally:
         os.sched_setaffinity(0, args.build_cpus)
@@ -1327,6 +1326,7 @@ def main():
                         help="prior complete board.json for nightly gates")
     parser.add_argument("--history", type=Path, help="history.sqlite: counter reference when no baseline has the row")
     parser.add_argument("--counter-tier-only", action="store_true", help="run the unshielded counter rows")
+    parser.add_argument("--toolchain", type=Path, help="the //:hirsel-toolchain bundle, if it built")
     for name in PINS:
         parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(),
                             help=f"clean checkout at {PINS[name]}")
@@ -1384,7 +1384,7 @@ def main():
         toolchain = board.attempt("Counter preparation", lambda: prepare_toolchain(
             artifact_file, env, jobs=board_counters.JOBS), budget=3600, goals=COUNTER_GOALS)
         if toolchain:
-            board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0],
+            board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0], args.toolchain,
                           budget=board_counters.BUDGET, goals=COUNTER_GOALS)
         return board.finish(args.baseline, args.history)
     board = Board(out, git(ROOT, "rev-parse", "HEAD"))

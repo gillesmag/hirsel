@@ -172,6 +172,21 @@ class BoardCompletion(unittest.TestCase):
             self.assertIn("Store phases (tmpfs)/dev/R4/i0: missing (Store VM counters: over its 1 s budget)",
                           (out / "board.md").read_text())
 
+    def test_store_tiers_run_without_the_toolchain_and_it_is_not_rebuilt(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            board = Board(Path(temp), "abcd1234" * 5)
+            stages = ("rtp_row", "media_rows", "store_rows", "store_vm_rows", "multicore_rows", "notes_rows",
+                      "churn_row")
+            ran = []
+            with patch.multiple(board_counters, **{name: (lambda name: lambda *_: ran.append(name))(name)
+                                                   for name in stages}), \
+                    patch.object(subprocess, "run", side_effect=AssertionError("rebuilt the toolchain")):
+                board_counters.collect(board, Path(temp) / "toolchain.json", {}, None)
+            self.assertIn("store_rows", ran)
+            self.assertIn("store_vm_rows", ran)
+            self.assertNotIn("notes_rows", ran)
+            self.assertIn("its build failed", board.report["missing_reasons"]["Notes release"])
+
     def test_refused_row_does_not_hide_a_regression(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             previous = Path(temp) / "previous"

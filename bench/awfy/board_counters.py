@@ -15,7 +15,6 @@ import tempfile
 import board_host
 import build
 import receipt
-from measurement_artifacts import build_outputs
 from measure import sample
 from omap_bench import hardware_counts
 import store_bench
@@ -39,7 +38,6 @@ STORE_VM_TTL = 900 + int(store_disk_bench.FSYNC_DEADLINE_S) + len(store_disk_ben
 STORE_VM_BUDGET = STORE_VM_TTL + 3600
 BUDGET = STORE_VM_BUDGET + 7200
 JOBS = 4
-BUNDLE = "//:hirsel-toolchain"
 NOTES_ORIGIN = "https://github.com/hirsel-lang/lash-hirsel.git"
 NOTES_REV = "f8d230c3165f2caa17ed74eab812404e493e60b8"
 NOTES_CONFIG = Path(__file__).resolve().with_name("notes-config")
@@ -423,7 +421,9 @@ def churn_row(board, out, env, toolchain):
                                        "memory_events": memory_events})
 
 
-def collect(board, artifact_file, artifacts):
+def collect(board, artifact_file, artifacts, toolchain):
+    """The unshielded counter rows. `toolchain` is the //:hirsel-toolchain bundle the nightly wrapper
+    built, or None when that build failed: the rows that do not need it still run, and it is never rebuilt."""
     out = board.out / "counters"
     out.mkdir()
     env = build.capped_env(out, "2G", str(JOBS)) | {"LC_ALL": "C"}
@@ -440,9 +440,9 @@ def collect(board, artifact_file, artifacts):
                   budget=STORE_VM_BUDGET, goals=(TMPFS_STORE, FSYNC_STORE))
     board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts,
                   budget=3600, goals=("Multicore S0",))
-    toolchain = board.attempt("Counter toolchain build", lambda: build_outputs([BUNDLE], threads=JOBS)[BUNDLE],
-                              budget=7200, goals=("Notes release", CHURN))
-    if toolchain:
+    if toolchain is None:
+        board.fail("Counter toolchain", "no //:hirsel-toolchain bundle: its build failed", ("Notes release", CHURN))
+    else:
         board.attempt("Notes release counters", notes_rows, board, out / "notes", env, toolchain,
                       budget=3600, goals=("Notes release",))
         board.attempt("Place churn counters", churn_row, board, out / "place-churn", env, toolchain,

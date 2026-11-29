@@ -135,6 +135,20 @@ checkout=$PWD
 # Keep the shims first and make the tools they delegate to visible.
 step="prepare board environment"
 board_environment
+# Build the toolchain once, first. Stages that need it take it from here and run only when it
+# built; the board measures every row that does not need it either way, and nothing rebuilds it.
+# shellcheck disable=SC2317 # Invoked by run_stage.
+build_toolchain() {
+  local output
+  taskset -c 8-11 python3 tools/buck2/prepare.py >&2 || return
+  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain) || return
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-toolchain"])' <<<"$output"
+}
+
+step="Toolchain build"
+record
+toolchain_status=0
+compiler=$(run_stage "Toolchain build" 7200 build_toolchain 2>>"$run/run.log") || toolchain_status=$?
 # Warm peer Rust caches before board.py invokes cargo --offline.
 status=0
 for manifest in "$base/peers/langarena/rust/Cargo.toml" "$base/peers/awfy/rust/Cargo.toml"; do
@@ -167,19 +181,9 @@ else
   printf 'Could not resolve the law comparison baseline (exit %s).\n' "$law_status" >>"$run/run.log"
 fi
 
-# shellcheck disable=SC2317 # Invoked by run_stage.
-build_toolchain() {
-  local output
-  taskset -c 8-11 python3 tools/buck2/prepare.py >&2 || return
-  output=$(taskset -c 8-11 .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-toolchain) || return
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["root//:hirsel-toolchain"])' <<<"$output"
-}
-
-step="Toolchain build"
-record
-toolchain_status=0
-compiler=$(run_stage "Toolchain build" 7200 build_toolchain 2>>"$run/run.log") || toolchain_status=$?
+toolchain=()
 if (( toolchain_status == 0 )); then
+  toolchain=(--toolchain "$checkout/$compiler")
   step="S4 fixed counts"
   record
   run_stage "S4 fixed counts" 3600 taskset -c 8-11 python3 core/tools/law_board.py s4 --compiler "$checkout/$compiler/hirsel" \
@@ -195,7 +199,7 @@ if (( status == 0 )); then
   run_stage board "$board_budget" taskset -c 8-11,16-19 python3 bench/awfy/board.py "$run/board" "$run/s4/counts.json" \
     --build-cpus 8-11 --measure-cpus 16-19 --awfy "$base/peers/awfy" \
     --resid "$base/peers/resid" --goose "$base/peers/goose" --langarena "$base/peers/langarena" \
-    --history "$base/history.sqlite" "${baseline[@]}" >>"$run/run.log" 2>&1 || status=$?
+    --history "$base/history.sqlite" "${baseline[@]}" "${toolchain[@]}" >>"$run/run.log" 2>&1 || status=$?
 fi
 if (( status == 0 )); then
   step="promote baseline"
@@ -236,12 +240,10 @@ run_vopr() (
   return "$batch_status"
 )
 
-if (( toolchain_status == 0 )); then
-  step="Launcher cgroup law"
-  record
-  cgroup_status=0
-  run_stage "Launcher cgroup law" 3600 .buck2/bin/buck2 test -j4 //:core-driver-cgroup >>"$run/run.log" 2>&1 || cgroup_status=$?
-fi
+step="Launcher cgroup law"
+record
+cgroup_status=0
+run_stage "Launcher cgroup law" 3600 .buck2/bin/buck2 test -j4 //:core-driver-cgroup >>"$run/run.log" 2>&1 || cgroup_status=$?
 if (( cgroup_status != 0 )); then
   printf 'Launcher cgroup law exited %s. See %s/run.log.\n' "$cgroup_status" "$run" >>"$run/run.log"
 fi
@@ -312,12 +314,10 @@ run_containment() (
     --out "$run/containment" --alert "$run/containment/alert.txt"
 )
 
-if (( toolchain_status == 0 )); then
-  step="Containment generator"
-  record
-  containment_status=0
-  run_stage "Containment generator" 7200 run_containment >>"$run/containment.log" 2>&1 || containment_status=$?
-fi
+step="Containment generator"
+record
+containment_status=0
+run_stage "Containment generator" 7200 run_containment >>"$run/containment.log" 2>&1 || containment_status=$?
 if (( containment_status != 0 )); then
   printf 'Containment generator exited %s. See %s/containment.log.\n' "$containment_status" "$run" >>"$run/run.log"
 fi
@@ -338,12 +338,10 @@ run_ownership_soundness() (
     --out "$run/ownership-soundness" --alert "$run/ownership-soundness/alert.txt"
 )
 
-if (( toolchain_status == 0 )); then
-  step="Ownership soundness"
-  record
-  ownership_status=0
-  run_stage "Ownership soundness" 3600 run_ownership_soundness >>"$run/ownership-soundness.log" 2>&1 || ownership_status=$?
-fi
+step="Ownership soundness"
+record
+ownership_status=0
+run_stage "Ownership soundness" 3600 run_ownership_soundness >>"$run/ownership-soundness.log" 2>&1 || ownership_status=$?
 if (( ownership_status != 0 )); then
   printf 'Ownership soundness exited %s. See %s/ownership-soundness.log.\n' "$ownership_status" "$run" >>"$run/run.log"
 fi
@@ -470,12 +468,10 @@ run_decoder_discovery() (
     --runtime "$runtime" --out "$run/decoder-discovery" --alert "$run/decoder-discovery/alert.txt"
 )
 
-if (( toolchain_status == 0 )); then
-  step="Decoder discovery"
-  record
-  decoder_status=0
-  run_stage "Decoder discovery" 3600 run_decoder_discovery >>"$run/decoder-discovery.log" 2>&1 || decoder_status=$?
-fi
+step="Decoder discovery"
+record
+decoder_status=0
+run_stage "Decoder discovery" 3600 run_decoder_discovery >>"$run/decoder-discovery.log" 2>&1 || decoder_status=$?
 if (( decoder_status == 75 )); then
   echo "Decoder discovery deferred: no spare CPU among 8-11." >>"$run/run.log"
 elif (( decoder_status != 0 )); then
