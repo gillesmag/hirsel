@@ -102,6 +102,7 @@ pkg_v1.Package(
             ("runner-restore-trigger-law.hirsel", "runner"),
             ("runner-event-group-law.hirsel", "runner"),
             ("runner-event-tx-law.hirsel", "runner"),
+            ("runner-event-fault-law.hirsel", "runner"),
             ("runner-event-reopen-law.hirsel", "runner"),
             ("runner-dev-identity-law.hirsel", "runner"),
             ("runner-backup-law.hirsel", "runner"),
