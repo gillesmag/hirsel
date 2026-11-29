@@ -934,6 +934,7 @@ impl Identity {
         symbol(self.digest())
     }
 }
+pub mod called;
 mod revision;
 pub use revision::*;
 
@@ -993,6 +994,9 @@ pub struct Module {
     /// condition derived from the launch, outside the checked body encoding.
     #[serde(skip)]
     pub external_call_sites: bool,
+    /// Revision roots of described functions whose executable bodies the closed link discarded.
+    #[serde(skip)]
+    pub descriptor_revisions: std::collections::BTreeMap<FuncId, RevisionRoot>,
     /// Emission-only switches (recording observations, `@test` store `Db` teardown).
     #[serde(skip)]
     pub law_observation: bool,
@@ -1047,17 +1051,6 @@ impl Module {
             || (self.external_call_sites && function.body.is_none())
     }
 
-    /// The identity of function `function`'s code: a code variant's, or its
-    /// instance's [`Identity::digest`].
-    pub fn code_identity(&self, function: FuncId) -> ContentHash {
-        self.code_variants
-            .get(&function)
-            .copied()
-            .unwrap_or_else(|| {
-                self.identity(self.functions[function.index()].instance)
-                    .digest()
-            })
-    }
     /// The link name of every function, in function order: `h` and the hex of its
     /// [`Self::code_identity`]. Each row's closure is taken once.
     pub fn link_symbols(&self) -> Vec<String> {

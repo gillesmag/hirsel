@@ -22,7 +22,7 @@ pub fn revision_symbol(digest: ContentHash) -> String {
 }
 /// Whose code revision a described function has (PROG-9 `code.revision`):
 /// the code a call through the `StaticFn` runs.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RevisionRoot {
     /// A reached instance: the described item, which a `$callable` adapter
     /// calls.
@@ -42,6 +42,18 @@ impl RevisionRoot {
 pub const PACK_CALLABLE_SUFFIX: &str = "$pack_callable";
 
 impl Module {
+    /// The identity of function `function`'s code: a code variant's, or its
+    /// instance's [`Identity::digest`].
+    pub fn code_identity(&self, function: FuncId) -> ContentHash {
+        self.code_variants
+            .get(&function)
+            .copied()
+            .unwrap_or_else(|| {
+                self.identity(self.functions[function.index()].instance)
+                    .digest()
+            })
+    }
+
     /// The source instance behind a descriptor's callable adapter. Different
     /// bodies can prepare its callable ABI with different checked IR.
     fn described_instance(&self, function: FuncId) -> Option<Identity> {
@@ -101,6 +113,9 @@ impl Module {
     /// `$callable` adapter the item it calls. An instance adapter carries that
     /// instance's key, even in a unit with only a reference to the adapter.
     pub fn revision_root(&self, function: FuncId) -> RevisionRoot {
+        if let Some(root) = self.descriptor_revisions.get(&function) {
+            return root.clone();
+        }
         if let Some(root) = self.described_instance(function) {
             return if crate::is_versioned_builtin(&root.definition) {
                 RevisionRoot::Intrinsic(root)

@@ -424,6 +424,9 @@ pub(super) fn emit_release_image(
         definition: entry.clone(),
         message,
     })?;
+    if closed_executable && !joined.external_call_sites && joined.coverage.is_none() {
+        hirsel_core_ir::called::retain(&mut joined, vec![entry_function]);
+    }
     let contained =
         closed_executable && hirsel_core_ir::step_contexts::self_contained_over(&joined, summaries);
     if contained {

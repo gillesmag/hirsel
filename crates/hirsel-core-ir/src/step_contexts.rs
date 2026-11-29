@@ -45,7 +45,7 @@ pub struct Summary {
 /// The front lowers a function value's signature and the signature of every
 /// indirect call of it from the same source callable type, so an indirect call
 /// reaches only functions of its own convention.
-fn convention(
+pub(crate) fn convention(
     module: &Module,
     signature: SigId,
     closures: &mut BTreeMap<TypeId, ContentHash>,

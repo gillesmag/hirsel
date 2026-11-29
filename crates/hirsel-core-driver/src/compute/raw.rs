@@ -61,8 +61,17 @@ impl Units {
             .iter()
             .map(|(id, (module, root))| (id, std::borrow::Cow::Borrowed(*module), *root))
             .collect();
-        let (module, _) =
+        let (mut module, _) =
             hirsel_core_materialize::join_units(inputs, &exports[0]).map_err(io::Error::other)?;
+        let exports: std::collections::BTreeSet<_> = exports.iter().collect();
+        let roots = module
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.body.is_some() && exports.contains(&module.identity(f.instance)))
+            .map(|(i, _)| hirsel_core_ir::FuncId(i as u32))
+            .collect();
+        hirsel_core_ir::called::retain(&mut module, roots);
         Ok(module)
     }
 
