@@ -21,27 +21,14 @@ pub(crate) const fn own_prefix(kind: u8) -> usize {
 }
 
 /// Immutable generated metadata for one concrete fixed owning shape, followed
-/// inline by its suspension [`Point`]s (abi_layout::fixed_point).
+/// inline by its suspension [`Point`](hirsel_rt_kernel::block::Point)s (abi_layout::fixed_point).
 #[repr(C)]
 pub struct Descriptor {
     pub recipe: crate::counted::Recipe,
     pub charge: u64,
     pub payload_offset: u64,
 }
-/// Where a suspended fixed block keeps its frame, payload-relative.
-#[repr(C)]
-pub struct Point {
-    /// Distance back to the descriptor.
-    pub back: u64,
-    pub cursor: u64,
-    pub a: u64,
-    pub b: u64,
-    pub index: u64,
-}
 const _: () = assert!(size_of::<Descriptor>() == abi_layout::FIXED_DESCRIPTOR_BYTES);
-const _: () = assert!(size_of::<Point>() == abi_layout::FIXED_POINT_BYTES);
-const _: () = assert!(std::mem::offset_of!(Point, a) == abi_layout::FIXED_POINT_A);
-const _: () = assert!(std::mem::offset_of!(Point, index) == abi_layout::FIXED_POINT_INDEX);
 pub const GRAPH_PREFIX_BYTES: usize = size_of::<Frame>();
 #[repr(C)]
 struct Frame {

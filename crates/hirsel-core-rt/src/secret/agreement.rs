@@ -5,6 +5,7 @@ use hirsel_core_net::{
     agreement_registry::{RegistryVerdict, ShareTicket},
     tls_kdf::Side,
 };
+use hirsel_rt_kernel::provider::*;
 use zeroize::Zeroizing;
 
 pub(crate) const INVALID: u64 = 0;

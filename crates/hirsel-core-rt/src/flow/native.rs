@@ -366,7 +366,7 @@ unsafe fn run_flow_cases(bytes: u64, state: *mut u8, body: FlowCases) {
             std::ptr::null_mut(),
             size_of::<Call>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         );
     }
 }

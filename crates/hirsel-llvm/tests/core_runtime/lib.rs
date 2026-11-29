@@ -119,7 +119,7 @@ pub unsafe extern "C" fn hirsel_core_test_run_events(
     output: *mut u8,
     input_bytes: usize,
     output_bytes: usize,
-    provider: hirsel_core_rt::tasks::SchedulerProvider,
+    provider: hirsel_rt_kernel::tasks::SchedulerProvider,
 ) -> u8 {
     // SAFETY: the caller supplies initialized carriers and a bounded recorder.
     unsafe {

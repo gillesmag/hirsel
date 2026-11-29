@@ -10,12 +10,16 @@ const PINNED_REPLAY: u64 = 3;
 use super::*;
 use crate::{
     Context,
-    abi_sites::SourceTable,
     causes::{self, Cause},
-    entry::{self, Grant, OsConfig},
-    process::{self, Config, Entry, MainResult, View},
+    entry::{self, OsConfig},
+    process::{self, Config, Entry},
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::{
+    abi_sites::SourceTable,
+    entry::Grant,
+    process::{MainResult, View},
+};
 #[cfg(feature = "testing")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
@@ -32,7 +36,7 @@ type DescribeOutput = unsafe extern "C" fn(*mut u8, *const u8, usize) -> bool;
 
 struct Run {
     entry: Entry,
-    requirements: *const entry::Requirement,
+    requirements: *const hirsel_rt_kernel::entry::Requirement,
     names: *const View,
     requirements_len: usize,
     path: Vec<u8>,
@@ -803,7 +807,7 @@ unsafe fn run_taped(
                     state: ptr::null_mut(),
                     diagnostic,
                     describe: Some(describe),
-                    scheduler: crate::tasks::SchedulerProvider::default(),
+                    scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
                     stop_fd: stderr,
                     capabilities: metadata.as_ptr(),
                     capabilities_len: metadata.len(),

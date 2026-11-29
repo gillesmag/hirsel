@@ -1,4 +1,5 @@
 use crate::{Context, abi::*, block::Block, causes, channel::*, tasks::*};
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
 use std::ptr;
 pub(crate) fn value<T>(logical: u64) -> ValueLayout {
     ValueLayout {
@@ -353,10 +354,10 @@ unsafe extern "C" fn cancelled(context: *mut Context, _: *mut u8, input: *mut u8
             hirsel_core_receive(context, rx, (&mut n as *mut u64).cast(), 31).status,
             1
         );
-        hirsel_core_finalizer_begin(context, std::ptr::NonNull::new(resource).unwrap());
+        hirsel_core_finalizer_begin(context, ptr::NonNull::new(resource).unwrap());
         hirsel_core_raise(context, causes::Cause::new(causes::OVERFLOW, 32));
-        hirsel_core_finalizer_end(context, std::ptr::NonNull::new(resource).unwrap());
-        hirsel_core_resource_free(std::ptr::NonNull::new(resource).unwrap(), 0);
+        hirsel_core_finalizer_end(context, ptr::NonNull::new(resource).unwrap());
+        hirsel_core_resource_free(ptr::NonNull::new(resource).unwrap(), 0);
         hirsel_core_receiver_drop(context, rx);
     }
     1
@@ -452,7 +453,7 @@ unsafe extern "C" fn drop_resource(context: *mut Context, value: *mut u8) -> u8 
     // SAFETY: queue transfers a uniquely owned resource into this generated drop recipe.
     unsafe {
         let value = value.cast::<Resource>().read();
-        let resource = std::ptr::NonNull::new(value.pointer).unwrap();
+        let resource = ptr::NonNull::new(value.pointer).unwrap();
         hirsel_core_finalizer_begin(context, resource);
         hirsel_core_raise(context, causes::Cause::fail(Default::default(), value.site));
         hirsel_core_finalizer_end(context, resource);
@@ -593,7 +594,7 @@ fn child_results_keep_their_origin_funding_until_joiner_drop() {
                 hirsel_core_join(context, child.task, (&mut result as *mut *mut u8).cast(), 1).kind,
                 0
             );
-            hirsel_core_free(std::ptr::NonNull::new(result).unwrap(), 16);
+            hirsel_core_free(ptr::NonNull::new(result).unwrap(), 16);
             dest.cast::<u64>().write(16);
         }
         0
@@ -606,7 +607,7 @@ fn arc_unwrap_observes_release_order_and_foreign_last_refund() {
     unsafe extern "C" fn child(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
         // SAFETY: child input transfers one Arc holder with immutable u64 payload.
         unsafe {
-            let node = std::ptr::NonNull::new(input.cast::<*mut u8>().read()).unwrap();
+            let node = ptr::NonNull::new(input.cast::<*mut u8>().read()).unwrap();
             crate::counted_tests::release_leaf(context, node, true);
         }
         0
@@ -790,7 +791,7 @@ fn received_grant_reuses_room_without_an_event() {
     unsafe extern "C" fn child(context: *mut Context, out: *mut u8, input: *mut u8) -> u8 {
         // SAFETY: this child owns the received resource and both grant allocations.
         unsafe {
-            let resource = input.cast::<std::ptr::NonNull<u8>>().read();
+            let resource = input.cast::<ptr::NonNull<u8>>().read();
             hirsel_core_finalizer_begin(context, resource);
             drop(Block::new(&*context, Some(16), 16, 8).unwrap());
             let next = Block::new(&*context, Some(16), 16, 8);
@@ -805,7 +806,7 @@ fn received_grant_reuses_room_without_an_event() {
         // SAFETY: the resource moves once to the child, and join moves its result back.
         unsafe {
             let mut resource =
-                std::ptr::NonNull::new(hirsel_core_resource_alloc(context, 1, 8, 0, 16).pointer)
+                ptr::NonNull::new(hirsel_core_resource_alloc(context, 1, 8, 0, 16).pointer)
                     .unwrap();
             let task = hirsel_core_spawn(
                 context,
@@ -813,7 +814,7 @@ fn received_grant_reuses_room_without_an_event() {
                 0,
                 (&raw mut resource).cast(),
                 child,
-                layout::<std::ptr::NonNull<u8>, u64>(8),
+                layout::<ptr::NonNull<u8>, u64>(8),
                 0,
             );
             let joined = hirsel_core_join(context, task.task, out, 1);
@@ -915,9 +916,8 @@ fn inline_arc_count_operations_publish_the_same_events_as_runtime_entries() {
 
 #[test]
 fn a_quiet_arc_event_delivers_a_refund_published_while_its_task_runs() {
-    // MEM-20: an admission sees the refunds ordered before its task's latest
-    // event, including an Arc share in a run with no tape or trace sink.
-    struct Node(std::ptr::NonNull<u8>);
+    // MEM-20: an untaped, untraced task sees Arc refunds ordered before its latest event.
+    struct Node(ptr::NonNull<u8>);
     // SAFETY: the node holds only immutable data and its atomic count.
     unsafe impl Send for Node {}
     unsafe extern "C" fn root(context: *mut Context, out: *mut u8, _: *mut u8) -> u8 {

@@ -7,6 +7,7 @@ use crate::{
     tasks::Outside,
 };
 use hirsel_core_net::Name;
+use hirsel_rt_kernel::provider::*;
 use std::{
     ffi::{CStr, CString},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},

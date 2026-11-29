@@ -70,7 +70,7 @@ impl ReceiveDeadline {
 /// # Safety
 /// A non-null source pins its Clock provider and local handle.
 unsafe fn channel_deadline(
-    source: Option<(crate::provider::Provider, u64)>,
+    source: Option<(hirsel_rt_kernel::provider::Provider, u64)>,
     at: u64,
     recorded: bool,
     token: &mut u64,
@@ -94,13 +94,13 @@ unsafe fn channel_deadline(
         }
 
         let mut bytes = at.to_ne_bytes();
-        let mut request = crate::provider::Request {
+        let mut request = hirsel_rt_kernel::provider::Request {
             operation: crate::provider::SLEEP_UNTIL,
             mode: 0,
             handle,
             path: ptr::null(),
             path_len: 0,
-            buffer: crate::provider::Buffer {
+            buffer: hirsel_rt_kernel::provider::Buffer {
                 data: bytes.as_mut_ptr(),
                 len: bytes.len(),
                 capacity: bytes.len(),
@@ -112,11 +112,11 @@ unsafe fn channel_deadline(
         }
         let wait = (provider.wait)(provider.state, &mut request, *token);
         match wait.kind {
-            crate::provider::WAIT_READY if recorded => {
+            hirsel_rt_kernel::provider::WAIT_READY if recorded => {
                 Some(ChannelDeadline::Host(crate::os::monotonic_ns()))
             }
-            crate::provider::WAIT_READY => None,
-            crate::provider::WAIT_UNTIL => Some(ChannelDeadline::Host(wait.deadline_ns)),
+            hirsel_rt_kernel::provider::WAIT_READY => None,
+            hirsel_rt_kernel::provider::WAIT_UNTIL => Some(ChannelDeadline::Host(wait.deadline_ns)),
             _ => crate::run_stop::raise(crate::run_stop::Stop::from_static(b"UnsupportedClock")),
         }
     }

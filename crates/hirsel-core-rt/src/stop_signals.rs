@@ -3,8 +3,9 @@
 use crate::{
     entry::ProcessOperations,
     host::sys::{self, Notice},
-    provider::{CANCELLED, Outcome, Provider, Request, STEP_PENDING, Step, Wait, deliver},
+    provider::{CANCELLED, deliver},
 };
+use hirsel_rt_kernel::provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait};
 
 use std::{
     collections::BTreeSet,

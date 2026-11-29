@@ -3,9 +3,10 @@ use super::{recurse_bytes, test_config};
 use crate::{
     Context,
     fiber::{self, ArmError},
-    process::{Config, MainResult},
+    process::Config,
     run_stop::{EndReason, Execution, run_contained_worker},
 };
+use hirsel_rt_kernel::process::MainResult;
 use std::{
     os::unix::process::ExitStatusExt,
     ptr,

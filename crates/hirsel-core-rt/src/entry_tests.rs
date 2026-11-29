@@ -1,4 +1,5 @@
 use crate::{Context, entry::*, process::*, provider::*};
+use hirsel_rt_kernel::{entry::*, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
 #[test]
@@ -36,7 +37,7 @@ fn launch_config(launch: &hirsel_core_ids::launch::Metadata) -> Config {
         state: ptr::null_mut(),
         diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: 2,
         capabilities: ptr::null(),
         capabilities_len: 0,
@@ -266,7 +267,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -374,7 +375,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: b"HIRSEL_FIXTURE_*".as_ptr(),
             len: b"HIRSEL_FIXTURE_*".len(),
         },
@@ -390,7 +391,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -519,7 +520,7 @@ fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -535,7 +536,7 @@ fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -629,7 +630,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -645,7 +646,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -713,7 +714,7 @@ fn product_start_double_isolate_catch_refunds_the_first_cause_cell() {
         state: ptr::null_mut(),
         diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: 2,
         capabilities: ptr::null(),
         capabilities_len: 0,
@@ -767,7 +768,7 @@ fn run_closes_grants_after_main_cleanup_and_before_reporting_status_without_admi
         state: (&mut state as *mut State).cast(),
         diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: 2,
         capabilities: ptr::null(),
         capabilities_len: 0,
@@ -810,7 +811,11 @@ fn broken_pipe_child() {
             );
             assert_eq!(
                 (out.status, out.written, out.error),
-                (0, 0, crate::provider::IoError { tag: 4, code: 0 })
+                (
+                    0,
+                    0,
+                    hirsel_rt_kernel::provider::IoError { tag: 4, code: 0 }
+                )
             );
             *result = MainResult {
                 kind: 2,
@@ -838,7 +843,7 @@ fn broken_pipe_child() {
             socket_activation: std::ptr::null(),
             secret_grants: core::ptr::null(),
             secret_grants_len: 0,
-            env_patterns: crate::process::View {
+            env_patterns: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },
@@ -854,7 +859,7 @@ fn broken_pipe_child() {
             cred_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
-            target: crate::process::View {
+            target: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },

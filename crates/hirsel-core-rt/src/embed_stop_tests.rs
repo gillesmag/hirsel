@@ -4,11 +4,11 @@
 use crate::{
     Context,
     fiber::{self, RUNTIME_ROOM},
-    process::{Config, MainResult},
+    process::Config,
     run_stop::{EndReason, Execution, run_contained_worker},
     steps::{self, EMBED_QUANTUM},
-    tasks::SchedulerProvider,
 };
+use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::{
     os::unix::{io::AsRawFd, process::ExitStatusExt},
     ptr,
@@ -181,17 +181,17 @@ fn native_foreign_overflow_child() {
         // SAFETY: runs synchronous native foreign thunk on a Native-kind stack
         // with a valid zeroed Request (prof reads `(*request).site`).
         unsafe {
-            let mut req: crate::provider::Request = std::mem::zeroed();
+            let mut req: hirsel_rt_kernel::provider::Request = std::mem::zeroed();
             crate::tasks::host_operation(ptr::null_mut(), &raw mut req, foreign_blow_stack);
         }
         0
     }
     unsafe extern "C" fn foreign_blow_stack(
         _: *mut u8,
-        _: *mut crate::provider::Request,
-    ) -> crate::provider::Outcome {
+        _: *mut hirsel_rt_kernel::provider::Request,
+    ) -> hirsel_rt_kernel::provider::Outcome {
         std::hint::black_box(recurse_forever(0));
-        crate::provider::Outcome::default()
+        hirsel_rt_kernel::provider::Outcome::default()
     }
 
     let mode = std::env::var("HIRSEL_EMBED_STOP_MODE").unwrap();
@@ -275,12 +275,12 @@ fn closed_pipe_sig_dfl_child() {
         unsafe {
             let st = &mut *(*cfg).state.cast::<PipeState>();
             let msg = b"hello closed pipe";
-            let prefix = crate::provider::Buffer {
+            let prefix = hirsel_rt_kernel::provider::Buffer {
                 data: msg.as_ptr().cast_mut(),
                 len: msg.len(),
                 capacity: msg.len(),
             };
-            let empty = crate::provider::Buffer {
+            let empty = hirsel_rt_kernel::provider::Buffer {
                 data: ptr::null_mut(),
                 len: 0,
                 capacity: 0,

@@ -83,7 +83,7 @@ impl Fixture {
             socket_activation: std::ptr::null(),
             secret_grants: core::ptr::null(),
             secret_grants_len: 0,
-            env_patterns: crate::process::View {
+            env_patterns: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },
@@ -99,7 +99,7 @@ impl Fixture {
             cred_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
-            target: crate::process::View {
+            target: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },
@@ -123,7 +123,7 @@ impl Fixture {
 unsafe extern "C" fn entered(
     _: *mut crate::Context,
     config: *const Config,
-    _: *mut crate::process::MainResult,
+    _: *mut hirsel_rt_kernel::process::MainResult,
 ) -> u8 {
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: the fixture passed one copied argv String naming its private marker.
@@ -317,11 +317,11 @@ fn exit_cannot_select_the_not_started_status() {
     unsafe extern "C" fn entry(
         _: *mut crate::Context,
         _: *const Config,
-        out: *mut crate::process::MainResult,
+        out: *mut hirsel_rt_kernel::process::MainResult,
     ) -> u8 {
         // SAFETY: native entry exclusively initializes its result slot.
         unsafe {
-            *out = crate::process::MainResult {
+            *out = hirsel_rt_kernel::process::MainResult {
                 kind: 2,
                 exit: 103,
                 ..Default::default()

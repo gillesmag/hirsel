@@ -49,7 +49,7 @@ pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut crate::Co
             ptr::null_mut(),
             size_of::<*mut Body<'_>>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         )
     };
     let status = if record {

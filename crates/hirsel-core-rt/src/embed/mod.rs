@@ -24,7 +24,8 @@ pub mod ws;
 #[cfg(test)]
 mod tests;
 
-use crate::{abi_sites::SourceTable, entry::Requirement, process::Entry};
+use crate::process::Entry;
+use hirsel_rt_kernel::{abi_sites::SourceTable, entry::Requirement};
 use std::sync::RwLock;
 
 /// Descriptor of the compiled Hirsel program linked into this embedded library.
@@ -83,7 +84,7 @@ pub(crate) fn maybe_capture_dialer(client: &crate::units::ledger::conn::Client) 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_embed_harness_register(
     input: *const crate::entry::OsConfig,
-    parameter_names: *const crate::process::View,
+    parameter_names: *const hirsel_rt_kernel::process::View,
     sources: *const SourceTable,
     entry: Entry,
     manifest_ptr: *const u8,

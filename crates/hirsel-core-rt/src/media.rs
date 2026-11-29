@@ -301,13 +301,13 @@ unsafe fn issue_child(
     operation: u8,
     fields: &[[u8; 8]],
     site: u64,
-) -> Result<u64, crate::provider::Outcome> {
+) -> Result<u64, hirsel_rt_kernel::provider::Outcome> {
     #[cfg(feature = "record")]
     {
         if !parent.captured() {
             return Ok(0);
         }
-        use crate::provider::{Buffer, IoError, Outcome};
+        use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
         let mut wire = [0; 9];
         let mut args: Vec<&[u8]> = vec![parent.operand.wire(&mut wire)];
         args.extend(fields.iter().map(|field| field.as_slice()));

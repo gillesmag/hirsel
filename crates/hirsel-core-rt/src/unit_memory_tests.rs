@@ -313,10 +313,8 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
         pollers,
         &config,
         &|_| {
-            use crate::{
-                Context,
-                tasks::{SchedulerProvider, run_root},
-            };
+            use crate::{Context, tasks::run_root};
+            use hirsel_rt_kernel::tasks::SchedulerProvider;
             const SENTINEL: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
             unsafe extern "C" fn scribble_deep(

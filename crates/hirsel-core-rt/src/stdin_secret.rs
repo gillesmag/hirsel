@@ -11,6 +11,7 @@ use crate::{
     stdin::{Stream, Until, other},
 };
 use hirsel_core_net::secret_aead::SecretBytes;
+use hirsel_rt_kernel::provider::*;
 use std::{ptr, sync::Arc};
 use zeroize::Zeroizing;
 

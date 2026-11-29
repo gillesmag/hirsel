@@ -1,9 +1,7 @@
 //! STAT on Linux: `statx`, through the file ring when the pool uses one, else
 //! `fstat`.
-use crate::{
-    os::metadata::{fstat, stat_outcome},
-    provider::Outcome,
-};
+use crate::os::metadata::{fstat, stat_outcome};
+use hirsel_rt_kernel::provider::Outcome;
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd},

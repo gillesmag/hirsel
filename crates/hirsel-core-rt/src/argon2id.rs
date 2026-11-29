@@ -1,5 +1,6 @@
-use crate::{Context, provider::Buffer};
+use crate::Context;
 use hirsel_core_net::argon2id::{self, Error, Plan};
+use hirsel_rt_kernel::provider::Buffer;
 
 #[repr(C)]
 #[derive(Default)]

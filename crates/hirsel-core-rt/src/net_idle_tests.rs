@@ -129,7 +129,7 @@ unsafe fn short_wake_law(context: *mut Context) {
             ptr::null_mut(),
             size_of::<*mut ShortWakeScenario>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         );
         assert_eq!(failed, 0);
         drop(writer.join().unwrap());

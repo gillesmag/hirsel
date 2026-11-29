@@ -5,7 +5,6 @@ use super::{
 };
 use crate::{
     Context,
-    provider::{Buffer, IoError, Outcome},
     secret::{agreement, key_share::Share},
 };
 use hirsel_core_net::{
@@ -13,6 +12,7 @@ use hirsel_core_net::{
     packet_schedule,
     tls_kdf::{Side, Tls13Handshake, TlsHash, dtls12::Dtls12Keys},
 };
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
 
 const REGISTRY_CHARGE: u64 = 48;
 

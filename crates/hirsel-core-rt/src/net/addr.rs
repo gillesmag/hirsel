@@ -5,13 +5,15 @@ use std::sync::{Mutex, OnceLock};
 
 /// A provider's first refusal installs the counter storage for this run.
 #[derive(Default)]
-pub(crate) struct Denials(OnceLock<crate::installed::Installed<Mutex<BTreeMap<usize, u64>>>>);
+pub(crate) struct Denials(
+    OnceLock<hirsel_rt_kernel::installed::Installed<Mutex<BTreeMap<usize, u64>>>>,
+);
 
 impl Denials {
     fn record(&self, provider: usize) {
         let counts = self
             .0
-            .get_or_init(|| crate::installed::Installed::new(Mutex::default()));
+            .get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Mutex::default()));
         *counts.lock().unwrap().entry(provider).or_default() += 1;
     }
 

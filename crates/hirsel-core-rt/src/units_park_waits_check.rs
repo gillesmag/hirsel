@@ -33,6 +33,7 @@ use crate::units_lang::{
     hirsel_core_conn_send_rec, hirsel_core_inbox_drop, hirsel_core_spawn_unit,
 };
 use hirsel_core_layout::cross::CLIENT;
+use hirsel_rt_kernel::tasks::*;
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;

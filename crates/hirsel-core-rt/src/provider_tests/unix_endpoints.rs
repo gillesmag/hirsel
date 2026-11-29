@@ -1,5 +1,5 @@
 use super::Fixture;
-use crate::provider::{Buffer, IoError};
+use hirsel_rt_kernel::provider::{Buffer, IoError};
 
 pub(super) fn check(swapped: IoError, replaced: IoError) {
     crate::openat2_required::require();

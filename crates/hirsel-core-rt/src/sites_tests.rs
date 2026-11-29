@@ -5,9 +5,10 @@ use crate::{
     abi_sites::*,
     causes::{self, Cause, Causes},
     entry::*,
-    process::{Config, Entry, MainResult},
+    process::{Config, Entry},
     tasks::*,
 };
+use hirsel_rt_kernel::{abi_sites::*, process::MainResult};
 use std::{io::Read, os::fd::AsRawFd, os::unix::net::UnixStream, ptr};
 
 // Linked site words: file 0 ("\nfinalize") starts at site 1, file 1 one past
@@ -68,7 +69,7 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -84,7 +85,7 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -105,7 +106,7 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
     let status = unsafe {
         if explicit_owner {
             let owner = hirsel_core_os_process_new(&config);
-            assert_eq!(owner.error, crate::provider::IoError::OK);
+            assert_eq!(owner.error, hirsel_rt_kernel::provider::IoError::OK);
             assert!(!owner.process.is_null());
             hirsel_core_os_process_set_sources(owner.process, sources);
             let status = crate::process::hirsel_core_run(

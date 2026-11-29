@@ -1,6 +1,6 @@
 //! NET-13: a racing writer cannot redirect a Unix connect.
-use crate::provider::{Buffer, IoError};
 use crate::provider_tests::Fixture;
+use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::fs::File;
 
 /// A connect resolves its socket beneath the root and reaches only that socket

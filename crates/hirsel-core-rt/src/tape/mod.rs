@@ -11,9 +11,8 @@
 //! event coordinates. Replay has no inner provider and supplies those inputs
 //! at scheduler turns; malformed pairings and positions give Schedule.
 //!
-//! The tape's state lives in a process slot table (section 8). Ending or
-//! dropping a tape advances its cell's generation, so every handle made
-//! through it then fails before issue and never uses its source.
+//! A process slot table holds tape state (section 8). Ending or dropping a tape advances
+//! its cell's generation. Every handle from that tape then fails before issue.
 mod arguments;
 mod close_replay;
 mod dispatch;
@@ -63,6 +62,7 @@ use arguments::canonical;
 use close_replay::{CloseKey, Closes, is_close, replay_close};
 use file::ProviderFile;
 use format::*;
+use hirsel_rt_kernel::provider::*;
 use record_delivery::record_out;
 use replay_delivery::{ReadSpace, replay_out};
 use std::{collections::BTreeMap, ptr, sync::Mutex};
@@ -174,7 +174,7 @@ struct Recorder {
 #[derive(Clone, Copy)]
 pub(crate) struct ReplayAbort {
     pub(crate) stderr: i32,
-    pub(crate) sources: *const crate::abi_sites::SourceTable,
+    pub(crate) sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     pub(crate) diagnose: bool,
 }
 // SAFETY: `sources` is immutable and pinned for the replay process's lifetime.

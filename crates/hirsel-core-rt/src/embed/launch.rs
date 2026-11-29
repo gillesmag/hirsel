@@ -6,15 +6,20 @@ use super::{
 };
 use crate::{
     entry::{
-        ARGS, CLOCK, COMPILER, DIR, EXEC, FOREIGN, Grant, NET, PROCESS, RANDOM, SECRET, STDERR,
-        STDIN, STDOUT, TASKS,
+        ARGS, CLOCK, COMPILER, DIR, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR, STDIN,
+        STDOUT, TASKS,
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
-    process::{Config, View},
-    provider::{CANCELLED, Outcome, Provider, Request, STEP_PENDING, Step, Wait, deliver},
+    process::Config,
+    provider::{CANCELLED, deliver},
     run_stop::{EndReason, Execution, ExecutionScope},
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::{
+    entry::Grant,
+    process::View,
+    provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait},
+};
 use std::{
     collections::BTreeSet,
     os::fd::OwnedFd,
@@ -241,7 +246,7 @@ impl LifecycleBridge {
 }
 
 struct EmbedProcessState {
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     os: Option<Box<OsProvider>>,
     _provider: Box<Provider>,
     _compiler: Option<crate::entry::CompilerBinding>,
@@ -455,7 +460,7 @@ fn build_embed_process(
         state: ptr::null_mut(),
         diagnostic: embed_diagnostic,
         describe: Some(embed_describe),
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: -1,
         capabilities: metadata.as_ptr(),
         capabilities_len: metadata.len(),

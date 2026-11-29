@@ -1,4 +1,4 @@
-use crate::provider::IoError;
+use hirsel_rt_kernel::provider::IoError;
 use hirsel_tape_format::{Corrupt, FORMAT, Stop};
 
 /// Section 4.2's divergence kinds.

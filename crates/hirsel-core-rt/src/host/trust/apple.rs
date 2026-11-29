@@ -1,5 +1,6 @@
 //! Apple's SSL trust policy. All Core Foundation objects stay on the evaluator.
-use crate::{net::tls_failure, os_tls::platform::Input, provider::Outcome};
+use crate::{net::tls_failure, os_tls::platform::Input};
+use hirsel_rt_kernel::provider::Outcome;
 use rustls::{
     CertificateError, Error, client::verify_server_name, pki_types::CertificateDer,
     server::ParsedCertificate,

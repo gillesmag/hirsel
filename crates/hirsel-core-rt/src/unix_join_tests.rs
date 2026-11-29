@@ -1,9 +1,9 @@
 //! NET-7 check 3 (TL16): a Unix stream's halves never rejoin, and the
 //! refusal makes no provider call.
-use crate::provider::{Buffer, IoError};
 use crate::provider_tests::{Fixture, config};
 use crate::{net, unix_net::*};
 use hirsel_core_net::GrantRule;
+use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::fs::File;
 
 #[test]

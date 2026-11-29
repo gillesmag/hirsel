@@ -2,7 +2,7 @@
 //! STAT delivers. A host provider's `stat` (`host::stat`) may read it through
 //! its own mechanism instead.
 use super::syscall;
-use crate::provider::Outcome;
+use hirsel_rt_kernel::provider::Outcome;
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd},

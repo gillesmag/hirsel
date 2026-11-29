@@ -1,4 +1,5 @@
 use crate::{abi::*, causes, os::OsProvider, process::*, provider::*};
+use hirsel_rt_kernel::{process::MainResult, provider::*};
 use std::{fs::File, os::fd::OwnedFd};
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
@@ -614,7 +615,7 @@ pub(super) fn config(args: *const Buffer, args_len: usize, stderr: &mut Vec<u8>)
         state: (stderr as *mut Vec<u8>).cast(),
         diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: 2,
         capabilities: std::ptr::null(),
         capabilities_len: 0,
@@ -630,12 +631,10 @@ unsafe extern "C" fn main_result(
     unsafe {
         let n = (*config).grants_len;
         *out = MainResult {
-            kind: if n == 256 {
-                1
-            } else if n == 257 {
-                0
-            } else {
-                2
+            kind: match n {
+                256 => 1,
+                257 => 0,
+                _ => 2,
             },
             exit: n as u8,
             ..Default::default()

@@ -1,6 +1,7 @@
 //! FORM #50's closed provider rows. No operation allocates program storage.
 use crate::{Context, entry::*, host_file::*, provider::*};
 use hirsel_core_ids::host_op::{DIR_READ_ONLY, needs_writable_dir};
+use hirsel_rt_kernel::provider::*;
 use std::ptr;
 
 fn request(operation: u8, mode: u8, site: u64, buffer: Buffer) -> Request {
@@ -423,7 +424,7 @@ unsafe fn clock_wait(
 pub unsafe extern "C" fn hirsel_core_check_library(
     context: *mut Context,
     compiler: u64,
-    input: *const crate::process::View,
+    input: *const hirsel_rt_kernel::process::View,
     output: *mut Buffer,
     site: u64,
 ) -> Outcome {
@@ -448,8 +449,8 @@ pub unsafe extern "C" fn hirsel_core_check_library(
 pub unsafe extern "C" fn hirsel_core_compiler_read_source(
     context: *mut Context,
     compiler: u64,
-    content: *const crate::process::View,
-    path: *const crate::process::View,
+    content: *const hirsel_rt_kernel::process::View,
+    path: *const hirsel_rt_kernel::process::View,
     limit: u64,
     output: *mut Buffer,
     site: u64,
@@ -473,7 +474,7 @@ unsafe fn compiler_call(
     context: *mut Context,
     compiler: u64,
     operation: u8,
-    buffer: crate::process::View,
+    buffer: hirsel_rt_kernel::process::View,
     output: *mut Buffer,
     site: u64,
     mut call: crate::host::compiler::Call,
@@ -540,7 +541,7 @@ pub unsafe extern "C" fn hirsel_core_stream_is_terminal(
     handle: u64,
     _kind: u8,
     site: u64,
-) -> crate::provider::Outcome {
+) -> hirsel_rt_kernel::provider::Outcome {
     // SAFETY: operands designate a valid entry or run-owned virtual grant.
     let terminal = unsafe {
         crate::process::deny_describe_capability(context);
@@ -553,7 +554,7 @@ pub unsafe extern "C" fn hirsel_core_stream_is_terminal(
             (*(*(*context).run).capabilities.add((handle - 1) as usize)).terminal
         }
     };
-    crate::provider::Outcome {
+    hirsel_rt_kernel::provider::Outcome {
         value: u64::from(terminal),
         ..Default::default()
     }

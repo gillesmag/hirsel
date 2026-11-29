@@ -6,9 +6,9 @@ use super::{
 use crate::{
     os::{DirectoryOperations, hirsel_core_os_directory_ops},
     os_net::hirsel_core_os_socket_activation,
-    process::View,
     stop_signals::hirsel_core_os_process_ops,
 };
+use hirsel_rt_kernel::process::View;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

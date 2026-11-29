@@ -3,6 +3,7 @@
 //! the spec's reverse cleanup and complete causes, not runtime implementation state.
 use crate::schedule_script::{ScheduleScript, UNTAPED};
 use crate::{Context, abi::*, causes, channel::*, tasks::*};
+use hirsel_rt_kernel::tasks::*;
 use std::ptr;
 use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
@@ -483,6 +484,7 @@ fn setup_and_resource_admission_refusals_preserve_every_prepared_owner() {
 #[test]
 fn scripted_providers_suspend_at_issue_and_delivery_without_losing_issued_results() {
     use crate::provider::*;
+    use hirsel_rt_kernel::provider::*;
     struct Script {
         hold: u8,
         phase: u8,

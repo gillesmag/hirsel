@@ -6,6 +6,7 @@ use crate::{
     provider::*,
     tasks::Outside,
 };
+use hirsel_rt_kernel::provider::*;
 use std::{
     collections::VecDeque,
     io,
@@ -21,7 +22,7 @@ const CHUNK: usize = 64 * 1024;
 pub(crate) struct Stream {
     // Retain startup errors, including a closed fd 0, for the first read.
     input: Result<Arc<OwnedFd>, u32>,
-    helper: Mutex<Option<crate::installed::Installed<Reader>>>,
+    helper: Mutex<Option<hirsel_rt_kernel::installed::Installed<Reader>>>,
     // Taken at the run's first secret read, given back at the run's end.
     secret_terminal: Mutex<Option<SecretTerminal>>,
 }
@@ -89,9 +90,9 @@ impl Stream {
         }
         let input = self.input.as_ref().map_err(|&code| code)?;
         let started = Helper::start(Arc::clone(input)).map_err(errno)?;
-        *helper = Some(crate::installed::Installed::new(Reader(Arc::clone(
-            &started,
-        ))));
+        *helper = Some(hirsel_rt_kernel::installed::Installed::new(Reader(
+            Arc::clone(&started),
+        )));
         Ok(started)
     }
 

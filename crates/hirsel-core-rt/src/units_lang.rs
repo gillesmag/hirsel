@@ -945,7 +945,7 @@ fn helper_main(
         }
         let mut result = vec![0u8; layout.result.bytes.max(rb as usize)];
         let provider = if run.is_null() {
-            tasks::SchedulerProvider::default()
+            hirsel_rt_kernel::tasks::SchedulerProvider::default()
         } else {
             (*run).scheduler
         };

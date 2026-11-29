@@ -4,8 +4,9 @@
 //! orders Arc operations for recording and replay (CONC-10).
 
 use crate::Context;
-use crate::block::{self, Descriptor, Point};
+use crate::block::{self, Descriptor};
 use hirsel_core_layout::abi_layout::{self, FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, fixed_point};
+use hirsel_rt_kernel::block::Point;
 use std::ptr::NonNull;
 
 /// Generated resumable mechanical glue. Cursor starts at zero in native node

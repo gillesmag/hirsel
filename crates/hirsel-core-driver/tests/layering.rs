@@ -46,6 +46,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-syntax", Class::Data),
     ("hirsel-core-ir", Class::Data),
     ("hirsel-core-layout", Class::Data),
+    ("hirsel-rt-kernel", Class::Data),
     ("hirsel-core-net", Class::Data),
     ("hirsel-tape-format", Class::Data),
     // The `.hirsel-mod` format and the import row table.
@@ -130,6 +131,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-bundled" => {
             from == "hirsel-core-driver" && matches!(kind, Kind::Production | Kind::Build)
                 || from == "hirsel-core-contract-eval" && kind == Kind::Production
+        }
+        _ if from == "hirsel-rt-kernel" => to == "hirsel-core-layout" && kind == Kind::Production,
+        _ if to == "hirsel-rt-kernel" => {
+            matches!(from, "hirsel-core-rt" | "hirsel-core-driver") && kind == Kind::Production
         }
         _ if to == "hirsel-sdk" => {
             matches!(from, "hirsel-core-driver" | "hirsel-core-contract-eval")

@@ -4,6 +4,7 @@ use crate::{
     host::{self, clock},
     provider::*,
 };
+use hirsel_rt_kernel::provider::*;
 
 mod listing;
 pub(crate) mod metadata;
@@ -12,7 +13,7 @@ mod random;
 mod tables;
 pub(crate) mod temp;
 mod write;
-use crate::installed::Installed;
+use hirsel_rt_kernel::installed::Installed;
 use listing::Listing;
 pub(crate) use path::open_beneath;
 use path::{
@@ -279,7 +280,7 @@ impl OsProvider {
             }
             READ | READ_AT => {
                 let fd = self.file(request.handle);
-                let offset = (request.operation == READ_AT).then(|| request.offset());
+                let offset = (request.operation == READ_AT).then(|| unsafe { request.offset() });
                 let b = &mut request.buffer;
                 // A single read either commits a prefix or fails without moving the
                 // cursor. No read_exact retry can discard an already consumed prefix.
@@ -323,8 +324,8 @@ impl OsProvider {
                 let (fd, ring) = self.write_target(request.handle)?;
                 return Ok(write::zero_at(
                     fd,
-                    request.offset(),
-                    request.zero_len(),
+                    unsafe { request.offset() },
+                    unsafe { request.zero_len() },
                     request.mode,
                     ring,
                 ));

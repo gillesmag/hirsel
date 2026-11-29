@@ -6,6 +6,7 @@ use hirsel_core_rt::{
     tape::{self, format::*},
     tasks::*,
 };
+use hirsel_rt_kernel::{provider::*, tasks::*};
 use std::{collections::BTreeSet, ptr, time::Instant};
 
 #[derive(Default)]

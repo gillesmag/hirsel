@@ -9,11 +9,12 @@ use hirsel_core_rt::{
     counted,
     fiber::{self, RUNTIME_ROOM},
     isa,
-    process::{Config, MainResult},
+    process::Config,
     run_stop::{EndReason, Execution, run_contained_worker},
     steps::{self, EMBED_QUANTUM},
-    tasks::{SchedulerProvider, ValueLayout},
+    tasks::ValueLayout,
 };
+use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::{
     alloc::Layout,
     ptr,

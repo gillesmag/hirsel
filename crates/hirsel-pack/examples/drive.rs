@@ -8,11 +8,11 @@ use hirsel_code::Signature;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     Context,
-    process::{Config, MainResult},
+    process::Config,
     run_stop::{ContainedWorker, EndReason, Execution},
-    tasks::SchedulerProvider,
 };
 use hirsel_mod::Mask;
+use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 hirsel_guard::install!();
 

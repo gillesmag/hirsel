@@ -1,4 +1,5 @@
 use crate::{Context, abi_host::*, entry::*, process::*, provider::*};
+use hirsel_rt_kernel::{entry::*, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
 struct Track {
@@ -183,7 +184,7 @@ fn native_host_file_child() {
         socket_activation: std::ptr::null(),
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
-        env_patterns: crate::process::View {
+        env_patterns: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },
@@ -199,7 +200,7 @@ fn native_host_file_child() {
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: std::ptr::null(),
             len: 0,
         },

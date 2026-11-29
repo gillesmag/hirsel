@@ -3,7 +3,6 @@
 
 Cargo manifests and Cargo.lock are the source of truth. This script writes
 generated.BUILD_INPUTS, all gitignored:
-
 - `third-party/Cargo.toml` and `third-party/Cargo.lock`: one standalone package
   that depends on every external crate a workspace member names, at the
   version and with the features Cargo resolved for the workspace;
@@ -56,7 +55,7 @@ from generated import write
 import prepare
 import rust_environment
 import supply_chain
-from cargo_units import Resolution, configured, relocate
+from cargo_units import PlatformValue, Resolution, configured, relocate
 from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
@@ -110,6 +109,8 @@ def starlark(value, indent: int = 4) -> str:
         return "True" if value else "False"
     if isinstance(value, str):
         return json.dumps(value)
+    if isinstance(value, PlatformValue):
+        return "cargo_platforms(" + starlark(value.values, indent) + ")"
     if isinstance(value, Raw):
         return value.text
     if isinstance(value, list):
@@ -420,7 +421,7 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, slots=None) 
     return '\n'.join(rules)
 
 
-def first_party(meta: dict) -> str:
+def first_party(meta: dict, fixture_deps) -> str:
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     members = set(meta["workspace_members"])
@@ -575,7 +576,7 @@ def first_party(meta: dict) -> str:
                 }
                 out.append("\n" + call("hirsel_test", name=f"{name}-test-{target['name']}", deps=own + test_deps, bin_exes=binaries,
                                           **test_attrs(f"{name}-test-{target['name']}", src), **attrs))
-    core_gates(out, call, Raw, [d for d in declared_deps(next(p for p in packages.values() if p["name"] == "hirsel-core-rt"), packages) if "libc" in d])
+    core_gates(out, call, Raw, fixture_deps)
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native", data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-sites", case_filter="native::tests::failure_sites_",
                            data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**"])')))
@@ -637,7 +638,7 @@ def first_party(meta: dict) -> str:
         manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_library", name="core-llvm-runtime-fixture",
         crate="core_llvm_runtime_fixture", crate_root="crates/hirsel-llvm/tests/core_runtime/lib.rs",
-        srcs=["crates/hirsel-llvm/tests/core_runtime/lib.rs"], features=[], deps=["//:hirsel-core-rt-native-fixture"],
+        srcs=["crates/hirsel-llvm/tests/core_runtime/lib.rs"], features=[], deps=fixture_deps("hirsel-core-rt-native-fixture", NATIVE_RUNTIME_FIXTURES["hirsel-core-rt-native-fixture"], "hirsel_rt_kernel"),
         manifest_dir="crates/hirsel-llvm", package_name="hirsel-llvm", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-runtime-pic", library=":hirsel-core-rt-native-fixture"))
     out.append("\n" + call("hirsel_pic_staticlib", name="core-scripted-record-runtime-pic", library=":hirsel-core-rt-record-native-fixture"))
@@ -882,7 +883,7 @@ def write_first_party(meta: dict, out_root: pathlib.Path, resolution: Resolution
 
 
 def root_buck(meta: dict, resolution: Resolution) -> str:
-    buck = resolution.first_party(first_party(meta), starlark)
+    buck = resolution.first_party(first_party(meta, resolution.runtime_fixture_deps), starlark)
     check_classes(buck)
     check_test_data(buck)
     policy = json.loads(READS.text(HERE / "production-features.json"))

@@ -6,6 +6,7 @@ use crate::{
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Ip, Name};
+use hirsel_rt_kernel::provider::*;
 use std::{net::IpAddr, ptr};
 
 #[repr(C)]

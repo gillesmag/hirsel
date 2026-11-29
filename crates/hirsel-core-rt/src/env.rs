@@ -1,9 +1,7 @@
 //! Run-owned environment data and CAP-7 attenuation.
-use crate::{
-    Context, entry,
-    provider::{Buffer, IoError, Outcome},
-};
+use crate::{Context, entry};
 use hirsel_core_net::{EnvPatterns, EnvSnapshot};
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
 use std::{os::unix::ffi::OsStringExt, ptr, sync::Arc};
 
 struct Entry {
@@ -19,7 +17,7 @@ unsafe impl Send for Entry {}
 unsafe impl Sync for Entry {}
 
 /// Pins the root environment snapshot and installs its teardown at grant startup.
-pub(crate) type Binding = crate::installed::Installed<Box<Env>>;
+pub(crate) type Binding = hirsel_rt_kernel::installed::Installed<Box<Env>>;
 
 pub(crate) struct Env {
     patterns: EnvPatterns,

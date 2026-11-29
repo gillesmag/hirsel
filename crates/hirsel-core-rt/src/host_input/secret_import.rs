@@ -1,5 +1,6 @@
-use crate::{Context, provider::Outcome, secret::Secret};
+use crate::{Context, secret::Secret};
 use hirsel_core_net::{ImportRefusal, ImportSpend, ImportUse, SecretPolicy, Spending};
+use hirsel_rt_kernel::provider::Outcome;
 use zeroize::Zeroizing;
 
 /// All aliases share this mark. Only an issued live import can inspect or spend it.
@@ -60,7 +61,7 @@ impl<'a> SecretImport<'a> {
                     policy.as_bytes(),
                 ],
             );
-            let mut output = crate::provider::Buffer {
+            let mut output = hirsel_rt_kernel::provider::Buffer {
                 data: std::ptr::null_mut(),
                 len: 0,
                 capacity: 0,

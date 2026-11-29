@@ -1,6 +1,6 @@
 //! getrandom(2) into a request's spare capacity or a caller's buffer.
 use super::Request;
-use crate::provider::Outcome;
+use hirsel_rt_kernel::provider::Outcome;
 use std::io;
 
 #[cfg(test)]
@@ -76,7 +76,8 @@ fn read(data: *mut u8, len: usize, flags: u32) -> io::Result<usize> {
 #[test]
 fn host_random_failure_ends_run() {
     use super::{OsProvider, probe};
-    use crate::provider::{Buffer, RANDOM};
+    use crate::provider::RANDOM;
+    use hirsel_rt_kernel::provider::Buffer;
 
     const CASE: &str = "HIRSEL_TEST_HOST_RANDOM_FAILURE";
     const DELIVERY: &str = "host.random reached delivery";

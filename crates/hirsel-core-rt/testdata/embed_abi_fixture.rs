@@ -15,10 +15,11 @@ use hirsel_core_rt::{
         },
         ws,
     },
-    entry::{DIR, PROCESS, Requirement},
-    process::{Config, MainResult},
+    entry::{DIR, PROCESS},
+    process::Config,
     run_stop,
 };
+use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
 use std::{
     collections::HashMap,
     ptr,
@@ -45,7 +46,7 @@ static PARAM_NAMES: &[&str] = &["store", "process"];
 static FIXTURE_MODE: AtomicI32 = AtomicI32::new(0);
 
 fn emit_bytes(ctx: *const Context, data: &[u8]) {
-    let buf = hirsel_core_rt::provider::Buffer {
+    let buf = hirsel_rt_kernel::provider::Buffer {
         data: data.as_ptr().cast_mut(),
         len: data.len(),
         capacity: data.len(),

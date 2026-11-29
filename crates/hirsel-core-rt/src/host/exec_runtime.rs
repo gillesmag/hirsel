@@ -12,6 +12,7 @@ use crate::{
 };
 use hirsel_core_layout::charge::EXEC_HANDLE;
 pub(crate) use hirsel_core_net::exec::LogicalLaunch;
+use hirsel_rt_kernel::provider::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{
     ffi::CString,

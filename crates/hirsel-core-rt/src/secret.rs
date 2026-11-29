@@ -6,8 +6,8 @@ use crate::{
     entry::{SecretOperations, hirsel_core_capability_handle},
     host_file::DYNAMIC_GRANT,
     limit::Payer,
-    provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step, Wait},
 };
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step};
 #[doc(hidden)]
 pub mod agreement;
 mod import_state;

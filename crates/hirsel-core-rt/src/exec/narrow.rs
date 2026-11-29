@@ -2,9 +2,9 @@ use crate::{
     Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::DENIED,
-    provider::{Buffer, IoError, Outcome},
 };
 use hirsel_core_net::exec::{ArgToken, ExecRule, Form, Names};
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
 
 pub(crate) struct NarrowedGrant {
     _grant: Option<Box<super::Grant>>,

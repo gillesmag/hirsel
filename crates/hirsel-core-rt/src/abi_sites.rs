@@ -10,31 +10,12 @@ pub static RELATIVE_SOURCE_TABLE_V1: u8 = source_positions::TAG;
 #[unsafe(export_name = "hirsel_core_annex_source_table_v6")]
 pub static ANNEX_SOURCE_TABLE_V6: u8 = source_positions::POINTS_TAG;
 
-#[repr(C)]
-pub struct SourceView {
-    pub offset: usize,
-    pub len: usize,
-}
+use hirsel_rt_kernel::abi_sites::{SourceFile, SourceTable, SourceView};
 
-impl SourceView {
-    // The offset is relative to the entire file directory's byte allocation.
-    unsafe fn bytes(&self, files: *const SourceFile) -> &[u8] {
-        // SAFETY: the source binder put this range inside the file allocation.
-        unsafe { std::slice::from_raw_parts(files.cast::<u8>().add(self.offset), self.len) }
-    }
-}
-
-#[repr(C)]
-pub struct SourceFile {
-    pub path: SourceView,
-    pub source: SourceView,
-    /// The file's first site word, including any unbound ordinals; rows ascend.
-    pub start: u64,
-}
-#[repr(C)]
-pub struct SourceTable {
-    pub files: *const SourceFile,
-    pub files_len: usize,
+// The offset is relative to the entire file directory's byte allocation.
+unsafe fn bytes(view: &SourceView, files: *const SourceFile) -> &[u8] {
+    // SAFETY: the source binder put this range inside the file allocation.
+    unsafe { std::slice::from_raw_parts(files.cast::<u8>().add(view.offset), view.len) }
 }
 
 /// Bind current source storage before running an explicitly constructed process.
@@ -73,7 +54,7 @@ pub(crate) unsafe fn format_site(site: u64, sources: *const SourceTable) -> Opti
             .checked_sub(1)?;
         let file = &rows[row];
         let offset = (site - file.start) as usize;
-        let source = file.source.bytes(sources.files);
+        let source = bytes(&file.source, sources.files);
         let (line, column) = if let Some(markers) = source.strip_prefix(&[source_positions::TAG]) {
             source_positions::position(markers, offset)
         } else if let Some(points) = source.strip_prefix(&[source_positions::POINTS_TAG]) {
@@ -91,7 +72,7 @@ pub(crate) unsafe fn format_site(site: u64, sources: *const SourceTable) -> Opti
                 + 1;
             (line, column)
         };
-        let path = std::str::from_utf8_unchecked(file.path.bytes(sources.files));
+        let path = std::str::from_utf8_unchecked(bytes(&file.path, sources.files));
         Some(format!("{path}:{line}:{column}"))
     }
 }

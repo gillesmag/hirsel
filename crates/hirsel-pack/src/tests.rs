@@ -8,9 +8,9 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     process,
     run_stop::{EndReason, Execution, run_contained_worker},
-    tasks::SchedulerProvider,
 };
 use hirsel_mod::{Backend, Entry, Fixup, Header, Import, Kind, Mask, NO_DESCRIPTOR, Span};
+use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 use super::*;
 

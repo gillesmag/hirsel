@@ -1,6 +1,7 @@
 use super::*;
 use crate::schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary};
-use crate::tasks::{self, SchedulerProvider, hirsel_core_check_cancel, run_root};
+use crate::tasks::{self, hirsel_core_check_cancel, run_root};
+use hirsel_rt_kernel::tasks::SchedulerProvider;
 use std::{
     ptr,
     sync::{Arc, Condvar, Mutex},

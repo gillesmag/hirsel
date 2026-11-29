@@ -5,8 +5,9 @@ pub mod contained;
 pub(crate) mod handles;
 pub(crate) mod helpers;
 
-use crate::{Context, provider::Outcome};
+use crate::Context;
 pub use handles::{Argument, Kind, Parameter};
+use hirsel_rt_kernel::provider::Outcome;
 
 /// A C thunk takes an initialized array of argument words and returns the
 /// result bits. Its caller retains custody of the words and every loan.

@@ -1,6 +1,7 @@
 //! Provider-aware ownership of mechanical files and listings. The carrier is a u64
 //! run-local key; provider metadata is private and never read inline by emitters.
-use crate::{Context, installed::Installed, provide::RETIRED, provider::*};
+use crate::{Context, provide::RETIRED, provider::*};
+use hirsel_rt_kernel::{installed::Installed, provider::*};
 use std::{
     collections::BTreeMap,
     ptr,

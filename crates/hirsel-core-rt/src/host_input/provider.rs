@@ -1,4 +1,5 @@
-use crate::provider::{self, Outcome, Provider, Request, Step, Wait};
+use crate::provider;
+use hirsel_rt_kernel::provider::{Outcome, Provider, Request, Step, Wait};
 
 /// A provider installed on a task. Its raw callback table stays inside the boundary.
 /// Capture installs the recording provider here. Offline replay installs its substitute.

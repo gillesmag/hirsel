@@ -1,5 +1,6 @@
 use super::*;
 use crate::provider::*;
+use hirsel_rt_kernel::provider::*;
 use std::{io::Write, os::unix::net::UnixStream};
 unsafe extern "C" fn no_body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     0

@@ -13,13 +13,14 @@ use super::{
 };
 use crate::{
     Context,
-    entry::{DIR, FOREIGN, PROCESS, Requirement},
-    process::{Config, MainResult},
+    entry::{DIR, FOREIGN, PROCESS},
+    process::Config,
     units::ledger::{Took, UnitCtx, conn::Client},
     units_lang::{ClientH, CrossSend},
 };
 use hirsel_core_ids::embed::{ABI_VERSION, manifest_fingerprint};
 use hirsel_core_layout::cross::{CLIENT, SEQ};
+use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
 use std::{
     ffi::c_void,
     mem::size_of,
@@ -101,7 +102,7 @@ const BYTES_ROWS: [[u64; 4]; 1] = [[0, SEQ, 1, 1]];
 const DIAL_ROWS: [[u64; 4]; 2] = [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0]];
 
 fn emit_bytes(ctx: *const Context, data: &[u8]) {
-    let buf = crate::provider::Buffer {
+    let buf = hirsel_rt_kernel::provider::Buffer {
         data: data.as_ptr().cast_mut(),
         len: data.len(),
         capacity: data.len(),

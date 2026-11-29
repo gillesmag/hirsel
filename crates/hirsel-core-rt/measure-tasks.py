@@ -60,7 +60,8 @@ def build(out):
         ('tokio', source(VERSIONS[3]), '2021', ['rt', 'sync', 'fs', 'io-util'], ['pin_project_lite', 'bytes']),
         ('crossbeam_utils', source(VERSIONS[4]), '2021', ['std'], []),
         ('crossbeam_channel', source(VERSIONS[5]), '2021', ['std'], ['crossbeam_utils']),
-        ('hirsel_core_rt', CRATE / 'src/lib.rs', '2024', [], ['hirsel_core_layout', 'hirsel_stack', 'libc']),
+        ('hirsel_rt_kernel', ROOT / 'crates/hirsel-rt-kernel/src/lib.rs', '2024', [], ['hirsel_core_layout', 'libc']),
+        ('hirsel_core_rt', CRATE / 'src/lib.rs', '2024', [], ['hirsel_core_layout', 'hirsel_stack', 'libc', 'hirsel_rt_kernel']),
     ]
     environment = dict(rustc=subprocess.check_output([rustc, '-vV'], text=True),
                        source_base=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
@@ -92,7 +93,7 @@ def build(out):
         args = [str(ROOT / 'tools/capped'), 'taskset', '-c', '16', rustc,
                 str(CRATE / 'measure/tasks.rs'), '--edition', '2024', *FLAGS,
                 '-L', f'dependency={libs}', '-o', str(binary)]
-        for dep in ['hirsel_core_rt', 'tokio', 'crossbeam_channel', 'libc']:
+        for dep in ['hirsel_core_rt', 'hirsel_rt_kernel', 'tokio', 'crossbeam_channel', 'libc']:
             args += ['--extern', f'{dep}={libs}/lib{dep}.rlib']
         with (out / 'build-harness.log').open('w') as log:
             subprocess.run(args, cwd=ROOT, env=MEASURE_ENV, stdout=log, stderr=subprocess.STDOUT, check=True)

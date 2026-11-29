@@ -44,13 +44,15 @@ struct Prop {
     failure: u64,
 }
 
-pub(crate) struct Run(PathBuf, *const crate::abi_sites::SourceTable);
+pub(crate) struct Run(PathBuf, *const hirsel_rt_kernel::abi_sites::SourceTable);
 
 impl Run {
     /// # Safety
     /// Call before threads start and before any environment grant is snapshotted.
     /// The launcher pins the source table through the returned guard.
-    pub(crate) unsafe fn start(sources: *const crate::abi_sites::SourceTable) -> Option<Self> {
+    pub(crate) unsafe fn start(
+        sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
+    ) -> Option<Self> {
         let path = std::env::var_os("HIRSEL_LAWS");
         // SAFETY: caller starts observation at single-threaded process entry.
         unsafe { std::env::remove_var("HIRSEL_LAWS") };

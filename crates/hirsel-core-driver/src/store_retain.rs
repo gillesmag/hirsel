@@ -9,11 +9,12 @@ use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
 use hirsel_core_rt::{
     Context,
     abi::{hirsel_core_alloc, hirsel_core_free},
-    entry::{
-        CLOCK, DIR, OsConfig, RANDOM, Requirement, TASKS, hirsel_core_entry_grant,
-        hirsel_core_os_run,
-    },
-    process::{Config, MainResult, View},
+    entry::{CLOCK, DIR, OsConfig, RANDOM, TASKS, hirsel_core_entry_grant, hirsel_core_os_run},
+    process::Config,
+};
+use hirsel_rt_kernel::{
+    entry::Requirement,
+    process::{MainResult, View},
     provider::Buffer,
 };
 use protocol::Request;

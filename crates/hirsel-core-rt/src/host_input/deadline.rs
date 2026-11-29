@@ -1,4 +1,4 @@
-use crate::provider::{Buffer, Provider, Request};
+use hirsel_rt_kernel::provider::{Buffer, Provider, Request};
 use std::ptr;
 
 pub(crate) enum DeadlineSite {
@@ -90,7 +90,10 @@ pub(crate) unsafe fn retire_deadline(until: Option<(Provider, u64, u64)>, token:
 /// for this token: ready when reached, Until in the scheduler's domain, or
 /// Park, after which the clock readies the token when the deadline is reached.
 /// Host time never translates another clock's reading.
-unsafe fn sample(until: Option<(crate::provider::Provider, u64, u64)>, token: u64) -> Due {
+unsafe fn sample(
+    until: Option<(hirsel_rt_kernel::provider::Provider, u64, u64)>,
+    token: u64,
+) -> Due {
     unsafe {
         let Some((p, clock, at)) = until else {
             return Due::Never;
@@ -124,8 +127,8 @@ unsafe fn sample(until: Option<(crate::provider::Provider, u64, u64)>, token: u6
         };
         let w = (p.wait)(p.state, &mut r, token);
         match w.kind {
-            crate::provider::WAIT_READY => Due::Passed,
-            crate::provider::WAIT_UNTIL => host(w.deadline_ns),
+            hirsel_rt_kernel::provider::WAIT_READY => Due::Passed,
+            hirsel_rt_kernel::provider::WAIT_UNTIL => host(w.deadline_ns),
             _ => Due::Clock,
         }
     }

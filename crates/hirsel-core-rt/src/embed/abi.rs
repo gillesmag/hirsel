@@ -200,13 +200,13 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
     target: *const u8,
     target_len: usize,
     root_limit: u64,
-    parameters: *const crate::entry::Requirement,
+    parameters: *const hirsel_rt_kernel::entry::Requirement,
     parameters_len: usize,
-    names: *const crate::process::View,
+    names: *const hirsel_rt_kernel::process::View,
     revision: *const [u8; 32],
     place: u64,
     foreign_waits: u64,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
 ) -> HirselStatus {
     // SAFETY: the emitter supplies these immutable static tables.
@@ -233,7 +233,7 @@ unsafe fn start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,
     program: Option<&super::EmbedProgram>,
-    names: Option<&[crate::process::View]>,
+    names: Option<&[hirsel_rt_kernel::process::View]>,
 ) -> HirselStatus {
     // Phase 1: Output pointer check and immediate zeroing.
     if out.is_null() {

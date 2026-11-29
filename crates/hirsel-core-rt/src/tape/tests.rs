@@ -1,10 +1,8 @@
-//! Tape laws (REPLAY-SPEC sections 4, 5 and 8). The testdata vectors use an
-//! independent encoder and the system libxxhash.
+//! REPLAY-SPEC 4, 5 and 8. The vectors use an independent encoder and system libxxhash.
 use super::*;
 use crate::os::OsProvider;
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::{cell::Cell as Shared, io::Read};
+use std::{cell::Cell as Shared, collections::VecDeque, io::Read};
 #[path = "aead_tests.rs"]
 mod aead;
 #[path = "boot_tests.rs"]
@@ -215,8 +213,10 @@ impl Store {
                     }
                 }
                 READ_AT => {
-                    let data = &st.files[&st.open[&r.handle]];
-                    let data = data.get(r.offset() as usize..).unwrap_or_default();
+                    // SAFETY: READ_AT pins the offset word in this fixture request.
+                    let offset = unsafe { r.offset() } as usize;
+                    let file = &st.files[&st.open[&r.handle]];
+                    let data = file.get(offset..).unwrap_or_default();
                     let mut n = (r.buffer.capacity - r.buffer.len).min(data.len());
                     if let Some(meter) = &st.read_meter {
                         st.read_peak = st.read_peak.max(meter.bytes());

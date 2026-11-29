@@ -4,11 +4,11 @@
 use crate::{
     Context,
     net::{self, DENIED, NetworkRequest, TcpOrigin, TcpRoute, tls_failure},
-    process::View,
     provider::*,
     tls::{bytes, view_bytes},
 };
 use hirsel_core_net::{SecretUse, tls};
+use hirsel_rt_kernel::{process::View, provider::*};
 use rustls::pki_types::CertificateDer;
 use std::ptr;
 

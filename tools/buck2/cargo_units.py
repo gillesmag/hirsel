@@ -403,6 +403,15 @@ class Resolution:
         return [self.label(dep) for _, dep in unit['edges'] if dep in self.names
                 and self.units[dep]['target']['kind'] != ['custom-build']]
 
+    def runtime_fixture_deps(self, runtime, features, *imports):
+        """A native fixture and its runtime must agree on the defining Rust units."""
+        variant = self.runtime_graph_key(features)
+        key = self.runtime_variants[variant] if variant else self.preferred['hirsel-core-rt']
+        def dependencies(unit):
+            edges = dict(unit['edges'])
+            return ['//:' + runtime, *(self.label(edges[name]) for name in imports)]
+        return self.values(key, dependencies)
+
     def label(self, key):
         prefix = '//:' if self.units[key]['pkg_id'] in self.members else '//third-party:'
         return prefix + self.names[key]

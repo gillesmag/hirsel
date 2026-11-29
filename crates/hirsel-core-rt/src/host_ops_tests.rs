@@ -2,10 +2,10 @@ use crate::{
     Context,
     abi_host::*,
     abi_tasks::{hirsel_core_cancel, hirsel_core_join, hirsel_core_spawn},
-    entry::Grant,
     process::*,
     provider::*,
 };
+use hirsel_rt_kernel::{entry::Grant, process::*, provider::*};
 use std::{
     fs::File,
     ptr,
@@ -888,7 +888,7 @@ fn os_sleep_parks_worker_runs_peer_and_orders_deadlines() {
             ptr::null_mut(),
             size_of::<TimerRoot>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         )
     };
     let elapsed = started.elapsed();
@@ -926,7 +926,7 @@ fn os_sleep_cancelled_while_blocked_returns_cancelled_promptly() {
             ptr::null_mut(),
             size_of::<TimerRoot>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         )
     };
     assert_eq!(status, 0);

@@ -35,7 +35,7 @@ fn reclaim(pending: Pending, cx: &Context) {
     }
 }
 
-unsafe fn borrowed<'a>(header: *const crate::provider::Buffer) -> &'a [u8] {
+unsafe fn borrowed<'a>(header: *const hirsel_rt_kernel::provider::Buffer) -> &'a [u8] {
     // SAFETY: FORM lends an initialized, pinned sequence header and its range.
     unsafe {
         if (*header).len == 0 {
@@ -52,8 +52,8 @@ unsafe fn borrowed<'a>(header: *const crate::provider::Buffer) -> &'a [u8] {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_data_decode(
     cx: *mut Context,
-    witness: *const crate::provider::Buffer,
-    bytes: *const crate::provider::Buffer,
+    witness: *const hirsel_rt_kernel::provider::Buffer,
+    bytes: *const hirsel_rt_kernel::provider::Buffer,
     input: u64,
     depth: u64,
     nodes: u64,

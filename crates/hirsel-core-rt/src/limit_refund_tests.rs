@@ -393,7 +393,7 @@ enum HandoverOrder {
     RefundBeforeEnd,
 }
 
-fn handover_order(order: HandoverOrder) -> (u64, Vec<crate::tasks::Event>) {
+fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Event>) {
     use crate::{
         abi::*,
         tasks::{

@@ -12,6 +12,7 @@ use crate::{
     provider::*,
 };
 use hirsel_core_net::{Name, TlsTrust, scram::Binding};
+use hirsel_rt_kernel::provider::*;
 pub(crate) use records::{Opened, OwnedRecords};
 #[cfg(test)]
 pub(crate) use records::{TX_RECORDS, TX_TEST_LIMIT};

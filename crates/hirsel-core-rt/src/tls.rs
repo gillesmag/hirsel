@@ -3,10 +3,10 @@ use crate::{
     Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::{self, DENIED, NetworkRequest, Rules, TcpOrigin, TcpRoute, tls_failure},
-    process::View,
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Name, TlsTrust, tls};
+use hirsel_rt_kernel::{process::View, provider::*};
 use std::{ptr, sync::Arc};
 
 #[repr(C)]

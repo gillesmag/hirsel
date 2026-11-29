@@ -4,12 +4,13 @@
 //! Reads zero environment variables, zero current working directory, and zero
 //! inherited file descriptors.
 use crate::entry::{
-    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, Requirement,
-    SECRET, STDERR, STDIN, STDOUT, TASKS,
+    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
+    STDIN, STDOUT, TASKS,
 };
 use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
 use hirsel_core_layout::{Os, Target};
 use hirsel_core_net::{GrantRule, exec};
+use hirsel_rt_kernel::entry::Requirement;
 use std::{
     collections::BTreeMap,
     ffi::CString,

@@ -1,6 +1,6 @@
 //! A provider-owned readdir cursor with at most one pending record.
 use super::{metadata::file_kind, path::leaf_stat};
-use crate::provider::Buffer;
+use hirsel_rt_kernel::provider::Buffer;
 use std::{
     ffi::CStr,
     io,

@@ -17,12 +17,15 @@ use describe::describe_output;
 use crate::{
     Context,
     os::OsProvider,
-    process::{Config, View},
-    provider::{Buffer, IoError, Outcome, Provider, Request},
+    process::Config,
     stop_signals::StopSignals,
     units::{HostCall, off_slot},
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::{
+    process::View,
+    provider::{Buffer, IoError, Outcome, Provider, Request},
+};
 use std::{
     ffi::OsStr,
     io,
@@ -49,21 +52,8 @@ pub const FOREIGN: u8 = 12;
 pub const EXEC: u8 = 13;
 pub const CRED: u8 = 14;
 pub const COMPILER: u8 = 15;
-/// Host metadata. Its index + 1 is the numeric provider handle. Source code
-/// cannot construct or inspect this metadata; copying a handle copies designation.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Grant {
-    pub kind: u8,
-    pub provider: *const Provider,
-    pub handle: u64,
-    pub terminal: bool,
-}
-#[repr(C)]
-pub struct Requirement {
-    pub kind: u8,
-    pub index: usize,
-}
+use hirsel_rt_kernel::entry::{Grant, Requirement};
+
 /// Look up an explicitly configured kind/ordinal before entry. Zero is missing.
 /// # Safety
 /// Config and its immutable metadata table remain pinned by the process owner.
@@ -164,7 +154,7 @@ pub struct SecretOperations {
 /// Operations selected by the linker for a live Compiler grant.
 pub struct CompilerOperations {
     pub(crate) bind: fn(std::path::PathBuf) -> CompilerBinding,
-    pub(crate) step: unsafe fn(&mut Request, u64, bool) -> crate::provider::Step,
+    pub(crate) step: unsafe fn(&mut Request, u64, bool) -> hirsel_rt_kernel::provider::Step,
     pub(crate) abort: unsafe fn(&mut Request) -> Outcome,
 }
 
@@ -184,7 +174,7 @@ pub static hirsel_core_os_env_ops: EnvOperations = EnvOperations {
 };
 
 pub struct OsProcess {
-    pub(crate) sources: *const crate::abi_sites::SourceTable,
+    pub(crate) sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     os: Option<Box<OsProvider>>,
     _provider: Box<Provider>,
     _stop: Option<Box<StopSignals>>,
@@ -632,7 +622,7 @@ impl OsProcess {
                 state: std::ptr::null_mut(),
                 diagnostic,
                 describe: Some(describe),
-                scheduler: crate::tasks::SchedulerProvider::default(),
+                scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
                 stop_fd: os.stderr_fd(),
                 capabilities: metadata.as_ptr(),
                 capabilities_len: metadata.len(),
@@ -805,7 +795,7 @@ pub unsafe extern "C" fn hirsel_core_os_run(
 pub unsafe extern "C" fn hirsel_core_os_run_with_sources(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
 ) -> u8 {
     // SAFETY: all configuration and source storage is pinned by the caller.
@@ -830,7 +820,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_sources(
 pub unsafe extern "C" fn hirsel_core_os_run_with_units(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     omit_digest: bool,
 ) -> u8 {
@@ -861,7 +851,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_units(
 pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_sources(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     waits: bool,
 ) -> u8 {
@@ -887,7 +877,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_sources(
 pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_units(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     waits: bool,
 ) -> u8 {
@@ -920,7 +910,7 @@ pub(crate) fn native_metadata(target: &str, n_place: u64, describe: bool) -> Met
 pub unsafe extern "C" fn hirsel_core_os_run_without_digest(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
 ) -> u8 {
     // SAFETY: all configuration and source storage is pinned by the caller.
@@ -941,7 +931,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_without_digest(
 unsafe fn run_os_with_sources<const UNITS: bool>(
     input: *const OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
     run: impl Fn(&Config, crate::process::Entry) -> u8 + Sync,
@@ -949,7 +939,7 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     #[cfg(feature = "prof")]
     let _profile = crate::prof::Run::start();
     if UNITS && let Some(w) = crate::units::workers() {
-        struct Shared(*const View, *const crate::abi_sites::SourceTable);
+        struct Shared(*const View, *const hirsel_rt_kernel::abi_sites::SourceTable);
         // SAFETY: the caller pins the tables for the whole launch.
         unsafe impl Sync for Shared {}
         let shared = Shared(parameter_names, sources);
@@ -977,7 +967,7 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
 unsafe fn run_sourced(
     input: &OsConfig,
     parameter_names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
     run: impl FnOnce(&Config, crate::process::Entry) -> u8,
@@ -1020,7 +1010,7 @@ unsafe fn run_with_probe(
 unsafe fn run_with_sources_and_probe(
     input: &OsConfig,
     names: *const View,
-    sources: *const crate::abi_sites::SourceTable,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: crate::process::Entry,
     probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
     launch_metadata: fn(&str, u64, bool) -> Metadata,

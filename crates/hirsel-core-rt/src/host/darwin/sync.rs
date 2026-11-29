@@ -4,7 +4,8 @@
 //! to flush it, and `F_BARRIERFSYNC` only orders writes. The Darwin libSystem
 //! allowlist leaves out `fsync` and `fdatasync`, so a path that reaches either
 //! does not link.
-use crate::provider::{IoError, MODE_DIRECT, MODE_DURABLE, Outcome};
+use crate::provider::{MODE_DIRECT, MODE_DURABLE};
+use hirsel_rt_kernel::provider::{IoError, Outcome};
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd, RawFd},

@@ -5,13 +5,13 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-pub(crate) struct Installed<T> {
+pub struct Installed<T> {
     value: ManuallyDrop<T>,
     release: fn(&mut ManuallyDrop<T>),
 }
 
 impl<T> Installed<T> {
-    pub(crate) fn new(value: T) -> Self {
+    pub fn new(value: T) -> Self {
         Self {
             value: ManuallyDrop::new(value),
             release: |value| {

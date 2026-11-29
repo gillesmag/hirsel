@@ -1,4 +1,4 @@
-//! Network operand adapters. Authority checks precede issue; buffers stay caller-owned.
+//! Network operand adapters check authority before issue. Callers own their buffers.
 mod addr;
 pub(crate) use addr::{Denials, authorize, permits_address};
 #[cfg(feature = "record")]
@@ -14,6 +14,7 @@ use crate::{
     provider::*,
 };
 use hirsel_core_net::{GrantRule, ResolveRule, RuleView, TlsRule, TlsTrust};
+use hirsel_rt_kernel::{installed::Installed, provider::*};
 use std::ptr;
 
 #[repr(C)]
@@ -23,8 +24,7 @@ pub struct Rules {
     pub len: usize,
 }
 impl Rules {
-    /// Native and narrowed grants pin their rule view. All served roots share
-    /// immutable rules and carry their port generation in the request handle.
+    /// Grants pin the view. Served roots share rules and carry their generation in the handle.
     pub(crate) unsafe fn from_handle<'a>(handle: u64) -> &'a Self {
         let ptr = if handle & crate::provide::PORT_ROOT != 0 {
             crate::provide::served_rules()
@@ -52,7 +52,7 @@ impl Rules {
 }
 #[derive(Default)]
 pub(crate) struct RulesStorage {
-    _rows: Option<crate::installed::Installed<Box<[GrantRule]>>>,
+    _rows: Option<Installed<Box<[GrantRule]>>>,
     view: Box<Rules>,
 }
 
@@ -78,7 +78,7 @@ impl RulesStorage {
             len: rows.len(),
         });
         Self {
-            _rows: Some(crate::installed::Installed::new(rows)),
+            _rows: Some(Installed::new(rows)),
             view,
         }
     }

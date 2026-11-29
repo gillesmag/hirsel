@@ -14,6 +14,7 @@ hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-mod = { path = "../hirsel-mod" }
 
 [dev-dependencies]
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }

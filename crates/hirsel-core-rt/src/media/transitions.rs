@@ -3,15 +3,13 @@ use super::{
     loan, loan_mut,
     schedule::{Schedule, refusal},
 };
-#[cfg(feature = "record")]
-use crate::provider::IoError;
-use crate::{
-    Context,
-    provider::{Buffer, Outcome},
-};
+use crate::Context;
 use hirsel_core_net::{
     packet_epoch::IssueError, packet_schedule::Space, packet_sframe::Sframe, tls_kdf::Side,
 };
+#[cfg(feature = "record")]
+use hirsel_rt_kernel::provider::IoError;
+use hirsel_rt_kernel::provider::{Buffer, Outcome};
 
 #[cfg(feature = "record")]
 const APPLICATION: u8 = 11;

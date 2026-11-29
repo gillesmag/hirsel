@@ -2,10 +2,10 @@
 //! the helper itself checks cancellation at issue and delivers before freeing it.
 use super::{Invocation, handles::RELEASE_WAIT_OP};
 use crate::{
-    Context,
-    provider::{self, Outcome, Provider, Request, Step, Wait},
+    Context, provider,
     tasks::{self, Outside},
 };
+use hirsel_rt_kernel::provider::{Outcome, Provider, Request, Step, Wait};
 use std::{
     io, ptr,
     sync::{
@@ -296,7 +296,7 @@ unsafe extern "C" fn wait(raw: *mut u8, _: *mut Request, token: u64) -> Wait {
             return Wait::default();
         }
         Wait {
-            kind: provider::WAIT_PARK,
+            kind: hirsel_rt_kernel::provider::WAIT_PARK,
             ..Wait::default()
         }
     }
@@ -312,7 +312,7 @@ unsafe extern "C" fn issue(raw: *mut u8, _: *mut Request, _: u64) -> Step {
         shared.work.notify_one();
     }
     Step {
-        kind: provider::STEP_PENDING,
+        kind: hirsel_rt_kernel::provider::STEP_PENDING,
         ..Step::default()
     }
 }
@@ -328,7 +328,7 @@ unsafe extern "C" fn resume(raw: *mut u8, _: *mut Request, _: u64) -> Step {
                 ..Step::default()
             },
             None => Step {
-                kind: provider::STEP_PENDING,
+                kind: hirsel_rt_kernel::provider::STEP_PENDING,
                 ..Step::default()
             },
         }
@@ -360,7 +360,7 @@ pub(super) fn request(operation: u8, site: u64) -> Request {
         handle: 0,
         path: ptr::null(),
         path_len: 0,
-        buffer: provider::Buffer {
+        buffer: hirsel_rt_kernel::provider::Buffer {
             data: ptr::null_mut(),
             len: 0,
             capacity: 0,

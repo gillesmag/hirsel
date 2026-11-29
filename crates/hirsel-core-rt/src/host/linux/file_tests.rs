@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
-    provider::{CLOSE, DIRECT_ALIGNMENT, IoError, MODE_DIRECT, WRITE, WRITE_AT, ZERO_AT},
+    provider::{CLOSE, DIRECT_ALIGNMENT, MODE_DIRECT, WRITE, WRITE_AT, ZERO_AT},
     provider_tests::Fixture,
 };
+use hirsel_rt_kernel::provider::IoError;
 use std::{
     fs,
     os::fd::{AsFd, AsRawFd},

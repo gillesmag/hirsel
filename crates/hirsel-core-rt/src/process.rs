@@ -3,49 +3,21 @@
 use crate::{
     Context,
     causes::{self, Cause},
-    provider::Provider,
 };
+use hirsel_rt_kernel::provider::Provider;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-#[cfg_attr(test, derive(Default))]
-pub struct View {
-    pub data: *const u8,
-    pub len: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MainResult {
-    /// 0 Ok, 1 Error(E) for E != Exit, 2 Error(Exit).
-    pub kind: u8,
-    pub exit: u8,
-    /// PROG-3: the text of `e` for kind 1, a host block from
-    /// [`hirsel_core_main_error`] that the run prints and frees; null when absent.
-    pub text: *mut u8,
-    pub text_len: usize,
-}
-impl Default for MainResult {
-    fn default() -> Self {
-        Self {
-            kind: 0,
-            exit: 0,
-            text: std::ptr::null_mut(),
-            text_len: 0,
-        }
+use hirsel_rt_kernel::process::{MainResult, View};
+
+/// Take the error text, if any, leaving none.
+fn take_text(result: &mut MainResult) -> Option<Box<[u8]>> {
+    if result.text.is_null() {
+        return None;
     }
-}
-impl MainResult {
-    /// Take the error text, if any, leaving none.
-    fn take_text(&mut self) -> Option<Box<[u8]>> {
-        if self.text.is_null() {
-            return None;
-        }
-        let text = std::ptr::slice_from_raw_parts_mut(self.text, self.text_len);
-        self.text = std::ptr::null_mut();
-        // SAFETY: `text` is the block hirsel_core_main_error leaked, taken once.
-        Some(unsafe { Box::from_raw(text) })
-    }
+    let text = std::ptr::slice_from_raw_parts_mut(result.text, result.text_len);
+    result.text = std::ptr::null_mut();
+    // SAFETY: `text` is the block hirsel_core_main_error leaked, taken once.
+    Some(unsafe { Box::from_raw(text) })
 }
 
 /// PROG-3: called by the generated entry when `main` returned `Error(e)` with
@@ -82,7 +54,7 @@ pub unsafe extern "C" fn hirsel_core_main_error(
         .into_boxed_slice();
     // SAFETY: the run's MainResult outlives the entry; an earlier text is freed.
     unsafe {
-        drop((*out).take_text());
+        drop(take_text(&mut *out));
         (*out).text_len = text.len();
         (*out).text = Box::into_raw(text).cast();
     }
@@ -94,7 +66,7 @@ pub type Entry = unsafe extern "C" fn(*mut Context, *const Config, *mut MainResu
 #[derive(Clone, Copy)]
 pub struct Config {
     pub root_limit: u64,
-    pub args: *const crate::provider::Buffer,
+    pub args: *const hirsel_rt_kernel::provider::Buffer,
     pub args_len: usize,
     pub grants: *const u64,
     pub grants_len: usize,
@@ -104,9 +76,9 @@ pub struct Config {
     /// Source binder formats the cause and rebound site as one line, without a
     /// newline. Its immutable view lives through diagnostic. Null uses tag/site.
     pub describe: Option<unsafe extern "C" fn(*mut u8, *const Cause) -> View>,
-    pub scheduler: crate::tasks::SchedulerProvider,
+    pub scheduler: hirsel_rt_kernel::tasks::SchedulerProvider,
     pub stop_fd: i32,
-    pub capabilities: *const crate::entry::Grant,
+    pub capabilities: *const hirsel_rt_kernel::entry::Grant,
     pub capabilities_len: usize,
     pub close_grants: Option<unsafe extern "C" fn(*mut u8)>,
     /// Immutable metadata pinned by the launch owner, never a per-session lookup.
@@ -181,7 +153,7 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_launch_target(
     context: *const Context,
-    output: *mut crate::provider::Buffer,
+    output: *mut hirsel_rt_kernel::provider::Buffer,
 ) {
     // SAFETY: the caller owns output; the run pins the target's immutable bytes.
     unsafe {
@@ -191,7 +163,7 @@ pub unsafe extern "C" fn hirsel_core_launch_target(
         } else {
             (*(*run).launch).target()
         };
-        *output = crate::provider::Buffer {
+        *output = hirsel_rt_kernel::provider::Buffer {
             data: target.as_ptr().cast_mut(),
             len: target.len(),
             capacity: 0,
@@ -217,7 +189,7 @@ pub(crate) unsafe fn deny_describe_capability(context: *const Context) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_describe_emit(
     context: *const Context,
-    buffer: *const crate::provider::Buffer,
+    buffer: *const hirsel_rt_kernel::provider::Buffer,
 ) -> bool {
     // SAFETY: the launcher pins Config and callback, and the caller pins buffer.
     unsafe {
@@ -572,7 +544,7 @@ unsafe fn run_config_inner(
                 // On standalone RunStop, caller invokes process::stop before
                 // close_grants, matching FAIL-15.
                 if crate::run_stop::is_contained() {
-                    drop(result.take_text());
+                    drop(take_text(&mut result));
                     files.close_all(&mut context);
                     drop(context);
                     if let Some(close) = config.close_grants {
@@ -595,7 +567,7 @@ unsafe fn run_config_inner(
         #[cfg(feature = "charge-observation")]
         crate::peak::checkpoint("main");
         crate::fiber::set_stop_fd(previous_fd);
-        let text = result.take_text();
+        let text = take_text(&mut result);
         let status = if failed != 0 {
             for cell in context.causes.iter_cells() {
                 let cause = cell.cause();
@@ -690,7 +662,7 @@ pub unsafe extern "C" fn hirsel_core_args_get(
     context: *const Context,
     args: u64,
     index: u64,
-) -> *const crate::provider::Buffer {
+) -> *const hirsel_rt_kernel::provider::Buffer {
     // SAFETY: the run pins the vector; only a checked index reads it.
     unsafe {
         crate::host_file::args(context, args)

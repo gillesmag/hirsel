@@ -6,6 +6,7 @@ use crate::{
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Sockets, UnixDirection, UnixRule, valid_relative_path};
+use hirsel_rt_kernel::provider::*;
 use std::ptr;
 
 // This is a typed extension, not a raw path byte range.

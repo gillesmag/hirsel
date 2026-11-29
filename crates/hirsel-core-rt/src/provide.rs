@@ -1,14 +1,9 @@
-//! Virtual providers made by the program (core.md, Provide; CAP-2, CAP-5): the
-//! clock, random and process cells. A cell is an ordinary provider behind a
-//! dynamic grant, so callers reach it through the same entry, cancellation and
-//! admission path as the OS provider. Its reads answer in `issue`, never switch
-//! task and never allocate. Its waits (`sleep_until`, a network deadline on the
-//! clock, `clock.idle`, `stopped`) park on the cell and are readied only by the
-//! program: `clock.advance_to`, `process.trigger`, or the scheduler's
-//! quiescence (`quiesce`). Host time never reaches a cell.
-//!
-//! Each cell admits `charge::PROVIDE_CELL` from the limit current at its
-//! construction (MEM-24) and is withdrawn when that limit ends (`cells`).
+//! Virtual clock, random and process cells (CAP-2, CAP-5). A dynamic grant admits each
+//! cell through the ordinary provider path. Reads answer in `issue` without switching
+//! tasks or allocating. Sleep, network deadlines, idle and stopped waits park on the cell
+//! until clock advance, process trigger or scheduler quiescence. Cells never read host time.
+//! Construction charges `charge::PROVIDE_CELL` to the current limit (MEM-24).
+//! Ending that limit withdraws its cells.
 mod cells;
 mod clock;
 mod hooks;
@@ -41,6 +36,7 @@ use hirsel_core_net::{
     exec::{ExecRules, served as exec},
     random_stream::RandomStream,
 };
+use hirsel_rt_kernel::provider::*;
 use net::net_port;
 pub(crate) use net::{
     exec_port, grant_child, grant_live, join_socket, port_denials, release_socket, served_rules,
@@ -452,10 +448,13 @@ impl Port {
             }
             DirOp::SyncDir | DirOp::ZeroExtension => (Kind::Dir, [h, 0, 0]),
             DirOp::Read => (Kind::File, [h, spare, 0]),
-            DirOp::ReadAt => (Kind::File, [h, request.offset(), spare]),
+            DirOp::ReadAt => (Kind::File, [h, unsafe { request.offset() }, spare]),
             DirOp::Write => (Kind::File, [h, b.len as u64, 0]),
-            DirOp::WriteAt => (Kind::File, [h, request.offset(), b.len as u64]),
-            DirOp::ZeroAt => (Kind::File, [h, request.offset(), request.zero_len()]),
+            DirOp::WriteAt => (Kind::File, [h, unsafe { request.offset() }, b.len as u64]),
+            // SAFETY: ZERO_AT pins both words for the lifetime of the call.
+            DirOp::ZeroAt => (Kind::File, unsafe {
+                [h, request.offset(), request.zero_len()]
+            }),
             DirOp::StatFile
             | DirOp::Sync
             | DirOp::TryLock

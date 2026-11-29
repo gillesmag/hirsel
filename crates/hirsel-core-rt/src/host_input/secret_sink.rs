@@ -1,8 +1,9 @@
 use crate::{
     Context,
-    provider::{Outcome, Provider, Request, drive},
+    provider::drive,
     secret::{MAC_PROVIDER, key::KeyRequest},
 };
+use hirsel_rt_kernel::provider::{Outcome, Provider, Request};
 
 #[cfg(feature = "record")]
 #[derive(Clone, Copy)]

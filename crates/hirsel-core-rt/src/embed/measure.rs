@@ -1,6 +1,6 @@
 //! Opt-in scheduler observations for the Apple qualification fixture.
-use crate::tasks::{Event, SchedulerProvider};
 use hirsel_core_layout::event::{END, SPAWN};
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);

@@ -13,6 +13,7 @@ use crate::{
     tasks::Outside,
 };
 use hirsel_core_net::{CredGrant, CredSource, SecretPolicy, StsSource, secret_aead::SecretBytes};
+use hirsel_rt_kernel::provider::*;
 use rustls::{
     ClientConfig,
     client::UnbufferedClientConnection,

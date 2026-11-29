@@ -1,4 +1,5 @@
 use crate::{Context, entry::*, host_file::Files, net::*, provider::*};
+use hirsel_rt_kernel::provider::*;
 use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -86,14 +87,13 @@ fn net_laws_child() {
         cred_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
-        target: crate::process::View {
+        target: hirsel_rt_kernel::process::View {
             data: b"test-target".as_ptr(),
             len: 11,
         },
     };
     // SAFETY: fixture pins configuration, context and registry through all calls.
-    // An activation child runs one test, with the harness waiting for it and
-    // no other code accessing the environment.
+    // The harness waits while its single-test child has exclusive environment access.
     unsafe {
         let owner = hirsel_core_os_process_new(&config);
         assert!(!owner.process.is_null());
@@ -233,13 +233,13 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     let mut os = crate::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
     let provider = os.provider();
     let grants = [
-        crate::entry::Grant {
+        hirsel_rt_kernel::entry::Grant {
             kind: STDIN,
             provider: &provider,
             handle: std::ptr::from_ref(&stream) as u64,
             terminal: false,
         },
-        crate::entry::Grant {
+        hirsel_rt_kernel::entry::Grant {
             kind: CLOCK,
             provider: &provider,
             handle: 0,
@@ -257,7 +257,7 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
         state: ptr::null_mut(),
         diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: Default::default(),
         stop_fd: 2,
         capabilities: grants.as_ptr(),
         capabilities_len: grants.len(),
@@ -1243,7 +1243,7 @@ unsafe fn scheduler_socket_law(context: *mut Context, cancel: bool) {
             ptr::null_mut(),
             size_of::<*mut SocketScenario>(),
             0,
-            crate::tasks::SchedulerProvider::default(),
+            Default::default(),
         );
         assert_eq!(failed, 0);
         assert!(scenario.done);
@@ -1468,7 +1468,7 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
             ptr::null_mut(),
             size_of::<*mut Scenario>(),
             0,
-            SchedulerProvider::default(),
+            Default::default(),
         );
         assert_eq!(failed, 0);
         let (cancel, cancelled_len, cancelled_prefix) = run.result.unwrap();

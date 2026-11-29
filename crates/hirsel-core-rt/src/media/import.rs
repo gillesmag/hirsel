@@ -1,10 +1,6 @@
 //! Import a traffic direction, an SRTP master or an SFrame base key from Secret storage.
 use super::schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as};
-use crate::{
-    Context,
-    provider::{IoError, Outcome},
-    secret,
-};
+use crate::{Context, secret};
 use hirsel_core_net::{
     ImportKind, ImportRefusal, ImportUse, SframeDirection,
     packet_epoch::{IssueError, SCHEDULE_CHARGE},
@@ -12,6 +8,7 @@ use hirsel_core_net::{
     packet_sframe::REGISTRY_CHARGE,
     srtp_cipher::SrtpProfile,
 };
+use hirsel_rt_kernel::provider::{IoError, Outcome};
 
 /// # Safety
 /// The context is running and the Secret designation moves to this call.

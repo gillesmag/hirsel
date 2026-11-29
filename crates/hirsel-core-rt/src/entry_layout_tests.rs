@@ -55,11 +55,11 @@ fn published_entry_layout_matches_c_abi() {
             PROCESS_CONFIG_GRANTS,
         ),
         (
-            offset_of!(crate::process::MainResult, kind),
+            offset_of!(hirsel_rt_kernel::process::MainResult, kind),
             MAIN_RESULT_KIND,
         ),
         (
-            offset_of!(crate::process::MainResult, exit),
+            offset_of!(hirsel_rt_kernel::process::MainResult, exit),
             MAIN_RESULT_EXIT,
         ),
     ] {

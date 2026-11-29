@@ -1,11 +1,12 @@
 use super::*;
-use crate::entry::{CLOCK, Grant, hirsel_core_capability_provider};
-use crate::process::{Config, MainResult, hirsel_core_run};
+use crate::entry::{CLOCK, hirsel_core_capability_provider};
+use crate::process::{Config, hirsel_core_run};
 use crate::provide::{
     ChannelClock, hirsel_core_clock_advance_to, hirsel_core_clock_idle, hirsel_core_provide_clock,
 };
-use crate::tasks::*;
 use crate::tasks_tests::{layout, value};
+use hirsel_rt_kernel::entry::Grant;
+use hirsel_rt_kernel::process::MainResult;
 
 #[derive(Clone, Copy)]
 struct Advance {

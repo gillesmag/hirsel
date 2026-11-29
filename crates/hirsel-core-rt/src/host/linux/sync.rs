@@ -2,10 +2,8 @@
 //! `O_DSYNC` for writes durable on return and `O_DIRECT` for direct segments
 //! (STORE-SPEC §3.3b).
 use super::stat::statx_fd;
-use crate::{
-    os::metadata::file_stat,
-    provider::{DIRECT_ALIGNMENT, Outcome},
-};
+use crate::{os::metadata::file_stat, provider::DIRECT_ALIGNMENT};
+use hirsel_rt_kernel::provider::Outcome;
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd, RawFd},

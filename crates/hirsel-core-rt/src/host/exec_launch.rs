@@ -1,17 +1,14 @@
 use super::Grant;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::probe;
+use crate::entry::{OsConfig, StartupError};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::host::{exec::Supervisor, exec_helper::Custody};
-use crate::installed::Installed;
-use crate::{
-    entry::{OsConfig, StartupError},
-    process::View,
-};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use hirsel_core_net::exec::Request;
+use hirsel_rt_kernel::{installed::Installed, process::View};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

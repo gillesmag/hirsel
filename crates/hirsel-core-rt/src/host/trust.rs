@@ -27,7 +27,9 @@ const _: () = assert!(PLATFORM_TLS);
 const _: () = assert!(!PLATFORM_TLS);
 
 #[cfg(not(any(target_os = "ios", all(test, target_vendor = "apple"))))]
-pub(crate) fn evaluate(_: &crate::os_tls::platform::Input) -> Result<(), crate::provider::Outcome> {
+pub(crate) fn evaluate(
+    _: &crate::os_tls::platform::Input,
+) -> Result<(), hirsel_rt_kernel::provider::Outcome> {
     Err(crate::net::tls_failure(0, 4))
 }
 

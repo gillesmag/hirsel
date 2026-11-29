@@ -98,7 +98,7 @@ pub(in crate::tape) fn check_launch_replay() {
             socket_activation: std::ptr::null(),
             secret_grants: core::ptr::null(),
             secret_grants_len: 0,
-            env_patterns: crate::process::View {
+            env_patterns: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
             },

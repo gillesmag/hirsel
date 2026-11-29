@@ -21,10 +21,11 @@
 
 use super::{FLAG, now, served, sleep_producer};
 use crate::Context;
-use crate::provider::{
+use crate::tasks::*;
+use hirsel_rt_kernel::provider::{
     Buffer, IoError, Outcome, Provider, Request, STEP_DONE, STEP_PENDING, Step, WAIT_READY, Wait,
 };
-use crate::tasks::*;
+use hirsel_rt_kernel::tasks::*;
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;

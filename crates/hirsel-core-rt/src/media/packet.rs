@@ -1,12 +1,10 @@
 //! Synchronous packet operations over already expanded keys.
-use crate::{
-    Context, media,
-    provider::{Buffer, CANCELLED, Outcome},
-};
+use crate::{Context, media, provider::CANCELLED};
 use hirsel_core_net::{
     packet_aead::{self, PacketError, PacketLengths},
     packet_protection::{Aad, Algorithm},
 };
+use hirsel_rt_kernel::provider::{Buffer, Outcome};
 use std::{mem::MaybeUninit, slice};
 
 unsafe fn fault(context: &mut Context, site: u64) -> Outcome {
@@ -20,7 +18,7 @@ fn result(answer: Result<usize, PacketError>) -> Outcome {
     let (value, tag, written) = packet_aead::outcome(answer);
     Outcome {
         value,
-        error: crate::provider::IoError { tag, code: 0 },
+        error: hirsel_rt_kernel::provider::IoError { tag, code: 0 },
         written,
         ..Outcome::default()
     }
@@ -126,7 +124,7 @@ pub unsafe extern "C" fn hirsel_core_packet_seal(
                 )
             });
             let answer = answer.unwrap_or_else(|error| result(Err(error)));
-            if answer.status == 0 && answer.error == crate::provider::IoError::OK {
+            if answer.status == 0 && answer.error == hirsel_rt_kernel::provider::IoError::OK {
                 sealer.counter.commit(seq);
                 buf.len += tag_len;
             }
@@ -250,7 +248,7 @@ pub unsafe extern "C" fn hirsel_core_packet_seal_into(
                 )
             });
             let answer = answer.unwrap_or_else(|error| result(Err(error)));
-            if answer.status == 0 && answer.error == crate::provider::IoError::OK {
+            if answer.status == 0 && answer.error == hirsel_rt_kernel::provider::IoError::OK {
                 sealer.counter.commit(seq);
                 dst.len += append;
             }
@@ -375,7 +373,7 @@ pub unsafe extern "C" fn hirsel_core_packet_open(
             });
             let answer = answer.unwrap_or_else(|error| result(Err(error)));
             if answer.status == 0 {
-                if answer.error == crate::provider::IoError::OK {
+                if answer.error == hirsel_rt_kernel::provider::IoError::OK {
                     buf.len -= tag_len;
                 } else if answer.error == tampered(2).error && plain != 0 {
                     slice::from_raw_parts_mut(target.data, plain).fill(0);
@@ -504,7 +502,7 @@ pub unsafe extern "C" fn hirsel_core_packet_open_into(
                 )
             });
             let answer = answer.unwrap_or_else(|error| result(Err(error)));
-            if answer.status == 0 && answer.error == crate::provider::IoError::OK {
+            if answer.status == 0 && answer.error == hirsel_rt_kernel::provider::IoError::OK {
                 dst.len += bytes;
             }
             return answer;

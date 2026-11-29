@@ -1,5 +1,6 @@
 //! File and stream writes report the committed prefix on a failed syscall.
-use crate::provider::{DIRECT_ALIGNMENT, IoError, MODE_DIRECT, Outcome, Request, WRITE_AT};
+use crate::provider::{DIRECT_ALIGNMENT, MODE_DIRECT, WRITE_AT};
+use hirsel_rt_kernel::provider::{IoError, Outcome, Request};
 use std::io;
 
 const ZERO_BYTES: usize = 64 << 10;
@@ -53,7 +54,7 @@ fn complete_request(
         // SAFETY: the caller pins the readable input bytes through delivery.
         unsafe { std::slice::from_raw_parts(request.buffer.data, request.buffer.len) }
     };
-    let offset = (request.operation == WRITE_AT).then(|| request.offset());
+    let offset = (request.operation == WRITE_AT).then(|| unsafe { request.offset() });
     let mut out = write_all_from(bytes, offset, ring, request.mode == MODE_DIRECT, part);
     // A Durable or Direct write completes once its bytes are durable.
     crate::host::sync::finish_write(fd, request.mode, &mut out);

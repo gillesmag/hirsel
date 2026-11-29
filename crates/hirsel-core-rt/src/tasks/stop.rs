@@ -117,7 +117,7 @@ pub(crate) unsafe fn run_root_with_unit_contained(
 type Worker = std::thread::JoinHandle<()>;
 
 struct Children {
-    workers: crate::installed::Installed<Vec<Worker>>,
+    workers: hirsel_rt_kernel::installed::Installed<Vec<Worker>>,
     join: fn(&mut Vec<Worker>),
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn spawn_unit_thread(job: crate::units::Job) {
         .unwrap_or_else(|_| crate::run_stop::raise(Stop::from_static(b"HostThreads")));
     UNIT_THREADS.with_borrow_mut(|threads| {
         let children = threads.get_or_insert_with(|| Children {
-            workers: crate::installed::Installed::new(Vec::new()),
+            workers: hirsel_rt_kernel::installed::Installed::new(Vec::new()),
             join: |workers| join_workers(workers.drain(..)),
         });
         join_workers(children.workers.extract_if(.., |child| child.is_finished()));
@@ -177,12 +177,12 @@ fn join_workers(workers: impl Iterator<Item = Worker>) {
 /// Operation does not suspend/re-enter Hirsel; state/request stay pinned.
 pub(crate) unsafe fn host_operation(
     state: *mut u8,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     operation: unsafe extern "C" fn(
         *mut u8,
-        *mut crate::provider::Request,
-    ) -> crate::provider::Outcome,
-) -> crate::provider::Outcome {
+        *mut hirsel_rt_kernel::provider::Request,
+    ) -> hirsel_rt_kernel::provider::Outcome,
+) -> hirsel_rt_kernel::provider::Outcome {
     // SAFETY: the provider's operands remain live and its callback cannot suspend.
     unsafe {
         on_host_stack(

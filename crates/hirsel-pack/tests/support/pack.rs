@@ -9,12 +9,11 @@ use hirsel_core_driver::{
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 use hirsel_core_rt::{
-    Context,
-    process::{self, MainResult},
+    Context, process,
     run_stop::{EndReason, Execution, run_contained_worker},
-    tasks::SchedulerProvider,
 };
 use hirsel_mod::{Mask, Module};
+use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
 const BACKENDS: [Backend; 2] = [Backend::Cranelift, Backend::Llvm];
 
@@ -198,7 +197,7 @@ where
 
 fn run_with_grants<F>(
     root_limit: u64,
-    grants: &[hirsel_core_rt::entry::Grant],
+    grants: &[hirsel_rt_kernel::entry::Grant],
     body: F,
 ) -> Result<u8, EndReason>
 where

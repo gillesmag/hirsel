@@ -4,11 +4,11 @@
 //! state table: wait, resume and abort run at the wake outside any task; issue
 //! and deliver run in the task; deliver runs once per operation.
 use crate::schedule_script::ScheduleScript;
-use crate::{
-    Context, causes,
+use crate::{Context, causes, provider::hirsel_core_host, tasks::*};
+use hirsel_rt_kernel::{
     provider::{
         ABORT_CANCEL, ABORT_DEADLINE, Buffer, Outcome, Provider, Request, STEP_DONE, STEP_PENDING,
-        Step, WAIT_PARK, WAIT_UNTIL, Wait, hirsel_core_host,
+        Step, WAIT_PARK, WAIT_UNTIL, Wait,
     },
     tasks::*,
 };
@@ -2143,7 +2143,7 @@ fn s0_os_callbacks_by_identity_match_the_pointer_calls() {
     for &(callback, operation, site, in_task, answer) in &direct.calls {
         assert_eq!(in_task, callback != WAIT, "{callback} {operation} {site}");
         if callback == WAIT && operation != SLEEP_UNTIL {
-            assert_eq!(answer, u64::from(crate::provider::WAIT_READY));
+            assert_eq!(answer, u64::from(hirsel_rt_kernel::provider::WAIT_READY));
         }
     }
     let sleeps = |site| {

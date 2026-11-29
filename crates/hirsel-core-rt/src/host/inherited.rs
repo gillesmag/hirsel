@@ -1,6 +1,6 @@
 //! Descriptor and image handoff used by standalone launchers.
 #[cfg(target_os = "ios")]
-use crate::provider::{Request, Step};
+use hirsel_rt_kernel::provider::{Request, Step};
 #[cfg(target_os = "ios")]
 use std::{io, os::fd::OwnedFd};
 

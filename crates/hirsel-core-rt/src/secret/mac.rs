@@ -1,9 +1,7 @@
 use super::{Secret, key, resolve};
-use crate::{
-    Context,
-    provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step},
-};
+use crate::Context;
 use hirsel_core_net::{HmacAlgorithm, SecretUse};
+use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step};
 
 // SECRET_MAC mode tags in recording.md.
 const JWS_MAC_FIRST: u8 = 11;

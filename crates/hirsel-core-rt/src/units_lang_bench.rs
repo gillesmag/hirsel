@@ -2,7 +2,8 @@
 //! unit, the helper on its own scheduler, exchanging items with clients.
 //! A round trip is a request from the root and the helper's answer.
 use super::*;
-use crate::tasks::{Join, SchedulerProvider, ValueLayout, run_root};
+use crate::tasks::{Join, ValueLayout, run_root};
+use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 /// `{ v: u64, back: Client[Item] }`, the back client possibly null.
 #[repr(C)]

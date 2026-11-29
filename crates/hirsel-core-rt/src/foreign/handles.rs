@@ -2,11 +2,11 @@
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
 use super::Thunk;
 use crate::{
-    Context,
-    provider::{self, Outcome, Provider, Request, Step, Wait},
+    Context, provider,
     tasks::{self, Outside},
 };
 use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::provider::{Outcome, Provider, Request, Step, Wait};
 use std::{
     collections::{HashMap, HashSet},
     ptr,
@@ -485,7 +485,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
                         frame.armed = true;
                     }
                     Wait {
-                        kind: provider::WAIT_PARK,
+                        kind: hirsel_rt_kernel::provider::WAIT_PARK,
                         ..Wait::default()
                     }
                 }

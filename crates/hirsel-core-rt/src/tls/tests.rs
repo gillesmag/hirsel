@@ -632,7 +632,7 @@ fn release_on_exit(run: &mut Run) {
             ptr::null_mut(),
             size_of::<*mut Cancel>(),
             0,
-            SchedulerProvider::default(),
+            Default::default(),
         );
         assert_eq!(status, 0);
     }
@@ -980,7 +980,7 @@ fn committed_final_slot(run: &mut Run) {
                 ptr::null_mut(),
                 size_of::<*mut SlotSend<'_>>(),
                 0,
-                SchedulerProvider::default(),
+                Default::default(),
             );
             assert_eq!(status, 0);
         }

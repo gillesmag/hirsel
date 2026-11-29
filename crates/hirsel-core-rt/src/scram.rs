@@ -9,6 +9,7 @@ use crate::{
     tls::bytes,
 };
 use hirsel_core_net::scram::{self, Binding, Transcript};
+use hirsel_rt_kernel::provider::*;
 
 pub(crate) const CLOSE_SCRAM: u8 = u8::MAX;
 pub(crate) const SIGNATURE_BYTES: u64 = 32;

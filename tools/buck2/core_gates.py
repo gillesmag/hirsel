@@ -9,7 +9,7 @@ NATIVE_RUNTIME_FIXTURES = {
 }
 
 
-def core_gates(out, call, Raw, libc_deps):
+def core_gates(out, call, Raw, fixture_deps):
     lsp = "crates/hirsel-core-driver/src/lsp"
     out.append("\n" + call(
         "hirsel_binary", name="edit-latency", bin_name="edit-latency", crate="edit_latency",
@@ -103,7 +103,7 @@ def core_gates(out, call, Raw, libc_deps):
                                 version="0.0.0", edition="2024"))
     out.append("\n" + call("hirsel_library", name="core-embed-stop-fixture",
         crate="embed_stop_fixture", crate_root="crates/hirsel-core-rt/testdata/embed_stop_fixture.rs",
-        srcs=["crates/hirsel-core-rt/testdata/embed_stop_fixture.rs"], features=[], deps=["//:hirsel-core-rt"] + libc_deps,
+        srcs=["crates/hirsel-core-rt/testdata/embed_stop_fixture.rs"], features=[], deps=fixture_deps("hirsel-core-rt", [], "hirsel_rt_kernel", "libc"),
         manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_pic_staticlib", name="core-embed-stop-fixture-pic", library=":core-embed-stop-fixture"))
     out.append("\n" + call("hirsel_script_test", name="core-embed-stop-laws", script="tools/tests/core_embed_stop_laws.py",
@@ -112,7 +112,7 @@ def core_gates(out, call, Raw, libc_deps):
     out.append("\n" + call("hirsel_library", name="core-embed-abi-fixture",
         crate="embed_abi_fixture", crate_root="crates/hirsel-core-rt/testdata/embed_abi_fixture.rs",
         srcs=["crates/hirsel-core-rt/testdata/embed_abi_fixture.rs"], features=[],
-        deps=["//:hirsel-core-rt", "//:hirsel-core-ids", "//:hirsel-core-layout"] + libc_deps,
+        deps=fixture_deps("hirsel-core-rt", [], "hirsel_core_ids", "hirsel_core_layout", "hirsel_rt_kernel", "libc"),
         manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_pic_staticlib", name="core-embed-abi-fixture-pic", library=":core-embed-abi-fixture"))
     out.append("\n" + call("hirsel_script_test", name="core-embed-abi-laws", script="tools/tests/core_embed_abi_laws.py",

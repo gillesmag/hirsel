@@ -429,7 +429,7 @@ fn release(run: &mut Run, server: &Server) {
             ptr::null_mut(),
             size_of::<*mut Parked>(),
             0,
-            SchedulerProvider::default(),
+            Default::default(),
         );
         assert_eq!(status, 0);
     }

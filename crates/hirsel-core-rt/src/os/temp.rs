@@ -1,6 +1,7 @@
 //! Exclusive temporary names within an already granted directory.
 use super::beneath;
-use crate::provider::{Buffer, MKSTEMP, Request};
+use crate::provider::MKSTEMP;
+use hirsel_rt_kernel::provider::{Buffer, Request};
 use std::{
     ffi::CString,
     io,

@@ -1,5 +1,6 @@
 use super::{Inner, empty_buffer, failed, request, sink};
-use crate::provider::{Buffer, CLOSE, IoError, OPEN, READ_AT, WRITE};
+use crate::provider::{CLOSE, OPEN, READ_AT, WRITE};
+use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::ptr;
 
 /// Owns a file from successful OPEN until CLOSE. The provider must remain

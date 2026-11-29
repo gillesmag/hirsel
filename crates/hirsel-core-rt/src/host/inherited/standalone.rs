@@ -2,8 +2,8 @@ use crate::{
     entry::prepare_hex,
     net::{Address, NetworkRequest},
     os_net::{error, register_socket, retry},
-    provider::{Outcome, Request, Step},
 };
+use hirsel_rt_kernel::provider::{Outcome, Request, Step};
 use std::{
     env, io,
     net::{SocketAddr, TcpListener},

@@ -19,11 +19,11 @@ use hirsel_compiler::{Caps, Refusal, Request, Service};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_rt::{
     Context,
-    process::{Config, MainResult},
+    process::Config,
     run_stop::{EndReason, Execution, run_contained_worker},
-    tasks::SchedulerProvider,
 };
 use hirsel_mod::{Backend, Class, Mask, Module};
+use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;

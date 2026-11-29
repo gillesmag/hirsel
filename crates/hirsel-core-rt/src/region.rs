@@ -31,7 +31,7 @@ impl Drop for Recycled {
 /// Only the owning task opens or closes these non-send regions. A weak
 /// backreference lets the Rust API's region outlive its original context.
 #[derive(Default)]
-pub(crate) struct RegionCache(OnceCell<crate::installed::Installed<Rc<Recycled>>>);
+pub(crate) struct RegionCache(OnceCell<hirsel_rt_kernel::installed::Installed<Rc<Recycled>>>);
 
 #[derive(Clone, Copy)]
 struct Cursor {
@@ -94,7 +94,7 @@ impl Region {
         let cache = context
             .regions
             .0
-            .get_or_init(|| crate::installed::Installed::new(Rc::default()));
+            .get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Rc::default()));
         let mut region = cache
             .free
             .borrow_mut()

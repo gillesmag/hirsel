@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::{Buffer, STEP_PENDING};
+use hirsel_rt_kernel::provider::{Buffer, STEP_PENDING};
 
 #[test]
 fn compiler_issue_parks_and_abort_releases_the_call() {
@@ -27,7 +27,12 @@ fn compiler_issue_parks_and_abort_releases_the_call() {
             (provider.issue)(provider.state, &mut row, 7).kind,
             STEP_PENDING
         );
-        (provider.abort)(provider.state, &mut row, 7, crate::provider::ABORT_CANCEL);
+        (provider.abort)(
+            provider.state,
+            &mut row,
+            7,
+            hirsel_rt_kernel::provider::ABORT_CANCEL,
+        );
     }
     assert!(call.pending.is_none());
     assert!(call.reply.is_empty());

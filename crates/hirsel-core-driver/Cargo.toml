@@ -29,6 +29,7 @@ comptime-g1 = ["hirsel-core-eval/host-instructions"]
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-bundled = { path = "../hirsel-bundled" }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-sdk = { path = "../hirsel-sdk" }
 hirsel-data = { path = "../hirsel-data" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }

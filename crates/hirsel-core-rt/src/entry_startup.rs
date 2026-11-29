@@ -360,7 +360,7 @@ pub(super) unsafe fn bind_record<T>(
 
 /// The loader owns the binding's storage. Handles are published after all
 /// bindings have been read, so their addresses stay valid until run close.
-pub(crate) struct Bindings<T>(Option<crate::installed::Installed<Vec<T>>>);
+pub(crate) struct Bindings<T>(Option<hirsel_rt_kernel::installed::Installed<Vec<T>>>);
 
 impl<T> Bindings<T> {
     pub(crate) fn add(&mut self, value: Option<T>) -> bool {
@@ -368,7 +368,7 @@ impl<T> Bindings<T> {
             return false;
         };
         self.0
-            .get_or_insert_with(|| crate::installed::Installed::new(Vec::new()))
+            .get_or_insert_with(|| hirsel_rt_kernel::installed::Installed::new(Vec::new()))
             .push(value);
         true
     }

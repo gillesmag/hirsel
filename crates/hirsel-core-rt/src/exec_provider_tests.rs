@@ -53,7 +53,8 @@ fn with_exec_context(
     grant: &crate::exec::Grant,
     body: impl FnOnce(&mut crate::Context, &crate::host_file::Files),
 ) {
-    use crate::entry::{self, Grant as EntryGrant};
+    use crate::entry;
+    use hirsel_rt_kernel::entry::Grant as EntryGrant;
     let mut os = OsProvider::from_streams(None, None);
     let provider = os.provider();
     let grants = [
@@ -81,7 +82,7 @@ fn with_exec_context(
         state: std::ptr::null_mut(),
         diagnostic: ignore_diagnostic,
         describe: None,
-        scheduler: crate::tasks::SchedulerProvider::default(),
+        scheduler: hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         stop_fd: -1,
         capabilities: grants.as_ptr(),
         capabilities_len: grants.len(),

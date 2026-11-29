@@ -10,7 +10,7 @@
 #[path = "causes_owner/chunks.rs"]
 mod chunks;
 
-use crate::abi_sites::{SourceFile, SourceTable};
+use hirsel_rt_kernel::abi_sites::{SourceFile, SourceTable};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicUsize, Ordering, fence};
 

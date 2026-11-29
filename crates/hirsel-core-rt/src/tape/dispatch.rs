@@ -1,6 +1,6 @@
 //! Link boundary between the common provider/scheduler and an open tape.
 use super::{Cell, Fault, cell_of};
-use crate::provider::{Provider, Request, Step};
+use hirsel_rt_kernel::provider::{Provider, Request, Step};
 use std::ptr;
 
 /// The unit whose stream deadlocked, by name, and its fault.

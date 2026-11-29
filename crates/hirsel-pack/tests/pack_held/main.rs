@@ -721,7 +721,7 @@ fn parked_worker_releases_dropped_slot_image() {
     let null_fd = || std::fs::File::open("/dev/null").unwrap().into();
     let mut os = os::OsProvider::new(null_fd(), null_fd());
     let provider = os.provider();
-    let grant = entry::Grant {
+    let grant = hirsel_rt_kernel::entry::Grant {
         kind: entry::CLOCK,
         provider: &provider,
         handle: 0,

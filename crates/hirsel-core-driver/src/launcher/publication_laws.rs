@@ -582,7 +582,7 @@ fn run_u64<F: FnOnce(*mut Context) -> u8>(body: F) -> u8 {
     unsafe extern "C" fn call<F: FnOnce(*mut Context) -> u8>(
         ctx: *mut Context,
         config: *const process::Config,
-        _: *mut process::MainResult,
+        _: *mut hirsel_rt_kernel::process::MainResult,
     ) -> u8 {
         // SAFETY: config is the live config below and state points to its closure.
         unsafe { (&mut *(*config).state.cast::<Option<F>>()).take().unwrap()(ctx) }

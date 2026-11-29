@@ -1,5 +1,4 @@
-//! S2 cases live in S1's bypass-law body, so the existing acceptance selector
-//! runs the scheduling and no-host laws together.
+//! S1's bypass law runs both the S2 scheduling cases and the no-host laws.
 use super::{tests::*, *};
 mod callback;
 pub(crate) mod channel_deadline;
@@ -9,6 +8,7 @@ mod precedence;
 mod timeline_laws;
 use crate::{Context, causes, channel::*, schedule_script::ScheduleScript, tasks::*};
 use channel_deadline::{layout, value};
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
 use timeline_laws::{
     arc_switch, clean_arc, closed_sites, latest_pair, live_index_ignores_parks, positioned_wait,

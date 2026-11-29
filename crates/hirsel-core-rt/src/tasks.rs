@@ -63,32 +63,7 @@ pub(crate) const POLLS_PER_TURN: u32 = 64;
 /// dispatcher still polls at every turn before timers, and idle still waits
 /// in the poll. Tokio's current-thread `event_interval` default.
 const LIVE_PROBE_INTERVAL: u32 = 61;
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Event {
-    pub kind: u8,
-    pub task: u64,
-    pub object: u64,
-    pub value: u64,
-}
-/// Event callbacks record completed transitions and must not suspend/re-enter.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SchedulerProvider {
-    pub state: *mut u8,
-    pub event: Option<unsafe extern "C" fn(*mut u8, Event)>,
-    /// Reserved ABI word. Schedule scripts are installed by the Rust test harness.
-    pub reserved: usize,
-}
-impl Default for SchedulerProvider {
-    fn default() -> Self {
-        Self {
-            state: ptr::null_mut(),
-            event: None,
-            reserved: 0,
-        }
-    }
-}
+use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
 crate::units::moved_tls! { pub(crate) static CALLBACK_TASK: *mut Task = ptr::null_mut(); }
 crate::units::moved_tls! { pub(crate) static CURRENT: *mut Task = ptr::null_mut(); }
 
@@ -1128,13 +1103,13 @@ pub(crate) struct Operation {
     #[cfg(feature = "prof")]
     prof_pending: u64,
     provider: ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
     state: OperationState,
     /// A parked fiber cannot change its shield or operation kind.
     observes_cancel: bool,
     /// The first W answer when the fiber called wait before it parked.
-    entered: Option<crate::provider::Wait>,
+    entered: Option<hirsel_rt_kernel::provider::Wait>,
 }
 #[derive(Clone, Copy)]
 enum OperationState {
@@ -1144,7 +1119,7 @@ enum OperationState {
         deadline: u64,
     },
     /// A missing outcome is the unissued operation's cancellation.
-    ReadyToDeliver(Option<crate::provider::Outcome>),
+    ReadyToDeliver(Option<hirsel_rt_kernel::provider::Outcome>),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wake {
@@ -1155,9 +1130,9 @@ enum Wake {
     Timer,
 }
 use crate::host_input::ProviderPort;
-use crate::provider::{
-    ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, SYNC, SYNC_DIR, Step, WAIT_PARK,
-    WAIT_READY, WAIT_UNTIL,
+use crate::provider::{SYNC, SYNC_DIR};
+use hirsel_rt_kernel::provider::{
+    ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, Step, WAIT_PARK, WAIT_READY, WAIT_UNTIL,
 };
 /// # Safety
 /// A live task pins this flag.
@@ -1448,7 +1423,7 @@ pub(crate) fn check_idle_tls() {
 
 /// The end of operation `token`'s profile span.
 #[cfg(feature = "prof")]
-fn prof_io_end(token: u64, outcome: &crate::provider::Outcome) {
+fn prof_io_end(token: u64, outcome: &hirsel_rt_kernel::provider::Outcome) {
     prof::append(
         ProfKind::IoEnd,
         &[
@@ -1465,7 +1440,7 @@ fn prof_io_end(token: u64, outcome: &crate::provider::Outcome) {
 /// returnable park ends it at the resume that delivers.
 macro_rules! provider_outcome_opt {
     ($token:expr, $call:expr) => {{
-        let outcome: Option<crate::provider::Outcome> = $call;
+        let outcome: Option<hirsel_rt_kernel::provider::Outcome> = $call;
         #[cfg(feature = "prof")]
         if let Some(outcome) = &outcome {
             prof_io_end($token, outcome);
@@ -1502,10 +1477,10 @@ macro_rules! provider_outcome_opt {
 #[inline(always)]
 pub(crate) unsafe fn provider_operation(
     context: *mut Context,
-    provider: &crate::provider::Provider,
-    request: *mut crate::provider::Request,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> crate::provider::Outcome {
+    provider: &hirsel_rt_kernel::provider::Provider,
+    request: *mut hirsel_rt_kernel::provider::Request,
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> hirsel_rt_kernel::provider::Outcome {
     // SAFETY: forwarded; the stackful form always ends with an outcome.
     unsafe {
         provider_operation_in::<false>(context, provider, request, issued)
@@ -1521,19 +1496,19 @@ pub(crate) unsafe fn provider_operation(
 #[inline(always)]
 pub(crate) unsafe fn provider_operation_returnable(
     context: *mut Context,
-    provider: &crate::provider::Provider,
-    request: *mut crate::provider::Request,
-) -> Option<crate::provider::Outcome> {
+    provider: &hirsel_rt_kernel::provider::Provider,
+    request: *mut hirsel_rt_kernel::provider::Request,
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: forwarded.
     unsafe { provider_operation_in::<true>(context, provider, request, None) }
 }
 #[inline(always)]
 unsafe fn provider_operation_in<const RETURNABLE: bool>(
     context: *mut Context,
-    provider: &crate::provider::Provider,
-    request: *mut crate::provider::Request,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> Option<crate::provider::Outcome> {
+    provider: &hirsel_rt_kernel::provider::Provider,
+    request: *mut hirsel_rt_kernel::provider::Request,
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     let provider = ProviderPort::borrow(provider);
     let token = operation_token();
     if token == u64::MAX {
@@ -1605,11 +1580,11 @@ unsafe fn off_fast_path<const RETURNABLE: bool>(
     context: *mut Context,
     task: *mut Task,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
     start: Start,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> Option<crate::provider::Outcome> {
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: forwarded.
     unsafe {
         if RETURNABLE {
@@ -1628,10 +1603,10 @@ unsafe fn operation<const OS_CALLBACKS: bool, const RETURNABLE: bool>(
     context: *mut Context,
     task: *mut Task,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> Option<crate::provider::Outcome> {
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: provider contract; request pinned by the caller through delivery.
     unsafe {
         CALLBACK_TASK.set(task);
@@ -1687,11 +1662,11 @@ unsafe fn slow(
     context: *mut Context,
     task: *mut Task,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
     start: Start,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> crate::provider::Outcome {
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> hirsel_rt_kernel::provider::Outcome {
     let provider = *provider;
     // SAFETY: forwarded.
     unsafe {
@@ -1708,11 +1683,11 @@ unsafe fn slow(
 unsafe fn delivered(
     context: *mut Context,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     #[cfg_attr(not(feature = "prof"), allow(unused_variables))] token: u64,
-    outcome: Option<crate::provider::Outcome>,
-    issued: Option<&mut Option<crate::provider::Outcome>>,
-) -> crate::provider::Outcome {
+    outcome: Option<hirsel_rt_kernel::provider::Outcome>,
+    issued: Option<&mut Option<hirsel_rt_kernel::provider::Outcome>>,
+) -> hirsel_rt_kernel::provider::Outcome {
     // SAFETY: forwarded.
     unsafe {
         let Some(outcome) = outcome else {
@@ -1737,10 +1712,10 @@ unsafe fn returnable(
     context: *mut Context,
     task: *mut Task,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
     start: Start,
-) -> Option<crate::provider::Outcome> {
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: the record outlives every park; the scheduler clears no field.
     unsafe {
         let op = (*task)
@@ -1769,7 +1744,9 @@ unsafe fn returnable(
 /// the stackful form takes after its switch back. None means it parked again.
 /// # Safety
 /// The current task's operation is the one in its frame record.
-pub(crate) unsafe fn resume_returnable(context: *mut Context) -> Option<crate::provider::Outcome> {
+pub(crate) unsafe fn resume_returnable(
+    context: *mut Context,
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // The stackful form holds this commit from its resume through delivery.
     // SAFETY: by the contract.
     unsafe {
@@ -1822,9 +1799,9 @@ enum Start {
     Alone,
     /// Its first `wait` answered Until or Park (Some), or, test-only, the
     /// scheduler is to make that call (None).
-    Entry(Option<crate::provider::Wait>),
+    Entry(Option<hirsel_rt_kernel::provider::Wait>),
     /// `issue` answered this step, which is not Done.
-    Issued(crate::provider::Step),
+    Issued(hirsel_rt_kernel::provider::Step),
 }
 /// The rest of an operation that parks: in W after its first wait, or in I
 /// after its issue. The provider is copied before the first park.
@@ -1833,10 +1810,10 @@ enum Start {
 unsafe fn parked(
     task: *mut Task,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
     start: Start,
-) -> Option<crate::provider::Outcome> {
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     // SAFETY: the current fiber owns the context and the request.
     let mut op = unsafe { Operation::new(task, provider, request, token) };
     // SAFETY: the frame outlives every park; the scheduler clears no field.
@@ -1862,7 +1839,7 @@ enum Next {
     /// It waits for the scheduler's next verdict.
     Park,
     /// It ended: a missing outcome is the unissued operation's cancellation.
-    Done(Option<crate::provider::Outcome>),
+    Done(Option<hirsel_rt_kernel::provider::Outcome>),
 }
 impl Operation {
     /// # Safety
@@ -1870,7 +1847,7 @@ impl Operation {
     unsafe fn new(
         task: *mut Task,
         provider: &ProviderPort,
-        request: *mut crate::provider::Request,
+        request: *mut hirsel_rt_kernel::provider::Request,
         token: u64,
     ) -> Self {
         Self {
@@ -2008,9 +1985,9 @@ unsafe fn mark_parked(task: *mut Task) {
 unsafe fn alone(
     context: *mut Context,
     provider: &ProviderPort,
-    request: *mut crate::provider::Request,
+    request: *mut hirsel_rt_kernel::provider::Request,
     token: u64,
-) -> Option<crate::provider::Outcome> {
+) -> Option<hirsel_rt_kernel::provider::Outcome> {
     let p = provider;
     // This thread's waiter is registered before the first callback, so a ready
     // from inside `wait` or `issue` is not lost. The token is fresh, so the

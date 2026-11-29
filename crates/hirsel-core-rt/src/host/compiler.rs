@@ -1,8 +1,8 @@
 //! Each designation has two compiler helpers and a bounded FIFO. Only owned
 //! input and completion state cross to helpers. The task owns its reply.
 use crate::entry::{CompilerBinding, CompilerOperations};
-use crate::provider::{Outcome, Request, STEP_PENDING, Step};
 use crate::tasks::Outside;
+use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{
@@ -18,7 +18,7 @@ const QUEUE: usize = 64;
 #[derive(Default)]
 pub(crate) struct Call {
     pub(crate) reply: Vec<u8>,
-    pub(crate) source: Option<(crate::process::View, u64)>,
+    pub(crate) source: Option<(hirsel_rt_kernel::process::View, u64)>,
     pending: Option<Arc<Completion>>,
 }
 

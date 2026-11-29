@@ -1,5 +1,5 @@
 use crate::os::OsProvider;
-use crate::provider::{Outcome, Request, Step};
+use hirsel_rt_kernel::provider::{Outcome, Request, Step};
 
 pub(crate) struct Operations {
     pub step: unsafe fn(&OsProvider, &mut Request, u64, bool) -> Step,
