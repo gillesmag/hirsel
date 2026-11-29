@@ -1,4 +1,5 @@
 """Check the packed client and the standalone generated SDK in isolated projects."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,8 @@ import tempfile
 SELECTOR = 'sdk.client:packed_consumer'
 
 
-def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=None, env=None, store=None):
+def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None, store=None,
+            test_publisher=False):
     sdk = root / 'sdk/client'
     fixture = sdk / 'tests/packed_consumer.hirsel'
     node = node_dist / 'bin/node'
@@ -19,76 +21,87 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
     node_env.pop('NODE_OPTIONS', None)
     node_env['PATH'] = str(node.parent) + os.pathsep + node_env.get('PATH', os.defpath)
 
+    npm_home = work / 'npm-home'
+    npm_home.mkdir()
+    npm_env = dict(node_env, HOME=str(npm_home))
+    npm = [node, node_dist / 'lib/node_modules/npm/bin/npm-cli.js', '--offline',
+           '--no-update-notifier', '--cache', work / 'npm-cache']
+    publisher = work / 'publisher'
+    consumer = work / 'consumer'
+    shutil.copytree(sdk, publisher, ignore=shutil.ignore_patterns('dist', 'node_modules'))
+    consumer.mkdir()
+    (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
+
+    # The Buck toolchain supplies pre-fetched archives. Both npm installs
+    # use only local tarballs, including the compiler and ambient types.
+    install = [*npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--no-save']
+    subprocess.run([*install, *tool_tarballs], cwd=publisher, env=npm_env, check=True)
+    publisher_command = ['test'] if test_publisher else ['run', 'build']
+    subprocess.run([*npm, *publisher_command], cwd=publisher, env=npm_env, check=True)
+    packed = subprocess.check_output([*npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', work],
+                                     cwd=publisher, env=npm_env, text=True)
+    package = work / json.loads(packed)[0]['filename']
+    subprocess.run([*install, package, *tool_tarballs], cwd=consumer, env=npm_env, check=True)
+
+    installed = consumer / 'node_modules/@hirsel/client'
+    exports = json.loads((installed / 'package.json').read_text())['exports']
+    # TypeScript can fall back to a declaration beside the JavaScript when
+    # the explicit `types` target is missing. Check that advertised path too.
+    for subpath in ('.', './memory', './node'):
+        declaration = exports[subpath]['types']
+        if not declaration.startswith('./') or not (installed / declaration).is_file():
+            raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
+
+    # A source package under this library root has the same launch metadata
+    # access as the installed runner when the CLI asks the Place to describe itself.
+    libraries = work / 'lib'
+    programs = libraries / 'programs'
+    app = programs / 'client'
+    app.mkdir(parents=True)
+    for name in ('core', 'std'):
+        (libraries / name).symlink_to(root / 'core' / name, target_is_directory=True)
+    for name in ('store', 'runner'):
+        source = root / 'core/programs' / name
+        for directory, subdirs, files in os.walk(source):
+            subdirs[:] = [d for d in subdirs if not d.startswith('.')]
+            for filename in files:
+                if filename.endswith(('.hirsel', '.hcfg')):
+                    dest = programs / name / Path(directory).relative_to(source) / filename
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(Path(directory) / filename, dest)
+    (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["store", "runner", "client"])\n')
+    shutil.copyfile(fixture, app / 'main.hirsel')
+    shutil.copyfile(fixture.with_suffix('.hcfg'), app / 'hirsel.hcfg')
+    executable = work / 'fixture'
+    subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
+                    '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
+                    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
+                    '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
+    subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
+                   cwd=work, env=env, check=True)
+    (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
+    shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
+    example = 'subscription-cache.ts'
+    shutil.copyfile(fixture.with_name(example), consumer / example)
+
+    isolated_node = [node, '--permission', f'--allow-fs-read={consumer}']
+    subprocess.run([*isolated_node, consumer / 'node_modules/typescript/bin/tsc', '--noEmit',
+                    '--strict', '--module', 'NodeNext', '--target', 'ES2022',
+                    '--allowImportingTsExtensions', 'consumer.ts'],
+                   cwd=consumer, env=node_env, check=True)
+    return consumer, executable, isolated_node, node_env, install, npm_env
+
+
+def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=None, env=None, store=None):
     tmpdir = None if env is None else env.get('TMPDIR')
     with tempfile.TemporaryDirectory(prefix='hirsel-sdk-package-', dir=tmpdir) as directory:
         work = Path(directory)
-        npm_home = work / 'npm-home'
-        npm_home.mkdir()
-        npm_env = dict(node_env, HOME=str(npm_home))
-        npm = [node, node_dist / 'lib/node_modules/npm/bin/npm-cli.js', '--offline',
-               '--no-update-notifier', '--cache', work / 'npm-cache']
-        publisher = work / 'publisher'
-        consumer = work / 'consumer'
-        shutil.copytree(sdk, publisher, ignore=shutil.ignore_patterns('dist', 'node_modules'))
-        consumer.mkdir()
-        (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
-
-        # The Buck toolchain supplies pre-fetched archives. Both npm installs
-        # use only local tarballs, including the compiler and ambient types.
-        install = [*npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--no-save']
-        subprocess.run([*install, *tool_tarballs], cwd=publisher, env=npm_env, check=True)
-        subprocess.run([*npm, 'test'], cwd=publisher, env=npm_env, check=True)
-        packed = subprocess.check_output([*npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', work],
-                                         cwd=publisher, env=npm_env, text=True)
-        package = work / json.loads(packed)[0]['filename']
-        subprocess.run([*install, package, *tool_tarballs], cwd=consumer, env=npm_env, check=True)
-
-        installed = consumer / 'node_modules/@hirsel/client'
-        exports = json.loads((installed / 'package.json').read_text())['exports']
-        # TypeScript can fall back to a declaration beside the JavaScript when
-        # the explicit `types` target is missing. Check that advertised path too.
-        for subpath in ('.', './memory', './node'):
-            declaration = exports[subpath]['types']
-            if not declaration.startswith('./') or not (installed / declaration).is_file():
-                raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
-
-        # A source package under this library root has the same launch metadata
-        # access as the installed runner when the CLI asks the Place to describe itself.
-        libraries = work / 'lib'
-        programs = libraries / 'programs'
-        app = programs / 'client'
-        app.mkdir(parents=True)
-        for name in ('core', 'std'):
-            (libraries / name).symlink_to(root / 'core' / name, target_is_directory=True)
-        for name in ('store', 'runner'):
-            source = root / 'core/programs' / name
-            for directory, subdirs, files in os.walk(source):
-                subdirs[:] = [d for d in subdirs if not d.startswith('.')]
-                for filename in files:
-                    if filename.endswith(('.hirsel', '.hcfg')):
-                        dest = programs / name / Path(directory).relative_to(source) / filename
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(Path(directory) / filename, dest)
-        (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["store", "runner", "client"])\n')
-        shutil.copyfile(fixture, app / 'main.hirsel')
-        shutil.copyfile(fixture.with_suffix('.hcfg'), app / 'hirsel.hcfg')
-        executable = work / 'fixture'
-        subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
-                        '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
-                        '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
-                        '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
-        subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
-                       cwd=work, env=env, check=True)
-        (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
-        shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
+        consumer, executable, isolated_node, node_env, install, npm_env = prepare(
+            root, compiler, runtime, node_dist, tool_tarballs, work, env=env, store=store,
+            test_publisher=True)
+        node = node_dist / 'bin/node'
+        fixture = root / 'sdk/client/tests/packed_consumer.hirsel'
         example = 'subscription-cache.ts'
-        shutil.copyfile(fixture.with_name(example), consumer / example)
-
-        isolated_node = [node, '--permission', f'--allow-fs-read={consumer}']
-        subprocess.run([*isolated_node, consumer / 'node_modules/typescript/bin/tsc', '--noEmit',
-                        '--strict', '--module', 'NodeNext', '--target', 'ES2022',
-                        '--allowImportingTsExtensions', 'consumer.ts'],
-                       cwd=consumer, env=node_env, check=True)
         subprocess.run([*isolated_node, f'--allow-fs-write={consumer}', 'consumer.ts'],
                        cwd=consumer, env=node_env, stdout=packed_stdout, check=True)
 
@@ -123,3 +136,19 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         shutil.copyfile(consumer / 'payload.bin', compiled / 'payload.bin')
         subprocess.run([*standalone_node, 'consumer.js'],
                        cwd=compiled, env=node_env, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('compiler', 'runtime', 'node_dist', 'out'):
+        parser.add_argument(name, type=lambda value: Path(value).resolve())
+    parser.add_argument('tarballs', nargs=3, type=lambda value: Path(value).resolve())
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='sdk-inputs-', dir=args.out.parent) as directory:
+        prepared, *_ = prepare(Path(__file__).resolve().parents[2], args.compiler, args.runtime,
+                               args.node_dist, args.tarballs, Path(directory))
+        prepared.rename(args.out)
+
+
+if __name__ == '__main__':
+    main()

@@ -52,6 +52,21 @@ def python_gates(out, call, Raw):
     "bench/awfy/arena.py", "bench/awfy/build.py", "core/tools/langarena.py", "core/tools/std_native.py",
     "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py",
 ]}''')))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-sdk-sources", copy=False,
+                            visibility=["//bench/perf-canary:"],
+                            srcs=Raw('''{p: p for p in glob([
+    "sdk/client/**", "bench/store-transfer/*.hirsel", "core/core/*.hirsel", "core/std/**/*.hirsel",
+    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel",
+], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
+    "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
+    "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py", "bench/store-transfer/transfer-client.ts",
+    "core/tools/sdk_package.py", "core/tools/store_tests.py", "core/tools/std_native.py",
+    "core/tools/omap_bench.py", "core/tools/std_contracts.py", "core/tools/contract_exec.py",
+    "core/tools/case_progress.py", "tools/loopback_peer.py",
+]} | {"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
+      "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
+    out.append("\n" + call("alias", name="fast-perf-canary-pic-runtime", actual="//:core-driver-runtime-pic",
+                            visibility=["//bench/perf-canary:"]))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",

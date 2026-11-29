@@ -741,6 +741,41 @@
           "field": "rechecked"
         }
       ]
+    },
+    {
+      "id": "sdk/packed",
+      "probe": "sdk",
+      "core": "A",
+      "deadline_s": 12,
+      "engine": "node",
+      "profile": "v22.21.1 default JIT",
+      "scope": "READY/SETTLED warmed batch",
+      "unit": "acknowledged recovered call",
+      "oracle": {
+        "node": "v22.21.1",
+        "acks": 128,
+        "warmupCalls": 32,
+        "countsPerCall": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          3
+        ]
+      },
+      "group": "sdk",
+      "selector": "sdk/packed",
+      "build_target": "//bench/perf-canary:inputs-sdk",
+      "work": 128,
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-5"
+        }
+      ]
     }
   ]
 }

@@ -237,6 +237,66 @@ def langarena_compile(row, bundle, raw, env, deadline_at, expired, event):
                      "observed_oracle": observed}
 
 
+def packed_sdk(row, bundle, raw, env, deadline_at, expired, event):
+    consumer = raw / "consumer"
+    shutil.copytree(bundle / "packed-sdk", consumer)
+    env = {key: value for key, value in env.items() if key not in ("NODE_OPTIONS", "NODE_PATH")}
+    node = bundle / "node"
+    expected = row["oracle"]
+    version = run([node, "--version"], raw / "node-version", env, deadline_at, expired).strip()
+    if version != expected["node"]:
+        raise RuntimeError(f"unexpected pinned Node version: {version}")
+    perf = raw / "perf.csv"
+    controls = [raw / "control", raw / "ack"]
+    for path in controls:
+        os.mkfifo(path)
+    argv = [node, "--permission", f"--allow-fs-read={consumer}", f"--allow-fs-write={consumer}",
+            "consumer.ts", "--canary-batch"]
+    command = ["perf", "stat", "--no-big-num", "--no-scale", "-x,", "-e", event, "-D", "-1",
+               "--control=fifo:" + ",".join(map(str, controls)), "-o", perf, "--", *argv]
+    (raw / "argv.json").write_text(json.dumps(list(map(str, command))) + "\n")
+    fds = []
+    try:
+        for path in controls:
+            fds.append(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+        with (raw / "stderr").open("w") as stderr, (raw / "stdout").open("w", buffering=1) as stdout:
+            remaining(deadline_at, expired)
+            process = subprocess.Popen(list(map(str, command)), stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=stderr, env=env,
+                                       cwd=consumer, start_new_session=True)
+            output = OutputReader(process.stdout)
+            try:
+                for marker, control, reply in (("READY\n", "enable", b"start\n"),
+                                               ("SETTLED\n", "disable", b"verify\n")):
+                    line = output.readline(deadline_at, expired)
+                    stdout.write(line)
+                    if line != marker:
+                        raise RuntimeError(f"packed SDK emitted {line!r}, expected {marker!r}")
+                    counter_command(fds, control, deadline_at, expired)
+                    process.stdin.write(reply)
+                    process.stdin.flush()
+                process.stdin.close()
+                rest = output.read_rest(deadline_at, expired)
+                stdout.write(rest)
+                if wait_process(process, deadline_at, expired):
+                    raise RuntimeError("packed SDK cohort exited unsuccessfully")
+            except BaseException:
+                kill_process_group(process)
+                raise
+    finally:
+        for fd in fds:
+            os.close(fd)
+        for path in controls:
+            path.unlink(missing_ok=True)
+        shutil.rmtree(consumer)
+    result = json.loads(rest)
+    observed = validate_oracle(row, {key: result.get(key) for key in expected} | {"node": version})
+    counts = instructions(perf, event)
+    return counts | {"completed_operations": result["acks"], "phase_ns": int(result["wallNs"]),
+                     "instructions_per_call": counts["instructions"] / result["acks"],
+                     "observed_oracle": observed}
+
+
 PROBES = {
     "vector": vector,
     "doc": gated,
@@ -244,6 +304,7 @@ PROBES = {
     "awfy": awfy,
     "arena": board_runtime,
     "compile": langarena_compile,
+    "sdk": packed_sdk,
 }
 
 

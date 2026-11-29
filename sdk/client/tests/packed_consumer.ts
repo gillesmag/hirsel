@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
 import {Client, type Installation, type Socket, type Storage, type Subscription} from '@hirsel/client';
 import {MemoryStorage} from '@hirsel/client/memory';
 import {NodeStorage} from '@hirsel/client/node';
@@ -167,112 +168,157 @@ try {
     tag: 'Returned', value: {tag: 'Ok', value: expected.value},
   };
   assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
-  const clone = globalThis.structuredClone;
-  let clones = 0;
-  globalThis.structuredClone = value => { clones++; return clone(value); };
-  countExchange = true;
-  try {
-    assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
-  } finally {
-    countExchange = false;
-    globalThis.structuredClone = clone;
-  }
-  const codecOperations = {
-    argumentEncodes: codecCounts.get(codec.Args3)?.encodes,
-    resultDecodes: codecCounts.get(codec.Result3)?.decodes,
-    ...wireCounts,
-  };
-  console.log(JSON.stringify({workload: 'sdk.client:packed_consumer', counts: {
-    ...codecOperations, clones, logicalWrites,
-  }}));
-  assert.deepEqual(codecOperations, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
-  'one steady-state packed exchange must perform each client codec operation and wire send once');
-  assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
-  assert.ok(logicalWrites > 0 && logicalWrites <= 3,
-    `one steady-state packed exchange must make 1–3 logical writes, got ${logicalWrites}`);
+  if (process.argv.includes('--canary-batch')) {
+    const warmupCalls = 32;
+    const measuredCalls = 128;
+    const call = () => api.call.packed_consumer.packed_recovered(undefined);
+    for (let i = 0; i < warmupCalls; i++) assert.deepEqual(await call(), recovered);
 
-  // Raw wire calls own their input bytes on submission.
-  const captured: SentCall[] = [];
-  const raw = await Client.open({
-    url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity,
-    socket: () => openSocket(captured), storage: new MemoryStorage(),
-  });
-  await raw.whenReady();
-  const input = Buffer.from([7]);
-  const result = raw.call(want[3], input, bytes => bytes);
-  input[0] = 99;
-  assert.equal((await result).tag, 'Returned');
-  assert.deepEqual(captured[0]?.args, new Uint8Array([7]), 'mutating submitted args must not alter the wire request');
-  await raw.close();
-
-  // A write failed after an earlier commit leaves that earlier committed state intact: the
-  // rolled-back in-flight mutation is never half-visible in MemoryStorage.
-  const inner = new MemoryStorage();
-  let armed = false, writes = 0;
-  let committed: Installation | null = null;
-  const failing: Storage = {
-    lock: (name, wait) => inner.lock(name, wait),
-    read: records => inner.read(records),
-    write: async (state, records) => {
-      if (!armed) return inner.write(state, records);
-      writes++;
-      if (writes === 2) throw new Error('abort write');
-      await inner.write(state, records);
-      if (writes === 1) committed = await inner.read();
-    },
-  };
-  const aborted = await Client.open({
-    url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity,
-    socket: () => openSocket(), storage: failing,
-  });
-  await aborted.whenReady();
-  armed = true;
-  void aborted.call(want[3], new Uint8Array(), bytes => bytes).catch(() => {});
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.ok(committed, 'the first dispatch write should commit before the aborted write');
-  assert.deepEqual(await inner.read(), committed, 'aborted write must not expose partial mutations');
-  await aborted.close();
-  assert.deepEqual(tables.map(({name, id, owner, kind}) => [name, id, owner, kind]),
-    [['items', 1, 0, 1], ['by_id', 2, 1, 2]]);
-  type ItemRow = {slot: 'items'; key: bigint; value: {tag: 'None'} | {tag: 'Some'; value: {title: string; done: boolean}}};
-  const item: ItemRow = {slot: 'items', key: 9007199254740993n,
-    value: {tag: 'Some', value: {title: 'crème', done: true}}};
-  const displayed: string[] = [];
-  const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
-    diagnostic = reject;
-    const sub = watchItem(api, item.key, (current, change, text) => {
-      if (change.invalidated) return;
-      displayed.push(text);
-      assert.deepEqual(current.value(), {tag: 'Ready', value: undefined});
-      const rows = current.rows('items');
-      if (rows.tag !== 'Ready') {
-        reject(new Error('completion did not publish the rows'));
-        return;
+    const input = createInterface({input: process.stdin})[Symbol.asyncIterator]();
+    const originalClone = globalThis.structuredClone;
+    let clones = 0;
+    const counterSnapshot = () => [
+      codecCounts.get(codec.Args3)?.encodes ?? 0,
+      codecCounts.get(codec.Result3)?.decodes ?? 0,
+      wireCounts.callEncodes, wireCounts.batchDecodes, wireCounts.sends, clones, logicalWrites,
+    ];
+    const observed = [];
+    const counters = [counterSnapshot()];
+    try {
+      console.log('READY');
+      assert.equal((await input.next()).value, 'start');
+      const start = process.hrtime.bigint();
+      globalThis.structuredClone = value => { clones++; return originalClone(value); };
+      countExchange = true;
+      for (let i = 0; i < measuredCalls; i++) {
+        observed.push(await call());
+        counters.push(counterSnapshot());
       }
-      const item = rows.value[0];
-      assert.deepEqual(current.get('items', item.key), {tag: 'Ready', value: item});
-      assert.strictEqual(change.rows[0].new, item);
-      resolve(current);
-    }, reject);
-    assert.deepEqual(sub.value(), {tag: 'Pending'});
-  });
-  assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
-  assert.deepEqual(await reopenWhileCalling(api, sub, item.key), expected);
-  assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
-  let ran = false;
-  assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined, {optimistic(draft) {
-    if (false) {
-      // @ts-expect-error The generated slot's key is a bigint.
-      draft.put(sub, 'items', 1, item);
-      // @ts-expect-error The generated slot's key is a bigint.
-      draft.delete(sub, 'items', 1);
+      const wallNs = process.hrtime.bigint() - start;
+      countExchange = false;
+      globalThis.structuredClone = originalClone;
+      console.log('SETTLED');
+      assert.equal((await input.next()).value, 'verify');
+      for (let i = 0; i < measuredCalls; i++) {
+        assert.deepEqual(observed[i], recovered);
+        assert.deepEqual(counters[i + 1].map((value, field) => value - counters[i][field]),
+                         [1, 1, 1, 1, 1, 0, 3]);
+      }
+      console.log(JSON.stringify({acks: observed.length, warmupCalls, wallNs: wallNs.toString(),
+        countsPerCall: counters[1].map((value, field) => value - counters[0][field])}));
+    } finally {
+      countExchange = false;
+      globalThis.structuredClone = originalClone;
+      await input.return?.();
     }
-    assert.deepEqual(draft.get(sub, 'items', item.key), item);
-    draft.put(sub, 'items', item.key, item);
-    draft.value(sub, undefined);
-    ran = true;
-  }}), expected);
-  assert(ran);
+  } else {
+    const clone = globalThis.structuredClone;
+    let clones = 0;
+    globalThis.structuredClone = value => { clones++; return clone(value); };
+    countExchange = true;
+    try {
+      assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
+    } finally {
+      countExchange = false;
+      globalThis.structuredClone = clone;
+    }
+    const codecOperations = {
+      argumentEncodes: codecCounts.get(codec.Args3)?.encodes,
+      resultDecodes: codecCounts.get(codec.Result3)?.decodes,
+      ...wireCounts,
+    };
+    console.log(JSON.stringify({workload: 'sdk.client:packed_consumer', counts: {
+      ...codecOperations, clones, logicalWrites,
+    }}));
+    assert.deepEqual(codecOperations, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
+    'one steady-state packed exchange must perform each client codec operation and wire send once');
+    assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
+    assert.ok(logicalWrites > 0 && logicalWrites <= 3,
+      `one steady-state packed exchange must make 1–3 logical writes, got ${logicalWrites}`);
+
+    // Raw wire calls own their input bytes on submission.
+    const captured: SentCall[] = [];
+    const raw = await Client.open({
+      url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity,
+      socket: () => openSocket(captured), storage: new MemoryStorage(),
+    });
+    await raw.whenReady();
+    const input = Buffer.from([7]);
+    const result = raw.call(want[3], input, bytes => bytes);
+    input[0] = 99;
+    assert.equal((await result).tag, 'Returned');
+    assert.deepEqual(captured[0]?.args, new Uint8Array([7]), 'mutating submitted args must not alter the wire request');
+    await raw.close();
+
+    // A write failed after an earlier commit leaves that earlier committed state intact: the
+    // rolled-back in-flight mutation is never half-visible in MemoryStorage.
+    const inner = new MemoryStorage();
+    let armed = false, writes = 0;
+    let committed: Installation | null = null;
+    const failing: Storage = {
+      lock: (name, wait) => inner.lock(name, wait),
+      read: records => inner.read(records),
+      write: async (state, records) => {
+        if (!armed) return inner.write(state, records);
+        writes++;
+        if (writes === 2) throw new Error('abort write');
+        await inner.write(state, records);
+        if (writes === 1) committed = await inner.read();
+      },
+    };
+    const aborted = await Client.open({
+      url: 'ws://scripted', frame: Frame, wants: want, kinds: kind, identity,
+      socket: () => openSocket(), storage: failing,
+    });
+    await aborted.whenReady();
+    armed = true;
+    void aborted.call(want[3], new Uint8Array(), bytes => bytes).catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(committed, 'the first dispatch write should commit before the aborted write');
+    assert.deepEqual(await inner.read(), committed, 'aborted write must not expose partial mutations');
+    await aborted.close();
+    assert.deepEqual(tables.map(({name, id, owner, kind}) => [name, id, owner, kind]),
+      [['items', 1, 0, 1], ['by_id', 2, 1, 2]]);
+    type ItemRow = {slot: 'items'; key: bigint; value: {tag: 'None'} | {tag: 'Some'; value: {title: string; done: boolean}}};
+    const item: ItemRow = {slot: 'items', key: 9007199254740993n,
+      value: {tag: 'Some', value: {title: 'crème', done: true}}};
+    const displayed: string[] = [];
+    const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
+      diagnostic = reject;
+      const sub = watchItem(api, item.key, (current, change, text) => {
+        if (change.invalidated) return;
+        displayed.push(text);
+        assert.deepEqual(current.value(), {tag: 'Ready', value: undefined});
+        const rows = current.rows('items');
+        if (rows.tag !== 'Ready') {
+          reject(new Error('completion did not publish the rows'));
+          return;
+        }
+        const item = rows.value[0];
+        assert.deepEqual(current.get('items', item.key), {tag: 'Ready', value: item});
+        assert.strictEqual(change.rows[0].new, item);
+        resolve(current);
+      }, reject);
+      assert.deepEqual(sub.value(), {tag: 'Pending'});
+    });
+    assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
+    assert.deepEqual(await reopenWhileCalling(api, sub, item.key), expected);
+    assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
+    let ran = false;
+    assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined, {optimistic(draft) {
+      if (false) {
+        // @ts-expect-error The generated slot's key is a bigint.
+        draft.put(sub, 'items', 1, item);
+        // @ts-expect-error The generated slot's key is a bigint.
+        draft.delete(sub, 'items', 1);
+      }
+      assert.deepEqual(draft.get(sub, 'items', item.key), item);
+      draft.put(sub, 'items', item.key, item);
+      draft.value(sub, undefined);
+      ran = true;
+    }}), expected);
+    assert(ran);
+  }
 } finally {
   await client.close();
 }
