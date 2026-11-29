@@ -542,12 +542,15 @@ fn over_bound[R, A](db: Db, ran: Ran[R, A]) -> bool {
 fn store_body_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(
     A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A],
     Error] waits {
-    store_body_at_with(mut db, i, wall, steps, keep_reply, false, body)
+    store_body_at_with(mut db, i, wall, steps, keep_reply, false, scoped fn(mut draft: BodyDraft,
+        writes: WriteIndexes) -> Result[R, A] {
+        apply_body(mut draft, writes, body)
+    })
 }
 
 fn store_body_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[
-    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[
-    Outcome[R, A], Error] waits {
+    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[
+    R, A]) -> Result[Outcome[R, A], Error] waits {
     let outcome = append_transaction_at_with(mut db, i, wall, steps, keep_reply, force_frame, body)
     if let Ok(Refused(Journal(_))) = outcome {
         return take outcome
@@ -562,12 +565,15 @@ fn store_body_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], k
 fn append_transaction_at[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
     keep_reply: Option[fn(A) -> bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[
     Outcome[R, A], Error] waits {
-    append_transaction_at_with(mut db, i, wall, steps, keep_reply, false, body)
+    append_transaction_at_with(mut db, i, wall, steps, keep_reply, false, scoped fn(
+        mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+        apply_body(mut draft, writes, body)
+    })
 }
 
 fn append_transaction_at_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
-    keep_reply: Option[fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R,
-    A]) -> Result[Outcome[R, A], Error] waits {
+    keep_reply: Option[fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut BodyDraft,
+    WriteIndexes) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
     let outcome: Result[Outcome[R, A], Error] = match staged_until_decided(mut db, i, wall, steps,
         keep_reply, force_frame, body)? {
         Over(take o) => Ok(take o),

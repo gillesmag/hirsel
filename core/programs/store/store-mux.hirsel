@@ -54,10 +54,62 @@ pub fn cancel_parked(mut db: Db, take p: Parked) -> Pending {
     untried(take complete)
 }
 
+pub fn serve[E: inert](mut db: Db, take complete: Completion, plan: Plan, env: E, body: fn(mut Tx,
+    E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    serve_with(mut db, take complete, plan, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
+        Result[Bytes, Bytes] {
+        apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+            body(mut tx, env)
+        })
+    })
+}
+
+/// `serve` for a packed body (`run_draft`).
+pub fn serve_draft[E: inert](mut db: Db, take complete: Completion, plan: Plan, env: E, body: fn(
+    mut BodyDraft, WriteIndexes, E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    serve_with(mut db, take complete, plan, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
+        Result[Bytes, Bytes] {
+        body(mut draft, writes, env)
+    })
+}
+
+fn serve_with(mut db: Db, take complete: Completion, plan: Plan, body: scoped[view] fn(
+    mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    serve_before(journal_poll(mut db))?
+    serve_before(healthy(db))?
+    registered_completion(db, complete)?
+    let wall = host.wall_ms(db.clock)
+    let Some(grant) = call_reserves(plan) else {
+        return Error(Before(Limit(Transaction), None))
+    }
+    let first = txn.CallRun(id: None, attempts: 0, pins: pager.empty_tiered_pins(call_pin_root(db,
+        0), pager.pin_partition(db.pager)), pending: None, crowded: false)
+    drive_served(mut db, take complete, plan, grant, wall, take first, body)
+}
+
 // Runs a parked call's next attempt once it is ready; a call still parked
 // comes back unchanged.
 pub fn resume_parked[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut Tx, E) -> Result[
     Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    resume_with(mut db, take p, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[
+        Bytes, Bytes] {
+        apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+            body(mut tx, env)
+        })
+    })
+}
+
+/// `resume_parked` for a packed body (`run_draft`).
+pub fn resume_draft[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut BodyDraft,
+    WriteIndexes, E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
+    resume_with(mut db, take p, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[
+        Bytes, Bytes] {
+        body(mut draft, writes, env)
+    })
+}
+
+fn resume_with(mut db: Db, take p: Parked, body: scoped[view] fn(mut BodyDraft, WriteIndexes) ->
+    Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
     let Some(k) = pager.park_slot(pager.park_queue(db.pager), p.id) else {
         return Error(Before(Missing("parked"), None))
     }
@@ -81,10 +133,7 @@ pub fn resume_parked[E: inert](mut db: Db, take p: Parked, env: E, body: fn(mut 
     registered_completion(db, complete)?
     let carry = txn.CallRun(id: Some(id), attempts: attempts, pins: take pins,
         pending: take pending, crowded: crowded)
-    drive_served(mut db, take complete, plan, grant, at, take carry, scoped fn(mut tx: Tx) ->
-        Result[Bytes, Bytes] {
-        body(mut tx, env)
-    })
+    drive_served(mut db, take complete, plan, grant, at, take carry, body)
 }
 
 fn call_page_source(db: Db, source: u64) -> Result[pager.TieredPageSource, Error] {
@@ -102,8 +151,8 @@ fn call_page_source(db: Db, source: u64) -> Result[pager.TieredPageSource, Error
 // attempts 1 and 2; from attempt 3, or once crowded, the call is held: it
 // revokes every parked call and its misses are delivered inline.
 fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallReserve, at: u64,
-    take carry: txn.CallRun, body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[
-    Served, ServeError] waits {
+    take carry: txn.CallRun, body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes,
+    Bytes]) -> Result[Served, ServeError] waits {
     let mut call = take carry
     let mut revoked = false
     loop {
@@ -113,7 +162,8 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
         call.attempts += 1
         let attempt = pager.call_attempt(call_captures_tiered(db, 0), pager.pin_partition(db.pager),
             pager.tiered_window(call.pins))
-        let metered = metered_draft(db, complete, ci, plan, grant, attempt, call.pins.frames, body)
+        let metered = metered_draft_with(db, complete, ci, plan, grant, attempt, call.pins.frames,
+            body)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
             return decide_served(mut db, take complete, take metered)
         }

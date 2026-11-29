@@ -578,6 +578,14 @@ fn put_conflict_sequence(mut tx: Tx, items: Table[u64, (u64, u64)]) -> Result[()
     Ok(())
 }
 
+fn packed_conflict_body(mut draft: BodyDraft, writes: WriteIndexes, items: Table[u64, (u64,
+    u64)]) -> Result[(), Error] {
+    apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[(), Error] {
+        txn.set_tx_frame_bytes(mut tx.inner, Some(42))
+        put_conflict_sequence(mut tx, items)
+    })
+}
+
 @test
 fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
@@ -589,15 +597,20 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     let attempt = pager.call_attempt(pages.tiered_collections(pages.holder_heads(
         db.holders)[0].roots.collections.root), pager.pin_partition(db.pager), 0)
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
-    let staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
-        db.holders)[0], next_call_info(db), keep, Some(view reads), issued, attempt, no_pins,
-        scoped fn(mut tx: Tx) -> Result[(), Error] {
-        txn.set_tx_frame_bytes(mut tx.inner, Some(42))
-        put_conflict_sequence(mut tx, items)
-    })
-    match take staged {
-        RolledBack(Failed(Conflict(name))) if name == "z_first" => (),
-        _ => return Error(MigrationFault),
+    {
+        let heads = pages.holder_heads(db.holders)
+        let head = view heads[0]
+        let call = code.bind(packed_conflict_body)
+        let staged = draft_with(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered,
+            indexes.index_registry(db.indexes), head.roots, head.bank, next_call_info(db), keep,
+            Some(view reads), issued, attempt, no_pins, scoped fn(mut draft: BodyDraft,
+            writes: WriteIndexes) -> Result[(), Error] {
+            call(mut draft, writes, items)
+        })
+        match take staged {
+            RolledBack(Failed(Conflict(name))) if name == "z_first" => (),
+            _ => return Error(MigrationFault),
+        }
     }
     let observed = log.finish(take reads)
     if list.len(observed) != 6 {

@@ -5,8 +5,8 @@
 // fresh attempt record over the call's pin map. A latched miss is delivered
 // into the map and the body reruns; any other latch decides the call.
 fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[
-    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[
-    Stage[R, A], Error] waits {
+    fn(A) -> bool], force_frame: bool, body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[
+    R, A]) -> Result[Stage[R, A], Error] waits {
     let mut pins = pager.empty_tiered_pins(call_pin_root(db, i), pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     loop {
@@ -125,16 +125,27 @@ fn deliver_call_miss(db: Db, primary: pages.PageTree, bases: pages.TailBases,
 fn draft_call(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: Option[core.Cell[
     pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
     body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> DraftedCall {
+    draft_call_with(db, complete, ci, plan, attempt, pins, scoped fn(mut draft: BodyDraft,
+        writes: WriteIndexes) -> Result[Bytes, Bytes] {
+        apply_body(mut draft, writes, body)
+    })
+}
+
+fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attempt: Option[
+    core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> DraftedCall {
     let caught = isolate(fn() -> Result[Result[CallDraft, Capacity], OutOfTime] {
         let perform = scoped fn() -> Result[CallDraft, Capacity] {
             let keep: Option[fn(ServeReply) -> bool] = None
             let draft = bound bytes plan.n_e {
                 let issued: core.Cell[u64] = cell.new(0)
-                let mut staged = draft_body(db, indexes.index_registry(db.indexes),
-                    pages.holder_heads(db.holders)[0], ci, keep, None, issued, attempt, pins,
-                    scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
-                    stage_reply(mut tx, complete, plan.reply_max, keyed_completion_credit(db,
-                        complete), db.call_streams.streams_max, body)
+                let mut staged = draft_with(tx_start(db), pages.holder_bases(db.holders),
+                    db.accounting.tiered, indexes.index_registry(db.indexes), pages.holder_heads(
+                    db.holders)[0].roots, pages.holder_heads(db.holders)[0].bank, ci, keep, None,
+                    issued, attempt, pins, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
+                    Result[Bytes, ServeReply] {
+                    stage_reply(mut draft, writes, complete, plan.reply_max,
+                        keyed_completion_credit(db, complete), db.call_streams.streams_max, body)
                 })
                 if let Error(take failure) = prepare_writer_pages(db, pages.holder_heads(
                     db.holders)[0].roots, issued, attempt, pins, mut staged) {
@@ -196,6 +207,16 @@ fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: 
     attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
     format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[
     DraftedCall, DraftRefusal] {
+    metered_draft_with(db, complete, ci, plan, grant, attempt, pins, scoped fn(mut draft: BodyDraft,
+        writes: WriteIndexes) -> Result[Bytes, Bytes] {
+        apply_body(mut draft, writes, body)
+    })
+}
+
+fn metered_draft_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: CallReserve,
+    attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]], body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[Bytes,
+    Bytes]) -> Result[DraftedCall, DraftRefusal] {
     // These synchronous scopes cannot lose task room between admission and use.
     // Refund the admission before encoding, so frame bytes come from the head.
     let admitted = bound bytes grant.retained {
@@ -205,7 +226,7 @@ fn metered_draft(db: Db, complete: Completion, ci: CallInfo, plan: Plan, grant: 
         return Error(AdmissionBytes(problem))
     }
     let metered = bound steps grant.steps {
-        draft_call(db, complete, ci, plan, attempt, pins, body)
+        draft_call_with(db, complete, ci, plan, attempt, pins, body)
     }
     match take metered {
         Error(limit) => Error(DraftStopped(OutOfSteps(limit.steps))),
@@ -306,14 +327,13 @@ fn look_attempt[E: inert, R](s: Snapshot, steps: Option[u64], env: E, body: fn(T
     let observed_info: core.Cell[bool] = cell.new(false)
     let caught = isolate(fn() -> Result[R, OutOfTime] {
         let perform = scoped fn() -> R {
-            let registry = indexes.empty_index_registry()
-            let scope = txn.TxViews(bank: None, base: view s.roots, indexes: view registry,
-                reads: Some(view reads), issued: view issued, observed_info: view observed_info,
-                attempt: view attempt, pins: view pins)
+            let scope = txn.TxViews(bank: None, base: view s.roots, reads: Some(view reads),
+                issued: view issued, observed_info: view observed_info, attempt: view attempt,
+                pins: view pins)
             let start = txn.TxStart(store: types.StoreKey(hi: s.store.hi, lo: s.store.lo), ids: 0,
                 resident: 0, retain_old: false, journaled: false, limits: types.default_limits())
-            let tx = Tx(inner: txn.begin_tx(scope, s.bases, start), info: CallInfo(id: CallId(
-                store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0))
+            let tx = Tx(inner: txn.begin_tx(scope, s.bases, start), indexes: None, info: CallInfo(
+                id: CallId(store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0))
             body(tx, env)
         }
         match steps {
@@ -352,22 +372,28 @@ fn draft_body[R, A](db: Db, registry: indexes.IndexRegistry, head: pages.Head, c
     keep_reply: Option[fn(A) -> bool], reads: Option[View[core.Log[Read]]], issued: core.Cell[u64],
     attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
     format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Finished[R, A] {
-    draft_at(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered, registry,
-        head.roots, head.bank, ci, keep_reply, reads, issued, attempt, pins, body)
+    draft_with(tx_start(db), pages.holder_bases(db.holders), db.accounting.tiered, registry,
+        head.roots, head.bank, ci, keep_reply, reads, issued, attempt, pins, scoped fn(
+        mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+        apply_body(mut draft, writes, body)
+    })
 }
 
-fn draft_at[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
+fn draft_with[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
     registry: indexes.IndexRegistry, base: pages.Roots, bank: head_directory.Bank, ci: CallInfo,
     keep_reply: Option[fn(A) -> bool], reads: Option[View[core.Log[Read]]], issued: core.Cell[u64],
     attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
-    format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Finished[R, A] {
+    format.TieredFrame]], body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A]) ->
+    Finished[R, A] {
     let observed_info: core.Cell[bool] = cell.new(false)
-    let scope = txn.TxViews(bank: Some(view bank), base: view base, indexes: view registry,
-        reads: reads, issued: view issued, observed_info: view observed_info, attempt: view attempt,
+    let scope = txn.TxViews(bank: Some(view bank), base: view base, reads: reads,
+        issued: view issued, observed_info: view observed_info, attempt: view attempt,
         pins: view pins)
-    let mut tx = Tx(inner: txn.begin_tx(scope, bases, start), info: ci)
-    let outcome = body(mut tx)
-    let Tx(inner: take state, ..) = take tx
+    let writes = write_index_service(registry)
+    let mut draft = BodyDraft(state: Some(txn.begin_tx(scope, bases, start)), info: ci)
+    let outcome = body(mut draft, writes)
+    let BodyDraft(state: take completed, ..) = take draft
+    let state = option.unwrap(take completed)
     match txn.finish_body(take state, take outcome, keep_reply, base, start.resident, tiered_bytes,
         if let Some(_) = attempt {
         true
@@ -387,5 +413,8 @@ fn draft_at[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u64,
 fn stage[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
     attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[pager.TieredCacheKey, Arc[
     format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Stage[R, A] {
-    stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, body)
+    stage_with(mut db, i, wall, steps, keep_reply, false, attempt, pins, scoped fn(
+        mut draft: BodyDraft, writes: WriteIndexes) -> Result[R, A] {
+        apply_body(mut draft, writes, body)
+    })
 }

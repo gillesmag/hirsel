@@ -220,8 +220,8 @@ fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: L
     let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
     let mut key = failure_result_from_rep(catalog.prefixed(row.id, 8, tail))?
     std.codec.encode_key(row.key, id, mut key)
-    failure_result_from_rep(txn.put_impl(mut tx.inner, row.id, row.readers.current,
-        row.readers.codec, registered, take key, v, tail, point_event))
+    failure_result_from_rep(put_indexed(mut tx, row.id, row.readers.current, row.readers.codec,
+        registered, take key, v, tail))
 }
 
 pub fn seq_replace[V](mut tx: Tx, t: SeqTable[V], id: u64, v: V) -> Result[bool, Error] {

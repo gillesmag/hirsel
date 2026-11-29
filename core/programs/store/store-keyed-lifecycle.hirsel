@@ -119,8 +119,8 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
 fn commit_clock_floor(mut db: Db, at: u64) -> Result[(), Error] waits {
     if at > pages.holder_heads(db.holders)[0].at {
         let keep: Option[fn(Error) -> bool] = None
-        let outcome = store_body_at_with(mut db, 0, at, None, keep, true, scoped fn(mut _tx: Tx) ->
-            Result[(), Error] {
+        let outcome = store_body_at_with(mut db, 0, at, None, keep, true, scoped fn(
+            mut _draft: BodyDraft, _writes: WriteIndexes) -> Result[(), Error] {
             Ok(())
         })?
         match take outcome {

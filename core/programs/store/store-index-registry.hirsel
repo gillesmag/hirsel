@@ -23,8 +23,12 @@ pub opaque type IndexRegistration: send {
     index: RegisteredIndex
 }
 
+pub opaque type IndexRows: send {
+    entries: Map[(u32, u32, u16), RegisteredIndex]
+}
+
 pub opaque type IndexRegistry: send {
-    entries: Map[(u32, u32, u16), RegisteredIndex],
+    rows: IndexRows,
     next_ordinal: u64,
     verifying: bool,
     // Each Log the declaration keeps to its newest n (§14.4a), by id.
@@ -32,7 +36,8 @@ pub opaque type IndexRegistry: send {
 }
 
 pub fn empty_index_registry() -> IndexRegistry {
-    IndexRegistry(entries: map.new(), next_ordinal: 0, verifying: false, retention: map.new())
+    IndexRegistry(rows: IndexRows(entries: map.new()), next_ordinal: 0, verifying: false,
+        retention: map.new())
 }
 
 pub fn entry_key_end[J](key: std.codec.Key[J]) -> own[send] fn(Bytes) -> Result[u64,
@@ -60,7 +65,7 @@ fn register_index(mut registry: IndexRegistry, take schema_binding: IndexRegistr
     let key = (table_id, bound_index.id, bound_index.schema)
     bound_index.ordinal = registry.next_ordinal
     registry.next_ordinal += 1
-    map.insert(mut registry.entries, key, take bound_index)
+    map.insert(mut registry.rows.entries, key, take bound_index)
 }
 
 pub fn unique_owner_end(raw: Bytes) -> Result[u64, types.Failure] {
@@ -601,8 +606,12 @@ fn register_bindings(mut registry: IndexRegistry, take bindings: IndexBindings) 
     }
 }
 
-pub fn registered_index(registry: IndexRegistry, table_id: u32, schema: u16, record: Catalog) ->
-    Option[View[RegisteredIndex]] in registry {
+pub fn write_rows(registry: IndexRegistry) -> View[IndexRows] in registry {
+    view registry.rows
+}
+
+pub fn registered_index(registry: IndexRows, table_id: u32, schema: u16, record: Catalog) -> Option[
+    View[RegisteredIndex]] in registry {
     if let Some(held) = map.get(registry.entries, (table_id, record.id, schema)) {
         if matches_record(held, record) {
             return Some(held)
@@ -621,7 +630,7 @@ pub fn bound_extractor(owner: IndexOwner, record: Catalog) -> Option[View[
 pub fn walk_extractor(owner: IndexOwner, record: Catalog, report: bool) -> Option[View[
     RegisteredIndex]] in owner {
     let verifying = report && owner.registry.verifying
-    for ((table_id, index_id, _), held) in owner.registry.entries {
+    for ((table_id, index_id, _), held) in owner.registry.rows.entries {
         if table_id == record.owner && index_id == record.id && held.key == record.key &&
             (held.by == record.by || verifying) {
             return Some(held)

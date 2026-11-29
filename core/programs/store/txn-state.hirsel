@@ -18,7 +18,6 @@ fn newest_layer(below: List[Arc[pages.Staged]], streams: bool, key: Bytes) -> Op
 
 pub opaque scoped type TxState[Event: inert + shareable + send] {
     store: types.StoreKey,
-    indexes: View[indexes.IndexRegistry],
     base: View[pages.Roots],
     roots: Option[pages.Roots],
     base_collection: Option[TxCollection],
@@ -848,7 +847,6 @@ pub fn fetch_logical[Event: inert + shareable + send](tx: TxState[Event], take k
 pub scoped type TxViews[Event: inert + shareable + send] {
     bank: Option[View[head_directory.Bank]],
     base: View[pages.Roots],
-    indexes: View[indexes.IndexRegistry],
     reads: Option[View[core.Log[Event]]],
     issued: View[core.Cell[u64]],
     observed_info: View[core.Cell[bool]],
@@ -872,9 +870,9 @@ pub fn begin_tx[Event: inert + shareable + send](scope: TxViews[Event], bases: p
     } else {
         (None, pages.NO_FRAME_TAIL)
     }
-    TxState(store: start.store, indexes: scope.indexes, base: scope.base, roots: None,
-        base_collection: None, bank: scope.bank, bases: pages.share_tail_bases(bases),
-        ids: start.ids, private_from: int.saturating_add(start.ids, 1), resident: start.resident,
+    TxState(store: start.store, base: scope.base, roots: None, base_collection: None,
+        bank: scope.bank, bases: pages.share_tail_bases(bases), ids: start.ids,
+        private_from: int.saturating_add(start.ids, 1), resident: start.resident,
         retain_old: start.retain_old, frame_tail: frame_tail, reads: scope.reads,
         issued: scope.issued, observed_info: scope.observed_info, attempt: scope.attempt,
         pins: scope.pins, refusal: None, index_conflict: None, drift: None,
@@ -888,13 +886,12 @@ pub fn fork_tx[Event: inert + shareable + send](tx: TxState[Event]) -> TxState[E
         Some(held) => Some(TieredWrites(rows: std.omap.snapshot(held.rows), ids: held.ids)),
         None => None,
     }
-    TxState(store: tx.store, indexes: tx.indexes, base: tx_roots(tx), roots: None,
-        base_collection: None, bank: tx.bank, bases: pages.share_tail_bases(tx.bases), ids: tx.ids,
-        private_from: tx.private_from, resident: tx.resident, retain_old: tx.retain_old,
-        frame_tail: tx.frame_tail, reads: tx.reads, issued: tx.issued,
-        observed_info: tx.observed_info, attempt: tx.attempt, pins: tx.pins, refusal: tx.refusal,
-        index_conflict: clone(tx.index_conflict), drift: None, frame_bytes: tx.frame_bytes,
-        limits: tx.limits, wrote: tx.wrote, ops: pages.empty_ops(),
+    TxState(store: tx.store, base: tx_roots(tx), roots: None, base_collection: None, bank: tx.bank,
+        bases: pages.share_tail_bases(tx.bases), ids: tx.ids, private_from: tx.private_from,
+        resident: tx.resident, retain_old: tx.retain_old, frame_tail: tx.frame_tail,
+        reads: tx.reads, issued: tx.issued, observed_info: tx.observed_info, attempt: tx.attempt,
+        pins: tx.pins, refusal: tx.refusal, index_conflict: clone(tx.index_conflict), drift: None,
+        frame_bytes: tx.frame_bytes, limits: tx.limits, wrote: tx.wrote, ops: pages.empty_ops(),
         tiered_writes: take tiered_writes, view_tree: cell.new(share_tx_view(tx.view_tree)),
         stream_ops: pages.empty_ops(), keyed: None, extra_bytes: tx.extra_bytes, below: clone(
         tx.below), own: 0, rows: tx.rows, cell_rows: tx.cell_rows, trim_rows: tx.trim_rows,

@@ -89,10 +89,9 @@ pub fn sweep_expired(mut db: Db, limits: Limits) -> Result[Swept, Error] waits {
     let settled = store_body_at(mut db, 0u64, now, None, no_reply, scoped fn(mut tx: Tx) -> Result[
         (), Error] {
         for row in due {
-            let indexes = failure_result_from_rep(txn.bound_indexes(tx.inner, row.table,
-                row.schema))?
-            if !failure_result_from_rep(txn.delete_impl(mut tx.inner, row.table, row.schema,
-                indexes, row.primary, point_event))? {
+            let indexes = failure_result_from_rep(declared_indexes(tx, row.table, row.schema))?
+            if !failure_result_from_rep(remove_indexed(mut tx, row.table, row.schema, indexes,
+                row.primary))? {
                 return Error(expiry_drift(mut tx, row.table)?)
             }
         }

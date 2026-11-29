@@ -22,9 +22,9 @@ fn take_drift[Event: inert + shareable + send](mut tx: TxState[Event]) -> Option
     Some((take name, take evidence))
 }
 
-fn registered_index[Event: inert + shareable + send](tx: TxState[Event], table_id: u32, schema: u16,
-    record: indexes.Catalog) -> Result[View[indexes.RegisteredIndex], types.Failure] in tx {
-    match indexes.registered_index(tx.indexes, table_id, schema, record) {
+fn registered_index(registry: indexes.IndexRows, table_id: u32, schema: u16,
+    record: indexes.Catalog) -> Result[View[indexes.RegisteredIndex], types.Failure] in registry {
+    match indexes.registered_index(registry, table_id, schema, record) {
         Some(held) => Ok(held),
         None => Error(Stale(table_id)),
     }
@@ -171,9 +171,8 @@ fn apply_edits[Event: inert + shareable + send](mut tx: TxState[Event],
 // a delete and put are emitted only for distinct keys. Each planned edit can
 // therefore check the original op table while carrying the cumulative frame size.
 // A returned Error leaves all roots, accounting and issued IDs untouched.
-pub fn put_impl[Event: inert + shareable + send, V](mut tx: TxState[Event], id: u32, schema: u16,
-    codec: std.codec.Codec[V], bound_records: List[(u64, indexes.Catalog)], take p: Bytes, v: V,
-    tail: bool, point_event: fn(take Bytes) -> Event) -> Result[(), types.Failure] {
+pub fn encoded_row[V](schema: u16, codec: std.codec.Codec[V], v: V) -> Result[Bytes,
+    types.Failure] {
     // The schema tag and the codec's least length, so a fixed-width value encodes without growing.
     let mut raw: Bytes = list.new()
     let least = 2 + std.codec.least(codec)
@@ -185,6 +184,13 @@ pub fn put_impl[Event: inert + shareable + send, V](mut tx: TxState[Event], id: 
     types.capacity(bytebuf.try_reserve_hint(mut raw, least, hint))?
     types.capacity(format.le(mut raw, int.widen(schema), 2))?
     std.codec.encode(codec, v, mut raw) ?=> |_| Limit(Value)
+    Ok(take raw)
+}
+
+pub fn put_encoded[Event: inert + shareable + send](mut tx: TxState[Event],
+    registry: indexes.IndexRows, id: u32, schema: u16, bound_records: List[(u64, indexes.Catalog)],
+    take p: Bytes, take raw: Bytes, tail: bool, point_event: fn(take Bytes) -> Event) -> Result[(),
+    types.Failure] {
     let mut frame = put_frame(tx, p, raw, tx.frame_bytes)?
     if list.len(bound_records) == 0 {
         apply_put(mut tx, take p, take raw, tail)?
@@ -195,7 +201,7 @@ pub fn put_impl[Event: inert + shareable + send, V](mut tx: TxState[Event], id: 
                 rest: list.new())
             let primary = list.slice(p, 4, list.len(p))
             for (_, ix) in bound_records {
-                let bound_index = registered_index(tx, id, schema, ix)?
+                let bound_index = registered_index(registry, id, schema, ix)?
                 let incoming = indexes.extract_row(bound_index, raw, primary)?
                 if list.len(incoming.payload) > tx.limits.value {
                     return Error(Limit(Value))
@@ -246,12 +252,13 @@ pub fn put_impl[Event: inert + shareable + send, V](mut tx: TxState[Event], id: 
 
 // Every index on table `table_id`, with the extractors bound for value
 // schema `schema`, in declaration order.
-pub fn bound_indexes[Event: inert + shareable + send](tx: TxState[Event], table_id: u32,
-    schema: u16) -> Result[List[(u64, indexes.Catalog)], types.Failure] {
+pub fn bound_indexes[Event: inert + shareable + send](tx: TxState[Event],
+    registry: indexes.IndexRows, table_id: u32, schema: u16) -> Result[List[(u64, indexes.Catalog)],
+    types.Failure] {
     let records = indexes.index_catalog_in(tx_roots(tx).catalog, table_id)?
     let mut bound_records: List[(u64, indexes.Catalog)] = list.new()
     for take record in take records {
-        let bound_index = registered_index(tx, table_id, schema, record)?
+        let bound_index = registered_index(registry, table_id, schema, record)?
         list.push(mut bound_records, (indexes.ordinal(bound_index), take record))
     }
     list.sort(mut bound_records, fn(a: (u64, indexes.Catalog), b: (u64, indexes.Catalog)) -> Order {
@@ -262,9 +269,10 @@ pub fn bound_indexes[Event: inert + shareable + send](tx: TxState[Event], table_
 
 // `schema` is the table's current value schema, which names the extractors
 // bound for it. The expiry sweep deletes through here by table id (§1.2).
-pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event], table_id: u32,
-    schema: u16, bound_records: List[(u64, indexes.Catalog)], key: Bytes, point_event: fn(
-    take Bytes) -> Event) -> Result[bool, types.Failure] {
+pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event],
+    registry: indexes.IndexRows, table_id: u32, schema: u16, bound_records: List[(u64,
+    indexes.Catalog)], key: Bytes, point_event: fn(take Bytes) -> Event) -> Result[bool,
+    types.Failure] {
     let p = catalog.logical_key(table_id, key)?
     if list.len(bound_records) == 0 {
         let Some(refund) = delete_refund(tx, p)? else {
@@ -280,22 +288,22 @@ pub fn delete_impl[Event: inert + shareable + send](mut tx: TxState[Event], tabl
         let Some(old) = transaction_row(tx, p)? else {
             return Ok(false)
         }
-        plan_delete(tx, table_id, schema, bound_records, p, old)?
+        plan_delete(tx, registry, table_id, schema, bound_records, p, old)?
     }
     apply_delete_plan(mut tx, take p, take plan, false, point_event)?
     Ok(true)
 }
 
-pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], table_id: u32, schema: u16,
-    bound_records: List[(u64, indexes.Catalog)], p: Bytes, old: Bytes) -> Result[indexes.DeletePlan,
-    types.Failure] {
+pub fn plan_delete[Event: inert + shareable + send](tx: TxState[Event], registry: indexes.IndexRows,
+    table_id: u32, schema: u16, bound_records: List[(u64, indexes.Catalog)], p: Bytes,
+    old: Bytes) -> Result[indexes.DeletePlan, types.Failure] {
     let key = list.slice(p, 4, list.len(p))
     let mut frame = tx.frame_bytes
     let refund = row_refund(tx, p, old)
     let mut pending = indexes.IndexEdits(probes: list.new(), drift: None, first: None,
         rest: list.new())
     for (_, ix) in bound_records {
-        let bound_index = registered_index(tx, table_id, schema, ix)?
+        let bound_index = registered_index(registry, table_id, schema, ix)?
         let removed = indexes.extract_row(bound_index, old, key)?
         if let Groups(encoding) = indexes.catalog_index(ix)?.shape {
             plan_aggregate_edit(tx, mut pending, mut frame, ix, encoding, key, Some(take removed),

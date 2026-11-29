@@ -218,14 +218,14 @@ fn blob_put[K](mut tx: Tx, b: Blobs[K], take key: Bytes, payload: Bytes) -> Resu
     }
     let none: List[(u64, indexes.Catalog)] = list.new()
     let tail = blob_tail(tx)
-    failure_result_from_rep(txn.put_impl(mut tx.inner, b.binding.id, b.binding.readers.current,
-        b.binding.readers.codec, none, take key, payload, tail, point_event))
+    failure_result_from_rep(put_indexed(mut tx, b.binding.id, b.binding.readers.current,
+        b.binding.readers.codec, none, take key, payload, tail))
 }
 
 fn blob_remove[K](mut tx: Tx, b: Blobs[K], key: Bytes) -> Result[bool, Error] {
     let none: List[(u64, indexes.Catalog)] = list.new()
-    failure_result_from_rep(txn.delete_impl(mut tx.inner, b.binding.id, b.binding.readers.current,
-        none, list.slice(key, 4, list.len(key)), point_event))
+    failure_result_from_rep(remove_indexed(mut tx, b.binding.id, b.binding.readers.current, none,
+        list.slice(key, 4, list.len(key))))
 }
 
 fn blob_lists[K](tx: Tx, b: Blobs[K]) -> Result[BlobLists, Error] {

@@ -639,23 +639,6 @@ pub fn untried(take complete: Completion) -> Pending {
     Pending(completion: take complete)
 }
 
-pub fn serve[E: inert](mut db: Db, take complete: Completion, plan: Plan, env: E, body: fn(mut Tx,
-    E) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
-    serve_before(journal_poll(mut db))?
-    serve_before(healthy(db))?
-    registered_completion(db, complete)?
-    let wall = host.wall_ms(db.clock)
-    let Some(grant) = call_reserves(plan) else {
-        return Error(Before(Limit(Transaction), None))
-    }
-    let first = txn.CallRun(id: None, attempts: 0, pins: pager.empty_tiered_pins(call_pin_root(db,
-        0), pager.pin_partition(db.pager)), pending: None, crowded: false)
-    drive_served(mut db, take complete, plan, grant, wall, take first, scoped fn(mut tx: Tx) ->
-        Result[Bytes, Bytes] {
-        body(mut tx, env)
-    })
-}
-
 fn finish_served(mut db: Db, take pending_run: Pending, take staged: Ran[Bytes, ServeReply],
     retry: bool) -> Result[Served, ServeError] waits {
     let ready = serve_before(settle_and_wait(mut db, 0, take staged))?
@@ -722,14 +705,16 @@ pub fn conclude(mut db: Db, take pending_run: Pending, take output: Bytes, reser
     let credit = keyed_completion_credit(db, pending_run.completion)
     let streams_max = db.call_streams.streams_max
     let draft = stage_with(mut db, 0, now, None, keep, false, attempt, no_pins, scoped fn(
-        mut tx: Tx) -> Result[Bytes, ServeReply] {
-        let held: Bytes = clone(output)
-        let moved = take held
-        match save_reply(mut tx, pending_run.completion, output, credit, streams_max) {
-            Ok(()) => Ok(take moved),
-            Error(Full(Allocation(problem))) => Error(BodyStop(OutOfBytes(problem))),
-            Error(take problem) => Error(StoreFailure(take problem)),
-        }
+        mut draft: BodyDraft, writes: WriteIndexes) -> Result[Bytes, ServeReply] {
+        apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+            let held: Bytes = clone(output)
+            let moved = take held
+            match save_reply(mut tx, pending_run.completion, output, credit, streams_max) {
+                Ok(()) => Ok(take moved),
+                Error(Full(Allocation(problem))) => Error(BodyStop(OutOfBytes(problem))),
+                Error(take problem) => Error(StoreFailure(take problem)),
+            }
+        })
     })
     match take draft {
         Ran(take staged) => finish_served(mut db, take pending_run, take staged, true),
@@ -771,6 +756,15 @@ pub fn run_with_reply[E: inert, R, A](mut db: Db, steps: Option[u64], keep_reply
 
 fn run_on_with_reply[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply: Option[fn(A) ->
     bool], body: scoped[view] fn(mut Tx) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+    run_draft_on(mut db, b, steps, keep_reply, scoped fn(mut draft: BodyDraft,
+        writes: WriteIndexes) -> Result[R, A] {
+        apply_body(mut draft, writes, body)
+    })
+}
+
+fn run_draft_on[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply: Option[fn(A) -> bool],
+    body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A]) -> Result[Outcome[R, A],
+    Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     let i = branch_index(db, b)?
@@ -781,7 +775,8 @@ fn run_on_with_reply[R, A](mut db: Db, b: Branch, steps: Option[u64], keep_reply
             return Error(Missing("steps"))
         }
     }
-    store_body_on(mut db, i, steps, keep_reply, body)
+    let wall = host.wall_ms(db.clock)
+    store_body_at_with(mut db, i, wall, steps, keep_reply, false, body)
 }
 
 // The store's own bodies, which read no Tiered row, run here unbounded.
@@ -838,16 +833,18 @@ fn maybe_checkpoint(mut db: Db) -> Result[(), Error] waits {
 
 fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_reply: Option[fn(A) ->
     bool], force_frame: bool, attempt: Option[core.Cell[pager.TieredTouchSet]], pins: Map[
-    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut Tx) -> Result[R,
-    A]) -> Stage[R, A] {
+    pager.TieredCacheKey, Arc[format.TieredFrame]], body: scoped[view] fn(mut BodyDraft,
+    WriteIndexes) -> Result[R, A]) -> Stage[R, A] {
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let ci = call_info(db.store, pages.holder_heads(db.holders)[i].id, pages.holder_heads(
         db.holders)[i].head + 1, wall, pages.holder_heads(db.holders)[i].at)
     let caught = isolate(fn() -> Result[Finished[R, A], OutOfTime] {
         let perform = scoped fn() -> Finished[R, A] {
-            let mut staged = draft_body(db, indexes.index_registry(db.indexes), pages.holder_heads(
-                db.holders)[i], ci, keep_reply, Some(view reads), issued, attempt, pins, body)
+            let mut staged = draft_with(tx_start(db), pages.holder_bases(db.holders),
+                db.accounting.tiered, indexes.index_registry(db.indexes), pages.holder_heads(
+                db.holders)[i].roots, pages.holder_heads(db.holders)[i].bank, ci, keep_reply, Some(
+                view reads), issued, attempt, pins, body)
             match prepare_writer_pages(db, pages.holder_heads(db.holders)[i].roots, issued, attempt,
                 pins, mut staged) {
                 Ok(()) => (),
@@ -1021,7 +1018,7 @@ fn writable[K, V](tx: Tx, t: Table[K, V]) -> Result[List[(u64, indexes.Catalog)]
     }
     failure_result_from_rep(catalog.readable(txn.tx_roots(tx.inner), t.catalog_key, t.catalog_page,
         t.id))?
-    failure_result_from_rep(txn.bound_indexes(tx.inner, t.id, t.readers.current))
+    failure_result_from_rep(declared_indexes(tx, t.id, t.readers.current))
 }
 
 /// Borrow the stored schema tag and codec bytes, including any staged write.
@@ -1433,15 +1430,14 @@ pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error] {
     let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
     let mut p = failure_result_from_rep(catalog.prefixed(t.id, 8, tail))?
     std.codec.encode_key(t.key, k, mut p)
-    failure_result_from_rep(txn.put_impl(mut tx.inner, t.id, t.readers.current, t.readers.codec,
-        indexes, take p, v, tail, point_event))
+    failure_result_from_rep(put_indexed(mut tx, t.id, t.readers.current, t.readers.codec, indexes,
+        take p, v, tail))
 }
 
 pub fn delete[K, V](mut tx: Tx, t: Table[K, V], k: K) -> Result[bool, Error] {
     let indexes = check_table_write(tx, t)?
     let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
-    failure_result_from_rep(txn.delete_impl(mut tx.inner, t.id, t.readers.current, indexes, key,
-        point_event))
+    failure_result_from_rep(remove_indexed(mut tx, t.id, t.readers.current, indexes, key))
 }
 
 type OldAccount {

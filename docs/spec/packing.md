@@ -915,6 +915,15 @@ mode. A query captures the selected function, caller mode, handle projection, or
 slot declarations and their selectors. Slot names and schemas come from the same
 registration that supplied the key. Store handles and grants enter at invocation.
 
+A transaction or fenced body borrows the Store attempt's draft exclusively.
+The draft holds its row state and call information. The Store lends index
+operations as a separate read-only input to the adapter. The mutable operand
+has no reference to the registry, its entries or its operations. The Store
+that owns the registry checks declarations and maintains indexes synchronously
+under the attempt's bounds. A normal return, including a typed error, gives
+the row state back to Store. A language failure unwinds the attempt. The Store
+driver retains its read log and attempt cells through that unwind.
+
 The activation moves each live capture once. Native field placement, variant tags
 and element strides follow the closed type's target layout. A private bound table owns
 its image through invocation and capture cleanup. Its own image backs a same-image

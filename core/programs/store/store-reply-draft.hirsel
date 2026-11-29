@@ -45,10 +45,21 @@ fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, credit: Option[fo
     failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))
 }
 
-fn stage_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[format.KeyedCredit],
-    streams_max: u64, body: scoped[view] fn(mut Tx) -> Result[Bytes, Bytes]) -> Result[Bytes,
+fn stage_reply(mut draft: BodyDraft, writes: WriteIndexes, complete: Completion, reply_max: u64,
+    credit: Option[format.KeyedCredit], streams_max: u64, body: scoped[view] fn(mut BodyDraft,
+    WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Bytes, ServeReply] {
+    let returned: core.Cell[Option[Result[Bytes, Bytes]]] = cell.new(Some(body(mut draft, writes)))
+    apply_body(mut draft, writes, scoped fn(mut tx: Tx) -> Result[Bytes, ServeReply] {
+        let Some(take answer) = cell.replace(returned, None) else {
+            fail("store: a staged reply is saved once")
+        }
+        save_staged_reply(mut tx, complete, reply_max, credit, streams_max, take answer)
+    })
+}
+
+fn save_staged_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[
+    format.KeyedCredit], streams_max: u64, take returned: Result[Bytes, Bytes]) -> Result[Bytes,
     ServeReply] {
-    let returned = body(mut tx)
     if let Some(problem) = txn.take_tx_refusal(mut tx.inner) {
         return Error(BodyStop(OutOfBytes(problem)))
     }
