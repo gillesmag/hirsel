@@ -176,12 +176,12 @@ pub fn replace_head(mut held: HolderTable, slot: u64, take roots: Roots, head: u
 }
 
 pub fn commit_roots(mut held: HolderTable, slot: u64, take roots: Roots, take bank: Option[
-    head_directory.Bank], old_keyed_bytes: u64, keyed_bytes: u64) {
+    head_directory.Replacement], old_keyed_bytes: u64, keyed_bytes: u64) {
     let PageRoots(collections: take collections, streams: take streams, catalog: take catalog,
         keyed: take keyed) = take roots
     if let Some(take prepared) = take bank {
         held.heads[slot].roots.collections = take collections
-        install_bank(mut held, slot, take prepared)
+        install_replacement(mut held, slot, take prepared)
     }
     install_page_tree(mut held.heads[slot].roots.streams, take streams)
     install_page_tree(mut held.heads[slot].roots.catalog, take catalog)
@@ -279,10 +279,15 @@ pub fn retire_bank(mut held: HolderTable, slot: u64) {
 }
 
 pub fn install_bank(mut held: HolderTable, slot: u64, take bank: head_directory.Bank) {
-    retire_bank(mut held, slot)
-    held.allocated_banks += head_directory.introduced(bank)
-    held.bank_credits += head_directory.reserved(bank)
-    held.heads[slot].bank = take bank
+    install_replacement(mut held, slot, head_directory.rebuilt(take bank))
+}
+
+fn install_replacement(mut held: HolderTable, slot: u64,
+    take replacement: head_directory.Replacement) {
+    held.bank_credits -= head_directory.reserved(held.heads[slot].bank)
+    held.allocated_banks -= head_directory.replace_bank(mut held.heads[slot].bank, take replacement)
+    held.allocated_banks += head_directory.introduced(held.heads[slot].bank)
+    held.bank_credits += head_directory.reserved(held.heads[slot].bank)
 }
 
 pub fn edit_head_bank[R](mut held: HolderTable, slot: u64, edit: scoped fn(mut head_directory.Bank,

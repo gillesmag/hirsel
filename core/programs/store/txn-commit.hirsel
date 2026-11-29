@@ -287,8 +287,8 @@ pub type BindingNumbers {
     more: List[u64]
 }
 
-pub type DirectoryEdit = KeepDirectory | RebuildDirectory(head_directory.Bank) | RebindDirectory(
-    BindingNumbers)
+pub type DirectoryEdit = KeepDirectory | ReplaceDirectory(head_directory.Replacement)
+    | RebindDirectory(BindingNumbers)
 
 pub type Ran[R, A, Info, Event] {
     value: Result[R, A],

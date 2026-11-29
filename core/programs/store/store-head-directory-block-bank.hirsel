@@ -215,6 +215,51 @@ pub fn release(take bank: Bank) -> u64 {
     }
 }
 
+pub opaque type Replacement = Rebuilt(Bank) | Patched(Bank)
+
+pub fn rebuilt(take bank: Bank) -> Replacement {
+    Rebuilt(take bank)
+}
+
+pub fn patched(take bank: Bank) -> Replacement {
+    Patched(take bank)
+}
+
+fn release_patched[I: plain + shareable + send](take old: Arc[BlockBank[I]], new: BlockBank[I]) ->
+    u64 {
+    let Ok(take owned) = arc.try_unwrap(take old) else {
+        return 0
+    }
+    let BlockBank(rows: take rows, leaves: take leaves, ..) = take owned
+    option.unwrap(charge.counted(bytes[BlockBank[I]])) + directory_blocks.release_replaced(
+        take rows, new.rows, option.unwrap(charge.counted(bytes[RowGroup[I]]))) +
+        directory_blocks.release_replaced(take leaves, new.leaves, leaf_group_bytes())
+}
+
+pub fn replace_bank(mut current: Bank, take replacement: Replacement) -> u64 {
+    match take replacement {
+        Rebuilt(take bank) => release(replace(mut current, take bank)),
+        Patched(take bank) => {
+            let old = replace(mut current, take bank)
+            match take old {
+                NarrowBlocks(take before) => {
+                    let NarrowBlocks(after) = view current else {
+                        fail("directory patch changed index width")
+                    }
+                    release_patched(take before, after)
+                },
+                WideBlocks(take before) => {
+                    let WideBlocks(after) = view current else {
+                        fail("directory patch changed index width")
+                    }
+                    release_patched(take before, after)
+                },
+                _ => fail("directory patch has no block bank"),
+            }
+        },
+    }
+}
+
 pub fn introduced(bank: Bank) -> u64 {
     match bank {
         NarrowBlocks(b) => b.introduced,

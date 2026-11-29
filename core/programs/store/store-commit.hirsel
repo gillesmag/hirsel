@@ -163,7 +163,7 @@ fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], match
     if let Some(roots) = draft.roots {
         // The final roots may contain same-stamp relocated bodies.
         if pages.data_row_count(draft.edits) != 0 {
-            draft.directory = RebuildDirectory(prepare_edited_bank(db, i, roots.collections.root,
+            draft.directory = ReplaceDirectory(prepare_edited_bank(db, i, roots.collections.root,
                 draft.edits, draft.first_stamp, matching_base)?)
         }
     }
@@ -309,7 +309,7 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
             db.holders)[i].roots.keyed)
         let count_bytes = manifest.keyed_root_record_bytes(candidate.keyed)
         let bank = match take directory {
-            RebuildDirectory(take built) => Some(take built),
+            ReplaceDirectory(take built) => Some(take built),
             _ => None,
         }
         pages.commit_roots(mut db.holders, i, take candidate, take bank, old_bytes, count_bytes)
