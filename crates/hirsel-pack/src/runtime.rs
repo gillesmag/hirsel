@@ -1,7 +1,7 @@
 //! Runtime `CodeOps` bridge joining `hirsel-core-rt` and `hirsel-code` (PACK-14).
 //!
 //! Manages host-issued `Loader` capability handles, reference-counted `Code[F]`
-//! handles (matching `CodeHeader { entry, descriptor }`), `CodeSlot[F]` handles,
+//! handles (matching `CodeHeader { code, descriptor }`), `CodeSlot[F]` handles,
 //! and thread-local `Worker` dispatch tables with borrow promotion for parked
 //! continuations and worker migration.
 
@@ -20,10 +20,12 @@ use hirsel_rt_kernel::code::CodeOps;
 use hirsel_rt_kernel::code::CodePin as RtPin;
 
 /// Dynamic `Code[F]` handle layout (bit 0 == 0).
-/// Offset 0 MUST be `entry` and offset 8 MUST be `descriptor` (matches `hirsel_core_rt::code_ops`).
+/// Offset 0 MUST be the code word and offset 8 MUST be `descriptor` (matches
+/// `hirsel_core_rt::code_ops`). The code word is the distance from this header to the
+/// entry, as in a PROG-9 descriptor, so a call decodes either handle the same way.
 #[repr(C)]
 struct DynamicCode {
-    entry: usize,
+    code: usize,
     descriptor: usize,
     raw: RawCode,
 }
@@ -116,11 +118,14 @@ unsafe fn write_static_str(out_bytes: *mut u8, s: &'static str) {
 }
 
 fn alloc_dynamic_code(raw: RawCode) -> *mut u8 {
-    let handle = Arc::new(DynamicCode {
-        entry: raw.entry(),
+    let mut handle = Arc::new(DynamicCode {
+        code: 0,
         descriptor: raw.descriptor(),
         raw,
     });
+    let at = Arc::as_ptr(&handle).addr();
+    let header = Arc::get_mut(&mut handle).expect("a new handle has one owner");
+    header.code = hirsel_rt_kernel::code::code_word(at, header.raw.entry());
     let ptr = Arc::into_raw(handle).cast_mut().cast::<u8>();
     debug_assert_eq!(
         ptr.addr() & 1,
@@ -252,9 +257,9 @@ unsafe fn slot_activate(slot: *mut u8, expected: u64, code: *mut u8, out_version
     // SAFETY: `slot` is a live `DynamicSlot`.
     let slot = unsafe { &*slot.cast::<DynamicSlot>() };
     let raw = if code.addr() & 1 != 0 {
-        let desc = (code.addr() & !1) as *const usize;
-        // SAFETY: tagged static descriptor has `entry` at word 0.
-        let entry = unsafe { desc.read() };
+        let desc = (code.addr() & !1) as *const u8;
+        // SAFETY: a tagged handle names a live static descriptor.
+        let entry = unsafe { hirsel_rt_kernel::code::code_of(desc) };
         // SAFETY: the caller supplied a live Code. Only process-lifetime
         // descriptors receive the static tag when the handle is bound.
         unsafe { RawCode::static_entry(entry, desc.addr()) }

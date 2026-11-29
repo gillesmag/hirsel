@@ -103,6 +103,23 @@ pub fn pin_pc(pc: usize) -> Option<CodePin> {
     unsafe { (band.pin)(band.loader, pc) }
 }
 
+/// The code a `Code[F]` handle's target names. Word zero of a PROG-9 descriptor, and
+/// of a dynamic handle's header, is the distance from that word to the code.
+///
+/// # Safety
+/// `at` points to a live descriptor or dynamic handle header.
+#[inline]
+pub unsafe fn code_of(at: *const u8) -> usize {
+    // SAFETY: the caller supplies a readable code word.
+    at.addr().wrapping_add(unsafe { at.cast::<usize>().read() })
+}
+
+/// The code word for `entry` when stored at `at`: the inverse of [`code_of`].
+#[inline]
+pub fn code_word(at: usize, entry: usize) -> usize {
+    entry.wrapping_sub(at)
+}
+
 /// The image that owns a code address: the first 16 bytes of its module digest and the
 /// address's offset in the image's text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

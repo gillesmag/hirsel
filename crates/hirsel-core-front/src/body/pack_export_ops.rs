@@ -444,7 +444,8 @@ impl Cx<'_, '_, '_> {
                     self.consume(scratch.vals[i], n);
                 }
             }
-            // Entry pointer is word 0 at `(handle & !1)`.
+            // Word 0 at `(handle & !1)` is the distance from there to the entry, for a
+            // static descriptor and a dynamic handle alike.
             let handle_addr = self.address(
                 AddressBase::Value(callee_val),
                 &[],
@@ -477,7 +478,7 @@ impl Cx<'_, '_, '_> {
                 PlaceTy::Value(Ty::Ptr),
                 n,
             );
-            let entry_ptr = self.read_bits(entry_addr, Ty::Ptr, n);
+            let entry_ptr = self.callable_pointer(entry_addr, ReadMode::DescriptorCode, n);
 
             let dest = adapter_sig
                 .dest

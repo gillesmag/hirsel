@@ -291,13 +291,8 @@ pub(super) fn served(
             FencedAttempt => fenced as *const (),
             Query => query as *const (),
         };
-        let descriptor = ObserverDescriptor {
-            entry: thunk.addr(),
-            identity_len: 4,
-            revision: 0,
-            identity: *b"call\0\0\0\0",
-        };
-        let code = (&raw const descriptor).addr() | 1;
+        let descriptor = ObserverDescriptor::new(thunk.addr());
+        let code = (&raw const *descriptor).addr() | 1;
         let mut os = os_provider();
         let provider = os.provider();
         let grants = store_grants(&provider);

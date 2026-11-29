@@ -53,9 +53,7 @@ pub unsafe extern "C" fn hirsel_core_code_bind(descriptor: *const u8) -> *mut u8
         return ptr::null_mut();
     }
     // SAFETY: word zero of every PROG-9 descriptor is the distance to its code.
-    let entry = descriptor
-        .addr()
-        .wrapping_add(unsafe { descriptor.cast::<usize>().read() });
+    let entry = unsafe { hirsel_rt_kernel::code::code_of(descriptor) };
     let Some(band) = hirsel_rt_kernel::code::text(entry) else {
         for (_, band) in hirsel_rt_kernel::code::pools() {
             if (band.data_low..band.data_high).contains(&descriptor.addr()) {
@@ -264,7 +262,7 @@ unsafe fn descriptor_of(code: *mut u8) -> *const u8 {
     if code.addr() & 1 != 0 {
         (code.addr() & !1) as *const u8
     } else {
-        // Dynamic CodeHeader: offset 0 = entry, offset 8 = descriptor.
+        // Dynamic CodeHeader: offset 0 = distance to the entry, offset 8 = descriptor.
         // SAFETY: live dynamic `CodeHeader` has `descriptor` at word 1.
         unsafe { code.cast::<usize>().add(1).read() as *const u8 }
     }

@@ -37,14 +37,26 @@ fn secondary_loader() -> (&'static Loader, u64) {
     })
 }
 
-/// Static descriptor layout matching `hirsel_core_rt::code_ops` (tagged with bit 0 = 1)
-/// so a Rust ABI observer can be passed into compiled Hirsel code as a `Code[F]` handle.
+/// PROG-9 descriptor for the Rust ABI observer, with an empty revision carrier.
 #[repr(C, align(16))]
 struct ObserverDescriptor {
-    entry: usize,
-    identity_len: usize,
-    revision: usize,
-    identity: [u8; 8],
+    entry_offset: i64,
+    identity_len: u64,
+    revision_offset: i64,
+    revision_len: u64,
+}
+
+impl ObserverDescriptor {
+    fn new(entry: usize) -> Box<Self> {
+        let mut descriptor = Box::new(Self {
+            entry_offset: 0,
+            identity_len: 0,
+            revision_offset: std::mem::offset_of!(Self, revision_len) as i64,
+            revision_len: 0,
+        });
+        descriptor.entry_offset = entry.wrapping_sub((&raw const *descriptor).addr()) as i64;
+        descriptor
+    }
 }
 
 // ============================================================================
@@ -76,7 +88,10 @@ unsafe extern "C" fn observe_overlap_abi(
 #[test]
 fn law_1_overlapping_views_and_direct_result_place_on_both_backends() {
     let _alone = alone();
-    let (loader, _) = primary_loader();
+    let (loader, loader_id) = primary_loader();
+    static OBSERVER: OnceLock<Box<ObserverDescriptor>> = OnceLock::new();
+    let observer =
+        OBSERVER.get_or_init(|| ObserverDescriptor::new(observe_overlap_abi as *const () as usize));
 
     let src = r#"
 pub type Big {
@@ -93,6 +108,13 @@ pub fn overlap_sum(x: Big, y: Big) -> Big {
 pub fn probe_overlap(c: Code[fn(Big, Big) -> Big]) -> Big {
     let b = Big(a: 11, b: 22, c: 33, d: 44)
     c(b, b)
+}
+
+pub fn probe_slot(l: Loader, c: Code[fn(Big, Big) -> Big]) -> Big {
+    let b = Big(a: 11, b: 22, c: 33, d: 44)
+    let mut slot: CodeSlot[fn(Big, Big) -> Big] = code.slot(l)
+    let _ = result.unwrap(code.activate(mut slot, 0, c))
+    result.unwrap(code.dispatch(slot, b, b))
 }
 
 fn invoke[A, R](c: Code[fn(take A) -> R], take arg: A) -> R {
@@ -142,12 +164,18 @@ pub fn call_via_bind() -> Big {
 
         let compiled = compile_pack_module(
             src,
-            &["overlap_sum", "probe_overlap", "call_via_bind"],
+            &[
+                "overlap_sum",
+                "probe_overlap",
+                "probe_slot",
+                "call_via_bind",
+            ],
             backend,
         );
         loader.admit_module(&compiled.bytes).unwrap();
         let sum_code = compiled.load_raw(loader, "overlap_sum");
         let probe_code = compiled.load_raw(loader, "probe_overlap");
+        let slot_code = compiled.load_raw(loader, "probe_slot");
         let bind_code = compiled.load_raw(loader, "call_via_bind");
 
         type OverlapFn = unsafe extern "C" fn(
@@ -157,29 +185,13 @@ pub fn call_via_bind() -> Big {
             *const [u64; 4],
         ) -> u8;
         type ProbeFn = unsafe extern "C" fn(*mut Context, *mut [u64; 4], *const usize) -> u8;
+        type SlotFn = unsafe extern "C" fn(*mut Context, *mut [u64; 4], u64, *const usize) -> u8;
         type BindFn = unsafe extern "C" fn(*mut Context, *mut [u64; 4]) -> u8;
 
         let sum_fn: OverlapFn = unsafe { std::mem::transmute(sum_code.entry()) };
         let probe_fn: ProbeFn = unsafe { std::mem::transmute(probe_code.entry()) };
+        let slot_fn: SlotFn = unsafe { std::mem::transmute(slot_code.entry()) };
         let bind_fn: BindFn = unsafe { std::mem::transmute(bind_code.entry()) };
-
-        let desc = ObserverDescriptor {
-            entry: observe_overlap_abi as *const () as usize,
-            identity_len: 3,
-            revision: 0,
-            identity: *b"obs\0\0\0\0\0",
-        };
-        // Tagged static descriptor (bit 0 = 1) inside a `Code[F]` place word.
-        let obs_code_word: usize = (&raw const desc).addr() | 1;
-
-        // Real dynamic `Code[F]` place word for `overlap_sum` via `code.bind` layout.
-        let sum_desc = ObserverDescriptor {
-            entry: sum_code.entry(),
-            identity_len: 3,
-            revision: 0,
-            identity: *b"sum\0\0\0\0\0",
-        };
-        let sum_code_word: usize = (&raw const sum_desc).addr() | 1;
 
         let status = run_in_worker(1 << 20, |ctx| {
             // 1. Direct ABI harness -> compiled Hirsel `overlap_sum` with identical
@@ -194,6 +206,15 @@ pub fn call_via_bind() -> Big {
                 [22, 44, 66, 88],
                 "{backend:?}: direct overlap_sum value"
             );
+
+            // Bind the process-lifetime observer, then call it via a CodeSlot.
+            let desc = (&raw const **observer).cast();
+            let obs_code_word = unsafe { hirsel_core_rt::code::hirsel_core_code_bind(desc) }.addr();
+            assert_eq!(obs_code_word, desc.addr() | 1);
+            let mut slot_out = MaybeUninit::<[u64; 4]>::uninit();
+            let st = unsafe { slot_fn(ctx, slot_out.as_mut_ptr(), loader_id, &obs_code_word) };
+            assert_eq!(st, 0, "{backend:?}: probe_slot observer failed");
+            assert_eq!(unsafe { slot_out.assume_init() }, [22, 44, 66, 88]);
 
             // 2. Compiled Hirsel caller `probe_overlap` -> Rust observer:
             //    proves arg0 == arg1 (exact same caller place address, zero copy)
@@ -222,7 +243,24 @@ pub fn call_via_bind() -> Big {
 
             // 3. Compiled Hirsel caller -> compiled Hirsel loaded callee (`overlap_sum`).
             let mut loaded_out = MaybeUninit::<[u64; 4]>::uninit();
+            // The loader's descriptor holds the same distance the observer's does.
+            let sum_desc = sum_code.descriptor() as *const usize;
+            assert_eq!(
+                sum_desc.addr().wrapping_add(unsafe { sum_desc.read() }),
+                sum_code.entry(),
+                "{backend:?}: loaded descriptor code word"
+            );
+            let sum_handle =
+                unsafe { hirsel_core_rt::code::hirsel_core_code_bind(sum_desc.cast()) };
+            assert!(!sum_handle.is_null());
+            let sum_code_word = sum_handle.addr();
+            assert_eq!(
+                sum_code_word & 1,
+                0,
+                "{backend:?}: loaded handle is counted"
+            );
             let st3 = unsafe { probe_fn(ctx, loaded_out.as_mut_ptr(), &sum_code_word) };
+            unsafe { hirsel_core_rt::code::hirsel_core_code_drop(sum_handle) };
             assert_eq!(st3, 0, "{backend:?}: probe_overlap loaded callee failed");
             assert_eq!(unsafe { loaded_out.assume_init() }, [22, 44, 66, 88]);
 
@@ -237,6 +275,7 @@ pub fn call_via_bind() -> Big {
 
         drop(sum_code);
         drop(probe_code);
+        drop(slot_code);
         drop(bind_code);
         loader.reclaim().unwrap();
         assert_eq!(loader.installed(), 0, "{backend:?}: slab reclaimed");
