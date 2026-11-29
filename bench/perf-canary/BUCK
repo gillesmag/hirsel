@@ -20,6 +20,54 @@ genrule(
 )
 
 genrule(
+    name = "doc-image",
+    srcs = {
+        "programs": "//:fast-perf-canary-doc-libraries",
+        "bench/main.hirsel": "doc/main.hirsel",
+        "bench/hirsel.hcfg": "doc/hirsel.hcfg",
+        "hirsel.hcfg": "doc/workspace.hcfg",
+    },
+    cmd = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        cp -RL "$SRCDIR/programs/." "$work"
+        cp -RL "$SRCDIR/bench" "$SRCDIR/hirsel.hcfg" "$work"
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        "$(location :native-tools)/hirsel" build "$work/bench" --release \
+            --grant Clock --grant Stdout --dir . --set build.root_limit=268435456 \
+            --store "$work/store-cache" -o "$OUT"
+    """,
+    out = "doc-bench",
+    remote = True,
+)
+
+genrule(
+    name = "omap-image",
+    srcs = {"checkout": "//:fast-perf-canary-omap-sources"},
+    cmd = """
+        set -eu
+        work="$PWD/$OUT.work"
+        mkdir "$work"
+        trap 'rm -rf "$work"' EXIT
+        export XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        PYTHONPATH="$SRCDIR/checkout/core/tools" python3 -c '
+import os, sys
+from pathlib import Path
+from omap_bench import prepare_hirsel
+compiler, runtime, cc, work, output = map(lambda path: Path(path).resolve(), sys.argv[1:])
+binary = prepare_hirsel(compiler, runtime, work, "release", os.environ, cc=cc, grant=".", launcher=[])
+binary.rename(output)
+' "$(location :native-tools)/hirsel" \
+          "$(location //:fast-perf-canary-native-sources)/runtime.a" \
+          "$(location toolchains//:clang)/bin/hirsel-clang" "$work" "$OUT"
+    """,
+    out = "omap-bench",
+    remote = True,
+)
+
+genrule(
     name = "vector-image",
     srcs = {"source": "//:fast-perf-canary-vector-sources"},
     cmd = """
@@ -41,6 +89,8 @@ filegroup(
     name = "inputs",
     copy = False,
     srcs = {
+        "doc-bench": ":doc-image",
+        "omap-bench": ":omap-image",
         "probes.py": "probes.py",
         "rows.json": "rows.json",
         "vector-bench": ":vector-image",

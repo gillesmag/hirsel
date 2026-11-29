@@ -1,0 +1,93 @@
+fn line(out: Stdout, label: String, n: u64) waits {
+    let mut s = string.from(label)
+    string.push(mut s, " ")
+    string.push_uint(mut s, n, 10, 1, '0')
+    string.push(mut s, "\n")
+    result.unwrap(stdout.write(out, s))
+}
+
+fn repeated(item: String, n: u64) -> String {
+    let mut text = string.from("[")
+    for i in 0u64 .. n {
+        if i != 0 {
+            string.push(mut text, ",")
+        }
+        string.push(mut text, item)
+    }
+    string.push(mut text, "]")
+    take text
+}
+
+pub fn main(clock: Clock, out: Stdout, dir: Dir) -> Result[(), Exit] waits {
+    let item = "{\"id\":123456,\"status\":\"active\",\"price\":1999,\"tags\":[\"a\",\"b\"]}"
+    let source = repeated(item, 1000)
+    let catalog = result.unwrap(doc.from_json(source, Interop, doc.limits()))
+    let canonical = doc.canonical(catalog)
+    if list.len(canonical) != 35026 {
+        return Error(Exit(status: 9))
+    }
+    let mut gate = result.unwrap(host.open(dir, "gate", Read))
+    let mut byte: Bytes = list.with_capacity(1)
+    result.unwrap(stdout.write(out, "READY\n"))
+    if result.unwrap(host.read(mut gate, mut byte)) != 1 {
+        return Error(Exit(status: 7))
+    }
+    let mut hits = 0u64
+    let start = host.mono_ns(clock)
+    for _ in 0u64 .. 1000 {
+        if let Ok(()) = doc.check(doc.canonical(catalog)) {
+            hits += 1
+        }
+    }
+    let elapsed = host.mono_ns(clock) - start
+    let mut rendered = string.from("DONE ")
+    string.push_u64(mut rendered, hits)
+    string.push(mut rendered, " ")
+    string.push_u64(mut rendered, elapsed)
+    string.push(mut rendered, "\n")
+    result.unwrap(stdout.write(out, rendered))
+    list.clear(mut byte)
+    if result.unwrap(host.read(mut gate, mut byte)) != 1 {
+        return Error(Exit(status: 7))
+    }
+    line(out, "canonical_bytes", list.len(canonical))
+    let mut record = string.from("{\"id\":82,\"lines\":")
+    string.push(mut record, repeated(item, 40))
+    string.push(mut record, "}")
+    let d = result.unwrap(doc.from_json(record, Interop, doc.limits()))
+    let root = doc.root(d)
+    let cat = doc.root(catalog)
+    for _ in 0u64 .. 100000 {
+        if let Some(x) = doc.get(root, "id") {
+            hits += option.unwrap(doc.as_u64(x))
+        }
+    }
+    for _ in 0u64 .. 100000 {
+        if let Some(x) = result.unwrap(doc.pointer(cat, "/999/tags/1")) {
+            if doc.kind(x) == String {
+                hits += 1
+            }
+        }
+    }
+    for text in[record, source] {
+        let nested = string.starts_with(text, "{")
+        let path = if nested {
+            "/id"
+        } else {
+            "/999/tags/1"
+        }
+        for _ in 0u64 .. 100 {
+            region r {
+                let parsed = result.unwrap(std.json.parse(r, text))
+                if let Some(_) = std.json.pointer(parsed, path) {
+                    hits += 1
+                }
+            }
+        }
+    }
+    line(out, "checksum", hits)
+    if hits != 8301200 {
+        return Error(Exit(status: 9))
+    }
+    Ok(())
+}

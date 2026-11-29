@@ -8,12 +8,75 @@
     "profile": "release",
     "scope": "whole process including fixture setup and warmup",
     "unit": "dot product",
-    "argv": ["dot", "768", "1024", "64", "1", "simd"],
+    "argv": [
+      "dot",
+      "768",
+      "1024",
+      "64",
+      "1",
+      "simd"
+    ],
     "isa_cap": 3,
     "oracle": {
       "words": 64,
       "words_le_sha256": "daf1d8c904a0365138dbd89db5534b014cbb52997616e7f12d79c97f49568f09",
       "checksum": 4210319872
+    }
+  },
+  {
+    "id": "doc/check",
+    "probe": "doc",
+    "core": "A",
+    "deadline_s": 6,
+    "engine": "llvm",
+    "profile": "release",
+    "scope": "READY/DONE catalog checks",
+    "unit": "canonical check",
+    "image": "doc-bench",
+    "argv": [],
+    "operations": 1000,
+    "oracle": {
+      "done": 1000,
+      "bytes": 35026,
+      "checksum": 8301200
+    }
+  },
+  {
+    "id": "omap/insert",
+    "probe": "omap",
+    "core": "A",
+    "deadline_s": 10,
+    "group_deadline_s": 14,
+    "engine": "llvm",
+    "profile": "release",
+    "scope": "READY/DONE map work",
+    "unit": "inserted key",
+    "image": "omap-bench",
+    "argv": [
+      "insert"
+    ],
+    "operations": 100000,
+    "oracle": {
+      "done": 100000
+    }
+  },
+  {
+    "id": "omap/range",
+    "probe": "omap",
+    "core": "A",
+    "deadline_s": 10,
+    "group_deadline_s": 14,
+    "engine": "llvm",
+    "profile": "release",
+    "scope": "READY/DONE map work",
+    "unit": "visited row",
+    "image": "omap-bench",
+    "argv": [
+      "range"
+    ],
+    "operations": 50000,
+    "oracle": {
+      "done": 5000000000
     }
   }
 ]

@@ -77,6 +77,23 @@ def rust_build(registry, directory, profile, env, reuse=None):
              *flags, '-o', directory / 'omap'], directory / 'twin-build.log', env)
 
 
+def prepare_hirsel(compiler, runtime, directory, profile, env, *, cc, grant, launcher):
+    manifest = directory / 'inputs.json'
+    if not manifest.exists():
+        manifest.write_text(json.dumps(inputs(ROOT / 'core/programs/omap/main.hirsel')))
+    binary = directory / ('hirsel-' + profile)
+    backend = 'llvm' if profile == 'release' else 'cranelift'
+    argv = [*launcher, compiler, 'build', '--inputs', manifest,
+            '--entry', 'omap_bench@1/main/main', '--backend', backend, '--runtime', runtime,
+            '--cc', cc, '--grant', 'Stdout', '--grant', 'Clock', '--dir', grant,
+            '--debug-lines', 'on', '--store', directory / 'store', '--json', '-o', binary]
+    if profile == 'release':
+        # Keep the former 64 MiB default across all OMap workloads.
+        argv += ['--release', '--set', f'build.root_limit={64 << 20}']
+    command(argv, binary.with_name(binary.name + '-build.log'), env)
+    return binary
+
+
 def refusal(compiler, directory, env):
     manifest = directory / 'refused-inputs.json'
     manifest.write_text(json.dumps(inputs(ROOT / 'core/programs/omap/resource_refused.hirsel')))
@@ -242,7 +259,8 @@ def resident(pid):
 
 
 def measure(argv, directory, env, tag, expected, recording=False, host_directory=None,
-            events="instructions:u", before_phase=None, unshielded=False, deadline_s=None, phase=None):
+            events="instructions:u", before_phase=None, unshielded=False, deadline_s=None, phase=None,
+            *, canary=False):
     """Counters start after population; HWM resets to resident size at READY.
 
     The target reports its own monotonic operation duration. The post-DONE gate
@@ -263,8 +281,9 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
         os.mkfifo(path)
     gate = os.open(host / 'gate', os.O_RDWR)
     controls = [os.open(path, os.O_RDWR | os.O_NONBLOCK) for path in paths[1:]]
-    perf = work / ('perf.data' if recording else 'perf.tsv')
-    wait_load()
+    perf = work / ('perf.data' if recording else 'perf.csv' if canary else 'perf.tsv')
+    if not canary:
+        wait_load()
     ready = ''
     done = ''
     remainder = ''
@@ -275,12 +294,14 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
     timed_out = None
     killed_groups = []
     with (work / 'stderr').open('w') as err:
-        command_line = [ROOT / 'tools/capped']
-        if not unshielded:
+        command_line = [] if canary else [ROOT / 'tools/capped']
+        if not canary and not unshielded:
             command_line += ['taskset', '-c', '16']
         if use_perf:
             mode = (['record', '-e', 'instructions:u', '-c', '100000' if 'insert' in tag else '10000',
                      '--call-graph', 'fp'] if recording else ['stat', '-x', '\t', '-e', events])
+            if canary:
+                mode = ['stat', '--no-big-num', '--no-scale', '-x,', '-e', events]
             command_line += ['perf', *mode, '-D', '-1',
                              '--control=fifo:' + str(work / 'control') + ',' + str(work / 'ack'),
                              '-o', perf, '--']
@@ -293,7 +314,7 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
             return PhaseTimeout(phase_name, deadline_s, started)
 
         process = subprocess.Popen(list(map(str, command_line)), env=env, stdout=subprocess.PIPE,
-                                   stderr=err, start_new_session=True)
+                                   stderr=err, cwd=host.resolve() if canary else None, start_new_session=True)
         reader = OutputReader(process.stdout)
         try:
             ready = reader.readline(deadline_at, timeout_error)
@@ -305,7 +326,8 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
             if use_perf:
                 # Setup may finish at the end of capped's 100 ms CPU quota period.
                 # Both periods pass while the target is gated and counters are off.
-                time.sleep(0.2)
+                if not canary:
+                    time.sleep(0.2)
                 start_resident = resident(pid)
                 Path('/proc', str(pid), 'clear_refs').write_text('5\n')
                 counter_command(controls, 'enable', deadline_at, timeout_error)
@@ -334,17 +356,23 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
     counts = {}
     active = {}
     for line in raw.splitlines():
-        cols = line.split('\t')
+        cols = line.split(',' if canary else '\t')
         if len(cols) > 2 and cols[0].replace(',', '').isdigit():
+            if canary and cols[2] in counts:
+                counts[cols[2]] = None
+                continue
             counts[cols[2]] = int(cols[0].replace(',', ''))
             if len(cols) > 4 and cols[4]:
                 active[cols[2]] = float(cols[4])
-    instructions = next((int(line.split('\t')[0].replace(',', '')) for line in raw.splitlines()
-                         if '\tinstructions:u\t' in line and line.split('\t')[0].replace(',', '').isdigit()), None)
+    event = events if canary else 'instructions:u'
+    instructions = counts.get(event)
+    if canary and (not instructions or active.get(event) != 100 or set(counts) != {event}):
+        instructions = None
     ok = (code == 0 and match is not None and (expected is None or int(match[1]) == expected)
           and (not use_perf or recording or instructions is not None))
     row = dict(tag=tag, exit=code, complete=ok, instructions=instructions, counts=counts,
-               instruction_active_percent=active.get('instructions:u'),
+               instruction_active_percent=active.get(event),
+               done_result=int(match[1]) if match else None,
                wall_ns=int(match[2]) if match and use_perf else None,
                resident_before_kib=start_resident['VmRSS'] if start_resident else None,
                peak_rss_kib=peak['VmHWM'] if peak else None,
@@ -388,20 +416,12 @@ def main():
         refusal(compiler, directory, env)
     if args.prepare:
         (directory / 'host').mkdir(exist_ok=True)
-        manifest = directory / 'inputs.json'
-        manifest.write_text(json.dumps(inputs(ROOT / 'core/programs/omap/main.hirsel')))
-        for profile, backend in [('dev', 'cranelift'), ('release', 'llvm')]:
+        for profile in ('dev', 'release'):
             if args.only_profile and args.only_profile != profile:
                 continue
-            argv = [ROOT / 'tools/capped', compiler, 'build', '--inputs', manifest,
-                    '--entry', 'omap_bench@1/main/main', '--backend', backend, '--runtime', runtime,
-                    '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
-                    '--grant', 'Stdout', '--grant', 'Clock', '--dir', directory / 'host',
-                    '--debug-lines', 'on', '--store', directory / 'store', '--json', '-o', directory / ('hirsel-' + profile)]
-            if profile == 'release':
-                # Keep the former 64 MiB default across all OMap workloads.
-                argv += ['--release', '--set', f'build.root_limit={64 << 20}']
-            command(argv, directory / ('hirsel-' + profile + '-build.log'), env)
+            prepare_hirsel(compiler, runtime, directory, profile, env,
+                           cc=ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
+                           grant=directory / 'host', launcher=[ROOT / 'tools/capped'])
             rust_build(registry, directory / ('rust-' + profile), profile, env,
                        args.reuse_rust.resolve() / ('rust-' + profile) if args.reuse_rust else None)
     if args.measure or args.profile:

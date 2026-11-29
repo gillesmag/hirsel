@@ -29,6 +29,20 @@ def python_gates(out, call, Raw):
         name.removesuffix(".in"): "core/programs/vector/bench/" + name
         for name in ("hirsel.hcfg.in", "main.hirsel", "reference.hirsel", "score.hirsel")
     }))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-doc-libraries", copy=False,
+                            visibility=["//bench/perf-canary:"],
+                            srcs=Raw('''{p.removeprefix("core/programs/"): p for p in glob([
+    "core/programs/doc/**/*.hirsel", "core/programs/store/**/*.hirsel",
+    "core/programs/doc/hirsel.hcfg", "core/programs/store/hirsel.hcfg",
+])}''')))
+    out.append("\n" + call("filegroup", name="fast-perf-canary-omap-sources", copy=False,
+                            visibility=["//bench/perf-canary:"],
+                            srcs=Raw('''{p: p for p in glob(["core/core/*.hirsel", "core/std/**/*.hirsel"],
+    exclude = ["core/std/tests/**"]) + [
+    "core/programs/omap/main.hirsel", "core/tools/omap_bench.py", "core/tools/std_native.py",
+    "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py",
+    "tools/loopback_peer.py",
+]}''')))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",

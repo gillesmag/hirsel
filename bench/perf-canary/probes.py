@@ -10,12 +10,13 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
-from omap_bench import PhaseTimeout, kill_process_group, remaining, timeout_fields, wait_process
+from omap_bench import PhaseTimeout, kill_process_group, measure, remaining, timeout_fields, wait_process
 
 
 def run(argv, raw, env, deadline_at, expired, *, cwd=None):
@@ -78,7 +79,33 @@ def vector(row, bundle, raw, env, deadline_at, expired, event):
                      "observed_oracle": expected}
 
 
-PROBES = {"vector": vector}
+def gated(row, bundle, raw, env, deadline_at, expired, event):
+    argv = [bundle / row["image"], *row["argv"]]
+    with tempfile.TemporaryDirectory(prefix="hirsel-canary-gate-", dir="/dev/shm") as work:
+        sample = measure(argv, raw, env, "phase", row["oracle"]["done"], host_directory=Path(work),
+                         events=event, unshielded=True, deadline_s=remaining(deadline_at, expired),
+                         phase=row["id"], canary=True)
+    if sample.get("refusal") == "timeout":
+        raise expired()
+    if not sample["complete"]:
+        raise RuntimeError(sample["censored"] or "gated counter or DONE oracle refused")
+    counted_work = row["operations"]
+    result = instructions(raw / "phase/perf.csv", event) | {
+        "completed_operations": counted_work, "phase_ns": sample["wall_ns"],
+        "observed_oracle": {"done": sample["done_result"]},
+    }
+    if row["probe"] == "doc":
+        lines = (raw / "phase/stdout").read_text().splitlines()
+        oracle = row["oracle"]
+        expected = [f"canonical_bytes {oracle['bytes']}", f"checksum {oracle['checksum']}"]
+        if lines[2:] != expected:
+            raise RuntimeError(f"Doc validation did not finish: {lines[2:]!r}")
+        result["observed_oracle"].update(bytes=oracle["bytes"], checksum=oracle["checksum"])
+        result["mib_per_second"] = oracle["bytes"] * counted_work * 1e9 / (sample["wall_ns"] * 2**20)
+    return result
+
+
+PROBES = {"doc": gated, "omap": gated, "vector": vector}
 
 
 def measurement_scope(cpu, event):
@@ -125,11 +152,12 @@ def main():
     env = os.environ | {"LC_ALL": "C", "HIRSEL_JOBS": "1", "HIRSEL_MEMORY_LIMIT": "2G"}
     args.out.mkdir(parents=True)
     incomplete = False
+    group_deadline = time.monotonic() + max(row.get("group_deadline_s", row["deadline_s"]) for row in rows)
     for row in rows:
         raw = args.out / row["id"]
         raw.mkdir(parents=True)
         start = time.monotonic()
-        seconds = row["deadline_s"]
+        seconds = min(row["deadline_s"], max(group_deadline - start, 0))
 
         def expired():
             return PhaseTimeout(row["id"], seconds, start)
