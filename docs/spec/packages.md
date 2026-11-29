@@ -1422,15 +1422,15 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L1b | §5 | [Floor selection and version collisions][laws_selection] |
 | L2 | §8 | [Stale locks, including transitive changes][test_run_native] |
 | L3 | §8 | [Absent and damaged content under locked and frozen modes][test_run_native] |
-| L4 | §1 | [Member source link containment][test_run_package_native] |
-| L5 | §1 | [Test-only files in a library module][test_run_package_native] |
+| L4 | §1 | [Member source link containment][package_command_laws] |
+| L5 | §1 | [Test-only files in a library module][package_command_laws] |
 | L6 | §7 | [Self-contained archive closure and atomic refusal][test_run_native] |
 | L7 | §10 | [Rebinding, affected tests and recipe identity][test_run_native] |
 | L8 | §10 | [Foreign metadata and warm link admission][test_run_native] |
 | L9 | §10 | [A changed site under an equal code address][test_run_native] |
 | L10 | §8 | [Lock obligation for a coalesced member][test_run_native] |
 | L11 | §5 | [Identity validation on every incoming edge][test_run_native] |
-| L12 | §1 | [Member directory boundary throughout the walk][test_run_package_native] |
+| L12 | §1 | [Member directory boundary throughout the walk][package_command_laws] |
 | L13 | §5 | [Image admission for the resolved closure][test_run_native] |
 | L14 | §10 | [File renames in images, sites and recipes][test_run_native] |
 | L15 (L6.1) | §12 | [Workspace state after refused add][laws] |
@@ -1458,9 +1458,9 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L37 | GIT-6, GIT-7 | [Pack, response and nested fetch bounds][laws_git_bounds] |
 | L38 | §1 | [Scoped package identity across aliases][laws_update_audit] |
 | L39 | §5 | [Major-zero floors and rechecking consumers][laws_selection] |
-| L40 | §6 | [Packing a checked, publishable member][test_run_package_native] |
-| L41 | §11 | [Per-binding authority and witness paths][test_run_package_native] |
-| L42 | §8 | [Frozen network and DNS isolation][test_run_package_native] |
+| L40 | §6 | [Packing a checked, publishable member][package_command_laws] |
+| L41 | §11 | [Per-binding authority and witness paths][package_command_laws] |
+| L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
 
 [laws]: ../../crates/hirsel-core-driver/src/package_add/laws.rs
 [laws_git_add]: ../../crates/hirsel-core-driver/src/package_add/laws_git_add.rs
@@ -1471,4 +1471,5 @@ give the input bytes and expected results. Each law links to its fixture owner.
 [laws_update_audit]: ../../crates/hirsel-core-driver/src/package_add/laws_update_audit.rs
 [laws_workspace]: ../../crates/hirsel-core-driver/src/package_add/laws_workspace.rs
 [test_run_native]: ../../crates/hirsel-core-driver/src/test_run_native.rs
-[test_run_package_native]: ../../crates/hirsel-core-driver/src/test_run_package_native.rs
+[package_command_laws]: ../../crates/hirsel-driver-tests/tests/command/packages.rs
+[test_run_namespace_native]: ../../crates/hirsel-core-driver/src/test_run_namespace_native.rs

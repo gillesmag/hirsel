@@ -47,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DRIVER = "hirsel-core-driver"
 DRIVER_DIR = ROOT / "crates" / DRIVER
 DRIVER_WORKERS = 2
+COMMAND = "hirsel-driver-tests"
+COMMAND_DIR = ROOT / "crates" / COMMAND
 LINUX_ONLY = "launcher::laws::cgroup_lifecycle"
 COMPILER_IDENTITY_LAW = "a_link_id_is_not_the_compiler"
 LINK_KIT = "root//tools/buck2/native-toolchain:kit"
@@ -136,6 +138,10 @@ def build_driver(destination, inputs):
     identity = cargo_executable(
         ["cargo", "test", *options, "--test", "compiler_identity", "--no-run"], env, test=True,
     )
+    commands = cargo_executable(
+        ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "command", "--no-run"],
+        env, test=True,
+    )
     compiler = cargo_executable(["cargo", "build", *options, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
@@ -147,7 +153,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "compiler_identity": identity, "compiler": compiler,
+        "harness": harness, "command": commands, "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a",
     }
     for name, path in files.items():
@@ -194,8 +200,8 @@ def seed_dev_cache(compiler, cache, env):
         shutil.move(dev / "compiler", Path(cache) / "compiler")
 
 
-def driver_inventory(harness, env, *flags):
-    listed = subprocess.check_output([harness, "--list", *flags], cwd=DRIVER_DIR, env=env, text=True)
+def driver_inventory(harness, env, *flags, cwd=DRIVER_DIR):
+    listed = subprocess.check_output([harness, "--list", *flags], cwd=cwd, env=env, text=True)
     rows = [line for line in listed.splitlines() if line]
     names = {line.removesuffix(": test") for line in rows[:-1] if line.endswith(": test")}
     summary = re.fullmatch(r"(\d+) tests?, 0 benchmarks", rows[-1]) if rows else None
@@ -204,9 +210,9 @@ def driver_inventory(harness, env, *flags):
     return names
 
 
-def driver_cases(harness, env):
-    all_cases = driver_inventory(harness, env)
-    ignored = driver_inventory(harness, env, "--ignored")
+def driver_cases(harness, env, *, cwd=DRIVER_DIR):
+    all_cases = driver_inventory(harness, env, cwd=cwd)
+    ignored = driver_inventory(harness, env, "--ignored", cwd=cwd)
     if not ignored <= all_cases or not all_cases - ignored or LINUX_ONLY in all_cases:
         raise SystemExit(f"Unexpected Mac driver inventory. {LINUX_ONLY} must be Linux-only, "
                          "and the default cases must be a nonempty partition.")
@@ -218,11 +224,11 @@ def driver_cases(harness, env):
     return sorted(all_cases - ignored)
 
 
-def run_driver_case(harness, env, case):
+def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
     command = [harness, "--exact", case, "--test-threads=1"]
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         try:
-            result = subprocess.run(command, cwd=DRIVER_DIR, env=env, stdout=log,
+            result = subprocess.run(command, cwd=cwd, env=env, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=300)
             status = result.returncode
         except subprocess.TimeoutExpired:
@@ -254,20 +260,26 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_PLACE_TEST_TYPESCRIPT=str((inputs / "typescript.tgz").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))
-    harness = source / "harness"
-    all_cases = driver_cases(harness, env)
+    all_cases = sorted(
+        (case, executable, cwd)
+        for executable, cwd in ((source / "harness", DRIVER_DIR), (source / "command", COMMAND_DIR))
+        for case in driver_cases(executable, env, cwd=cwd)
+    )
     cases = all_cases[shard::shards]
     if not cases:
         raise SystemExit(f"Empty shard {shard} of {shards} for {len(all_cases)} driver cases")
     with tempfile.TemporaryDirectory(prefix="hirsel-ci-dev-cache-") as cache:
         env["HIRSEL_DEV_TEST_CACHE"] = cache
-        if any(case.startswith("native::tests::dev_laws::package_dev_") for case in cases):
+        if any(case.startswith("native::tests::dev_laws::package_dev_") for case, _, _ in cases):
             seed_dev_cache(source / "compiler", cache, env)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each
         # case its own harness and keep APFS contention below the host CPU count.
         with ThreadPoolExecutor(max_workers=DRIVER_WORKERS) as pool:
-            jobs = {pool.submit(run_driver_case, harness, env, case): case for case in cases}
+            jobs = {
+                pool.submit(run_driver_case, executable, env, case, cwd=cwd): case
+                for case, executable, cwd in cases
+            }
             for job in as_completed(jobs):
                 case = jobs[job]
                 failure = job.result()

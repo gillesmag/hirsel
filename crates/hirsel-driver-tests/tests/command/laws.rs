@@ -1,19 +1,5 @@
-impl PackageLaw {
-    fn run_at(&self, dir: &str, args: &[&str]) -> (Option<i32>, String, String) {
-        let mut arguments = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
-        arguments.extend([
-            "--package-store".into(),
-            self.path("packages").to_str().unwrap().into(),
-            "--libraries".into(),
-            self.libraries.to_str().unwrap().into(),
-            "--store".into(),
-            self.path("compiler-store").to_str().unwrap().into(),
-        ]);
-        let mut command = process::tape_request_command(&arguments, &self.path(dir));
-        command.env("XDG_CACHE_HOME", self.path("cache"));
-        process::tape_request_output(command)
-    }
-}
+use super::PackageLaw;
+use hirsel_driver_fixtures::PROP_LAW_PACKAGE;
 
 fn model_law_package(tests: &str) -> PackageLaw {
     let law = PackageLaw::new();

@@ -5,15 +5,6 @@ mod replay_network_settings;
 // the 32-byte symbol `hirsel_code_revision`, which a Run tape's header records
 // and a Replay open compares.
 
-/// The recording runtime archive path from the Buck2 test environment.
-fn env_record_runtime() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(std::env::var_os("HIRSEL_CORE_RT_RECORD_ARCHIVE").expect("recording runtime archive"))
-        .canonicalize()
-        .expect("recording runtime archive")
-}
-
 #[test]
 fn law_observation_preserves_native_observations() {
     let law = prop_law_package();

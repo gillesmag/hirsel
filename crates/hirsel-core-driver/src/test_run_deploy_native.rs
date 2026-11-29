@@ -1,36 +1,35 @@
-impl PackageLaw {
-    fn operator_state(&self) -> (tempfile::TempDir, PathBuf, PathBuf) {
-        use crate::launcher::{admit, private_dir};
-        use std::os::unix::fs::PermissionsExt;
+fn operator_state() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    use crate::launcher::{admit, private_dir};
+    use std::os::unix::fs::PermissionsExt;
 
-        let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
-        let root = tempfile::tempdir_in(parent).unwrap();
-        let base = root.path().canonicalize().unwrap();
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let state = private_dir(base.join("state")).unwrap();
-        admit::write_envelope(&state, &admit::limits(), Default::default()).unwrap();
-        let pin = base.join("job-context.hcfg");
-        std::fs::write(
-            &pin,
-            format!(
-                "user_v1.Config(contexts: [(\"job\", Host(state: {:?}, catalog_id: \"00000000000000000000000000000001\", principal: Uid({})))], default_context: Some(\"job\"), routes: [])",
-                state,
-                crate::operator::operator_uid()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&pin, std::fs::Permissions::from_mode(0o600)).unwrap();
-        (root, state, pin)
-    }
-    fn group_spec(&self, grants: &str, recording: bool) -> PathBuf {
-        let recording = if recording {
-            ", tape: Some(Tape(dir: \"recordings\")), recording_policy: Some(RecordingPolicy(retention_days: 30))"
-        } else {
-            ""
-        };
-        self.write("group.hcfg",&format!("host_v1.Group(name: \"app\", tenant: \"operator\", listen: \"127.0.0.1:0\", store: \"store\", workdir: \".\", trusted: true, grants: [{grants}], package_roots: [], args: []{recording})"));
-        self.path("group.hcfg")
-    }
+    let parent = std::env::var_os("HIRSEL_OPERATOR_TEST_ROOT").unwrap_or_else(|| "/tmp".into());
+    let root = tempfile::tempdir_in(parent).unwrap();
+    let base = root.path().canonicalize().unwrap();
+    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let state = private_dir(base.join("state")).unwrap();
+    admit::write_envelope(&state, &admit::limits(), Default::default()).unwrap();
+    let pin = base.join("job-context.hcfg");
+    std::fs::write(
+        &pin,
+        format!(
+            "user_v1.Config(contexts: [(\"job\", Host(state: {:?}, catalog_id: \"00000000000000000000000000000001\", principal: Uid({})))], default_context: Some(\"job\"), routes: [])",
+            state,
+            crate::operator::operator_uid()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&pin, std::fs::Permissions::from_mode(0o600)).unwrap();
+    (root, state, pin)
+}
+
+fn group_spec(law: &PackageLaw, grants: &str, recording: bool) -> PathBuf {
+    let recording = if recording {
+        ", tape: Some(Tape(dir: \"recordings\")), recording_policy: Some(RecordingPolicy(retention_days: 30))"
+    } else {
+        ""
+    };
+    law.write("group.hcfg",&format!("host_v1.Group(name: \"app\", tenant: \"operator\", listen: \"127.0.0.1:0\", store: \"store\", workdir: \".\", trusted: true, grants: [{grants}], package_roots: [], args: []{recording})"));
+    law.path("group.hcfg")
 }
 
 #[test]
@@ -67,7 +66,7 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
     );
     let source = law.path("code-store");
     // The host has published bounds, but each refusal must come before connecting.
-    let (_operator_root, state, pin) = law.operator_state();
+    let (_operator_root, state, pin) = operator_state();
     let envelope = fs::read(state.join("admission")).unwrap();
     let request = |args: &[&str]| {
         let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
@@ -93,7 +92,7 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
                 REFUSAL.to_owned(),
             ),
         ] {
-            let spec = law.group_spec(grants, record);
+            let spec = group_spec(&law, grants, record);
             let (status, out, error) = request(&[
                 "deploy",
                 "--recipe",
@@ -211,8 +210,9 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         "--grant",
         "Exec=profiles.hcfg git",
     ]));
-    let (_operator_root, _state, pin) = law.operator_state();
-    let spec = law.group_spec(
+    let (_operator_root, _state, pin) = operator_state();
+    let spec = group_spec(
+        &law,
         "Exec(policy: \"./profiles.hcfg\", profiles: [\"git\"])",
         false,
     );

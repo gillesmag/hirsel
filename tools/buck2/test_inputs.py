@@ -3,6 +3,11 @@
 REVIEWED_HTTP1 = {"HIRSEL_REVIEWED_HTTP1": "//tools/decoder-fuzz:http1"}
 
 TEST_FILES_ENV = {
+    "hirsel-driver-tests-test-command": {
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-core-driver-bin-hirsel",
+        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+        "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
+    },
     "hirsel-sdk-unittest": {
         "HIRSEL_SDK_NODE": "//tools/buck2:sdk-node[bin/node]",
         "HIRSEL_SDK_TYPESCRIPT": "//tools/buck2:sdk-typescript",
@@ -57,6 +62,7 @@ RUNTIME_DATA = {
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
 TEST_DATA = {
+    "hirsel-driver-tests-test-command": ["core/core/**", "core/std/**"],
     "hirsel-core-ir-unittest": ["proofs/core-ir/OwnSoundness/ViewFixture.lean"],
     "hirsel-core-syntax-unittest": [
         "core/core/**", "core/std/**", "core/front/cases/**", "core/front/fixtures/**",

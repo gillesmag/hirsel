@@ -1,0 +1,365 @@
+//! Shared inputs and command setup for driver laws.
+
+use hirsel_core_ids::PackageId;
+use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
+use std::process::Command;
+use std::{
+    marker::PhantomData,
+    path::{Path, PathBuf},
+};
+
+type Reply = (Option<i32>, String, String);
+
+fn archive(workspace: &Path, variable: &str) -> PathBuf {
+    workspace.join(std::env::var_os(variable).unwrap_or_else(|| panic!("missing {variable}")))
+}
+
+pub fn record_runtime(workspace: &Path) -> PathBuf {
+    archive(workspace, "HIRSEL_CORE_RT_RECORD_ARCHIVE")
+        .canonicalize()
+        .expect("recording runtime archive")
+}
+
+pub fn request_inputs(source: &str, dir: &Path) -> CorpusManifest {
+    let source_file = dir.join("main.hirsel");
+    std::fs::write(&source_file, source).unwrap();
+    CorpusManifest {
+        core: PackageId::v1("core"),
+        packages: vec![PackageManifest {
+            namespace: None,
+            package: PackageId::v1("app"),
+            sources: vec![ModuleSource {
+                foreign: None,
+                captured: None,
+                file: source_file,
+                modules: vec!["main".into()],
+                signatures: false,
+            }],
+            dependencies: vec![],
+            toolchain: false,
+        }],
+    }
+}
+
+pub trait PackageCommand {
+    fn workspace() -> PathBuf;
+    fn command(args: &[String], directory: &Path) -> Command;
+    fn capture(command: Command) -> Reply;
+}
+
+pub struct PackageLaw<C> {
+    pub dir: tempfile::TempDir,
+    pub libraries: PathBuf,
+    workspace: PathBuf,
+    command: PhantomData<C>,
+}
+
+impl<C: PackageCommand> PackageLaw<C> {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = C::workspace().canonicalize().unwrap();
+        let libraries = workspace.join("core").canonicalize().unwrap();
+        std::fs::create_dir(dir.path().join("packages")).unwrap();
+        std::fs::create_dir(dir.path().join("fixtures")).unwrap();
+        Self {
+            dir,
+            libraries,
+            workspace,
+            command: PhantomData,
+        }
+    }
+
+    pub fn output(command: Command) -> Reply {
+        C::capture(command)
+    }
+
+    pub fn path(&self, path: &str) -> PathBuf {
+        self.dir.path().join(path)
+    }
+
+    pub fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        let path = self.path(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    pub fn manifest(&self, dir: &str, name: &str, version: &str, fields: &str) {
+        self.write(
+            &format!("{dir}/hirsel.hcfg"),
+            format!(
+                "pkg_v1.Package(name: {name:?}, version: {version:?}, charge: ChargeV1, {fields})\n"
+            ),
+        );
+    }
+
+    pub fn library(&self, dir: &str, name: &str, version: &str, source: &str, fields: &str) {
+        let module = name.rsplit('/').next().unwrap();
+        let fields = if fields.is_empty() {
+            "dependencies: [],"
+        } else {
+            fields
+        };
+        self.manifest(
+            dir,
+            name,
+            version,
+            &format!("sources: [(\"{module}.hirsel\", {module:?})], {fields}"),
+        );
+        self.write(&format!("{dir}/{module}.hirsel"), source);
+    }
+
+    pub fn app(&self, dir: &str, fields: &str) {
+        self.write(&format!("{dir}/main.hirsel"), PACKAGE_MAIN);
+        let fields = if fields.is_empty() {
+            "dependencies: [],"
+        } else {
+            fields
+        };
+        self.manifest(
+            dir,
+            "local/app",
+            "1.0.0",
+            &format!("sources: [(\"main.hirsel\", \"main\")], {fields}"),
+        );
+    }
+
+    pub fn with_store(&self, arguments: &[&str], store: &str) -> Reply {
+        Self::output(self.command(arguments, store))
+    }
+
+    /// The request child for `arguments` over package store `store`, not yet run.
+    pub fn command(&self, arguments: &[&str], store: &str) -> Command {
+        let args = self.request_args(arguments, store);
+        let mut command = C::command(&args, self.dir.path());
+        command.env("XDG_CACHE_HOME", self.path("cache"));
+        command
+    }
+
+    pub fn request_args(&self, arguments: &[&str], store: &str) -> Vec<String> {
+        let mut args = arguments
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        args.extend([
+            "--package-store".into(),
+            self.path(store).to_str().unwrap().into(),
+        ]);
+        if matches!(
+            arguments[0],
+            "check" | "test" | "run" | "build" | "inspect" | "laws"
+        ) {
+            if !arguments.contains(&"--recipe") && !arguments.contains(&"--libraries") {
+                args.extend([
+                    "--libraries".into(),
+                    self.libraries.to_str().unwrap().into(),
+                ]);
+            }
+            args.extend([
+                "--store".into(),
+                self.path("compiler-store").to_str().unwrap().into(),
+            ]);
+        }
+        if matches!(arguments[0], "build") {
+            args.extend([
+                "--code-store".into(),
+                self.path("code-store").to_str().unwrap().into(),
+            ]);
+        }
+        if matches!(arguments[0], "run" | "test" | "build") {
+            let runtime = if arguments
+                .iter()
+                .any(|arg| matches!(*arg, "--laws" | "--write-laws" | "--laws-baseline"))
+            {
+                record_runtime(&self.workspace)
+            } else {
+                archive(&self.workspace, "HIRSEL_CORE_RT_ARCHIVE")
+            };
+            args.extend([
+                "--runtime".into(),
+                runtime.canonicalize().unwrap().to_str().unwrap().into(),
+            ]);
+        }
+        args
+    }
+
+    pub fn run(&self, args: &[&str]) -> Reply {
+        self.with_store(args, "packages")
+    }
+
+    pub fn run_with_closed_loader(&self, args: &[&str]) -> Reply {
+        let mut command = self.command(args, "packages");
+        // Buck's loader path serves the test harness. A reproducible launch
+        // fixture uses the native loader's ordinary search instead.
+        command.env_remove("LD_LIBRARY_PATH");
+        Self::output(command)
+    }
+
+    /// A request with no package or build options, such as `hirsel coverage`.
+    pub fn tool(&self, args: &[&str]) -> Reply {
+        let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        Self::output(C::command(&args, self.dir.path()))
+    }
+
+    pub fn pass(output: Reply) -> String {
+        let (status, stdout, stderr) = output;
+        assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+        stdout
+    }
+
+    pub fn refuse(output: Reply, reason: &str) {
+        let (status, stdout, stderr) = output;
+        assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+        assert_eq!(stderr, format!("hirsel: {reason}\n"));
+    }
+
+    pub fn fixture(&self, directory: &str, out: &str) -> String {
+        Self::pass(self.with_store(&["pack", directory, "--output", out], "fixtures"))
+    }
+
+    pub fn fixture_json(&self) {
+        self.library("jx", "fixture.test/json", "1.0.0", PACKAGE_X_SOURCE, "");
+        self.library("jy", "fixture.test/json", "1.0.1", PACKAGE_Y_SOURCE, "");
+        std::fs::create_dir_all(self.path("vendor")).unwrap();
+        assert_eq!(
+            self.fixture("jx", "vendor/jx.hpkg"),
+            format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n")
+        );
+        assert_eq!(
+            self.fixture("jy", "vendor/jy.hpkg"),
+            format!("fixture.test/json@1 1.0.1 {PACKAGE_Y}\n")
+        );
+    }
+
+    pub fn encoded(&self, root: &str) -> Vec<u8> {
+        std::fs::read(self.path(&package_entry("fixtures", root))).unwrap()
+    }
+
+    pub fn empty_store(&self) {
+        assert!(
+            std::fs::read_dir(self.path("packages"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
+    pub fn run_at(&self, dir: &str, args: &[&str]) -> Reply {
+        let mut arguments = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        arguments.extend([
+            "--package-store".into(),
+            self.path("packages").to_str().unwrap().into(),
+            "--libraries".into(),
+            self.libraries.to_str().unwrap().into(),
+            "--store".into(),
+            self.path("compiler-store").to_str().unwrap().into(),
+        ]);
+        let mut command = C::command(&arguments, &self.path(dir));
+        command.env("XDG_CACHE_HOME", self.path("cache"));
+        Self::output(command)
+    }
+}
+
+pub const PACKAGE_X: &str =
+    "sha256:9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7";
+pub const PACKAGE_Y: &str =
+    "sha256:cf5868df5dcd15bcbf2de1e5a6bd4b68d09919c8255e45832858b5aa82c70433";
+pub const PACKAGE_X_SOURCE: &str = "pub fn version() -> u64 { 1u64 }\n";
+pub const PACKAGE_Y_SOURCE: &str = "pub fn version() -> u64 { 2u64 }\n";
+pub const PACKAGE_MAIN: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
+
+pub fn package_entry(store: &str, root: &str) -> String {
+    let hex = root.strip_prefix("sha256:").unwrap();
+    format!("{store}/{}/{}", &hex[..2], &hex[2..])
+}
+
+pub const PROP_LAW_PACKAGE: &str = r#"
+fn ok(x: u64) -> Result[(), String] { Ok(()) }
+fn never(x: u64) -> bool { false }
+
+@test
+fn exhaustive() -> Result[(), ()] {
+    let _ = std.prop.all(std.prop.config(), std.prop.u64_in(0, 9), ok)
+    Ok(())
+}
+
+@test
+fn catch_all() -> Result[(), ()] {
+    let mut c = std.prop.config()
+    c.cases = 5
+    match std.prop.all(c, std.prop.u64_in(0, 9), ok) {
+        _ => Ok(()),
+    }
+}
+
+@test
+fn discards() -> Result[(), ()] {
+    match std.prop.all(std.prop.config(), std.prop.filter(std.prop.u64_in(0, 3), never), ok) {
+        Held(_, _) => Ok(()),
+        _ => Error(()),
+    }
+}
+
+@test
+fn falsified() -> Result[(), ()] {
+    std.prop.check(std.prop.config(), std.prop.u64_in(0, 9), fn(x: u64) -> Result[(), String] {
+        if x < 5 { Ok(()) } else { Error(string.from("x < 5")) }
+    })
+}
+"#;
+
+pub const PACKAGE_W: &str =
+    "sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5";
+pub const PACKAGE_D: &str =
+    "sha256:fc4c9e66e3bb3dcee82a324ed4f2def822c8882b835f3b5177d4fe8fef897ff0";
+
+pub fn package_frame(entry: &[u8]) -> Vec<u8> {
+    // RFC 8878: one single-segment frame with a raw last block.
+    let size = u32::try_from(entry.len()).unwrap();
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd];
+    if let Ok(small) = u8::try_from(size) {
+        frame.extend([0x20, small]);
+    } else {
+        frame.push(0x60);
+        frame.extend(u16::try_from(size - 256).unwrap().to_le_bytes());
+    }
+    frame.extend_from_slice(&((size << 3) | 1).to_le_bytes()[..3]);
+    frame.extend_from_slice(entry);
+    frame
+}
+
+pub fn package_bundle(entries: &[&[u8]]) -> Vec<u8> {
+    let frames: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let root = hirsel_core_ids::ContentHash::of_parts("hirsel.library-root.v1", [*entry]);
+            (root.0, package_frame(entry))
+        })
+        .collect();
+    let rows: Vec<_> = frames
+        .iter()
+        .map(|(root, frame)| (*root, frame.as_slice()))
+        .collect();
+    package_frames(rows[0].0, &rows)
+}
+
+pub fn package_frames(head: [u8; 32], frames: &[([u8; 32], &[u8])]) -> Vec<u8> {
+    fn varint(mut number: usize, output: &mut Vec<u8>) {
+        while number >= 128 {
+            output.push(((number % 128) | 128) as u8);
+            number /= 128;
+        }
+        output.push(number as u8);
+    }
+    let mut frames = frames.to_vec();
+    frames.sort_unstable_by_key(|(root, _)| *root);
+    let mut bytes = b"HIRSCLOS\x01\x06".to_vec();
+    bytes.extend_from_slice(&head);
+    varint(frames.len(), &mut bytes);
+    for (root, frame) in frames {
+        bytes.push(6);
+        bytes.extend_from_slice(&root);
+        varint(frame.len(), &mut bytes);
+        bytes.extend_from_slice(frame);
+    }
+    bytes
+}

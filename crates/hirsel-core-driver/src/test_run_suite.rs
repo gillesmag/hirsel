@@ -2,7 +2,7 @@ include!("test_rules_native.rs");
 include!("test_resident_native.rs");
 include!("xdg_dirs_native.rs");
 include!("test_run_native.rs");
-include!("test_run_package_native.rs");
+include!("test_run_namespace_native.rs");
 include!("numeric_package_native.rs");
 include!("test_run_stack_native.rs");
 include!("test_run_deploy_native.rs");
@@ -21,4 +21,3 @@ mod package_add_laws {
     include!("package_add/laws_git_add.rs");
     include!("package_add/laws_git_locked.rs");
 }
-include!("test_run_laws_native.rs");

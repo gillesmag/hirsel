@@ -921,14 +921,6 @@ fn allocation() -> Result[(), Capacity] {
     );
 }
 
-const PACKAGE_X: &str = "sha256:9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7";
-const PACKAGE_Y: &str = "sha256:cf5868df5dcd15bcbf2de1e5a6bd4b68d09919c8255e45832858b5aa82c70433";
-const PACKAGE_W: &str = "sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5";
-const PACKAGE_D: &str = "sha256:fc4c9e66e3bb3dcee82a324ed4f2def822c8882b835f3b5177d4fe8fef897ff0";
-const PACKAGE_X_SOURCE: &str = "pub fn version() -> u64 { 1u64 }\n";
-const PACKAGE_Y_SOURCE: &str = "pub fn version() -> u64 { 2u64 }\n";
-const PACKAGE_MAIN: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
-
 #[test]
 fn inspect_foreign_header_matches_the_c_adapter() {
     use object::{Object, ObjectSection};
@@ -1153,41 +1145,6 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
     )
     .unwrap();
 }
-
-const PROP_LAW_PACKAGE: &str = r#"
-fn ok(x: u64) -> Result[(), String] { Ok(()) }
-fn never(x: u64) -> bool { false }
-
-@test
-fn exhaustive() -> Result[(), ()] {
-    let _ = std.prop.all(std.prop.config(), std.prop.u64_in(0, 9), ok)
-    Ok(())
-}
-
-@test
-fn catch_all() -> Result[(), ()] {
-    let mut c = std.prop.config()
-    c.cases = 5
-    match std.prop.all(c, std.prop.u64_in(0, 9), ok) {
-        _ => Ok(()),
-    }
-}
-
-@test
-fn discards() -> Result[(), ()] {
-    match std.prop.all(std.prop.config(), std.prop.filter(std.prop.u64_in(0, 3), never), ok) {
-        Held(_, _) => Ok(()),
-        _ => Error(()),
-    }
-}
-
-@test
-fn falsified() -> Result[(), ()] {
-    std.prop.check(std.prop.config(), std.prop.u64_in(0, 9), fn(x: u64) -> Result[(), String] {
-        if x < 5 { Ok(()) } else { Error(string.from("x < 5")) }
-    })
-}
-"#;
 
 fn prop_law_package() -> PackageLaw {
     let law = PackageLaw::new();

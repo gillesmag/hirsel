@@ -1,3 +1,6 @@
+use crate::PackageLaw;
+use hirsel_driver_fixtures::{PACKAGE_W, PACKAGE_X, PACKAGE_Y, package_bundle, package_entry};
+
 #[test]
 fn package_l6_archive_closure_and_atomic_refusal() {
     let law = PackageLaw::new();
@@ -61,7 +64,7 @@ fn package_l6_archive_closure_and_atomic_refusal() {
     for (bytes, reason) in [
         (package_bundle(&[&w]), "closure lacks"),
         (package_bundle(&[&w, &x, &y]), "which nothing in it binds"),
-        (wrong_kind, "Unsupported(library closure kind 2)"),
+        (wrong_kind, "Unsupported(closure kind 2)"),
     ] {
         law.write("app/vendor/wrap.hpkg", bytes);
         let (status, _, stderr) = law.run(&["pack", "app", "--output", "bad.hpkg"]);

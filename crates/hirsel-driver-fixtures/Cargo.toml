@@ -1,0 +1,17 @@
+[package]
+name = "hirsel-driver-fixtures"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+tempfile = "3"

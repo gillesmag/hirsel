@@ -15,26 +15,9 @@ mod runner_launch_fixture;
 use runner_launch_fixture::{run_runner_launch, runner_launch_fixture};
 
 pub(crate) fn request(source: &str, dir: &Path) -> CheckRequest {
-    let source_file = dir.join("main.hirsel");
-    std::fs::write(&source_file, source).unwrap();
     CheckRequest {
         manifest: None,
-        inputs: CorpusManifest {
-            core: package("core"),
-            packages: vec![PackageManifest {
-                namespace: None,
-                package: package("app"),
-                sources: vec![hirsel_core_resolve::ModuleSource {
-                    foreign: None,
-                    captured: None,
-                    file: source_file,
-                    modules: vec!["main".into()],
-                    signatures: false,
-                }],
-                dependencies: vec![],
-                toolchain: false,
-            }],
-        },
+        inputs: hirsel_driver_fixtures::request_inputs(source, dir),
         store: dir.join("store"),
         library: LibraryInput::Sources,
         entry: None,

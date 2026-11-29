@@ -1066,6 +1066,7 @@ dependencies = [
  "hirsel-cranelift",
  "hirsel-data",
  "hirsel-distribution",
+ "hirsel-driver-fixtures",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-intern",
@@ -1334,6 +1335,26 @@ dependencies = [
  "tar",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "hirsel-driver-fixtures"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-core-resolve",
+ "tempfile",
+]
+
+[[package]]
+name = "hirsel-driver-tests"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-driver-fixtures",
+ "hirsel-guard",
+ "hirsel-pkg",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
