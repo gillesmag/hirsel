@@ -715,6 +715,14 @@ through private activation. Native descriptor binding in a loaded image requires
 descriptor address and its code word to match the same callable or local callable row.
 A missing match or an activation descriptor yields no handle.
 
+A workshop receives its Loader through the [launch grant binding](launch.md#release-recipe-and-host-assembly).
+It loads a candidate by key and typed entry identity under that Loader. It checks the
+candidate before activating its slot. A compile error, load refusal or failed check
+leaves the current generation serving. For a bounded call that updates guest Memory,
+the caller retains the committed Memory and publishes the returned Memory only on
+success. Exhausting the call's memory or compute allowance ends that call and leaves
+the committed Memory available to the next call.
+
 **Using a handle.** `c(args)`, for `c: Code[F]`, invokes exactly that entry, with the
 call checks, argument order, loans and authority of a call of type `F`. A handle can
 be moved and explicitly shared within its pool. Both handles then keep the same image.

@@ -445,6 +445,12 @@ and every launch constraint, so replacing the profile file changes what the bind
 approves. Every launch with an `Exec` grant, `hirsel run` included, loads the policy once,
 compares its digest with this binding and builds the grant from that same loaded policy
 (EXEC-1).
+A `Loader` parameter takes one pool name from the package's `Loader(pool)` grant.
+The recipe binds that name at the parameter's ordinal. At launch the pack host resolves
+the approved binding to its own handle for the named pool. A missing binding, an
+unknown pool or an executor without access to that pool refuses launch before entry.
+The manifest displays the binding as `Loader=pool`.
+
 So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
