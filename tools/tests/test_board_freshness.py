@@ -208,7 +208,7 @@ runpy.run_path(str(script))["prepare_web"](compiler, executable, web)
     def test_pruning_keeps_referenced_and_in_progress_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            tags = ("expired", "current", "promoted", "legacy", "profile", "screen", "weekly",
+            tags = ("expired", "current", "promoted", "legacy", "profile", "weekly",
                     "history", "accepted", "refused", "recent1", "recent2", "recent3")
             runs = {tag: base / "runs" / f"202611{day:02d}T000000Z-Ab1234"
                     for day, tag in enumerate(tags, start=1)}
@@ -233,7 +233,6 @@ runpy.run_path(str(script))["prepare_web"](compiler, executable, web)
             complete("refused", 2, 4)
             (base / "last-complete.json").symlink_to(promoted.relative_to(base))
             (base / "last-complete.v2.json").symlink_to(legacy)
-            (base / "last-screen-inputs").symlink_to(runs["screen"])
             (base / "baselines").mkdir()
             (base / "baselines/profile.json").write_text(json.dumps({"cwd": str(runs["profile"] / "images")}))
             (base / "weekly-main").mkdir()
@@ -248,7 +247,7 @@ runpy.run_path(str(script))["prepare_web"](compiler, executable, web)
             subprocess.run([sys.executable, TOOLS / "board-freshness.py", "--base", base,
                             "--prune", runs["current"]], capture_output=True, check=True)
             self.assertEqual(set((base / "runs").iterdir()), {runs[tag] for tag in (
-                "current", "promoted", "legacy", "profile", "screen", "weekly", "history", "accepted",
+                "current", "promoted", "legacy", "profile", "weekly", "history", "accepted",
                 "refused", "recent1", "recent2", "recent3",
             )})
 
@@ -298,7 +297,6 @@ runpy.run_path(str(script))["prepare_web"](compiler, executable, web)
 shift 2
 case "$1 $2 $3" in
   git*) exit 0 ;;
-  'python3 bench/awfy/screen.py prepare') mkdir -p "$4" ;;
   'python3 bench/awfy/board.py '*) exit 1 ;;
   'python3 tools/buck2/prepare.py ') exit 0 ;;
   '.buck2/bin/buck2 build -j4')
@@ -360,7 +358,6 @@ esac
 shift 2
 case "$1 $2 $3" in
   git*) exit 0 ;;
-  'python3 bench/awfy/screen.py prepare') mkdir -p "$4" ;;
   'python3 bench/awfy/board.py '*)
     python3 -c 'import json, sys
 from pathlib import Path
@@ -418,8 +415,9 @@ esac
 shift 2
 case "$1 $2 $3" in
   git*) exit 0 ;;
-  'python3 bench/awfy/screen.py prepare') mkdir -p "$4" ;;
-  'python3 bench/awfy/screen.py manifest') echo '{}' ;;
+  'python3 bench/awfy/screen.py '*|*/tools/boat-dispatch\ *)
+    touch "$HIRSEL_BOARD_BASE/screen-ran"
+    exit 7 ;;
   'python3 bench/awfy/board.py rebaseline')
     python3 -c 'from pathlib import Path
 from board_baseline import promote
@@ -451,7 +449,6 @@ promote(Path(run) / "board/board.json", Path(base), Path(previous) if previous e
     mkdir -p "$6"
     echo '[{"law":"ready"}]' >"$6/manifest.json"
     exit "$FIXTURE_PREPARE_STATUS" ;;
-  */tools/boat-dispatch\ *) exit 7 ;;
   */tools/sim-campaign\ batch\ *)
     [[ -f "${HIRSEL_BOARD_BASE}/board-completed" && "$4" == prepared/manifest.json && -s "$4" ]] || exit 90
     echo "fixture: dispatched ready law"
@@ -464,9 +461,6 @@ esac
                 with self.subTest(board_status=board_status, prepare_status=prepare_status, batch_status=batch_status):
                     campaign_status = prepare_status or batch_status
                     (base / "board-completed").unlink(missing_ok=True)
-                    (base / "last-screen-inputs").unlink(missing_ok=True)
-                    if campaign_status != 0:
-                        (base / "last-screen-inputs").symlink_to(previous_board)
                     (base / "last-complete.json").unlink(missing_ok=True)
                     (base / "last-complete.json").symlink_to(previous_snapshot)
                     os.utime(previous_snapshot)
@@ -491,8 +485,11 @@ esac
                     self.assertEqual(result.returncode, board_status or 4, result.stderr)
                     current = (base / "CURRENT-BOARD.md").read_text()
                     self.assertIn(f"**Passed** · {'yes' if board_status == 0 else 'no'}", current)
-                    boat_status = 0 if campaign_status == 0 else 7
-                    self.assertIn(f"Boat exit {boat_status}", current)
+                    # The Boat screen stage is gone: nothing prepares, stages or dispatches it,
+                    # and no screen input is published for a later night.
+                    self.assertFalse((base / "screen-ran").exists())
+                    self.assertFalse((base / "last-screen-inputs").exists())
+                    self.assertNotIn("Boat exit", current)
                     self.assertIn(f"VOPR exit {campaign_status}", current)
                     self.assertIn("Laws exit 1 (failed)", current)
                     round_check = [sys.executable, TOOLS / "board-freshness.py", "--base", base, "--alert",
@@ -724,8 +721,6 @@ esac
                 '#!/bin/bash\nshift 2\n'
                 'case "$1" in\n'
                 '  git) exit 0 ;;\n'
-                '  python3) [[ "$2 $3" == "bench/awfy/screen.py prepare" ]] && mkdir -p "$4" ;;\n'
-                '  */tools/boat-dispatch) exit 0 ;;\n'
                 '  cargo) echo "fixture: cargo fetch failed" >&2; exit 2 ;;\n'
                 '  *) exit 90 ;;\n'
                 'esac\n',

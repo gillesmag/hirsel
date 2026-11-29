@@ -18,7 +18,6 @@ run=$(mktemp -d "$base/runs/$(date -u -d "@$started" +%Y%m%dT%H%M%SZ)-XXXXXX")
 commit=$(git -C "$base/main" rev-parse --verify origin/main 2>/dev/null) || commit=
 step="fetch origin/main"
 bootstrap_status=
-boat_status=
 toolchain_status=
 cgroup_status=
 containment_status=
@@ -32,7 +31,7 @@ sanitizers_status=
 decoder_status=
 record() {
   local auxiliary=() stage field
-  for stage in bootstrap boat toolchain cgroup containment ownership vopr law media w2 n1 sanitizers decoder; do
+  for stage in bootstrap toolchain cgroup containment ownership vopr law media w2 n1 sanitizers decoder; do
     field=${stage}_status
     if [[ -n "${!field}" ]]; then auxiliary+=("--${stage}-status" "${!field}"); fi
   done
@@ -135,40 +134,6 @@ checkout=$PWD
 step="prepare board environment"
 source "$tools/board-environment.sh"
 board_environment
-boat_status=0
-step="Boat screen"
-record
-screen=()
-candidate="$run/screen-candidate"
-if taskset -c 8-11 python3 bench/awfy/screen.py prepare "$candidate" \
-    --awfy "$base/peers/awfy" --langarena "$base/peers/langarena" >>"$run/run.log" 2>&1; then
-  if [[ -d "$base/last-screen-inputs" ]]; then
-    if taskset -c 8-11 python3 bench/awfy/screen.py manifest "$run/screen-bundle" \
-        --base "$base/last-screen-inputs" --candidate "$candidate" --awfy "$base/peers/awfy" \
-        >"$run/boat-jobs.json" 2>>"$run/run.log"; then
-      screen=(--manifest "$run/boat-jobs.json")
-    else
-      boat_status=$?
-    fi
-  fi
-  if ! { ln -s "$candidate" "$run/prepared-screen" &&
-         mv -Tf "$run/prepared-screen" "$base/last-screen-inputs"; } >>"$run/run.log" 2>&1; then
-    printf 'Boat screen could not publish prepared input.\n' >>"$run/run.log"
-    boat_status=1
-  fi
-else
-  boat_status=$?
-fi
-if (( ${#screen[@]} )); then
-  (
-    cd "$run"
-    taskset -c 8-11 "$checkout/tools/boat-dispatch" --log-dir "$run/boat-logs" "${screen[@]}"
-  ) >>"$run/run.log" 2>&1 || {
-    dispatch_status=$?
-    printf 'Boat dispatch exited %s.\n' "$dispatch_status" >>"$run/run.log"
-    boat_status=$dispatch_status
-  }
-fi
 # Warm peer Rust caches before board.py invokes cargo --offline.
 status=0
 for manifest in "$base/peers/langarena/rust/Cargo.toml" "$base/peers/awfy/rust/Cargo.toml"; do
@@ -405,8 +370,8 @@ fi
 if (( media_status != 0 )); then
   printf 'media_record vectors exited %s. See %s/media-vectors.log.\n' "$media_status" "$run" >>"$run/run.log"
 fi
-printf 'Boat exit %s · VOPR exit %s · Laws exit %s · Media vectors exit %s\n' \
-  "$boat_status" "${vopr_status:-skipped}" "${law_status:-skipped}" "${media_status:-skipped}" | tee -a "$run/run.log" >&2
+printf 'VOPR exit %s · Laws exit %s · Media vectors exit %s\n' \
+  "${vopr_status:-skipped}" "${law_status:-skipped}" "${media_status:-skipped}" | tee -a "$run/run.log" >&2
 
 run_w2() (
   local output compiler runtime bridge
@@ -517,7 +482,7 @@ performance_status=$status
 step=$performance_step
 # Keep the performance verdict and promotion independent of the service exit.
 if (( status == 0 )); then
-  if (( bootstrap_status || boat_status || toolchain_status || cgroup_status || containment_status ||
+  if (( bootstrap_status || toolchain_status || cgroup_status || containment_status ||
         ownership_status || (vopr_status && vopr_status != 75) || law_status || media_status ||
         (w2_status && w2_status != 75) || n1_status ||
         (sanitizers_status && sanitizers_status != 75) || (decoder_status && decoder_status != 75) )); then

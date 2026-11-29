@@ -78,12 +78,8 @@ def linked_image(binary):
     return report
 
 
-def declared_rows(metadata, document, allow_contract_change):
+def declared_rows(metadata, document):
     rows = document.get("rows")
-    if rows is None:
-        if allow_contract_change:
-            return None
-        raise ValueError(f"{metadata}: missing workload rows")
     if (not isinstance(rows, list) or
             any(not isinstance(row, list) or len(row) != 2 or
                 not all(isinstance(part, str) for part in row) for row in rows)):
@@ -91,7 +87,7 @@ def declared_rows(metadata, document, allow_contract_change):
     return {tuple(row) for row in rows}
 
 
-def stage(directory, upstream, target, selected, *, instructions_only, allow_contract_change=False):
+def stage(directory, upstream, target, selected, *, instructions_only):
     import awfy_measure
     from elf_census import strip_image
 
@@ -100,10 +96,8 @@ def stage(directory, upstream, target, selected, *, instructions_only, allow_con
     commit = document["commit"]
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError(f"{metadata}: missing build commit")
-    available = declared_rows(metadata, document, allow_contract_change)
-    if available is None or any(row not in available for row in selected):
-        if allow_contract_change:
-            return commit, None
+    available = declared_rows(metadata, document)
+    if any(row not in available for row in selected):
         raise ValueError(f"{metadata}: missing a selected workload")
     target.mkdir()
     config = directory / "arena/run.js"
@@ -129,34 +123,21 @@ def stage(directory, upstream, target, selected, *, instructions_only, allow_con
     return commit, rows
 
 
-def screen_job(args, bundle, selected=ROWS, *, instructions_only=False, rebaseline=False):
+def screen_job(args, bundle, selected=ROWS, *, instructions_only=False):
     if any(suite != "arena" for suite, _ in selected):
         check_peer(args.awfy, "awfy")
     commits = {}
     row_sets = []
     for arm, source in zip(ARMS, (args.base, args.candidate), strict=True):
-        commits[arm], rows = stage(source, args.awfy, bundle / arm, selected,
-                                   instructions_only=instructions_only, allow_contract_change=arm == "base")
+        commits[arm], rows = stage(source, args.awfy, bundle / arm, selected, instructions_only=instructions_only)
         row_sets.append(rows)
-    differs = (row_sets[0] is None or row_sets[0] != row_sets[1] or
-               (any(suite == "arena" for suite, _ in selected) and
-                (bundle / "base/run.js").read_bytes() != (bundle / "candidate/run.js").read_bytes()))
-    arms = ARMS
-    rows = row_sets[0]
-    if differs:
-        if not rebaseline:
-            raise ValueError("base and candidate board workload contracts differ")
-        staged_base = bundle / "base"
-        if staged_base.exists():
-            shutil.rmtree(staged_base)
-        commits = {"candidate": commits["candidate"]}
-        arms = ("candidate",)
-        rows = row_sets[1]
+    if (row_sets[0] != row_sets[1] or
+            (any(suite == "arena" for suite, _ in selected) and
+             (bundle / "base/run.js").read_bytes() != (bundle / "candidate/run.js").read_bytes())):
+        raise ValueError("base and candidate board workload contracts differ")
     shutil.copyfile(__file__, bundle / "screen.py")
-    inputs = {"arms": list(arms), "commits": commits, "rows": rows}
+    inputs = {"arms": list(ARMS), "commits": commits, "rows": row_sets[0]}
     (bundle / "inputs.json").write_text(json.dumps(inputs))
-    if differs:
-        print("screen rebaselined: contract changed", file=sys.stderr)
     command = "python3 screen.py sample"
     if instructions_only:
         command += " --instructions-only > instructions.tsv"
@@ -221,7 +202,6 @@ def main():
     pair.add_argument("--candidate", type=Path, required=True, help="directory from screen.py prepare")
     pair.add_argument("--awfy", type=Path, required=True)
     boat = commands.add_parser("run", parents=[pair], help="compare two built directories in one Boat VM")
-    commands.add_parser("manifest", parents=[pair], help="stage a board screen shard for Boat")
     launcher = BOAT_RUN if BOAT_RUN.is_file() else BOAT_RUN.with_name("boat-run.sh")
     boat.add_argument("--boat-run", type=lambda value: Path(value).resolve(), default=launcher)
     remote = commands.add_parser("sample", help="measure a staged bundle inside its Boat VM")
@@ -232,9 +212,6 @@ def main():
             prepare(args)
         elif args.command == "run":
             run_screen(args)
-        elif args.command == "manifest":
-            args.out.mkdir()
-            print(json.dumps([screen_job(args, args.out, rebaseline=True)]))
         else:
             sample(instructions_only=args.instructions_only)
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:

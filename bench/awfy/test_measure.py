@@ -22,7 +22,6 @@ from checkbox_gate import checkbox_value, session_rss_sample
 import bench_cpus
 import build
 import cold_phases
-import screen
 
 
 class PassCostAccounting(unittest.TestCase):
@@ -106,62 +105,6 @@ class WorkloadMatching(unittest.TestCase):
                 command, marker = pools[pool][side]
                 self.assertEqual(command[1:], [pool, "1", inner, workload])
                 self.assertIsNotNone(re.fullmatch(marker, f"verified checksum={checksum}\n".encode()))
-
-class ScreenContract(unittest.TestCase):
-    def test_contract_change_stages_a_candidate_only_rebaseline_manifest(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            upstream = root / "upstream"
-            upstream.mkdir()
-            (upstream / "rebench.conf").write_text(
-                "            - Bounce:\n                extra_args: 50\n"
-                "            - List:\n                extra_args: 15\n")
-
-            def prepared(name, commit, workload_hash, rows=screen.ROWS):
-                directory = root / name
-                awfy = directory / "awfy"
-                arena = directory / "arena"
-                awfy.mkdir(parents=True)
-                arena.mkdir()
-                metadata = {"commit": commit, "rows": [[suite, row] for suite, row in rows]}
-                (directory / "screen.json").write_text(json.dumps(metadata) + "\n")
-                (arena / "run.js").write_text(json.dumps([{"name": "CLBG::Nbody", "checksum": 1}]))
-                for binary in (awfy / "hirsel-harness", awfy / "hirsel-pool_index", arena / "clbg-64"):
-                    shutil.copyfile(shutil.which("true"), binary)
-                    report = {
-                        "accepted": True,
-                        "stopped": False,
-                        "native": {"linked": True},
-                        "measurement": {
-                            "image_sha256": build.sha256(binary),
-                            "workload_sources_sha256": workload_hash,
-                        },
-                    }
-                    binary.with_name(f"{binary.name}-build.json").write_text(json.dumps(report))
-                return directory
-
-            base = prepared("base", "a" * 40, "0" * 64, rows=screen.ROWS[:2])
-            candidate = prepared("candidate", "b" * 40, "1" * 64)
-            bundle = root / "bundle"
-            argv = ["screen.py", "manifest", str(bundle), "--base", str(base),
-                    "--candidate", str(candidate), "--awfy", str(upstream)]
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with (patch.object(sys, "argv", argv), patch.object(screen, "check_peer"),
-                  redirect_stdout(stdout), redirect_stderr(stderr)):
-                status = screen.main()
-            self.assertEqual(status, 0, stderr.getvalue())
-            self.assertIn("screen rebaselined: contract changed", stderr.getvalue())
-            job, = json.loads(stdout.getvalue())
-            self.assertEqual(job["lane"], "board-screen")
-            inputs = json.loads((bundle / "inputs.json").read_text())
-            self.assertEqual(inputs["arms"], ["candidate"])
-            self.assertEqual(inputs["commits"], {"candidate": "b" * 40})
-            self.assertEqual([row["name"] for row in inputs["rows"]],
-                             ["awfy/Bounce", "pool/List", "arena/CLBG::Nbody"])
-            self.assertEqual({row["workload_sources_sha256"] for row in inputs["rows"]}, {"1" * 64})
-            self.assertFalse((bundle / "base").exists())
-            self.assertTrue((bundle / "candidate/hirsel-pool_index").is_file())
-
 
 class BoardCompletion(unittest.TestCase):
     def test_receipt_requires_every_row_and_side(self):

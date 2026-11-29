@@ -21,7 +21,7 @@ KEEP_RUNS = 3
 RUN_NAME = r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}"
 RUN_REFERENCE = re.compile(rf"(?<![\w.-])runs/({RUN_NAME})(?![\w.-])")
 AUXILIARY_STAGES = {
-    "boat": "Boat", "vopr": "VOPR", "law": "Laws", "media": "Media vectors",
+    "vopr": "VOPR", "law": "Laws", "media": "Media vectors",
     "bootstrap": "Fresh worktree bootstrap", "toolchain": "Toolchain build",
     "cgroup": "Launcher cgroup law", "containment": "Containment generator",
     "ownership": "Ownership soundness",
@@ -213,7 +213,7 @@ def metadata_pins(base):
     def walk_error(error):
         raise error
 
-    for name in ("last-complete.json", "last-complete.v2.json", "last-screen-inputs"):
+    for name in ("last-complete.json", "last-complete.v2.json"):
         inspect(base / name)
     for name in ("baselines", "weekly-main"):
         root = base / name
