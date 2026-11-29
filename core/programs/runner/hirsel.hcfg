@@ -156,6 +156,7 @@ pkg_v1.Package(
             ("runner-http-sse-law.hirsel", "runner"),
             ("runner-operate-http-law.hirsel", "runner"),
             ("tests/b9-vectors.hirsel", "runner"),
+            ("tests/client-corpus.hirsel", "runner_calls"),
             ("runner-http-delivery-law.hirsel", "runner"),
             ("runner-keyed-http-law.hirsel", "runner"),
             ("runner-keyed-webhook-law.hirsel", "runner"),
@@ -210,6 +211,7 @@ pkg_v1.Package(
         ],
         runs: [
             ("runner@1/runner_calls/test_fixture_granted", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/client_corpus_agrees_with_store", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/unrecovered_send_once", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_client_live_stream", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_client_positions_stored", TestRun(root_limit: Some(1342177280))),

@@ -1,0 +1,783 @@
+// The client conformance corpus (CLIENT-SPEC §7): real Runner scenarios under std.sim.world,
+// recorded as the canonical manifest tests/client-corpus.json. Every clock reading, random
+// byte and socket comes from the seed, so the transcript is a function of this file.
+//
+// Expected values never come from a client:
+// - A Cut is the rows a subscription's query selects from the fixture's Store at the unit's
+//   version, for the caller's range. Its digest is SHA-256 over each row in key order as
+//   u32 big-endian length and bytes of the key, then of the value. The oracle reads the rows
+//   with a Store reader from a snapshot at that version.
+// - A Fate for `write(k)` is Returned(Ok(v)) where v is the lowest Store version holding k.
+//   The other outcomes are the refusals RUNNER-SPEC §2.1 names for the scripted request.
+// The oracle keeps its own image per subscription from Runner's frames and requires it to
+// equal the Store's rows at every content unit, so a frame that disagrees with the Store
+// fails here before it reaches a manifest.
+const CORPUS_SEED: u64 = 3799u64
+
+const CORPUS_WALL_MS: u64 = 1369353600000u64
+
+const CORPUS_DEADLINE_MS: u32 = 10000u32
+
+type Corpus: send {
+    d: Drive,
+    head: Latest[store.Snapshot],
+    rows: store.Reader,
+    data: store.Table[u64, u64]
+}
+
+type Owed = Wrote(u64) | Is(runner.Outcome)
+
+type CorpusOwed {
+    n: u64,
+    p: u64,
+    expected: Owed
+}
+
+type CorpusSub {
+    id: u32,
+    low: u64,
+    image: List[(Bytes, Bytes)]
+}
+
+type CorpusPeer {
+    name: String,
+    cn: Conn,
+    subs: List[CorpusSub],
+    version: u64
+}
+
+type Tape {
+    cases: String,
+    steps: String,
+    count: u64,
+    snaps: List[Arc[store.Snapshot]],
+    owed: List[CorpusOwed]
+}
+
+fn corpus_net(take job: (Served[NetOp], Clock)) -> () waits {
+    let (take port, clock) = take job
+    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
+        latency_ns: 0u64))
+    let mut plan = std.sim.world.plan(CORPUS_SEED)
+    let _ = std.sim.net.serve(network, mut plan, clock, take port)
+}
+
+fn corpus_install(mut db: store.Db) -> Result[Hd, store.Error] waits {
+    let mut declaration = store.declare(db, Migrate)?
+    let handles = schema(mut declaration)?
+    let ticket = store.seal(mut db, take declaration)?
+    store.durable(mut db, ticket)?
+    Ok(take handles)
+}
+
+// One place on a fresh memory Store under the seeded world: place_head on this task and the
+// case's driver as a task holding a Store reader and the branch head.
+fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String waits {
+    let (take world, c) = std.sim.world.new(CORPUS_SEED, 0u64, CORPUS_WALL_MS)
+    let r = provide.random(CORPUS_SEED)
+    let (n, take port) = provide.net(bytes 65536u64)
+    let mut network = task.spawn(tasks, bytes 1048576u64, (take port, c), corpus_net)
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
+        store.default_settings())))
+    let handles = result.unwrap(corpus_install(mut db))
+    let branch = store.main_branch(db)
+    let followed = result.unwrap(store.follow(mut db, branch))
+    let reader = result.unwrap(store.reader(db, 0u64))
+    let (head, inbox) = calls_inbox()
+    let mail = result.unwrap(runner.mailbox(4u64))
+    let credential = ingress.credential(r)
+    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
+        random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
+    let seed = Corpus(d: take d, head: take followed, rows: take reader, data: clone(handles.t))
+    let driving = task.spawn(tasks, bytes 33554432u64, take seed, f)
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64)
+    let drove = task.join(take driving)
+    task.cancel(mut network)
+    let _ = task.join(take network)
+    let _ = take world
+    match opened {
+        Ok(()) => (),
+        Error(e) => fail(opened_text(e)),
+    }
+    match take drove {
+        Ok(take text) => take text,
+        Error(Failed(take cs)) => fail(cause_text("corpus: the driver failed: ", cs)),
+        Error(Cancelled(take cs)) => fail(cause_text("corpus: the driver was cancelled: ", cs)),
+    }
+}
+
+fn corpus_frame_hex(f: runner.Frame) -> String {
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    let mut b: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, f, mut b))
+    std.hex.encode(b)
+}
+
+fn corpus_outcome_hex(o: runner.Outcome) -> String {
+    let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
+    let mut b: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, o, mut b))
+    std.hex.encode(b)
+}
+
+fn corpus_digest_hex(s: std.sha256.Sha256) -> String {
+    let d = std.sha256.finish(s)
+    let mut b: Bytes = list.with_capacity(32u64)
+    let _ = bytebuf.append_inline(mut b, d, 0u64, 32u64)
+    std.hex.encode(b)
+}
+
+fn corpus_add_field(mut s: std.sha256.Sha256, b: Bytes) {
+    let n = list.len(b)
+    std.sha256.add_byte(mut s, int.narrow(n >> 24u64 & 255u64))
+    std.sha256.add_byte(mut s, int.narrow(n >> 16u64 & 255u64))
+    std.sha256.add_byte(mut s, int.narrow(n >> 8u64 & 255u64))
+    std.sha256.add_byte(mut s, int.narrow(n & 255u64))
+    std.sha256.add(mut s, b, 0u64, n)
+}
+
+// "data"'s row key on the wire: table id 1 as u32 big-endian, then the u64 key big-endian.
+fn corpus_wire_key(k: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    for x in[0u8, 0u8, 0u8, 1u8] {
+        list.push(mut out, x)
+    }
+    for i in 0u64 .. 8u64 {
+        list.push(mut out, int.narrow(k >> (56u64 - 8u64 * i) & 255u64))
+    }
+    out
+}
+
+fn corpus_wire_value(v: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    std.codec.put_u64(v, mut out)
+    out
+}
+
+fn corpus_tape_new() -> Tape {
+    Tape(cases: string.from(""), steps: string.from(""), count: 0u64, snaps: list.new(),
+        owed: list.new())
+}
+
+// Record the Store's head when it moved past the last recorded version.
+fn corpus_observe(mut t: Tape, c: Corpus) {
+    let now = latest.read(c.head)
+    let n = list.len(t.snaps)
+    if n == 0u64 || store.version(t.snaps[n - 1u64]) < store.version(now) {
+        list.push(mut t.snaps, take now)
+    }
+}
+
+fn corpus_snapshot_at(t: Tape, version: u64) -> u64 {
+    for i in 0u64 .. list.len(t.snaps) {
+        if store.version(t.snaps[i]) == version {
+            return i
+        }
+    }
+    fail("corpus: the oracle holds no Store snapshot at a delivered version")
+}
+
+// The Store's rows for keys low to 1,000 at snapshot i, hashed as a Cut.
+fn corpus_store_cut(t: Tape, c: Corpus, i: u64, low: u64) -> (u64, String) waits {
+    let mut hash = std.sha256.start()
+    let mut count = 0u64
+    let mut rows = result.unwrap(store.scan(c.rows, t.snaps[i], c.data, Included(low), Included(
+        1000u64)))
+    loop {
+        match result.unwrap(store.next(c.rows, mut rows)) {
+            Some((k, v)) => {
+                corpus_add_field(mut hash, corpus_wire_key(k))
+                corpus_add_field(mut hash, corpus_wire_value(v))
+                count += 1u64
+            },
+            None => break,
+        }
+    }
+    (count, corpus_digest_hex(hash))
+}
+
+fn corpus_image_cut(image: List[(Bytes, Bytes)]) -> String {
+    let mut hash = std.sha256.start()
+    for row in image {
+        let (k, v) = row
+        corpus_add_field(mut hash, k)
+        corpus_add_field(mut hash, v)
+    }
+    corpus_digest_hex(hash)
+}
+
+// The lowest recorded Store version whose "data" holds k.
+fn corpus_written_at(t: Tape, c: Corpus, k: u64) -> u64 waits {
+    for i in 0u64 .. list.len(t.snaps) {
+        if let Some(_) = result.unwrap(store.get(c.rows, t.snaps[i], c.data, k)) {
+            return store.version(t.snaps[i])
+        }
+    }
+    fail("corpus: the Store never held a key whose write was answered")
+}
+
+fn corpus_returned_ok(v: u64) -> runner.Outcome {
+    let mut b: Bytes = list.new()
+    let value: Result[u64, u32] = Ok(v)
+    result.unwrap(std.codec.encode(reply(), value, mut b))
+    Returned(take b)
+}
+
+fn corpus_step(mut t: Tape, take text: String) {
+    if string.byte_len(t.steps) != 0u64 {
+        string.push(mut t.steps, ",\n")
+    }
+    string.push(mut t.steps, "   ")
+    string.push(mut t.steps, text)
+}
+
+fn corpus_case_end(mut t: Tape, name: String, covers: String, bug: String) {
+    want(list.len(t.owed) == 0u64, "corpus: a case ended with an unanswered call")
+    if t.count != 0u64 {
+        string.push(mut t.cases, ",\n")
+    }
+    let steps = replace(mut t.steps, string.from(""))
+    let digest = std.hex.encode(corpus_digest_bytes_of(steps))
+    string.push(mut t.cases, "  {\"name\":\"")
+    string.push(mut t.cases, name)
+    string.push(mut t.cases, "\",\"covers\":")
+    string.push(mut t.cases, covers)
+    string.push(mut t.cases, ",\"bug\":\"")
+    string.push(mut t.cases, bug)
+    string.push(mut t.cases, "\",\"digest\":\"")
+    string.push(mut t.cases, digest)
+    string.push(mut t.cases, "\",\"steps\":[\n")
+    string.push(mut t.cases, steps)
+    string.push(mut t.cases, "\n  ]}")
+    t.count += 1u64
+}
+
+fn corpus_digest_bytes_of(text: String) -> Bytes {
+    let d = std.sha256.hash(digest_bytes(text))
+    let mut b: Bytes = list.with_capacity(32u64)
+    let _ = bytebuf.append_inline(mut b, d, 0u64, 32u64)
+    b
+}
+
+fn corpus_peer(c: Corpus, mut t: Tape, take name: String) -> CorpusPeer waits {
+    let cn = conn(c.d, 1u64)
+    let mut line = string.from("{\"peer\":\"")
+    string.push(mut line, name)
+    string.push(mut line, "\",\"open\":true}")
+    corpus_step(mut t, take line)
+    CorpusPeer(name: take name, cn: take cn, subs: list.new(), version: 0u64)
+}
+
+// The transport ends under the client: every instance and unsettled send of the session is
+// gone with it.
+fn corpus_lose(mut t: Tape, take p: CorpusPeer) -> () waits {
+    let CorpusPeer(name: take name, cn: take cn, ..) = take p
+    let mut line = string.from("{\"peer\":\"")
+    string.push(mut line, name)
+    string.push(mut line, "\",\"lose\":1006}")
+    corpus_step(mut t, take line)
+    hang(take cn)
+}
+
+fn corpus_up(mut t: Tape, p: CorpusPeer, f: runner.Frame) {
+    let mut line = string.from("{\"peer\":\"")
+    string.push(mut line, p.name)
+    string.push(mut line, "\",\"up\":\"")
+    string.push(mut line, corpus_frame_hex(f))
+    string.push(mut line, "\"}")
+    corpus_step(mut t, take line)
+}
+
+fn corpus_send(p: CorpusPeer, take f: runner.Frame) -> () waits {
+    match p.cn {
+        Socket(w, _, _) => wire_client.send_frame(w, take f),
+        _ => fail("corpus: a peer without a socket"),
+    }
+}
+
+fn corpus_next(p: CorpusPeer) -> runner.Frame waits {
+    match p.cn {
+        Socket(w, _, _) => match wire_client.next(w) {
+            Ok(take got) => take got,
+            Error(_) => fail("corpus: the session closed before its next unit"),
+        },
+        _ => fail("corpus: a peer without a socket"),
+    }
+}
+
+fn corpus_call(mut t: Tape, c: Corpus, p: CorpusPeer, n: u64, at: u64, take key: Bytes,
+    take arg: Bytes, take expected: Owed) -> () waits {
+    let slot = wire_client.slot(client_keys(), key)
+    let name = store.StreamId(t: c.d.birth, n: n)
+    corpus_up(mut t, p, runner.single_call(name, at, slot, CORPUS_DEADLINE_MS, clone(arg)))
+    list.push(mut t.owed, CorpusOwed(n: n, p: at, expected: take expected))
+    match p.cn {
+        Socket(w, _, _) => wire_client.send_call(w, name, at, slot, CORPUS_DEADLINE_MS, take arg),
+        _ => fail("corpus: a peer without a socket"),
+    }
+}
+
+fn corpus_subscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32, take key: Bytes, low: Option[
+    u64]) -> () waits {
+    let ca: std.codec.Codec[u32] = std.codec.of()
+    let mut arg: Bytes = list.new()
+    result.unwrap(std.codec.encode(ca, 0u32, mut arg))
+    let slot = wire_client.slot(client_keys(), key)
+    corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None))
+    if let Some(from) = low {
+        list.push(mut p.subs, CorpusSub(id: id, low: from, image: list.new()))
+    }
+    corpus_send(p, Subscribe(id, slot, take arg, None))
+}
+
+fn corpus_unsubscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32) -> () waits {
+    corpus_up(mut t, p, Unsubscribe(id))
+    corpus_drop_sub(mut p, id)
+    corpus_send(p, Unsubscribe(id))
+}
+
+fn corpus_drop_sub(mut p: CorpusPeer, id: u32) {
+    let mut kept: List[CorpusSub] = list.new()
+    for take s in replace(mut p.subs, list.new()) {
+        if s.id != id {
+            list.push(mut kept, take s)
+        }
+    }
+    p.subs = take kept
+}
+
+fn corpus_sub_slot(p: CorpusPeer, id: u32) -> Option[u64] {
+    for i in 0u64 .. list.len(p.subs) {
+        if p.subs[i].id == id {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn corpus_apply_row(mut image: List[(Bytes, Bytes)], key: Bytes, value: Option[Bytes]) {
+    let mut kept: List[(Bytes, Bytes)] = list.new()
+    let mut placed = false
+    for take row in replace(mut image, list.new()) {
+        let (take k, take v) = take row
+        if !placed && !(k < key) {
+            if let Some(b) = value {
+                list.push(mut kept, (clone(key), clone(b)))
+            }
+            placed = true
+            if k == key {
+                continue
+            }
+        }
+        list.push(mut kept, (take k, take v))
+    }
+    if !placed {
+        if let Some(b) = value {
+            list.push(mut kept, (clone(key), clone(b)))
+        }
+    }
+    image = take kept
+}
+
+fn corpus_has(xs: List[u32], x: u32) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    false
+}
+
+// Check the frame's reply rows against the oracle and append them as Fates.
+fn corpus_fates(mut t: Tape, c: Corpus, outcomes: List[runner.Done], mut line: String) -> () waits {
+    string.push(mut line, ",\"fates\":[")
+    let mut first = true
+    for done in outcomes {
+        let mut found: Option[u64] = None
+        for i in 0u64 .. list.len(t.owed) {
+            if t.owed[i].n == done.stream.n && t.owed[i].p == done.p {
+                found = Some(i)
+                break
+            }
+        }
+        let Some(i) = found else {
+            fail("corpus: Runner answered a call the case never sent")
+        }
+        let expected = match t.owed[i].expected {
+            Wrote(k) => corpus_returned_ok(corpus_written_at(t, c, k)),
+            Is(o) => clone(o),
+        }
+        want(is(done.outcome, expected), "corpus: Runner's reply differs from the Store's record")
+        let _ = list.remove(mut t.owed, i)
+        if !first {
+            string.push(mut line, ",")
+        }
+        first = false
+        string.push(mut line, "{\"t\":")
+        string.push_u64(mut line, done.stream.t)
+        string.push(mut line, ",\"n\":")
+        string.push_u64(mut line, done.stream.n)
+        string.push(mut line, ",\"p\":")
+        string.push_u64(mut line, done.p)
+        string.push(mut line, ",\"outcome\":\"")
+        string.push(mut line, corpus_outcome_hex(expected))
+        string.push(mut line, "\"}")
+    }
+    string.push(mut line, "]")
+}
+
+// Take the peer's next frame as one publication unit and record what the Store says the
+// client must hold after it.
+fn corpus_down(mut t: Tape, c: Corpus, mut p: CorpusPeer) -> runner.Frame waits {
+    let f = corpus_next(p)
+    corpus_observe(mut t, c)
+    let mut line = string.from("{\"peer\":\"")
+    string.push(mut line, p.name)
+    string.push(mut line, "\",\"down\":\"")
+    string.push(mut line, corpus_frame_hex(f))
+    string.push(mut line, "\"")
+    match f {
+        Batch(v, complete, groups, outcomes, _) => {
+            want(v >= p.version, "corpus: a frame version went back (rule 9)")
+            p.version = v
+            string.push(mut line, ",\"unit\":\"batch\",\"version\":")
+            string.push_u64(mut line, v)
+            string.push(mut line, ",\"cuts\":[")
+            let mut touched: List[u32] = list.new()
+            for g in groups {
+                let Some(i) = corpus_sub_slot(p, g.sub) else {
+                    fail("corpus: content for a subscription the case does not hold")
+                }
+                if corpus_has(complete, g.sub) && !corpus_has(touched, g.sub) {
+                    p.subs[i].image = list.new()
+                }
+                for row in g.rows {
+                    corpus_apply_row(mut p.subs[i].image, row.key, row.value)
+                }
+                if !corpus_has(touched, g.sub) {
+                    list.push(mut touched, g.sub)
+                }
+            }
+            for id in complete {
+                want(corpus_has(touched, id), "corpus: a complete ID without its group")
+            }
+            let at = if list.len(touched) == 0u64 {
+                0u64
+            } else {
+                corpus_snapshot_at(t, v)
+            }
+            let mut first = true
+            for id in touched {
+                let i = option.unwrap(corpus_sub_slot(p, id))
+                let (count, digest) = corpus_store_cut(t, c, at, p.subs[i].low)
+                want(corpus_image_cut(p.subs[i].image) == digest,
+                    "corpus: Runner's content differs from the Store at its version")
+                if !first {
+                    string.push(mut line, ",")
+                }
+                first = false
+                string.push(mut line, "{\"sub\":")
+                string.push_u64(mut line, int.widen(id))
+                string.push(mut line, ",\"complete\":")
+                string.push(mut line, if corpus_has(complete, id) {
+                    "true"
+                } else {
+                    "false"
+                })
+                string.push(mut line, ",\"low\":")
+                string.push_u64(mut line, p.subs[i].low)
+                string.push(mut line, ",\"rows\":")
+                string.push_u64(mut line, count)
+                string.push(mut line, ",\"digest\":\"")
+                string.push(mut line, digest)
+                string.push(mut line, "\"}")
+            }
+            string.push(mut line, "]")
+            corpus_fates(mut t, c, outcomes, mut line)
+        },
+        Reset(v, outcomes, _) => {
+            want(v >= p.version, "corpus: a Reset version went back (rule 9)")
+            p.version = v
+            string.push(mut line, ",\"unit\":\"gap\",\"version\":")
+            string.push_u64(mut line, v)
+            string.push(mut line, ",\"ends\":[")
+            let mut first = true
+            for s in p.subs {
+                if !first {
+                    string.push(mut line, ",")
+                }
+                first = false
+                string.push_u64(mut line, int.widen(s.id))
+            }
+            string.push(mut line, "]")
+            p.subs = list.new()
+            corpus_fates(mut t, c, outcomes, mut line)
+        },
+        Ended(id, o) => {
+            string.push(mut line, ",\"unit\":\"ended\",\"sub\":")
+            string.push_u64(mut line, int.widen(id))
+            string.push(mut line, ",\"outcome\":\"")
+            string.push(mut line, corpus_outcome_hex(o))
+            string.push(mut line, "\"")
+            corpus_drop_sub(mut p, id)
+        },
+        _ => fail("corpus: a frame that is no publication unit"),
+    }
+    string.push(mut line, "}")
+    corpus_step(mut t, take line)
+    f
+}
+
+fn corpus_batch_shape(f: runner.Frame, version: u64, groups_count: u64, completes: u64,
+    replies: u64) -> bool {
+    match f {
+        Batch(v, complete, groups, outcomes, _) => v == version && list.len(groups) ==
+            groups_count && list.len(complete) == completes && list.len(outcomes) == replies,
+        _ => false,
+    }
+}
+
+// Bug: a client that exposes a reply before the content of the same update, drops an
+// outcome-only update, keeps a row after Unsubscribe, or lets a refused Subscribe publish.
+fn case_ordered_units(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    corpus_call(mut t, c, a, 0u64, 0u64, k_write(), u64_arg(10u64), Wrote(10u64))
+    let first = corpus_down(mut t, c, mut a)
+    let base = a.version
+    want(corpus_batch_shape(first, base, 0u64, 0u64, 1u64),
+        "ordered: a reply alone before any handle")
+    corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), base, 1u64, 1u64, 0u64),
+        "ordered: the initial image is one complete Batch at the write's version")
+    corpus_call(mut t, c, a, 0u64, 1u64, k_write(), u64_arg(20u64), Wrote(20u64))
+    let second = corpus_down(mut t, c, mut a)
+    want(corpus_batch_shape(second, a.version, 1u64, 0u64, 1u64) && a.version > base,
+        "ordered: one update carries its row and its reply")
+    corpus_unsubscribe_as(mut t, mut a, 1u32)
+    corpus_call(mut t, c, a, 0u64, 2u64, k_write(), u64_arg(30u64), Wrote(30u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 0u64, 0u64, 1u64),
+        "ordered: no content after Unsubscribe")
+    corpus_subscribe_as(mut t, mut a, 2u32, k_everything(), Some(0u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 1u64, 1u64, 0u64),
+        "ordered: a new instance starts from a complete image")
+    corpus_subscribe_as(mut t, mut a, 3u32, k_write(), None)
+    match corpus_down(mut t, c, mut a) {
+        Ended(3u32, Refused(NoEntry)) => (),
+        _ => fail("ordered: a Subscribe on a transact entry ends Refused(NoEntry)"),
+    }
+    corpus_lose(mut t, take a)
+    corpus_case_end(mut t, "ordered_units",
+        "[\"ordered publication\",\"content before Fate\",\"terminal progress\"]",
+        "a reply exposed before its update's content, or content kept after its handle ended")
+}
+
+// Whether the peer's image of one handle equals the Store at the peer's last frame version.
+fn corpus_agrees(t: Tape, c: Corpus, p: CorpusPeer, id: u32) -> bool waits {
+    let i = option.unwrap(corpus_sub_slot(p, id))
+    let (_, digest) = corpus_store_cut(t, c, corpus_snapshot_at(t, p.version), p.subs[i].low)
+    corpus_image_cut(p.subs[i].image) == digest
+}
+
+// Bug: a client that requires each unit's version to exceed the last, or that folds units
+// of one version into one publication. Refusals the session decides arrive as reply-only
+// units at the version the session already holds, between updates that carry content.
+fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    let mut b = corpus_peer(c, mut t, string.from("b"))
+    corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 1u64, 1u64, 0u64),
+        "equal: the first image is complete")
+    for round in 0u64 .. 2u64 {
+        let held = a.version
+        for i in 0u64 .. 3u64 {
+            corpus_call(mut t, c, a, 1000u64 + round * 3u64 + i, 0u64, k_write(), list.new(), Is(
+                Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))))
+        }
+        let first = corpus_down(mut t, c, mut a)
+        let base = a.version
+        want(corpus_batch_shape(first, base, 0u64, 0u64, 1u64) && base >= held,
+            "equal: a session refusal is a reply-only unit")
+        for _ in 0u64 .. 2u64 {
+            want(corpus_batch_shape(corpus_down(mut t, c, mut a), base, 0u64, 0u64, 1u64),
+                "equal: the next refusal repeats the version of the last")
+        }
+        corpus_call(mut t, c, b, 50u64, round, k_write(), u64_arg(600u64 + round), Wrote(600u64 +
+            round))
+        let _ = corpus_down(mut t, c, mut b)
+        want(corpus_batch_shape(corpus_down(mut t, c, mut a), b.version, 1u64, 0u64, 0u64) &&
+            b.version > base, "equal: the other session's write arrives as content alone")
+    }
+    corpus_lose(mut t, take a)
+    corpus_lose(mut t, take b)
+    corpus_case_end(mut t, "equal_versions",
+        "[\"outcome-only continuation\",\"equal delivery versions\"]",
+        "units of one version merged into one publication, or an equal version rejected")
+}
+
+// Bug: a client that keeps an image across a Reset. A reader that stops taking frames makes
+// Runner's writer drop content, and Runner then resets the session.
+fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    let mut b = corpus_peer(c, mut t, string.from("b"))
+    corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 1u64, 1u64, 0u64),
+        "stalled: the first image is complete")
+    for i in 0u64 .. 300u64 {
+        corpus_call(mut t, c, b, 11u64, i, k_write(), u64_arg(100u64 + i), Wrote(100u64 + i))
+        let _ = corpus_down(mut t, c, mut b)
+    }
+    corpus_call(mut t, c, a, 10u64, 0u64, k_write(), u64_arg(99u64), Wrote(99u64))
+    let mut deltas = 0u64
+    loop {
+        match corpus_down(mut t, c, mut a) {
+            Reset(_, _, _) => break,
+            Batch(_, _, _, _, _) => {
+                deltas += 1u64
+            },
+            _ => fail("stalled: only updates precede the Reset"),
+        }
+    }
+    want(deltas > 0u64 && deltas < 300u64, "stalled: the Reset replaces updates Runner dropped")
+    corpus_subscribe_as(mut t, mut a, 2u32, k_everything(), Some(0u64))
+    loop {
+        let f = corpus_down(mut t, c, mut a)
+        if list.len(t.owed) == 0u64 && list.len(a.subs) == 1u64 && corpus_agrees(t, c, a, 2u32) &&
+            a.version == store.version(latest.read(c.head)) {
+            break
+        }
+    }
+    corpus_lose(mut t, take a)
+    corpus_lose(mut t, take b)
+    corpus_case_end(mut t, "stalled_reader_reset",
+        "[\"Reset\",\"exact-event gap\",\"repeated reconnect\"]",
+        "an image kept across a Reset, or updates applied after the Reset that ended their instance")
+}
+
+// Bug: a client that reuses a stored position for new arguments, burns a position Runner
+// refused, or reads a stored reply's frame version as its commit version.
+fn case_positions(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    corpus_call(mut t, c, a, 20u64, 0u64, k_write(), u64_arg(500u64), Wrote(500u64))
+    let first = a.version
+    let _ = corpus_down(mut t, c, mut a)
+    let committed = a.version
+    want(committed > first, "positions: the first send commits")
+    corpus_lose(mut t, take a)
+    let mut b = corpus_peer(c, mut t, string.from("b"))
+    corpus_call(mut t, c, b, 21u64, 0u64, k_write(), u64_arg(501u64), Wrote(501u64))
+    let _ = corpus_down(mut t, c, mut b)
+    let mut again = corpus_peer(c, mut t, string.from("a"))
+    corpus_call(mut t, c, again, 20u64, 0u64, k_write(), u64_arg(500u64), Wrote(500u64))
+    let stored = corpus_down(mut t, c, mut again)
+    want(corpus_batch_shape(stored, b.version, 0u64, 0u64, 1u64) && b.version > committed,
+        "positions: a stored reply is delivered at a later frame version than its commit")
+    corpus_call(mut t, c, again, 20u64, 0u64, k_write(), u64_arg(502u64), Is(Refused(
+        RequestMismatch)))
+    let _ = corpus_down(mut t, c, mut again)
+    corpus_call(mut t, c, again, 20u64, 1u64, k_write(), list.new(), Is(Refused(Malformed(
+        runner.Bad(kind: 0u32, at: 0u64)))))
+    let _ = corpus_down(mut t, c, mut again)
+    corpus_call(mut t, c, again, 20u64, 1u64, k_write(), u64_arg(503u64), Wrote(503u64))
+    let _ = corpus_down(mut t, c, mut again)
+    corpus_call(mut t, c, again, 20u64, 2u64, k_crash(), u64_arg(504u64), Is(Failed(Raised(2u32))))
+    let _ = corpus_down(mut t, c, mut again)
+    corpus_call(mut t, c, again, 20u64, 2u64, k_crash(), u64_arg(504u64), Is(Failed(Raised(2u32))))
+    let _ = corpus_down(mut t, c, mut again)
+    corpus_lose(mut t, take again)
+    corpus_lose(mut t, take b)
+    corpus_case_end(mut t, "positions_across_reconnect",
+        "[\"repeated reconnect\",\"lost leases and fencing\",\"crash at send\"]",
+        "a stored position reused for new arguments, a refused position burned, or a frame version read as the commit version")
+}
+
+// Bug: a client that settles neighbouring replies together and then reports one delivery
+// version for all of them, spends one durable write per reply, or reads a frame's version
+// as the commit version of each reply in it. Three writes sent together are the only
+// commits, so the Store's versions before and after name each one.
+fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    corpus_observe(mut t, c)
+    let base = store.version(latest.read(c.head))
+    let before = corpus_snapshot_at(t, base)
+    for i in 0u64 .. 3u64 {
+        corpus_call(mut t, c, a, 70u64 + i, 0u64, k_write(), u64_arg(700u64 + i), Is(
+            corpus_returned_ok(base + 1u64 + i)))
+    }
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), base + 1u64, 0u64, 0u64, 1u64),
+        "adjacent: the first reply arrives alone at its commit's version")
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), base + 3u64, 0u64, 0u64, 2u64),
+        "adjacent: one frame at the last commit carries the reply of the commit before it")
+    let after = corpus_snapshot_at(t, base + 3u64)
+    want(store.version(latest.read(c.head)) == base + 3u64, "adjacent: three commits and no other")
+    for i in 0u64 .. 3u64 {
+        if let Some(_) = result.unwrap(store.get(c.rows, t.snaps[before], c.data, 700u64 + i)) {
+            fail("adjacent: the Store held a key before its write")
+        }
+        let Some(_) = result.unwrap(store.get(c.rows, t.snaps[after], c.data, 700u64 + i)) else {
+            fail("adjacent: the Store lacks a key whose write was answered")
+        }
+    }
+    corpus_lose(mut t, take a)
+    corpus_case_end(mut t, "adjacent_replies", "[\"delivery version\",\"settle before notify\"]",
+        "neighbouring replies reported under one delivery version, or one durable write per reply")
+}
+
+// Bug: a client that waits for content after a successful reply, or keeps a handle Runner
+// ended. An update too large for the session's allowance delivers its reply alone and ends
+// the handle with a typed refusal. The next instance starts from a complete image.
+fn case_oversize(mut t: Tape, c: Corpus) -> () waits {
+    let mut a = corpus_peer(c, mut t, string.from("a"))
+    corpus_subscribe_as(mut t, mut a, 1u32, k_everything(), Some(0u64))
+    let _ = corpus_down(mut t, c, mut a)
+    let held = a.version
+    corpus_call(mut t, c, a, 30u64, 0u64, k_flood(), u64_arg(900u64), Is(corpus_returned_ok(
+        900u64)))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 0u64, 0u64, 1u64) &&
+        a.version > held, "oversize: the reply arrives alone at the commit's frame")
+    match corpus_down(mut t, c, mut a) {
+        Ended(1u32, Failed(OutOfBytes(_))) => (),
+        _ => fail("oversize: the handle ends Failed(OutOfBytes)"),
+    }
+    let (rows, _) = corpus_store_cut(t, c, corpus_snapshot_at(t, a.version), 0u64)
+    want(rows >= 900u64, "oversize: the Store holds the rows the handle could not carry")
+    corpus_subscribe_as(mut t, mut a, 2u32, k_everything(), Some(0u64))
+    match corpus_down(mut t, c, mut a) {
+        Ended(2u32, Failed(OutOfBytes(_))) => (),
+        _ => fail("oversize: a new instance of the same image ends the same way"),
+    }
+    corpus_call(mut t, c, a, 30u64, 1u64, k_write(), u64_arg(999u64), Wrote(999u64))
+    want(corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 0u64, 0u64, 1u64),
+        "oversize: the session still answers calls after its handles ended")
+    corpus_lose(mut t, take a)
+    corpus_case_end(mut t, "oversize_update_ends_handle",
+        "[\"oversize head\",\"terminal progress\"]",
+        "content awaited after a successful reply, or a handle kept after Runner ended it")
+}
+
+fn corpus_drive(take c: Corpus) -> String waits {
+    let mut t = corpus_tape_new()
+    corpus_observe(mut t, c)
+    case_ordered_units(mut t, c)
+    case_stalled_reset(mut t, c)
+    case_equal_versions(mut t, c)
+    case_positions(mut t, c)
+    case_adjacent_replies(mut t, c)
+    case_oversize(mut t, c)
+    let mut text = string.from("{\"contract\":\"hirsel.client.corpus.v1\",\n \"cases\":[\n")
+    string.push(mut text, t.cases)
+    string.push(mut text, "\n ]}\n")
+    text
+}
+
+pub fn client_corpus(tasks: Tasks) -> String waits {
+    corpus_served(tasks, corpus_drive)
+}
+
+@test
+fn client_corpus_agrees_with_store(tasks: Tasks) -> Result[(), ()] waits {
+    if string.byte_len(client_corpus(tasks)) == 0u64 {
+        return Error(())
+    }
+    Ok(())
+}

@@ -31,8 +31,8 @@ export const controls = {
     'if (!state || !intact(state)) {\n        state = fresh',
     'for (const n of state?.directory ?? []) state!.streams[n] ??= emptyStream();\n      if (!state) {\n        state = fresh')],
   advance_on_refusal: ['refused_p_reused', text => replace(text,
-    'if (advance && pending.p !== maxU64) record.next = pending.p + 1n;',
-    'if (pending.p !== maxU64) record.next = pending.p + 1n;'), 'lanes'],
+    'if (advance && p !== maxU64) record.next = p + 1n;',
+    'if (p !== maxU64) record.next = p + 1n;'), 'lanes'],
   send_then_commit: ['commit_before_send', text => {
     const withoutCommit=replace(text,
       '    await this.options.storage.write(state, replaceRecords);\n    const calls: CallItem[] = [];',
@@ -50,6 +50,14 @@ export const controls = {
   backoff_reset_at_welcome: ['backoff_requires_stable_session', text => replace(text,
     'const accepted = {...phase, credential:',
     'const accepted = {...phase, backoff: initialBackoff, credential:'), 'state'],
+  // Delivery versions collapse: neighbouring reply frames merge even when a reader observes versions.
+  collapse_delivery_versions: ['adjacent_replies_share_a_durable_completion', text => replace(text,
+    "if (frame.tag === 'Batch' && receive.unobserved() && frame.values[1].length === 0 &&",
+    "if (frame.tag === 'Batch' && frame.values[1].length === 0 &&"), 'wire'],
+  // Partial publication: an invalid part is skipped and the rest of the unit is published.
+  publish_valid_prefix: ['batch_complete', text => replace(text,
+    'if (!group || (!replace && !sub.server)) return undefined;',
+    'if (!group || (!replace && !sub.server)) continue;'), 'image'],
   resend_on_mismatch: ['request_mismatch_fences', text => replace(text,
     "if (refusal.tag === 'RequestMismatch') await this.fence('RequestMismatch', lane);",
     "if (refusal.tag === 'RequestMismatch') await this.retryPending(lane, true);")],
@@ -57,6 +65,36 @@ export const controls = {
     "if (refusal.tag === 'RequestMismatch') await this.fence('RequestMismatch', lane);",
     "if (refusal.tag === 'RequestMismatch') await this.completeCalls([{lane, outcome: {tag: 'RequestMismatch'}, advance: true}]);")],
 };
+
+// A corpus control names the law of the corpus that rejects it and the assertion it fails.
+export const corpusControls = {
+  send_then_commit: ['corpus_ordered_units', /the send attempt must be durable/],
+  settle_each_reply: ['corpus_adjacent_replies', /adjacent replies share one durable completion/],
+  advance_on_refusal: ['corpus_equal_versions', /a refused position stays available/],
+  collapse_delivery_versions: ['corpus_adjacent_replies', /each reply frame is delivered under its own version/],
+  publish_valid_prefix: ['corpus_malformed_peers', /zero partial publication/],
+};
+
+export async function corpusMutations(codec,corpus,names) {
+  const {laws}=await import('./client.mjs');
+  if(names.includes('all'))names=Object.keys(corpusControls);
+  for(const name of names) {
+    const control=controls[name], [law,message]=corpusControls[name] ?? [];
+    assert(control && law,`unknown corpus control ${name}`);
+    const target=control[2]??'client';
+    const patched=control[1](await readFile(new URL(`../../../../sdk/client/${target}.ts`,import.meta.url),'utf8'));
+    let applied=false;
+    await assert.rejects(laws(codec,law,(module,text)=>{
+      if(module!==target)return text;
+      applied=true;return patched;
+    },undefined,undefined,corpus),error=>{
+      assert(error instanceof assert.AssertionError && message.test(error.message),
+        `${name} must fail ${law} at ${message}, not: ${error.stack}`);
+      return true;
+    });
+    assert(applied);console.error(`${name}: REJECTED by ${law} at ${message}`);
+  }
+}
 
 export async function mutations(codec,names) {
   const {laws}=await import('./client.mjs');

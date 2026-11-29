@@ -1,0 +1,200 @@
+// Replays the Runner corpus (client-corpus.json) into the TypeScript client. Every expected
+// value is the manifest's: the probe took the Cut digests and reply values from the Store
+// (client-corpus.hirsel). The client's own stream and subscription numbers are mapped onto
+// the recorded ones, so this witness checks meaning. A port of the step kernel checks the
+// recorded bytes directly.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+
+const hex = bytes => Buffer.from(bytes).toString('hex');
+const unhex = text => Uint8Array.from(Buffer.from(text,'hex'));
+const field = (hash, bytes) => { const n=Buffer.alloc(4); n.writeUInt32BE(bytes.length); hash.update(n); hash.update(bytes); };
+// The Cut digest of an image: its rows in key order, each key and value length-prefixed.
+function cut(rows) {
+  const hash=createHash('sha256');
+  for(const row of [...rows].sort((a,b)=>Buffer.compare(a.key,b.key))) { field(hash,row.key); field(hash,row.value.value); }
+  return hash.digest('hex');
+}
+// The current TypeScript client cannot send a position of its own choosing.
+export const unsupported = {
+  positions_across_reconnect: 'the case resends chosen positions; the client API owns positions',
+};
+const recovered = {tag:'Some',value:{tag:'Recovered'}};
+
+export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
+  const queries=new Set();
+  for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
+    const f=codec.decode(unhex(step.up)); if(f.tag==='Subscribe')queries.add(f.values[1]);
+  }
+  queries.delete(0);
+  const wants=Array.from({length:11},(_, i)=>({identity:Uint8Array.of(i+1),args_fp:BigInt(2*i+1),result_fp:BigInt(2*i+2),
+    recovery:queries.has(i) ? {tag:'None'} : recovered}));
+  const kinds=wants.map((_, i)=>queries.has(i) ? 'query' : 'transact');
+
+  async function peer(observed) {
+    const log=[];
+    const h=await setup(undefined,{wants,kinds,settings:{'client.call.deadline_ms':10000},
+      ...(observed ? {onBatch:version=>log.push({tag:'version',version})} : {})});
+    await ready(h);
+    h.storage.afterWrite=()=>{log.push({tag:'write'});};
+    return {h,log,calls:new Map(),handles:new Map(),socket:()=>h.server.sockets.at(-1),subscribes:()=>h.server.sent.filter(f=>f.tag==='Subscribe')};
+  }
+  function watch(p, slot, arg) {
+    const entry={slot,arg,live:true,reset:false};
+    entry.handle=p.h.client.subscribe(wants[slot],arg,(sub,change)=>{
+      const rows=sub.rows(0);
+      p.log.push({tag:'change',entry,invalidated:change.invalidated===true,replaced:change.replaced,
+        digest:rows.tag==='Ready' ? cut(rows.value) : undefined,rows:rows.tag==='Ready' ? rows.value.length : undefined});
+    },reason=>p.log.push({tag:'end',entry,reason}));
+    return entry;
+  }
+  async function up(p, frame) {
+    if(frame.tag==='Call') {
+      const [item]=frame.values[0], before=p.h.server.calls.length;
+      const record={};
+      record.answer=p.h.client.call(wants[item.slot],item.arg,x=>x).then(outcome=>{
+        const saved=record.sent ? p.h.storage.raw.streams[streamKey(record.sent.stream)] : {};
+        p.log.push({tag:'fate',record,outcome,pending:saved.pending,next:saved.next});
+      });
+      await settle(); p.h.server.check();
+      assert.equal(p.h.server.calls.length,before+1,'the client sends each call once');
+      record.sent=p.h.server.calls.at(-1).frame;
+      assert.deepEqual([record.sent.slot,record.sent.deadline_ms,hex(record.sent.arg)],[item.slot,item.deadline_ms,hex(item.arg)],
+        'the Call carries the recorded slot, deadline and argument');
+      p.calls.set(item.stream.n+':'+item.p,record);
+    } else if(frame.tag==='Subscribe') {
+      const [id,slot,arg,cursor]=frame.values;
+      let entry=[...p.handles.values()].find(e=>e.live && e.reset && e.slot===slot && hex(e.arg)===hex(arg));
+      if(entry)entry.reset=false; else entry=watch(p,slot,arg);
+      await settle();
+      const sent=p.subscribes().at(-1);
+      assert.deepEqual([sent.values[1],hex(sent.values[2]),sent.values[3]],[slot,hex(arg),cursor],'the Subscribe carries the recorded entry and argument');
+      assert(entry.id===undefined || sent.values[0]>entry.id,'a new instance takes a higher subscription ID');
+      entry.id=sent.values[0]; p.handles.set(id,entry);
+    } else if(frame.tag==='Unsubscribe') {
+      const entry=p.handles.get(frame.value); entry.live=false; entry.handle.unsubscribe(); await settle();
+      assert.deepEqual(p.h.server.sent.at(-1),{tag:'Unsubscribe',value:entry.id},'the Unsubscribe names the live instance');
+    } else assert.fail('the corpus sends only Call, Subscribe and Unsubscribe');
+  }
+  // Runner's frame with the recorded stream and subscription numbers replaced by the client's.
+  function translate(p, frame) {
+    const done=rows=>rows.map(row=>({...row,stream:p.calls.get(row.stream.n+':'+row.p).sent.stream,p:p.calls.get(row.stream.n+':'+row.p).sent.p}));
+    if(frame.tag==='Batch') {
+      const [version,complete,groups,outcomes,local]=frame.values;
+      return {tag:'Batch',values:[version,complete.map(id=>p.handles.get(id).id),groups.map(g=>({...g,sub:p.handles.get(g.sub).id})),done(outcomes),local]};
+    }
+    if(frame.tag==='Reset')return {tag:'Reset',values:[frame.values[0],done(frame.values[1]),frame.values[2]]};
+    return {tag:'Ended',values:[p.handles.get(frame.values[0]).id,frame.values[1]]};
+  }
+  function fates(p, step, frame, slice) {
+    const rows=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[1] : [];
+    const seen=slice.filter(e=>e.tag==='fate');
+    assert.equal(seen.length,step.fates.length,'each reply of the unit resolves its call, and no other call resolves');
+    for(const [i,fate] of step.fates.entries()) {
+      assert.deepEqual([rows[i].stream.n,rows[i].p],[BigInt(fate.n),BigInt(fate.p)]);
+      const record=p.calls.get(fate.n+':'+fate.p), got=seen[i];
+      assert.strictEqual(got.record,record,'Fates are exposed in the order of the unit');
+      assert.deepEqual(got.outcome,rows[i].outcome,'the Fate carries Runner\'s outcome');
+      assert.equal(got.pending,undefined,'settle before notify: the stored request is settled when its call resolves');
+      if(got.outcome.tag==='Refused')assert.equal(got.next,record.sent.p,'a refused position stays available');
+      else assert.equal(got.next,record.sent.p+1n,'an answered position is spent');
+    }
+    const last=slice.findLastIndex(e=>e.tag==='change'), first=slice.findIndex(e=>e.tag==='fate');
+    assert(last<0 || first<0 || last<first,'content before Fate: the image changes before the call resolves');
+  }
+  async function down(p, run, observed) {
+    const frames=run.map(step=>codec.decode(unhex(step.down)));
+    const start=p.log.length, socket=p.socket();
+    const pause=p.h.server.pauseCredit; p.h.server.pauseCredit=run.length>1;
+    try { for(const frame of frames)p.h.server.emit(socket,translate(p,frame)); await settle(); }
+    finally { p.h.server.pauseCredit=pause; }
+    p.h.server.check();
+    const slice=p.log.slice(start);
+    if(run.length>1) {
+      // Neighbouring reply-only frames.
+      const all={fates:run.flatMap(step=>step.fates)}, rows=frames.flatMap(f=>f.values[3]);
+      fates(p,all,{tag:'Batch',values:[0n,[],[],rows,[]]},slice);
+      if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),run.map(step=>BigInt(step.version)),
+        'each reply frame is delivered under its own version, in order');
+      else if(rows.every(row=>row.outcome.tag==='Returned' || row.outcome.tag==='Failed') && !p.handles.size)
+        assert.equal(slice.filter(e=>e.tag==='write').length,1,'adjacent replies share one durable completion');
+      return;
+    }
+    const [step]=run, [frame]=frames;
+    if(step.unit==='batch') {
+      fates(p,step,frame,slice);
+      const changed=slice.filter(e=>e.tag==='change');
+      assert.equal(changed.length,step.cuts.length,'one notification per handle the unit touches');
+      for(const expected of step.cuts) {
+        const entry=p.handles.get(expected.sub), got=changed.find(e=>e.entry===entry);
+        assert(got,'the unit notifies the handle it changes');
+        assert.equal(got.replaced,expected.complete,'a complete replaces the image and an update edits it');
+        assert.deepEqual([got.rows,got.digest],[expected.rows,expected.digest],'the image equals the Store Cut at the unit\'s version');
+      }
+      if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),[BigInt(step.version)],
+        'the unit is delivered once under its frame version');
+    } else if(step.unit==='gap') {
+      fates(p,step,frame,slice);
+      for(const id of step.ends) {
+        const entry=p.handles.get(id);
+        assert(slice.some(e=>e.tag==='change' && e.entry===entry && e.invalidated),'a Reset invalidates each established image');
+        assert.notEqual(entry.handle.rows(0).tag,'Ready','no image survives a Reset');
+        entry.reset=true;
+      }
+    } else {
+      const entry=p.handles.get(step.sub);
+      assert.deepEqual(slice.filter(e=>e.tag==='end').map(e=>[e.entry,e.reason]),[[entry,frame.values[1]]],'Ended delivers Runner\'s outcome to its handle');
+      assert.equal(slice.filter(e=>e.tag==='fate').length,0);
+      entry.live=false;
+    }
+  }
+  async function replay(test, observed) {
+    const peers=new Map(), steps=test.steps;
+    for(let i=0;i<steps.length;i++) {
+      const step=steps[i];
+      if(step.open) { peers.set(step.peer,await peer(observed)); continue; }
+      const p=peers.get(step.peer);
+      if(step.lose) { peers.delete(step.peer); continue; }
+      if(step.up) { await up(p,codec.decode(unhex(step.up))); continue; }
+      const only=s=>s && s.peer===step.peer && s.down && s.unit==='batch' && s.cuts.length===0 && s.fates.length>0;
+      const run=[step];
+      if(only(step)) while(only(steps[i+1]))run.push(steps[++i]);
+      await down(p,run,observed);
+    }
+  }
+  const out={};
+  for(const test of corpus.cases) {
+    if(unsupported[test.name])continue;
+    out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };
+  }
+  // Bug: a client that publishes the valid part of a unit it then rejects. The peers here are
+  // scripted, not Runner: Runner never sends these frames. A complete ID without its group,
+  // and a valid first group followed by an update for a handle that holds no image, each
+  // publish nothing of the unit: no content, no version and no Fate.
+  out.corpus_malformed_peers=async()=>{
+    const good=corpus.cases.find(test=>test.name==='ordered_units').steps;
+    for(const shape of ['complete_without_group','invalid_late_group']) {
+      const p=await peer(true);
+      for(const step of good.slice(1,3))step.up ? await up(p,codec.decode(unhex(step.up))) : await down(p,[step],true);
+      await up(p,codec.decode(unhex(good[3].up))); await down(p,[good[4]],true);
+      await up(p,codec.decode(unhex(good[5].up)));
+      const first=p.handles.get(1), update=translate(p,codec.decode(unhex(good[6].down)));
+      const [version,,groups,outcomes]=update.values;
+      let frame;
+      if(shape==='complete_without_group')frame={tag:'Batch',values:[version,[first.id],[],outcomes,[]]};
+      else {
+        const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
+        late.id=p.subscribes().at(-1).values[0];
+        frame={tag:'Batch',values:[version,[],[groups[0],{...groups[0],sub:late.id}],outcomes,[]]};
+      }
+      const start=p.log.length;
+      p.h.server.emit(p.socket(),frame); await settle();
+      // The protocol error ends the session, which invalidates the image. Nothing else is published.
+      assert.deepEqual(p.log.slice(start).filter(e=>e.tag!=='write' && !(e.tag==='change' && e.invalidated)).map(e=>e.tag),[],
+        `${shape}: zero partial publication`);
+      assert.notEqual(first.handle.rows(0).tag,'Ready',`${shape}: the image keeps no part of the rejected unit`);
+      assert.equal(p.h.client.state,'Incompatible',`${shape}: the unit is a protocol error`);
+    }
+  };
+  return out;
+}

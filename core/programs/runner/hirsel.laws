@@ -159,6 +159,7 @@ runner@1/runner/test_zero_mutation_behind_latch src=278b49cf6f0c6277 sig=3774f8b
 runner@1/runner/trigger_scan_classes src=6290804075ad0cf0 sig=f9471285058c44ae run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/waiter_set_not_installed_after_promotion src=fb372d02a3eca493 sig=556560f0c9a00ded run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/webhook_executes_trigger_on_http_head src=da47595fd96ebcf4 sig=e518cdf0f1b3c5a1 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner_calls/client_corpus_agrees_with_store src=ee983cd0db9d81f1 sig=cc1256ffe9508534 run=0cf86e47bbde361f bug=- oracle=- rows=pending
 runner@1/runner_calls/lifecycle_close_causes src=c487537f5b2af617 sig=d8c4e4d735a4b58e run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner_calls/lifecycle_deny_before_service src=62f9b3330a15c50a sig=f9b5fe7991419a08 run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner_calls/lifecycle_force_and_reopen src=7dc25d71ca639d2b sig=70d15c8b9346c3bf run=17f88dfe2c327fab bug=- oracle=- rows=pending

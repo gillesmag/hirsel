@@ -8,6 +8,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {spawn} from 'node:child_process';
 import {optimisticLaws} from './client_mutations.mjs';
 import {realRecoveryLaws} from './client_recovery.mjs';
+import {corpusLaws as corpusTests} from './client_corpus.mjs';
 
 const source = new URL('../../../../sdk/client/', import.meta.url);
 const bytes = (...values) => Uint8Array.of(...values);
@@ -202,7 +203,7 @@ export async function recoveryLaws(compiler, executable, sdk) {
   }
 }
 
-export async function laws(codec, only, mutant, entries, http) {
+export async function laws(codec, only, mutant, entries, http, corpus) {
   const runtime=await loadRuntime(mutant), tests={};
   const clients=[];
   async function setup(storage=new Memory(),options={}) {
@@ -1557,6 +1558,7 @@ export async function laws(codec, only, mutant, entries, http) {
     }
   };
   Object.assign(tests,optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,returned,entries,savedStream}));
+  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus}));
   let cases=0;
   try {
     for(const [name,test] of Object.entries(tests)) {
@@ -1569,4 +1571,17 @@ export async function laws(codec, only, mutant, entries, http) {
     try{for(const client of clients)await client.close();}
     finally{await runtime.dispose();}
   }
+}
+
+// The corpus laws on the unchanged client, then each named control, which must fail at its
+// named assertion.
+export async function corpusLaws(codec, path, controls) {
+  const corpus=JSON.parse(await readFile(path,'utf8'));
+  const {unsupported}=await import('./client_corpus.mjs');
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers'];
+  const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
+  assert.equal(cases,names.length);
+  for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);
+  const {corpusMutations}=await import('./client_mutations.mjs');
+  await corpusMutations(codec,corpus,controls);
 }
