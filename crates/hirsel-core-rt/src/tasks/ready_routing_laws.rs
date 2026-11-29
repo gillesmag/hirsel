@@ -62,13 +62,11 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             #[cfg(feature = "prof")]
             prof_id: prof::run_id(),
             share_heap: false,
-            deferred: ptr::null_mut(),
-            deferred_tail: ptr::null_mut(),
+            runnable: ReadyQueues::new(),
             stacks: Stock::default(),
             spare_task: None,
             idle: ptr::null_mut(),
-            head: ptr::null_mut(),
-            tail: ptr::null_mut(),
+
             timers: TimerHeap::default(),
             all: ptr::null_mut(),
             next: 1,
@@ -202,7 +200,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         );
         assert_eq!(counters[0], 1);
         assert_eq!(ROUTE_WAKES.get(), 1);
-        assert_eq!(run.head, &mut *tasks[selected] as *mut Task);
+        assert_eq!(run.runnable.first(), &mut *tasks[selected] as *mut Task);
         for (i, task) in tasks.iter().enumerate() {
             assert!(
                 task.state

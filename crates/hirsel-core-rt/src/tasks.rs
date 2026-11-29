@@ -289,20 +289,24 @@ unsafe fn trim_run_heap(root: *mut Task) {
     }
 }
 
-use host_input::TestChooser;
+use hirsel_rt_kernel::tasks::queue::{ReadyQueues, Runnable, TestChooser};
+
+// SAFETY: a task is pinned and its dispatcher owns the ready link.
+unsafe impl Runnable for Task {
+    unsafe fn ready_link(task: *mut Self) -> *mut *mut Self {
+        unsafe { &raw mut (*task).ready }
+    }
+}
 use stop::{recycle_ended, release_idle, switch_to_idle, switch_to_idle_exit, switch_to_task};
 
 struct Scheduler {
     #[cfg(feature = "prof")]
     prof_id: u64,
     share_heap: bool,
-    deferred: *mut Task,
-    deferred_tail: *mut Task,
+    runnable: ReadyQueues<Task>,
     stacks: Stock,
     spare_task: Option<Storage>,
     idle: *mut u8,
-    head: *mut Task,
-    tail: *mut Task,
     timers: TimerHeap<Task>,
     all: *mut Task,
     next: u64,
@@ -463,13 +467,7 @@ impl Scheduler {
             #[cfg(feature = "prof")]
             prof_state(task, State::Ready, reason, 0);
             (*task).state = State::Ready;
-            (*task).ready = ptr::null_mut();
-            if self.tail.is_null() {
-                self.head = task;
-            } else {
-                (*self.tail).ready = task;
-            }
-            self.tail = task;
+            self.runnable.push(task, false);
         }
     }
     /// A pending request moves only its registered target, and only if the
@@ -1964,17 +1962,11 @@ unsafe fn poll_turn(task: *mut Task) {
     unsafe {
         (*task).running.polls_left = POLLS_PER_TURN;
         let run = (*task).run;
-        if !(*run).head.is_null() || !(*run).deferred.is_null() {
+        if !(*run).runnable.is_empty() {
             (*task).state = State::Ready;
             #[cfg(feature = "prof")]
             prof_state(task, State::Ready, Reason::None, 0);
-            (*task).ready = ptr::null_mut();
-            if (*run).deferred_tail.is_null() {
-                (*run).deferred = task;
-            } else {
-                (*(*run).deferred_tail).ready = task;
-            }
-            (*run).deferred_tail = task;
+            (*run).runnable.push(task, true);
             switch_to_idle(task);
         }
     }
@@ -2281,8 +2273,7 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
             return false;
         }
         if !run.net.is_null()
-            || !run.head.is_null()
-            || !run.deferred.is_null()
+            || !run.runnable.is_empty()
             || !run.cancels.is_empty()
             || !run.timers.root().is_null()
             || !run.parked.is_empty()
@@ -2720,13 +2711,11 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "prof")]
         prof_id: prof::run_id(),
         share_heap: true,
-        deferred: ptr::null_mut(),
-        deferred_tail: ptr::null_mut(),
+        runnable: ReadyQueues::new(),
         stacks: Stock::default(),
         spare_task: None,
         idle: ptr::null_mut(),
-        head: ptr::null_mut(),
-        tail: ptr::null_mut(),
+
         timers: TimerHeap::default(),
         all: ptr::null_mut(),
         next: 1,
@@ -2920,8 +2909,7 @@ impl RunPtr {
                     #[cfg(not(feature = "record"))]
                     let no_live_tapes = true;
                     let wait_for_net = !run.net.is_null()
-                        && run.head.is_null()
-                        && run.deferred.is_null()
+                        && run.runnable.is_empty()
                         && no_live_tapes
                         && run.cancels.is_empty()
                         && !run.readies.has_pending()
