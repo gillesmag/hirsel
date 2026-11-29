@@ -606,6 +606,22 @@ Commit the store with the workspace. With the same toolchain, a fresh checkout c
 cache. This reproduces the locked build offline. Current registry status requires the fresh
 verified replay specified in [registry §5](registry.md#5-client-selection-and-transport).
 
+### Preparing an archive for guest compilation
+
+`hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` verifies
+the package archive under §7 and atomically publishes those exact bytes to `FILE`.
+The command reads a local regular file. It uses no package store, workspace lock
+or registry. `--max-bytes` bounds both the archive file and the sum of its expanded
+contents. `--max-packages` counts the head and all dependency packages, so a shared
+dependency counts once. Both limits are required and fit within the archive limits
+in §7.
+
+The archive reader names a missing or extra root, a digest mismatch or a malformed
+entry. A stored size, expanded size or package count over its bound reports that
+bound. A verification refusal publishes no file and leaves an existing output
+intact. Give the prepared file's bytes to `compiler.ModuleClosure.archive` as
+described in [PACK-3](packing.md#pack-3-the-compiler-service).
+
 ### Git sources
 
 The commit locates the content. The library root authenticates it (GIT-12).
@@ -1243,6 +1259,7 @@ manifest edit the user makes.
 | `hirsel fetch [DIR]` | resolves the workspace and fills the store with every published root of the closure, building nothing |
 | `hirsel vendor [DIR] --output STORE` | exports the effective published roots to a clean workspace-local package store (section 7) |
 | `hirsel pack [DIR] --output FILE` | makes the checked offline archive of the member at DIR (section 6) |
+| `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` | verifies and copies the archive for guest compilation (section 7) |
 | `hirsel registry publish [--workspace]` | see [registry publication](registry.md#5-client-selection-and-transport) |
 | `hirsel inspect DIR\|ARCHIVE.hpkg\|DEPENDENCY` | prints the selected package's public interface by default |
 | `hirsel new NAME` | writes `NAME/hirsel.hcfg`, its sources, its tests and its first lock |

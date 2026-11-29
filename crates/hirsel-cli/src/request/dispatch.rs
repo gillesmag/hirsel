@@ -150,6 +150,10 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(crate::package_update::run(request)?))
         }
         Invocation::Audit(request) => conclude(Outcome::Exit(crate::package_audit::run(request)?)),
+        Invocation::PrepareClosure(request) => {
+            super::packages::prepare_closure(request)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Launcher(request) => match crate::launcher::run(request)? {},
         Invocation::Serve(request) => {
             if hirsel_core_driver::working_sets::serving() {

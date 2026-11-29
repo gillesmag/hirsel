@@ -79,6 +79,13 @@ pub enum AuditOption {
     PackageStore(String),
 }
 
+#[derive(Clone, Debug)]
+pub enum PrepareClosureOption {
+    Output(String),
+    ClosureMaxBytes(String),
+    ClosureMaxPackages(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttachOption {
     Setting(String),

@@ -237,9 +237,14 @@ program roots and typed exports. A reply is a module (its bytes, digest and key)
 **Guest compilation.** `compiler.compile_module(c, closure, abi, source)` takes
 a Compiler grant, a `compiler.ModuleClosure`, a checker-produced
 `compiler.ExportAbi[F]` from `compiler.export_abi()`, and UTF-8 source.
-The caller supplies the head library's canonical C v3 template, the canonical
-bytes of its tested dependencies, the relative source path and a full export
-definition path in the head. The submission replaces only the named member.
+The caller supplies the bytes produced by
+[`hirsel prepare-closure`](packages.md#preparing-an-archive-for-guest-compilation)
+as `ModuleClosure.archive`. The caller chooses the relative source path, full export
+definition path in the archive head, source ceiling and Compiler grant. The
+archive carries every member of the verified closure. The worker verifies the
+archive and replaces only the named source member in its head. All published
+dependency bytes come from that archive. The caller supplies the bytes and the
+guest compiler takes no filesystem or registry authority from this handoff.
 The worker checks the public callable against the closed PACK-14 signature
 of `F`, including types reached through its parameters and result.
 
@@ -249,8 +254,11 @@ export at its declaration, or at the beginning of the submitted file when
 the declaration is absent. Identical inputs under the same toolchain, target
 and policy yield the same reference identity or checker diagnostics.
 The caller's `source_limit` bounds the submitted text. The grant's
-`compiler.limits(c)` gives the process and byte limits. Its `raw_bytes`
-bounds the whole framed request, including the template and dependencies.
+`compiler.limits(c)` gives the process and byte limits. Its `raw_bytes` bounds
+the whole framed request. The worker also bounds the expanded archive by the
+bytes available after the request's other fields. An oversized request returns
+`Refused(Limit(Input))`. A missing, corrupt, extra or oversized expanded closure
+returns a named archive diagnostic before the worker checks the source.
 Guest allocations and traversal take their ordinary byte and step charges.
 
 A successful `compiler.ExportRef[F]` carries the module `key`, module

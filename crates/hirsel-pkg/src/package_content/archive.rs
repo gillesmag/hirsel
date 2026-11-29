@@ -2,7 +2,9 @@ use super::*;
 use crate::publication_closure::{BundleReader, Key, LIBRARY, write_header};
 #[cfg(test)]
 use crate::publication_closure::{MAGIC, VERSION};
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use zstd_safe::{CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer};
 
 const WINDOW_LOG: u32 = 23;
@@ -43,28 +45,38 @@ pub fn frame_encoder() -> Result<CCtx<'static>, String> {
 impl PackageArchive {
     /// Opens the package archive at `path`; `toolchain` admits a toolchain package's own
     /// bare name, as [`Content::decode_as`] does.
-    pub fn open(
-        path: &std::path::Path,
-        toolchain: bool,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        use std::os::unix::fs::OpenOptionsExt;
-
+    pub fn open(path: &Path, toolchain: bool) -> Result<Self, Box<dyn std::error::Error>> {
         let read = || -> Result<Self, Box<dyn std::error::Error>> {
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(path)?;
-            let meta = file.metadata()?;
-            if !meta.is_file() {
-                return Err("expected a regular file".into());
-            }
-            if meta.len() > ARCHIVE_LIMIT as u64 {
-                return Err(format!("over the limit of {ARCHIVE_LIMIT} bytes").into());
-            }
+            let file = archive_file(path, ARCHIVE_LIMIT)?;
             let (archive, _) = Self::read(file, toolchain)?;
             Ok(archive)
         };
         read().map_err(|error| format!("{}: {error}", path.display()).into())
+    }
+
+    /// Verify an archive and atomically publish that exact byte image.
+    pub fn prepare_closure(
+        path: &Path,
+        output: &Path,
+        byte_limit: usize,
+        package_limit: usize,
+    ) -> io::Result<()> {
+        crate::fs::atomic_write_with(output, |staged| {
+            let limit = byte_limit.min(ARCHIVE_LIMIT);
+            let mut source = archive_file(path, limit)
+                .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?
+                .take(limit as u64 + 1);
+            if io::copy(&mut source, staged)? > limit as u64 {
+                return Err(io::Error::other(format!(
+                    "{}: over the limit of {limit} bytes",
+                    path.display()
+                )));
+            }
+            staged.rewind()?;
+            Self::read_bounded(BufReader::new(staged), false, limit, package_limit)
+                .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
+            Ok(())
+        })
     }
 
     pub fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
@@ -161,6 +173,21 @@ impl PackageArchive {
         check_library_closure(head, &entries)?;
         Ok((Self { head, entries }, offset))
     }
+}
+
+fn archive_file(path: &Path, limit: usize) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::other("expected a regular file"));
+    }
+    if meta.len() > limit as u64 {
+        return Err(io::Error::other(format!("over the limit of {limit} bytes")));
+    }
+    Ok(file)
 }
 
 impl Library {

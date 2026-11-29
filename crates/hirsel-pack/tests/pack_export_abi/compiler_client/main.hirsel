@@ -1,8 +1,7 @@
 fn compile_edit(c: Compiler, source: String) -> Result[compiler.ExportRef[fn(u64) -> u64],
     compiler.CompileError] waits {
     let template = compiler.ModuleClosure(
-        template: b"\x03\x0bfoo.bar/bot\x01\x00\x00\x00\x09charge-v1\x00\x01\x0abot.hirsel\x01\x03bot\x00\x00",
-        dependencies: list.new(), path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
+        archive: b"ARCHIVE_BYTES", path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
         source_limit: 128)
     let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
     compiler.compile_module(c, template, abi, source)

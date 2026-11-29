@@ -1,6 +1,8 @@
 use super::{Opt, Outcome, Remote, Request, launch, run_compiler_request};
+use hirsel_cli_args::PrepareClosureOption;
 use hirsel_core_driver::meter::Stage;
 use hirsel_core_layout::OutputKind;
+use hirsel_pkg::package_content::{ARCHIVE_LIMIT, PACKAGE_LIMIT, PackageArchive};
 use hirsel_pkg::package_dir::PackageDir;
 use hirsel_pkg::package_lock::{Lock, Mode, PackOutput};
 use hirsel_pkg::package_resolve::Resolution;
@@ -9,6 +11,41 @@ use hirsel_pkg::package_workspace::Workspace;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+
+pub(super) fn prepare_closure(
+    request: Request<PrepareClosureOption>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let archive = request
+        .positional
+        .as_deref()
+        .ok_or("prepare-closure requires an archive path")?;
+    let mut output = None;
+    let mut bytes = None;
+    let mut packages = None;
+    let limit = |value: &str, flag: &str, maximum: usize| {
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=maximum).contains(n))
+            .ok_or_else(|| format!("prepare-closure: {flag} must be in 1..={maximum}"))
+    };
+    for option in request.options {
+        match option {
+            PrepareClosureOption::Output(path) => output = Some(path),
+            PrepareClosureOption::ClosureMaxBytes(value) => {
+                bytes = Some(limit(&value, "--max-bytes", ARCHIVE_LIMIT)?);
+            }
+            PrepareClosureOption::ClosureMaxPackages(value) => {
+                packages = Some(limit(&value, "--max-packages", PACKAGE_LIMIT)?);
+            }
+        }
+    }
+    let output = output.ok_or("prepare-closure requires --output FILE")?;
+    let bytes = bytes.ok_or("prepare-closure requires --max-bytes N")?;
+    let packages = packages.ok_or("prepare-closure requires --max-packages N")?;
+    PackageArchive::prepare_closure(Path::new(archive), Path::new(&output), bytes, packages)?;
+    Ok(())
+}
 
 pub(super) enum PackageInput {
     Discover(Mode, PackageStore),

@@ -191,6 +191,7 @@ pub(super) fn configured_caps() {
 
 #[test]
 fn guest_compiles_against_the_pinned_export() {
+    use std::fmt::Write as _;
     use std::path::Path;
     use std::process::Command;
     let scratch = tempfile::tempdir().unwrap();
@@ -202,10 +203,36 @@ fn guest_compiles_against_the_pinned_export() {
             .unwrap()
     };
     let guest = scratch.path().join("guest");
+    let bot = scratch.path().join("bot");
+    std::fs::create_dir(&bot).unwrap();
+    std::fs::write(bot.join("bot.hirsel"), "pub fn tick() -> u64 { 1 }").unwrap();
+    std::fs::write(bot.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#).unwrap();
+    let pack = Command::new(super::real_worker_path())
+        .current_dir(scratch.path())
+        .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+        .args([
+            "pack",
+            "bot",
+            "--output",
+            "bot.hpkg",
+            "--package-store",
+            "packages",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        pack.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pack.stderr)
+    );
+    let mut escaped = String::new();
+    for byte in std::fs::read(scratch.path().join("bot.hpkg")).unwrap() {
+        write!(escaped, "\\x{byte:02x}").unwrap();
+    }
     std::fs::create_dir(&guest).unwrap();
     std::fs::write(
         guest.join("main.hirsel"),
-        include_str!("compile_guest.hirsel"),
+        include_str!("compile_guest.hirsel").replace("ARCHIVE_BYTES", &escaped),
     )
     .unwrap();
     std::fs::write(guest.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/compiler_guest", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([Compiler]))))"#).unwrap();

@@ -1,0 +1,308 @@
+use crate::{PackageLaw, capture, hirsel};
+use hirsel_core_driver::{CheckRequest, Driver, ExportSelection, Meter};
+use hirsel_core_ids::DefPath;
+use hirsel_driver_fixtures::{package_frame, package_frames};
+use hirsel_pkg::package_content::{PackageArchive, Root};
+use hirsel_pkg::package_dir::PackageDir;
+use std::fmt::Write as _;
+use std::fs;
+
+fn prepare(
+    law: &PackageLaw,
+    input: &str,
+    output: &str,
+    bytes: &str,
+    packages: &str,
+) -> (Option<i32>, String, String) {
+    capture(hirsel(
+        &[
+            "prepare-closure",
+            input,
+            "--output",
+            output,
+            "--max-bytes",
+            bytes,
+            "--max-packages",
+            packages,
+        ]
+        .map(str::to_owned),
+        law.dir.path(),
+    ))
+}
+
+fn literal(bytes: &[u8]) -> String {
+    let mut out = String::from("b\"");
+    for byte in bytes {
+        write!(out, "\\x{byte:02x}").unwrap();
+    }
+    out.push('"');
+    out
+}
+
+fn graph(law: &PackageLaw) {
+    law.write(
+        "work/hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["leaf", "chain", "left", "right", "diamond"])"#,
+    );
+    for (name, body, dependencies) in [
+        ("leaf", "42", &[][..]),
+        ("chain", "left.tick()", &["left"][..]),
+        ("left", "leaf.tick()", &["leaf"][..]),
+        ("right", "leaf.tick()", &["leaf"][..]),
+        (
+            "diamond",
+            "left.tick() + right.tick() - 42",
+            &["left", "right"][..],
+        ),
+    ] {
+        let bindings = dependencies.iter().map(|dep| {
+            format!(r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: []))"#)
+        }).collect::<Vec<_>>().join(", ");
+        let mut source = format!("pub fn tick() -> u64 {{ {body} }}\n");
+        if name == "leaf" {
+            writeln!(source, "// {}", "x".repeat(2048)).unwrap();
+        }
+        law.library(
+            &format!("work/{name}"),
+            &format!("fixture.test/{name}"),
+            "1.0.0",
+            &source,
+            &format!("dependencies: [{bindings}],"),
+        );
+    }
+}
+
+fn check_guest(name: &str, bytes: &[u8], source: &str, assertion: &str, test_body: &mut String) {
+    let site = format!("{name}.hirsel");
+    let export = format!("fixture.test/{name}@1/{name}/tick");
+    writeln!(
+        test_body,
+        r#"
+    match compiler.compile_module(c, compiler.ModuleClosure(archive: {}, path: {site:?},
+        export: {export:?}, source_limit: 8192), abi, {source:?}) {{
+        {assertion},
+        Error(Refused(Unavailable(reason))) => fail(take reason),
+        Error(Refused(Internal(reason))) => fail(take reason),
+        _ => fail("unexpected {name} compilation result")
+    }}
+"#,
+        literal(bytes)
+    )
+    .unwrap();
+}
+
+#[test]
+fn verified_archive_is_the_guest_compiler_closure() {
+    let law = PackageLaw::new();
+    graph(&law);
+    for name in ["leaf", "chain", "diamond"] {
+        law.fixture(&format!("work/{name}"), &format!("{name}.hpkg"));
+    }
+    let chain = PackageArchive::open(&law.path("chain.hpkg"), false).unwrap();
+    let leaf = PackageArchive::open(&law.path("leaf.hpkg"), false)
+        .unwrap()
+        .head;
+    let diamond = PackageArchive::open(&law.path("diamond.hpkg"), false).unwrap();
+    let source =
+        |name| fs::read_to_string(law.path(&format!("work/{name}/{name}.hirsel"))).unwrap();
+    let sources = [source("leaf"), source("chain"), source("diamond")];
+    fs::remove_dir_all(law.path("fixtures")).unwrap();
+    fs::remove_dir_all(law.path("work")).unwrap();
+
+    let mut guest = String::from("pub fn main(c: Compiler) -> Result[(), Exit] waits {\n");
+    guest.push_str("    let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()\n");
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    for ((name, expected), source) in [
+        ("leaf", &[][..]),
+        ("chain", &["leaf", "left"][..]),
+        ("diamond", &["leaf", "left", "right"][..]),
+    ]
+    .into_iter()
+    .zip(sources)
+    {
+        let archive = format!("{name}.hpkg");
+        let prepared = format!("{name}.closure");
+        PackageLaw::pass(prepare(&law, &archive, &prepared, "8192", "4"));
+        let closed = PackageArchive::open(&law.path(&archive), false).unwrap();
+        let app = PackageDir::from_archive(&closed, || Ok(None)).unwrap();
+        let mut names = app
+            .dependencies
+            .iter()
+            .map(|package| package.package.name.strip_prefix("fixture.test/").unwrap())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(names, expected);
+        let selection = ExportSelection::plain(
+            DefPath::from_full(&format!("fixture.test/{name}@1/{name}/tick")).unwrap(),
+        );
+        let mut request = CheckRequest::from_app(app, None, &law.path("reader-store")).unwrap();
+        request.entry = None;
+        let product = driver
+            .check_pack_exports(
+                request,
+                std::slice::from_ref(&selection),
+                &mut Meter::new(false),
+            )
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let identity = product
+            .pack_exports
+            .get(&selection)
+            .unwrap()
+            .entry_identity
+            .0;
+        let bytes = fs::read(law.path(prepared.as_str())).unwrap();
+        assert_eq!(bytes, fs::read(law.path(archive.as_str())).unwrap());
+        check_guest(
+            name,
+            &bytes,
+            &source,
+            &format!(
+                r#"
+        Ok(compiled) => {{
+            let expected: Inline[u8, 32] = {identity:?}
+            for i in 0u64 .. 32 {{
+                if compiled.entry[i] != expected[i] {{ fail("archive export identity") }}
+            }}
+        }},
+        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message))"#
+            ),
+            &mut guest,
+        );
+    }
+
+    let frames = |archive: &PackageArchive| {
+        archive
+            .entries
+            .iter()
+            .map(|(root, lib)| (root.0, package_frame(&lib.encoded)))
+            .collect::<Vec<_>>()
+    };
+    let bundle = |head, rows: &[([u8; 32], Vec<u8>)]| {
+        let refs = rows
+            .iter()
+            .map(|(root, bytes)| (*root, bytes.as_slice()))
+            .collect::<Vec<_>>();
+        package_frames(head, &refs)
+    };
+    let mut missing = frames(&chain);
+    missing.retain(|(root, _)| *root != leaf.0);
+    let mut damaged = frames(&chain);
+    let mut damaged_leaf = chain.entries[&leaf].encoded.to_vec();
+    *damaged_leaf.last_mut().unwrap() ^= 1;
+    damaged
+        .iter_mut()
+        .find(|(root, _)| *root == leaf.0)
+        .unwrap()
+        .1 = package_frame(&damaged_leaf);
+    let mut extra = frames(&diamond);
+    extra.push((
+        chain.head.0,
+        package_frame(&chain.entries[&chain.head].encoded),
+    ));
+    let corrupt = format!(
+        "closure key {leaf} does not match computed {}",
+        Root::of(&damaged_leaf)
+    );
+    let extra_reason = format!("closure holds {}, which nothing in it binds", chain.head);
+    let missing_reason =
+        format!("closure lacks {leaf}, which fixture.test/left@1 binds as fixture.test/leaf@1");
+    for (name, archive, reason) in [
+        (
+            "chain",
+            bundle(chain.head.0, &missing),
+            missing_reason.as_str(),
+        ),
+        ("chain", bundle(chain.head.0, &damaged), corrupt.as_str()),
+        (
+            "diamond",
+            bundle(diamond.head.0, &extra),
+            extra_reason.as_str(),
+        ),
+    ] {
+        law.write("bad.hpkg", &archive);
+        let (status, _, stderr) = prepare(&law, "bad.hpkg", "candidate", "8192", "5");
+        assert_eq!(status, Some(2), "{stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(!law.path("candidate").exists());
+        check_guest(
+            name,
+            &archive,
+            "not a source program",
+            &format!(
+                r#"Error(Diagnostics(ds)) => {{
+                if ds[0u64].message != {reason:?} {{ fail(clone(ds[0u64].message)) }}
+            }}"#
+            ),
+            &mut guest,
+        );
+    }
+
+    let compressed = fs::metadata(law.path("diamond.hpkg"))
+        .unwrap()
+        .len()
+        .to_string();
+    for (bytes, packages, why) in [
+        ("1", "4", "over the limit of 1 bytes"),
+        (&compressed, "4", "entries inflate past"),
+        ("8192", "3", "over the limit of 3 packages"),
+    ] {
+        let (status, _, stderr) = prepare(&law, "diamond.hpkg", "candidate", bytes, packages);
+        assert_eq!(status, Some(2), "{stderr}");
+        assert!(stderr.contains(why), "{stderr}");
+        assert!(!law.path("candidate").exists());
+    }
+    let (status, _, stderr) = prepare(&law, "bad.hpkg", "chain.closure", "8192", "5");
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(stderr.contains(&extra_reason), "{stderr}");
+    assert_eq!(
+        fs::read(law.path("chain.closure")).unwrap(),
+        fs::read(law.path("chain.hpkg")).unwrap()
+    );
+    let source = "x".repeat(6500);
+    let limit = 8192
+        - 56
+        - "diamond.hirsel".len()
+        - "fixture.test/diamond@1/diamond/tick".len()
+        - source.len();
+    let leaf_index = diamond
+        .entries
+        .keys()
+        .position(|root| *root == leaf)
+        .unwrap();
+    let reason = format!("bad compressed entry {leaf_index}: entries inflate past {limit} bytes");
+    check_guest(
+        "diamond",
+        &fs::read(law.path("diamond.closure")).unwrap(),
+        &source,
+        &format!(
+            "Error(Diagnostics(ds)) => {{ if ds[0u64].message != {reason:?} {{ fail(clone(ds[0u64].message)) }} }}"
+        ),
+        &mut guest,
+    );
+    guest.push_str(r#"
+    let mut oversized: Bytes = list.with_capacity(8192)
+    list.fill(mut oversized, 8192, 0u8)
+    let Error(Refused(Limit(Input))) = compiler.compile_module(c, compiler.ModuleClosure(
+        archive: take oversized, path: "diamond.hirsel", export: "fixture.test/diamond@1/diamond/tick",
+        source_limit: 4096), abi, "") else {
+        fail("oversized archive reached compilation")
+    }
+    Ok(())
+}
+"#);
+    law.manifest("guest", "local/guest", "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([Compiler])))"#,
+    );
+    law.write("guest/main.hirsel", guest);
+    PackageLaw::pass(law.run(&[
+        "run",
+        "guest",
+        "--source-core",
+        "--backend",
+        "cranelift",
+        "--set",
+        "host.registry.check.raw_bytes=8192",
+    ]));
+    law.empty_store();
+}

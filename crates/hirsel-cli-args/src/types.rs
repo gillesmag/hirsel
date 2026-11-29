@@ -66,6 +66,7 @@ pub enum Invocation {
     Add(Request<AddOption>),
     Update(Request<UpdateOption>),
     Audit(Request<AuditOption>),
+    PrepareClosure(Request<PrepareClosureOption>),
     Attach(Request<AttachOption>),
     ProfileQuery(Request<ProfileQueryOption>),
     ProfileExport(Request<ProfileExportOption>),

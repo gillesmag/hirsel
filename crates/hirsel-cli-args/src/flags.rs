@@ -25,6 +25,8 @@ flags! {
     AddWorkspace ["--workspace"] => "Declare the binding in the workspace root's dependencies.";
     PackagePlan ["--plan"] => "Resolve the change without writing the manifest or lock.";
     PackageStore ["--package-store"] "DIR" => "Select the verified library store.";
+    ClosureMaxBytes ["--max-bytes"] "N" => "Bound the prepared closure in bytes.";
+    ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
     Locked ["--locked"] => "Require a current workspace lock.";
     Frozen ["--frozen"] => "Require a current workspace lock, use only the package store and disable compiler network access.";
     Interface ["--interface"] => "Print public declarations.";

@@ -163,6 +163,8 @@ commands! {
             PublishTokenCommand as Once, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
+    "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";
+        PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, ClosureMaxBytes as Once, ClosureMaxPackages as Once;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,

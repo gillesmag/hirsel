@@ -562,10 +562,9 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
 // ceiling for a single element, so every loop cycle holds a charge.
 fn work_steps(code: u64, units: u64)
 
-/// A canonical C v3 template, its tested dependencies and the only replaceable source member.
+/// The verified archive from hirsel prepare-closure and the caller's substitution site.
 pub type ModuleClosure {
-    template: Bytes,
-    dependencies: List[Bytes],
+    archive: Bytes,
     path: String,
     export: String,
     source_limit: u64
@@ -628,21 +627,14 @@ pub fn compile_module[F](c: Compiler, closure: ModuleClosure, abi: ExportAbi[F],
     let configured = limits(c) ?=> |s| Refused(Unavailable(take s))
     let cap = configured.raw_bytes
     let size = string.byte_len(source)
-    if size > closure.source_limit || size > cap || list.len(closure.template) > cap ||
+    if size > closure.source_limit || size > cap || list.len(closure.archive) > cap ||
         string.byte_len(closure.path) > cap || string.byte_len(closure.export) > cap {
         return Error(Refused(Limit(Input)))
     }
-    let mut total = 64 + size + string.byte_len(closure.path) + string.byte_len(closure.export) +
-        list.len(closure.template)
+    let total = 56 + size + string.byte_len(closure.path) + string.byte_len(closure.export) +
+        list.len(closure.archive)
     if total > cap {
         return Error(Refused(Limit(Input)))
-    }
-    for dependency in closure.dependencies {
-        work_steps(0, 1)
-        if list.len(dependency) > cap || 8 + list.len(dependency) > cap - total {
-            return Error(Refused(Limit(Input)))
-        }
-        total = total + 8 + list.len(dependency)
     }
     let mut input: Bytes = list.with_capacity(total)
     for i in 0u64 .. 32 {
@@ -652,11 +644,7 @@ pub fn compile_module[F](c: Compiler, closure: ModuleClosure, abi: ExportAbi[F],
     put_text(mut input, closure.path)
     put_text(mut input, closure.export)
     put_text(mut input, source)
-    put_bytes(mut input, closure.template)
-    for dependency in closure.dependencies {
-        work_steps(0, 1)
-        put_bytes(mut input, dependency)
-    }
+    list.append(mut input, closure.archive)
     let mut reply: Bytes = list.new()
     let tag = compile(c, input, mut reply)
     let mut at: u64 = 0

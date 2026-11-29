@@ -16,12 +16,19 @@ use std::{
 /// file and on the directory, the durability point the runtime's Darwin seam
 /// (`hirsel-core-rt` `host/darwin/sync.rs`) uses.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with(path, |file| file.write_all(bytes))
+}
+
+pub(crate) fn atomic_write_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(bytes)?;
+    write(file.as_file_mut())?;
     file.as_file().sync_all()?;
     // A libc rename, not tempfile's raw syscall, so the dev law faults can cut here.
     let temp = file.into_temp_path();

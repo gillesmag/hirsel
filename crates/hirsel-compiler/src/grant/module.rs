@@ -13,8 +13,7 @@ pub struct Submission<'a> {
     pub path: &'a str,
     pub export: &'a str,
     pub source: &'a str,
-    pub template: &'a [u8],
-    pub dependencies: Vec<&'a [u8]>,
+    pub archive: &'a [u8],
 }
 
 impl<'a> Submission<'a> {
@@ -24,18 +23,12 @@ impl<'a> Submission<'a> {
         let path = input.text()?;
         let export = input.text()?;
         let source = input.text()?;
-        let template = input.bytes()?;
-        let mut dependencies = Vec::new();
-        while !input.0.is_empty() {
-            dependencies.push(input.bytes()?);
-        }
         Some(Self {
             signature: ContentHash(*signature),
             path,
             export,
             source,
-            template,
-            dependencies,
+            archive: input.0,
         })
     }
 }
@@ -107,7 +100,7 @@ impl Designation {
             bound.service.caps,
             self.bounds.diagnostics_bytes,
             |out| {
-                out.write_all(&(input.len() as u64).to_le_bytes())?;
+                out.write_all(&self.bounds.max_raw_content_bytes.to_le_bytes())?;
                 out.write_all(&(self.bounds.diagnostics_bytes as u64).to_le_bytes())?;
                 out.write_all(input)
             },

@@ -1,6 +1,9 @@
 use crate::PackageLaw;
 use hirsel_driver_fixtures::{PACKAGE_W, PACKAGE_X, PACKAGE_Y, package_bundle, package_entry};
 
+#[path = "guest_closure.rs"]
+mod guest_closure;
+
 #[test]
 fn package_l6_archive_closure_and_atomic_refusal() {
     let law = PackageLaw::new();

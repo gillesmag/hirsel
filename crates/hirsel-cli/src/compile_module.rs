@@ -6,8 +6,7 @@ use hirsel_core_driver::{
     NativeStop,
 };
 use hirsel_core_ids::DefPath;
-use hirsel_pkg::package_content::{Content, Library, PackageArchive, Root, check_library_closure};
-use std::collections::BTreeMap;
+use hirsel_pkg::package_content::{Library, PACKAGE_LIMIT, PackageArchive};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -63,27 +62,16 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
     Ok(Failure::Diagnostics(rows))
 }
 
-fn build(s: Submission<'_>) -> Result<Vec<u8>, Failure> {
+fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
     let invalid = |message: String| issue(s.path, message);
-    let mut entries = BTreeMap::new();
-    for raw in std::iter::once(s.template).chain(s.dependencies) {
-        let bytes = Bytes::copy_from_slice(raw);
-        let content = Content::decode_as(&bytes, false).map_err(invalid)?;
-        if entries
-            .insert(
-                Root::of(raw),
-                Library {
-                    content,
-                    encoded: bytes,
-                },
-            )
-            .is_some()
-        {
-            return Err(issue(s.path, "duplicate library in pinned closure"));
-        }
-    }
-    let template = Root::of(s.template);
-    check_library_closure(template, &entries).map_err(invalid)?;
+    let (
+        PackageArchive {
+            head: template,
+            mut entries,
+        },
+        _,
+    ) = PackageArchive::read_bounded(s.archive, false, archive_limit, PACKAGE_LIMIT)
+        .map_err(invalid)?;
     let mut head = entries.remove(&template).unwrap().content;
     let slot = head
         .files
@@ -202,7 +190,10 @@ pub(super) fn run_worker() -> i32 {
         }
         let request = Submission::decode(&input)
             .ok_or_else(|| Failure::Unsupported("malformed module request".into()))?;
-        io::stdout().lock().write_all(&build(request)?)?;
+        let overhead = input.len() - request.archive.len();
+        io::stdout()
+            .lock()
+            .write_all(&build(request, cap as usize - overhead)?)?;
         Ok(())
     };
     match run() {
