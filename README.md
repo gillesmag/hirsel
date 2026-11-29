@@ -215,6 +215,7 @@ build against an installed toolchain.
 - [lash-hirsel](https://github.com/hirsel-lang/lash-hirsel) — durable LLM agent harness and its notes example app.
 - [hirsel-gallery](https://github.com/hirsel-lang/hirsel-gallery) — showcase apps and examples.
 - [hirsel-site](https://github.com/hirsel-lang/hirsel-site) — the hirsel.ai website, written in Hirsel.
+- [unicode](https://github.com/hirsel-lang/unicode) (`hirsel.ai/unicode`) provides Unicode 17 grapheme segmentation and bounded normalization.
 
 ## Runnable examples
 
