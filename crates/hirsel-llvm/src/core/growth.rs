@@ -103,9 +103,9 @@ impl FunctionEmitter<'_> {
             let fresh = self.allocate_admitted(payer, size.clone(), align, kind);
             if self.facts {
                 let distinct = self.cmp(Predicate::Ne, &Type::Ptr, &fresh, old);
-                self.runtime_void("llvm.assume", &[arg(Type::I1, distinct)]);
+                self.intrinsic_void("llvm.assume", &[arg(Type::I1, distinct)]);
             }
-            self.runtime_void(
+            self.intrinsic_void(
                 "llvm.memcpy.p0.p0.i64",
                 &[
                     ptr(fresh.clone()),
@@ -131,7 +131,7 @@ impl FunctionEmitter<'_> {
             // Cold growth reads only data and capacity. Keep the source
             // carrier's address out of the call so local homes promote.
             let shadow = self.temp(Type::words(3));
-            self.runtime_void("llvm.lifetime.start.p0", &[ptr(shadow.clone())]);
+            self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(shadow.clone())]);
             self.store_native(&shadow, 0, Type::Ptr, old);
             let grown = Type::structure([Type::Ptr, Type::I64]);
             let specialized = short_bytes.map(|short| {
@@ -143,7 +143,7 @@ impl FunctionEmitter<'_> {
                 self.likely(&eligible, short_bytes, generic);
                 self.block(short_bytes);
                 let pair = self.call_declared(
-                    "hirsel_core_grow_small_bytes",
+                    hirsel_core_grow_small_bytes.name(),
                     grown.clone(),
                     &[
                         ptr(CONTEXT),
@@ -162,7 +162,7 @@ impl FunctionEmitter<'_> {
             });
             self.store_native(&shadow, 16, Type::I64, &cap);
             let pair = self.call_declared(
-                "hirsel_core_grow_cold",
+                hirsel_core_grow_cold.name(),
                 grown.clone(),
                 &[
                     ptr(CONTEXT),
@@ -203,14 +203,14 @@ impl FunctionEmitter<'_> {
             let grown_capacity = self.load_native(&shadow, 16, Type::I64);
             if self.facts {
                 let exact = self.cmp(Predicate::Eq, &i64, &grown_capacity, capacity);
-                self.runtime_void("llvm.assume", &[arg(Type::I1, exact)]);
+                self.intrinsic_void("llvm.assume", &[arg(Type::I1, exact)]);
             }
             self.store_native(at, 0, Type::Ptr, &block);
             self.store_native(at, 16, Type::I64, &grown_capacity);
-            self.runtime_void("llvm.lifetime.end.p0", &[ptr(shadow.clone())]);
+            self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(shadow.clone())]);
             self.br(done);
             self.block(native_refused);
-            self.runtime_void("llvm.lifetime.end.p0", &[ptr(shadow)]);
+            self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(shadow)]);
             self.br(refused_label);
             self.block(refused_label);
             let mut rooms = vec![(room, native_refused)];
@@ -259,9 +259,9 @@ impl FunctionEmitter<'_> {
         self.block(copy);
         if self.facts {
             let distinct = self.cmp(Predicate::Ne, &Type::Ptr, &block, old);
-            self.runtime_void("llvm.assume", &[arg(Type::I1, distinct)]);
+            self.intrinsic_void("llvm.assume", &[arg(Type::I1, distinct)]);
         }
-        self.runtime_void(
+        self.intrinsic_void(
             "llvm.memcpy.p0.p0.i64",
             &[
                 ptr(block.clone()),

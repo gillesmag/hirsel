@@ -14,6 +14,8 @@ pub mod hex;
 pub mod host_op;
 pub mod launch;
 pub mod module_build;
+#[allow(non_upper_case_globals)]
+pub mod native_import;
 pub mod prof_settings;
 pub mod published;
 pub mod setting;

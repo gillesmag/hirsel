@@ -1504,7 +1504,7 @@ impl FunctionEmitter<'_> {
                         }
                         // The partial quota ends before the original loop does.
                         // Preserve the source bound for accesses in its body.
-                        self.runtime_void("llvm.assume", &[arg(Type::I1, in_range)]);
+                        self.intrinsic_void("llvm.assume", &[arg(Type::I1, in_range)]);
                         let to = self.edge(plan.yes);
                         self.br(to);
                     }

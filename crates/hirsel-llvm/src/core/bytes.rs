@@ -1,6 +1,7 @@
 //! Expose equal-length comparison separately so an equality user can discard
 //! the ordering-only prefix work after LLVM inlines this total bytewise order.
 use super::*;
+use hirsel_core_ids::native_import;
 
 /// Fact attributes of the read-only byte helpers.
 fn read_only(facts: bool) -> FnAttrs {
@@ -21,9 +22,13 @@ fn compare_bytes_signature() -> FnSig {
 }
 
 impl FunctionEmitter<'_> {
-    pub(super) fn map_hash(&mut self, symbol: &str, arguments: &[CArg]) -> Vec<Value> {
+    pub(super) fn map_hash(
+        &mut self,
+        symbol: native_import::Symbol,
+        arguments: &[CArg],
+    ) -> Vec<Value> {
         vec![self.call_declared(
-            symbol,
+            symbol.name(),
             Type::I64,
             arguments,
             read_only(self.facts),
@@ -197,8 +202,11 @@ impl FunctionEmitter<'_> {
     }
 
     pub(super) fn compare_bytes(&mut self, arguments: &[Value]) -> Value {
-        self.items
-            .declare("memcmp", memcmp(), read_only(self.facts));
+        self.items.declare(
+            native_import::memcmp.name(),
+            memcmp(),
+            read_only(self.facts),
+        );
         self.items.compare_bytes(self.facts);
         self.call(
             &compare_bytes_signature(),
@@ -227,7 +235,7 @@ pub(super) fn define_compare_bytes(sink: &mut dyn Sink, facts: bool) {
         &attrs,
     );
     let memcmp = memcmp();
-    let callee = Value::global("memcmp");
+    let callee = Value::global(native_import::memcmp.name());
     let mut emit = |name: &'static str, op: Operation<'_>| {
         sink.instruction(Some(Local::Named(name)), op, None);
         Value::Local(Local::Named(name))

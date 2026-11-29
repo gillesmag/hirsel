@@ -1,4 +1,5 @@
 use super::{PlaceTy, TypeId, ValueId};
+use hirsel_core_ids::native_import;
 use hirsel_core_layout::{Cleanup, FieldTy, RecipeRow, Row, TypeRef, cleanup_class};
 use std::sync::Arc;
 
@@ -112,12 +113,12 @@ pub enum AllocPlace {
 
 impl AllocPlace {
     /// Runtime entry and optional first-buffer operand for a paired byte allocation.
-    pub fn byte_allocator(self) -> Option<(&'static str, Option<ValueId>)> {
+    pub fn byte_allocator(self) -> Option<(native_import::Symbol, Option<ValueId>)> {
         Some(match self {
-            Self::ByteHead => ("hirsel_core_alloc_byte_head", None),
-            Self::ByteTail(head) => ("hirsel_core_alloc_byte_tail", Some(head)),
-            Self::FileBuffer => ("hirsel_core_alloc_file_buffer", None),
-            Self::FilePartner(head) => ("hirsel_core_alloc_file_partner", Some(head)),
+            Self::ByteHead => (native_import::hirsel_core_alloc_byte_head, None),
+            Self::ByteTail(head) => (native_import::hirsel_core_alloc_byte_tail, Some(head)),
+            Self::FileBuffer => (native_import::hirsel_core_alloc_file_buffer, None),
+            Self::FilePartner(head) => (native_import::hirsel_core_alloc_file_partner, Some(head)),
             _ => return None,
         })
     }

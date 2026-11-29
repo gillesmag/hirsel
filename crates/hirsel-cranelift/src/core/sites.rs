@@ -19,7 +19,12 @@ impl Constants {
             return Ok(id);
         }
         let id = object
-            .declare_data("hirsel_core_cause_owner", Linkage::Import, false, false)
+            .declare_data(
+                hirsel_core_cause_owner.name(),
+                Linkage::Import,
+                false,
+                false,
+            )
             .map_err(error)?;
         self.cause_owner = Some(id);
         Ok(id)

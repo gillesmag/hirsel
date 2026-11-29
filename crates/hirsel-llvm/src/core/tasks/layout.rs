@@ -10,7 +10,7 @@ impl FunctionEmitter<'_> {
         self.store(&Type::Ptr, code, &packed, 8);
         if bytes != 0 {
             let data = self.offset(&packed, offset);
-            self.runtime_void(
+            self.intrinsic_void(
                 "llvm.memcpy.p0.p0.i64",
                 &[
                     ptr(data),

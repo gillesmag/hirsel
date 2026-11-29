@@ -78,7 +78,7 @@ impl FunctionEmitter<'_> {
         // The call opens a step bound whichever row makes it.
         self.neutral_step_call = false;
         let values = self.native_call(
-            "hirsel_core_contain_enter",
+            hirsel_core_contain_enter,
             &[Ty::Scalar(Scalar::U64), Ty::Scalar(Scalar::U64)],
             &[
                 ptr(CONTEXT),
@@ -95,12 +95,12 @@ impl FunctionEmitter<'_> {
     /// Lower a leave row whose own runtime entry is `name`. A group's first
     /// row leaves for every row of the group and records how many; each later
     /// row then spends one, and calls for itself only when reached another way.
-    pub(super) fn leave(&mut self, name: &str) {
+    pub(super) fn leave(&mut self, name: native_import::Symbol) {
         if let Some(&layers) = self.contain.leaves.get(&self.row) {
             let steps = (0..16).any(|n| (layers >> (4 * n)) & 15 == Layer::Steps as u64);
             self.neutral_step_call &= !steps;
             self.runtime_void(
-                "hirsel_core_contain_leave",
+                hirsel_core_contain_leave,
                 &[ptr(CONTEXT), word(int(layers))],
             );
             self.store(&Type::I64, &int(Plan::covered(layers)), &CREDIT.into(), 8);

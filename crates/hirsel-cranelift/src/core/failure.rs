@@ -121,7 +121,7 @@ impl Function<'_, '_, '_> {
         let site = self.site()?;
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
-            "hirsel_core_raise_string",
+            hirsel_core_raise_string,
             &[Ty::Ptr, u, Ty::Ptr, u, u],
             &[],
             &[self.context, site, data, len, capacity],
@@ -133,7 +133,7 @@ impl Function<'_, '_, '_> {
         let site = self.site()?;
         let u = Ty::Scalar(Scalar::U64);
         self.c_call(
-            "hirsel_core_raise_capacity",
+            hirsel_core_raise_capacity,
             &[Ty::Ptr, u, u, u],
             &[],
             &[self.context, site, requested, available],

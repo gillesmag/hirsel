@@ -31,7 +31,7 @@ impl FunctionEmitter<'_> {
     pub(super) fn likely(&mut self, test: &Value, hot: Label, cold: Label) {
         self.effect(Operation::Conditional(test, hot, cold, true));
     }
-    pub(super) fn cold_void(&mut self, name: &str, args: &[CArg]) {
+    pub(super) fn cold_void(&mut self, name: native_import::Symbol, args: &[CArg]) {
         let attrs = CallAttrs {
             cold: true,
             ..CallAttrs::default()
@@ -59,7 +59,7 @@ impl FunctionEmitter<'_> {
         self.branch_on_arc_replay(inline, replay);
         self.block(replay);
         self.cold_void(
-            "hirsel_core_counted_init",
+            hirsel_core_counted_init,
             &[ptr(node.clone()), zeroext(Type::I1, true)],
         );
         self.br(done);
@@ -67,7 +67,7 @@ impl FunctionEmitter<'_> {
         // Arc counts are plain words: an Arc never leaves the thread running
         // its unit (CONC-2).
         self.store(&Type::I64, &int(1), node, 8);
-        self.arc_event("hirsel_core_arc_initialized", &[]);
+        self.arc_event(hirsel_core_arc_initialized, &[]);
         self.br(done);
         self.block(done);
     }
@@ -75,14 +75,14 @@ impl FunctionEmitter<'_> {
     /// A scheduled Arc init, share or release folds posted credits and records
     /// its event. The hook runs only when the task's TASK_ARC_HOOKS byte is set
     /// or its payer's domain has posted credit; otherwise it would do neither.
-    pub(super) fn arc_event(&mut self, name: &str, arguments: &[CArg]) {
+    pub(super) fn arc_event(&mut self, name: native_import::Symbol, arguments: &[CArg]) {
         self.arc_hook(name, arguments, true);
     }
     /// An Arc unique test is a poll, so its hook always runs.
-    pub(super) fn arc_poll_event(&mut self, name: &str, arguments: &[CArg]) {
+    pub(super) fn arc_poll_event(&mut self, name: native_import::Symbol, arguments: &[CArg]) {
         self.arc_hook(name, arguments, false);
     }
-    fn arc_hook(&mut self, name: &str, arguments: &[CArg], gated: bool) {
+    fn arc_hook(&mut self, name: native_import::Symbol, arguments: &[CArg], gated: bool) {
         let n = self.counter();
         let at = self.field_pointer(&CONTEXT, CONTEXT_EVENTS);
         let fixed = Memory {
@@ -128,7 +128,7 @@ impl FunctionEmitter<'_> {
     pub(super) fn admission_probe(&mut self, charge: &Value) -> Value {
         if self.test_hooks {
             self.intrinsic(
-                "hirsel_core_test_probe_admission",
+                hirsel_core_test_probe_admission.name(),
                 Type::I1,
                 &[ptr(CONTEXT), word(charge.clone())],
             )
@@ -161,7 +161,7 @@ impl FunctionEmitter<'_> {
     }
     fn observe_admission(&mut self) {
         if self.observe_charge {
-            self.cold_void("hirsel_core_observe_charge", &[]);
+            self.cold_void(hirsel_core_observe_charge, &[]);
         }
     }
     /// Empty scopes have no admission or external observer between entry/exit.
@@ -185,7 +185,7 @@ impl FunctionEmitter<'_> {
         align: u64,
         kind: u8,
     ) -> Value {
-        let name = "hirsel_core_alloc_admitted";
+        let name = hirsel_core_alloc_admitted.name();
         let sig = FnSig {
             nonnull: self.facts,
             params: vec![
@@ -275,7 +275,7 @@ impl FunctionEmitter<'_> {
         }
         self.block(slow_label);
         let (slow, room) = self.allocation_cold(
-            "hirsel_core_alloc",
+            hirsel_core_alloc,
             &[
                 ptr(CONTEXT),
                 ptr(Value::Null),
@@ -335,7 +335,7 @@ impl FunctionEmitter<'_> {
         self.br(done);
         self.block(slow);
         let (admitted, room) = self.allocation_cold(
-            "hirsel_core_frame_admit",
+            hirsel_core_frame_admit,
             &[
                 ptr(CONTEXT),
                 word(charge.clone()),
@@ -354,7 +354,7 @@ impl FunctionEmitter<'_> {
     }
     pub(super) fn refund_frame_charge(&mut self, slot: &Value) {
         let charge = self.load(&Type::I64, slot, 8);
-        self.runtime_void("hirsel_core_frame_refund", &[ptr(CONTEXT), word(charge)]);
+        self.runtime_void(hirsel_core_frame_refund, &[ptr(CONTEXT), word(charge)]);
     }
 
     fn fast_region(
@@ -419,7 +419,7 @@ impl FunctionEmitter<'_> {
         self.br(done);
         self.block(refill_label);
         let refill = self.call_declared(
-            "hirsel_core_region_refill",
+            hirsel_core_region_refill.name(),
             Type::Ptr,
             &[ptr(region.clone()), word(bytes.clone()), word(int(align))],
             FnAttrs::default(),
@@ -433,7 +433,7 @@ impl FunctionEmitter<'_> {
         self.br(done);
         self.block(slow_label);
         let (slow, slow_room) = self.allocation_cold(
-            "hirsel_core_region_slot_alloc",
+            hirsel_core_region_slot_alloc,
             &[
                 ptr(CONTEXT),
                 ptr(slot.clone()),
@@ -467,7 +467,7 @@ impl FunctionEmitter<'_> {
     }
     pub(super) fn free_block(&mut self, pointer: &Value, charge: &Value) {
         self.runtime_void(
-            "hirsel_core_free_value",
+            hirsel_core_free_value,
             &[ptr(CONTEXT), ptr(pointer.clone()), word(charge.clone())],
         );
     }
@@ -486,7 +486,7 @@ impl FunctionEmitter<'_> {
             self.branch_on_arc_replay(inline, replay);
             self.block(replay);
             self.cold_void(
-                "hirsel_core_share",
+                hirsel_core_share,
                 &[ptr(node.clone()), zeroext(Type::I1, true)],
             );
             self.br(done);
@@ -498,11 +498,11 @@ impl FunctionEmitter<'_> {
         let fits = self.cmp(Predicate::Ne, &i64, &next, &int(0));
         self.likely(&fits, retained, stop);
         self.block(stop);
-        self.cold_void("hirsel_core_count_overflow", &[]);
+        self.cold_void(hirsel_core_count_overflow, &[]);
         self.effect(Operation::Unreachable);
         self.block(retained);
         if atomic {
-            self.arc_event("hirsel_core_arc_shared", &[ptr(node.clone())]);
+            self.arc_event(hirsel_core_arc_shared, &[ptr(node.clone())]);
             self.br(done);
             self.block(done);
         }
@@ -520,7 +520,7 @@ impl FunctionEmitter<'_> {
         self.branch_on_arc_replay(inline, replay);
         self.block(replay);
         let runtime = self.runtime(
-            "hirsel_core_try_unwrap",
+            hirsel_core_try_unwrap,
             Type::I1,
             &[ptr(node.clone()), zeroext(Type::I1, true)],
             &CallAttrs {
@@ -533,7 +533,7 @@ impl FunctionEmitter<'_> {
         let count = self.load(&Type::I64, node, 8);
         let unique = self.cmp(Predicate::Eq, &Type::I64, &count, &int(1));
         self.arc_poll_event(
-            "hirsel_core_arc_unwrapped",
+            hirsel_core_arc_unwrapped,
             &[zeroext(Type::I1, unique.clone())],
         );
         self.br(observed);
@@ -554,7 +554,7 @@ impl FunctionEmitter<'_> {
             self.branch_on_arc_replay(inline, replay);
             self.block(replay);
             let runtime = self.runtime(
-                "hirsel_core_arc_decrement_for_replay",
+                hirsel_core_arc_decrement_for_replay,
                 Type::I1,
                 &[ptr(node.clone())],
                 &CallAttrs {
@@ -595,7 +595,7 @@ impl FunctionEmitter<'_> {
         self.likely(&retained, nonlast, last_label);
         self.block(nonlast);
         if atomic {
-            self.arc_event("hirsel_core_arc_released", &[zeroext(Type::I1, false)]);
+            self.arc_event(hirsel_core_arc_released, &[zeroext(Type::I1, false)]);
         }
         self.br(released);
         self.block(last_label);
@@ -621,7 +621,7 @@ impl FunctionEmitter<'_> {
         atomic: bool,
     ) {
         if atomic {
-            self.arc_event("hirsel_core_arc_released", &[zeroext(Type::I1, true)]);
+            self.arc_event(hirsel_core_arc_released, &[zeroext(Type::I1, true)]);
         }
         if let Some(recipe) = recipe {
             // A shareable payload holds no resource or finalizer, so its
@@ -631,7 +631,7 @@ impl FunctionEmitter<'_> {
                 ..CallAttrs::default()
             };
             self.runtime_bool(
-                "hirsel_core_release",
+                hirsel_core_release,
                 &[
                     ptr(CONTEXT),
                     ptr(node.clone()),

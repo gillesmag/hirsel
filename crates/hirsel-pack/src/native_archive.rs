@@ -25,14 +25,11 @@ macro_rules! allowed {
     };
 }
 macro_rules! addresses {
-    ($($symbol:ident $class:ident $($authority:ident)?,)*) => { vec![$(allowed!($symbol $class)),*] };
+    ($($symbol:ident $class:ident $($authority:ident)?,)*) => { &[$(allowed!($symbol $class)),*] };
 }
 fn address(index: u32) -> Option<usize> {
-    static ROWS: OnceLock<Vec<Option<usize>>> = OnceLock::new();
-    ROWS.get_or_init(|| hirsel_mod::rows!(addresses))
-        .get(index as usize)
-        .copied()
-        .flatten()
+    const ROWS: &[Option<*const u8>] = hirsel_core_ids::native_imports!(addresses);
+    ROWS.get(index as usize)?.map(|pointer| pointer.addr())
 }
 
 /// Resolve a named zero-capability pool for a native entry.

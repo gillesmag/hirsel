@@ -1,3 +1,4 @@
+use hirsel_core_ids::native_import;
 /// The provider operations, numbered as the run time's `HirselCoreHostRequest`
 /// operation codes ([`HostOp::code`]).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -236,12 +237,14 @@ impl HostOp {
     }
 
     /// Native entry for rows that use the common operand signature.
-    pub fn io_symbol(self) -> &'static str {
+    pub fn io_symbol(self) -> native_import::Symbol {
         match self {
-            Self::WallMs | Self::MonoNs | Self::BootNs => "hirsel_core_host_clock",
-            Self::Stat | Self::StatFile => "hirsel_core_host_stat",
-            Self::Random | Self::Stdout | Self::Stderr | Self::Stopped => "hirsel_core_host_io",
-            _ => "hirsel_core_host_op",
+            Self::WallMs | Self::MonoNs | Self::BootNs => native_import::hirsel_core_host_clock,
+            Self::Stat | Self::StatFile => native_import::hirsel_core_host_stat,
+            Self::Random | Self::Stdout | Self::Stderr | Self::Stopped => {
+                native_import::hirsel_core_host_io
+            }
+            _ => native_import::hirsel_core_host_op,
         }
     }
 

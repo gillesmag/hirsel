@@ -19,7 +19,7 @@ impl FunctionEmitter<'_> {
         }
         let owner = if own {
             self.items.global(Global {
-                name: "hirsel_core_cause_owner".into(),
+                name: hirsel_core_cause_owner.name().into(),
                 linkage: Linkage::External,
                 constant: true,
                 externally_initialized: false,
@@ -29,7 +29,11 @@ impl FunctionEmitter<'_> {
                 absolute_symbol: false,
                 section: None,
             });
-            self.load(&Type::I64, &Value::global("hirsel_core_cause_owner"), 8)
+            self.load(
+                &Type::I64,
+                &Value::global(hirsel_core_cause_owner.name()),
+                8,
+            )
         } else if self.function.is_none_or(|f| {
             let function = &self.module.functions[f.index()];
             hirsel_core_ir::source::inherits_site(&self.module.instances[function.instance.index()])
@@ -129,7 +133,7 @@ impl FunctionEmitter<'_> {
             Value::global(name)
         };
         self.call_declared(
-            "hirsel_core_raise",
+            hirsel_core_raise.name(),
             Type::Void,
             &[ptr(CONTEXT), (argument, pointer)],
             FnAttrs::default(),

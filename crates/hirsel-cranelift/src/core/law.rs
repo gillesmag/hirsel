@@ -10,7 +10,7 @@ impl Glue<'_, '_, '_> {
             && self.tables.input.types[index].name == c::law::STORE_DB_TYPE
         {
             let status = self.call(
-                "hirsel_core_test_db_teardown",
+                hirsel_core_test_db_teardown,
                 &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
                 &[Ty::Scalar(Scalar::Bool)],
                 &[self.ctx, base, self.caller_site],
@@ -35,7 +35,7 @@ impl Function<'_, '_, '_> {
             let status = self.calls.c(
                 self.object,
                 &mut self.b,
-                "hirsel_core_test_db_teardown",
+                hirsel_core_test_db_teardown,
                 &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
                 &[Ty::Scalar(Scalar::Bool)],
                 &[self.context, db, self.caller_site],
@@ -82,7 +82,7 @@ impl Function<'_, '_, '_> {
             self.calls.c(
                 self.object,
                 &mut self.b,
-                "hirsel_core_law_witness",
+                hirsel_core_law_witness,
                 &[Ty::Ptr, Ty::Scalar(Scalar::Bool)],
                 &[],
                 &[label, predicate],
@@ -125,7 +125,7 @@ impl Function<'_, '_, '_> {
         self.calls.c(
             self.object,
             &mut self.b,
-            "hirsel_core_law_observe",
+            hirsel_core_law_observe,
             &[
                 Ty::Ptr,
                 Ty::Scalar(Scalar::U64),

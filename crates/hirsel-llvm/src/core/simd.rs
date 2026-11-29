@@ -477,9 +477,8 @@ impl FunctionEmitter<'_> {
     ) {
         let scratch = self.temp(ty.clone());
         self.store(ty, vector, &scratch, 8);
-        self.runtime(
+        self.intrinsic_void_with_attrs(
             "llvm.memcpy.p0.p0.i64",
-            Type::Void,
             &super::abi::memcpy(dest, &scratch, count),
             &CallAttrs {
                 scopes: memory.scopes.clone(),

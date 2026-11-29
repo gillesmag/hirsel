@@ -69,7 +69,7 @@ impl Function<'_, '_, '_> {
             self.store_word(shadow, 8, length);
             self.store_word(shadow, 16, cap);
             let values = self.c_call(
-                "hirsel_core_grow_cold",
+                hirsel_core_grow_cold,
                 &[P, P, U, U, U, U, U, U, U, B, K],
                 &[P, U],
                 &[
@@ -111,7 +111,12 @@ impl Function<'_, '_, '_> {
             .ins()
             .brif(null, refused, &[values[1].into()], copied, &[]);
         self.b.switch_to_block(copied);
-        self.c_call("memcpy", &[P, P, U], &[P], &[values[0], old, moved])?;
+        self.c_call(
+            native_import::memcpy,
+            &[P, P, U],
+            &[P],
+            &[values[0], old, moved],
+        )?;
         self.store_word(at, 0, values[0]);
         self.store_word(at, 16, capacity);
         fast::free(

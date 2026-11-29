@@ -106,17 +106,18 @@ impl<'a> Calls<'a> {
         &mut self,
         object: &mut ObjectModule,
         b: &mut FunctionBuilder<'_>,
-        name: &'static str,
+        name: native_import::Symbol,
         params: &[Ty],
         results: &[Ty],
         args: &[Value],
     ) -> Result<NativeValues> {
         let arm = abi::aapcs64(self.c_abi);
         let structure = match name {
-            "hirsel_core_spawn" => Some((5, 64)),
-            "hirsel_core_channel_new" => Some((2, 32)),
+            hirsel_core_spawn => Some((5, 64)),
+            hirsel_core_channel_new => Some((2, 32)),
             _ => None,
         };
+        let name = name.name();
         let imports = self.imports;
         let mut imports = imports.borrow_mut();
         if !imports.functions.contains_key(name) {
@@ -214,7 +215,7 @@ impl<'a> Calls<'a> {
                 )
             });
             let function = object
-                .declare_function("hirsel_core_raise", Linkage::Import, &signature)
+                .declare_function(hirsel_core_raise.name(), Linkage::Import, &signature)
                 .map_err(error)?;
             imports.raise = Some(function);
             function

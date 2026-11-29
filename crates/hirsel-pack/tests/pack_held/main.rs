@@ -771,3 +771,81 @@ fn parked_worker_releases_dropped_slot_image() {
     assert_eq!(status, Ok(0));
     assert_eq!(retained, [true, false]);
 }
+
+#[test]
+fn scalar_float_operations_run_from_packed_exports() {
+    let _alone = alone();
+    let (loader, _) = primary_loader();
+    let source = r#"
+fn apply[F: float](op: u64, a: F, b: F) -> F {
+    if op == 0 { return float.round(a) }
+    if op == 1 { return float.floor(a) }
+    if op == 2 { return float.ceil(a) }
+    if op == 3 { return float.trunc(a) }
+    if op == 4 { return float.round_even(a) }
+    if op == 5 { return float.sqrt(a) }
+    if op == 6 { return float.abs(a) }
+    float.mul_add(a, a, b)
+}
+
+pub fn eval32(op: u64, a: u64, b: u64) -> u64 {
+    let x = float.from_bits32(int.truncate(a))
+    let y = float.from_bits32(int.truncate(b))
+    int.widen(float.to_bits32(apply(op, x, y)))
+}
+
+pub fn eval64(op: u64, a: u64, b: u64) -> u64 {
+    let x = float.from_bits64(a)
+    let y = float.from_bits64(b)
+    float.to_bits64(apply(op, x, y))
+}
+"#;
+    let exports = ["eval32", "eval64"];
+    let cases: [(u64, f64, f64, f64); 9] = [
+        (0, 2.5, 0.0, 3.0),
+        (0, -2.5, 0.0, -3.0),
+        (1, -2.5, 0.0, -3.0),
+        (2, -2.5, 0.0, -2.0),
+        (3, -2.5, 0.0, -2.0),
+        (4, -2.5, 0.0, -2.0),
+        (5, 4.0, 0.0, 2.0),
+        (6, -2.5, 0.0, 2.5),
+        (7, 2.5, -2.0, 4.25),
+    ];
+    for backend in BACKENDS {
+        for target in [
+            hirsel_core_layout::Target::Aarch64Linux,
+            hirsel_core_layout::Target::X86_64Linux,
+        ] {
+            if target != hirsel_code::TARGET {
+                compile_pack_target(source, &exports, backend, target);
+            }
+        }
+        let image = compile_pack_module(source, &exports, backend);
+        loader.admit_module(&image.bytes).unwrap();
+        for (name, bits) in [
+            (
+                "eval32",
+                (|x: f64| u64::from((x as f32).to_bits())) as fn(f64) -> u64,
+            ),
+            ("eval64", f64::to_bits),
+        ] {
+            let entry = image.load_raw(loader, name);
+            // SAFETY: both checked exports take three u64 arguments and write a u64 result.
+            let call: unsafe extern "C" fn(*mut Context, *mut u64, u64, u64, u64) -> u8 =
+                unsafe { std::mem::transmute(entry.entry()) };
+            for (op, a, b, expected) in cases {
+                let mut result = u64::MAX;
+                let status = run_in_worker(1 << 20, |ctx| unsafe {
+                    call(ctx, &mut result, op, bits(a), bits(b))
+                });
+                assert_eq!(
+                    (status, result),
+                    (Ok(0), bits(expected)),
+                    "{backend:?} {name} op={op}"
+                );
+            }
+        }
+        loader.reclaim().unwrap();
+    }
+}

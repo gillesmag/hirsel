@@ -285,7 +285,7 @@ impl Glue<'_, '_, '_> {
             let recipe = self.b.ins().func_addr(types::I64, reference);
             let point = self.next_point();
             self.call(
-                "hirsel_core_release_buffer_enqueue",
+                hirsel_core_release_buffer_enqueue,
                 &[P, P, U, P, P, U],
                 &[],
                 &[list, node, charge, carrier, recipe, point],
@@ -475,7 +475,7 @@ impl Glue<'_, '_, '_> {
                         let (recipe, storage) = self.resource_recipe(t.index());
                         let point = self.next_point();
                         self.call(
-                            "hirsel_core_resource_stage",
+                            hirsel_core_resource_stage,
                             &[P, P, U, P, U],
                             &[],
                             &[node, recipe, storage, list, point],
@@ -492,18 +492,18 @@ impl Glue<'_, '_, '_> {
                         let point = self.next_point();
                         let staged = if *h == hirsel_core_layout::Handle::Latest {
                             self.call(
-                                "hirsel_core_latest_release",
+                                hirsel_core_latest_release,
                                 &[P, P, U],
                                 &[B],
                                 &[node, list, point],
                             )?[0]
                         } else {
                             let name = if *h == hirsel_core_layout::Handle::Held {
-                                "hirsel_core_held_release"
+                                hirsel_core_held_release
                             } else if *h == hirsel_core_layout::Handle::Task {
-                                "hirsel_core_task_release"
+                                hirsel_core_task_release
                             } else {
-                                "hirsel_core_receiver_release"
+                                hirsel_core_receiver_release
                             };
                             self.call(name, &[P, P, P, U], &[B], &[self.ctx, node, list, point])?[0]
                         };
@@ -585,7 +585,7 @@ impl Glue<'_, '_, '_> {
                                     &mut self.calls,
                                     self.object,
                                     self.ctx,
-                                    "hirsel_core_arc_released",
+                                    hirsel_core_arc_released,
                                     &[B],
                                     &[last],
                                 )?;
@@ -697,7 +697,7 @@ impl Glue<'_, '_, '_> {
             self.b.ins().brif(tagged, literal, &[], heap, &[]);
             self.b.switch_to_block(literal);
             self.call(
-                "hirsel_core_release_static_bytes",
+                hirsel_core_release_static_bytes,
                 &[Ty::Scalar(Scalar::U64)],
                 &[],
                 &[cap],

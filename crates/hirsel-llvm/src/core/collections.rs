@@ -106,7 +106,7 @@ impl FunctionEmitter<'_> {
             );
             self.likely(&is_heap, heap, literal);
             self.block(literal);
-            self.runtime_void("hirsel_core_release_static_bytes", &[word(cap.clone())]);
+            self.runtime_void(hirsel_core_release_static_bytes, &[word(cap.clone())]);
             self.br(done);
             self.block(heap);
         }
@@ -192,7 +192,7 @@ impl FunctionEmitter<'_> {
             self.br(head);
             self.block(end);
             self.runtime_void(
-                "hirsel_core_free_box",
+                hirsel_core_free_box,
                 &[ptr(CONTEXT), ptr(buffer), word(charge)],
             );
             self.br(done);
@@ -202,7 +202,7 @@ impl FunctionEmitter<'_> {
         if let Some(status) = &status {
             let site = self.site_word();
             let failed = self.runtime_bool(
-                "hirsel_core_release_buffer",
+                hirsel_core_release_buffer,
                 &[
                     ptr(CONTEXT),
                     ptr(buffer),
@@ -243,7 +243,7 @@ impl FunctionEmitter<'_> {
         } else {
             let point = self.next_point();
             self.runtime_void(
-                "hirsel_core_release_buffer_enqueue",
+                hirsel_core_release_buffer_enqueue,
                 &[
                     ptr(Local::WORKLIST),
                     ptr(buffer),

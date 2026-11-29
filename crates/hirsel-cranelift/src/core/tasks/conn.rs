@@ -10,7 +10,7 @@ impl Function<'_, '_, '_> {
     ) -> Result<[Value; 3]> {
         let values = if matches!(op, RtOp::ConnReceiveUntil { .. }) {
             self.c_call(
-                "hirsel_core_conn_receive_until",
+                hirsel_core_conn_receive_until,
                 &[P, P, P, K, U, U, U],
                 &[U, U],
                 &[
@@ -27,7 +27,7 @@ impl Function<'_, '_, '_> {
             let wait = matches!(op, RtOp::ConnReceive { .. });
             let wait = self.b.ins().iconst(types::I8, i64::from(wait));
             self.c_call(
-                "hirsel_core_conn_receive",
+                hirsel_core_conn_receive,
                 &[P, P, P, U, B],
                 &[U, U],
                 &[self.context, args[0], args[1], site, wait],

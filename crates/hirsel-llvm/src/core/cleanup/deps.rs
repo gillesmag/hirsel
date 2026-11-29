@@ -1,20 +1,21 @@
 //! The recipes whose cleanup glue a field's cleanup reaches, and whether
 //! each is reached as counted cleanup.
+use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_layout::{FieldTy, Handle};
 
-pub(super) fn holder_drop_symbol(handle: Handle) -> &'static str {
+pub(super) fn holder_drop_symbol(handle: Handle) -> native_import::Symbol {
     match handle {
-        Handle::Held => "hirsel_core_held_drop",
-        Handle::Task => "hirsel_core_task_drop",
-        _ => "hirsel_core_receiver_drop",
+        Handle::Held => hirsel_core_held_drop,
+        Handle::Task => hirsel_core_task_drop,
+        _ => hirsel_core_receiver_drop,
     }
 }
 
-pub(super) fn holder_release_symbol(handle: Handle) -> &'static str {
+pub(super) fn holder_release_symbol(handle: Handle) -> native_import::Symbol {
     match handle {
-        Handle::Held => "hirsel_core_held_release",
-        Handle::Task => "hirsel_core_task_release",
-        _ => "hirsel_core_receiver_release",
+        Handle::Held => hirsel_core_held_release,
+        Handle::Task => hirsel_core_task_release,
+        _ => hirsel_core_receiver_release,
     }
 }
 

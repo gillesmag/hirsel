@@ -17,7 +17,7 @@ impl FunctionEmitter<'_> {
         self.block(slow);
         let site = self.site_word();
         self.runtime_bool(
-            "hirsel_core_stack_out",
+            hirsel_core_stack_out,
             &[ptr(CONTEXT), word(site)],
             &CallAttrs {
                 cold: true,

@@ -94,7 +94,7 @@ impl Function<'_, '_, '_> {
         site: Value,
     ) -> Result<calls::NativeValues> {
         self.c_call(
-            "hirsel_core_host_zero_at",
+            hirsel_core_host_zero_at,
             &[P, U, U, U, U],
             &[U, K, Ty::Scalar(Scalar::U32), U, K],
             &[self.context, args[0], args[1], args[2], site],

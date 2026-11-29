@@ -33,7 +33,12 @@ impl Function<'_, '_, '_> {
         if bytes != 0 {
             let data = self.b.ins().iadd_imm_s(packed, offset as i64);
             let bytes = self.b.ins().iconst(types::I64, bytes as i64);
-            self.c_call("memcpy", &[P, P, U], &[P], &[data, value, bytes])?;
+            self.c_call(
+                native_import::memcpy,
+                &[P, P, U],
+                &[P],
+                &[data, value, bytes],
+            )?;
         }
         Ok((packed, offset))
     }
@@ -111,7 +116,7 @@ impl Function<'_, '_, '_> {
             RtOp::Flow(op) => {
                 let opcode = self.b.ins().iconst(types::I8, op as i64);
                 let values = self.c_call(
-                    "hirsel_core_flow",
+                    hirsel_core_flow,
                     &[P, P, K, P, P, U],
                     &[K],
                     &[self.context, args[0], opcode, args[1], args[2], site],
@@ -121,7 +126,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::StepEnter => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_step_enter_at",
+                    hirsel_core_step_enter_at,
                     &[P, U, U],
                     &[B],
                     &[self.context, args[0], site],
@@ -133,7 +138,7 @@ impl Function<'_, '_, '_> {
                 operands[1..11].copy_from_slice(&args[..10]);
                 operands[11] = site;
                 let status = self.c_call(
-                    "hirsel_core_data_decode",
+                    hirsel_core_data_decode,
                     &[P, P, P, U, U, U, U, U, U, U, P, U],
                     &[K],
                     &operands,
@@ -143,7 +148,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::WorkSteps => {
                 let status = self.c_call(
-                    "hirsel_core_work_steps",
+                    hirsel_core_work_steps,
                     &[P, U, U, U, U],
                     &[K],
                     &[self.context, args[0], args[1], args[2], site],
@@ -152,39 +157,39 @@ impl Function<'_, '_, '_> {
                 0
             }
             RtOp::StepLeave => {
-                self.leave("hirsel_core_step_leave")?;
+                self.leave(hirsel_core_step_leave)?;
                 0
             }
             RtOp::Closed(_) => 0,
             RtOp::StepCatch => {
-                outputs[0] = self.c_call("hirsel_core_step_catch", &[P], &[B], &[self.context])?[0];
+                outputs[0] = self.c_call(hirsel_core_step_catch, &[P], &[B], &[self.context])?[0];
                 1
             }
             RtOp::IsolateEnter => {
                 let values =
-                    self.c_call("hirsel_core_isolate_enter", &[P], &[B, U], &[self.context])?;
+                    self.c_call(hirsel_core_isolate_enter, &[P], &[B, U], &[self.context])?;
                 outputs[0] = values[0];
                 outputs[1] = values[1];
                 2
             }
             RtOp::IsolateLeave => {
-                self.leave("hirsel_core_isolate_leave")?;
+                self.leave(hirsel_core_isolate_leave)?;
                 0
             }
             RtOp::IsolateCatch => {
                 let values =
-                    self.c_call("hirsel_core_isolate_catch", &[P], &[P, K], &[self.context])?;
+                    self.c_call(hirsel_core_isolate_catch, &[P], &[P, K], &[self.context])?;
                 self.call_failure(values[1], call.fail)?;
                 outputs[0] = values[0];
                 1
             }
             RtOp::DestId => {
-                outputs[0] = self.c_call("hirsel_core_dest_id", &[], &[U], &[])?[0];
+                outputs[0] = self.c_call(hirsel_core_dest_id, &[], &[U], &[])?[0];
                 1
             }
             RtOp::ArgsLen => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_args_len",
+                    hirsel_core_args_len,
                     &[P, U],
                     &[U],
                     &[self.context, args[0]],
@@ -192,17 +197,17 @@ impl Function<'_, '_, '_> {
                 1
             }
             RtOp::RootLimit => {
-                outputs[0] = self.c_call("hirsel_core_root_limit", &[P], &[U], &[self.context])?[0];
+                outputs[0] = self.c_call(hirsel_core_root_limit, &[P], &[U], &[self.context])?[0];
                 1
             }
             RtOp::FrontSession => {
                 outputs[0] =
-                    self.c_call("hirsel_core_front_session", &[P], &[U], &[self.context])?[0];
+                    self.c_call(hirsel_core_front_session, &[P], &[U], &[self.context])?[0];
                 1
             }
             RtOp::LaunchWord => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_launch_word",
+                    hirsel_core_launch_word,
                     &[P, U, U],
                     &[U],
                     &[self.context, args[0], args[1]],
@@ -211,7 +216,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::LaunchTarget { .. } => {
                 self.c_call(
-                    "hirsel_core_launch_target",
+                    hirsel_core_launch_target,
                     &[P, P],
                     &[],
                     &[self.context, args[0]],
@@ -220,16 +225,16 @@ impl Function<'_, '_, '_> {
             }
             RtOp::LaunchHandle | RtOp::SecretShare => {
                 let name = if matches!(op, RtOp::SecretShare) {
-                    "hirsel_core_secret_share"
+                    hirsel_core_secret_share
                 } else {
-                    "hirsel_core_launch_handle"
+                    hirsel_core_launch_handle
                 };
                 outputs[0] = self.c_call(name, &[P, U], &[U], &[self.context, args[0]])?[0];
                 1
             }
             RtOp::DescribeEmit => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_describe_emit",
+                    hirsel_core_describe_emit,
                     &[P, P],
                     &[B],
                     &[self.context, args[0]],
@@ -238,7 +243,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::ArgsGet => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_args_get",
+                    hirsel_core_args_get,
                     &[P, U, U],
                     &[P],
                     &[self.context, args[0], args[1]],
@@ -393,22 +398,22 @@ impl Function<'_, '_, '_> {
                     | HostOp::NetSplit => self.host_adapter(op, &args, site)?,
                     HostOp::ZeroAt => self.host_zero_at(&args, site)?,
                     HostOp::ReadAt | HostOp::WriteAt => self.c_call(
-                        "hirsel_core_host_at",
+                        hirsel_core_host_at,
                         &[P, K, U, U, P, U],
                         &[U, K, Ty::Scalar(Scalar::U32), U, K],
                         &[self.context, code, args[0], args[1], args[2], site],
                     )?,
                     HostOp::Rename => self.c_call(
-                        "hirsel_core_host_rename",
+                        hirsel_core_host_rename,
                         &[P, U, P, P, U],
                         &[U, K, Ty::Scalar(Scalar::U32), U, K],
                         &[self.context, args[0], args[1], args[2], site],
                     )?,
                     HostOp::SleepUntil | HostOp::SleepUntilWall => self.c_call(
                         if op == HostOp::SleepUntil {
-                            "hirsel_core_host_sleep_until"
+                            hirsel_core_host_sleep_until
                         } else {
-                            "hirsel_core_host_sleep_until_wall"
+                            hirsel_core_host_sleep_until_wall
                         },
                         &[P, U, U, U],
                         &[U, K, Ty::Scalar(Scalar::U32), U, K],
@@ -466,7 +471,7 @@ impl Function<'_, '_, '_> {
                 // No resume glue: the root keeps its moved input to its end.
                 let none = self.b.ins().iconst(types::I64, 0);
                 outputs[0] = self.c_call(
-                    "hirsel_core_transfer",
+                    hirsel_core_transfer,
                     &[P, P, U, P, P, K],
                     &[B],
                     &[self.context, packed, bytes, glue, none, args[2]],
@@ -475,7 +480,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::FrameRecord => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_frame_record",
+                    hirsel_core_frame_record,
                     &[P, U, K, K],
                     &[P],
                     &[self.context, args[0], args[1], args[2]],
@@ -484,7 +489,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Returnable(Wait::ConnSend { .. }) => {
                 let values = self.c_call(
-                    "hirsel_core_conn_send_rec",
+                    hirsel_core_conn_send_rec,
                     &[P, P, P, P, U],
                     &[K, K],
                     &[self.context, args[0], args[1], args[2], site],
@@ -495,7 +500,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Returnable(Wait::ConnReceive { .. }) => {
                 let values = self.c_call(
-                    "hirsel_core_conn_receive_rec",
+                    hirsel_core_conn_receive_rec,
                     &[P, P, P, P, U],
                     &[U, U],
                     &[self.context, args[0], args[1], args[2], site],
@@ -511,7 +516,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Returnable(Wait::Join { .. }) => {
                 let values = self.c_call(
-                    "hirsel_core_join_rec",
+                    hirsel_core_join_rec,
                     &[P, P, P, P, U],
                     &[K, P, K],
                     &[self.context, args[0], args[1], args[2], site],
@@ -548,7 +553,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::CompareBytes => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_compare_bytes",
+                    hirsel_core_compare_bytes,
                     &[P, U, P, U],
                     &[Ty::Scalar(Scalar::I8)],
                     &args[..4],
@@ -557,7 +562,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapHashBytes => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_map_hash_bytes",
+                    hirsel_core_map_hash_bytes,
                     &[P, P, U],
                     &[U],
                     &[self.context, args[0], args[1]],
@@ -566,7 +571,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapHashWord => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_map_hash_word",
+                    hirsel_core_map_hash_word,
                     &[P, U],
                     &[U],
                     &[self.context, args[0]],
@@ -589,7 +594,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapStrongWord => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_map_strong_word",
+                    hirsel_core_map_strong_word,
                     &[P, U],
                     &[U],
                     &[self.context, args[0]],
@@ -598,7 +603,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapStrongBytes => {
                 outputs[0] = self.c_call(
-                    "hirsel_core_map_strong_bytes",
+                    hirsel_core_map_strong_bytes,
                     &[P, P, U],
                     &[U],
                     &[self.context, args[0], args[1]],
@@ -607,7 +612,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapStrongStart => {
                 self.c_call(
-                    "hirsel_core_map_strong_start",
+                    hirsel_core_map_strong_start,
                     &[P, P],
                     &[],
                     &[self.context, args[0]],
@@ -616,7 +621,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::MapHashStart => {
                 self.c_call(
-                    "hirsel_core_map_hash_start",
+                    hirsel_core_map_hash_start,
                     &[P, P],
                     &[],
                     &[self.context, args[0]],
@@ -624,68 +629,59 @@ impl Function<'_, '_, '_> {
                 0
             }
             RtOp::MapHashAddWord => {
-                self.c_call("hirsel_core_map_hash_add_word", &[P, U], &[], &args[..2])?;
+                self.c_call(hirsel_core_map_hash_add_word, &[P, U], &[], &args[..2])?;
                 0
             }
             RtOp::MapHashAddBytes => {
-                self.c_call(
-                    "hirsel_core_map_hash_add_bytes",
-                    &[P, P, U],
-                    &[],
-                    &args[..3],
-                )?;
+                self.c_call(hirsel_core_map_hash_add_bytes, &[P, P, U], &[], &args[..3])?;
                 0
             }
             RtOp::MapHashFinish => {
-                outputs[0] = self.c_call("hirsel_core_map_hash_finish", &[P], &[U], &args[..1])?[0];
+                outputs[0] = self.c_call(hirsel_core_map_hash_finish, &[P], &[U], &args[..1])?[0];
                 1
             }
             RtOp::Xxh3Short => {
-                outputs[0] = self.c_call("hirsel_core_xxh3_short", &[P, U], &[U], &args[..2])?[0];
+                outputs[0] = self.c_call(hirsel_core_xxh3_short, &[P, U], &[U], &args[..2])?[0];
                 1
             }
             RtOp::Xxh3Stripes => {
-                self.c_call("hirsel_core_xxh3_stripes", &[P, P, P, U], &[], &args[..4])?;
+                self.c_call(hirsel_core_xxh3_stripes, &[P, P, P, U], &[], &args[..4])?;
                 0
             }
             RtOp::Sha1Blocks | RtOp::Sha1Compress | RtOp::Sha256Blocks | RtOp::Sha512Blocks => {
                 let symbol = match op {
-                    RtOp::Sha1Blocks => "hirsel_core_sha1_blocks",
-                    RtOp::Sha1Compress => "hirsel_core_sha1_compress",
-                    RtOp::Sha256Blocks => "hirsel_core_sha256_blocks",
-                    RtOp::Sha512Blocks => "hirsel_core_sha512_blocks",
+                    RtOp::Sha1Blocks => hirsel_core_sha1_blocks,
+                    RtOp::Sha1Compress => hirsel_core_sha1_compress,
+                    RtOp::Sha256Blocks => hirsel_core_sha256_blocks,
+                    RtOp::Sha512Blocks => hirsel_core_sha512_blocks,
                     _ => unreachable!(),
                 };
                 self.c_call(symbol, &[P, P, U], &[], &args[..3])?;
                 0
             }
             RtOp::ZeroBytes => {
-                self.c_call("hirsel_core_zero_bytes", &[P, P, U], &[], &args[..3])?;
+                self.c_call(hirsel_core_zero_bytes, &[P, P, U], &[], &args[..3])?;
                 0
             }
             RtOp::GlueMark | RtOp::GluePush | RtOp::GluePop | RtOp::GlueCut => {
                 self.glue_worklist(op, &args, &mut outputs)?
             }
             RtOp::Crc32c => {
-                outputs[0] = self.c_call("hirsel_core_crc32c", &[W, P, U], &[W], &args[..3])?[0];
+                outputs[0] = self.c_call(hirsel_core_crc32c, &[W, P, U], &[W], &args[..3])?[0];
                 1
             }
             RtOp::Crc64Nvme => {
-                outputs[0] = self.c_call("hirsel_core_crc64nvme", &[U, P, U], &[U], &args[..3])?[0];
+                outputs[0] = self.c_call(hirsel_core_crc64nvme, &[U, P, U], &[U], &args[..3])?[0];
                 1
             }
             RtOp::Crc32cCombine => {
                 outputs[0] =
-                    self.c_call("hirsel_core_crc32c_combine", &[W, W, U], &[W], &args[..3])?[0];
+                    self.c_call(hirsel_core_crc32c_combine, &[W, W, U], &[W], &args[..3])?[0];
                 1
             }
             RtOp::Crc64NvmeCombine => {
-                outputs[0] = self.c_call(
-                    "hirsel_core_crc64nvme_combine",
-                    &[U, U, U],
-                    &[U],
-                    &args[..3],
-                )?[0];
+                outputs[0] =
+                    self.c_call(hirsel_core_crc64nvme_combine, &[U, U, U], &[U], &args[..3])?[0];
                 1
             }
             RtOp::Ed25519Verify
@@ -701,16 +697,16 @@ impl Function<'_, '_, '_> {
             RtOp::Argon2id => self.argon2id(&args, call.fail, &mut outputs)?,
             RtOp::CauseNext | RtOp::CauseValue => {
                 let name = if op == RtOp::CauseNext {
-                    "hirsel_core_cause_next"
+                    hirsel_core_cause_next
                 } else {
-                    "hirsel_core_cause_value"
+                    hirsel_core_cause_value
                 };
                 outputs[0] = self.c_call(name, &[P], &[P], &[args[0]])?[0];
                 1
             }
             RtOp::CheckCancel => {
                 let status = self.c_call(
-                    "hirsel_core_check_cancel",
+                    hirsel_core_check_cancel,
                     &[P, U],
                     &[K],
                     &[self.context, site],
@@ -728,7 +724,7 @@ impl Function<'_, '_, '_> {
                 let bridge = self.b.ins().func_addr(types::I64, bridge);
                 let descriptor = self.descriptor(&[x, r], true)?;
                 let values = self.c_call(
-                    "hirsel_core_spawn",
+                    hirsel_core_spawn,
                     &[P, U, U, P, P, P, U],
                     &[P, U, K],
                     &[
@@ -752,7 +748,7 @@ impl Function<'_, '_, '_> {
                 let entry = self.object.declare_data_in_func(entry, self.b.func);
                 let entry = self.b.ins().symbol_value(types::I64, entry);
                 let values = self.c_call(
-                    "hirsel_core_spawn_unit",
+                    hirsel_core_spawn_unit,
                     &[P, U, U, P, P, U],
                     &[P, U, U, K],
                     &[self.context, args[3], args[0], packed, entry, site],
@@ -773,7 +769,7 @@ impl Function<'_, '_, '_> {
                 .2;
                 let logical = self.b.ins().iconst(types::I64, logical as i64);
                 let values = self.c_call(
-                    "hirsel_core_conn_new",
+                    hirsel_core_conn_new,
                     &[P, U, U, P, U, U],
                     &[P, P, U, K],
                     &[self.context, args[0], args[1], cross, logical, site],
@@ -785,14 +781,14 @@ impl Function<'_, '_, '_> {
                 3
             }
             RtOp::ConnClient => {
-                outputs[0] = self.c_call("hirsel_core_conn_client", &[P], &[P], &[args[0]])?[0];
+                outputs[0] = self.c_call(hirsel_core_conn_client, &[P], &[P], &[args[0]])?[0];
                 1
             }
             RtOp::ConnSend { .. } | RtOp::ConnTrySend { .. } => {
                 let wait = matches!(op, RtOp::ConnSend { .. });
                 let wait = self.b.ins().iconst(types::I8, i64::from(wait));
                 let values = self.c_call(
-                    "hirsel_core_conn_send",
+                    hirsel_core_conn_send,
                     &[P, P, P, U, B],
                     &[K, K],
                     &[self.context, args[0], args[1], site, wait],
@@ -809,7 +805,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Join { .. } => {
                 let values = self.c_call(
-                    "hirsel_core_join",
+                    hirsel_core_join,
                     &[P, P, P, U],
                     &[K, P, K],
                     &[self.context, args[0], args[1], site],
@@ -820,7 +816,7 @@ impl Function<'_, '_, '_> {
                 2
             }
             RtOp::Cancel => {
-                self.c_call("hirsel_core_cancel", &[P, P], &[], &[self.context, args[0]])?;
+                self.c_call(hirsel_core_cancel, &[P, P], &[], &[self.context, args[0]])?;
                 0
             }
             RtOp::ResourceOrigin { .. }
@@ -837,7 +833,7 @@ impl Function<'_, '_, '_> {
             RtOp::ChannelNew { item } => {
                 let descriptor = self.descriptor(&[item], false)?;
                 let values = self.c_call(
-                    "hirsel_core_channel_new",
+                    hirsel_core_channel_new,
                     &[P, U, P, U],
                     &[P, P, U, K],
                     &[self.context, args[0], descriptor, site],
@@ -849,14 +845,14 @@ impl Function<'_, '_, '_> {
                 3
             }
             RtOp::ChannelSender => {
-                outputs[0] = self.c_call("hirsel_core_channel_sender", &[P], &[P], &[args[0]])?[0];
+                outputs[0] = self.c_call(hirsel_core_channel_sender, &[P], &[P], &[args[0]])?[0];
                 1
             }
             RtOp::Send { .. } | RtOp::Receive { .. } => {
                 let name = if matches!(op, RtOp::Send { .. }) {
-                    "hirsel_core_send"
+                    hirsel_core_send
                 } else {
-                    "hirsel_core_receive"
+                    hirsel_core_receive
                 };
                 let values = self.c_call(
                     name,
@@ -870,7 +866,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::ReceiveUntil { .. } => {
                 let values = self.c_call(
-                    "hirsel_core_receive_until",
+                    hirsel_core_receive_until,
                     &[P, P, P, K, U, U, U],
                     &[K, K],
                     &[
@@ -889,7 +885,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::ReceiveRec { .. } => {
                 let values = self.c_call(
-                    "hirsel_core_receive_rec",
+                    hirsel_core_receive_rec,
                     &[P, P, P, P, U],
                     &[B, K],
                     &[self.context, args[0], args[1], args[2], site],
@@ -900,7 +896,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::TrySend { .. } => {
                 outputs[0] =
-                    self.c_call("hirsel_core_try_send", &[P, P], &[K], &[args[0], args[1]])?[0];
+                    self.c_call(hirsel_core_try_send, &[P, P], &[K], &[args[0], args[1]])?[0];
                 1
             }
             RtOp::LatestNew { item } => {
@@ -911,7 +907,7 @@ impl Function<'_, '_, '_> {
                 );
                 let clean = self.b.ins().func_addr(types::I64, clean);
                 let values = self.c_call(
-                    "hirsel_core_latest_new",
+                    hirsel_core_latest_new,
                     &[P, P, P],
                     &[P, U],
                     &[self.context, args[0], clean],
@@ -923,7 +919,7 @@ impl Function<'_, '_, '_> {
             RtOp::SharedNew { item } => {
                 let cross = self.cross(item, 0, false)?;
                 let values = self.c_call(
-                    "hirsel_core_shared_new",
+                    hirsel_core_shared_new,
                     &[P, P, P, U],
                     &[P, U],
                     &[self.context, args[0], cross, args[1]],
@@ -933,12 +929,12 @@ impl Function<'_, '_, '_> {
                 2
             }
             RtOp::SharedShare => {
-                outputs[0] = self.c_call("hirsel_core_shared_share", &[P], &[P], &[args[0]])?[0];
+                outputs[0] = self.c_call(hirsel_core_shared_share, &[P], &[P], &[args[0]])?[0];
                 1
             }
             RtOp::SharedRelease { .. } => {
                 self.c_call(
-                    "hirsel_core_shared_release",
+                    hirsel_core_shared_release,
                     &[P, P],
                     &[],
                     &[self.context, args[0]],
@@ -947,16 +943,16 @@ impl Function<'_, '_, '_> {
             }
             RtOp::LatestHandle | RtOp::LatestRead => {
                 let name = if op == RtOp::LatestHandle {
-                    "hirsel_core_latest_handle"
+                    hirsel_core_latest_handle
                 } else {
-                    "hirsel_core_latest_read"
+                    hirsel_core_latest_read
                 };
                 outputs[0] = self.c_call(name, &[P], &[P], &[args[0]])?[0];
                 1
             }
             RtOp::LatestPublish => {
                 self.c_call(
-                    "hirsel_core_latest_publish",
+                    hirsel_core_latest_publish,
                     &[P, P, P],
                     &[],
                     &[self.context, args[0], args[1]],
@@ -964,12 +960,8 @@ impl Function<'_, '_, '_> {
                 0
             }
             RtOp::TryReceive { .. } => {
-                outputs[0] = self.c_call(
-                    "hirsel_core_try_receive",
-                    &[P, P],
-                    &[K],
-                    &[args[0], args[1]],
-                )?[0];
+                outputs[0] =
+                    self.c_call(hirsel_core_try_receive, &[P, P], &[K], &[args[0], args[1]])?[0];
                 1
             }
             RtOp::CodeBind

@@ -87,9 +87,9 @@ impl FunctionEmitter<'_> {
         let p = |v: &Value| ptr(v.clone());
         let u = |v: &Value| word(v.clone());
         match op {
-            RtOp::CodeBind => self.native_call("hirsel_core_code_bind", &[P], &[p(&args[0])]),
+            RtOp::CodeBind => self.native_call(hirsel_core_code_bind, &[P], &[p(&args[0])]),
             RtOp::CodeLoad => self.native_call(
-                "hirsel_core_code_load",
+                hirsel_core_code_load,
                 &[K],
                 &[
                     u(&args[0]),
@@ -102,33 +102,27 @@ impl FunctionEmitter<'_> {
                     p(&args[7]),
                 ],
             ),
-            RtOp::CodeShare => self.native_call("hirsel_core_code_share", &[P], &[p(&args[0])]),
-            RtOp::CodeSlotNew => {
-                self.native_call("hirsel_core_code_slot_new", &[P], &[u(&args[0])])
-            }
+            RtOp::CodeShare => self.native_call(hirsel_core_code_share, &[P], &[p(&args[0])]),
+            RtOp::CodeSlotNew => self.native_call(hirsel_core_code_slot_new, &[P], &[u(&args[0])]),
             RtOp::CodeActivate => self.native_call(
-                "hirsel_core_code_activate",
+                hirsel_core_code_activate,
                 &[K],
                 &[p(&args[0]), u(&args[1]), p(&args[2]), p(&args[3])],
             ),
             RtOp::CodeDispatchBegin => self.native_call(
-                "hirsel_core_code_dispatch_begin",
+                hirsel_core_code_dispatch_begin,
                 &[P],
                 &[p(&args[0]), p(&args[1])],
             ),
             RtOp::CodeDispatchEnd => {
-                self.native_call("hirsel_core_code_dispatch_end", &[], &[u(&args[0])])
+                self.native_call(hirsel_core_code_dispatch_end, &[], &[u(&args[0])])
             }
-            RtOp::CodeIdentity => self.native_call(
-                "hirsel_core_code_identity",
-                &[],
-                &[p(&args[0]), p(&args[1])],
-            ),
-            RtOp::CodeRevision => self.native_call(
-                "hirsel_core_code_revision",
-                &[K],
-                &[p(&args[0]), p(&args[1])],
-            ),
+            RtOp::CodeIdentity => {
+                self.native_call(hirsel_core_code_identity, &[], &[p(&args[0]), p(&args[1])])
+            }
+            RtOp::CodeRevision => {
+                self.native_call(hirsel_core_code_revision, &[K], &[p(&args[0]), p(&args[1])])
+            }
             _ => unreachable!("non-code RtOp passed to pack_code_op"),
         }
     }

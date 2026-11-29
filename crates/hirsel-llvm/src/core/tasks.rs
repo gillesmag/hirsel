@@ -61,7 +61,13 @@ impl FunctionEmitter<'_> {
         }
         buffer
     }
-    pub(super) fn native_call(&mut self, name: &str, results: &[Ty], args: &[CArg]) -> Vec<Value> {
+    pub(super) fn native_call(
+        &mut self,
+        name: native_import::Symbol,
+        results: &[Ty],
+        args: &[CArg],
+    ) -> Vec<Value> {
+        let name = name.name();
         let abi = abi::Return::on_target(self.abi.target, results);
         let args: Vec<CArg> = args
             .iter()
@@ -270,7 +276,7 @@ impl FunctionEmitter<'_> {
                 self.native_call(symbol, &results, &operands)
             }
             HostOp::ZeroAt => self.native_call(
-                "hirsel_core_host_zero_at",
+                hirsel_core_host_zero_at,
                 &results,
                 &[
                     ptr(CONTEXT),
@@ -281,7 +287,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             HostOp::ReadAt | HostOp::WriteAt => self.native_call(
-                "hirsel_core_host_at",
+                hirsel_core_host_at,
                 &results,
                 &[
                     ptr(CONTEXT),
@@ -293,7 +299,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             HostOp::Rename => self.native_call(
-                "hirsel_core_host_rename",
+                hirsel_core_host_rename,
                 &results,
                 &[
                     ptr(CONTEXT),
@@ -304,7 +310,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             HostOp::SleepUntil => self.native_call(
-                "hirsel_core_host_sleep_until",
+                hirsel_core_host_sleep_until,
                 &results,
                 &[
                     ptr(CONTEXT),
@@ -314,7 +320,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             HostOp::SleepUntilWall => self.native_call(
-                "hirsel_core_host_sleep_until_wall",
+                hirsel_core_host_sleep_until_wall,
                 &results,
                 &[
                     ptr(CONTEXT),
@@ -440,7 +446,7 @@ impl FunctionEmitter<'_> {
         }
         let values = match op {
             RtOp::Flow(op) => self.native_call(
-                "hirsel_core_flow",
+                hirsel_core_flow,
                 &[K],
                 &[
                     ptr(CONTEXT),
@@ -452,12 +458,12 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             RtOp::StepEnter => self.native_call(
-                "hirsel_core_step_enter_at",
+                hirsel_core_step_enter_at,
                 &[B],
                 &[ptr(CONTEXT), u(&args[0]), u(&at)],
             ),
             RtOp::DataDecode { .. } => self.native_call(
-                "hirsel_core_data_decode",
+                hirsel_core_data_decode,
                 &[K],
                 &[
                     ptr(CONTEXT),
@@ -475,61 +481,57 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             RtOp::WorkSteps => self.native_call(
-                "hirsel_core_work_steps",
+                hirsel_core_work_steps,
                 &[K],
                 &[ptr(CONTEXT), u(&args[0]), u(&args[1]), u(&args[2]), u(&at)],
             ),
             RtOp::StepLeave => {
-                self.leave("hirsel_core_step_leave");
+                self.leave(hirsel_core_step_leave);
                 Vec::new()
             }
             RtOp::Closed(_) => Vec::new(),
-            RtOp::StepCatch => self.native_call("hirsel_core_step_catch", &[B], &[ptr(CONTEXT)]),
+            RtOp::StepCatch => self.native_call(hirsel_core_step_catch, &[B], &[ptr(CONTEXT)]),
             RtOp::IsolateEnter => {
-                self.native_call("hirsel_core_isolate_enter", &[B, U], &[ptr(CONTEXT)])
+                self.native_call(hirsel_core_isolate_enter, &[B, U], &[ptr(CONTEXT)])
             }
             RtOp::IsolateLeave => {
-                self.leave("hirsel_core_isolate_leave");
+                self.leave(hirsel_core_isolate_leave);
                 Vec::new()
             }
             RtOp::IsolateCatch => {
-                self.native_call("hirsel_core_isolate_catch", &[P, K], &[ptr(CONTEXT)])
+                self.native_call(hirsel_core_isolate_catch, &[P, K], &[ptr(CONTEXT)])
             }
-            RtOp::DestId => self.native_call("hirsel_core_dest_id", &[U], &[]),
+            RtOp::DestId => self.native_call(hirsel_core_dest_id, &[U], &[]),
             RtOp::ArgsLen => {
-                self.native_call("hirsel_core_args_len", &[U], &[ptr(CONTEXT), u(&args[0])])
+                self.native_call(hirsel_core_args_len, &[U], &[ptr(CONTEXT), u(&args[0])])
             }
-            RtOp::RootLimit => self.native_call("hirsel_core_root_limit", &[U], &[ptr(CONTEXT)]),
+            RtOp::RootLimit => self.native_call(hirsel_core_root_limit, &[U], &[ptr(CONTEXT)]),
             RtOp::LaunchWord => self.native_call(
-                "hirsel_core_launch_word",
+                hirsel_core_launch_word,
                 &[U],
                 &[ptr(CONTEXT), u(&args[0]), u(&args[1])],
             ),
-            RtOp::LaunchTarget { .. } => self.native_call(
-                "hirsel_core_launch_target",
-                &[],
-                &[ptr(CONTEXT), p(&args[0])],
-            ),
+            RtOp::LaunchTarget { .. } => {
+                self.native_call(hirsel_core_launch_target, &[], &[ptr(CONTEXT), p(&args[0])])
+            }
             RtOp::FrontSession => {
-                self.native_call("hirsel_core_front_session", &[U], &[ptr(CONTEXT)])
+                self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
             }
             RtOp::LaunchHandle => self.native_call(
-                "hirsel_core_launch_handle",
+                hirsel_core_launch_handle,
                 &[U],
                 &[ptr(CONTEXT), u(&args[0])],
             ),
-            RtOp::SecretShare => self.native_call(
-                "hirsel_core_secret_share",
-                &[U],
-                &[ptr(CONTEXT), u(&args[0])],
-            ),
+            RtOp::SecretShare => {
+                self.native_call(hirsel_core_secret_share, &[U], &[ptr(CONTEXT), u(&args[0])])
+            }
             RtOp::DescribeEmit => self.native_call(
-                "hirsel_core_describe_emit",
+                hirsel_core_describe_emit,
                 &[B],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
             RtOp::ArgsGet => self.native_call(
-                "hirsel_core_args_get",
+                hirsel_core_args_get,
                 &[P],
                 &[ptr(CONTEXT), u(&args[0]), u(&args[1])],
             ),
@@ -540,7 +542,7 @@ impl FunctionEmitter<'_> {
                 let (packed, offset) = self.task_input(x, &args[1], &args[0]);
                 let (bytes, _) = self.place_layout(PlaceTy::Declared(x));
                 self.native_call(
-                    "hirsel_core_transfer",
+                    hirsel_core_transfer,
                     &[B],
                     &[
                         ptr(CONTEXT),
@@ -553,7 +555,7 @@ impl FunctionEmitter<'_> {
                 )
             }
             RtOp::FrameRecord => self.native_call(
-                "hirsel_core_frame_record",
+                hirsel_core_frame_record,
                 &[P],
                 &[
                     ptr(CONTEXT),
@@ -562,10 +564,10 @@ impl FunctionEmitter<'_> {
                     zeroext(Type::I8, args[2].clone()),
                 ],
             ),
-            RtOp::CauseNext => self.native_call("hirsel_core_cause_next", &[P], &[p(&args[0])]),
-            RtOp::CauseValue => self.native_call("hirsel_core_cause_value", &[P], &[p(&args[0])]),
+            RtOp::CauseNext => self.native_call(hirsel_core_cause_next, &[P], &[p(&args[0])]),
+            RtOp::CauseValue => self.native_call(hirsel_core_cause_value, &[P], &[p(&args[0])]),
             RtOp::MapHashBytes => self.map_hash(
-                "hirsel_core_map_hash_bytes",
+                hirsel_core_map_hash_bytes,
                 &[ptr(CONTEXT), p(&args[0]), u(&args[1])],
             ),
             RtOp::MapHashWord => {
@@ -574,59 +576,59 @@ impl FunctionEmitter<'_> {
             RtOp::MapPlaceWord => vec![self.map_place_word(&args[0])],
             RtOp::MapPlaceBytes => vec![self.map_place_bytes(&args[0], &args[1])],
             RtOp::MapStrongWord => {
-                self.map_hash("hirsel_core_map_strong_word", &[ptr(CONTEXT), u(&args[0])])
+                self.map_hash(hirsel_core_map_strong_word, &[ptr(CONTEXT), u(&args[0])])
             }
             RtOp::MapStrongBytes => self.map_hash(
-                "hirsel_core_map_strong_bytes",
+                hirsel_core_map_strong_bytes,
                 &[ptr(CONTEXT), p(&args[0]), u(&args[1])],
             ),
             RtOp::MapStrongStart => self.native_call(
-                "hirsel_core_map_strong_start",
+                hirsel_core_map_strong_start,
                 &[],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
             RtOp::MapHashStart => self.native_call(
-                "hirsel_core_map_hash_start",
+                hirsel_core_map_hash_start,
                 &[],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
             RtOp::MapHashAddWord => self.native_call(
-                "hirsel_core_map_hash_add_word",
+                hirsel_core_map_hash_add_word,
                 &[],
                 &[p(&args[0]), u(&args[1])],
             ),
             RtOp::MapHashAddBytes => self.native_call(
-                "hirsel_core_map_hash_add_bytes",
+                hirsel_core_map_hash_add_bytes,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
-            RtOp::MapHashFinish => self.map_hash("hirsel_core_map_hash_finish", &[p(&args[0])]),
+            RtOp::MapHashFinish => self.map_hash(hirsel_core_map_hash_finish, &[p(&args[0])]),
             RtOp::Xxh3Short => {
-                self.native_call("hirsel_core_xxh3_short", &[U], &[p(&args[0]), u(&args[1])])
+                self.native_call(hirsel_core_xxh3_short, &[U], &[p(&args[0]), u(&args[1])])
             }
             RtOp::Xxh3Stripes => self.native_call(
-                "hirsel_core_xxh3_stripes",
+                hirsel_core_xxh3_stripes,
                 &[],
                 &[p(&args[0]), p(&args[1]), p(&args[2]), u(&args[3])],
             ),
             RtOp::Sha1Blocks => self.native_call(
-                "hirsel_core_sha1_blocks",
+                hirsel_core_sha1_blocks,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::Sha1Compress => self.native_call(
-                "hirsel_core_sha1_compress",
+                hirsel_core_sha1_compress,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::ZeroBytes => self.native_call(
-                "hirsel_core_zero_bytes",
+                hirsel_core_zero_bytes,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
-            RtOp::GlueMark => self.native_call("hirsel_core_glue_mark", &[U], &[ptr(CONTEXT)]),
+            RtOp::GlueMark => self.native_call(hirsel_core_glue_mark, &[U], &[ptr(CONTEXT)]),
             RtOp::GluePush => self.native_call(
-                "hirsel_core_glue_push",
+                hirsel_core_glue_push,
                 &[],
                 &[
                     ptr(CONTEXT),
@@ -637,33 +639,33 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             RtOp::GluePop => {
-                self.native_call("hirsel_core_glue_pop", &[P], &[ptr(CONTEXT), u(&args[0])])
+                self.native_call(hirsel_core_glue_pop, &[P], &[ptr(CONTEXT), u(&args[0])])
             }
             RtOp::GlueCut => {
-                self.native_call("hirsel_core_glue_cut", &[], &[ptr(CONTEXT), u(&args[0])])
+                self.native_call(hirsel_core_glue_cut, &[], &[ptr(CONTEXT), u(&args[0])])
             }
             RtOp::Sha256Blocks => self.native_call(
-                "hirsel_core_sha256_blocks",
+                hirsel_core_sha256_blocks,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::Sha512Blocks => self.native_call(
-                "hirsel_core_sha512_blocks",
+                hirsel_core_sha512_blocks,
                 &[],
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::Crc32c => self.native_call(
-                "hirsel_core_crc32c",
+                hirsel_core_crc32c,
                 &[W],
                 &[arg(Type::I32, args[0].clone()), p(&args[1]), u(&args[2])],
             ),
             RtOp::Crc64Nvme => self.native_call(
-                "hirsel_core_crc64nvme",
+                hirsel_core_crc64nvme,
                 &[U],
                 &[u(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::Crc32cCombine => self.native_call(
-                "hirsel_core_crc32c_combine",
+                hirsel_core_crc32c_combine,
                 &[W],
                 &[
                     arg(Type::I32, args[0].clone()),
@@ -672,7 +674,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             RtOp::Crc64NvmeCombine => self.native_call(
-                "hirsel_core_crc64nvme_combine",
+                hirsel_core_crc64nvme_combine,
                 &[U],
                 &[u(&args[0]), u(&args[1]), u(&args[2])],
             ),
@@ -682,11 +684,11 @@ impl FunctionEmitter<'_> {
             | RtOp::P384Verify
             | RtOp::P384VerifyDer => {
                 let name = match op {
-                    RtOp::Ed25519Verify => "hirsel_core_ed25519_verify",
-                    RtOp::P256Verify => "hirsel_core_p256_verify",
-                    RtOp::P256VerifyDer => "hirsel_core_p256_verify_der",
-                    RtOp::P384Verify => "hirsel_core_p384_verify",
-                    RtOp::P384VerifyDer => "hirsel_core_p384_verify_der",
+                    RtOp::Ed25519Verify => hirsel_core_ed25519_verify,
+                    RtOp::P256Verify => hirsel_core_p256_verify,
+                    RtOp::P256VerifyDer => hirsel_core_p256_verify_der,
+                    RtOp::P384Verify => hirsel_core_p384_verify,
+                    RtOp::P384VerifyDer => hirsel_core_p384_verify_der,
                     _ => unreachable!(),
                 };
                 self.native_call(
@@ -704,9 +706,9 @@ impl FunctionEmitter<'_> {
             }
             RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => {
                 let name = if op == RtOp::RsaVerifyPkcs1Sha256 {
-                    "hirsel_core_rsa_verify_pkcs1_sha256"
+                    hirsel_core_rsa_verify_pkcs1_sha256
                 } else {
-                    "hirsel_core_rsa_verify_pss_sha256"
+                    hirsel_core_rsa_verify_pss_sha256
                 };
                 self.native_call(
                     name,
@@ -724,7 +726,7 @@ impl FunctionEmitter<'_> {
                 )
             }
             RtOp::Argon2id => self.native_call(
-                "hirsel_core_argon2id",
+                hirsel_core_argon2id,
                 &[U, U, K, K],
                 &[
                     ptr(CONTEXT),
@@ -751,7 +753,7 @@ impl FunctionEmitter<'_> {
                 let (packed, _) = self.task_input(x, &args[2], &args[1]);
                 let descriptor = self.value_descriptors(&[x, r], true);
                 self.native_call(
-                    "hirsel_core_spawn",
+                    hirsel_core_spawn,
                     &[P, U, K],
                     &[
                         ptr(CONTEXT),
@@ -768,7 +770,7 @@ impl FunctionEmitter<'_> {
                 let (packed, _) = self.task_input(x, &args[2], &args[1]);
                 let key = self.module.spawn_key(hirsel_core_ir::SpawnTypes { x, r });
                 self.native_call(
-                    "hirsel_core_spawn_unit",
+                    hirsel_core_spawn_unit,
                     &[P, U, U, K],
                     &[
                         ptr(CONTEXT),
@@ -789,7 +791,7 @@ impl FunctionEmitter<'_> {
                 )
                 .2;
                 self.native_call(
-                    "hirsel_core_conn_new",
+                    hirsel_core_conn_new,
                     &[P, P, U, K],
                     &[
                         ptr(CONTEXT),
@@ -801,17 +803,17 @@ impl FunctionEmitter<'_> {
                     ],
                 )
             }
-            RtOp::ConnClient => self.native_call("hirsel_core_conn_client", &[P], &[p(&args[0])]),
+            RtOp::ConnClient => self.native_call(hirsel_core_conn_client, &[P], &[p(&args[0])]),
             RtOp::ConnSend { .. } | RtOp::ConnTrySend { .. } => match &rec {
                 Some(word) => self.native_call(
-                    "hirsel_core_conn_send_rec",
+                    hirsel_core_conn_send_rec,
                     &[K, K],
                     &[ptr(CONTEXT), p(word), p(&args[0]), p(&args[1]), u(&at)],
                 ),
                 None => {
                     let wait = u64::from(matches!(op, RtOp::ConnSend { .. }));
                     self.native_call(
-                        "hirsel_core_conn_send",
+                        hirsel_core_conn_send,
                         &[K, K],
                         &[
                             ptr(CONTEXT),
@@ -828,7 +830,7 @@ impl FunctionEmitter<'_> {
             | RtOp::ConnReceiveUntil { .. } => {
                 let returned = match &rec {
                     None if matches!(op, RtOp::ConnReceiveUntil { .. }) => self.native_call(
-                        "hirsel_core_conn_receive_until",
+                        hirsel_core_conn_receive_until,
                         &[U, U],
                         &[
                             ptr(CONTEXT),
@@ -841,14 +843,14 @@ impl FunctionEmitter<'_> {
                         ],
                     ),
                     Some(word) => self.native_call(
-                        "hirsel_core_conn_receive_rec",
+                        hirsel_core_conn_receive_rec,
                         &[U, U],
                         &[ptr(CONTEXT), p(word), p(&args[0]), p(&args[1]), u(&at)],
                     ),
                     None => {
                         let wait = u64::from(matches!(op, RtOp::ConnReceive { .. }));
                         self.native_call(
-                            "hirsel_core_conn_receive",
+                            hirsel_core_conn_receive,
                             &[U, U],
                             &[
                                 ptr(CONTEXT),
@@ -869,27 +871,25 @@ impl FunctionEmitter<'_> {
             }
             RtOp::Join { .. } => match &rec {
                 Some(word) => self.native_call(
-                    "hirsel_core_join_rec",
+                    hirsel_core_join_rec,
                     &[K, P, K],
                     &[ptr(CONTEXT), p(word), p(&args[0]), p(&args[1]), u(&at)],
                 ),
                 None => self.native_call(
-                    "hirsel_core_join",
+                    hirsel_core_join,
                     &[K, P, K],
                     &[ptr(CONTEXT), p(&args[0]), p(&args[1]), u(&at)],
                 ),
             },
-            RtOp::Cancel => {
-                self.native_call("hirsel_core_cancel", &[], &[ptr(CONTEXT), p(&args[0])])
-            }
+            RtOp::Cancel => self.native_call(hirsel_core_cancel, &[], &[ptr(CONTEXT), p(&args[0])]),
             RtOp::CheckCancel => {
-                self.native_call("hirsel_core_check_cancel", &[K], &[ptr(CONTEXT), u(&at)])
+                self.native_call(hirsel_core_check_cancel, &[K], &[ptr(CONTEXT), u(&at)])
             }
             op if let Some(out) = self.lower_held_op(op, &args) => out,
             RtOp::ChannelNew { item } => {
                 let descriptor = self.value_descriptors(&[item], false);
                 self.native_call(
-                    "hirsel_core_channel_new",
+                    hirsel_core_channel_new,
                     &[P, P, U, K],
                     &[
                         ptr(CONTEXT),
@@ -900,19 +900,19 @@ impl FunctionEmitter<'_> {
                 )
             }
             RtOp::ChannelSender => {
-                self.native_call("hirsel_core_channel_sender", &[P], &[p(&args[0])])
+                self.native_call(hirsel_core_channel_sender, &[P], &[p(&args[0])])
             }
             RtOp::Send { .. } | RtOp::Receive { .. } => self.native_call(
                 if matches!(op, RtOp::Send { .. }) {
-                    "hirsel_core_send"
+                    hirsel_core_send
                 } else {
-                    "hirsel_core_receive"
+                    hirsel_core_receive
                 },
                 &[B, K],
                 &[ptr(CONTEXT), p(&args[0]), p(&args[1]), u(&at)],
             ),
             RtOp::ReceiveUntil { .. } => self.native_call(
-                "hirsel_core_receive_until",
+                hirsel_core_receive_until,
                 &[K, K],
                 &[
                     ptr(CONTEXT),
@@ -925,15 +925,15 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             RtOp::ReceiveRec { .. } => self.native_call(
-                "hirsel_core_receive_rec",
+                hirsel_core_receive_rec,
                 &[B, K],
                 &[ptr(CONTEXT), p(&args[0]), p(&args[1]), p(&args[2]), u(&at)],
             ),
             RtOp::TrySend { .. } => {
-                self.native_call("hirsel_core_try_send", &[K], &[p(&args[0]), p(&args[1])])
+                self.native_call(hirsel_core_try_send, &[K], &[p(&args[0]), p(&args[1])])
             }
             RtOp::LatestNew { item } => self.native_call(
-                "hirsel_core_latest_new",
+                hirsel_core_latest_new,
                 &[P, U],
                 &[
                     ptr(CONTEXT),
@@ -941,31 +941,29 @@ impl FunctionEmitter<'_> {
                     ptr(Value::global(format!("core_clean_{}", item.0))),
                 ],
             ),
-            RtOp::LatestHandle => {
-                self.native_call("hirsel_core_latest_handle", &[P], &[p(&args[0])])
-            }
+            RtOp::LatestHandle => self.native_call(hirsel_core_latest_handle, &[P], &[p(&args[0])]),
             RtOp::SharedNew { item } => {
                 let cross = self.cross(item, 0, false);
                 self.native_call(
-                    "hirsel_core_shared_new",
+                    hirsel_core_shared_new,
                     &[P, U],
                     &[ptr(CONTEXT), p(&args[0]), p(&cross), u(&args[1])],
                 )
             }
-            RtOp::SharedShare => self.native_call("hirsel_core_shared_share", &[P], &[p(&args[0])]),
+            RtOp::SharedShare => self.native_call(hirsel_core_shared_share, &[P], &[p(&args[0])]),
             RtOp::SharedRelease { .. } => self.native_call(
-                "hirsel_core_shared_release",
+                hirsel_core_shared_release,
                 &[],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
-            RtOp::LatestRead => self.native_call("hirsel_core_latest_read", &[P], &[p(&args[0])]),
+            RtOp::LatestRead => self.native_call(hirsel_core_latest_read, &[P], &[p(&args[0])]),
             RtOp::LatestPublish => self.native_call(
-                "hirsel_core_latest_publish",
+                hirsel_core_latest_publish,
                 &[],
                 &[ptr(CONTEXT), p(&args[0]), p(&args[1])],
             ),
             RtOp::TryReceive { .. } => {
-                self.native_call("hirsel_core_try_receive", &[K], &[p(&args[0]), p(&args[1])])
+                self.native_call(hirsel_core_try_receive, &[K], &[p(&args[0]), p(&args[1])])
             }
             op => self.pack_code_op(op, &args),
         };

@@ -503,7 +503,7 @@ impl FunctionEmitter<'_> {
             {
                 let block = self.load(&Type::Ptr, p, 1);
                 Some(self.runtime_bool(
-                    "hirsel_core_release",
+                    hirsel_core_release,
                     &[
                         ptr(CONTEXT),
                         ptr(block),
@@ -555,7 +555,7 @@ impl FunctionEmitter<'_> {
             }
             FieldTy::FrozenBytes => {
                 self.runtime_void(
-                    "hirsel_core_drop_frozen_bytes",
+                    hirsel_core_drop_frozen_bytes,
                     &[ptr(CONTEXT), ptr(p.clone())],
                 );
                 None
@@ -573,7 +573,7 @@ impl FunctionEmitter<'_> {
                 // its fixed descriptor.
                 let descriptor = self.load(&Type::Ptr, &environment, 8);
                 let failed = self.runtime_bool(
-                    "hirsel_core_release",
+                    hirsel_core_release,
                     &[ptr(CONTEXT), ptr(environment), ptr(descriptor), word(site)],
                     &CallAttrs::default(),
                 );
@@ -591,7 +591,7 @@ impl FunctionEmitter<'_> {
             }
             FieldTy::Shared(_) => {
                 let node = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_shared_release", &[ptr(CONTEXT), ptr(node)]);
+                self.runtime_void(hirsel_core_shared_release, &[ptr(CONTEXT), ptr(node)]);
                 None
             }
             FieldTy::Scalar(_)
@@ -613,12 +613,12 @@ impl FunctionEmitter<'_> {
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Flow) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_flow_drop", &[ptr(handle)]);
+                self.runtime_void(hirsel_core_flow_drop, &[ptr(handle)]);
                 None
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Causes) => {
                 let chain = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_causes_drop", &[ptr(chain)]);
+                self.runtime_void(hirsel_core_causes_drop, &[ptr(chain)]);
                 None
             }
             FieldTy::Handle(
@@ -639,17 +639,17 @@ impl FunctionEmitter<'_> {
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Sender) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_sender_drop", &[ptr(handle)]);
+                self.runtime_void(hirsel_core_sender_drop, &[ptr(handle)]);
                 None
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Latest) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_latest_drop", &[ptr(CONTEXT), ptr(handle)]);
+                self.runtime_void(hirsel_core_latest_drop, &[ptr(CONTEXT), ptr(handle)]);
                 None
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Client) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_client_drop", &[ptr(CONTEXT), ptr(handle)]);
+                self.runtime_void(hirsel_core_client_drop, &[ptr(CONTEXT), ptr(handle)]);
                 None
             }
             // CONC-17: the drop seals and waits shielded in place, so it
@@ -657,7 +657,7 @@ impl FunctionEmitter<'_> {
             FieldTy::Handle(hirsel_core_layout::Handle::Inbox) => {
                 let handle = self.load(&Type::Ptr, p, 1);
                 self.native_call(
-                    "hirsel_core_inbox_drop",
+                    hirsel_core_inbox_drop,
                     &[Ty::Scalar(Scalar::U8)],
                     &[ptr(CONTEXT), ptr(handle)],
                 );
@@ -666,12 +666,12 @@ impl FunctionEmitter<'_> {
             FieldTy::Handle(hirsel_core_layout::Handle::Capability) => None,
             FieldTy::Handle(hirsel_core_layout::Handle::Code) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_code_drop", &[ptr(handle)]);
+                self.runtime_void(hirsel_core_code_drop, &[ptr(handle)]);
                 None
             }
             FieldTy::Handle(hirsel_core_layout::Handle::CodeSlot) => {
                 let handle = self.load(&Type::Ptr, p, 1);
-                self.runtime_void("hirsel_core_code_slot_drop", &[ptr(handle)]);
+                self.runtime_void(hirsel_core_code_slot_drop, &[ptr(handle)]);
                 None
             }
             other => return Err(Error::Unsupported(format!("drop field {other:?}"))),
@@ -755,7 +755,7 @@ impl FunctionEmitter<'_> {
         self.cond(&far, deep, here);
         self.block(deep);
         self.runtime_bool(
-            "hirsel_core_release",
+            hirsel_core_release,
             &[
                 ptr(CONTEXT),
                 ptr(block.clone()),
@@ -776,7 +776,7 @@ impl FunctionEmitter<'_> {
         let logical = self.recipes[t.index()].logical_size.unwrap();
         let charge = hirsel_core_layout::charge::boxed(logical).unwrap();
         self.runtime_void(
-            "hirsel_core_free_box",
+            hirsel_core_free_box,
             &[ptr(CONTEXT), ptr(block.clone()), word(int(charge))],
         );
         self.br(done);
@@ -934,7 +934,7 @@ impl FunctionEmitter<'_> {
                 let point = self.next_point();
                 let storage = self.recipes[t.index()].logical_size.unwrap();
                 self.runtime_void(
-                    "hirsel_core_resource_stage",
+                    hirsel_core_resource_stage,
                     &[
                         ptr(resource),
                         ptr(Value::global(format!("core_resource_{}", t.0))),
@@ -962,7 +962,7 @@ impl FunctionEmitter<'_> {
                 let bool_ = Ty::Scalar(Scalar::Bool);
                 let staged = if *h == hirsel_core_layout::Handle::Latest {
                     self.native_call(
-                        "hirsel_core_latest_release",
+                        hirsel_core_latest_release,
                         &[bool_],
                         &[ptr(handle), ptr(list), word(int(point))],
                     )
@@ -1101,12 +1101,12 @@ impl FunctionEmitter<'_> {
                     self.likely(&retained, nonlast, last_label);
                     self.block(nonlast);
                     if atomic {
-                        self.arc_event("hirsel_core_arc_released", &[zeroext(Type::I1, false)]);
+                        self.arc_event(hirsel_core_arc_released, &[zeroext(Type::I1, false)]);
                     }
                     self.br(Label::plain("resume"));
                     self.block(last_label);
                     if atomic {
-                        self.arc_event("hirsel_core_arc_released", &[zeroext(Type::I1, true)]);
+                        self.arc_event(hirsel_core_arc_released, &[zeroext(Type::I1, true)]);
                     }
                     "counted"
                 };
@@ -1152,7 +1152,7 @@ impl FunctionEmitter<'_> {
         let site = self.call_site_word(Callee::Direct(FuncId(f.0)));
         if resource {
             self.runtime_void(
-                "hirsel_core_finalizer_begin",
+                hirsel_core_finalizer_begin,
                 &[ptr(CONTEXT), ptr(base.clone())],
             );
         }
@@ -1198,7 +1198,7 @@ impl FunctionEmitter<'_> {
                     section: None,
                 });
                 self.runtime_void(
-                    "hirsel_core_foreign_cleanup",
+                    hirsel_core_foreign_cleanup,
                     &[
                         ptr(CONTEXT),
                         ptr(base.clone()),
@@ -1208,7 +1208,7 @@ impl FunctionEmitter<'_> {
                 );
             }
             self.runtime_void(
-                "hirsel_core_finalizer_end",
+                hirsel_core_finalizer_end,
                 &[ptr(CONTEXT), ptr(base.clone())],
             );
         }
@@ -1410,7 +1410,7 @@ impl FunctionEmitter<'_> {
         let storage = self.recipes[t].logical_size.expect("resource storage");
         let site = self.site_word();
         self.runtime_bool(
-            "hirsel_core_resource_release",
+            hirsel_core_resource_release,
             &[
                 ptr(CONTEXT),
                 ptr(resource.clone()),
@@ -1484,7 +1484,7 @@ fn resource_glue(
             let offset = e.fixed(TypeId(t as u32)).offsets[0][i];
             let field = e.offset(&base, offset);
             let id = e.load(&i64, &field, 1);
-            e.runtime_void("hirsel_core_test_drop_trace", &[word(id)]);
+            e.runtime_void(hirsel_core_test_drop_trace, &[word(id)]);
         }
         let list = Value::Local(Local::WORKLIST);
         let failed = e.offset(&list, memory_layout::WORKLIST_FAILED as u64);

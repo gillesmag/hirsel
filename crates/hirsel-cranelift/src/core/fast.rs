@@ -27,7 +27,12 @@ impl Function<'_, '_, '_> {
         self.b.set_cold_block(block);
         block
     }
-    pub fn arc_event(&mut self, name: &'static str, types: &[Ty], args: &[Value]) -> Result<()> {
+    pub fn arc_event(
+        &mut self,
+        name: native_import::Symbol,
+        types: &[Ty],
+        args: &[Value],
+    ) -> Result<()> {
         arc_event(
             &mut self.b,
             &mut self.calls,
@@ -40,7 +45,7 @@ impl Function<'_, '_, '_> {
     }
     pub fn arc_poll_event(
         &mut self,
-        name: &'static str,
+        name: native_import::Symbol,
         types: &[Ty],
         args: &[Value],
     ) -> Result<()> {
@@ -76,7 +81,7 @@ impl Function<'_, '_, '_> {
         let site = self.site()?;
         let emit_refusal = self.b.ins().iconst(types::I8, i64::from(emit_refusal));
         Ok(self.c_call(
-            "hirsel_core_test_inline_admission",
+            hirsel_core_test_inline_admission,
             &[P, U, U, B],
             &[B],
             &[self.context, charge, site, emit_refusal],
@@ -94,7 +99,7 @@ impl Function<'_, '_, '_> {
         let available = self.b.ins().isub(available, charge);
         self.store_word(payer, memory_layout::LIMIT_AVAILABLE, available);
         if self.observe_charge {
-            self.c_call("hirsel_core_observe_charge", &[], &[], &[])?;
+            self.c_call(hirsel_core_observe_charge, &[], &[], &[])?;
         }
         Ok(())
     }
@@ -148,7 +153,7 @@ impl Function<'_, '_, '_> {
         let align_value = self.b.ins().iconst(types::I64, align as i64);
         let native = self.b.ins().iconst(types::I8, i64::from(native_kind));
         let pointer = self.c_call(
-            "hirsel_core_alloc_admitted",
+            hirsel_core_alloc_admitted,
             &[P, P, U, U, K],
             &[P],
             &[self.context, payer, size, align_value, native],
@@ -160,7 +165,7 @@ impl Function<'_, '_, '_> {
         let align_value = self.b.ins().iconst(types::I64, align as i64);
         let native = self.b.ins().iconst(types::I8, i64::from(native_kind));
         let values = self.c_call(
-            "hirsel_core_alloc",
+            hirsel_core_alloc,
             &[P, P, U, U, U, B, K],
             &[P, U, U],
             &[
@@ -206,7 +211,7 @@ impl Function<'_, '_, '_> {
         self.b.ins().jump(done, &[yes.into(), zero.into()]);
         self.b.switch_to_block(slow);
         let values = self.c_call(
-            "hirsel_core_frame_admit",
+            hirsel_core_frame_admit,
             &[P, U, B],
             &[P, U, U],
             &[self.context, charge, overflow],
@@ -224,7 +229,7 @@ impl Function<'_, '_, '_> {
             .ins()
             .stack_load(types::I64, types::I64, obligation, 0);
         self.c_call(
-            "hirsel_core_frame_refund",
+            hirsel_core_frame_refund,
             &[P, U],
             &[],
             &[self.context, charge],
@@ -303,7 +308,7 @@ impl Function<'_, '_, '_> {
         let zero = self.b.ins().iconst(types::I64, 0);
         let alignment = self.b.ins().iconst(types::I64, align as i64);
         let pointer = self.c_call(
-            "hirsel_core_region_refill",
+            hirsel_core_region_refill,
             &[P, U, U],
             &[P],
             &[region, size, alignment],
@@ -313,7 +318,7 @@ impl Function<'_, '_, '_> {
         let alignment = self.b.ins().iconst(types::I64, align as i64);
         let no_overflow = self.b.ins().iconst(types::I8, 0);
         let values = self.c_call(
-            "hirsel_core_region_slot_alloc",
+            hirsel_core_region_slot_alloc,
             &[P, P, U, U, U, B],
             &[P, U, U],
             &[self.context, slot, size, alignment, charge, no_overflow],
@@ -337,7 +342,7 @@ pub(super) fn free(
     calls.c(
         object,
         b,
-        "hirsel_core_free_value",
+        hirsel_core_free_value,
         &[P, P, U],
         &[],
         &[context, pointer, charge],
@@ -379,7 +384,7 @@ pub(super) fn arc_event(
     calls: &mut calls::Calls<'_>,
     object: &mut ObjectModule,
     context: Value,
-    name: &'static str,
+    name: native_import::Symbol,
     argument_types: &[Ty],
     arguments: &[Value],
 ) -> Result<()> {
@@ -402,7 +407,7 @@ fn arc_hook(
     calls: &mut calls::Calls<'_>,
     object: &mut ObjectModule,
     context: Value,
-    name: &'static str,
+    name: native_import::Symbol,
     argument_types: &[Ty],
     arguments: &[Value],
     gated: bool,
@@ -488,14 +493,7 @@ pub(super) fn share(
         branch_on_arc_replay(b, context, inline, replay);
         b.switch_to_block(replay);
         let atomic = b.ins().iconst(types::I8, 1);
-        calls.c(
-            object,
-            b,
-            "hirsel_core_share",
-            &[P, B],
-            &[],
-            &[node, atomic],
-        )?;
+        calls.c(object, b, hirsel_core_share, &[P, B], &[], &[node, atomic])?;
         b.ins().jump(done, &[]);
         b.switch_to_block(inline);
     }
@@ -524,7 +522,7 @@ pub(super) fn share(
             calls,
             object,
             context,
-            "hirsel_core_arc_shared",
+            hirsel_core_arc_shared,
             &[P],
             &[node],
         )?;
@@ -532,14 +530,7 @@ pub(super) fn share(
     b.ins().jump(done, &[]);
     b.switch_to_block(overflow);
     let atomic = b.ins().iconst(types::I8, i64::from(atomic));
-    calls.c(
-        object,
-        b,
-        "hirsel_core_share",
-        &[P, B],
-        &[],
-        &[node, atomic],
-    )?;
+    calls.c(object, b, hirsel_core_share, &[P, B], &[], &[node, atomic])?;
     b.ins().trap(ir::TrapCode::unwrap_user(1));
     b.switch_to_block(done);
     Ok(())
@@ -563,7 +554,7 @@ pub(super) fn decrement(
         let last = calls.c(
             object,
             b,
-            "hirsel_core_arc_decrement_for_replay",
+            hirsel_core_arc_decrement_for_replay,
             &[P],
             &[B],
             &[node],
@@ -607,7 +598,7 @@ pub(super) fn release(
             calls,
             object,
             context,
-            "hirsel_core_arc_released",
+            hirsel_core_arc_released,
             &[B],
             &[last],
         )?;
@@ -626,7 +617,7 @@ pub(super) fn release(
         calls.c(
             object,
             b,
-            "hirsel_core_release",
+            hirsel_core_release,
             &[P, P, P, U],
             &[B],
             &[context, node, recipe, zero],

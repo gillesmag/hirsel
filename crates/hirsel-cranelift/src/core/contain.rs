@@ -75,7 +75,7 @@ impl Function<'_, '_, '_> {
         self.anchor = anchor;
         let order = self.b.ins().iconst(types::I64, order);
         let values = self.c_call(
-            "hirsel_core_contain_enter",
+            hirsel_core_contain_enter,
             &[P, U, U, U, U],
             &[U, U],
             &[self.context, order, bytes, steps, site?],
@@ -124,12 +124,12 @@ impl Function<'_, '_, '_> {
     /// Lower a leave row whose own runtime entry is `name`. A group's first
     /// row leaves for every row of the group and records how many; each later
     /// row then spends one, and calls for itself only when reached another way.
-    pub fn leave(&mut self, name: &'static str) -> Result<()> {
+    pub fn leave(&mut self, name: native_import::Symbol) -> Result<()> {
         if let Some(&layers) = self.contain.plan.leaves.get(&self.contain.row) {
             let slot = self.contain.leave_credit.unwrap();
             let word = self.b.ins().iconst(types::I64, layers as i64);
             self.c_call(
-                "hirsel_core_contain_leave",
+                hirsel_core_contain_leave,
                 &[P, U],
                 &[],
                 &[self.context, word],

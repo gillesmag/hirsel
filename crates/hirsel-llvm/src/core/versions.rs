@@ -62,7 +62,7 @@ pub(super) fn stub(
         Some(active),
         Operation::Load(
             &Type::I8,
-            &Value::global("hirsel_core_isa_level"),
+            &Value::global(hirsel_core_isa_level.name()),
             &Memory {
                 align: 1,
                 ordering: Some(sink::Ordering::Monotonic),

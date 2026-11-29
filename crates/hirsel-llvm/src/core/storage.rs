@@ -524,27 +524,6 @@ impl FunctionEmitter<'_> {
             i
         }
     }
-    fn allocation(&mut self, name: &str, args: &[CArg]) -> (Value, Value) {
-        self.allocation_call(name, args, false)
-    }
-    pub(super) fn allocation_cold(&mut self, name: &str, args: &[CArg]) -> (Value, Value) {
-        self.allocation_call(name, args, true)
-    }
-    fn allocation_call(&mut self, name: &str, args: &[CArg], cold: bool) -> (Value, Value) {
-        let grant = Type::structure([Type::Ptr, Type::I64, Type::I64]);
-        let p = self.temp(grant.clone());
-        let mut full = vec![(Parameter::sret(grant), p.clone())];
-        full.extend_from_slice(args);
-        let attrs = CallAttrs {
-            cold,
-            ..CallAttrs::default()
-        };
-        self.runtime(name, Type::Void, &full, &attrs);
-        let pointer = self.load(&Type::Ptr, &p, 8);
-        let available = self.offset(&p, 16);
-        let available = self.load(&Type::I64, &available, 8);
-        (pointer, available)
-    }
     /// Admit and allocate one block, returning null and room on refusal. The
     /// caller applies the grant status before continuing the source instruction.
     #[allow(clippy::too_many_arguments)]
@@ -614,7 +593,7 @@ impl FunctionEmitter<'_> {
                 let without_grant = self.bin(Binary::Sub, &Type::I64, charge, &int(grant));
                 let storage = self.bin(Binary::Sub, &Type::I64, &without_grant, &int(32));
                 (
-                    "hirsel_core_resource_alloc",
+                    hirsel_core_resource_alloc,
                     vec![
                         ptr(CONTEXT),
                         word(size.clone()),
@@ -625,7 +604,7 @@ impl FunctionEmitter<'_> {
                 )
             }
             (_, Payer::Region(r)) => (
-                "hirsel_core_region_slot_alloc",
+                hirsel_core_region_slot_alloc,
                 vec![
                     ptr(CONTEXT),
                     ptr(r.clone()),
@@ -635,7 +614,7 @@ impl FunctionEmitter<'_> {
                 ],
             ),
             (_, Payer::Current) => (
-                "hirsel_core_alloc",
+                hirsel_core_alloc,
                 vec![
                     ptr(CONTEXT),
                     ptr(Value::Null),
@@ -676,7 +655,7 @@ impl FunctionEmitter<'_> {
         self.block(slow);
         let site = self.site_word();
         let status = self.runtime_bool(
-            "hirsel_core_step_out",
+            hirsel_core_step_out,
             &[ptr(CONTEXT), word(site)],
             &CallAttrs {
                 cold: true,
@@ -753,7 +732,7 @@ impl FunctionEmitter<'_> {
                         self.cmp(Predicate::Ne, &Type::I8, &flag, &int(0))
                     });
                     let admitted = self.allocation_cold(
-                        "hirsel_core_admit_lent_frame",
+                        hirsel_core_admit_lent_frame,
                         &[
                             ptr(CONTEXT),
                             ptr(frame),
@@ -888,7 +867,7 @@ impl FunctionEmitter<'_> {
                 let previous = self.numeric(previous);
                 let charge = self.numeric(charge);
                 self.runtime_void(
-                    "hirsel_core_region_lower_charge",
+                    hirsel_core_region_lower_charge,
                     &[ptr(region), word(entry), word(previous), word(charge)],
                 );
             }
@@ -909,7 +888,7 @@ impl FunctionEmitter<'_> {
                     let len = self.load_native(&at, 8, Type::I64);
                     let cap = self.load_native(&at, 16, Type::I64);
                     let promoted = self.intrinsic(
-                        "hirsel_core_promote_frame_list",
+                        hirsel_core_promote_frame_list.name(),
                         Type::Ptr,
                         &[
                             ptr(CONTEXT),
@@ -963,9 +942,8 @@ impl FunctionEmitter<'_> {
                     Some(n @ 1..=16) => ("llvm.memcpy.inline.p0.p0.i64", int(n)),
                     _ => ("llvm.memcpy.p0.p0.i64", self.numeric(bytes)),
                 };
-                self.runtime(
+                self.intrinsic_void_with_attrs(
                     name,
-                    Type::Void,
                     &[ptr(to), ptr(from), word(n), arg(Type::I1, FALSE)],
                     &CallAttrs {
                         scopes,
@@ -977,11 +955,9 @@ impl FunctionEmitter<'_> {
             Inst::Move { to, from, bytes } => {
                 let (to, from) = (self.address(to), self.address(from));
                 let n = self.numeric(bytes);
-                self.runtime(
+                self.intrinsic_void(
                     "llvm.memmove.p0.p0.i64",
-                    Type::Void,
                     &[ptr(to), ptr(from), word(n), arg(Type::I1, FALSE)],
-                    &CallAttrs::default(),
                 );
             }
             Inst::LimitEnter {
@@ -1001,7 +977,7 @@ impl FunctionEmitter<'_> {
                     self.empty_bound(&n)
                 } else {
                     let (p, room) =
-                        self.allocation("hirsel_core_limit_enter", &[ptr(CONTEXT), word(n)]);
+                        self.allocation(hirsel_core_limit_enter, &[ptr(CONTEXT), word(n)]);
                     let yes = self.cmp(Predicate::Ne, &Type::Ptr, &p, &Value::Null);
                     (self.zext(&Type::I1, &yes, &Type::I8), room)
                 };
@@ -1012,7 +988,7 @@ impl FunctionEmitter<'_> {
             Inst::StackCheck { fail } => self.stack_check(fail),
             Inst::LimitExit => {
                 if !self.empty_bounds.exits.contains(&index) {
-                    self.leave("hirsel_core_limit_exit");
+                    self.leave(hirsel_core_limit_exit);
                 }
             }
             Inst::RegionOpen { result } => {
@@ -1029,7 +1005,7 @@ impl FunctionEmitter<'_> {
                 let open = self.cmp(Predicate::Ne, &Type::Ptr, &backing, &Value::Null);
                 self.cond(&open, close, done);
                 self.block(close);
-                self.runtime_void("hirsel_core_region_close", &[ptr(backing)]);
+                self.runtime_void(hirsel_core_region_close, &[ptr(backing)]);
                 self.br(done);
                 self.block(done);
             }

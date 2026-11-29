@@ -7,6 +7,8 @@ use hirsel_core_ir::native_layout::{
     CallLayouts, OUTCOME_OK, OUTCOME_OTHER, OUTCOME_RAISED, OkResult, ScalarRecord,
 };
 
+mod runtime;
+
 pub(super) struct Return {
     pub target: hirsel_core_layout::Target,
     /// A CoreIR function's own convention, which every caller shares (status
@@ -320,15 +322,15 @@ impl FunctionEmitter<'_> {
     }
     fn shadow_copy_in(&mut self, original: &Value) -> Value {
         let shadow = self.temp(Type::bytes(24));
-        self.runtime_void("llvm.lifetime.start.p0", &[ptr(shadow.clone())]);
-        self.runtime_void("llvm.memcpy.p0.p0.i64", &memcpy(&shadow, original, int(24)));
+        self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(shadow.clone())]);
+        self.intrinsic_void("llvm.memcpy.p0.p0.i64", &memcpy(&shadow, original, int(24)));
         shadow
     }
     fn shadow_copy_back(&mut self, original: &Value, shadow: &Value) {
         // The callee may change the carrier even when it returns failure.
         // These word copies transfer no ownership, marks, drops or charges.
-        self.runtime_void("llvm.memcpy.p0.p0.i64", &memcpy(original, shadow, int(24)));
-        self.runtime_void("llvm.lifetime.end.p0", &[ptr(shadow.clone())]);
+        self.intrinsic_void("llvm.memcpy.p0.p0.i64", &memcpy(original, shadow, int(24)));
+        self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(shadow.clone())]);
     }
     /// The arguments of a direct or indirect CoreIR call, after the context.
     pub(super) fn load_record(&mut self, record: ScalarRecord, address: &Value) -> Vec<Value> {
@@ -765,7 +767,7 @@ impl FunctionEmitter<'_> {
         self.sink
             .alloca(slot, &Type::bytes(ok.ok.size), ok.align as u32);
         let slot = Value::Local(slot);
-        self.runtime_void("llvm.lifetime.start.p0", &[ptr(slot.clone())]);
+        self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(slot.clone())]);
         slot
     }
 
@@ -805,14 +807,14 @@ impl FunctionEmitter<'_> {
             );
             self.branch_failure(&raised, fail, None);
         }
-        self.runtime_void(
+        self.intrinsic_void(
             "llvm.memcpy.p0.p0.i64",
             &memcpy(dest, cold, int(ok.ok.size)),
         );
-        self.runtime_void("llvm.lifetime.end.p0", &[ptr(cold.clone())]);
+        self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(cold.clone())]);
         self.br(done);
         self.block(hot);
-        self.runtime_void("llvm.lifetime.end.p0", &[ptr(cold.clone())]);
+        self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(cold.clone())]);
         self.set_case(&ok.tag, ok.case, dest);
         self.store_record(ok.ok, dest, &values);
         self.br(done);
@@ -828,7 +830,7 @@ impl FunctionEmitter<'_> {
         let is_ok = self.cmp(Predicate::Eq, &Type::I32, &case, &int(i128::from(ok.case)));
         self.likely(&is_ok, hot, other);
         self.block(other);
-        self.runtime_void(
+        self.intrinsic_void(
             "llvm.memcpy.p0.p0.i64",
             &memcpy(&Local::COLD.into(), &dest, int(ok.ok.size)),
         );
@@ -936,65 +938,5 @@ impl FunctionEmitter<'_> {
             },
             ..CallAttrs::default()
         }
-    }
-}
-
-impl FunctionEmitter<'_> {
-    /// A runtime entry with C argument extensions for this target. An `i1`
-    /// result is a C `bool` and takes its extension too.
-    pub(super) fn runtime(
-        &mut self,
-        name: &str,
-        result: Type,
-        args: &[CArg],
-        attrs: &CallAttrs,
-    ) -> Value {
-        let extension = if result == Type::I1 && name.starts_with("hirsel_core_") {
-            abi::extension(self.abi.target, Ty::Scalar(Scalar::Bool))
-        } else {
-            Extension::None
-        };
-        self.runtime_returning(name, result, extension, args, attrs)
-    }
-    /// A runtime entry whose C `bool` result is a failure byte.
-    pub(super) fn runtime_bool(&mut self, name: &str, args: &[CArg], attrs: &CallAttrs) -> Value {
-        let extension = abi::extension(self.abi.target, Ty::Scalar(Scalar::Bool));
-        self.runtime_returning(name, Type::I8, extension, args, attrs)
-    }
-    fn runtime_returning(
-        &mut self,
-        name: &str,
-        result: Type,
-        extension: Extension,
-        args: &[CArg],
-        attrs: &CallAttrs,
-    ) -> Value {
-        let params = args.iter().map(|(p, _)| self.c_param(p.clone())).collect();
-        let sig = FnSig {
-            extension,
-            ..FnSig::new(result, params)
-        };
-        self.items.declare(name, sig.clone(), FnAttrs::default());
-        let values: Vec<_> = args.iter().map(|(_, v)| v.clone()).collect();
-        self.call(&sig, &Value::global(name.to_owned()), &values, attrs)
-    }
-    pub(super) fn runtime_void(&mut self, name: &str, args: &[CArg]) {
-        self.runtime(name, Type::Void, args, &CallAttrs::default());
-    }
-    /// A runtime C argument under the target's extension rule. Call sites
-    /// name a narrow argument's signedness as `Zero` or `Sign`; the rule
-    /// decides whether the target extends it.
-    pub(super) fn c_param(&self, mut p: Parameter) -> Parameter {
-        let signed = p.extension == Extension::Sign;
-        let t = match p.ty {
-            Type::Int(1) => Some(Scalar::Bool),
-            Type::Int(8) => Some(if signed { Scalar::I8 } else { Scalar::U8 }),
-            Type::Int(16) => Some(if signed { Scalar::I16 } else { Scalar::U16 }),
-            _ => None,
-        };
-        if let Some(t) = t {
-            p.extension = extension(self.abi.target, Ty::Scalar(t));
-        }
-        p
     }
 }

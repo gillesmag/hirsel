@@ -11,7 +11,7 @@ impl Function<'_, '_, '_> {
         operands[1..14].copy_from_slice(args);
         operands[14] = self.site()?;
         let row = self.c_call(
-            "hirsel_core_argon2id",
+            hirsel_core_argon2id,
             &[P, P, U, P, U, P, U, P, U, W, W, W, U, P, U],
             &[U, U, K, K],
             &operands,

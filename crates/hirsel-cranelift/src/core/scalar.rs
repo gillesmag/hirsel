@@ -7,6 +7,7 @@ use cranelift_codegen::ir::{
     condcodes::{FloatCC, IntCC},
     immediates::{Ieee32, Ieee64},
 };
+use hirsel_core_ids::native_import;
 
 impl Function<'_, '_, '_> {
     pub fn resize(&mut self, v: Value, to: ir::Type, signed: bool) -> Value {
@@ -38,15 +39,6 @@ impl Function<'_, '_, '_> {
         let value = self.float_const(t, f64::NAN);
         self.b.ins().select(nan, value, v)
     }
-    fn libcall(&mut self, name: &'static str, args: &[Value]) -> Result<Value> {
-        let t = Ty::Scalar(if self.b.func.dfg.value_type(args[0]) == types::F32 {
-            Scalar::F32
-        } else {
-            Scalar::F64
-        });
-        let params = [t; 2];
-        Ok(self.c_call(name, &params[..args.len()], &[t], args)?[0])
-    }
     pub fn binary(&mut self, op: BinaryOp, t: Ty, l: Value, r: Value) -> Result<Value> {
         use BinaryOp::*;
         if t.is_float() {
@@ -55,7 +47,6 @@ impl Function<'_, '_, '_> {
                 Sub => self.b.ins().fsub(l, r),
                 Mul => self.b.ins().fmul(l, r),
                 Div => self.b.ins().fdiv(l, r),
-                Rem => self.libcall(if ty(t) == types::F32 { "fmodf" } else { "fmod" }, &[l, r])?,
                 Min | Max | MinNumber | MaxNumber => {
                     let ordered = if matches!(op, Min | MinNumber) {
                         self.b.ins().fmin(l, r)
@@ -371,14 +362,14 @@ impl Function<'_, '_, '_> {
             Trunc => self.b.ins().trunc(v),
             Abs => self.b.ins().fabs(v),
             RoundEven => self.b.ins().nearest(v),
-            Round => self.libcall(
-                if self.b.func.dfg.value_type(v) == types::F32 {
-                    "roundf"
+            Round => {
+                let (name, t) = if self.b.func.dfg.value_type(v) == types::F32 {
+                    (native_import::roundf, Ty::Scalar(Scalar::F32))
                 } else {
-                    "round"
-                },
-                &[v],
-            )?,
+                    (native_import::round, Ty::Scalar(Scalar::F64))
+                };
+                self.c_call(name, &[t], &[t], &[v])?[0]
+            }
             LeadingZeros => self.b.ins().clz(v),
             TrailingZeros => self.b.ins().ctz(v),
             CountOnes => self.b.ins().popcnt(v),

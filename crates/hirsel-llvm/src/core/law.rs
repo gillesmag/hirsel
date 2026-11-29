@@ -6,7 +6,7 @@ impl FunctionEmitter<'_> {
             && self.module.types[t].name == hirsel_core_ir::law::STORE_DB_TYPE
         {
             let failed = self.runtime(
-                "hirsel_core_test_db_teardown",
+                hirsel_core_test_db_teardown,
                 Type::I8,
                 &[
                     ptr(CONTEXT),
@@ -36,7 +36,7 @@ impl FunctionEmitter<'_> {
                 .unwrap();
             let db = self.numeric(params[0]);
             let failed = self.runtime(
-                "hirsel_core_test_db_teardown",
+                hirsel_core_test_db_teardown,
                 Type::I8,
                 &[
                     ptr(CONTEXT),
@@ -84,7 +84,7 @@ impl FunctionEmitter<'_> {
             let label = self.numeric(hook.value);
             let predicate = self.numeric(predicate);
             self.runtime_void(
-                "hirsel_core_law_witness",
+                hirsel_core_law_witness,
                 &[ptr(label), arg(Type::I8, predicate)],
             );
             return;
@@ -123,7 +123,7 @@ impl FunctionEmitter<'_> {
         };
         let word = |value| (Type::I64.into(), value);
         self.runtime_void(
-            "hirsel_core_law_observe",
+            hirsel_core_law_observe,
             &[
                 ptr(CONTEXT),
                 word(int(operation)),

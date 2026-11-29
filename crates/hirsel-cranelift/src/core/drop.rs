@@ -627,7 +627,7 @@ impl Glues {
                 let (recipe, storage) = g.resource_recipe(index);
                 g.store_caller_site_owner();
                 let status = g.call(
-                    "hirsel_core_resource_release",
+                    hirsel_core_resource_release,
                     &[P, P, P, U, U],
                     &[B],
                     &[g.ctx, p, recipe, storage, g.caller_site],
@@ -695,7 +695,7 @@ impl Glue<'_, '_, '_> {
     }
     pub(super) fn call(
         &mut self,
-        name: &'static str,
+        name: native_import::Symbol,
         params: &[Ty],
         results: &[Ty],
         args: &[Value],
@@ -726,7 +726,7 @@ impl Glue<'_, '_, '_> {
                 unreachable!()
             };
             let id = self.load(base, layout.offsets[0][i] as i32);
-            self.call("hirsel_core_test_drop_trace", &[U], &[], &[id])?;
+            self.call(hirsel_core_test_drop_trace, &[U], &[], &[id])?;
         }
         let Some(finalizer) = self.tables.layouts[index]
             .drop
@@ -736,12 +736,7 @@ impl Glue<'_, '_, '_> {
             return Ok(());
         };
         if resource {
-            self.call(
-                "hirsel_core_finalizer_begin",
-                &[P, P],
-                &[],
-                &[self.ctx, base],
-            )?;
+            self.call(hirsel_core_finalizer_begin, &[P, P], &[], &[self.ctx, base])?;
         }
         let function = &self.tables.input.functions[finalizer.0 as usize];
         let site =
@@ -773,13 +768,13 @@ impl Glue<'_, '_, '_> {
                 let global = self.object.declare_data_in_func(id, self.b.func);
                 let paths = self.b.ins().symbol_value(types::I64, global);
                 self.call(
-                    "hirsel_core_foreign_cleanup",
+                    hirsel_core_foreign_cleanup,
                     &[P, P, P, U],
                     &[],
                     &[self.ctx, base, paths, count],
                 )?;
             }
-            self.call("hirsel_core_finalizer_end", &[P, P], &[], &[self.ctx, base])?;
+            self.call(hirsel_core_finalizer_end, &[P, P], &[], &[self.ctx, base])?;
         }
         Ok(())
     }
@@ -849,7 +844,7 @@ impl Glue<'_, '_, '_> {
                 let descriptor = self.descriptor(*b, false);
                 self.store_caller_site_owner();
                 let status = self.call(
-                    "hirsel_core_release",
+                    hirsel_core_release,
                     &[P, P, P, U],
                     &[B],
                     &[self.ctx, p, descriptor, self.caller_site],
@@ -878,7 +873,7 @@ impl Glue<'_, '_, '_> {
             }
             FieldTy::Shared(_) => {
                 let p = self.load(at, 0);
-                self.call("hirsel_core_shared_release", &[P, P], &[], &[self.ctx, p])?;
+                self.call(hirsel_core_shared_release, &[P, P], &[], &[self.ctx, p])?;
             }
             FieldTy::Array(e, n) => {
                 let len = self.icon(*n);
@@ -890,12 +885,7 @@ impl Glue<'_, '_, '_> {
                 self.release_buffer(at, t)?
             }
             FieldTy::FrozenBytes => {
-                self.call(
-                    "hirsel_core_drop_frozen_bytes",
-                    &[P, P],
-                    &[],
-                    &[self.ctx, at],
-                )?;
+                self.call(hirsel_core_drop_frozen_bytes, &[P, P], &[], &[self.ctx, at])?;
             }
             FieldTy::Handle(
                 h @ (hirsel_core_layout::Handle::HostFile
@@ -909,36 +899,36 @@ impl Glue<'_, '_, '_> {
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Flow) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_flow_drop", &[P], &[], &[handle])?;
+                self.call(hirsel_core_flow_drop, &[P], &[], &[handle])?;
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Causes) => {
                 let p = self.load(at, 0);
-                self.call("hirsel_core_causes_drop", &[P], &[], &[p])?;
+                self.call(hirsel_core_causes_drop, &[P], &[], &[p])?;
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Task) => {
                 let handle = self.load(at, 0);
                 let status =
-                    self.call("hirsel_core_task_drop", &[P, P], &[B], &[self.ctx, handle])?[0];
+                    self.call(hirsel_core_task_drop, &[P, P], &[B], &[self.ctx, handle])?[0];
                 self.merge(status);
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Sender) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_sender_drop", &[P], &[], &[handle])?;
+                self.call(hirsel_core_sender_drop, &[P], &[], &[handle])?;
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Latest) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_latest_drop", &[P, P], &[], &[self.ctx, handle])?;
+                self.call(hirsel_core_latest_drop, &[P, P], &[], &[self.ctx, handle])?;
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Client) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_client_drop", &[P, P], &[], &[self.ctx, handle])?;
+                self.call(hirsel_core_client_drop, &[P, P], &[], &[self.ctx, handle])?;
             }
             // CONC-17: the drop seals and waits shielded in place, so it
             // cannot fail.
             FieldTy::Handle(hirsel_core_layout::Handle::Inbox) => {
                 let handle = self.load(at, 0);
                 self.call(
-                    "hirsel_core_inbox_drop",
+                    hirsel_core_inbox_drop,
                     &[P, P],
                     &[Ty::Scalar(Scalar::U8)],
                     &[self.ctx, handle],
@@ -947,7 +937,7 @@ impl Glue<'_, '_, '_> {
             FieldTy::Handle(hirsel_core_layout::Handle::Receiver) => {
                 let handle = self.load(at, 0);
                 let status = self.call(
-                    "hirsel_core_receiver_drop",
+                    hirsel_core_receiver_drop,
                     &[P, P],
                     &[B],
                     &[self.ctx, handle],
@@ -957,16 +947,16 @@ impl Glue<'_, '_, '_> {
             FieldTy::Handle(hirsel_core_layout::Handle::Held) => {
                 let handle = self.load(at, 0);
                 let status =
-                    self.call("hirsel_core_held_drop", &[P, P], &[B], &[self.ctx, handle])?[0];
+                    self.call(hirsel_core_held_drop, &[P, P], &[B], &[self.ctx, handle])?[0];
                 self.merge(status);
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Code) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_code_drop", &[U], &[], &[handle])?;
+                self.call(hirsel_core_code_drop, &[U], &[], &[handle])?;
             }
             FieldTy::Handle(hirsel_core_layout::Handle::CodeSlot) => {
                 let handle = self.load(at, 0);
-                self.call("hirsel_core_code_slot_drop", &[U], &[], &[handle])?;
+                self.call(hirsel_core_code_slot_drop, &[U], &[], &[handle])?;
             }
             FieldTy::OwnFn => {
                 let env = self.load(at, 8);
@@ -981,7 +971,7 @@ impl Glue<'_, '_, '_> {
                 let descriptor = self.load(env, 0);
                 self.store_caller_site_owner();
                 let status = self.call(
-                    "hirsel_core_release",
+                    hirsel_core_release,
                     &[P, P, P, U],
                     &[B],
                     &[self.ctx, env, descriptor, self.caller_site],
@@ -1039,7 +1029,7 @@ impl Glue<'_, '_, '_> {
         let recipe = self.b.ins().func_addr(types::I64, reference);
         self.store_caller_site_owner();
         let status = self.call(
-            "hirsel_core_release_buffer",
+            hirsel_core_release_buffer,
             &[P, P, U, P, P, U],
             &[B],
             &[self.ctx, p, charge, carrier, recipe, self.caller_site],

@@ -73,7 +73,7 @@ impl Function<'_, '_, '_> {
 
     pub fn c_call(
         &mut self,
-        name: &'static str,
+        name: native_import::Symbol,
         params: &[Ty],
         results: &[Ty],
         args: &[Value],
@@ -109,7 +109,7 @@ impl Function<'_, '_, '_> {
         self.b.switch_to_block(slow);
         let site = self.site()?;
         let status = self.c_call(
-            "hirsel_core_step_out",
+            hirsel_core_step_out,
             &[Ty::Ptr, Ty::Scalar(Scalar::U64)],
             &[Ty::Scalar(Scalar::U8)],
             &[self.context, site],
@@ -137,7 +137,7 @@ impl Function<'_, '_, '_> {
         self.b.switch_to_block(slow);
         let site = self.site()?;
         let status = self.c_call(
-            "hirsel_core_stack_out",
+            hirsel_core_stack_out,
             &[Ty::Ptr, Ty::Scalar(Scalar::U64)],
             &[Ty::Scalar(Scalar::U8)],
             &[self.context, site],
@@ -220,7 +220,7 @@ impl Function<'_, '_, '_> {
                         |v| self.values[v.index()],
                     );
                     let values = self.c_call(
-                        "hirsel_core_admit_lent_frame",
+                        hirsel_core_admit_lent_frame,
                         &[p, p, u, u, boolean],
                         &[p, u, u],
                         &[ctx, frame, size, charge, overflow],
@@ -249,7 +249,7 @@ impl Function<'_, '_, '_> {
                     let overflow = self.get(overflow);
                     let r = if matches!(place, AllocPlace::Region(_)) {
                         self.c_call(
-                            "hirsel_core_region_slot_alloc",
+                            hirsel_core_region_slot_alloc,
                             &[p, p, u, u, u, boolean],
                             &[p, u, u],
                             &[ctx, payer, size, align, charge, overflow],
@@ -258,7 +258,7 @@ impl Function<'_, '_, '_> {
                         let reserved = self.b.ins().iconst(types::I64, 0);
                         let kind = self.b.ins().iconst(types::I8, i64::from(native_kind));
                         self.c_call(
-                            "hirsel_core_alloc",
+                            hirsel_core_alloc,
                             &[p, p, u, u, u, boolean, Ty::Scalar(Scalar::U8)],
                             &[p, u, u],
                             &[ctx, reserved, size, align, charge, overflow, kind],
@@ -272,7 +272,7 @@ impl Function<'_, '_, '_> {
                     );
                     let grant = self.b.ins().iconst(types::I64, grant as i64);
                     let resource = self.c_call(
-                        "hirsel_core_resource_alloc",
+                        hirsel_core_resource_alloc,
                         &[p, u, u, u, u],
                         &[p, u, u],
                         &[ctx, size, align, storage, grant],
@@ -318,7 +318,7 @@ impl Function<'_, '_, '_> {
                         self.b.switch_to_block(replay);
                         let atomic = self.b.ins().iconst(types::I8, 1);
                         self.c_call(
-                            "hirsel_core_counted_init",
+                            hirsel_core_counted_init,
                             &[Ty::Ptr, boolean],
                             &[],
                             &[values[0], atomic],
@@ -333,7 +333,7 @@ impl Function<'_, '_, '_> {
                         memory_layout::NODE_COUNT as i32,
                     );
                     if count == Counted::Arc {
-                        self.arc_event("hirsel_core_arc_initialized", &[], &[])?;
+                        self.arc_event(hirsel_core_arc_initialized, &[], &[])?;
                     }
                     self.b.ins().jump(ready, &[]);
                     self.b.switch_to_block(ready);
@@ -389,7 +389,7 @@ impl Function<'_, '_, '_> {
                     self.b.switch_to_block(replay);
                     let atomic = self.b.ins().iconst(types::I8, 1);
                     let unique = self.c_call(
-                        "hirsel_core_try_unwrap",
+                        hirsel_core_try_unwrap,
                         &[Ty::Ptr, boolean],
                         &[boolean],
                         &[node, atomic],
@@ -403,7 +403,7 @@ impl Function<'_, '_, '_> {
                         memory_layout::NODE_COUNT as i32,
                     );
                     let unique = self.b.ins().icmp_imm_s(IntCC::Equal, count, 1);
-                    self.arc_poll_event("hirsel_core_arc_unwrapped", &[boolean], &[unique])?;
+                    self.arc_poll_event(hirsel_core_arc_unwrapped, &[boolean], &[unique])?;
                     self.b.ins().jump(done, &[unique.into()]);
                     self.b.switch_to_block(done);
                     self.b.block_params(done)[0]
@@ -465,7 +465,7 @@ impl Function<'_, '_, '_> {
                 let previous = self.get(previous);
                 let charge = self.get(charge);
                 self.c_call(
-                    "hirsel_core_region_lower_charge",
+                    hirsel_core_region_lower_charge,
                     &[p, u, u, u],
                     &[],
                     &[region, entry, previous, charge],
@@ -495,7 +495,7 @@ impl Function<'_, '_, '_> {
                     let cap = self.load_word(at, 16);
                     let stride = self.b.ins().iconst(types::I64, stride as i64);
                     let promoted = self.c_call(
-                        "hirsel_core_promote_frame_list",
+                        hirsel_core_promote_frame_list,
                         &[p, p, u, u, u],
                         &[p],
                         &[self.context, data, cap, len, stride],
@@ -559,7 +559,7 @@ impl Function<'_, '_, '_> {
                 } else {
                     let bytes = self.get(bytes);
                     if !self.small_copy(to, from, bytes) {
-                        self.c_call("memcpy", &[p, p, u], &[p], &[to, from, bytes])?;
+                        self.c_call(native_import::memcpy, &[p, p, u], &[p], &[to, from, bytes])?;
                     }
                 }
             }
@@ -567,7 +567,7 @@ impl Function<'_, '_, '_> {
                 let to = self.addr(to);
                 let from = self.addr(from);
                 let bytes = self.get(bytes);
-                self.c_call("memmove", &[p, p, u], &[p], &[to, from, bytes])?;
+                self.c_call(native_import::memmove, &[p, p, u], &[p], &[to, from, bytes])?;
             }
             // Full-new admission and install-before-refund are unchanged.
             // Growth may reuse ordinary local backing under the shared policy;
@@ -646,12 +646,8 @@ impl Function<'_, '_, '_> {
                     self.set(available, room);
                     return Ok(());
                 }
-                let values = self.c_call(
-                    "hirsel_core_limit_enter",
-                    &[p, u],
-                    &[p, u, u],
-                    &[ctx, bytes],
-                )?;
+                let values =
+                    self.c_call(hirsel_core_limit_enter, &[p, u], &[p, u, u], &[ctx, bytes])?;
                 let ok = self.b.ins().icmp_imm_s(IntCC::NotEqual, values[0], 0);
                 self.set(admitted, ok);
                 self.set(available, values[2]);
@@ -662,7 +658,7 @@ impl Function<'_, '_, '_> {
                 if self.empty_bound {
                     return Ok(());
                 }
-                self.leave("hirsel_core_limit_exit")?;
+                self.leave(hirsel_core_limit_exit)?;
             }
             Inst::RegionOpen { result } => {
                 use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
@@ -683,7 +679,7 @@ impl Function<'_, '_, '_> {
                 let done = self.b.create_block();
                 self.b.ins().brif(region, close, &[], done, &[]);
                 self.b.switch_to_block(close);
-                self.c_call("hirsel_core_region_close", &[p], &[], &[region])?;
+                self.c_call(hirsel_core_region_close, &[p], &[], &[region])?;
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
             }

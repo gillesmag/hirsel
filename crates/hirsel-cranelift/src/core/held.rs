@@ -1,6 +1,7 @@
 //! PACK-16 `Held`, resource-origin, and loaded static-literal lowering.
 
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
+use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_ir::{RtOp, Ty, TypeId};
 use hirsel_core_layout::Scalar;
 
@@ -59,7 +60,7 @@ impl Function<'_, '_, '_> {
                 );
                 let recipe = self.b.ins().func_addr(types::I64, recipe);
                 self.c_call(
-                    "hirsel_core_resource_origin",
+                    hirsel_core_resource_origin,
                     &[P, P],
                     &[],
                     &[args[0], recipe],
@@ -75,7 +76,7 @@ impl Function<'_, '_, '_> {
                         .store(MemFlagsData::trusted(), zero, descriptor, 24);
                 }
                 let result = self.c_call(
-                    "hirsel_core_held_new",
+                    hirsel_core_held_new,
                     &[P, P, P, U, P],
                     &[P, U],
                     &[self.context, args[0], args[1], args[2], descriptor],
@@ -85,13 +86,13 @@ impl Function<'_, '_, '_> {
                 2
             }
             RtOp::HeldTake { .. } => {
-                outputs[0] = self.c_call("hirsel_core_held_take", &[P, P, P], &[B], &args[..3])?[0];
+                outputs[0] = self.c_call(hirsel_core_held_take, &[P, P, P], &[B], &args[..3])?[0];
                 1
             }
             RtOp::StaticString => {
                 if self.input.pack_module {
                     let pair =
-                        self.c_call("hirsel_core_static_string", &[P, U], &[P, U], &args[..2])?;
+                        self.c_call(hirsel_core_static_string, &[P, U], &[P, U], &args[..2])?;
                     outputs[0] = pair[0];
                     outputs[1] = pair[1];
                 } else {
@@ -103,7 +104,7 @@ impl Function<'_, '_, '_> {
             RtOp::StaticFrozen => {
                 if self.input.pack_module {
                     let pair = self.c_call(
-                        "hirsel_core_static_frozen",
+                        hirsel_core_static_frozen,
                         &[P, U],
                         &[P, P],
                         &[args[0], args[2]],
@@ -138,7 +139,7 @@ impl Function<'_, '_, '_> {
             }
             RtOp::ShareStaticFrozen => {
                 outputs[0] = if self.input.track_pack_owners {
-                    self.c_call("hirsel_core_share_static_frozen", &[U], &[B], &args[..1])?[0]
+                    self.c_call(hirsel_core_share_static_frozen, &[U], &[B], &args[..1])?[0]
                 } else {
                     self.b.ins().icmp_imm_s(
                         cranelift_codegen::ir::condcodes::IntCC::Equal,
@@ -150,13 +151,13 @@ impl Function<'_, '_, '_> {
             }
             RtOp::ReleaseStaticBytes => {
                 if self.input.track_pack_owners {
-                    self.c_call("hirsel_core_release_static_bytes", &[U], &[], &args[..1])?;
+                    self.c_call(hirsel_core_release_static_bytes, &[U], &[], &args[..1])?;
                 }
                 0
             }
             RtOp::DropStaticStrings => {
                 if self.input.pack_module {
-                    self.c_call("hirsel_core_drop_static_strings", &[P, U], &[], &args[..2])?;
+                    self.c_call(hirsel_core_drop_static_strings, &[P, U], &[], &args[..2])?;
                 }
                 0
             }

@@ -4,6 +4,7 @@ use super::*;
 use cranelift_codegen::ir::{
     MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value, condcodes::IntCC,
 };
+use hirsel_core_ids::native_import;
 
 pub(super) fn two_halves(ty: Ty) -> bool {
     matches!(ty, Ty::Vector(v) if v.size() == 32)
@@ -387,7 +388,7 @@ impl Function<'_, '_, '_> {
         let from = self.spill_vector(vector);
         let from = self.b.ins().stack_addr(types::I64, from, 0);
         self.c_call(
-            "memcpy",
+            native_import::memcpy,
             &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
             &[Ty::Ptr],
             &[to, from, count],

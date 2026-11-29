@@ -2,6 +2,7 @@ use super::*;
 use cranelift_codegen::ir::{
     BlockArg, MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value,
 };
+use hirsel_core_ids::native_import;
 #[derive(Clone, Copy)]
 pub(super) struct Address {
     pub base: Value,
@@ -388,7 +389,7 @@ pub(super) fn emit(
                     f.b.ins().iconst(types::I32, 0)
                 };
                 f.c_call(
-                    "memset",
+                    native_import::memset,
                     &[Ty::Ptr, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
                     &[Ty::Ptr],
                     &[to, byte, bytes],

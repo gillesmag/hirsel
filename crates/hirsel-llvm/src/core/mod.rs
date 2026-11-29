@@ -1,7 +1,7 @@
 //! Direct emission of CoreIR functions, failure edges and storage recipes.
 
+use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_layout::abi_layout as memory_layout;
-
 mod abi;
 mod alias;
 mod bytes;
@@ -469,7 +469,7 @@ fn emit_prepared(
     let mut items = analyses.items();
     if items.versioned.is_some() {
         sink.global(&Global {
-            name: "hirsel_core_isa_level".into(),
+            name: hirsel_core_isa_level.name().into(),
             linkage: Linkage::External,
             constant: false,
             externally_initialized: false,
@@ -1773,7 +1773,7 @@ impl FunctionEmitter<'_> {
                 continue;
             }
             let home = Value::from(Local::Slot(slot));
-            self.runtime_void("llvm.lifetime.end.p0", &[ptr(home)]);
+            self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(home)]);
         }
     }
     fn end_view_invariants(&mut self) {
@@ -1929,7 +1929,7 @@ impl FunctionEmitter<'_> {
             live[word] &= !bit;
         }
         let home = Value::from(Local::Slot(slot));
-        self.runtime_void("llvm.lifetime.end.p0", &[ptr(home)]);
+        self.intrinsic_void("llvm.lifetime.end.p0", &[ptr(home)]);
     }
 
     /// Emits instruction `index`, then ends the scoped slots it was the last
@@ -2131,7 +2131,7 @@ impl FunctionEmitter<'_> {
                 let offset = self.numeric(offset);
                 let at = self.gep(&Type::I8, &base, &offset, false);
                 let i32 = |n: i128| arg(Type::I32, int(n));
-                self.runtime_void("llvm.prefetch.p0", &[ptr(at), i32(0), i32(3), i32(1)]);
+                self.intrinsic_void("llvm.prefetch.p0", &[ptr(at), i32(0), i32(3), i32(1)]);
             }
             Inst::Address { address, fail } => self.project(address, fail)?,
             Inst::Read {
@@ -2182,7 +2182,7 @@ impl FunctionEmitter<'_> {
             }
             Inst::StorageLive { slot } if self.scoped.slots[slot.index()] => {
                 let home = Value::from(Local::Slot(slot.index()));
-                self.runtime_void("llvm.lifetime.start.p0", &[ptr(home)]);
+                self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(home)]);
             }
             Inst::StorageLive { .. }
             | Inst::StorageDead { .. }
@@ -2381,7 +2381,7 @@ impl FunctionEmitter<'_> {
                         let capacity = self.load(&Type::I64, &capacity, 1);
                         let site = self.site_word();
                         self.intrinsic(
-                            "hirsel_core_raise_string",
+                            hirsel_core_raise_string.name(),
                             Type::Void,
                             &[
                                 ptr(CONTEXT),
@@ -2400,7 +2400,7 @@ impl FunctionEmitter<'_> {
                             (self.numeric(requested), self.numeric(available));
                         let site = self.site_word();
                         self.intrinsic(
-                            "hirsel_core_raise_capacity",
+                            hirsel_core_raise_capacity.name(),
                             Type::Void,
                             &[ptr(CONTEXT), word(site), word(requested), word(available)],
                         );

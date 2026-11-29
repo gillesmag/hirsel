@@ -1,6 +1,7 @@
 //! PACK-16 `Held`, resource-origin, and loaded static-literal LLVM lowering.
 
 use super::super::*;
+use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_layout::Scalar;
 
 const P: Ty = Ty::Ptr;
@@ -23,7 +24,7 @@ impl FunctionEmitter<'_> {
         let out = match op {
             RtOp::ResourceOrigin { .. } if !self.module.track_pack_owners => vec![],
             RtOp::ResourceOrigin { item } => self.native_call(
-                "hirsel_core_resource_origin",
+                hirsel_core_resource_origin,
                 &[],
                 &[
                     p(&args[0]),
@@ -37,7 +38,7 @@ impl FunctionEmitter<'_> {
                     self.store(&Type::Ptr, &Value::Null, &clean, 8);
                 }
                 self.native_call(
-                    "hirsel_core_held_new",
+                    hirsel_core_held_new,
                     &[P, U],
                     &[
                         ptr(CONTEXT),
@@ -49,14 +50,14 @@ impl FunctionEmitter<'_> {
                 )
             }
             RtOp::HeldTake { .. } => self.native_call(
-                "hirsel_core_held_take",
+                hirsel_core_held_take,
                 &[B],
                 &[p(&args[0]), p(&args[1]), p(&args[2])],
             ),
             RtOp::StaticString => {
                 if self.module.pack_module {
                     self.native_call(
-                        "hirsel_core_static_string",
+                        hirsel_core_static_string,
                         &[P, U],
                         &[p(&args[0]), u(&args[1])],
                     )
@@ -67,7 +68,7 @@ impl FunctionEmitter<'_> {
             RtOp::StaticFrozen => {
                 if self.module.pack_module {
                     self.native_call(
-                        "hirsel_core_static_frozen",
+                        hirsel_core_static_frozen,
                         &[P, P],
                         &[p(&args[0]), u(&args[2])],
                     )
@@ -103,15 +104,15 @@ impl FunctionEmitter<'_> {
                 &int(hirsel_core_layout::FROZEN_STATIC_UNCHARGED),
             )],
             RtOp::ShareStaticFrozen => {
-                self.native_call("hirsel_core_share_static_frozen", &[B], &[u(&args[0])])
+                self.native_call(hirsel_core_share_static_frozen, &[B], &[u(&args[0])])
             }
             RtOp::ReleaseStaticBytes if !self.module.track_pack_owners => vec![],
             RtOp::ReleaseStaticBytes => {
-                self.native_call("hirsel_core_release_static_bytes", &[], &[u(&args[0])])
+                self.native_call(hirsel_core_release_static_bytes, &[], &[u(&args[0])])
             }
             RtOp::DropStaticStrings if !self.module.pack_module => vec![],
             RtOp::DropStaticStrings => self.native_call(
-                "hirsel_core_drop_static_strings",
+                hirsel_core_drop_static_strings,
                 &[],
                 &[p(&args[0]), u(&args[1])],
             ),

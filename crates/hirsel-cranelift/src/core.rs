@@ -9,6 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, Linkage, Module as _};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_ir::{self as c, *};
 use hirsel_core_layout::{CAbi, Target};
 
