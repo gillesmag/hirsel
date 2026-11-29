@@ -87,7 +87,7 @@ def drill(hirsel, work, recipe, code):
 
     def write(addr, image, key):
         result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", '--set', 'place.n_place=1048576',
-                                "--timeout", "10", "--", "main/write_row", "--arg",
+                                "--set", "cli.call_timeout_ms=10000", "--", "main/write_row", "--arg",
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 

@@ -23,11 +23,12 @@ pub(super) fn decode(bytes: &[u8]) -> io::Result<Recovery> {
 }
 
 fn image(bytes: &[u8]) -> io::Result<ContentHash> {
-    let digest = bytes
-        .strip_prefix(&32u32.to_le_bytes())
-        .and_then(|v| v.get(..32))
-        .ok_or_else(|| invalid("Describe has no executable digest"))?;
-    Ok(ContentHash(digest.try_into().unwrap()))
+    let description = hirsel_sdk::Describe::read(bytes).map_err(|e| invalid(&e.to_string()))?;
+    description
+        .digest
+        .try_into()
+        .map(ContentHash)
+        .map_err(|_| invalid("Describe executable digest must be 32 bytes"))
 }
 
 pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified> {
