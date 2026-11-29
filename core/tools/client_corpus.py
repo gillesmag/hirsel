@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the client conformance corpus from real Runner sessions checked against the Store."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,19 @@ PROBE = """pub fn main(out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
 """
 
 
+def contract_digest(root, step_schema, corpus):
+    """CLIENT-SPEC section 7: the domain, then the digest of each input in order."""
+    parts = [(root / 'docs/spec/CLIENT-SPEC.md').read_bytes(),
+             (root / 'core/programs/runner/frame-schema.bin').read_bytes(), step_schema, corpus]
+    whole = hashlib.sha256(b'hirsel.client.contract.v1')
+    for part in parts:
+        whole.update(hashlib.sha256(part).digest())
+    return whole.hexdigest()
+
+
 def generate(root, compiler, runtime, node=None, controls=()):
+    """Returns the manifest bytes and, with node, the digest the SDK emits and the one it owes."""
+    digests = None
     with tempfile.TemporaryDirectory(prefix='hirsel-client-corpus-') as directory:
         work = Path(directory)
         source = work / 'probe.hirsel'
@@ -63,7 +76,9 @@ def generate(root, compiler, runtime, node=None, controls=()):
                        'await corpusLaws(c.Frame,process.argv[1],process.argv.slice(2));')
             subprocess.run([node, '--input-type=module', '--eval', program, work / 'corpus.json',
                             *controls], cwd=work, check=True)
-        return corpus
+            digests = (json.loads((sdk / 'package.json').read_text())['clientContractDigest'],
+                       contract_digest(root, (sdk / 'step-schema.json').read_bytes(), corpus))
+        return corpus, digests
 
 
 def main():
@@ -76,13 +91,19 @@ def main():
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     path = ROOT / 'core/programs/runner/tests/client-corpus.json'
-    current = generate(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
+    current, digests = generate(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
                        args.node.resolve() if args.node else None, args.control)
     if args.check:
         if not path.is_file() or path.read_bytes() != current:
             raise SystemExit('client-corpus.json is stale. Regenerate it with core/tools/client_corpus.py.')
     else:
         path.write_bytes(current)
+    if digests and digests[0] != digests[1]:
+        message = (f'clientContractDigest is {digests[0]} and its inputs hash to {digests[1]}. '
+                   'Set CLIENT_CONTRACT_DIGEST in crates/hirsel-sdk/src/contract.rs.')
+        if args.check:
+            raise SystemExit(message)
+        print(message)
     return 0
 
 

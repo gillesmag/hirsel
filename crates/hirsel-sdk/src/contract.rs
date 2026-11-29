@@ -25,8 +25,12 @@ pub const BAD_KIND: &[(&str, u32)] = &[
     ("Value", 6),
 ];
 
-/// Current unqualified package. The executed corpus supplies this value.
-pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = None;
+/// CLIENT-SPEC section 7. `core/tools/client_corpus.py --check` recomputes this from the
+/// spec, the frame schema, the step schema and the executed corpus manifest.
+pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = Some([
+    0x09, 0x80, 0x82, 0x0d, 0x3b, 0xc5, 0x92, 0xb3, 0x13, 0x3e, 0x85, 0xa5, 0xdb, 0x19, 0x66, 0xad,
+    0xf2, 0x94, 0x80, 0xfc, 0x1a, 0xe4, 0x75, 0x31, 0x2a, 0x81, 0xae, 0xd7, 0xd6, 0x21, 0x54, 0x42,
+]);
 
 pub struct ClientSchema {
     pub frame: Schema,

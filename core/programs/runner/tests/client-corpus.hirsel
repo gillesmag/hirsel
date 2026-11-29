@@ -662,8 +662,7 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     }
     corpus_lose(mut t, take a)
     corpus_lose(mut t, take b)
-    corpus_case_end(mut t, "stalled_reader_reset",
-        "[\"Reset\",\"exact-event gap\",\"repeated reconnect\"]",
+    corpus_case_end(mut t, "stalled_reader_reset", "[\"Reset\",\"resubscribe and repair\"]",
         "an image kept across a Reset, or updates applied after the Reset that ended their instance")
 }
 
@@ -700,7 +699,7 @@ fn case_positions(mut t: Tape, c: Corpus) -> () waits {
     corpus_lose(mut t, take again)
     corpus_lose(mut t, take b)
     corpus_case_end(mut t, "positions_across_reconnect",
-        "[\"repeated reconnect\",\"lost leases and fencing\",\"crash at send\"]",
+        "[\"repeated reconnect\",\"request fencing\",\"loss after send\"]",
         "a stored position reused for new arguments, a refused position burned, or a frame version read as the commit version")
 }
 

@@ -17,7 +17,7 @@
    {"peer":"a","down":"07000000030000000200000000000000","unit":"ended","sub":3,"outcome":"0200000000000000"},
    {"peer":"a","lose":1006}
   ]},
-  {"name":"stalled_reader_reset","covers":["Reset","exact-event gap","repeated reconnect"],"bug":"an image kept across a Reset, or updates applied after the Reset that ended their instance","digest":"c909ed5976fa24d14ef835dfb30bfa8901bc6e12e1de7c5df742bbc2cf9d38ed","steps":[
+  {"name":"stalled_reader_reset","covers":["Reset","resubscribe and repair"],"bug":"an image kept across a Reset, or updates applied after the Reset that ended their instance","digest":"c909ed5976fa24d14ef835dfb30bfa8901bc6e12e1de7c5df742bbc2cf9d38ed","steps":[
    {"peer":"a","open":true},
    {"peer":"b","open":true},
    {"peer":"a","up":"020000000100000006000000040000000000000000000000"},
@@ -708,7 +708,7 @@
    {"peer":"a","lose":1006},
    {"peer":"b","lose":1006}
   ]},
-  {"name":"positions_across_reconnect","covers":["repeated reconnect","lost leases and fencing","crash at send"],"bug":"a stored position reused for new arguments, a refused position burned, or a frame version read as the commit version","digest":"c810858da25a7904de962b3b41f8e653b969f62152405f72601aa13fe6da3d7c","steps":[
+  {"name":"positions_across_reconnect","covers":["repeated reconnect","request fencing","loss after send"],"bug":"a stored position reused for new arguments, a refused position burned, or a frame version read as the commit version","digest":"c810858da25a7904de962b3b41f8e653b969f62152405f72601aa13fe6da3d7c","steps":[
    {"peer":"a","open":true},
    {"peer":"a","up":"010000000100000000bcd5d33e01000014000000000000000000000000000000000000001027000008000000f40100000000000000000000"},
    {"peer":"a","down":"060000003401000000000000000000000100000000bcd5d33e01000014000000000000000000000000000000000000000c00000000000000340100000000000000000000","unit":"batch","version":308,"cuts":[],"fates":[{"t":1369353600000,"n":20,"p":0,"outcome":"000000000c000000000000003401000000000000"}]},
