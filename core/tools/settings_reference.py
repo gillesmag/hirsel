@@ -249,7 +249,7 @@ def network_reference():
     for key, prose, kind in widths:
         add("Net", key, kind, "when building the native artifact", prose)
     for prose, name, kind in fields(schema, "TlsSettings"):
-        add("The native host", f"host.tls.{name}", kind, "when opening the run", prose)
+        add("The native host", f"host.tls.{name}", kind, "at the run's first TLS use", prose)
     for prose, name, kind in fields(schema, "ImdsSettings"):
         add("The host", f"host.credentials.{name}", kind, "at startup", prose)
     credentials = (ROOT / "core/std/cred.hirsel").read_text()

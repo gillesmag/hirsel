@@ -962,19 +962,19 @@ Net binds this `usize` when building the native artifact. Defaults to 64 iovecs 
 
 ## `host.tls.alpn_count`
 
-The native host binds this `u32` when opening the run. Defaults to 16 offers. Accepts 1 through 64 as the maximum number of offers. At 64 offers, even maximum-sized identifiers occupy at most 16 KiB of the ClientHello. An offer list may be empty. Individual identifiers must be distinct and 1 through 255 bytes, in preference order.
+The native host binds this `u32` at the run's first TLS use. Defaults to 16 offers. Accepts 1 through 64 as the maximum number of offers. At 64 offers, even maximum-sized identifiers occupy at most 16 KiB of the ClientHello. An offer list may be empty. Individual identifiers must be distinct and 1 through 255 bytes, in preference order.
 
 <a id="host-tls-ticket-cache"></a>
 
 ## `host.tls.ticket_cache`
 
-The native host binds this `u32` when opening the run. Defaults to 16 MiB per run for retained verified configurations and TLS 1.3 tickets. Accepts 0 through 64 MiB in bytes. Zero disables retention. Full caches count refused insertions and continue with full handshakes when no ticket is available.
+The native host binds this `u32` at the run's first TLS use. Defaults to 16 MiB per run for retained verified configurations and TLS 1.3 tickets. Accepts 0 through 64 MiB in bytes. Zero disables retention. Full caches count refused insertions and continue with full handshakes when no ticket is available.
 
 <a id="host-tls-committed-ciphertext"></a>
 
 ## `host.tls.committed_ciphertext`
 
-The native host binds this `u32` when opening the run. Defaults to 262,560 bytes. Accepts 36,874 through 262,560 bytes. The minimum fits two maximum TLS 1.2 wire records. The TLS 1.3 transmitter backs one slot at the selected size, including bytes held for zero-copy completion.
+The native host binds this `u32` at the run's first TLS use. Defaults to 262,560 bytes. Accepts 36,874 through 262,560 bytes. The minimum fits two maximum TLS 1.2 wire records. The TLS 1.3 transmitter backs one slot at the selected size, including bytes held for zero-copy completion.
 
 <a id="host-credentials-imds-ttl-s"></a>
 

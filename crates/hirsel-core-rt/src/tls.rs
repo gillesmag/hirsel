@@ -348,12 +348,13 @@ unsafe fn prepare(
             return Err(DENIED);
         }
         let name = tls::verification_name(view_bytes(&name)).ok_or_else(|| tls_failure(1, 0))?;
+        let run = (*files).registry.run_grants();
+        let settings = crate::os_tls::Cache::run(run).settings()?;
         if bad_alpn {
             return Err(tls_failure(2, 0));
         }
-        let run = (*files).registry.run_grants();
-        let alpn = protocols(view_bytes(&alpn), run.tls_settings.alpn_count)
-            .ok_or_else(|| tls_failure(2, 0))?;
+        let alpn =
+            protocols(view_bytes(&alpn), settings.alpn_count).ok_or_else(|| tls_failure(2, 0))?;
         let pem = if trust == 1 { bytes(roots) } else { &[] };
         let cached = (trust == 1)
             .then(|| crate::os_tls::Cache::existing(run))
@@ -441,8 +442,11 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
         } else {
             *roots
         };
-        let settings = (*(*context).host_files).registry.run_grants().tls_settings;
-        let encoded = encode_alpn(&*alpn, settings.alpn_count);
+        let run = (*(*context).host_files).registry.run_grants();
+        let settings = crate::os_tls::Cache::run(run).settings();
+        let encoded = settings
+            .ok()
+            .and_then(|settings| encode_alpn(&*alpn, settings.alpn_count));
         let bad_alpn = encoded.is_none();
         let encoded = encoded.as_deref().unwrap_or_default();
         let alpn = View {

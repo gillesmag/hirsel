@@ -40,6 +40,40 @@ pub const MAX_WIRE: usize = HEADER + RECORD + 2048;
 pub const TLS13_WIRE: usize = HEADER + RECORD + 1 + 16;
 pub const CONTROL_HEADROOM: usize = 64;
 
+/// The TLS setting a host document refused, or its document as a whole.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingFailure {
+    Document,
+    AlpnCount,
+    TicketCache,
+    CommittedCiphertext,
+}
+
+/// The host TLS settings could not be read or validated.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfiguredError {
+    setting: SettingFailure,
+    message: String,
+}
+
+impl ConfiguredError {
+    pub(crate) fn new(setting: SettingFailure, message: String) -> Self {
+        Self { setting, message }
+    }
+
+    pub fn setting(&self) -> SettingFailure {
+        self.setting
+    }
+}
+
+impl std::fmt::Display for ConfiguredError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ConfiguredError {}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Settings {
     pub alpn_count: usize,
@@ -98,8 +132,8 @@ impl Settings {
         })
     }
 
-    /// The native host profile, validated before a run uses it.
-    pub fn configured() -> std::io::Result<Self> {
+    /// The native host profile, validated at the run's first TLS use.
+    pub fn configured() -> Result<Self, ConfiguredError> {
         crate::reactor::tls_settings()
     }
 }

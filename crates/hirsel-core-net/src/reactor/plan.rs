@@ -63,15 +63,35 @@ impl TurnPlan {
     };
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct NetworkSettings {
     turn: TurnPlan,
     completions: Option<u32>,
     imds_ttl_s: u32,
-    pub(super) tls: crate::tls::Settings,
+    pub(super) tls: Option<host_v1::TlsSettings>,
     pub(super) udp: UdpSettings,
     pub(super) backend: UdpBackend,
 }
+
+impl PartialEq for NetworkSettings {
+    fn eq(&self, other: &Self) -> bool {
+        fn tls(settings: Option<&host_v1::TlsSettings>) -> (Option<u32>, Option<u32>, Option<u32>) {
+            settings.map_or((None, None, None), |settings| {
+                (
+                    settings.alpn_count,
+                    settings.ticket_cache,
+                    settings.committed_ciphertext,
+                )
+            })
+        }
+        self.turn == other.turn
+            && self.completions == other.completions
+            && self.imds_ttl_s == other.imds_ttl_s
+            && tls(self.tls.as_ref()) == tls(other.tls.as_ref())
+    }
+}
+
+impl Eq for NetworkSettings {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SettingsRefusal {
@@ -122,7 +142,7 @@ impl NetworkSettings {
         turn: TurnPlan::DEFAULT,
         completions: None,
         imds_ttl_s: IMDS_TTL_S,
-        tls: crate::tls::Settings::DEFAULT,
+        tls: None,
         udp: UdpSettings::DEFAULT,
         backend: UdpBackend::Auto,
     };
@@ -151,11 +171,7 @@ impl NetworkSettings {
             1,
             IMDS_TTL_S,
         )?;
-        let tls = settings
-            .tls
-            .map(|settings| crate::tls::Settings::bind(settings, check))
-            .transpose()?
-            .unwrap_or_default();
+        let tls = settings.tls;
         let (udp, backend, group_measure) =
             settings
                 .udp
@@ -217,7 +233,7 @@ impl NetworkSettings {
         self.imds_ttl_s
     }
 
-    pub(super) fn configured() -> io::Result<Self> {
+    pub(super) fn configured_typed() -> Result<Self, SettingsRefusal> {
         static SETTINGS: OnceLock<Result<NetworkSettings, SettingsRefusal>> = OnceLock::new();
         SETTINGS
             .get_or_init(|| {
@@ -230,7 +246,10 @@ impl NetworkSettings {
                 Self::read(&bytes)
             })
             .clone()
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+    }
+
+    pub(super) fn configured() -> io::Result<Self> {
+        Self::configured_typed().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
     }
 
     pub(super) fn bind(self, mut plan: ReactorPlan) -> Result<ReactorPlan, SettingsRefusal> {

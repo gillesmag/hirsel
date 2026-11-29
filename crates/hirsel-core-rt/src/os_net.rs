@@ -778,13 +778,13 @@ unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
     let alpn = std::mem::take(&mut state.alpn);
     // SAFETY: the issued handshake pins its run's registry through delivery.
     let run = unsafe { &*state.run };
-    let tx_capacity = run.tls_settings.committed_ciphertext;
+    let cache = crate::os_tls::Cache::run(run);
+    let tx_capacity = cache.settings()?.committed_ciphertext;
     if state.roots.is_none() && platform_tls() {
         return off_slot(HostCall::Bounded, || {
             Stream::platform(name, alpn, tx_capacity)
         });
     }
-    let cache = crate::os_tls::Cache::run(run);
     let roots = match state.roots.take() {
         Some(roots) => roots,
         None => off_slot(HostCall::Bounded, || {

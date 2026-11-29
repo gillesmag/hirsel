@@ -57,6 +57,7 @@ struct Entries {
 }
 
 pub(crate) struct Cache {
+    settings: Result<hirsel_core_net::tls::Settings, hirsel_core_net::tls::ConfiguredError>,
     pub(crate) system: OnceLock<Result<Arc<RootCertStore>, i32>>,
     entries: Mutex<Entries>,
     budget: Arc<Mutex<Budget>>,
@@ -69,19 +70,46 @@ impl RunPart for Cache {
 }
 
 impl Cache {
+    fn new(
+        settings: Result<hirsel_core_net::tls::Settings, hirsel_core_net::tls::ConfiguredError>,
+    ) -> Self {
+        let limit = settings
+            .as_ref()
+            .map_or(0, |settings| settings.ticket_cache);
+        Self {
+            settings,
+            system: OnceLock::new(),
+            entries: Mutex::default(),
+            budget: Arc::new(Mutex::new(Budget {
+                limit,
+                used: 0,
+                refused: 0,
+            })),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(settings: hirsel_core_net::tls::Settings) -> Self {
+        Self::new(Ok(settings))
+    }
+
     pub(crate) fn run(run: &RunGrants) -> &Self {
-        let part: &dyn std::any::Any = &**run.tls.get_or_init(|| {
-            Box::new(Self {
-                system: OnceLock::new(),
-                entries: Mutex::default(),
-                budget: Arc::new(Mutex::new(Budget {
-                    limit: run.tls_settings.ticket_cache,
-                    used: 0,
-                    refused: 0,
-                })),
-            })
-        });
+        let part: &dyn std::any::Any = &**run
+            .tls
+            .get_or_init(|| Box::new(Self::new(hirsel_core_net::tls::Settings::configured())));
         part.downcast_ref().unwrap()
+    }
+
+    pub(crate) fn settings(&self) -> Result<hirsel_core_net::tls::Settings, Outcome> {
+        self.settings.clone().map_err(|error| {
+            let detail = match error.setting() {
+                hirsel_core_net::tls::SettingFailure::Document => 0,
+                hirsel_core_net::tls::SettingFailure::AlpnCount => 1,
+                hirsel_core_net::tls::SettingFailure::TicketCache => 2,
+                hirsel_core_net::tls::SettingFailure::CommittedCiphertext => 3,
+            };
+            crate::net::tls_failure(9, detail)
+        })
     }
 
     pub(crate) fn existing(run: &RunGrants) -> Option<&Self> {

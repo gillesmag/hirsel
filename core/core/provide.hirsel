@@ -392,6 +392,15 @@ fn net_words(e: NetError) -> (u64, u64) {
                 Truncated => 6,
                 Chain => 7,
                 Key => 8,
+                Settings(setting) => {
+                    let detail: u64 = match setting {
+                        Document => 0,
+                        AlpnCount => 1,
+                        TicketCache => 2,
+                        CommittedCiphertext => 3,
+                    }
+                    9 | (detail << 8)
+                },
             }
             (9, code)
         },

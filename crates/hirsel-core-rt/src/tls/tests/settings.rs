@@ -1,11 +1,65 @@
 use super::*;
 
+fn malformed_case(case: usize) {
+    let detail = [1, 1, 2, 3, 3][case];
+    let mut run = Run::new();
+    let listener = listener();
+    let port = listener.local_addr().unwrap().port();
+    let key = run.connect(port);
+    let mut peer = crate::loopback::accept_local(&listener).unwrap();
+    assert_error(
+        run.upgrade(key, b"alpha.test", Some(CA), &[b"x"]).outcome,
+        tls_failure(9, detail),
+    );
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn configured_settings_refuse_first_tls_open() {
+    const CASE: &str = "HIRSEL_TLS_SETTING_CASE";
+    if let Some(case) = std::env::var_os(CASE) {
+        malformed_case(case.to_str().unwrap().parse().unwrap());
+        return;
+    }
+    for (case, name, value) in [
+        (0, "alpn_count", 0),
+        (1, "alpn_count", 65),
+        (2, "ticket_cache", 67_108_865),
+        (3, "committed_ciphertext", 36_873),
+        (4, "committed_ciphertext", 262_561),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("network.hcfg");
+        std::fs::write(
+            &path,
+            format!("host_v1.Network(tls: Some(TlsSettings({name}: Some({value}))))"),
+        )
+        .unwrap();
+        let out = crate::test_process::command()
+            .args([
+                "--exact",
+                "tls::tests::settings::configured_settings_refuse_first_tls_open",
+                "--nocapture",
+            ])
+            .env(CASE, case.to_string())
+            .env("HIRSEL_NETWORK_SETTINGS", &path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "case {case}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 pub(super) fn configured_alpn() {
     for count in [2, 64] {
-        let mut run = Run::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
             alpn_count: count,
             ..Default::default()
-        });
+        }));
         let names: Vec<_> = (0..count)
             .map(|index| {
                 let mut name = [b'y'; 255];
@@ -28,10 +82,10 @@ pub(super) fn configured_alpn() {
         peer.join().unwrap();
     }
 
-    let mut run = Run::with_tls(hirsel_core_net::tls::Settings {
+    let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
         alpn_count: 2,
         ..Default::default()
-    });
+    }));
     let listener = listener();
     let port = listener.local_addr().unwrap().port();
     for offered in [
@@ -55,10 +109,10 @@ pub(super) fn cache_budget() {
         (1536 * 1024, HandshakeKind::Resumed, 2),
         (8 * 1024, HandshakeKind::Full, 3),
     ] {
-        let mut run = Run::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
             ticket_cache: bytes,
             ..Default::default()
-        });
+        }));
         resumption(&mut run, second);
         let cache = crate::os_tls::Cache::existing(run.files.registry.run_grants()).unwrap();
         assert_eq!(cache.refusals(), refused);

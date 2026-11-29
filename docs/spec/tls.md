@@ -38,12 +38,15 @@ These are the defaults for the profile. TLS-7 gives the endpoint override syntax
 | SFrame ratchet step limit per call | 65,536 |
 | Server certificate chain entry limit | 8 entries |
 
+The native host resolves the three `host.tls` settings once at a run's first TLS use, not when the run opens. A run that never uses TLS does not read them. A malformed value refuses that first open as `Tls(Settings(...))` naming the setting, before any TLS bytes are sent.
+
 ## Types
 
 ```hirsel
 pub type Trust = System | Roots(Bytes)
 pub type Handshake { protocol: Option[u64], peer: (u64, u64, u64, u64) }
-pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key
+pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting)
+pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid
 ```
 
@@ -88,7 +91,7 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
 - **ALPN.** `alpn` offers the entries in order of preference under RFC 7301 §3.1.
   Each entry is 1 to 255 bytes (RFC 7301 §3.1), no entry appears twice, and the list
   holds at most [`host.tls.alpn_count`](../operator-settings.md#host-tls-alpn-count)
-  entries. The native host binds that limit when the run opens. An empty list offers none.
+  entries. The native host resolves that limit at the run's first TLS use. An empty list offers none.
   `Handshake.protocol` is the selected entry's zero-based index, or `None`.
 - **Peer.** `Handshake.peer` is the observed leaf certificate digest: SHA-256 over
   the DER, split into four big-endian `u64` words. The chain itself is never returned.
@@ -273,9 +276,10 @@ and abort results. TLS-2 defines their plaintext effects.
 **Errors.** `NetError` tag 9 is `Tls`. `IoError.code` carries the `TlsFailure`:
 
 - the low byte is the case: Certificate 0, Name 1, Alpn 2, Roots 3, Protocol 4,
-  Closed 5, Truncated 6;
+  Closed 5, Truncated 6, Chain 7, Key 8, Settings 9;
 - the second byte is the `CertFailure` case (UnknownIssuer 0, NameMismatch 1, Expired 2,
-  NotYetValid 3, Invalid 4), or the alert code for `Protocol`.
+  NotYetValid 3, Invalid 4), the alert code for `Protocol`, or the `TlsSetting` case
+  (Document 0, AlpnCount 1, TicketCache 2, CommittedCiphertext 3) for `Settings`.
 
 **Providers.** A provider without TLS delivers `Tls(Protocol(0))` for
 `TLS_CONNECT`, `TLS_HELLO` and `TLS_ACCEPT`. CAP-5 applies to the evaluator.
@@ -1800,7 +1804,8 @@ SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
 
 ```hirsel core
 pub opaque resource type Hello
-pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key
+pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting)
+pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 pub fn server_name(h: Hello) -> View[String] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
@@ -1979,7 +1984,7 @@ serving key on replay has no bytes, like any granted secret.
 
 Callbacks, `Pending`, readiness, deadlines and aborts are `TLS_CONNECT`'s (TLS-4). The C
 entries are `hirsel_core_host_tls_hello` and `hirsel_core_host_tls_accept`. `IoError.code`
-encodes `Chain` as 7 and `Key` as 8 in the low byte.
+encodes `Chain` as 7, `Key` as 8 and `Settings` as 9 in the low byte.
 
 **Scripted provider.** The scripted provider is `provide.net`. On a socket its listener
 accepted, the server handshake is two served calls, and the server script plays the

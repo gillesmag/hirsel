@@ -1,31 +1,8 @@
 use super::*;
 
 #[test]
-fn tls_settings_refuse_unfunded_slots_and_cache_reservations() {
+fn tls_settings_with_incorrect_types_refuse_the_document() {
     use crate::reactor::plan::{NetworkSettings, SettingsRefusal};
-    for (name, value, min, max) in [
-        ("alpn_count", 0, 1, 64),
-        ("alpn_count", 65, 1, 64),
-        ("ticket_cache", 67_108_865, 0, 67_108_864),
-        ("committed_ciphertext", 36_873, 36_874, 262_560),
-        ("committed_ciphertext", 262_561, 36_874, 262_560),
-    ] {
-        let field = match name {
-            "alpn_count" => "host.tls.alpn_count",
-            "ticket_cache" => "host.tls.ticket_cache",
-            _ => "host.tls.committed_ciphertext",
-        };
-        let input = format!("host_v1.Network(tls: Some(TlsSettings({name}: Some({value}))))");
-        assert_eq!(
-            NetworkSettings::read(input.as_bytes()),
-            Err(SettingsRefusal::Range {
-                field,
-                value,
-                min,
-                max
-            })
-        );
-    }
     assert!(matches!(
         NetworkSettings::read(b"host_v1.Network(tls: Some(TlsSettings(ticket_cache: Some(-1))))"),
         Err(SettingsRefusal::Document(_))

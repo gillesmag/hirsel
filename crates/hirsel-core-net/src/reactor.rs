@@ -25,8 +25,10 @@ pub(crate) use epoll as sys;
 #[cfg(target_vendor = "apple")]
 pub(crate) use kqueue as sys;
 mod plan;
+mod tls_settings;
 use plan::{NetworkSettings, TurnPlan};
 pub use plan::{ReactorPlan, UdpBackend, UdpSettings, slot_pollers, slot_readiness_pollers};
+pub(crate) use tls_settings::tls_settings;
 mod udp_group;
 #[cfg(target_os = "linux")]
 mod uring;
@@ -222,10 +224,6 @@ pub fn udp_settings() -> io::Result<UdpSettings> {
 /// Read the requested provider before planning its kernel resources.
 pub fn udp_backend() -> io::Result<UdpBackend> {
     NetworkSettings::configured().map(|settings| settings.backend)
-}
-
-pub(crate) fn tls_settings() -> io::Result<crate::tls::Settings> {
-    NetworkSettings::configured().map(|settings| settings.tls)
 }
 
 fn configured_plan(plan: ReactorPlan) -> io::Result<ReactorPlan> {

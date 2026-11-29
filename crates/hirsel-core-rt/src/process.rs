@@ -472,19 +472,6 @@ unsafe fn run_config_inner(
     let config = measured.as_ref().unwrap_or(config);
     // SAFETY: the driver pins configuration and the generated entry thunk.
     unsafe {
-        let tls_settings = match hirsel_core_net::tls::Settings::configured() {
-            Ok(settings) => settings,
-            Err(error) => {
-                diagnostic(
-                    config,
-                    format!("not started: network settings: {error}\n").as_bytes(),
-                );
-                if let Some(close) = config.close_grants {
-                    close(config.state);
-                }
-                return Ok(NOT_STARTED);
-            }
-        };
         #[cfg(feature = "testing")]
         let meter_output = std::env::var_os("HIRSEL_TEST_METER_OUT");
         #[cfg(feature = "testing")]
@@ -525,7 +512,7 @@ unsafe fn run_config_inner(
         context.set_map_keys(crate::map_keys(&key));
         #[cfg(feature = "charge-observation")]
         let _observation = crate::peak::Run::start(&context);
-        let mut files = crate::host_file::Files::with_tls(tls_settings);
+        let mut files = crate::host_file::Files::default();
         context.host_files = &mut files;
         if let Err(capacity) = causes::task_start(&mut context) {
             diagnostic(

@@ -246,7 +246,6 @@ pub(crate) struct RunGrants {
     /// socket, so a run without UDP carries none of their code.
     pub(crate) udp: OnceLock<Box<dyn RunPart>>,
     pub(crate) tls: OnceLock<Box<dyn RunPart>>,
-    pub(crate) tls_settings: hirsel_core_net::tls::Settings,
     pub(crate) exec_grants: Narrowed<crate::exec::NarrowedGrant>,
     pub(crate) env_grants: Narrowed<crate::env::Grant>,
     secrets: OnceLock<Box<dyn RunPart>>,
@@ -553,12 +552,16 @@ impl Default for Files {
 }
 
 impl Files {
+    #[cfg(test)]
     pub(crate) fn with_tls(settings: hirsel_core_net::tls::Settings) -> Self {
+        let run = RunGrants::default();
+        assert!(
+            run.tls
+                .set(Box::new(crate::os_tls::Cache::for_test(settings)))
+                .is_ok()
+        );
         Self::with_registry(Registry {
-            run: Arc::new(RunGrants {
-                tls_settings: settings,
-                ..RunGrants::default()
-            }),
+            run: Arc::new(run),
             ..Registry::default()
         })
     }

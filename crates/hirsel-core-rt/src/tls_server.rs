@@ -344,9 +344,16 @@ unsafe fn accept(
         if !tls::valid_chain(&entries) {
             return refuse(context, key, tls_failure(7, 0));
         }
-        let limit = (*files).registry.run_grants().tls_settings.alpn_count;
+        let run = (*files).registry.run_grants();
+        let settings = match crate::os_tls::Cache::run(run).settings() {
+            Ok(settings) => settings,
+            Err(error) => {
+                net::hirsel_core_socket_drop(context, key);
+                return error;
+            }
+        };
         let Some(protocols) = (!bad_alpn)
-            .then(|| crate::tls::protocols(view_bytes(&alpn), limit))
+            .then(|| crate::tls::protocols(view_bytes(&alpn), settings.alpn_count))
             .flatten()
         else {
             return refuse(context, key, tls_failure(2, 0));
@@ -458,12 +465,11 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             packed.extend_from_slice(&len.to_le_bytes());
             packed.extend_from_slice(der);
         }
-        let limit = (*(*context).host_files)
-            .registry
-            .run_grants()
-            .tls_settings
-            .alpn_count;
-        let encoded = crate::tls::encode_alpn(&*alpn, limit);
+        let run = (*(*context).host_files).registry.run_grants();
+        let settings = crate::os_tls::Cache::run(run).settings();
+        let encoded = settings
+            .ok()
+            .and_then(|settings| crate::tls::encode_alpn(&*alpn, settings.alpn_count));
         let bad_alpn = encoded.is_none();
         let encoded = encoded.as_deref().unwrap_or_default();
         let mut chosen = u64::MAX;

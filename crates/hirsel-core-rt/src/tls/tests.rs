@@ -34,10 +34,10 @@ struct Run {
 }
 impl Run {
     fn new() -> Self {
-        Self::with_tls(hirsel_core_net::tls::Settings::default())
+        Self::with_files(Files::default())
     }
 
-    fn with_tls(settings: hirsel_core_net::tls::Settings) -> Self {
+    fn with_files(files: Files) -> Self {
         let pin = CA_PIN.to_owned();
         let rule = TlsRule::parse(&format!(
             "Tls alpha.test,beta.test 0-65535 Roots=sha256:{pin}"
@@ -91,7 +91,7 @@ impl Run {
             let os = hirsel_core_os_process_new(&config);
             assert!(!os.process.is_null());
             let run = hirsel_core_os_process_config(os.process);
-            let mut files = Box::new(Files::with_tls(settings));
+            let mut files = Box::new(files);
             // Initialize the per-run reactor before measuring descriptor counts.
             files.sockets.poller().unwrap();
             let mut context = Box::new(Context::new(1 << 20));
@@ -968,10 +968,10 @@ fn os_tls_loopback_laws() {
     tls13_receive_slot_scrub(&mut run);
     settings::committed_final_slot(&mut run, 16 * 16 * 1024);
     settings::committed_final_slot(
-        &mut Run::with_tls(hirsel_core_net::tls::Settings {
+        &mut Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
             committed_ciphertext: 36_874,
             ..Default::default()
-        }),
+        })),
         2 * 16 * 1024,
     );
     cert_case(&mut run, b"beta.test", Some(CA), Some(tls_failure(0, 1)));

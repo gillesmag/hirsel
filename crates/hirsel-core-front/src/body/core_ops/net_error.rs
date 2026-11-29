@@ -151,7 +151,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         let join = self.new_block(&[]);
         // TlsFailure's cases in declaration order; the runtime sends no other.
-        for i in 0..8 {
+        for i in 0..10 {
             let on = self.runtime_compare(k, case, u64::from(i), n).unwrap();
             let yes = self.new_block(&[]);
             let no = self.new_block(&[]);
@@ -191,6 +191,31 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 );
             } else if i == 4 {
                 self.runtime_store(to, &[Step::CaseField { case: 4, field: 0 }], k, detail, n);
+            } else if i == 9 {
+                let (_, setting) = self.net_case_field(ty, to, 9, 0, n).unwrap();
+                for case in 0..3 {
+                    let on = self.runtime_compare(k, detail, u64::from(case), n).unwrap();
+                    let yes = self.new_block(&[]);
+                    let no = self.new_block(&[]);
+                    self.runtime_branch(on, yes, no, n);
+                    self.start(yes);
+                    self.inst(
+                        Inst::SetCase {
+                            address: setting,
+                            case,
+                        },
+                        n,
+                    );
+                    self.jump(join, &[], n);
+                    self.start(no);
+                }
+                self.inst(
+                    Inst::SetCase {
+                        address: setting,
+                        case: 3,
+                    },
+                    n,
+                );
             }
             self.jump(join, &[], n);
             self.start(no);

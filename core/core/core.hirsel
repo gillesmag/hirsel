@@ -243,7 +243,9 @@ pub type Handshake {
 }
 
 pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed
-    | Truncated | Chain | Key
+    | Truncated | Chain | Key | Settings(TlsSetting)
+
+pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 
 pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid
 

@@ -190,6 +190,42 @@ fn startup_raises_the_child_descriptor_limit() {
 }
 
 #[test]
+fn malformed_tls_settings_still_run_main_without_tls() {
+    const TEST: &str =
+        "entry::startup_host_tests::malformed_tls_settings_still_run_main_without_tls";
+    const CHILD: &str = "HIRSEL_TLS_SETTINGS_NO_TLS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.run(&[], 0, 4096, |_, _| panic!("no Dir"), entered),
+            0
+        );
+        assert!(fixture.root.path().join("main-ran").exists());
+        assert!(fixture.stderr().is_empty());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network.hcfg");
+    std::fs::write(
+        &path,
+        "host_v1.Network(tls: Some(TlsSettings(ticket_cache: Some(67108865))))",
+    )
+    .unwrap();
+    let out = crate::test_process::command()
+        .args(["--exact", TEST, "--nocapture"])
+        .env(CHILD, "1")
+        .env("HIRSEL_NETWORK_SETTINGS", &path)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn unsupported_openat2_names_first_dir_and_refuses_before_main_without_effects() {
     let fixture = Fixture::new();
     let probes = Cell::new(0);
