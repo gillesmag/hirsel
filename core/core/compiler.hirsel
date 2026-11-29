@@ -88,7 +88,7 @@ pub type CheckedLibrary {
 pub type ResourceLimit = Input | Cpu | Wall | Memory | Output
 
 pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit) | Busy
-    | Unavailable(String)
+    | Unavailable(String) | Internal(String)
 
 // This private row receives only component lengths and bytes. It writes one
 // complete reply to the empty owned carrier before returning its refusal tag.
@@ -235,6 +235,9 @@ pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrar
     }
     if tag == 8 {
         return Error(Busy)
+    }
+    if tag == 10 {
+        return Error(Internal(result.unwrap(string.from_utf8(take reply))))
     }
     Error(Unavailable(result.unwrap(string.from_utf8(take reply))))
 }

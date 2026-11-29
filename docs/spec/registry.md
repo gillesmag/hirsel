@@ -113,8 +113,14 @@ CheckedLibrary = { root: digest, header: {identity: id, version: semver, charge:
 Binding = [alias, id, "toolchain"] | [alias, id, "exact", tested_root]
         | [alias, id, "floor", tested_root, bound_version]
 Refusal = Rejected(text) | Unsupported(text) | Limit(Input|Cpu|Wall|Memory|Output)
-        | Busy | Unavailable(text)
+        | Busy | Unavailable(text) | Internal(text)
 ```
+
+`Unavailable` means the check did not run or was cancelled: the host cannot confine a
+worker, the worker cannot start, or the request ended first. `Internal` means a started
+worker ended or replied outside its protocol: it crashed, exited with an unknown status, or
+returned a reply that does not decode or does not name the requested root. The same request
+gets the same `Internal` refusal until the toolchain changes.
 
 The registry constructs `history` **only** from release leaves whose inclusion it verified at
 a trusted checkpoint of the registry routed for the child's scope. The uploader may supply
@@ -153,7 +159,10 @@ credential stores, other jobs, host home, agent sockets and service secrets. On 
 read-only mount allowlist, OS network/socket denial and a memory cgroup can enforce this.
 Every supported host must enforce equivalent denial and aggregate resource caps or return
 `Unavailable` before spawning. An empty environment or a CLI offline flag alone is
-insufficient. A cap or isolation failure yields a typed refusal and no registry writes.
+insufficient. The Linux worker is one task: its `pids` cgroup admits no second thread or
+process and its syscall allowlist has no `clone`, `clone3`, `fork`, `vfork` or `execve`. The
+supervisor sets its stack limit before `exec`, and the worker evaluates constants on that
+stack. A cap or isolation failure yields a typed refusal and no registry writes.
 
 The same grant offers `compiler.read_source(c, content, path, limit) -> Result[String,
 SourceReadError] waits`. It decodes one expanded C v3 archive with the same decoder,
@@ -410,6 +419,8 @@ accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_siz
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label or predecessor conflicts, 422 for invalid
 input, 413 for size caps and 503 for a temporarily unavailable service or uncertain outcome.
+A §2 `Internal` refusal returns 500 with the body `["internal"]` and writes nothing; a retry
+of the same submission cannot succeed before the Registry's toolchain changes.
 With a workspace, preflight the entire requested member graph for cycles, unpublishable names
 and routing. Publish dependency-first, breaking ties by canonical identity. Use the committed
 child root and version when packing its parent. Obtain separate authorization per root and

@@ -500,6 +500,25 @@ fn g22_check_library_boundary() {
     assert!(parse_digest(&checked.compiler_id).is_some());
     assert_scratch_empty(&scratch);
 
+    // A constant whose initialiser calls a function runs on the pure core
+    // inside the confined worker, which may start no thread or process.
+    let (consts_root, consts_bytes) = encode_c_v3(
+        "github.com/acme/consts",
+        (1, 0, 0),
+        "",
+        &[],
+        &[(
+            "consts.hirsel",
+            &["consts"],
+            b"fn twice(x: u64) -> u64 {\n    x + x\n}\n\npub const N: u64 = twice(21)\n\npub fn n() -> u64 {\n    N\n}\n",
+        )],
+    );
+    let consts = real_service
+        .check_library(&req(consts_root, &consts_bytes, &[], &[]))
+        .expect("a computed constant must check in the confined worker");
+    assert_eq!(consts.root, consts_root.to_string());
+    assert_scratch_empty(&scratch);
+
     let assert_rejected = |r: CheckLibraryRequest<'_>| {
         assert!(matches!(
             real_service.check_library(&r),

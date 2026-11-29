@@ -72,7 +72,7 @@ mod net;
 mod net_tests;
 #[cfg(test)]
 mod tests;
-pub use pure::{Engine, PureInput, PureModule, PureRun, run_pure};
+pub use pure::{Engine, PURE_STACK, PureInput, PureModule, PureRun, run_pure, run_pure_on_caller};
 
 #[cfg(test)]
 hirsel_guard::install!();
@@ -956,7 +956,6 @@ pub struct Event {
 /// Polls a task may perform before a peer that is ready gets a turn (CONC-10's
 /// fairness; native `POLLS_PER_TURN`).
 const POLLS_PER_TURN: u32 = 64;
-const PURE_STACK: usize = 128 << 20;
 const TASK_STACK: usize = hirsel_core_layout::stack::RESERVATION as usize;
 const STACK_HEADROOM: usize = 64 << 10;
 thread_local! {

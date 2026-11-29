@@ -21,6 +21,9 @@ use sha2::{Digest, Sha256};
 pub use wire::canonical_json;
 use wire::{LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX, UNSUPPORTED_PREFIX, write_wire_request};
 
+/// The stack limit of a confined worker, which starts no thread.
+pub const WORKER_STACK: u64 = host::WORKER_STACK;
+
 /// Remove launch-only syscall permissions before processing any worker input.
 pub fn seal_worker() -> std::io::Result<()> {
     host::seal_worker()
@@ -447,34 +450,34 @@ pub(super) fn run_cancellable(
             {
                 return Err(Refusal::Limit(Limit::Output));
             }
-            return Err(Refusal::Unavailable(said));
+            return Err(Refusal::Internal(said));
         }
         _ => {
-            return Err(Refusal::Unavailable(format!(
-                "the worker ended with {status}"
+            return Err(Refusal::Internal(format!(
+                "the worker ended with {status}: {said}"
             )));
         }
     }
 
     let text = std::str::from_utf8(&reply_bytes)
-        .map_err(|error| Refusal::Unavailable(format!("worker reply is not UTF-8: {error}")))?;
+        .map_err(|error| Refusal::Internal(format!("worker reply is not UTF-8: {error}")))?;
     let mut checked: CheckedLibrary = serde_json::from_str(text)
-        .map_err(|error| Refusal::Unavailable(format!("malformed worker reply: {error}")))?;
+        .map_err(|error| Refusal::Internal(format!("malformed worker reply: {error}")))?;
     let expected_root = request.root.to_string();
     if checked.root != expected_root {
-        return Err(Refusal::Unavailable(format!(
+        return Err(Refusal::Internal(format!(
             "worker reply root {} does not match requested root {expected_root}",
             checked.root
         )));
     }
     if checked.header.charge != "charge-v1" {
-        return Err(Refusal::Unavailable(format!(
+        return Err(Refusal::Internal(format!(
             "worker reply carries unexpected charge policy {:?}",
             checked.header.charge
         )));
     }
     checked.compiler_id = compiler_id
-        .ok_or_else(|| unavailable("missing worker compiler identity"))?
+        .ok_or_else(|| Refusal::Internal("missing worker compiler identity".into()))?
         .to_string();
     checked.facts_digest = ContentHash(Sha256::digest(&reply_bytes).into()).to_string();
     checked.facts_bytes = reply_bytes;

@@ -102,6 +102,8 @@ pub enum Refusal {
     ToolRefusal(String),
     /// The worker or the service ended for any other reason.
     Unavailable(String),
+    /// A started library check worker ended or replied outside its protocol.
+    Internal(String),
 }
 
 #[derive(Default)]

@@ -203,6 +203,7 @@ fn refusal(error: Refusal) -> (u64, Vec<u8>) {
         ),
         Refusal::Busy => (8, vec![]),
         Refusal::ToolRefusal(s) | Refusal::Unavailable(s) => (9, s.into_bytes()),
+        Refusal::Internal(s) => (10, s.into_bytes()),
     }
 }
 

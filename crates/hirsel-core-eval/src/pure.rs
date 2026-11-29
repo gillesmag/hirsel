@@ -115,6 +115,18 @@ impl<'a> PureModule<'a> {
     }
 }
 
+/// The host stack a pure run may use.
+pub const PURE_STACK: usize = 128 << 20;
+
+static ON_CALLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// From here on this process runs every pure run on the thread that asks for
+/// it. The caller promises that thread [`PURE_STACK`] bytes of stack below the
+/// call. A process that may start no thread calls this once.
+pub fn run_pure_on_caller() {
+    ON_CALLER.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Run `f` on the pure core alone: no scheduler, threads, network or provider,
 /// so a world operation or handle stops the run.
 pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -> PureRun {
@@ -127,6 +139,9 @@ pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -
         sites: &m.sites,
         ..Core::default()
     };
+    if ON_CALLER.load(std::sync::atomic::Ordering::Relaxed) {
+        return pure_root(m, f, args, &input, &core);
+    }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(PURE_STACK)
@@ -171,8 +186,11 @@ fn pure_root(
         .into_iter()
         .chain(args.iter().copied())
         .collect();
-    // FAIL-15 stops the run before its thread's stack runs out.
+    // FAIL-15 stops the run before its thread's stack runs out. An earlier
+    // run on this thread may have stopped with frames entered.
     let origin = 0u8;
+    TASK_FRAME_BYTES.with(|live| live.set(0));
+    TASK_STACK_RELEASED.with(|released| released.set(false));
     TASK_STACK_ROOM.with(|room| {
         room.set((&origin as *const u8 as usize, PURE_STACK - STACK_HEADROOM));
     });

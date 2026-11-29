@@ -347,6 +347,7 @@ fn compile_line(refusal: &Refusal) -> String {
         Refusal::Busy => ("Busy", String::new()),
         Refusal::ToolRefusal(text) => ("ToolRefusal", text.clone()),
         Refusal::Unavailable(text) => ("Unavailable", text.clone()),
+        Refusal::Internal(text) => ("Internal", text.clone()),
     };
     format!("compile-refused kind={kind} text={}", hex(text.as_bytes()))
 }
