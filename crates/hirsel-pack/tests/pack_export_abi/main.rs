@@ -287,18 +287,39 @@ fn returned_code_owns_the_callback_after_factory_retirement() {
     let (loader, _) = primary_loader();
     for backend in BACKENDS {
         let factory = compile_pack_module(
-            "fn answer() -> u64 { 42u64 }
-             pub fn make() -> Code[fn() -> u64] { code.bind(answer) }",
+            "fn answer[T](take _arg: T) -> u64 { 42u64 }
+             fn bind_answer[T]() -> Code[fn(take T) -> u64] { code.bind(answer) }
+             pub fn make() -> Code[fn(take u64) -> u64] { bind_answer() }",
             &["make"],
             backend,
         );
+        let image = Module::parse(&factory.bytes).unwrap();
+        let answer = hirsel_core_driver::ExportSelection {
+            definition: DefPath::from_full("app@1/main/answer").unwrap(),
+            arguments: vec!["u64".into()],
+            dictionaries: vec![],
+        };
+        assert!(
+            image.entry_records().any(|entry| {
+                entry.role == hirsel_mod::EntryRole::LocalCallable
+                    && image
+                        .descriptor(&entry)
+                        .unwrap()
+                        .and_then(|d| {
+                            hirsel_core_driver::ExportSelection::from_descriptor(d.identity)
+                        })
+                        .as_ref()
+                        == Some(&answer)
+            }),
+            "{backend:?}: missing private answer[u64] adapter"
+        );
         let client = compile_pack_module(
-            "pub fn relay(take factory: Code[fn() -> Code[fn() -> u64]]) -> Code[fn() -> u64] {
+            "pub fn relay(take factory: Code[fn() -> Code[fn(take u64) -> u64]]) -> Code[fn(take u64) -> u64] {
                  let callback = factory()
                  drop(take factory)
                  take callback
              }
-             pub fn consume(take callback: Code[fn() -> u64]) -> u64 { callback() }",
+             pub fn consume(take callback: Code[fn(take u64) -> u64]) -> u64 { callback(7u64) }",
             &["relay", "consume"],
             backend,
         );

@@ -73,11 +73,11 @@ impl Module {
     /// described instance, independently of the adapter that carries its ABI.
     pub fn descriptor_symbol(&self, function: FuncId, function_symbol: &str) -> String {
         let f = &self.functions[function.index()];
-        if self.instances[f.instance.index()]
-            .definition
-            .0
-            .name
-            .ends_with("$pack_export")
+        let name = &self.instances[f.instance.index()].definition.0.name;
+        // A generic binding site specializes the adapter in its enclosing instance.
+        if name
+            .split_once("$pack_export")
+            .is_some_and(|(_, suffix)| suffix.is_empty() || suffix.starts_with("[instance:"))
         {
             return format!(
                 "{}{PACK_CALLABLE_SUFFIX}",
