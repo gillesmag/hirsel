@@ -175,7 +175,7 @@ class BoardCompletion(unittest.TestCase):
     def test_store_tiers_run_without_the_toolchain_and_it_is_not_rebuilt(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             board = Board(Path(temp), "abcd1234" * 5)
-            stages = ("rtp_row", "media_rows", "store_rows", "store_vm_rows", "multicore_rows", "notes_rows",
+            stages = ("rtp_row", "media_rows", "store_rows", "store_vm_rows", "multicore_rows", "registry_rows",
                       "churn_row")
             ran = []
             with patch.multiple(board_counters, **{name: (lambda name: lambda *_: ran.append(name))(name)
@@ -184,8 +184,8 @@ class BoardCompletion(unittest.TestCase):
                 board_counters.collect(board, Path(temp) / "toolchain.json", {}, None)
             self.assertIn("store_rows", ran)
             self.assertIn("store_vm_rows", ran)
-            self.assertNotIn("notes_rows", ran)
-            self.assertIn("its build failed", board.report["missing_reasons"]["Notes release"])
+            self.assertNotIn("registry_rows", ran)
+            self.assertIn("its build failed", board.report["missing_reasons"]["Registry release"])
 
     def test_refused_row_does_not_hide_a_regression(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -372,16 +372,16 @@ class BoardCompletion(unittest.TestCase):
             current = deepcopy(baseline)
             candidates = {(row["goal"], row["row"]): row["samples"]["hirsel"] for row in current["rows"]}
             candidates["RTP", "parse/rewrite"].update(allocations_per_packet=0.000001, instructions_per_packet=102)
-            candidates["Notes release", "cold"].update(instructions=103, peak_rss_kib=105, seconds=99)
-            candidates["Notes release", "edit"].update(peak_rss_kib=106, **{"work/compiled_parts": 99})
+            candidates["Registry release", "cold"].update(instructions=103, peak_rss_kib=105, seconds=99)
+            candidates["Registry release", "edit"].update(peak_rss_kib=106, **{"work/compiled_parts": 99})
             candidates[board_counters.CHURN, board_counters.CHURN_ROW]["launcher_fds"] += 1
             gates = {(gate["goal"], gate["row"], gate["metric"]): gate["status"]
                      for gate in board_counters.compare(current, baseline)}
             self.assertEqual(gates["RTP", "parse/rewrite", "instructions_per_packet"], "pass")
-            self.assertEqual(gates["Notes release", "cold", "peak_rss_kib"], "pass")
+            self.assertEqual(gates["Registry release", "cold", "peak_rss_kib"], "pass")
             self.assertEqual({key for key, state in gates.items() if state == "fail"}, {
                 ("RTP", "parse/rewrite", "allocations_per_packet"),
-                ("Notes release", "cold", "instructions"), ("Notes release", "edit", "peak_rss_kib"),
+                ("Registry release", "cold", "instructions"), ("Registry release", "edit", "peak_rss_kib"),
                 (board_counters.CHURN, board_counters.CHURN_ROW, "launcher_fds"),
             })
             self.assertFalse(any(metric.startswith("work/") for _, _, metric in gates))

@@ -9,7 +9,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 
 import board_host
@@ -38,10 +37,9 @@ STORE_VM_TTL = 900 + int(store_disk_bench.FSYNC_DEADLINE_S) + len(store_disk_ben
 STORE_VM_BUDGET = STORE_VM_TTL + 3600
 BUDGET = STORE_VM_BUDGET + 7200
 JOBS = 4
-NOTES_ORIGIN = "https://github.com/hirsel-lang/lash-hirsel.git"
-NOTES_REV = "f8d230c3165f2caa17ed74eab812404e493e60b8"
-NOTES_CONFIG = Path(__file__).resolve().with_name("notes-config")
-NOTES_EDIT = ('emit(out, "you: ", prompt)', 'emit(out, "You: ", prompt)')
+REGISTRY = "core/programs/registry"
+# The writer's JSON responses, which the shipping writer entry reaches.
+REGISTRY_EDIT = ("main.hirsel", 'cache_control: "no-store"', 'cache_control: "no-cache"')
 # The default allocator arenas hit the 2 GiB admission limit at four jobs.
 LOW_MEMORY_ALLOCATOR = {"MIMALLOC_DISALLOW_ARENA_ALLOC": "1", "MIMALLOC_PURGE_DELAY": "0", "MALLOC_ARENA_MAX": "2"}
 ALLOCATIONS = "allocations_per_packet"
@@ -63,23 +61,23 @@ EXPECTED = {
                        for phase in store_disk_bench.PHASES for index in store_disk_bench.phase_indexes(phase)),
     FSYNC_STORE: (f"{store_disk_bench.FSYNC_PROFILE}/{store_disk_bench.FSYNC_PHASE}/i0",),
     "Multicore S0": tuple(multicore.S0_SIZES),
-    "Notes release": ("cold", "edit"),
+    "Registry release": ("cold", "edit"),
     CHURN: (CHURN_ROW,),
 }
 # R5 commits for a fixed time, so its instructions are gated per commit (DONE reports the commit count).
 PER_COMMIT = "instructions_per_commit"
 # Absolute ceilings hold for every row, with or without a reference: 10 minutes of wall time for a Multicore
-# or Notes row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Notes peak RSS.
+# or Registry release row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Registry release peak RSS.
 CEILINGS = {"seconds": 600, INSTRUCTIONS: 1_000_000, "peak_rss_kib": 2 * 1024 * 1024}
 RELATIVE = (INSTRUCTIONS, "instructions", PER_COMMIT, "peak_rss_kib")
 # Reported and trended by the history detector, never gated here.
 TRENDED = ("wall_seconds", "kernel_instructions")
-NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and Notes peak RSS at +5% over the "
+NOTE = ("The unshielded tier gates instructions (per commit for R5) at +2% and Registry release peak RSS at +5% over the "
         "promoted baseline, or over the newest history value when no baseline has the row, packet allocations at "
         "zero, launcher and platform FDs and threads at their starting counts, and every row under its absolute "
-        "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Notes peak RSS). Store phases run on "
+        "ceiling (600 s wall time, 1,000,000 instructions per packet, 2 GiB Registry release peak RSS). Store phases run on "
         "tmpfs and also count cycles, cache misses and dTLB load misses as trends. The disk fsync row's wall time "
-        "and kernel instructions and Notes patch work are trends.")
+        "and kernel instructions and Registry build work are trends.")
 
 
 def fields_for(goal, row, values):
@@ -94,7 +92,7 @@ def fields_for(goal, row, values):
         return TRENDED
     if goal == "Multicore S0":
         return ("instructions", "seconds")
-    if goal == "Notes release":
+    if goal == "Registry release":
         return ("instructions", "peak_rss_kib", "seconds",
                 *sorted(name for name in values if name.startswith("work/")))
     return RESOURCES
@@ -183,8 +181,8 @@ def compare(report, baseline=None, history=None):
 
 
 def identity():
-    return {"cpu_model": board_host.facts(())["cpu_model"], "jobs": JOBS, "notes_revision": NOTES_REV,
-            "notes_allocator": LOW_MEMORY_ALLOCATOR, "notes_edit": list(NOTES_EDIT), "version": 2}
+    return {"cpu_model": board_host.facts(())["cpu_model"], "jobs": JOBS,
+            "registry_allocator": LOW_MEMORY_ALLOCATOR, "registry_edit": list(REGISTRY_EDIT), "version": 3}
 
 
 def run_script(path, out, env, *args, allow_gate_fail=False):
@@ -323,79 +321,78 @@ def multicore_rows(board, out, env, artifacts):
             board.row("Multicore S0", row["case"], {"hirsel": {"status": status}}, ("instructions", "seconds"))
 
 
-def notes_source(out):
-    with tempfile.TemporaryDirectory(prefix="ref-lash-hirsel-") as checkout:
-        subprocess.run(["git", "clone", "--quiet", "--no-checkout", NOTES_ORIGIN, checkout], check=True)
-        archive = subprocess.check_output(["git", "-C", checkout, "archive", NOTES_REV])
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
-        tree.extractall(out, filter="data")
-    # This revision predates typed package manifests. Declare the Notes target
-    # and its harness library, without the separate operator publisher and tools.
-    shutil.copytree(NOTES_CONFIG, out, dirs_exist_ok=True)
-    (out / "hirsel.lock").unlink()
-    # The pinned app predates Store's explicit limits. None retains the defaults.
-    source = out / "notes/main.hirsel"
-    edit_notes(source, "pager_task_bytes: None, readers: None)",
-               "pager_task_bytes: None, readers: None, limits: None)")
-    gateway = out / "harness/gateway.hirsel"
-    edit_notes(gateway, "max_places: max_sessions, idle_ms: idle_ms, place_bytes: place_bytes, "
-               "units: units, sessions: PLACE_SESSIONS, tasks: tasks", "tasks: tasks")
-    edit_notes(gateway, "platform.local.local(take w, take lconfig)",
-               "platform.local.local(take w, platform.local.Settings(shards: None, backing: Some(DiskBacking), "
-               "place_bytes: Some(place_bytes), units: Some(units), sessions: Some(PLACE_SESSIONS), "
-               "journal: Some(Standalone), host: platform.settings(Some(max_sessions), Some(idle_ms))), "
-               "take lconfig)")
+def registry_closure(source):
+    """The registry package and the sibling path packages it depends on."""
+    names, pending = set(), [source / REGISTRY]
+    while pending:
+        package = pending.pop().resolve()
+        if package.name in names:
+            continue
+        names.add(package.name)
+        manifest = (package / "hirsel.hcfg").read_text()
+        pending += [package / part.split('"')[0] for part in manifest.split('path: "')[1:]]
+    return sorted(names)
 
 
-def edit_notes(source, old, new):
-    before = source.read_text()
-    if before.count(old) != 1:
-        raise ValueError(f"Notes fixture edit no longer matches: {old}")
-    source.write_text(before.replace(old, new))
-
-
-def notes_phase(board, out, env, toolchain, phase, cold_parts=None):
-    source = out / "source"
-    notes_env = env | LOW_MEMORY_ALLOCATOR | {"XDG_CACHE_HOME": str(out / "cache"), "XDG_DATA_HOME": str(out / "xdg"),
-                                         "HIRSEL_DAEMON": "off"}
-    image = out / "notes"
+def registry_phase(board, out, env, toolchain, phase, source, cold_parts=None):
+    registry_env = env | LOW_MEMORY_ALLOCATOR | {"XDG_CACHE_HOME": str(out / "cache"),
+                                                 "XDG_DATA_HOME": str(out / "xdg"), "HIRSEL_DAEMON": "off"}
+    image = out / "registry"
     metrics = out / f"{phase}-metrics.json"
     target = out / phase
-    command = [toolchain / "hirsel", "build", "notes", "--release", "--json",
-               '--set', 'build.root_limit=268435456', "--dir", out / "data", "--grant", "Stdout",
-               "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
-               "--grant", "Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535",
+    keys = out / "keys"
+    # The shipping writer entry and grants (deploy/pkg/build.sh), with local key paths.
+    command = [toolchain / "hirsel", "build", source / REGISTRY, "--release", "--json",
+               "--entry", "hirsel.ai/registry@1/main/static_main", "--set", "build.root_limit=4294967296",
+               "--dir", out / "config", "--grant", "Compiler", "--grant", "Clock", "--grant", "Random",
+               "--grant", "Tasks", "--grant", "Net=Listen 127.0.0.1/32 8111-8111;Connect 0.0.0.0/0 1-65535 public;"
+               "Connect ::/0 1-65535 public;Resolve *;Tls * 1-65535 System",
+               "--grant", "Env=AWS_ACCESS_KEY_ID", "--grant", "Secret:bucket_secret=env:AWS_SECRET_ACCESS_KEY kdf",
+               "--grant", f"Secret:release_signer=file:{keys}/log sign(ed25519)",
+               "--grant", f"Secret:status_signer=file:{keys}/status sign(ed25519)",
                "--metrics", metrics, "--store", out / "work", "-o", image]
-    result = sample(command, target, compiler_only=True, env=notes_env, cwd=source,
+    result = sample(command, target, compiler_only=True, env=registry_env, cwd=out,
                     pmu_times=True, unshielded=True)
     if result["status"] != "ok":
-        raise ValueError(f"Notes {phase}: {result['status']}. See {target}")
+        raise ValueError(f"Registry {phase}: {result['status']}. See {target}")
     if not receipt.counter_ready(result, "instructions:u"):
-        raise ValueError(f"Notes {phase}: inactive instruction counter. See {target}")
-    build_result = build.hirsel_build_evidence(target / "stdout", False, None, image, source)
+        raise ValueError(f"Registry {phase}: inactive instruction counter. See {target}")
+    build_result = build.hirsel_build_evidence(target / "stdout", False, None, image, out)
     if not build_result["rebuilt"] or build_result["release_std_lowered"] != 0:
-        raise ValueError(f"Notes {phase}: expected a fresh link, compiled parts and shipped std. See {target}")
+        raise ValueError(f"Registry {phase}: expected a fresh link, compiled parts and shipped std. See {target}")
     counts = receipt.read(metrics)["counters"]
     if not counts or any(type(value) is not int or value < 0 for value in counts.values()):
-        raise ValueError(f"Notes {phase}: invalid work counters")
+        raise ValueError(f"Registry {phase}: invalid work counters")
     parts = build_result["compiled_parts"]
     values = {"instructions": result["instructions"], "peak_rss_kib": result["max_rss_kib"],
               "seconds": float(result["seconds"]), "work/compiled_parts": parts,
               **{f"work/{key}": value for key, value in counts.items()}}
     if cold_parts is not None:
         values["work/edit_parts_pct_of_cold"] = 100 * parts / cold_parts
-    add(board, "Notes release", phase, values)
+    add(board, "Registry release", phase, values)
     return parts
 
 
-def notes_rows(board, out, env, toolchain):
-    source = out / "source"
-    notes_source(source)
-    (out / "data").mkdir()
-    cold_parts = notes_phase(board, out, env, toolchain, "cold")
-    edit_notes(source / "notes/main.hirsel", *NOTES_EDIT)
-    (out / "notes").unlink()
-    notes_phase(board, out, env, toolchain, "edit", cold_parts)
+def registry_rows(board, out, env, toolchain):
+    for directory in ("config", "keys"):
+        (out / directory).mkdir(parents=True)
+    cold_parts = registry_phase(board, out, env, toolchain, "cold", ROOT)
+    # The edit lands in a scratch copy of the package closure, never in the repository tree.
+    scratch = out / "edit-source"
+    closure = registry_closure(ROOT)
+    for name in closure:
+        shutil.copytree(ROOT / "core/programs" / name, scratch / "core/programs" / name)
+    # Path dependencies resolve only between members of one workspace.
+    members = "".join(f'        "{name}",\n' for name in closure)
+    (scratch / "core/programs/hirsel.hcfg").write_text(f"pkg_v1.Workspace(\n    members: [\n{members}    ],\n)\n")
+    name, old, new = REGISTRY_EDIT
+    edited = scratch / REGISTRY / name
+    before = edited.read_text()
+    if before.count(old) != 1:
+        raise ValueError(f"Registry edit no longer matches: {old}")
+    edited.write_text(before.replace(old, new))
+    (out / "registry").unlink()
+    registry_phase(board, out, env, toolchain, "edit", scratch, cold_parts)
 
 
 def churn_row(board, out, env, toolchain):
@@ -441,9 +438,9 @@ def collect(board, artifact_file, artifacts, toolchain):
     board.attempt("Multicore S0 counters", multicore_rows, board, out / "s0", env, artifacts,
                   budget=3600, goals=("Multicore S0",))
     if toolchain is None:
-        board.fail("Counter toolchain", "no //:hirsel-toolchain bundle: its build failed", ("Notes release", CHURN))
+        board.fail("Counter toolchain", "no //:hirsel-toolchain bundle: its build failed", ("Registry release", CHURN))
     else:
-        board.attempt("Notes release counters", notes_rows, board, out / "notes", env, toolchain,
-                      budget=3600, goals=("Notes release",))
+        board.attempt("Registry release counters", registry_rows, board, out / "registry", env, toolchain,
+                      budget=3600, goals=("Registry release",))
         board.attempt("Place churn counters", churn_row, board, out / "place-churn", env, toolchain,
                       budget=1800, goals=(CHURN,))
