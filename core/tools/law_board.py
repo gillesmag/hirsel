@@ -5,13 +5,14 @@
 reuse results by content in the shared test pass store."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import contextmanager, nullcontext
 from datetime import date
 import json
 import math
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,35 @@ STORE_LAW_RENAMES = (
 )
 OLD_REPLAY_TEST = "srtp@1/srtp/replay_reference_model"
 REPLAY_TEST = "hirsel.ai/replay_receive_laws@1/laws/replay_reference_model"
+SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+def exit_on_signal(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def temporary_scratch(prefix, parent):
+    # Defer shutdown until the directory is owned or fully removed.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, SHUTDOWN_SIGNALS)
+    try:
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as directory:
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                yield Path(directory)
+            finally:
+                signal.pthread_sigmask(signal.SIG_BLOCK, SHUTDOWN_SIGNALS)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+@contextmanager
+def package_environment(member, compiler_scratch):
+    prefix = f"hirsel-laws-{member.replace('/', '-')}-"
+    parent = os.getenv("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")
+    with temporary_scratch(prefix, parent) as scratch:
+        cache = (compiler_scratch or scratch) / "cache"
+        yield os.environ | {"TMPDIR": str(scratch), "XDG_CACHE_HOME": str(cache)}
 
 
 def members(compiler):
@@ -236,7 +266,7 @@ def sdk_count_row(stdout, error=None):
     return row | ({"reason": error} if error else {"status": "ok"})
 
 
-def run_sdk_counts(compiler, logs):
+def run_sdk_counts(compiler, logs, env, compiler_scratch):
     output = logs / "sdk-packed.stdout"
     error = None
     try:
@@ -245,25 +275,30 @@ def run_sdk_counts(compiler, logs):
         artifacts = json.loads(targets)
         runtime, node, *tarballs = [ROOT / artifacts["root" + target] for target in SDK_INPUTS]
         with output.open("w") as stdout:
-            sdk_package.check(ROOT, compiler, runtime, node, tarballs, packed_stdout=stdout)
+            store = compiler_scratch / "sdk" if compiler_scratch is not None else None
+            sdk_package.check(ROOT, compiler, runtime, node, tarballs, packed_stdout=stdout,
+                              env=env, store=store)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as problem:
         print(f"Packed SDK check failed: {problem}", file=sys.stderr)
         error = "packed SDK check failed. See the nightly log."
     return sdk_count_row(output.read_text() if output.is_file() else "", error)
 
 
-def run_durable_counts(compiler, logs, env, scratch):
+def run_durable_counts(compiler, logs, compiler_scratch):
     cases = {}
     problems = []
     for package, expected in S4_DURABLE.items():
         output = logs / f"durable-{package}.json"
-        command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core", "--backend", "cranelift",
-                   "--json", "--rerun", "--test-timeout", "300", "--store", scratch / package]
-        for case in expected:
-            command += ["--exact", case]
         try:
-            with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
-                status = subprocess.run(command, cwd=ROOT, env=env, stdout=stdout, stderr=stderr).returncode
+            with package_environment(package, compiler_scratch) as env:
+                scratch = compiler_scratch or Path(env["TMPDIR"])
+                command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core",
+                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300",
+                           "--store", scratch / package]
+                for case in expected:
+                    command += ["--exact", case]
+                with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
+                    status = subprocess.run(command, cwd=ROOT, env=env, stdout=stdout, stderr=stderr).returncode
             tests = json.loads(output.read_text())["tests"]
             if (status not in (0, 1) or sorted(test["definition"] for test in tests) != sorted(expected)
                     or status != int(any(test.get("passed") is not True for test in tests))):
@@ -343,12 +378,16 @@ def run_transfer_counts(compiler, logs, env, scratch):
     return transfer_count_row(output.read_text() if output.is_file() else "", error)
 
 
-def collect_s4(compiler, logs, env, scratch):
+def collect_s4(compiler, logs, compiler_scratch):
     logs.mkdir(parents=True)
+    with package_environment("transfer", compiler_scratch) as env:
+        transfer = run_transfer_counts(compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]))
+    with package_environment("sdk", compiler_scratch) as env:
+        sdk = run_sdk_counts(compiler, logs, env, compiler_scratch)
     rows = {
-        "transfer/body": run_transfer_counts(compiler, logs, env, scratch),
-        "sdk/steady/one": run_sdk_counts(compiler, logs),
-        "durable/retry": run_durable_counts(compiler, logs, env, scratch),
+        "transfer/body": transfer,
+        "sdk/steady/one": sdk,
+        "durable/retry": run_durable_counts(compiler, logs, compiler_scratch),
     }
     (logs / "counts.json").write_text(json.dumps(rows, indent=2) + "\n")
 
@@ -377,27 +416,25 @@ def main():
         commit = subprocess.check_output(
             ["git", "rev-parse", "--verify", f"{args.commit}^{{commit}}"], cwd=ROOT, text=True,
         ).strip()
+    builds = nullcontext()
+    if args.compiler_scratch is not None:
+        builds = temporary_scratch("hirsel-law-builds-", args.compiler_scratch.absolute())
     status = 0
-    with ExitStack() as stack:
-        temp = stack.enter_context(tempfile.TemporaryDirectory(
-            prefix="hirsel-laws-", dir=os.getenv("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")))
-        compiler_scratch = None
-        if args.compiler_scratch is not None:
-            compiler_scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(
-                prefix="hirsel-law-builds-", dir=args.compiler_scratch.absolute())))
-        cache = (compiler_scratch or Path(temp)) / "cache"
-        env = os.environ | {"TMPDIR": temp, "XDG_CACHE_HOME": str(cache)}
+    with builds as compiler_scratch:
         if args.mode == "s4":
-            collect_s4(args.compiler, args.logs, env, compiler_scratch or Path(temp))
+            collect_s4(args.compiler, args.logs, compiler_scratch)
             return 0
         selected = lock_packages(args.compiler) if args.mode == "check" else members(args.compiler)
         if args.mode == "check":
             print(f"laws check: {len(selected)} package(s)", flush=True)
         replay_row = moved_replay_row(commit, selected) if args.mode == "nightly" else None
         for member in selected:
-            status |= int(run_package(args, member, env, commit, compiler_scratch, replay_row) != 0)
+            with package_environment(member, compiler_scratch) as env:
+                status |= int(run_package(args, member, env, commit, compiler_scratch, replay_row) != 0)
     return status
 
 
 if __name__ == "__main__":
+    for signum in SHUTDOWN_SIGNALS:
+        signal.signal(signum, exit_on_signal)
     sys.exit(main())

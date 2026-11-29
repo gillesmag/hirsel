@@ -10,20 +10,21 @@ import tempfile
 SELECTOR = 'sdk.client:packed_consumer'
 
 
-def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=None):
+def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=None, env=None, store=None):
     sdk = root / 'sdk/client'
     fixture = sdk / 'tests/packed_consumer.hirsel'
     node = node_dist / 'bin/node'
-    env = os.environ.copy()
-    env.pop('NODE_PATH', None)
-    env.pop('NODE_OPTIONS', None)
-    env['PATH'] = str(node.parent) + os.pathsep + env.get('PATH', os.defpath)
+    node_env = dict(os.environ if env is None else env)
+    node_env.pop('NODE_PATH', None)
+    node_env.pop('NODE_OPTIONS', None)
+    node_env['PATH'] = str(node.parent) + os.pathsep + node_env.get('PATH', os.defpath)
 
-    with tempfile.TemporaryDirectory(prefix='hirsel-sdk-package-') as directory:
+    tmpdir = None if env is None else env.get('TMPDIR')
+    with tempfile.TemporaryDirectory(prefix='hirsel-sdk-package-', dir=tmpdir) as directory:
         work = Path(directory)
         npm_home = work / 'npm-home'
         npm_home.mkdir()
-        npm_env = dict(env, HOME=str(npm_home))
+        npm_env = dict(node_env, HOME=str(npm_home))
         npm = [node, node_dist / 'lib/node_modules/npm/bin/npm-cli.js', '--offline',
                '--no-update-notifier', '--cache', work / 'npm-cache']
         publisher = work / 'publisher'
@@ -75,10 +76,10 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
                         '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
                         '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
-                        '--store', work / 'store', '-o', executable], cwd=work, check=True)
+                        '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
         subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
-                       cwd=work, check=True)
-        (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work))
+                       cwd=work, env=env, check=True)
+        (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
         shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
         example = 'subscription-cache.ts'
         shutil.copyfile(fixture.with_name(example), consumer / example)
@@ -87,16 +88,16 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
         subprocess.run([*isolated_node, consumer / 'node_modules/typescript/bin/tsc', '--noEmit',
                         '--strict', '--module', 'NodeNext', '--target', 'ES2022',
                         '--allowImportingTsExtensions', 'consumer.ts'],
-                       cwd=consumer, env=env, check=True)
+                       cwd=consumer, env=node_env, check=True)
         subprocess.run([*isolated_node, f'--allow-fs-write={consumer}', 'consumer.ts'],
-                       cwd=consumer, env=env, stdout=packed_stdout, check=True)
+                       cwd=consumer, env=node_env, stdout=packed_stdout, check=True)
 
         standalone = work / 'standalone'
         standalone.mkdir()
         shutil.copyfile(consumer / 'package.json', standalone / 'package.json')
         shutil.copyfile(consumer / example, standalone / example)
         subprocess.run([compiler, 'sdk', 'ts', executable, '--output', standalone / 'generated'],
-                       cwd=work, check=True)
+                       cwd=work, env=env, check=True)
         def contents(directory):
             return {p.name: p.read_bytes() for p in directory.iterdir()}
         if contents(consumer / 'generated') != contents(standalone / 'generated'):
@@ -114,11 +115,11 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
                         '--strict', '--module', 'NodeNext', '--target', 'ES2022',
                         '--rewriteRelativeImportExtensions', '--outDir', compiled,
                         'consumer.ts', 'generated/place.ts'],
-                       cwd=standalone, env=env, check=True)
+                       cwd=standalone, env=node_env, check=True)
         for module in (standalone / 'generated').glob('*.js'):
             shutil.copyfile(module, compiled / 'generated' / module.name)
         shutil.copyfile(fixture.with_name('open-place.js'), compiled / 'open-place.js')
-        subprocess.run([*standalone_node, 'open-place.js'], cwd=compiled, env=env, check=True)
+        subprocess.run([*standalone_node, 'open-place.js'], cwd=compiled, env=node_env, check=True)
         shutil.copyfile(consumer / 'payload.bin', compiled / 'payload.bin')
         subprocess.run([*standalone_node, 'consumer.js'],
-                       cwd=compiled, env=env, check=True)
+                       cwd=compiled, env=node_env, check=True)
