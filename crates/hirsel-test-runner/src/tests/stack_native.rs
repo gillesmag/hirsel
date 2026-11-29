@@ -135,7 +135,7 @@ fn sends(tasks: Tasks) -> Result[(), Exit] waits {
     for optimize in [false, true] {
         options.optimize = optimize;
         options.output = dir.path().join(format!("sends-{optimize}"));
-        match product.run_test(&entry, &options) {
+        match TestProduct(&product).run_test(&entry, &options) {
             Err(error) => {
                 let error = error.to_string();
                 assert!(
@@ -172,7 +172,7 @@ fn fail17_stack_laws(backend: Backend) {
     }
     task_input_frame_ceiling(backend);
     let dir = tempfile::tempdir().unwrap();
-    let laws = include_str!("../../../core/front/cases/rules/FAIL-17-stack.hirsel");
+    let laws = include_str!("../../../../core/front/cases/rules/FAIL-17-stack.hirsel");
     // The corpus's refused frame is the build-time law; these runs exclude it.
     let laws = &laws[..laws.find("// A frame of two 2 MiB locals").unwrap()];
     let source = format!("{laws}{FAIL17_TESTS}");
@@ -211,7 +211,9 @@ fn fail17_stack_laws(backend: Backend) {
             });
             options.root_limit = limit;
             options.output = dir.path().join(format!("{name}-{optimize}"));
-            let outcome = product.run_test(&test(name), &options).unwrap();
+            let outcome = TestProduct(&product)
+                .run_test(&test(name), &options)
+                .unwrap();
             let stderr = String::from_utf8_lossy(&outcome.output.stderr);
             assert_eq!(
                 outcome.output.status.code(),

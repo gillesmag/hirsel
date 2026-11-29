@@ -46,7 +46,7 @@ fn run_compiler_request(
     streams: Option<[std::fs::File; 2]>,
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
-    capture: Option<&mut Option<hirsel_core_driver::test_run::Snapshot>>,
+    capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
     dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let historical = capture.is_some();
@@ -84,7 +84,7 @@ fn run_compiler_request(
     let flags = CompilerFlags::read(
         invocation.options,
         inspect_library.is_some(),
-        hirsel_core_driver::TestCache::default_root(),
+        hirsel_test_runner::test_run::TestCache::default_root(),
         command,
     )?;
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
@@ -155,7 +155,7 @@ fn run_compiler_request(
     use hirsel_core_driver::installation::{Flavour, Observation};
     let law_baseline = law_baseline
         .as_deref()
-        .map(hirsel_core_driver::law_lock::Baseline::read)
+        .map(hirsel_test_runner::law_lock::Baseline::read)
         .transpose()?;
     test_laws |= test_write_laws || law_baseline.is_some();
     let test_coverage = coverage.on();
@@ -677,7 +677,7 @@ fn run_compiler_request(
     let selected_entry = request.entry.clone();
     request.capture_sources()?;
     let law_files = (static_laws || test_write_laws)
-        .then(|| hirsel_core_driver::law_lock::test_files(&request));
+        .then(|| hirsel_test_runner::law_lock::test_files(&request));
     let law_directory = &vector
         .map(Path::to_owned)
         .or(package_root)
@@ -685,7 +685,7 @@ fn run_compiler_request(
         .unwrap_or_default();
     let static_check = (command == "laws check")
         .then(|| {
-            hirsel_core_driver::law_lock::StaticCheck::read(
+            hirsel_test_runner::law_lock::StaticCheck::read(
                 hirsel_compiler_id::IDENTITY,
                 &request,
                 law_directory,
@@ -700,7 +700,7 @@ fn run_compiler_request(
         .transpose()?;
     if let Some(exit) = static_check
         .as_ref()
-        .and_then(hirsel_core_driver::law_lock::StaticCheck::answer_cached)
+        .and_then(hirsel_test_runner::law_lock::StaticCheck::answer_cached)
     {
         return conclude(Outcome::Exit(exit));
     }
@@ -952,7 +952,7 @@ fn run_compiler_request(
         .as_ref()
         .map_or_else(|| product.accepted(), |r| r.accepted());
     if static_laws && accepted {
-        let exit = hirsel_core_driver::law_lock::answer_static(
+        let exit = hirsel_test_runner::law_lock::answer_static(
             &product,
             test_owner.as_ref(),
             law_files.as_ref().unwrap(),
@@ -969,7 +969,7 @@ fn run_compiler_request(
     let native_options = if native_command && accepted {
         let mut options = prepared.expect("a native command prepares its options")?;
         if test_coverage {
-            options.coverage = Some(hirsel_core_driver::test_run::Session::scope(&product));
+            options.coverage = Some(hirsel_test_runner::test_run::Session::scope(&product));
         }
         if options.logical_charge_report.is_some() {
             eprintln!(

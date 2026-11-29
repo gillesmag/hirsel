@@ -2,7 +2,7 @@
 /// after it is inherited at its own sparse descriptor.
 #[test]
 fn two_dir_grants_pass_relative_and_inherited_directories() {
-    crate::openat2_required::require();
+    hirsel_test_platform::openat2_required::require();
     let dir = tempfile::tempdir().unwrap();
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
@@ -41,6 +41,6 @@ fn two_dirs(private: Dir, outside: Dir) -> Result[(), ()] waits {
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.directories = vec![".".into(), outside.to_str().unwrap().into()];
     options.grant_mask = 1 << grant_kind("Dir").unwrap();
-    let outcome = product.run_test(&test, &options).unwrap();
+    let outcome = TestProduct(&product).run_test(&test, &options).unwrap();
     assert!(outcome.passed(), "{outcome:?}");
 }

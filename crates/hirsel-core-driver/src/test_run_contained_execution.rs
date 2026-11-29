@@ -455,8 +455,8 @@ fn contained_tests_record_and_replay() {
     law.write("wasm_laws/main.hirsel", CONTAINED_REPLAY);
     let execution = ContainedExecution::new(&law);
     let record = match &execution.runner {
-        crate::Runner::Native => env_record_runtime(),
-        crate::Runner::Qemu { .. } => {
+        hirsel_test_runner::test_run::Runner::Native => env_record_runtime(),
+        hirsel_test_runner::test_run::Runner::Qemu { .. } => {
             PathBuf::from(std::env::var_os("HIRSEL_CONTAINED_RECORD_RUNTIME").unwrap())
         }
     };
@@ -485,7 +485,8 @@ fn contained_tests_record_and_replay() {
         .chain(execution.link_args(runtime))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-        if let crate::Runner::Qemu { emulator, sysroot } = &execution.runner {
+        if let hirsel_test_runner::test_run::Runner::Qemu { emulator, sysroot } = &execution.runner
+        {
             argv.extend(
                 [
                     "--emulator",

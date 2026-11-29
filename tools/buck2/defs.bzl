@@ -1325,7 +1325,7 @@ def _hirsel_exec_helpers(archive):
     _exec_helpers(name = "hirsel-exec-helpers", archives = archives, visibility = ["PUBLIC"])
     _exec_helpers(name = "hirsel-exec-helpers-host", archives = {HOST_TRIPLE: archives[HOST_TRIPLE]})
 
-def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = []):
+def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = False, harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = [], included_pool = []):
     harness = harness or owner + "-unittest"
     cwd = cwd or "crates/" + owner
     if files_env == None:
@@ -1408,7 +1408,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
     if cases or included:
         _suite(name = name + "-openat2", tests = host_targets + [target + "-openat2" for target in included],
                labels = ["local-execution", "requires-openat2"])
-    _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included)
+    _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included + included_pool)
 
 def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, host_bundle = False, driver_companion = None):
     gate = name

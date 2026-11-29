@@ -476,7 +476,7 @@ fn emit_release_image(
         .keys()
         .filter(|f| joined.functions[f.index()].body.is_some())
         .count();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     if let Some(pass) = super::RELEASE_PASS.get() {
         pass(&mut joined);
     }

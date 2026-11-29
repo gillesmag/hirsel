@@ -17,7 +17,7 @@ impl Table {
         identity: &Identity,
         own: Option<ContentHash>,
         body: ContentHash,
-        pass: &Arc<crate::test_run::PassFacts>,
+        pass: &Arc<crate::test_inputs::PassFacts>,
         location: crate::instances::Location,
         object: Bare,
         debug: Option<Bare>,

@@ -179,24 +179,24 @@ fn signature_identity(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Header {
+pub struct Header {
     /// The signature as readers depend on it (`signature_identity`).
-    pub(crate) digest: ContentHash,
+    pub digest: ContentHash,
     /// The item's source bytes from its first token to its last
     /// (`body_identity`), the body key's `body`.
     source: ContentHash,
     // Publication preserves definition IDs, and requests append to that index.
     // Signature dependencies are already resolved by the producing request.
-    pub(crate) reads: Vec<DefinitionId>,
-    pub(crate) body_reads: Vec<DefinitionId>,
+    pub reads: Vec<DefinitionId>,
+    pub body_reads: Vec<DefinitionId>,
     /// The `body_reads` that only a contextual constructor's candidate set
     /// put there: no body name resolves to them directly.
-    pub(crate) body_candidates: Vec<DefinitionId>,
+    pub body_candidates: Vec<DefinitionId>,
     pub(crate) has_body: bool,
     pub(crate) header_end: u32,
     pub(crate) site: Site,
     /// The item's module, its file and its ordinal in that file.
-    pub(crate) anchor: (ModuleId, SourceId, u32),
+    pub anchor: (ModuleId, SourceId, u32),
 }
 /// Numeric signature rows are separate from the path index. Already resolved
 /// dependencies demand a row directly, without re-encoding its canonical path.

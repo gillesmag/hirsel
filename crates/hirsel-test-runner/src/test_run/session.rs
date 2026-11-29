@@ -9,9 +9,9 @@ use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
 use super::snapshot::{Snapshot, TestPlan};
 use super::{LawReport, RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
-use crate::meter::Meter;
 use crate::property_corpus::{self, Corpus, SavedEntry};
-use crate::{CheckProduct, NativeOptions, NativeStop};
+use hirsel_core_driver::Meter;
+use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use std::collections::BTreeMap;
 use std::io;
@@ -169,13 +169,17 @@ impl Unit {
             (Phase::Start(options), None) => {
                 let options = options?;
                 if cx.replay {
-                    let (spec, recording) =
-                        product.replay_record(test, &options, cx.runner, cx.laws, cx.timeout)?;
+                    let (spec, recording) = super::TestProduct(product)
+                        .replay_record(test, &options, cx.runner, cx.laws, cx.timeout)?;
                     self.phase = Phase::Record(recording);
                     return Ok(Ok(spec));
                 }
                 if let Some(corpus) = cx.corpus {
-                    corpus.check_grants(&product.granted(test, &options).directories)?;
+                    corpus.check_grants(
+                        &super::TestProduct(product)
+                            .granted(test, &options)
+                            .directories,
+                    )?;
                     return match corpus.read(test)? {
                         SavedEntry::Missing => {
                             self.search(product, cx, options, false, Duration::ZERO)
@@ -215,7 +219,7 @@ impl Unit {
                 {
                     return Ok(Err((outcome, Source::Cached)));
                 }
-                match product.test_launch(
+                match super::TestProduct(product).test_launch(
                     test,
                     &options,
                     cx.runner,
@@ -235,7 +239,7 @@ impl Unit {
             }
             (Phase::Run, Some(outcome)) => done(outcome),
             (Phase::Record(recording), Some(record)) => {
-                match product
+                match super::TestProduct(product)
                     .replay_after_record(test, &recording, record, cx.runner, cx.timeout)?
                 {
                     Ok(outcome) => done(outcome),
@@ -336,7 +340,7 @@ fn corpus_launch(
     seed: Option<u64>,
     input: &str,
 ) -> Result<(LaunchSpec, PathBuf), NativeStop> {
-    let TestLaunch::Run(mut spec, executable) = product.test_launch(
+    let TestLaunch::Run(mut spec, executable) = super::TestProduct(product).test_launch(
         test,
         options,
         cx.runner,
@@ -386,7 +390,7 @@ pub struct Prepare {
     pub json: bool,
     pub meter: Meter,
     pub metrics: Option<PathBuf>,
-    pub output: Option<crate::store::Scratch>,
+    pub output: Option<hirsel_core_driver::store::Scratch>,
 }
 
 /// A `hirsel test` request between its check and its exit status.
@@ -421,7 +425,7 @@ pub struct TestSession {
     meter: Meter,
     metrics: Option<PathBuf>,
     /// Where the request's tests are built; removed with the session.
-    _output: Option<crate::store::Scratch>,
+    _output: Option<hirsel_core_driver::store::Scratch>,
 }
 
 impl TestSession {
@@ -455,7 +459,7 @@ impl TestSession {
                     *replay,
                 );
                 exclusive.push(configured.as_ref().is_ok_and(|test_options| {
-                    product.test_needs_exclusive_run(test, test_options)
+                    super::TestProduct(product).test_needs_exclusive_run(test, test_options)
                 }));
                 units.push(Unit::new(test.clone(), seed, configured));
             }
@@ -812,7 +816,7 @@ pub(super) fn configure(
     if corpus {
         grant_env(property_corpus::ENV);
     }
-    if let Some(Ok(decl)) = product.test_entries.get(test) {
+    if let Some(Ok(decl)) = product.test_entry(test) {
         let exec = decl
             .parameters
             .iter()
@@ -822,9 +826,9 @@ pub(super) fn configure(
             // Every grant this test's command line does not approve,
             // Exec then Foreign, each in parameter order.
             let mut refusals = Vec::new();
-            for grant in test_options.exec_grants.iter().take(exec) {
+            for grant in test_options.exec_grants().iter().take(exec) {
                 if !options
-                    .exec_grants
+                    .exec_grants()
                     .iter()
                     .any(|approved| approved.request.text() == grant.request.text())
                 {
@@ -837,7 +841,7 @@ pub(super) fn configure(
                 );
                 // A contained interface needs no command-line approval (FFI-14).
                 let approved = options.foreign_grants.contains(interface)
-                    || crate::foreign_archive::contained::names(product, interface);
+                    || product.contains_foreign_module(interface);
                 if (!test_options.foreign_grants.contains(interface) || !approved)
                     && !refusals.contains(&refusal)
                 {
@@ -847,7 +851,7 @@ pub(super) fn configure(
             if !refusals.is_empty() {
                 return Err(NativeStop::Entry(refusals.join("\n")));
             }
-            for grant in test_options.exec_grants.iter_mut().take(exec) {
+            for grant in test_options.exec_grants_mut().iter_mut().take(exec) {
                 grant.workdir = Some(std::env::current_dir()?);
                 grant.seal_policy().map_err(NativeStop::Entry)?;
             }

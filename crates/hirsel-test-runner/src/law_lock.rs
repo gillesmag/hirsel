@@ -2,7 +2,7 @@
 //! source graph and the manifest's test launches without executing a test.
 
 use crate::test_run::{LawReport, LawRow};
-use crate::{CheckProduct, NativeOptions};
+use hirsel_core_driver::{CheckProduct, NativeOptions};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_syntax::Item;
 use hirsel_pkg::package_dir::TestRuns;
@@ -20,7 +20,7 @@ const HEADER: &str = "hirsel.laws 1";
 
 pub type TestFiles = BTreeSet<(PackageId, String)>;
 
-pub fn test_files(request: &crate::CheckRequest) -> TestFiles {
+pub fn test_files(request: &hirsel_core_driver::CheckRequest) -> TestFiles {
     request
         .inputs
         .packages
@@ -69,17 +69,17 @@ impl Inventory {
             product.compiler,
             String::new(),
             Default::default(),
-            crate::Link::Driver(Default::default()),
+            hirsel_core_driver::Link::Driver(Default::default()),
             Default::default(),
         );
         let mut result = BTreeMap::new();
         for test in tests {
             let (source, signatures) = definition_inputs(product, test, files)?;
             let mut run = options.for_test(runs, test);
-            if let Some(Ok(entry)) = product.test_entries.get(test) {
+            if let Some(Ok(entry)) = product.test_entry(test) {
                 crate::test_run::grant_parameters(entry, &mut run);
             }
-            let header = product.headers.get(test).ok_or_else(|| missing(test))?;
+            let header = product.source_header(test).ok_or_else(|| missing(test))?;
             let item = source_item(product, header).ok_or_else(|| missing(test))?;
             let docs = &item.text[item.range.owned.start as usize..item.file_offset as usize];
             let field = |name| {
@@ -95,7 +95,7 @@ impl Inventory {
                 }
             };
             let (limit, mask, net, credentials, env, dirs, foreign, (exec, loaders), ..) =
-                crate::native_entry::policy(&run);
+                hirsel_core_driver::native_entry::policy(&run);
             // A test's existing observations depend only on the grants it receives.
             let config = if loaders.is_empty() {
                 serde_json::to_string(&(limit, mask, net, credentials, env, dirs, foreign, exec))
@@ -131,7 +131,10 @@ fn missing(test: &DefPath) -> io::Error {
     io::Error::other(format!("law source is missing for {test}"))
 }
 
-fn source_item<'a>(product: &'a CheckProduct, header: &crate::reuse::Header) -> Option<Item<'a>> {
+fn source_item<'a>(
+    product: &'a CheckProduct,
+    header: &hirsel_core_driver::Header,
+) -> Option<Item<'a>> {
     let (_, source, item) = header.anchor;
     let file = product.files.iter().find(|file| file.file == source)?;
     Some(file.syntax.item(item as usize))
@@ -142,7 +145,9 @@ fn definition_inputs(
     test: &DefPath,
     files: &TestFiles,
 ) -> io::Result<(String, String)> {
-    let root = product.headers.id(test).ok_or_else(|| missing(test))?;
+    let root = product
+        .source_header_id(test)
+        .ok_or_else(|| missing(test))?;
     let mut seen = BTreeSet::new();
     let mut pending = vec![root];
     let mut source = BTreeMap::new();
@@ -152,10 +157,10 @@ fn definition_inputs(
             continue;
         }
         let path = product.index.definition_path(id);
-        let Some(header) = product.headers.row(id) else {
+        let Some(header) = product.source_header_row(id) else {
             continue;
         };
-        let test_source = id == root || product.test_entries.contains_key(&path) || {
+        let test_source = id == root || product.test_entry(&path).is_some() || {
             let (_, src, _) = header.anchor;
             product
                 .files
@@ -219,7 +224,7 @@ fn resolved_constructors(
     check
         .constructor_types
         .iter()
-        .map(|ty| product.headers.id(ty))
+        .map(|ty| product.source_header_id(ty))
         .collect()
 }
 
@@ -251,7 +256,7 @@ fn without_docs(item: &Item<'_>) -> String {
 /// A source function's `src` (docs/coverage.md, "The site map"): the short
 /// hash of its source without doc comments, framed by its length.
 pub(crate) fn function_src(product: &CheckProduct, path: &DefPath) -> Option<String> {
-    let header = product.headers.row(product.headers.id(path)?)?;
+    let header = product.source_header_row(product.source_header_id(path)?)?;
     let mut src = Sha256::new();
     part(
         &mut src,
@@ -402,7 +407,7 @@ impl Lock {
 
 fn check_key(
     compiler: hirsel_core_ids::CompilerIdentity,
-    request: &crate::CheckRequest,
+    request: &hirsel_core_driver::CheckRequest,
     library: Option<ContentHash>,
     runs: &TestRuns,
     lock: &Lock,
@@ -447,7 +452,7 @@ fn check_key(
         .iter()
         .map(|(name, line)| (name, &line.columns))
         .collect::<Vec<_>>();
-    crate::native::key(
+    hirsel_core_driver::native::key(
         "hirsel.law-static-check.v2",
         &(
             compiler.0,
@@ -469,20 +474,20 @@ fn report_differences(differences: &[String]) -> i32 {
 
 pub struct StaticCheck {
     lock: Lock,
-    memo: Option<(crate::TestCache, ContentHash)>,
+    memo: Option<(crate::test_run::TestCache, ContentHash)>,
 }
 
 impl StaticCheck {
     pub fn read(
         compiler: hirsel_core_ids::CompilerIdentity,
-        request: &crate::CheckRequest,
+        request: &hirsel_core_driver::CheckRequest,
         directory: &Path,
         pass_store: &Path,
         runs: &TestRuns,
         library: Option<ContentHash>,
     ) -> io::Result<Self> {
         let lock = read(directory)?;
-        let memo = crate::TestCache::open(pass_store).and_then(|cache| {
+        let memo = crate::test_run::TestCache::open(pass_store).and_then(|cache| {
             let key = check_key(compiler, request, library, runs, &lock).ok()?;
             Some((cache, key))
         });

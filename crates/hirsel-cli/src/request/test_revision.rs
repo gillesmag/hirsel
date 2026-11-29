@@ -1,7 +1,7 @@
 //! Compare against captured source inputs without editing the caller's checkout.
 use super::Outcome;
 use super::{Opt, OutputKind, PackageInput, Request, run_compiler_request};
-use hirsel_core_driver::test_run::Snapshot;
+use hirsel_test_runner::test_run::Snapshot;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,7 +35,7 @@ pub(super) fn baseline(
 ) -> Result<Snapshot, Box<dyn Error>> {
     if let Ok(digest) = hirsel_core_driver::native::recipe_build::parse_root(
         base.strip_prefix("sha256:").unwrap_or(base),
-    ) && let Some(snapshot) = hirsel_core_driver::TestCache::read_only(pass_store)
+    ) && let Some(snapshot) = hirsel_test_runner::test_run::TestCache::read_only(pass_store)
         .and_then(|cache| Snapshot::load(&cache, digest))
     {
         return Ok(snapshot);

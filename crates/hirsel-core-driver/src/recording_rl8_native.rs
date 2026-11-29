@@ -445,7 +445,7 @@ fn rl8_take_positions_natively() {
             let program = product.build(&entry, &options).unwrap().executable;
             let path = dir.path().join(format!("rl8-{backend:?}.tape"));
             // A run that waits on a held arrival never ends: bound it.
-            let (run, expired) = crate::test_run::capture(
+            let (run, expired) = hirsel_test_runner::test_run::capture(
                 Command::new(&program).env("HIRSEL_RECORD", &path),
                 Some(std::time::Duration::from_secs(60)),
             )

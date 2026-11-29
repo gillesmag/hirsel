@@ -1,0 +1,31 @@
+use super::{RunCoverage, Session, TestProduct};
+use hirsel_core_driver::{
+    Backend, CheckProduct, CheckRequest, Driver, Meter, NativeOptions, NativeStop, Store, encode,
+    package,
+};
+use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_resolve::PackageManifest;
+use hirsel_native_fixtures::PackageLaw;
+use hirsel_pkg::grant::kind as grant_kind;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
+    hirsel_core_driver::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir)
+}
+
+fn source_request(source: &str, dir: &Path) -> CheckRequest {
+    hirsel_core_driver::test_fixtures::source_request(
+        hirsel_driver_fixtures::native_source_inputs(source, dir),
+        dir,
+    )
+}
+
+include!("native.rs");
+include!("pass_native.rs");
+include!("coverage_native.rs");
+include!("coverage_tool.rs");
+include!("slots_native.rs");
+include!("stack_native.rs");

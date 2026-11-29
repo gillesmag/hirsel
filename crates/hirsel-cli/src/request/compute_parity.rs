@@ -4,11 +4,10 @@ use hirsel_core_contained::{
     compute_run::{Guest, Outcome as WasmOutcome},
     wasmtime::{Engine, Module, Trap},
 };
-use hirsel_core_driver::{
-    Driver, Meter, NativeOptions, Runner, host::HOST_TARGET, installation::Flavour,
-};
+use hirsel_core_driver::{Driver, Meter, NativeOptions, host::HOST_TARGET, installation::Flavour};
 use hirsel_core_ids::{DefPath, hex};
 use hirsel_pkg::package_lock::Mode;
+use hirsel_test_runner::test_run::Runner;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},

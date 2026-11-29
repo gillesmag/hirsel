@@ -20,7 +20,6 @@ comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
-base64 = "=0.23.1"
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
@@ -65,7 +64,9 @@ tempfile = "3"
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 
 [dev-dependencies]
+base64 = "=0.23.1"
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
+hirsel-test-runner = { path = "../hirsel-test-runner" }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "=0.17.14"

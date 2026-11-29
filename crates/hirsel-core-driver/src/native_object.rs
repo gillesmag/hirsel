@@ -217,7 +217,7 @@ pub(crate) struct Instance {
     pub own: Option<ContentHash>,
     /// The module's PROG-10 body hash, which a hit's revision reads.
     pub body: ContentHash,
-    pub pass: std::sync::Arc<crate::test_run::PassFacts>,
+    pub pass: std::sync::Arc<crate::test_inputs::PassFacts>,
     /// The digest of the encoded environment the key was made with.
     pub env: ContentHash,
     pub object: Bare,
@@ -328,7 +328,7 @@ mod tests {
             identity: hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core(name)),
             own: None,
             body: ContentHash::of_bytes(b"body"),
-            pass: std::sync::Arc::new(crate::test_run::PassFacts::of(
+            pass: std::sync::Arc::new(crate::test_inputs::PassFacts::of(
                 &hirsel_core_ir::Module::default(),
             )),
             env: ContentHash::of_bytes(b"env"),

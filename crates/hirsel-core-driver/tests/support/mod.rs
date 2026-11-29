@@ -1,6 +1,26 @@
 //! Typed inputs shared by driver unit tests and CLI integration fixtures.
 pub mod admission;
 
+/// Run one fixture with an extra pass after release optimization.
+pub fn with_release_pass<T>(pass: fn(&mut hirsel_core_ir::Module), run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<fn(&mut hirsel_core_ir::Module)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::native::RELEASE_PASS.set(self.0);
+        }
+    }
+    let _restore = Restore(crate::native::RELEASE_PASS.replace(Some(pass)));
+    run()
+}
+
+/// Observe the actual toolchain while selecting a different target for emission.
+pub fn select_mismatched_target(options: &mut NativeOptions, target: &str) -> std::io::Result<()> {
+    let inputs = crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?;
+    options.observed = Some(std::sync::Arc::new(inputs));
+    options.target = target.to_owned();
+    Ok(())
+}
+
 use crate::{Backend, Link, NativeOptions};
 use hirsel_core_ids::CompilerIdentity;
 use std::path::{Path, PathBuf};

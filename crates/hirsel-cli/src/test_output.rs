@@ -1,7 +1,10 @@
-use hirsel_core_driver::{
-    NativeStop, TestOutcome,
+use hirsel_core_driver::NativeStop;
+use hirsel_test_runner::{
     coverage::Report,
-    test_run::session::{Reporter, Summary},
+    test_run::{
+        TestOutcome,
+        session::{Reporter, Summary},
+    },
 };
 use std::io::{self, Write};
 
@@ -29,7 +32,7 @@ impl Reporter for Output {
         let mut reason = if outcome.timed_out {
             "execution timed out".to_owned()
         } else {
-            hirsel_core_driver::test_run::outcome_text(outcome.output.status)
+            hirsel_test_runner::test_run::outcome_text(outcome.output.status)
         };
         if !outcome.output.stderr.is_empty() {
             reason.push_str(": ");

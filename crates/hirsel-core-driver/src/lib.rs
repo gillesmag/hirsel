@@ -20,7 +20,6 @@ pub mod installation;
 #[cfg(test)]
 use hirsel_test_platform::loopback;
 pub mod product;
-pub mod property_corpus;
 mod resident_link;
 #[cfg(test)]
 mod secret_prompt_fixture;
@@ -35,13 +34,11 @@ mod check_index;
 mod check_request;
 pub use check_request::CheckRequest;
 mod comptime;
-pub mod coverage;
 pub mod executable;
 mod flow;
 pub mod host;
 mod instance_walk;
 mod instances;
-pub mod law_lock;
 pub mod native;
 pub mod native_debug;
 pub mod native_entry;
@@ -57,7 +54,7 @@ mod layers;
 pub mod reach;
 pub mod reachability;
 pub mod request_record;
-pub mod test_run;
+pub mod test_inputs;
 mod tool_inputs;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
 pub use hirsel_core_layout::OutputKind;
@@ -67,7 +64,6 @@ pub use native::{
 };
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
-pub use test_run::{Runner, Source, TestCache, TestOutcome, TestSession};
 pub mod meter;
 pub use diagnostics::{
     Applicability, AvailableMember, Diagnostic, DiagnosticCause, Edit, Fix, IncompleteDiagnostic,
@@ -87,8 +83,8 @@ use hirsel_core_resolve::{
 };
 use hirsel_core_syntax::{Symbols, SyntaxFile};
 pub use meter::{Measurements, Meter, Stage};
-pub use reuse::DefinitionKey;
 use reuse::Keys;
+pub use reuse::{DefinitionKey, Header};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

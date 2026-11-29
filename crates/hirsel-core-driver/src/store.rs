@@ -396,7 +396,8 @@ impl Store {
         }
     }
 
-    pub(crate) fn flat_reader(root: &Path) -> Self {
+    /// Open a flat record directory without creating it.
+    pub fn flat_reader(root: &Path) -> Self {
         Self::flat(root, None)
     }
 
@@ -724,11 +725,8 @@ impl Store {
         bytes.drain(..HEADER);
         Ok(Some(bytes))
     }
-    pub(crate) fn get_bounded(
-        &self,
-        key: ContentHash,
-        payload_limit: u64,
-    ) -> io::Result<Option<Vec<u8>>> {
+    /// Read and verify a record whose payload fits the supplied byte limit.
+    pub fn get_bounded(&self, key: ContentHash, payload_limit: u64) -> io::Result<Option<Vec<u8>>> {
         let limit = payload_limit.saturating_add((HEADER + TRAILER) as u64);
         Ok(self
             .checked_at(&self.path(key), true, key, Some(limit))?

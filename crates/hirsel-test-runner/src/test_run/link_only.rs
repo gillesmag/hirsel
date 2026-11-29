@@ -1,12 +1,10 @@
 //! Build the selected test executables without launching them.
-use super::{ReleaseLaunch, Runner, TestLaunch, session::configure};
-use crate::{CheckProduct, NativeOptions, NativeStop};
+use super::{ReleaseLaunch, Runner, TestLaunch, TestProduct, session::configure};
+use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::Target;
 use hirsel_pkg::package_dir::TestRuns;
-use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// A test linked while the product was held, or its published release
 /// recipe still to assemble.
@@ -25,11 +23,11 @@ pub fn stage(
 ) -> Result<Staged, NativeStop> {
     let options = configure(product, runs, options, test, false, false, false)?;
     if options.llvm_release() {
-        return product
+        return TestProduct(product)
             .publish_link_only(test, &options)
             .map(|release| Staged(Artifact::Release(release)));
     }
-    let TestLaunch::Run(_, executable) = product.test_launch(
+    let TestLaunch::Run(_, executable) = TestProduct(product).test_launch(
         test,
         &options,
         &Runner::Native,

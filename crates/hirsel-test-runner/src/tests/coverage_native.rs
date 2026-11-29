@@ -37,14 +37,15 @@ fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, b
         product.incomplete
     );
     let test = DefPath::from_full("app@1/main/waits").unwrap();
-    let mut options = NativeOptions {
-        optimize,
-        coverage: Some([package("app")].into()),
-        ..native_options(backend, dir.path())
+    let mut options = {
+        let mut configured = native_options(backend, dir.path());
+        configured.optimize = optimize;
+        configured.coverage = Some([package("app")].into());
+        configured
     };
     options.grant_mask = 1 << hirsel_pkg::grant::kind("Tasks").unwrap();
     options.root_limit = 1 << 22;
-    let outcome = product
+    let outcome = TestProduct(&product)
         .run_test(&test, &options)
         .unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
     assert!(outcome.passed(), "{outcome:?}");
@@ -124,12 +125,13 @@ fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bo
         product.incomplete
     );
     let test = DefPath::from_full("app@1/main/leaves").unwrap();
-    let options = NativeOptions {
-        optimize,
-        coverage: Some([package("app"), package("core")].into()),
-        ..native_options(backend, dir.path())
+    let options = {
+        let mut configured = native_options(backend, dir.path());
+        configured.optimize = optimize;
+        configured.coverage = Some([package("app"), package("core")].into());
+        configured
     };
-    let outcome = product
+    let outcome = TestProduct(&product)
         .run_test(&test, &options)
         .unwrap_or_else(|stop| panic!("{backend:?} {optimize}: {stop}"));
     assert!(outcome.passed(), "{outcome:?}");
@@ -202,10 +204,11 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
         product.incomplete
     );
     let test = DefPath::from_full("app@1/main/law").unwrap();
-    let mut options = NativeOptions {
-        optimize,
-        coverage: Some([package("app")].into()),
-        ..native_options(backend, dir.path())
+    let mut options = {
+        let mut configured = native_options(backend, dir.path());
+        configured.optimize = optimize;
+        configured.coverage = Some([package("app")].into());
+        configured
     };
     options.grant_mask = 1 << hirsel_pkg::grant::kind("Env").unwrap();
     options.env_patterns = hirsel_core_net::EnvPatterns::parse("WARM_INPUT");
@@ -427,14 +430,15 @@ fn reordered_blocks_refused() {
         product.incomplete
     );
     let test = DefPath::from_full("app@1/main/arms").unwrap();
-    let options = NativeOptions {
-        optimize: true,
-        coverage: Some([package("app")].into()),
-        ..native_options(Backend::Llvm, dir.path())
+    let options = {
+        let mut configured = native_options(Backend::Llvm, dir.path());
+        configured.optimize = true;
+        configured.coverage = Some([package("app")].into());
+        configured
     };
-    crate::native::RELEASE_PASS.set(Some(reorder));
-    let built = product.build(&test, &options);
-    crate::native::RELEASE_PASS.set(None);
+    let built = hirsel_core_driver::test_fixtures::with_release_pass(reorder, || {
+        product.build(&test, &options)
+    });
     match built {
         Err(NativeStop::Coverage(mismatch)) => {
             assert!(mismatch.definition.starts_with("app@1/main/"), "{mismatch}");

@@ -83,17 +83,26 @@ pub struct NativeOptions {
 }
 
 impl NativeOptions {
-    pub(crate) fn for_test(
-        &self,
-        runs: &hirsel_pkg::package_dir::TestRuns,
-        test: &DefPath,
-    ) -> Self {
+    pub fn for_test(&self, runs: &hirsel_pkg::package_dir::TestRuns, test: &DefPath) -> Self {
         let (limit, grants) = runs.for_test(test);
         let mut options = self.clone();
         options.root_limit = limit;
         options.default_place_root = None;
         options.apply_grants(grants);
         options
+    }
+
+    pub fn exec_grants(&self) -> &[hirsel_pkg::exec_binding::ExecBinding] {
+        &self.exec_grants
+    }
+
+    pub fn exec_grants_mut(&mut self) -> &mut [hirsel_pkg::exec_binding::ExecBinding] {
+        &mut self.exec_grants
+    }
+
+    pub fn limit_entry_grants(&mut self, exec: usize, loaders: usize) {
+        self.exec_grants.truncate(exec);
+        self.loader_pools.truncate(loaders);
     }
 
     pub fn apply_grants(&mut self, grants: &hirsel_pkg::package_dir::Grants) {
@@ -209,6 +218,12 @@ pub struct BuildProduct {
     /// one record per id (`docs/coverage.md`, "The site map").
     #[serde(skip)]
     pub(crate) coverage: Option<Arc<hirsel_core_ir::coverage::Fragment>>,
+}
+
+impl BuildProduct {
+    pub fn coverage(&self) -> Option<&hirsel_core_ir::coverage::Fragment> {
+        self.coverage.as_deref()
+    }
 }
 
 pub(super) fn emit_cranelift(

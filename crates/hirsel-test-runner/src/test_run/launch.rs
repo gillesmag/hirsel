@@ -251,10 +251,7 @@ fn execute(
     Ok((output, timed_out, start.elapsed()))
 }
 
-pub(crate) fn capture(
-    command: &mut Command,
-    timeout: Option<Duration>,
-) -> io::Result<(Output, bool)> {
+pub fn capture(command: &mut Command, timeout: Option<Duration>) -> io::Result<(Output, bool)> {
     let Some(timeout) = timeout else {
         return command.output().map(|output| (output, false));
     };

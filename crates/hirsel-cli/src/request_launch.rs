@@ -14,7 +14,7 @@ use std::os::{
 pub enum Outcome {
     Exit(i32),
     Launch(Launch),
-    Test(Box<hirsel_core_driver::TestSession>),
+    Test(Box<hirsel_test_runner::test_run::TestSession>),
 }
 
 /// The program a `run` or `replay` request built: its argument vector (the
@@ -56,7 +56,7 @@ impl Launch {
         if !status.success() {
             eprintln!(
                 "hirsel: main {}",
-                hirsel_core_driver::test_run::outcome_text(status)
+                hirsel_test_runner::test_run::outcome_text(status)
             );
         }
         Ok(match mode {
@@ -199,7 +199,7 @@ pub(super) fn finish(
     command: &str,
     json: bool,
     sources: &hirsel_core_driver::SourceFiles,
-    runner: &hirsel_core_driver::Runner,
+    runner: &hirsel_test_runner::test_run::Runner,
     compiler_worker: Option<PathBuf>,
     mut run_args: Vec<String>,
     record_path: Option<&str>,
@@ -355,7 +355,7 @@ pub(super) fn finish(
                 if !status.success() {
                     eprintln!(
                         "hirsel: main {}",
-                        hirsel_core_driver::test_run::outcome_text(status)
+                        hirsel_test_runner::test_run::outcome_text(status)
                     );
                 }
                 Some(if command == "run" {
@@ -458,7 +458,7 @@ pub(super) fn guest_streams() -> io::Result<[File; 2]> {
 
 fn structured_run(
     output: &Output<'_>,
-    runner: &hirsel_core_driver::Runner,
+    runner: &hirsel_test_runner::test_run::Runner,
     compiler_worker: Option<PathBuf>,
     args: &mut Vec<String>,
     record_path: Option<&str>,

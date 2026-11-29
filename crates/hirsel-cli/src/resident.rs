@@ -174,9 +174,9 @@ enum Answer {
     /// The request passed its CPU budget: why, for the client to report.
     Exceeded(String),
     /// A `test` request's session: how its units' launches may overlap.
-    Session(hirsel_core_driver::test_run::Plan),
+    Session(hirsel_test_runner::test_run::Plan),
     /// A unit's next launch, or None once it ended.
-    Test(Option<hirsel_core_driver::test_run::LaunchSpec>),
+    Test(Option<hirsel_test_runner::test_run::LaunchSpec>),
 }
 
 /// A session's client messages after its request.
@@ -185,7 +185,7 @@ enum Step {
     /// Step `unit` with the run of its last launch (None to start it).
     Unit {
         unit: usize,
-        ran: Option<Result<hirsel_core_driver::test_run::Ran, String>>,
+        ran: Option<Result<hirsel_test_runner::test_run::Ran, String>>,
     },
     /// Every unit ended: fold and answer the exit status.
     Finish,
@@ -373,7 +373,7 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
 /// then ask the server to finish. The request's exit status.
 fn drive_session(
     stream: &mut UnixStream,
-    plan: &hirsel_core_driver::test_run::Plan,
+    plan: &hirsel_test_runner::test_run::Plan,
 ) -> io::Result<i32> {
     struct Remote<'a> {
         stream: &'a mut UnixStream,
@@ -387,12 +387,12 @@ fn drive_session(
             Ok(serde_json::from_slice(&answer)?)
         }
     }
-    impl hirsel_core_driver::test_run::Steps for Remote<'_> {
+    impl hirsel_test_runner::test_run::Steps for Remote<'_> {
         fn step(
             &mut self,
             unit: usize,
-            ran: Option<Result<hirsel_core_driver::test_run::Ran, String>>,
-        ) -> io::Result<Option<hirsel_core_driver::test_run::LaunchSpec>> {
+            ran: Option<Result<hirsel_test_runner::test_run::Ran, String>>,
+        ) -> io::Result<Option<hirsel_test_runner::test_run::LaunchSpec>> {
             match self.send(&Step::Unit { unit, ran })? {
                 Answer::Test(launch) => Ok(launch),
                 Answer::Exit(code) => {
@@ -413,7 +413,7 @@ fn drive_session(
     };
     let lost =
         |error: io::Error| io::Error::other(format!("the server ended without an answer: {error}"));
-    if let Err(error) = hirsel_core_driver::test_run::drive(plan, &mut remote) {
+    if let Err(error) = hirsel_test_runner::test_run::drive(plan, &mut remote) {
         return remote.ended.ok_or_else(|| lost(error));
     }
     match remote.send(&Step::Finish).map_err(lost)? {
@@ -809,7 +809,7 @@ fn serve_requests(
 /// client's descriptors and directory, until the client finishes it or hangs
 /// up (which drops it). False when a step panicked: its client is answered
 /// 101, and the caller forgets what the session derived.
-fn serve_session(mut session: hirsel_core_driver::TestSession) -> bool {
+fn serve_session(mut session: hirsel_test_runner::test_run::TestSession) -> bool {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let Some(mut stream) = CLIENT.with_borrow_mut(Option::take) else {
         return true;

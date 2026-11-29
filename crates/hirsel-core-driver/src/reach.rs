@@ -69,7 +69,7 @@ pub(crate) struct Entry {
     pub own: Option<ContentHash>,
     /// The instance's PROG-10 body hash.
     pub body: ContentHash,
-    pub pass: Arc<crate::test_run::PassFacts>,
+    pub pass: Arc<crate::test_inputs::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -90,7 +90,7 @@ pub(crate) struct Fresh {
     pub own: Option<ContentHash>,
     /// The instance's PROG-10 body hash.
     pub body: ContentHash,
-    pub pass: Arc<crate::test_run::PassFacts>,
+    pub pass: Arc<crate::test_inputs::PassFacts>,
     pub location: Location,
     pub object: Bare,
     pub debug: Option<Bare>,
@@ -130,7 +130,7 @@ struct StoredEntry<S, H, U, Slots, Signatures, Adapters> {
     closure_hashes: H,
     own: Option<ContentHash>,
     body: ContentHash,
-    pass: Arc<crate::test_run::PassFacts>,
+    pass: Arc<crate::test_inputs::PassFacts>,
     location: Location,
     object: Bare,
     debug: Option<Bare>,

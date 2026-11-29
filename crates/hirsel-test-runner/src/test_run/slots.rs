@@ -1,5 +1,5 @@
 //! Directory and Exec-workdir grants passed to a test as inherited descriptors.
-use crate::NativeOptions;
+use hirsel_core_driver::NativeOptions;
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -33,7 +33,7 @@ impl InheritedSlots {
             }
         }
         let first = options.directories.len();
-        for (slot, grant) in options.exec_grants.iter_mut().enumerate() {
+        for (slot, grant) in options.exec_grants_mut().iter_mut().enumerate() {
             if let Some(workdir) = &mut grant.workdir
                 && inherit(workdir, first + slot).is_some()
             {

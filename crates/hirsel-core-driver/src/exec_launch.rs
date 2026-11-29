@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 impl NativeOptions {
-    pub(crate) fn with_bound_exec(&self) -> Result<Cow<'_, Self>, NativeStop> {
+    pub fn with_bound_exec(&self) -> Result<Cow<'_, Self>, NativeStop> {
         if self.exec_grants.iter().any(|grant| grant.policy.is_none()) {
             let mut bound = self.clone();
             bound.bind_exec()?;

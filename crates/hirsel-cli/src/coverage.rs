@@ -3,7 +3,7 @@
 //! maps their builds wrote, merged and reported with no compiler state.
 use crate::request::Outcome;
 use hirsel_cli_args::{CoverageOption as Opt, Request};
-use hirsel_core_driver::coverage::{
+use hirsel_test_runner::coverage::{
     Profile, Refusal, SiteMap, Targets,
     report::{Diff, Others},
 };
@@ -62,7 +62,7 @@ pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
     })
 }
 
-fn diff(base: &Path, new: &Path, json: bool) -> hirsel_core_driver::coverage::Result<()> {
+fn diff(base: &Path, new: &Path, json: bool) -> hirsel_test_runner::coverage::Result<()> {
     let diff = Diff::of(&profile(base)?, &profile(new)?);
     if json {
         println!("{}", diff.json());
@@ -83,7 +83,7 @@ fn diff(base: &Path, new: &Path, json: bool) -> hirsel_core_driver::coverage::Re
 
 /// `coverage diff PROFILE --test TEST`: the sites only the profile's other
 /// tests reached (`+`), and only TEST reached (`-`), each with its shape.
-fn others(path: &Path, test: &str, json: bool) -> hirsel_core_driver::coverage::Result<()> {
+fn others(path: &Path, test: &str, json: bool) -> hirsel_test_runner::coverage::Result<()> {
     let profile = profile(path)?;
     let parsed = crate::definition_path::parse(test);
     let others = parsed
@@ -120,7 +120,7 @@ fn others(path: &Path, test: &str, json: bool) -> hirsel_core_driver::coverage::
 /// The files `coverage merge` reads: a directory stands for every file in it,
 /// in name order, and `@LIST` for the paths LIST holds, one per line, so a
 /// campaign's thousands of raw files need not each be an argument.
-fn expand(inputs: &[String]) -> hirsel_core_driver::coverage::Result<Vec<PathBuf>> {
+fn expand(inputs: &[String]) -> hirsel_test_runner::coverage::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for input in inputs {
         if let Some(list) = input.strip_prefix('@') {
@@ -159,7 +159,7 @@ fn merge(
     targets: Option<&Path>,
     json: bool,
     output: Option<&Path>,
-) -> hirsel_core_driver::coverage::Result<()> {
+) -> hirsel_test_runner::coverage::Result<()> {
     let maps = maps
         .iter()
         .map(|path| {
@@ -168,7 +168,7 @@ fn merge(
                 SiteMap::from_json(&document(path)?).map_err(|r| at(path, r))?,
             ))
         })
-        .collect::<hirsel_core_driver::coverage::Result<Vec<_>>>()?;
+        .collect::<hirsel_test_runner::coverage::Result<Vec<_>>>()?;
     let mut merged: Option<Profile> = None;
     for path in &expand(inputs)? {
         let bytes = read(path)?;
@@ -212,7 +212,7 @@ fn raw(
     path: &Path,
     bytes: &[u8],
     maps: &[(PathBuf, SiteMap)],
-) -> hirsel_core_driver::coverage::Result<Profile> {
+) -> hirsel_test_runner::coverage::Result<Profile> {
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -240,8 +240,8 @@ fn raw(
         ));
     };
     let refused = |why: String| at(path, Refusal(why));
-    let (seed, passed) = hirsel_core_driver::test_run::header(bytes).map_err(refused)?;
-    let flags: BTreeMap<String, Vec<u8>> = hirsel_core_driver::test_run::records(bytes)
+    let (seed, passed) = hirsel_test_runner::test_run::header(bytes).map_err(refused)?;
+    let flags: BTreeMap<String, Vec<u8>> = hirsel_test_runner::test_run::records(bytes)
         .map_err(refused)?
         .into_iter()
         .map(|(id, flags)| (id.to_string(), flags))
@@ -254,15 +254,15 @@ fn raw(
         .0)
 }
 
-fn profile(path: &Path) -> hirsel_core_driver::coverage::Result<Profile> {
+fn profile(path: &Path) -> hirsel_test_runner::coverage::Result<Profile> {
     Profile::from_json(&document(path)?).map_err(|r| at(path, r))
 }
 
-fn document(path: &Path) -> hirsel_core_driver::coverage::Result<Value> {
+fn document(path: &Path) -> hirsel_test_runner::coverage::Result<Value> {
     serde_json::from_slice(&read(path)?).map_err(|e| Refusal(format!("{}: {e}", path.display())))
 }
 
-fn read(path: &Path) -> hirsel_core_driver::coverage::Result<Vec<u8>> {
+fn read(path: &Path) -> hirsel_test_runner::coverage::Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| Refusal(format!("{}: {e}", path.display())))
 }
 

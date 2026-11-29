@@ -45,7 +45,7 @@ pub use options::{Link, NativeOptions, ReplayPlan};
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 std::thread_local! {
     /// A pass the release image runs on its joined module after its own
     /// passes, before it reads the module's coverage sites: a test stands in
@@ -85,7 +85,7 @@ fn engine_library(backend: Backend) -> io::Result<Option<ContentHash>> {
         .then(crate::tool_inputs::llvm_library)
         .transpose()
 }
-pub(crate) fn key(domain: &str, value: &impl Serialize) -> io::Result<ContentHash> {
+pub fn key(domain: &str, value: &impl Serialize) -> io::Result<ContentHash> {
     Ok(ContentHash::of_parts(domain, [&encode(value)?[..]]))
 }
 /// An ELF debug alias's key (`__hirsel_debug_<key>_<section>`). The object and
@@ -975,7 +975,7 @@ impl CheckProduct {
             identity: identity.clone(),
             own: Some(own),
             body: code.hash(),
-            pass: Arc::new(crate::test_run::PassFacts::of(&module)),
+            pass: Arc::new(crate::test_inputs::PassFacts::of(&module)),
             env: records.digest,
             object: Default::default(),
             debug: None,
@@ -1020,11 +1020,11 @@ pub(crate) struct EntryAbi {
 /// The part of an entry's binding that check reads from the declaration
 /// table, while it is live: the error is `Exit`, and the provider parameters.
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct EntryDecl {
+pub struct EntryDecl {
     pub(super) exit: bool,
     /// `E` described from its declarations, unless it is `Exit`.
     pub(super) error: Option<crate::entry_show::ErrorShown>,
-    pub(super) parameters: Vec<EntryParameter>,
+    pub parameters: Vec<EntryParameter>,
 }
 pub(crate) type EntryBinding = (DefPath, Result<EntryDecl, String>);
 /// A Cranelift development entry record (`hirsel.core-entry.v1`): the ABI

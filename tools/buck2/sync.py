@@ -500,7 +500,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                           else {"HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"} if binary == "hirsel-llvm-unittest" or program_llvm else None)
             return dict(data=test_data(binary, name, package_dir, src),
                         files_env=(files_env or {}) | TEST_FILES_ENV.get(binary, {}) or None,
-                        native_tools=True if core_native or program_llvm or sdk_manifest or name == "hirsel-driver-tests" or binary in ("hirsel-llvm-unittest", "hirsel-core-driver-unittest", "hirsel-cli-unittest") else None)
+                        native_tools=True if core_native or program_llvm or sdk_manifest or name == "hirsel-driver-tests" or binary in ("hirsel-llvm-unittest", "hirsel-core-driver-unittest", "hirsel-cli-unittest", "hirsel-test-runner-unittest") else None)
         lib = next((t for t in package["targets"] if set(t["kind"]) & {"lib", "rlib", "staticlib"}), None)
         build = next((t for t in package["targets"] if t["kind"] == ["custom-build"]), None)
         build_script = None
@@ -580,7 +580,10 @@ def first_party(meta: dict, fixture_deps) -> str:
                 out.append("\n" + call("hirsel_test", name=f"{name}-test-{target['name']}", deps=own + test_deps, bin_exes=binaries,
                                           **test_attrs(f"{name}-test-{target['name']}", src), **attrs))
     core_gates(out, call, Raw, fixture_deps)
-    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native", included=[":core-driver-record-native", ":core-driver-backend-native"], data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native",
+                           included=[":core-driver-record-native", ":core-driver-backend-native"],
+                           included_pool=[":core-driver-runner-native"],
+                           data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="cli-native", owner="hirsel-cli", data=Raw('glob(["core/programs/ffi_laws/**", "core/programs/sqlite/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-cli/Cargo.toml", "crates/hirsel-cli/src/testdata/**", "core/programs/runner/**", "core/programs/store/**", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/store/hirsel.hcfg"])')))
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-static-pie",
                            case_filter="tool_inputs::tests::static_pie::", data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/**/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "core/programs/sqlite/*.a"]) + ["crates/hirsel-core-driver/Cargo.toml"]'),

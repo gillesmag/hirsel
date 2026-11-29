@@ -55,7 +55,7 @@ pub(crate) struct Materialised {
     pub(super) signatures: CodeSignatures,
     pub(super) adapters: Vec<Adapter>,
     pub(super) described: Vec<Identity>,
-    pub(super) pass: Arc<crate::test_run::PassFacts>,
+    pub(super) pass: Arc<crate::test_inputs::PassFacts>,
     pub(super) selected_target: bool,
     /// The reason of a `target.unsupported` call the retained code makes (PROG-6).
     pub(super) unsupported: Option<String>,
@@ -176,7 +176,7 @@ pub(super) fn materialise(
     if let Some(module) = built.module.as_mut() {
         bind_values(module, bindings.as_deref().unwrap_or_default());
     }
-    let pass = Arc::new(crate::test_run::PassFacts::of(
+    let pass = Arc::new(crate::test_inputs::PassFacts::of(
         built.module.as_ref().expect("materialized module"),
     ));
     crate::working_sets::share_dev_closures(&mut built.children);

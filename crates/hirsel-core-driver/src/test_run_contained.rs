@@ -6,7 +6,7 @@ struct ContainedExecution {
     target: &'static str,
     runtime: PathBuf,
     cc: PathBuf,
-    runner: crate::Runner,
+    runner: hirsel_test_runner::test_run::Runner,
 }
 
 impl ContainedExecution {
@@ -14,7 +14,7 @@ impl ContainedExecution {
         if let Some(runtime) = std::env::var_os("HIRSEL_CONTAINED_RUNTIME") {
             let input = |name| PathBuf::from(std::env::var_os(name).unwrap());
             let target = hirsel_core_layout::Target::Aarch64Linux.triple();
-            let runner = crate::Runner::qemu(
+            let runner = hirsel_test_runner::test_run::Runner::qemu(
                 &input("HIRSEL_QEMU_AARCH64"),
                 &input("HIRSEL_AARCH64_SYSROOT"),
                 target,
@@ -35,7 +35,7 @@ impl ContainedExecution {
                 target: crate::host::HOST_TARGET.triple(),
                 runtime: options.runtime.canonicalize().unwrap(),
                 cc: cc.canonicalize().unwrap(),
-                runner: crate::Runner::Native,
+                runner: hirsel_test_runner::test_run::Runner::Native,
             }
         }
     }

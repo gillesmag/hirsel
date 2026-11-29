@@ -1,7 +1,8 @@
 use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
+use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::installation::{Flavour, Installed};
-use hirsel_core_driver::{CheckProduct, Runner, test_run};
 use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,9 +18,9 @@ pub(super) struct Request<'a> {
     pub test_explain: bool,
     pub test_since: Option<String>,
     pub comparison: Option<test_revision::Inputs>,
-    pub law_files: Option<hirsel_core_driver::law_lock::TestFiles>,
+    pub law_files: Option<hirsel_test_runner::law_lock::TestFiles>,
     pub law_directory: PathBuf,
-    pub law_baseline: Option<hirsel_core_driver::law_lock::Baseline>,
+    pub law_baseline: Option<hirsel_test_runner::law_lock::Baseline>,
     pub corpus_path: Option<PathBuf>,
     pub test_cache: PathBuf,
     pub test_sim: bool,
@@ -98,16 +99,16 @@ impl Request<'_> {
             .filter(|_| !test_explain)
             .as_ref()
             .map(|files| {
-                hirsel_core_driver::law_lock::Inventory::of(&product, &tests, files, &runs)
+                hirsel_test_runner::law_lock::Inventory::of(&product, &tests, files, &runs)
             })
             .transpose()?;
         let corpus = corpus_path
             .as_deref()
             .filter(|_| !test_explain)
-            .map(hirsel_core_driver::property_corpus::Corpus::open)
+            .map(hirsel_test_runner::property_corpus::Corpus::open)
             .transpose()?;
-        let session = hirsel_core_driver::test_run::TestSession::prepare(
-            hirsel_core_driver::test_run::Prepare {
+        let session = hirsel_test_runner::test_run::TestSession::prepare(
+            hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,
                 options,
                 runs,
@@ -119,12 +120,12 @@ impl Request<'_> {
                 law_baseline,
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
-                    hirsel_core_driver::TestCache::read_only(&test_cache)
+                    hirsel_test_runner::test_run::TestCache::read_only(&test_cache)
                 } else if corpus.is_none()
                     && !test_replay
-                    && matches!(runner, hirsel_core_driver::Runner::Native)
+                    && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
                 {
-                    hirsel_core_driver::TestCache::open(&test_cache)
+                    hirsel_test_runner::test_run::TestCache::open(&test_cache)
                 } else {
                     None
                 },
@@ -136,7 +137,7 @@ impl Request<'_> {
                 write_laws: test_write_laws,
                 rerun: test_rerun || test_write_laws,
                 coverage: test_coverage.then_some(coverage),
-                jobs: test_jobs.map_or_else(hirsel_core_driver::test_run::affinity_jobs, Ok)?,
+                jobs: test_jobs.map_or_else(hirsel_test_runner::test_run::affinity_jobs, Ok)?,
                 timeout: test_timeout,
                 seeds: test_seeds.unwrap_or(1),
                 seed: test_seed,

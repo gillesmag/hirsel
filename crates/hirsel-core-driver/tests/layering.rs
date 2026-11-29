@@ -83,6 +83,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-cli-args", Class::Implementation),
     ("hirsel-compiler-id", Class::Data),
     ("hirsel-cli", Class::Wiring),
+    ("hirsel-test-runner", Class::Wiring),
     ("hirsel-core-driver", Class::Wiring),
     // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
@@ -128,6 +129,51 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Err(format!(
             "{kind:?} edge from the compiler driver to the installed CLI"
         ));
+    }
+    if from == "hirsel-test-runner" {
+        let allowed = match kind {
+            Kind::Production => matches!(
+                to,
+                "hirsel-core-driver"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-ir"
+                    | "hirsel-core-layout"
+                    | "hirsel-core-net"
+                    | "hirsel-core-resolve"
+                    | "hirsel-core-syntax"
+                    | "hirsel-host-tools"
+                    | "hirsel-native-link"
+                    | "hirsel-pkg"
+            ),
+            Kind::Dev => matches!(
+                to,
+                "hirsel-core-driver"
+                    | "hirsel-compiler-id"
+                    | "hirsel-driver-fixtures"
+                    | "hirsel-guard"
+                    | "hirsel-native-fixtures"
+                    | "hirsel-test-platform"
+                    | "hirsel-reviewed-corpus"
+            ),
+            Kind::Build => false,
+        };
+        return if allowed {
+            Ok(())
+        } else {
+            Err(format!("{kind:?} edge {from} -> {to}"))
+        };
+    }
+    if to == "hirsel-test-runner" {
+        let allowed = match kind {
+            Kind::Production => from == "hirsel-cli",
+            Kind::Dev => matches!(source, Class::TestFixture) || from == "hirsel-core-driver",
+            Kind::Build => false,
+        };
+        return if allowed {
+            Ok(())
+        } else {
+            Err(format!("{kind:?} edge {from} -> {to}"))
+        };
     }
     if kind == Kind::Dev {
         return Ok(());
@@ -469,8 +515,23 @@ fn workspace_edges_respect_the_crate_layering() {
 fn layering_controls() {
     for kind in [Kind::Production, Kind::Build, Kind::Dev] {
         assert!(check_edge("hirsel-core-driver", "hirsel-cli", kind).is_err());
+        assert!(check_edge("hirsel-test-runner", "hirsel-cli", kind).is_err());
+        assert_eq!(
+            check_edge("hirsel-core-driver", "hirsel-test-runner", kind).is_ok(),
+            kind == Kind::Dev
+        );
     }
     assert!(check_edge("hirsel-cli", "hirsel-core-driver", Kind::Production).is_ok());
+    assert!(check_edge("hirsel-cli", "hirsel-test-runner", Kind::Production).is_ok());
+    assert!(check_edge("hirsel-test-runner", "hirsel-core-driver", Kind::Production).is_ok());
+    assert!(
+        check_edge(
+            "hirsel-test-runner",
+            "hirsel-native-fixtures",
+            Kind::Production
+        )
+        .is_err()
+    );
     assert!(check_edge("hirsel-core-driver", "hirsel-core-front", Kind::Production).is_ok());
     assert!(check_edge("hirsel-core-driver", "hirsel-llvm-lazy", Kind::Production).is_ok());
     // The driver reaches LLVM only through the lazily loaded component.

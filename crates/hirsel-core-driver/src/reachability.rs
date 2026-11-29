@@ -80,6 +80,11 @@ impl RecipeGraph {
     }
 }
 impl Reachable<'_> {
+    /// The retained native IR for an identity in this reach.
+    pub fn instance_ir(&self, identity: &Identity) -> io::Result<&Module> {
+        self.materialized.get(identity).ir()
+    }
+
     /// A published recipe owns the units it will assemble. Release the
     /// instance bodies while keeping the request's reach report.
     pub fn finish(&mut self) -> crate::reach::ReachCounters {
@@ -97,7 +102,7 @@ impl Reachable<'_> {
 
     /// The reached functions of native foreign modules (FFI-8). A contained module's
     /// functions are recorded and replayed like Hirsel code (FFI-14).
-    pub(crate) fn native_foreign_functions<'s>(
+    pub fn native_foreign_functions<'s>(
         &'s self,
         product: &'s CheckProduct,
     ) -> impl Iterator<Item = &'s DefPath> {
@@ -201,7 +206,7 @@ impl Reachable<'_> {
     }
 
     /// The entry's code address. A complete reach hit holds it in the record head.
-    pub(crate) fn address(&self, entry: &DefPath) -> Result<ContentHash, NativeStop> {
+    pub fn address(&self, entry: &DefPath) -> Result<ContentHash, NativeStop> {
         if let Some(crate::reach::Use {
             hit: true,
             prior: Some(prior),
@@ -244,7 +249,7 @@ impl Reachable<'_> {
             (None, None) => false,
         }
     }
-    pub(crate) fn require(&self) -> Result<&[Identity], NativeStop> {
+    pub fn require(&self) -> Result<&[Identity], NativeStop> {
         if !self.diagnostics.is_empty() || !self.incomplete.is_empty() {
             let stop = self
                 .leading
@@ -394,7 +399,7 @@ impl CheckProduct {
     }
     /// [`Self::reachable_objects`], rebuilding the instances in `damaged`.
     /// Plans and Cranelift object builds retain compact bodies for per-instance decoding.
-    pub(crate) fn reachable_rebuilding(
+    pub fn reachable_rebuilding(
         &self,
         entry: &DefPath,
         options: &NativeOptions,

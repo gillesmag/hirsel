@@ -1,5 +1,5 @@
 use super::{LawReport, RunCoverage, Snapshot};
-use crate::Store;
+use hirsel_core_driver::Store;
 use hirsel_core_ids::{ContentHash, encoding};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -143,11 +143,11 @@ impl TestCache {
     }
 
     pub(crate) fn static_check(&self, key: ContentHash) -> Option<Vec<String>> {
-        crate::decode(&self.store.get_bounded(key, EVIDENCE_LIMIT).ok()??)
+        hirsel_core_driver::decode(&self.store.get_bounded(key, EVIDENCE_LIMIT).ok()??)
     }
 
     pub(crate) fn save_static_check(&self, key: ContentHash, differences: &[String]) {
-        if let Ok(bytes) = crate::encode(&differences) {
+        if let Ok(bytes) = hirsel_core_driver::encode(&differences) {
             let _ = self.store.put_keyed(key, &bytes);
         }
     }
@@ -158,7 +158,7 @@ impl TestCache {
             .get_bounded(key, RECORD_LIMIT)
             .map_err(|_| Miss::Damaged)?
             .ok_or_else(|| self.absent(key, Miss::Cold))?;
-        let record: Record = crate::decode(&bytes).ok_or(Miss::Damaged)?;
+        let record: Record = hirsel_core_driver::decode(&bytes).ok_or(Miss::Damaged)?;
         if record.schema != SCHEMA || record.key != key {
             return Err(Miss::Damaged);
         }
@@ -168,7 +168,7 @@ impl TestCache {
     fn put_record(&self, key: ContentHash, verdict: Verdict) -> io::Result<()> {
         self.store.put_keyed(
             key,
-            &crate::encode(&Record {
+            &hirsel_core_driver::encode(&Record {
                 schema: SCHEMA,
                 key,
                 verdict,
@@ -219,8 +219,10 @@ impl TestCache {
         let Verdict::Pass(evidence) = self.record(key)? else {
             return Err(Miss::Disputed);
         };
-        let laws = crate::decode(&self.load_blob(evidence.laws)?).ok_or(Miss::Damaged)?;
-        let profile = crate::decode(&self.load_blob(evidence.coverage)?).ok_or(Miss::Damaged)?;
+        let laws =
+            hirsel_core_driver::decode(&self.load_blob(evidence.laws)?).ok_or(Miss::Damaged)?;
+        let profile =
+            hirsel_core_driver::decode(&self.load_blob(evidence.coverage)?).ok_or(Miss::Damaged)?;
         if observe && !matches!(laws, LawReport::Observed(_))
             || coverage && !matches!(profile, RunCoverage::Observed(_))
         {
@@ -296,7 +298,10 @@ impl Execution<'_> {
         if !complete {
             return Ok(false);
         }
-        let (laws, coverage) = (crate::encode(laws)?, crate::encode(profile)?);
+        let (laws, coverage) = (
+            hirsel_core_driver::encode(laws)?,
+            hirsel_core_driver::encode(profile)?,
+        );
         let evidence = Evidence {
             stdout: Blob::of(&output.stdout),
             stderr: Blob::of(&output.stderr),

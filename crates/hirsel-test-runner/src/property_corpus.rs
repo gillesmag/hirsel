@@ -238,7 +238,7 @@ pub(crate) fn report<'a>(
         .rsplit_once(" @")
         .map_or((input, None), |(input, word)| (input, Some(word)));
     let site = match word {
-        Some(word) => Some(crate::native_entry::source_site(
+        Some(word) => Some(hirsel_core_driver::native_entry::source_site(
             executable,
             word.parse().ok()?,
         )?),

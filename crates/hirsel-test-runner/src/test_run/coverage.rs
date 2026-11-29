@@ -3,10 +3,10 @@
 //! folded by test and seed into a [`Profile`] and placed in the request's
 //! source once, when the request reports; and the `.covmap` a coverage build
 //! writes beside each test executable.
-use crate::CheckProduct;
 use crate::coverage::{
     Build, Function, Place, Profile, Report, RunCounts, Shape, Site, SiteMap, Targets,
 };
+use hirsel_core_driver::CheckProduct;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::coverage::{Fragment, RECORD_HEADER, RECORD_MAGIC, Record, Scope, SiteRow};
 use hirsel_core_ir::source::SourcePositions;
@@ -190,7 +190,7 @@ fn place(product: &CheckProduct, scope: &Scope, records: &[&Record]) -> io::Resu
     }
     let items: Vec<_> = items
         .into_iter()
-        .filter(|path| product.headers.get(path).is_some())
+        .filter(|path| product.source_header(path).is_some())
         .collect();
     let sources = product.native_sources(&items)?;
     let places = Places(sources.positions(), product);
@@ -233,7 +233,7 @@ fn place(product: &CheckProduct, scope: &Scope, records: &[&Record]) -> io::Resu
 pub(super) fn write_map(
     product: &CheckProduct,
     test: &DefPath,
-    options: &crate::NativeOptions,
+    options: &hirsel_core_driver::NativeOptions,
     map: &Fragment,
 ) {
     let Some(scope) = &options.coverage else {
@@ -297,7 +297,7 @@ impl Session {
             .collect()
     }
 
-    pub(crate) fn new(options: &crate::NativeOptions, keep_runs: bool) -> Self {
+    pub(crate) fn new(options: &hirsel_core_driver::NativeOptions, keep_runs: bool) -> Self {
         Self {
             build: Build::of(options),
             keep_runs,
@@ -536,7 +536,7 @@ impl<'a> Places<'a> {
 
     /// The syntax of a source item of the request.
     fn item(&self, path: &DefPath) -> Option<hirsel_core_syntax::Item<'a>> {
-        let (_, source, item) = self.1.headers.get(path)?.anchor;
+        let (_, source, item) = self.1.source_header(path)?.anchor;
         let file = self.1.files.iter().find(|file| file.file == source)?;
         Some(file.syntax.item(item as usize))
     }
@@ -557,8 +557,7 @@ fn unreferenced(
         .filter(|path| scope.contains(&path.0.package) && !reached.contains(path))
         .filter(|path| {
             product
-                .headers
-                .get(path)
+                .source_header(path)
                 .is_some_and(|header| sources.contains(&header.anchor.1))
         })
         .collect();

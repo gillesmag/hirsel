@@ -384,7 +384,7 @@ fn source_files(
 
 /// Resolve a corpus report's native word against the same file and coordinates
 /// the linked program uses for failure diagnostics.
-pub(crate) fn source_site(binary: &std::path::Path, site: u64) -> Option<String> {
+pub fn source_site(binary: &std::path::Path, site: u64) -> Option<String> {
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _, read::ReadCache};
 
     if !(1..source_positions::SITE_END).contains(&site) {

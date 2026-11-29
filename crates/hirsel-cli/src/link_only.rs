@@ -1,7 +1,8 @@
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use hirsel_core_driver::{CheckProduct, NativeOptions, test_run::link_only::stage};
+use hirsel_core_driver::{CheckProduct, NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::TestRuns;
+use hirsel_test_runner::test_run::link_only::stage;
 use std::{io, sync::Arc};
 pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
     if !invocation.options.iter().any(|id| *id == Opt::LinkOnly) {

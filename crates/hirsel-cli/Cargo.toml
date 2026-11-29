@@ -19,6 +19,7 @@ default = ["mimalloc"]
 mimalloc = ["dep:mimalloc", "hirsel-core-driver/default"]
 
 [dependencies]
+hirsel-test-runner = { path = "../hirsel-test-runner" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }

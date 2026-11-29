@@ -58,7 +58,7 @@ fn build_entry_path_suggests_the_qualified_spelling() {
 
 #[test]
 fn definition_path_diagnostics_corpus() {
-    use hirsel_core_driver::coverage::{Build, Profile};
+    use hirsel_test_runner::coverage::{Build, Profile};
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     std::fs::write(

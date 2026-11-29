@@ -1,5 +1,6 @@
 //! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
+use hirsel_core_driver::test_inputs::TestLeaf;
 use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Identity;
 use serde::{Deserialize, Serialize};
@@ -28,13 +29,14 @@ impl TestPlan {
         product: &CheckProduct,
         options: &NativeOptions,
         prepare: &Prepare,
-        leaves: &mut HashSet<Arc<super::identity::Leaf>>,
+        leaves: &mut HashSet<Arc<TestLeaf>>,
     ) -> Self {
         let laws = prepare.laws.then_some(prepare.plain_runtime.as_deref());
-        let checked = match product.checked_test_launch(&test, options, laws, true) {
-            Ok(checked) => checked,
-            Err(stop) => return Self::refused(test, stop.to_string()),
-        };
+        let checked =
+            match super::TestProduct(product).checked_test_launch(&test, options, laws, true) {
+                Ok(checked) => checked,
+                Err(stop) => return Self::refused(test, stop.to_string()),
+            };
         let effective = Some(super::identity::bindings(checked.decl, &checked.options));
         let plan = checked.plan(
             product,
@@ -96,7 +98,7 @@ impl Snapshot {
         if Self::digest(&bytes) != digest {
             return None;
         }
-        let snapshot: Self = crate::decode(&bytes)?;
+        let snapshot: Self = hirsel_core_driver::decode(&bytes)?;
         (snapshot.format == 1).then_some(snapshot)
     }
 
@@ -258,7 +260,7 @@ fn changes(test: &DefPath, before: &TestPlan, after: &TestPlan) -> Vec<Value> {
         .map(|leaf| (&leaf.identity, leaf.as_ref()))
         .collect();
     let entry = Identity::plain(test.clone());
-    let parents = |leaves: &BTreeMap<&Identity, &super::identity::Leaf>| {
+    let parents = |leaves: &BTreeMap<&Identity, &TestLeaf>| {
         let mut paths = BTreeMap::from([(entry.clone(), None)]);
         let mut queue = VecDeque::from([entry.clone()]);
         while let Some(id) = queue.pop_front() {

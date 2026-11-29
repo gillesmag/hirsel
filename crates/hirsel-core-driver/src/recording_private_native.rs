@@ -227,8 +227,11 @@ fn u5_replays_at_another_worker_count() {
             Some(path) => cmd.env("HIRSEL_RECORD", path),
             None => cmd.env_remove("HIRSEL_RECORD"),
         };
-        let (output, timed_out) =
-            crate::test_run::capture(&mut cmd, Some(std::time::Duration::from_secs(120))).unwrap();
+        let (output, timed_out) = hirsel_test_runner::test_run::capture(
+            &mut cmd,
+            Some(std::time::Duration::from_secs(120)),
+        )
+        .unwrap();
         assert!(
             !timed_out,
             "{program:?} at {workers} workers exceeded 120 seconds: {output:?}"

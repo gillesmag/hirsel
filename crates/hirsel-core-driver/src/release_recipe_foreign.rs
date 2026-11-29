@@ -217,7 +217,7 @@ impl CheckProduct {
     }
 
     /// Verify captured foreign inputs without assembling a native executable.
-    pub(crate) fn admit_test_foreign(
+    pub fn admit_test_foreign(
         &self,
         reached: &Reachable<'_>,
         options: &NativeOptions,

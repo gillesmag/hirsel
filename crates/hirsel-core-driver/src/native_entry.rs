@@ -28,7 +28,7 @@ mod sites;
 mod start;
 use code::{Code, I8, I32, I64};
 pub(crate) use data::encode_module_sources;
-pub(crate) use data::source_site;
+pub use data::source_site;
 pub(crate) use sites::{
     Referenced, RuntimeUses, check_linked_sites, live_site_words, runtime_sources,
 };
@@ -140,7 +140,7 @@ pub(crate) struct Plan<'a> {
 /// body (its record's address and the declaration part), `cleanup` is the
 /// cleanup instance's identity. The request's source map is the link's, and
 /// the executable key takes its digest.
-pub(crate) fn policy(
+pub fn policy(
     options: &NativeOptions,
 ) -> (
     u64,

@@ -66,7 +66,7 @@ pub(super) struct CompilerFlags {
     pub(super) test_explain: bool,
     pub(super) test_since: Option<String>,
     pub(super) test_cache: PathBuf,
-    pub(super) coverage: hirsel_core_driver::test_run::Flags,
+    pub(super) coverage: hirsel_test_runner::test_run::Flags,
     pub(super) seed_base: Option<u64>,
     pub(super) expect_verdict: Option<String>,
     pub(super) diagnose: bool,
@@ -469,14 +469,14 @@ pub(super) fn runner(
     sysroot: Option<PathBuf>,
     target: &str,
     profiling: bool,
-) -> Result<hirsel_core_driver::Runner, Box<dyn std::error::Error>> {
+) -> Result<hirsel_test_runner::test_run::Runner, Box<dyn std::error::Error>> {
     if profiling && (emulator.is_some() || sysroot.is_some()) {
         return Err("profiling requires a native executable and cannot use an emulator".into());
     }
     Ok(match (emulator, sysroot) {
-        (None, None) => hirsel_core_driver::Runner::Native,
+        (None, None) => hirsel_test_runner::test_run::Runner::Native,
         (Some(emulator), Some(sysroot)) => {
-            hirsel_core_driver::Runner::qemu(&emulator, &sysroot, target)?
+            hirsel_test_runner::test_run::Runner::qemu(&emulator, &sysroot, target)?
         }
         _ => return Err("--emulator and --sysroot must be supplied together".into()),
     })

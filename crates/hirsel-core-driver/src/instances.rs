@@ -9,6 +9,7 @@ use hirsel_core_materialize::{Child, Published, Resolver};
 use std::collections::BTreeSet;
 
 mod materialise;
+mod teardown;
 pub(crate) use materialise::{Bindings, Materialised, bind_values};
 use materialise::{MaterializedModule, materialise};
 
@@ -240,7 +241,7 @@ impl Expand<'_> {
     }
 }
 pub(crate) struct InstanceBody {
-    pub(crate) pass: Arc<crate::test_run::PassFacts>,
+    pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
     /// The published definition; None for a glue instance.
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
@@ -382,7 +383,7 @@ impl InstanceSet {
         ContentHash,
         &'a [Identity],
         &'a [ContentHash],
-        &'a crate::test_run::PassFacts,
+        &'a crate::test_inputs::PassFacts,
     ) {
         if let Some(&row) = self.rows.get(key) {
             let body = &self.bodies[row];

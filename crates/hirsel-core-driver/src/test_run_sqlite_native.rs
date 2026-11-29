@@ -204,8 +204,11 @@ int fsync(int fd) {
             );
         };
         let bounded = |cmd: &mut Command| {
-            let (out, expired) =
-                crate::test_run::capture(cmd, Some(std::time::Duration::from_secs(15))).unwrap();
+            let (out, expired) = hirsel_test_runner::test_run::capture(
+                cmd,
+                Some(std::time::Duration::from_secs(15)),
+            )
+            .unwrap();
             assert!(!expired, "{cmd:?} timed out");
             success(out);
         };

@@ -222,7 +222,7 @@ def law_lock_global_reason(path):
                 'core/programs/toolchain-packages.hcfg'}:
         return 'workspace resolution changed'
     if path in {'tools/buck2/fmt.py', 'core/tools/law_board.py',
-                'crates/hirsel-core-driver/src/law_lock.rs'}:
+                'crates/hirsel-test-runner/src/law_lock.rs'}:
         return 'law-lock tooling changed'
     if under(path, 'crates'):
         return 'compiler input changed'

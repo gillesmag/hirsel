@@ -1,4 +1,4 @@
-use crate::{CheckProduct, NativeStop};
+use hirsel_core_driver::{CheckProduct, NativeStop};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{Callee, Inst, Module, Param, PlaceTy, Signature};
 use hirsel_core_layout::law;
@@ -22,8 +22,7 @@ impl Sites {
         let reached = product.reachable(test, limit)?;
         let mut by_definition = BTreeMap::<(u64, DefPath), BTreeSet<u32>>::new();
         for identity in reached.require()? {
-            let instance = reached.materialized.get(identity);
-            let module = instance.ir()?;
+            let module = reached.instance_ir(identity)?;
             for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
                 for (inst, anchor) in body.insts.iter().zip(&body.inst_anchors) {
                     let (Inst::Call { call }, Some(anchor)) = (inst, anchor) else {

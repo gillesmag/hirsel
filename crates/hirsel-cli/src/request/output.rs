@@ -164,7 +164,7 @@ pub(super) fn answer_hit(
     json: bool,
     sources: &hirsel_core_driver::SourceFiles,
     options: Option<&hirsel_core_driver::NativeOptions>,
-    runner: &hirsel_core_driver::Runner,
+    runner: &hirsel_test_runner::test_run::Runner,
     run_args: Vec<String>,
     record_path: Option<&str>,
     replay_outputs: Option<&str>,

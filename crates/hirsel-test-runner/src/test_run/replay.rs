@@ -1,8 +1,8 @@
 //! A recorded test run and its replay (PROG-4, `--replay`): the recording
 //! build's launch, then, once it passed untruncated, the replay build's.
 use super::launch::{LaunchSpec, Observe};
-use super::{Runner, TestOutcome, laws::Sites};
-use crate::{CheckProduct, NativeOptions, NativeStop};
+use super::{Runner, TestOutcome, TestProduct, laws::Sites};
+use hirsel_core_driver::{NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use std::time::Duration;
 
@@ -13,30 +13,7 @@ pub(super) struct Recording {
     options: NativeOptions,
 }
 
-impl CheckProduct {
-    /// Run a checked test in the recording build with recording on, require it to
-    /// pass without truncation, then replay that recording and require `Sealed`
-    /// (or `expect_verdict` when given).
-    pub fn run_test_with_replay(
-        &self,
-        test: &DefPath,
-        options: &NativeOptions,
-        timeout: Option<Duration>,
-        runner: &Runner,
-        expect_verdict: Option<&str>,
-    ) -> Result<TestOutcome, NativeStop> {
-        let context = super::session::Context {
-            runner,
-            timeout,
-            replay: true,
-            expect_verdict,
-            ..Default::default()
-        };
-        super::session::Unit::new(test.clone(), None, Ok(options.clone()))
-            .run_here(self, &context)
-            .map(|(outcome, _)| outcome)
-    }
-
+impl TestProduct<'_> {
     /// The recording build's launch, with `HIRSEL_RECORD` naming its tape.
     pub(super) fn replay_record(
         &self,
@@ -47,7 +24,7 @@ impl CheckProduct {
         timeout: Option<Duration>,
     ) -> Result<(LaunchSpec, Recording), NativeStop> {
         use std::os::unix::fs::PermissionsExt;
-        if !self.test_entries.contains_key(test) {
+        if self.0.test_entry(test).is_none() {
             return Err(NativeStop::Entry(format!(
                 "{test} is not a discovered @test"
             )));
@@ -59,21 +36,21 @@ impl CheckProduct {
         record_options.recording = true;
         record_options.replay = None;
         let slots = super::InheritedSlots::take(&mut record_options);
-        let built = self.build(test, &record_options)?;
+        let built = self.0.build(test, &record_options)?;
         let mut cmd = runner.test_command(&std::fs::canonicalize(&built.executable)?);
-        for grant in &record_options.exec_grants {
+        for grant in record_options.exec_grants() {
             grant.approve(&mut cmd);
         }
         cmd.env("HIRSEL_RECORD", &tape);
         let observe = Observe {
             laws: laws
-                .then(|| Sites::for_test(self, test, options.instance_limit).ok())
+                .then(|| Sites::for_test(self.0, test, options.instance_limit).ok())
                 .flatten(),
             // The profile is the recorded run's; the replay writes none.
             coverage: record_options
                 .coverage
                 .is_some()
-                .then(|| built.coverage.as_deref().cloned()),
+                .then(|| built.coverage().cloned()),
             pass: None,
             foreign: false,
         };
@@ -113,7 +90,7 @@ impl CheckProduct {
             .foreign_grants
             .clone_from(&recording.options.foreign_grants);
         replay_options.output = replay_options.output.with_extension("replay");
-        replay_options.replay = Some(crate::ReplayPlan {
+        replay_options.replay = Some(hirsel_core_driver::ReplayPlan {
             path: recording
                 .tape
                 .to_str()
@@ -121,7 +98,7 @@ impl CheckProduct {
                 .to_owned(),
             diagnose: false,
         });
-        let replay_built = self.build(test, &replay_options)?;
+        let replay_built = self.0.build(test, &replay_options)?;
         let replay = runner.test_command(&std::fs::canonicalize(&replay_built.executable)?);
         let observe = Observe {
             laws: None,
