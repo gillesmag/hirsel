@@ -12,24 +12,39 @@ pub fn journal_apply_commit(file: String, mut replay: pager.JournalReplay,
         return Error(format.disk_fault(file, 0, Gap(commit.version)))
     }
     format.replay_within_limits(file, replay.limits, commit)?
-    journal_apply_ops(file, mut replay.next_node, mut replay.state.tips[i].roots.collections,
-        commit.data, mut replay.tiered, replay.immutable)?
-    journal_apply_ops(file, mut replay.next_node, mut replay.state.tips[i].roots.streams,
-        commit.streams, mut replay.tiered, replay.immutable)?
-    if list.len(commit.keyed) != 0 {
-        let before = manifest.keyed_root_record_bytes(replay.state.tips[i].roots.keyed)
-        let mut draw = catalog.stamp_after(replay.next_node)?
-        pages.materialize_keyed_edits(mut replay.state.tips[i].roots, commit.keyed, 0, mut draw)?
-        if !replay.immutable {
-            pages.canonical_roots(mut replay.state.tips[i].roots)?
+    // Page edits raise Capacity where they are refused. The commit is applied
+    // to roots shared from the branch and installed whole, so a refusal is
+    // returned with the replay state as it was before the commit.
+    let (take roots, next_node, tiered_total, record_bytes) = manifest.disk_allocation(
+        scoped fn() -> Result[(pages.Roots, u64, u64, u64), types.Failure] {
+        let mut roots = pages.share_roots(replay.state.tips[i].roots)
+        let mut next_node = replay.next_node
+        let mut tiered = pager.ReplayTieredAccount(total: replay.tiered.total,
+            exact: replay.tiered.exact)
+        let mut record_bytes = replay.record_bytes
+        journal_apply_ops(file, mut next_node, mut roots.collections, commit.data, mut tiered,
+            replay.immutable)?
+        journal_apply_ops(file, mut next_node, mut roots.streams, commit.streams, mut tiered,
+            replay.immutable)?
+        if list.len(commit.keyed) != 0 {
+            let before = manifest.keyed_root_record_bytes(roots.keyed)
+            let mut draw = catalog.stamp_after(next_node)?
+            pages.materialize_keyed_edits(mut roots, commit.keyed, 0, mut draw)?
+            if !replay.immutable {
+                pages.canonical_roots(mut roots)?
+            }
+            next_node = draw - 1
+            record_bytes = record_bytes - before + manifest.keyed_root_record_bytes(roots.keyed)
+            if record_bytes > replay.limits.meta {
+                return Error(format.disk_fault(file, 0, Malformed))
+            }
         }
-        replay.next_node = draw - 1
-        replay.record_bytes = replay.record_bytes - before + manifest.keyed_root_record_bytes(
-            replay.state.tips[i].roots.keyed)
-        if replay.record_bytes > replay.limits.meta {
-            return Error(format.disk_fault(file, 0, Malformed))
-        }
-    }
+        Ok((take roots, next_node, tiered.total, record_bytes))
+    })?
+    replay.state.tips[i].roots = take roots
+    replay.next_node = next_node
+    replay.tiered.total = tiered_total
+    replay.record_bytes = record_bytes
     replay.state.tips[i].head = commit.version
     replay.state.tips[i].at = commit.at
     Ok(())

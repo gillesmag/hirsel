@@ -36,7 +36,18 @@ impl Payer {
             }
             // SAFETY: this payer is live and the unit holds its custody.
             let owner = unsafe { (*self.links()).live.owner };
-            return sweep.admit(site, task, owner, requested, available);
+            // A `bound bytes` scope that admitted its bytes holds them for its
+            // body. An admission drawn from that reservation fits in every run
+            // of this image, so only its entry is a refusal the opener can meet.
+            // SAFETY: the running task pins its context.
+            let depth = unsafe { (*crate::tasks::current_context()).bound_depth };
+            let base = if task == sweep.tasks[0] {
+                sweep.depth
+            } else {
+                0
+            };
+            let bounded = depth > base;
+            return sweep.admit(site, task, owner, requested, available, bounded);
         }
         #[cfg(not(feature = "testing"))]
         {
@@ -52,6 +63,8 @@ pub(super) struct Sweep {
     ordinal: u64,
     persistent: bool,
     fitting: u64,
+    /// The root task's bound depth when the sweep began.
+    depth: usize,
     trace: Vec<Attempt>,
 }
 
@@ -62,6 +75,7 @@ struct Attempt {
     owner: u64,
     requested: Option<u64>,
     available: u64,
+    bounded: bool,
     injected: bool,
 }
 
@@ -74,8 +88,9 @@ impl Sweep {
         owner: u64,
         requested: Option<u64>,
         available: u64,
+        bounded: bool,
     ) -> bool {
-        let fits = requested.is_some_and(|bytes| bytes <= available);
+        let fits = !bounded && requested.is_some_and(|bytes| bytes <= available);
         self.fitting += u64::from(fits);
         let injected = fits
             && (self.fitting == self.ordinal || self.persistent && self.fitting > self.ordinal);
@@ -85,6 +100,7 @@ impl Sweep {
             owner,
             requested,
             available,
+            bounded,
             injected,
         });
         injected
@@ -101,6 +117,7 @@ impl Payer {
             ordinal,
             persistent,
             fitting: 0,
+            depth: running_context().bound_depth,
             trace: Vec::new(),
         });
     }
@@ -126,13 +143,14 @@ impl Payer {
                     site => format!("{site:?}"),
                 };
                 eprintln!(
-                    "admission {} {} {site} task={} owner={} requested={:?} available={} hit={}",
+                    "admission {} {} {site} task={} owner={} requested={:?} available={} bounded={} hit={}",
                     sweep.ordinal,
                     sweep.persistent,
                     step.task,
                     step.owner,
                     step.requested,
                     step.available,
+                    step.bounded,
                     step.injected,
                 );
             }
