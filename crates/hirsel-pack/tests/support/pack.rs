@@ -211,6 +211,22 @@ fn run_with_grants<F>(
 where
     F: FnOnce(*mut Context) -> u8,
 {
+    let execution = Execution::contained();
+    configured_worker(root_limit, grants, body, |cfg, entry| {
+        // SAFETY: configured_worker pins the config and closure until return.
+        unsafe { run_contained_worker(&execution, cfg, entry) }
+    })
+}
+
+fn configured_worker<F>(
+    root_limit: u64,
+    grants: &[hirsel_rt_kernel::entry::Grant],
+    body: F,
+    run: impl FnOnce(&process::Config, process::Entry) -> Result<u8, EndReason>,
+) -> Result<u8, EndReason>
+where
+    F: FnOnce(*mut Context) -> u8,
+{
     unsafe extern "C" fn trampoline<F: FnOnce(*mut Context) -> u8>(
         ctx: *mut Context,
         config: *const hirsel_rt_kernel::process::Config,
@@ -241,7 +257,5 @@ where
         capabilities_len: grants.len(),
         close_grants: None,
     };
-    let execution = Execution::contained();
-    // SAFETY: `config` and `cell` outlive the contained worker run.
-    unsafe { run_contained_worker(&execution, &config, trampoline::<F>) }
+    run(&config, trampoline::<F>)
 }

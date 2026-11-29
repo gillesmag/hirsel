@@ -52,6 +52,54 @@ pub(in crate::body) fn registration_types(
 }
 
 impl Emitter {
+    /// Resolve the schema of an explicitly paired packed Place. Its handle type
+    /// must equal the registration's H before either descriptor is erased.
+    pub fn pack_schema(
+        &mut self,
+        p: &Program,
+        registration: &hirsel_core_ids::module_build::ExportSelection,
+        schema: &hirsel_core_ids::module_build::ExportSelection,
+    ) -> Option<(FuncId, Vec<u8>)> {
+        let reg = p.function_id(&registration.definition)?;
+        let reg_args = self.pack_selection(p, reg, registration)?;
+        let item = p.function_id(&schema.definition)?;
+        let types = self.pack_selection(p, item, schema)?;
+        let mut c = Cx::new(p, item, self);
+        let registration = subst(&mut c.t, p.fns[reg].callable, &reg_args);
+        let [_, handles] = registration_types(p, &c.t, registration)?;
+        let callable = subst(&mut c.t, p.fns[item].callable, &types);
+        let TyKind::Fn(parameters, output, false, Callable::Plain) = c.t.kind(callable) else {
+            return None;
+        };
+        let [(Mode::Mut, declare)] = parameters.as_slice() else {
+            return None;
+        };
+        let TyKind::Adt(d, _) = c.t.kind(*declare) else {
+            return None;
+        };
+        let TyKind::Adt(result, parts) = c.t.kind(*output) else {
+            return None;
+        };
+        let [ok, error] = parts.as_slice() else {
+            return None;
+        };
+        let TyKind::Adt(e, _) = c.t.kind(*error) else {
+            return None;
+        };
+        let declaration = &p.decls[d.index()].path;
+        if *ok != handles
+            || !p.decls[result.index()].path.is_core("core.Result")
+            || declaration != &DefPath::from_full("store@1/store/Declare")?
+            || !p.index.supplied_by_toolchain(&declaration.0.package)
+            || p.decls[e.index()].path != DefPath::from_full("store@1/store/Error")?
+        {
+            return None;
+        }
+        let (raw, _) = c.instance_row(item, &types).ok()?;
+        let identity = c.code_identity_recipe(item, raw, &types)?.render(&[])?;
+        Some((raw, identity))
+    }
+
     /// Derive the activation from the selected declaration while its source types
     /// and the provenance of its Registry are still available.
     pub fn emit_pack_activation(

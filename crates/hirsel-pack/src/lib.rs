@@ -13,8 +13,12 @@ use hirsel_rt_kernel::cause_data::{CauseData, CauseDataRef};
 use hirsel_rt_kernel::fiber::ArmError;
 
 mod binding;
+mod bound_worker;
+pub mod packed_place;
+pub use bound_worker::RunError;
 mod place;
 mod publication;
+mod runner_call;
 pub use binding::{ActivationError, BoundRow, BoundTable, RegisterRefusal};
 pub use place::{DispatchError, Place, PlaceError, PlaceSlot};
 pub use publication::{PublicationRefusal, invoke_publication};

@@ -339,6 +339,13 @@ unsafe fn with_foreign(
 }
 
 fn map_hash_key() -> std::io::Result<[u8; 16]> {
+    match crate::run_stop::current_execution() {
+        Some(execution) => execution.map_seed(fresh_map_hash_key),
+        None => fresh_map_hash_key(),
+    }
+}
+
+fn fresh_map_hash_key() -> std::io::Result<[u8; 16]> {
     let mut key = [0; 16];
     let mut remaining = &mut key[..];
     while !remaining.is_empty() {

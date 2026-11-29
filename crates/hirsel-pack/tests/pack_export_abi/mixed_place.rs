@@ -1,6 +1,9 @@
 use super::*;
 use hirsel_mod::{Class, Import, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
+#[path = "mixed_place/serving.rs"]
+mod serving;
+use serving::{caller_entry, checked_schema, exercise_checkout};
 
 fn fixture(dir: &std::path::Path) -> PathBuf {
     let input = |name| {
@@ -50,12 +53,22 @@ fn compile(
     dir: &std::path::Path,
     fixture: &std::path::Path,
     backend: &str,
-    selection: &hirsel_core_driver::ExportSelection,
+    selections: &[hirsel_core_driver::ExportSelection],
+    schema: Option<&hirsel_core_driver::ExportSelection>,
 ) -> Result<Vec<u8>, (String, String)> {
     let driver = dir.join("toolchain/hirsel");
     let request = dir.join("selection");
-    hirsel_compiler::write_export_selection(std::fs::File::create(&request).unwrap(), selection)
-        .unwrap();
+    let out = std::fs::File::create(&request).unwrap();
+    if let Some(schema) = schema {
+        let [registration] = selections else {
+            panic!("expected one registration")
+        };
+        hirsel_compiler::write_place_selection(out, registration, schema).unwrap();
+    } else {
+        for selection in selections {
+            hirsel_compiler::write_export_selection(&out, selection).unwrap();
+        }
+    }
     let path = dir.join("image.mod");
     let built = Command::new(&driver)
         .arg(hirsel_core_ids::module_build::WORKER)
@@ -108,7 +121,14 @@ fn closed_generic_registration_keys() {
                 arguments: vec![ty.to_owned()],
                 dictionaries: vec![format!("send[{ty}]")],
             };
-            let bytes = compile(dir.path(), &fixture, backend, &selected).unwrap();
+            let bytes = compile(
+                dir.path(),
+                &fixture,
+                backend,
+                std::slice::from_ref(&selected),
+                None,
+            )
+            .unwrap();
             let module = Module::parse(&bytes).unwrap();
             let entry = module.entries().next().unwrap();
             assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
@@ -131,7 +151,14 @@ fn closed_generic_registration_keys() {
         }
         assert_ne!(builds[0].0, builds[1].0);
         assert_ne!(builds[0].1, builds[1].1);
-        let (reply, diagnostic) = compile(dir.path(), &fixture, backend, &generic).unwrap_err();
+        let (reply, diagnostic) = compile(
+            dir.path(),
+            &fixture,
+            backend,
+            std::slice::from_ref(&generic),
+            None,
+        )
+        .unwrap_err();
         assert!(reply.contains("Unsupported"), "{reply} {diagnostic}");
     }
 }
@@ -144,10 +171,20 @@ fn mixed_place_registration_uses_its_activation_budget() {
     let root = hirsel_core_driver::ExportSelection::plain(
         DefPath::from_full("local/mixed@1/main/place").unwrap(),
     );
+    let schema = hirsel_core_driver::ExportSelection::plain(
+        DefPath::from_full("local/mixed@1/main/schema").unwrap(),
+    );
     let mut directories = Vec::new();
     let mut tables = Vec::new();
     for backend in ["cranelift", "llvm"] {
-        let bytes = compile(dir.path(), &fixture, backend, &root).unwrap();
+        let bytes = compile(
+            dir.path(),
+            &fixture,
+            backend,
+            std::slice::from_ref(&root),
+            Some(&schema),
+        )
+        .unwrap();
         let module = Module::parse(&bytes).unwrap();
         assert_eq!(module.entries().len(), 1, "{backend} exported extra roots");
         for import in module.imports() {
@@ -183,6 +220,60 @@ fn mixed_place_registration_uses_its_activation_budget() {
         use RegistrationKind::{Compute, FencedAttempt, Granted, Query, Transact};
         let loader = place_loader();
         loader.admit_module(&bytes).unwrap();
+        let image = hirsel_pack::packed_place::PackedImage::open(loader, &bytes).unwrap();
+        assert_eq!(image.registration(), &root);
+        let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();
+        // The registration has a checked descriptor too, but it is not the
+        // Store schema. Even a registration that would refuse must not run.
+        let other = module.registration().unwrap().unwrap();
+        let mismatch = hirsel_core_rt::run_stop::ContainedWorker::scope(|worker| {
+            slot.install(worker, 0, &image, other, 1, 16 << 20).err()
+        })
+        .unwrap();
+        assert_eq!(
+            mismatch,
+            Some(hirsel_pack::packed_place::PackedError::Entry(
+                hirsel_code::Refusal::Mismatch("Store schema")
+            ))
+        );
+        let caller = compile(
+            dir.path(),
+            &fixture,
+            backend,
+            &[
+                "schema_word",
+                "exercise_compute",
+                "exercise_granted",
+                "exercise_transact",
+                "exercise_fenced",
+                "exercise_query",
+            ]
+            .map(|name| {
+                hirsel_core_driver::ExportSelection::plain(
+                    DefPath::from_full(&format!("local/mixed@1/main/{name}")).unwrap(),
+                )
+            }),
+            None,
+        )
+        .unwrap();
+        loader.admit_module(&caller).unwrap();
+        let schema_word = caller_entry(loader, &caller, "schema_word");
+        let probes = [
+            "exercise_compute",
+            "exercise_granted",
+            "exercise_transact",
+            "exercise_fenced",
+            "exercise_query",
+        ]
+        .map(|name| caller_entry(loader, &caller, name));
+        let (identity, revision) = checked_schema(&schema_word);
+        let schema_descriptor = hirsel_mod::Descriptor {
+            identity: &identity,
+            revision: Some(&revision),
+        };
+        exercise_checkout(loader, &slot, &image, schema_descriptor, &probes);
+        drop(slot);
+        drop(image);
         let installed = loader.image(&bytes, true).unwrap();
         let bindings = || installed.bindings(&bytes).unwrap().unwrap();
         let text = bindings().activator;
@@ -262,6 +353,21 @@ fn mixed_place_registration_uses_its_activation_budget() {
                     .collect::<Vec<_>>(),
             );
         }
+        let duplicate = bindings();
+        let mut refused = None;
+        let status = run_in_worker(64 << 20, |ctx| {
+            // SAFETY: the worker holds the installed activation through its return.
+            refused = unsafe { hirsel_pack::BoundTable::activate(duplicate, ctx, 16 << 20) }.err();
+            0
+        });
+        assert_eq!(status, Ok(0), "{backend}: registration stopped the worker");
+        assert_eq!(
+            refused,
+            Some(hirsel_pack::ActivationError::Refused(
+                hirsel_pack::RegisterRefusal::AlreadyRegistered
+            )),
+            "{backend}: a duplicate after five insertions must refuse the whole table"
+        );
         tables.push(budgets);
         drop(installed);
         loader.reclaim().unwrap();

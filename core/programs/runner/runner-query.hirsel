@@ -1,11 +1,11 @@
 // An attempted query cannot publish a value or a cover before Store accepts its read set.
-type Viewed: shareable + send {
+pub type Viewed: shareable + send {
     covers: List[Cover],
     value: Bytes,
     reads: List[store.Read]
 }
 
-type Queried = Covered(Viewed) | Stopped(Outcome) | Faulted(Outcome, List[store.Read]) | Lost(
+pub type Queried = Covered(Viewed) | Stopped(Outcome) | Faulted(Outcome, List[store.Read]) | Lost(
     store.Error, List[store.Read])
 
 type QueryBody[H, A, R] = Plain(StaticFn[fn(store.Tx, H, take A) -> Result[Answer[R], Capacity]])
@@ -227,9 +227,8 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)),
         Some(checked_argument(ca, n, s)))?
     if keeps_rows(r) {
-        let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], List[BoundSlot],
-            PublisherReads, store.Reader, Outer, Caller, Bytes, store.Snapshot, store.Snapshot, Log[
-            Row], Option[View[List[Cover]]]) -> Queried waits] = bound_adapter(bound_query)
+        let adapter: StaticFn[fn(BoundQuery[Outer, H, A, R], Slots[Outer], PackedRead[Outer]) ->
+            Result[Queried, RegisterError] waits] = bound_adapter(bound_query)
         bind_row(mut r, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
             select: select, n: n, s: s), n, s)
     }
@@ -247,12 +246,12 @@ type BoundQuery[Outer, H, A, R]: send {
 }
 
 fn bound_query[Outer: shareable + inert + send, H: shareable + inert + send, A, R](
-    capture: BoundQuery[Outer, H, A, R], declared: Slots[Outer], bindings: List[BoundSlot],
-    access: PublisherReads, read_handle: store.Reader, h: Outer, caller: Caller, arg: Bytes,
-    newest: store.Snapshot, prior: store.Snapshot, rows: Log[Row], old: Option[View[List[
-    Cover]]]) -> Queried waits {
-    adapt_query(capture.body, capture.ca, capture.cr, declared, bindings, access, read_handle, h,
-        capture.select, caller, arg, capture.n, capture.s, newest, prior, rows, old)
+    capture: BoundQuery[Outer, H, A, R], declared: Slots[Outer], operands: PackedRead[Outer]) ->
+    Result[Queried, RegisterError] waits {
+    let bindings = bind_slots(declared, operands.handles)?
+    Ok(adapt_query(capture.body, capture.ca, capture.cr, declared, bindings, operands.access,
+        operands.reader, operands.handles, capture.select, operands.author, operands.raw, capture.n,
+        capture.s, operands.newest, operands.prior, operands.rows, operands.old))
 }
 
 fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(),
@@ -264,4 +263,52 @@ fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H],
         }
     }
     Ok(())
+}
+
+// Registration may still inspect a prior query while building later entries.
+// Only after the registration returns may its checkout take the selectors.
+fn finish_bound_rows[G: send, H: shareable + inert + send](mut r: Registry[G, H], take staged: List[
+    BoundRow]) -> List[BoundRow] {
+    let mut rows = take staged
+    for i in 0u64 .. list.len(rows) {
+        if rows[i].kind == 3u64 {
+            let ordinal = option.unwrap(map.get(r.t.by_key, rows[i].key))
+            if let Query(_, _, mut entry) = r.slots[ordinal].adapter {
+                let mut held: List[Slots[H]] = list.with_capacity(1u64)
+                list.push(mut held, replace(mut entry.slots, slots()))
+                let at: own[send] fn() -> u64 = fn() -> u64 {
+                    capture_word(held[0u64])
+                }
+                rows[i].declarations = Some(take at)
+            } else {
+                fail("runner: query row lacks its registered selectors")
+            }
+        }
+    }
+    take rows
+}
+
+pub opaque scoped type PackedRead[H] {
+    access: View[PublisherReads],
+    reader: View[store.Reader],
+    handles: View[H],
+    author: View[Caller],
+    raw: View[Bytes],
+    newest: View[store.Snapshot],
+    prior: View[store.Snapshot],
+    rows: View[Log[Row]],
+    old: Option[View[List[Cover]]],
+}
+
+/// Run an initial packed query against the supplied snapshot. The publisher
+/// consumes its read set and projected rows under the same rules as a rerun.
+pub fn packed_query_at[H: send](read_handle: store.Reader, h: H, author: Caller, raw: Bytes,
+    snap: store.Snapshot, invoke: scoped[view] fn(PackedRead[H]) -> Result[Queried,
+    RegisterError] waits) -> Result[(Queried, List[Row]), RegisterError] waits {
+    let access = publisher_reads()
+    let rows = row_log() ?=> |c| Full(c)
+    let result = invoke(PackedRead(access: view access, reader: view read_handle, handles: view h,
+        author: view author, raw: view raw, newest: view snap, prior: view snap, rows: view rows,
+        old: None))?
+    Ok((take result, slot_rows(take rows)))
 }

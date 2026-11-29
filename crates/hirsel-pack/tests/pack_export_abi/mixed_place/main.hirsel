@@ -1,5 +1,6 @@
 type Handles: shareable + send {
-    table: store.Table[u64, u64]
+    table: store.Table[u64, u64],
+    triggers: runner.triggers.Tables,
 }
 
 type Capture: send {
@@ -19,8 +20,15 @@ fn granted(_grant: (), _caller: runner.Caller, take x: u64) -> Result[u64, Capac
     Ok(x)
 }
 
-fn query(_tx: store.Tx, _h: Handles, take x: u64) -> Result[runner.Answer[u64], Capacity] {
-    Ok(runner.Answer(value: x, covers: runner.covers()))
+fn query(_tx: store.Tx, h: Handles, take x: u64) -> Result[runner.Answer[u64], Capacity] {
+    let name = if x == 7u64 {
+        "small"
+    } else {
+        "large"
+    }
+    let answer = runner.table_answer(take name, h.table, Included(1u64), Included(1u64))?
+    let runner.Answer(covers: take selected, ..) = take answer
+    Ok(runner.Answer(value: x, covers: take selected))
 }
 
 fn transact(mut _tx: store.Tx, _h: Handles, _caller: runner.Caller, take x: u64) -> Result[u64,
@@ -79,13 +87,20 @@ fn place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError
     if !large {
         runner.compute(mut r, code.describe(compute), n, s)?
     }
+    let duplicate = bound bytes 8388608u64 {
+        ()
+    }
+    if let Ok(()) = duplicate {
+        runner.compute(mut r, code.describe(compute), n, s)?
+    }
     Ok(())
 }
 
 fn schema(mut d: store.Declare) -> Result[Handles, store.Error] {
     let codec: std.codec.Codec[u64] = std.codec.of()
     let declaration = store.declare_table(mut d, "items", std.codec.key_u64(), codec)?
-    Ok(Handles(table: store.finish(mut d, take declaration)?))
+    Ok(Handles(table: store.finish(mut d, take declaration)?,
+        triggers: runner.triggers.declare_tables(mut d)?))
 }
 
 pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
@@ -97,4 +112,147 @@ pub fn main(args: Args, clock: Clock) -> Result[(), Exit] waits {
 
 fn generic_place[G: send](mut r: runner.Registry[G, ()]) -> Result[(), runner.RegisterError] {
     runner.compute(mut r, code.describe(compute), 65536u64, 1000u64)
+}
+
+pub fn schema_word(revision: bool, offset: u64) -> u64 {
+    let f = code.describe(schema)
+    let payload: Bytes = if revision {
+        match code.revision(f) {
+            Some(raw) => clone(raw),
+            None => fail("schema has no revision"),
+        }
+    } else {
+        clone(code.identity(f))
+    }
+    if offset == 0u64 {
+        list.len(payload)
+    } else {
+        int.widen(payload[offset - 1u64])
+    }
+}
+
+pub fn exercise_compute(binding: u64, dispatch: Code[fn(u64, Bytes) -> runner.Outcome]) -> u64 {
+    let codec = std.codec.of_u64()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, 7u64, mut raw))
+    let Returned(result_bytes) = dispatch(binding, raw) else {
+        fail("packed compute refused")
+    }
+    result.unwrap(std.codec.decode(codec, result_bytes))
+}
+
+fn raw_number(n: u64) -> Bytes {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_u64(), n, mut raw))
+    take raw
+}
+
+fn answer_number(answer: runner.Outcome) -> u64 {
+    let Returned(raw) = view answer else {
+        fail("packed body refused")
+    }
+    result.unwrap(std.codec.decode(std.codec.of_u64(), raw))
+}
+
+pub fn exercise_granted(binding: u64, dispatch: Code[fn(u64, take runner.PackedGrant[()]) ->
+    runner.Outcome waits], loader: Loader) -> u64 waits {
+    let mut slot: CodeSlot[fn(u64, take runner.PackedGrant[()]) -> runner.Outcome waits] =
+        code.slot(loader)
+    let _ = result.unwrap(code.activate(mut slot, 0u64, dispatch))
+    let job = runner.packed_grant((), store.Caller(issuer: 0u8, subject: list.new()), raw_number(
+        7u64))
+    answer_number(result.unwrap(code.dispatch(slot, binding, take job)))
+}
+
+fn opened(clock: Clock, random: Random) -> (store.Db, Handles) waits {
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let handles = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
+    (take db, take handles)
+}
+
+pub fn exercise_transact(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft,
+    store.WriteIndexes, runner.PackedWrite[Handles]) -> Result[runner.Outcome, runner.Outcome]],
+    clock: Clock, random: Random) -> i64 waits {
+    let (take opened_db, take handles) = opened(clock, random)
+    let mut db = take opened_db
+    let author = store.Caller(issuer: 0u8, subject: list.new())
+    let raw = raw_number(7u64)
+    let attempted = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
+        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[runner.Outcome,
+        runner.Outcome] {
+        dispatch(binding, mut draft, indexes, runner.PackedWrite(handles: view handles,
+            author: view author, raw: view raw))
+    }))
+    match attempted {
+        Committed(done) => int.narrow(answer_number(done.value)),
+        Aborted(undone) => -int.narrow(answer_number(undone.value)),
+        _ => fail("packed transaction stopped"),
+    }
+}
+
+fn live_attempt(mut db: store.Db, h: Handles) -> runner.triggers.Attempt waits {
+    let made = result.unwrap(store.run(mut db, None, h.triggers, fn(mut tx: store.Tx,
+        t: runner.triggers.Tables) -> Result[runner.triggers.Id, runner.triggers.Error] {
+        let target: runner.triggers.Entry[u64] = result.unwrap(runner.triggers.granted(
+            code.describe(granted)))
+        let mut entries = runner.triggers.empty_entries()
+        runner.triggers.allow(mut entries, target)?
+        runner.triggers.write(mut tx, t, entries, target, 7u64, AfterCommit)
+    }))
+    let Committed(done) = view made else {
+        fail("test trigger was not scheduled")
+    }
+    let pending = option.unwrap(result.unwrap(runner.triggers.pending_at(result.unwrap(store.reader(
+        db, 0u64)), store.snapshot(db), h.triggers, done.value)))
+    let began = result.unwrap(store.run(mut db, None, (store.copy_env(h.triggers), take pending),
+        fn(mut tx: store.Tx, event: (runner.triggers.Tables, runner.triggers.Pending)) -> Result[
+        runner.triggers.Started, runner.triggers.Error] {
+        runner.triggers.start(mut tx, event.0, event.1, b"rev")
+    }))
+    let Committed(store.Done(value: Body(take active), ..)) = take began else {
+        fail("test trigger has no live attempt")
+    }
+    take active
+}
+
+pub fn exercise_fenced(binding: u64, dispatch: Code[fn(u64, mut store.BodyDraft, store.WriteIndexes,
+    runner.PackedAttempt[Handles]) -> Result[runner.Outcome, runner.FencedRefusal]], clock: Clock,
+    random: Random) -> u64 waits {
+    let (take opened_db, take handles) = opened(clock, random)
+    let mut db = take opened_db
+    let active = live_attempt(mut db, handles)
+    let raw = raw_number(7u64)
+    let attempted = result.unwrap(store.run_draft_scoped(mut db, None, scoped fn(
+        mut draft: store.BodyDraft, indexes: store.WriteIndexes) -> Result[runner.Outcome,
+        runner.FencedRefusal] {
+        dispatch(binding, mut draft, indexes, runner.PackedAttempt(handles: view handles,
+            tables: view handles.triggers, active: view active, raw: view raw))
+    }))
+    let Committed(done) = view attempted else {
+        fail("packed attempt refused")
+    }
+    answer_number(done.value)
+}
+
+pub fn exercise_query(binding: u64, dispatch: Code[fn(u64, runner.PackedRead[Handles]) -> Result[
+    runner.Queried, runner.RegisterError] waits], clock: Clock, random: Random, input: u64,
+    loader: Loader) -> u64 waits {
+    let mut slot: CodeSlot[fn(u64, runner.PackedRead[Handles]) -> Result[runner.Queried,
+        runner.RegisterError] waits] = code.slot(loader)
+    let _ = result.unwrap(code.activate(mut slot, 0u64, dispatch))
+    let (take db, take handles) = opened(clock, random)
+    let reader = result.unwrap(store.reader(db, 0u64))
+    let author = store.Caller(issuer: 0u8, subject: list.new())
+    let (take queried, _) = result.unwrap(runner.packed_query_at(reader, handles, author,
+        raw_number(input), store.snapshot(db), scoped fn(operands: runner.PackedRead[Handles]) ->
+        Result[runner.Queried, runner.RegisterError] waits {
+        result.unwrap(code.dispatch(slot, binding, operands))
+    }))
+    match queried {
+        Covered(seen) if list.len(seen.covers) == 1u64 => result.unwrap(std.codec.decode(
+            std.codec.of_u64(), seen.value)),
+        Faulted(Failed(Raised(_)), _) => 0u64,
+        _ => fail("packed query did not project its slot"),
+    }
 }

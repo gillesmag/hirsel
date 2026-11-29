@@ -268,7 +268,7 @@ impl Driver {
                 meter,
                 None,
                 false,
-                &[],
+                (&[], None),
                 Some(&mut selection),
                 crate::checked::CheckReuse::Ordinary,
             )?

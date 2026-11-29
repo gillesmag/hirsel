@@ -9,6 +9,17 @@ pub struct Descriptor<'a> {
     pub revision: Option<&'a [u8; 32]>,
 }
 
+impl Descriptor<'_> {
+    /// Fingerprint the full checked identity and the implementation selected by
+    /// a Store schema StaticFn. A revisionless descriptor cannot bind a schema.
+    pub fn schema_fingerprint(&self) -> Option<hirsel_core_ids::ContentHash> {
+        Some(hirsel_core_ids::ContentHash::of_parts(
+            "hirsel.pack-place-schema.v1",
+            [self.identity, self.revision?.as_slice()],
+        ))
+    }
+}
+
 impl<'a> Module<'a> {
     /// Read the descriptor from the module file without following native pointers.
     pub fn descriptor(&self, entry: &Entry) -> Result<Option<Descriptor<'a>>, Malformed> {

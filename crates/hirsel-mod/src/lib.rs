@@ -99,7 +99,8 @@ pub fn rows_digest() -> ContentHash {
 /// PROG-9 version 2 identities in native descriptors. Revision 9 requires PACK-15
 /// callback custody for result places and mutable loans.
 /// Revision 10 records callable and activation roles in the entry table.
-pub const ABI: u32 = 10;
+/// Revision 11 binds the checked Store schema in a packed serving image.
+pub const ABI: u32 = 11;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

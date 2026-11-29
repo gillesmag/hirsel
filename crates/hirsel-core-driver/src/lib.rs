@@ -184,6 +184,7 @@ pub struct CheckProduct {
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<ExportSelection, PackExportDecl>,
+    pack_schema: Option<(hirsel_core_materialize::Child, Vec<u8>)>,
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
@@ -215,6 +216,7 @@ impl CheckProduct {
             native_entry: None,
             test_entries: BTreeMap::new(),
             pack_exports: BTreeMap::new(),
+            pack_schema: None,
             export_declarations: BTreeMap::new(),
             program_exports: None,
             headers: Arc::default(),
@@ -280,7 +282,7 @@ impl Driver {
         meter: &mut Meter,
         record: Option<&request_record::Request>,
         report_authority: bool,
-        pack_exports: &[ExportSelection],
+        pack: (&[ExportSelection], Option<&ExportSelection>),
         mut compute: Option<&mut compute::Selection<'_>>,
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
@@ -919,27 +921,13 @@ impl Driver {
                 let refusals = result.constant_refusals(&computed);
                 result.diagnostics.extend(refusals);
             }
-            // Check binds an entry's declaration part; its ABI is read from
-            // the body's IR in the build.
-            result.native_entry = request
-                .entry
-                .as_ref()
-                .map(|e| native::bind_entry(&mut p, e));
-            for f in p.fns.base_len()..p.fns.len() {
-                if p.fns[f].is_test {
-                    let path = p.fns[f].path.clone();
-                    let (path, decl) = native::bind_entry(&mut p, &path);
-                    result.test_entries.insert(path, decl);
-                }
-                program_exports::bind(
-                    &mut result,
-                    &p,
-                    f,
-                    request.entry.as_ref(),
-                    program_exports.as_ref(),
-                    pack_exports,
-                );
-            }
+            program_exports::bind_entries(
+                &mut result,
+                &mut p,
+                request.entry.as_ref(),
+                program_exports.as_ref(),
+                pack,
+            );
             let test_sources = modules
                 .iter()
                 .zip(&sources)

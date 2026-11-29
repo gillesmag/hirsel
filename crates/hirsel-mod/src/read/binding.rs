@@ -5,7 +5,8 @@ use hirsel_core_ids::ContentHash;
 pub const ACTIVATOR: &str = "hirsel_pack_place_bind";
 const WIDTH: usize = 2 * 32 + 5 * 4;
 /// Three accessor text offsets, the table's size and alignment, and the row count.
-const FOOTER: usize = 6 * 4;
+const FOOTER: usize = 7 * 4;
+const SCHEMA: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -51,6 +52,8 @@ pub struct BindingTable {
     pub key: u32,
     /// `release(take table)`.
     pub release: u32,
+    /// Checked schema commitment for a serving installation.
+    pub schema: Option<ContentHash>,
     pub size: u32,
     pub align: u32,
 }
@@ -83,12 +86,16 @@ impl Image {
                 self.data.extend_from_slice(&word.to_le_bytes());
             }
         }
+        if let Some(schema) = table.schema {
+            self.data.extend_from_slice(&schema.0);
+        }
         for word in [
             table.fact,
             table.key,
             table.release,
             table.size,
             table.align,
+            u32::from(table.schema.is_some()),
             count,
         ] {
             self.data.extend_from_slice(&word.to_le_bytes());
@@ -98,6 +105,24 @@ impl Image {
 }
 
 impl Module<'_> {
+    /// The closed instance a pack host selects to assemble and install this Place.
+    /// Callable and program roots have no registration authority.
+    pub fn registration(&self) -> Result<Option<super::Descriptor<'_>>, Malformed> {
+        let mut entries = self.entries();
+        let Some(entry) = entries.next() else {
+            return Ok(None);
+        };
+        if entry.role != crate::EntryRole::Activation {
+            return Ok(None);
+        }
+        if entries.next().is_some() {
+            return Err(Malformed::Bindings);
+        }
+        self.descriptor(&entry)?
+            .map(Some)
+            .ok_or(Malformed::Bindings)
+    }
+
     /// A compiler-generated private activation function identifies a Place image.
     /// Ordinary modules may end in arbitrary literal bytes.
     pub fn binding_candidates(
@@ -150,16 +175,28 @@ impl Module<'_> {
                     .unwrap(),
             )
         };
+        let (records_end, schema) = match footer(5) {
+            0 => (end, None),
+            1 => {
+                let at = end.checked_sub(SCHEMA).ok_or(Malformed::Bindings)?;
+                (
+                    at,
+                    Some(ContentHash(self.data()[at..end].try_into().unwrap())),
+                )
+            }
+            _ => return Err(Malformed::Bindings),
+        };
         let table = BindingTable {
+            schema,
             fact: footer(0),
             key: footer(1),
             release: footer(2),
             size: footer(3),
             align: footer(4),
         };
-        let count = footer(5) as usize;
+        let count = footer(6) as usize;
         let width = count.checked_mul(WIDTH).ok_or(Malformed::Bindings)?;
-        let start = end.checked_sub(width).ok_or(Malformed::Bindings)?;
+        let start = records_end.checked_sub(width).ok_or(Malformed::Bindings)?;
         if start < self.literals().start
             || self
                 .data_fixups()
@@ -174,7 +211,7 @@ impl Module<'_> {
                 .binary_search_by_key(&offset, |s| u32::from_le_bytes(s[..4].try_into().unwrap()))
                 .is_ok()
         };
-        let records = self.data()[start..end].chunks_exact(WIDTH);
+        let records = self.data()[start..records_end].chunks_exact(WIDTH);
         let mut previous = None;
         for record in records.clone() {
             let row = decode(record).ok_or(Malformed::Bindings)?;

@@ -42,11 +42,17 @@ pub fn apply_body[R](mut draft: BodyDraft, writes: WriteIndexes, body: scoped[vi
 /// database's index operations read-only (`apply_body`).
 pub fn run_draft[E: inert, R, A](mut db: Db, steps: Option[u64], env: E, body: fn(mut BodyDraft,
     WriteIndexes, E) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
-    let b = main_branch(db)
-    run_draft_on(mut db, b, steps, None, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
-        Result[R, A] {
+    run_draft_scoped(mut db, steps, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) -> Result[
+        R, A] {
         body(mut draft, writes, env)
     })
+}
+
+/// Lends the current Store attempt to an entry borrowed for this invocation.
+pub fn run_draft_scoped[R, A](mut db: Db, steps: Option[u64], body: scoped[view] fn(mut BodyDraft,
+    WriteIndexes) -> Result[R, A]) -> Result[Outcome[R, A], Error] waits {
+    let b = main_branch(db)
+    run_draft_on(mut db, b, steps, None, body)
 }
 
 fn write_index_service(registry: indexes.IndexRegistry) -> WriteIndexes in registry {

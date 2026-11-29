@@ -895,6 +895,16 @@ closed PACK-3 instance identity. The module contains its reachable code and
 its private activation and binding adapters. PACK-7 admits the resulting import
 table before activation. A process-hosted Place enters through the Serve root.
 
+The packed Runner entry takes the closed registration descriptor from the admitted
+image's activation directory. Its caller supplies the checked Store schema
+`StaticFn` and the Store operands. Assembly checks that the schema takes
+`mut store.Declare` and returns `Result[H, store.Error]` for the registration's
+handle type `H`. It commits the schema's PROG-9 identity and transitive code
+revision to the image key. Before running registration, the installer compares
+the supplied schema's fingerprint to that commitment. A mismatch refuses the
+installation and preserves the current checkout. The v7 recipe identifies the
+Serve export through `main`.
+
 The private activation span is named `hirsel_pack_place_bind`. Its directory
 ends the literal band with consecutive candidate records, then a table record,
 then the candidates' little-endian `u32` count. The records have no padding or
@@ -908,15 +918,19 @@ Kind tags are compute (0), granted (1), transact (2), query (3) and
 fenced attempt (4). Text offsets name function starts in the same image. A private
 adapter can be invoked only through its selected registration.
 
-The table record is five little-endian `u32` words: the text offsets of the
-table's `fact`, `key` and `release` functions, then the table's size and
-alignment. The activation writes one table of that layout into storage its caller
+A serving table record starts with the 32-byte schema fingerprint. It is the
+`hirsel.pack-place-schema.v1` hash of the schema identity and its 32-byte
+revision, in that order. Six little-endian `u32` words follow: the text offsets
+of `fact`, `key` and `release`, the table size and alignment, and a schema tag.
+The tag is 1 for a serving table. A registration-only table omits the
+fingerprint and has tag 0. The activation writes one table of that layout into storage its caller
 supplies. The host holds that storage and reads it only through those functions,
 which are PACK-15 adapters taking the table as their first argument.
 `fact(table, row, field)` returns a `u64`: field 0 is the refusal code and field 1
 the row count, both for any `row`. For a row, field 2 is its kind, 3 the address of
 its adapter's local callable descriptor, 4 the address of its capture, 5 its byte
-bound, 6 its step bound and 7 its key's length. Any other field or row is a
+bound, 6 its step bound and 7 its key's length. Field 8 lends the registered
+slot declarations for a query and returns zero for other kinds. Any other field or row is a
 language failure. `key(table, row, at)` returns up to eight key bytes from `at`,
 little-endian. `release(table)` takes the table and runs every capture's cleanup.
 Refusal codes are none (0), `Full` (1), `AlreadyRegistered` (2), `Bounds` (3),
@@ -932,8 +946,10 @@ The row owns the entry key, byte and step bounds, and an aligned value of the
 candidate's closed capture type, whose address stays fixed while the table lives. Compute and granted capture
 the selected function and codecs. Transact and fenced attempt capture the actual run
 function, its typed environment and codecs. A query captures the selected function,
-codecs and handle projection. Slot declarations and their bindings, Store handles and
-grants enter at invocation.
+codecs and handle projection. When registration succeeds, the table takes the
+query's slot declarations and typed selectors from the builder. A query call
+borrows those declarations under the same generation pin as the capture. Store
+handles and grants enter at invocation.
 
 A transaction or fenced body borrows the Store attempt's draft exclusively.
 The draft holds its row state and call information. The Store lends index
@@ -969,7 +985,9 @@ Binding checks the checkout and selects the slot once for the invocation. Activa
 publishes one coherent installation. If the binding execution ends before publication,
 the host reports its end reason and preserves the prior checkout. A fresh call on an
 ended Place reports that reason before entering the guest. In-flight calls, Units and Held owners complete
-under their original generation. H1–H4 and L1–L7 qualify the loaded runner, including
+under their original generation. The packed entry selects the installation row by
+kind and key, calls its private PACK-15 adapter with the row's capture, and
+releases the table after the last invocation on that checkout. H1–H4 and L1–L7 qualify the loaded runner, including
 grant disposal, metered bulk operations, stack refusal, capped compilation, lifetime,
 cause stability, stop isolation, accounting and replay. PACK-13's current single-pool
 limitation leaves independent sibling stop qualification open.

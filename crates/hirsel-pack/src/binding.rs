@@ -10,6 +10,7 @@ use hirsel_rt_kernel::Context;
 use std::alloc::Layout;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 type Activate = unsafe extern "C" fn(*mut Context, *mut u8, u64) -> u8;
 type Fact = unsafe extern "C" fn(*mut Context, *mut u64, *const u8, u64, u64) -> u8;
@@ -48,66 +49,71 @@ pub struct BoundRow {
     /// The adapter's address and its capture's, both owned by the table.
     pub adapter: usize,
     pub capture: usize,
+    /// A query lends its registered Slots for this checkout.
+    pub declarations: Option<std::num::NonZeroUsize>,
     pub bytes: u64,
     pub steps: u64,
 }
 
-/// A live binding table. It keeps its image installed and owns every capture.
-/// [`BoundTable::release`] ends it; dropping it unreleased leaks the captures and
-/// keeps the image, because releasing runs Hirsel code.
-pub struct BoundTable {
-    bindings: ManuallyDrop<Bindings>,
+/// Host-owned allocation for the guest value. The host keeps this owner outside
+/// a contained fiber so a stop during activation or release cannot abandon it.
+pub(crate) struct Storage {
+    bindings: Arc<Bindings>,
     storage: NonNull<u8>,
     layout: Layout,
+    pub(crate) live: bool,
 }
 
-// SAFETY: the table is `send` in Hirsel and this owner has the only reference.
-unsafe impl Send for BoundTable {}
+// SAFETY: the table is send, and its owner serializes invocation and cleanup.
+unsafe impl Send for Storage {}
 
-impl BoundTable {
-    /// Run the activation under `n_place` bytes.
-    ///
-    /// # Safety
-    /// `context` is the running worker's, in the pool of `bindings`' image.
-    pub unsafe fn activate(
-        bindings: Bindings,
-        context: *mut Context,
-        n_place: u64,
-    ) -> Result<Self, ActivationError> {
+impl Drop for Storage {
+    fn drop(&mut self) {
+        // SAFETY: the owner has joined every worker. On a stop, execution custody
+        // reclaims abandoned guest allocations while this storage still pins the image.
+        unsafe { std::alloc::dealloc(self.storage.as_ptr(), self.layout) };
+    }
+}
+
+impl Storage {
+    pub(crate) fn new(bindings: Arc<Bindings>) -> Result<Self, ActivationError> {
         let layout = Layout::from_size_align(bindings.size, bindings.align)
             .map_err(|_| ActivationError::Layout)?;
         // SAFETY: the directory's table size is nonzero.
         let storage =
             NonNull::new(unsafe { std::alloc::alloc(layout) }).ok_or(ActivationError::Layout)?;
-        // SAFETY: the loader checked the activation span, and the image is held.
-        let activate: Activate = unsafe { std::mem::transmute(bindings.activator) };
-        // SAFETY: the storage has the table's layout and the caller gave the context.
-        let status = unsafe { activate(context, storage.as_ptr(), n_place) };
-        if status != 0 {
-            // SAFETY: a failed call initialized nothing in the storage.
-            unsafe { std::alloc::dealloc(storage.as_ptr(), layout) };
-            return Err(ActivationError::Failed(status));
-        }
-        let table = Self {
-            bindings: ManuallyDrop::new(bindings),
+        Ok(Self {
+            bindings,
             storage,
             layout,
+            live: false,
+        })
+    }
+
+    pub(crate) unsafe fn initialize(
+        &mut self,
+        context: *mut Context,
+        n_place: u64,
+    ) -> Result<(), ActivationError> {
+        // SAFETY: the loader resolved this private activation and allocated its result place.
+        let activate: Activate = unsafe { std::mem::transmute(self.bindings.activator) };
+        let status = unsafe { activate(context, self.storage.as_ptr(), n_place) };
+        if status != 0 {
+            return Err(ActivationError::Failed(status));
+        }
+        self.live = true;
+        // SAFETY: the successful activation initialized the result.
+        let refused = match unsafe { self.fact(context, 0, 0) }? {
+            0 => return Ok(()),
+            1 => RegisterRefusal::Full,
+            2 => RegisterRefusal::AlreadyRegistered,
+            3 => RegisterRefusal::Bounds,
+            4 => RegisterRefusal::RoomBounds,
+            5 => RegisterRefusal::InvalidBinding,
+            6 => RegisterRefusal::Diverged,
+            _ => return Err(ActivationError::Contract),
         };
-        // SAFETY: as above.
-        let refused = match unsafe { table.fact(context, 0, 0) } {
-            Ok(0) => return Ok(table),
-            Ok(1) => Ok(RegisterRefusal::Full),
-            Ok(2) => Ok(RegisterRefusal::AlreadyRegistered),
-            Ok(3) => Ok(RegisterRefusal::Bounds),
-            Ok(4) => Ok(RegisterRefusal::RoomBounds),
-            Ok(5) => Ok(RegisterRefusal::InvalidBinding),
-            Ok(6) => Ok(RegisterRefusal::Diverged),
-            Ok(_) => Err(ActivationError::Contract),
-            Err(error) => Err(error),
-        };
-        // SAFETY: as above.
-        unsafe { table.release(context) }?;
-        Err(refused.map_or_else(|error| error, ActivationError::Refused))
+        Err(ActivationError::Refused(refused))
     }
 
     unsafe fn word(
@@ -137,14 +143,13 @@ impl BoundTable {
         unsafe { self.word(context, self.bindings.fact, row, field) }
     }
 
-    /// The registrations in order, each resolved to its checked candidate.
-    ///
-    /// # Safety
-    /// As [`BoundTable::activate`].
-    pub unsafe fn rows(&self, context: *mut Context) -> Result<Vec<BoundRow>, ActivationError> {
-        // SAFETY: the caller's, for every call below.
+    pub(crate) unsafe fn read_rows(
+        &self,
+        context: *mut Context,
+        rows: &mut Vec<BoundRow>,
+    ) -> Result<(), ActivationError> {
+        // SAFETY: the owner supplies a running worker and holds the table for the entire read.
         let count = unsafe { self.fact(context, 0, 1) }?;
-        let mut rows = Vec::new();
         for row in 0..count {
             let fact = |field| unsafe { self.fact(context, row, field) };
             let (kind, descriptor, capture) = (fact(2)?, fact(3)?, fact(4)?);
@@ -154,43 +159,73 @@ impl BoundTable {
                 .filter(|(candidate, _)| candidate.kind as u64 == kind)
                 .ok_or(ActivationError::Contract)?;
             let length = fact(7)?;
-            let mut key = Vec::new();
+            rows.push(BoundRow {
+                key: Vec::new(),
+                candidate: *candidate,
+                adapter,
+                capture: capture as usize,
+                declarations: std::num::NonZeroUsize::new(fact(8)? as usize),
+                bytes: fact(5)?,
+                steps: fact(6)?,
+            });
+            let key = &mut rows.last_mut().unwrap().key;
             for at in (0..length).step_by(8) {
-                // SAFETY: the caller's.
+                // SAFETY: the initialized row owns its key through every read.
                 let word = unsafe { self.word(context, self.bindings.key, row, at) }?;
                 let take = (length - at).min(8) as usize;
                 key.extend_from_slice(&word.to_le_bytes()[..take]);
             }
-            rows.push(BoundRow {
-                key,
-                candidate: *candidate,
-                adapter,
-                capture: capture as usize,
-                bytes: fact(5)?,
-                steps: fact(6)?,
-            });
         }
-        Ok(rows)
+        Ok(())
     }
 
-    /// End the table: its captures are cleaned in Hirsel and its image is let go.
-    ///
-    /// # Safety
-    /// As [`BoundTable::activate`]. No adapter call on this table's captures runs.
-    pub unsafe fn release(mut self, context: *mut Context) -> Result<(), ActivationError> {
-        // SAFETY: the directory names this function and the image is held.
+    pub(crate) unsafe fn finish(&mut self, context: *mut Context) -> Result<(), ActivationError> {
+        if !std::mem::take(&mut self.live) {
+            return Ok(());
+        }
+        // SAFETY: the checked release takes this table from its only owner.
         let release: Release = unsafe { std::mem::transmute(self.bindings.release) };
         let mut unit = ();
-        // SAFETY: the table is live and this call takes it.
         let status = unsafe { release(context, &raw mut unit, self.storage.as_ptr()) };
-        // SAFETY: the storage came from this layout, and nothing names it now.
-        unsafe {
-            std::alloc::dealloc(self.storage.as_ptr(), self.layout);
-            ManuallyDrop::drop(&mut self.bindings);
-        }
         match status {
             0 => Ok(()),
             status => Err(ActivationError::Failed(status)),
         }
+    }
+}
+
+/// Low-level access for a host that already holds a running worker. The owner
+/// must call release on that worker before its execution retires.
+pub struct BoundTable(ManuallyDrop<Storage>);
+
+impl BoundTable {
+    /// # Safety
+    /// The worker context belongs to the image pool and remains live through release.
+    pub unsafe fn activate(
+        bindings: Bindings,
+        context: *mut Context,
+        n_place: u64,
+    ) -> Result<Self, ActivationError> {
+        let mut table = Storage::new(Arc::new(bindings))?;
+        if let Err(error) = unsafe { table.initialize(context, n_place) } {
+            unsafe { table.finish(context) }?;
+            return Err(error);
+        }
+        Ok(Self(ManuallyDrop::new(table)))
+    }
+
+    /// # Safety
+    /// The worker and the table satisfy the activation contract.
+    pub unsafe fn rows(&self, context: *mut Context) -> Result<Vec<BoundRow>, ActivationError> {
+        let mut rows = Vec::new();
+        unsafe { self.0.read_rows(context, &mut rows) }?;
+        Ok(rows)
+    }
+
+    /// # Safety
+    /// The worker owns the last borrow and no call is running on any capture.
+    pub unsafe fn release(self, context: *mut Context) -> Result<(), ActivationError> {
+        let mut table = ManuallyDrop::into_inner(self.0);
+        unsafe { table.finish(context) }
     }
 }

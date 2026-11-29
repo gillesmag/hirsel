@@ -40,6 +40,7 @@ pub struct Binding {
     pub candidates: Vec<hirsel_mod::BindingCandidate>,
     /// The table's `fact`, `key` and `release` adapters.
     pub accessors: [Option<ContentHash>; 3],
+    pub schema: Option<ContentHash>,
     /// The table's size and alignment.
     pub table: (u32, u32),
 }
@@ -823,6 +824,7 @@ pub fn link(
                 .ok_or("the binding table lacks an accessor")
         };
         let table = hirsel_mod::BindingTable {
+            schema: binding.schema,
             fact: accessor(0)?,
             key: accessor(1)?,
             release: accessor(2)?,

@@ -141,6 +141,11 @@ impl Context {
         unsafe { self.execution.as_ref() }.map_or(0, crate::execution::Generation::pool)
     }
 
+    /// True while this task runs under `generation`'s stop and ownership domain.
+    pub fn runs_under(&self, generation: &crate::execution::Generation) -> bool {
+        std::ptr::eq(self.execution, generation)
+    }
+
     pub fn execution_ended(&self) -> bool {
         // SAFETY: a run's record outlives every task context made under it.
         match unsafe { self.execution.as_ref() } {

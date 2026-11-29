@@ -29,7 +29,36 @@ pub struct PackExportDecl {
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
 }
 
-pub(crate) fn bind(
+pub(crate) fn bind_entries(
+    result: &mut CheckProduct,
+    p: &mut Program,
+    entry: Option<&DefPath>,
+    exports: Option<&BTreeMap<String, ProgramExport>>,
+    pack: (&[ExportSelection], Option<&ExportSelection>),
+) {
+    result.native_entry = entry.map(|e| crate::native::bind_entry(p, e));
+    for f in p.fns.base_len()..p.fns.len() {
+        if p.fns[f].is_test {
+            let path = p.fns[f].path.clone();
+            let (path, decl) = crate::native::bind_entry(p, &path);
+            result.test_entries.insert(path, decl);
+        }
+        bind(result, p, f, entry, exports, pack.0);
+    }
+    if let ([registration], Some(schema)) = pack {
+        let mut emitter = Emitter::new();
+        if let Some((function, name)) = emitter.pack_schema(p, registration, schema) {
+            emitter.seal();
+            let mut rows = hirsel_core_materialize::children_for_slots(
+                &emitter.module,
+                &[hirsel_core_ir::normal::Slot::External(function)],
+            );
+            result.pack_schema = rows.pop().map(|row| (row, name));
+        }
+    }
+}
+
+fn bind(
     result: &mut CheckProduct,
     p: &Program,
     f: usize,

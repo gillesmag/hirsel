@@ -1,0 +1,261 @@
+//! A pack host's install and invocation boundary for Runner Places.
+use crate::binding::Storage;
+pub use crate::runner_call::{RunnerCall, RunnerOperands};
+use crate::{
+    ActivationError, BoundRow,
+    bound_worker::{self, RunError},
+};
+use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
+use hirsel_core_ids::module_build::ExportSelection;
+use hirsel_core_rt::run_stop::{ContainedWorker, Execution};
+use hirsel_mod::{BindingCandidate, Descriptor, RegistrationKind};
+use std::sync::{Arc, Mutex, Weak};
+
+/// A checked registration root and its private candidates, shared by every
+/// Place installed from these admitted bytes.
+pub struct PackedImage {
+    bindings: Arc<Bindings>,
+    routes: Mutex<Vec<Weak<Routes>>>,
+}
+
+impl PackedImage {
+    pub fn open(loader: &Loader, bytes: &[u8]) -> Result<Self, Refusal> {
+        let installed = loader.image(bytes, true)?;
+        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        if bindings.schema.is_none() {
+            return Err(Refusal::Mismatch("Store schema"));
+        }
+        Ok(Self {
+            bindings: Arc::new(bindings),
+            routes: Mutex::default(),
+        })
+    }
+
+    pub fn registration(&self) -> &ExportSelection {
+        &self.bindings.registration
+    }
+
+    fn routes(&self, rows: Vec<BoundRow>) -> (Arc<Routes>, Box<[Capture]>) {
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut captures = Vec::with_capacity(rows.len());
+        for row in rows {
+            captures.push(Capture {
+                address: row.capture,
+                declarations: row.declarations,
+            });
+            entries.push(Entry {
+                key: row.key,
+                candidate: row.candidate,
+                adapter: row.adapter,
+                bytes: row.bytes,
+                steps: row.steps,
+            });
+        }
+        let mut held = self.routes.lock().unwrap();
+        held.retain(|r| r.strong_count() != 0);
+        if let Some(routes) = held
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|r| r.entries == entries)
+        {
+            return (routes, captures.into());
+        }
+        let mut by_key: Vec<_> = (0..entries.len()).collect();
+        by_key.sort_unstable_by(|&a, &b| entries[a].key.cmp(&entries[b].key));
+        let routes = Arc::new(Routes { entries, by_key });
+        held.push(Arc::downgrade(&routes));
+        (routes, captures.into())
+    }
+}
+
+/// An immutable row in the activation's registration order.
+#[derive(Eq, PartialEq)]
+pub struct Entry {
+    pub key: Vec<u8>,
+    pub candidate: BindingCandidate,
+    pub bytes: u64,
+    pub steps: u64,
+    pub(super) adapter: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Capture {
+    pub(super) address: usize,
+    pub(super) declarations: Option<std::num::NonZeroUsize>,
+}
+
+struct Routes {
+    entries: Vec<Entry>,
+    by_key: Vec<usize>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum PackedError {
+    Entry(Refusal),
+    Activation(ActivationError),
+    Slot(hirsel_code::Stop),
+    Worker(RunError),
+    Adapter(u8),
+}
+
+/// Owns publication permission for a packed Place. Calls on an old checkout
+/// that have already acquired their worker pin can finish during replacement.
+pub struct PackedSlot {
+    slot: BindingSlot,
+    pool: u64,
+}
+
+struct Instance {
+    // A stopped execution reclaims its guest owners before storage drops its image.
+    execution: Box<Execution>,
+    storage: Storage,
+    limit: u64,
+}
+
+impl Instance {
+    fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        if !self.storage.live || self.execution.is_ended() {
+            return Ok(());
+        }
+        bound_worker::run(worker, &self.execution, self.limit, |ctx| {
+            // SAFETY: this instance has exclusive custody during retirement.
+            unsafe { self.storage.finish(ctx) }
+        })
+        .map_err(PackedError::Worker)?
+        .map_err(PackedError::Activation)
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        if self.storage.live && !self.execution.is_ended() {
+            let result = ContainedWorker::scope(|worker| self.close(worker));
+            if !matches!(result, Ok(Ok(()))) {
+                self.execution.request_host_stop();
+            }
+        }
+    }
+}
+
+impl PackedSlot {
+    pub fn new(loader: &Loader) -> Result<Self, hirsel_code::Stop> {
+        Ok(Self {
+            slot: BindingSlot::new(loader),
+            pool: crate::loader_handle(loader).ok_or(hirsel_code::Stop::WrongPool)?,
+        })
+    }
+
+    pub fn install(
+        &self,
+        worker: &mut ContainedWorker,
+        expected: u64,
+        image: &PackedImage,
+        schema: Descriptor<'_>,
+        root_limit: u64,
+        n_place: u64,
+    ) -> Result<PackedPlace, PackedError> {
+        if schema.schema_fingerprint() != image.bindings.schema {
+            return Err(PackedError::Entry(Refusal::Mismatch("Store schema")));
+        }
+        if !self.slot.accepts(&image.bindings) {
+            return Err(PackedError::Slot(hirsel_code::Stop::WrongPool));
+        }
+        let execution =
+            Execution::in_pool(self.pool).ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?;
+        let mut instance = Instance {
+            execution: Box::new(execution),
+            storage: Storage::new(image.bindings.clone()).map_err(PackedError::Activation)?,
+            limit: root_limit,
+        };
+        let mut rows = Vec::new();
+        let result = bound_worker::run(worker, &instance.execution, root_limit, |ctx| {
+            // SAFETY: this worker is in the image's pool. All owners stay on its host stack.
+            unsafe {
+                instance.storage.initialize(ctx, n_place)?;
+                instance.storage.read_rows(ctx, &mut rows)
+            }
+        })
+        .map_err(PackedError::Worker)?
+        .map_err(PackedError::Activation);
+        if let Err(error) = result {
+            instance.close(worker)?;
+            return Err(error);
+        }
+        let (routes, captures) = image.routes(rows);
+        instance.execution.park();
+        let checkout = match self.slot.publish(expected, &image.bindings) {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                instance.close(worker)?;
+                return Err(PackedError::Slot(error));
+            }
+        };
+        Ok(PackedPlace {
+            instance,
+            routes,
+            captures,
+            checkout,
+        })
+    }
+}
+
+/// A pinned checkout with its checked captures. A mutable borrow transfers
+/// exclusive use of the send-only table to this invocation.
+pub struct PackedPlace {
+    instance: Instance,
+    routes: Arc<Routes>,
+    captures: Box<[Capture]>,
+    checkout: Checkout,
+}
+
+impl PackedPlace {
+    pub fn version(&self) -> u64 {
+        self.checkout.version()
+    }
+    pub fn entries(&self) -> &[Entry] {
+        &self.routes.entries
+    }
+    pub fn execution(&self) -> &Execution {
+        &self.instance.execution
+    }
+
+    /// Lend a selected row while Runner executes its Store operation. The pin
+    /// stays on the host stack through worker return, including contained stops.
+    pub fn with_entry<R>(
+        &mut self,
+        worker: &mut Worker,
+        kind: RegistrationKind,
+        key: &[u8],
+        run: impl FnOnce(&mut RunnerCall<'_>) -> Result<R, PackedError>,
+    ) -> Result<R, PackedError> {
+        let execution = &self.instance.execution;
+        if let Some(end) = execution.end_reason() {
+            return Err(PackedError::Worker(RunError::Ended(end)));
+        }
+        let routes = &self.routes;
+        let pos = routes
+            .by_key
+            .binary_search_by(|&i| routes.entries[i].key.as_slice().cmp(key))
+            .map_err(|_| PackedError::Entry(Refusal::NoEntry))?;
+        let index = routes.by_key[pos];
+        let entry = &routes.entries[index];
+        if entry.candidate.kind != kind {
+            return Err(PackedError::Entry(Refusal::NoEntry));
+        }
+        let result = worker
+            .with_checkout(&self.checkout, || {
+                let mut call = RunnerCall::new(execution, entry, self.captures[index]);
+                run(&mut call)
+            })
+            .map_err(PackedError::Entry)?
+            .ok_or(PackedError::Entry(Refusal::NoEntry))?;
+        if let Some(end) = execution.end_reason() {
+            return Err(PackedError::Worker(RunError::Ended(end)));
+        }
+        result
+    }
+
+    pub fn retire(mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        self.instance.close(worker)
+    }
+}

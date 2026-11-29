@@ -871,10 +871,10 @@ fn run_compiler_request(
         let use_product = !source_core
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
-        let exports = if output_kind == OutputKind::Module {
+        let roots = if output_kind == OutputKind::Module {
             module::exports()?
         } else {
-            vec![]
+            module::Roots::default()
         };
         let request = if use_product {
             let root = core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache);
@@ -882,17 +882,17 @@ fn run_compiler_request(
                 request,
                 &root,
                 &mut meter,
-                (native_command && exports.is_empty(), libraries),
+                (native_command && roots.exports.is_empty(), libraries),
             )
         } else {
             Ok(request)
         };
-        if !exports.is_empty() {
+        if !roots.exports.is_empty() {
             let options = prepared.expect("module worker has native options")?;
             return module::build(
                 &mut driver,
                 request?,
-                &exports,
+                &roots,
                 &mut meter,
                 &options,
                 &sources,

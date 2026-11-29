@@ -289,6 +289,15 @@ impl CheckProduct {
         exports: &[crate::ExportSelection],
         options: &NativeOptions,
     ) -> Result<Vec<u8>, NativeStop> {
+        self.build_pack_module_with_schema(exports, false, options)
+    }
+
+    pub(crate) fn build_pack_module_with_schema(
+        &self,
+        exports: &[crate::ExportSelection],
+        serving: bool,
+        options: &NativeOptions,
+    ) -> Result<Vec<u8>, NativeStop> {
         if exports.is_empty() {
             return Err(NativeStop::Entry(
                 "build_pack_module requires at least one export".into(),
@@ -347,6 +356,17 @@ impl CheckProduct {
         let support =
             crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
                 .map_err(build_error)?;
+        if serving {
+            let schema = activation::schema(self, target, options)?;
+            let place = binding
+                .as_mut()
+                .filter(|_| decls.len() == 1)
+                .ok_or_else(|| {
+                    NativeStop::Entry("a packed Place requires one closed registration root".into())
+                })?;
+            place.schema = Some(schema);
+            address_parts.push(schema);
+        }
         let coreir = ContentHash::of_parts(
             "hirsel.pack-module-coreir.v1",
             address_parts.iter().map(|h| h.0.as_slice()),

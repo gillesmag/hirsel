@@ -112,7 +112,14 @@ pub(super) fn dependencies(
     let mut resolver = Resolver::default();
     resolver.add(&children);
     let inputs = crate::native::native_inputs(product, options)?;
-    let mut materialized = crate::instances::InstanceSet::default().for_target(Some(target));
+    let instances = crate::instances::InstanceSet::default().for_target(Some(target));
+    // Building the activation directory reads the closed adapters' layouts even
+    // when their object code was already published.
+    let mut materialized = if decl.activation.is_some() {
+        instances.materialize_hits()
+    } else {
+        instances
+    };
     let damaged = BTreeSet::new();
     let records = inputs.records.as_ref().map(|records| {
         (
@@ -171,4 +178,36 @@ pub(super) fn dependencies(
         addresses,
         binding,
     })
+}
+
+/// The schema's revision includes its dependencies. Walk those bodies for their
+/// PROG-10 addresses without emitting them into the registration-only image.
+pub(super) fn schema(
+    product: &CheckProduct,
+    target: Target,
+    options: &NativeOptions,
+) -> Result<ContentHash, NativeStop> {
+    let (schema, name) = product.pack_schema.as_ref().ok_or_else(|| {
+        NativeStop::Entry("Store schema does not match the closed Place registration".into())
+    })?;
+    let mut resolver = Resolver::default();
+    resolver.add(std::slice::from_ref(schema));
+    let mut instances = crate::instances::InstanceSet::default().for_target(Some(target));
+    let ids = crate::instance_walk::collect_instances(
+        [schema.identity.clone()],
+        options.instance_limit,
+        |id| product.instance_step(id, &mut instances, None, &mut resolver, &mut |_, _| {}),
+    )
+    .map_err(NativeStop::Instances)?;
+    let address = instances
+        .addresses(&ids, None)
+        .and_then(|a| a.get(&schema.identity).copied())
+        .ok_or_else(|| build_error("Store schema lacks a code address"))?;
+    let revision = hirsel_core_ir::code_revision(address);
+    Ok(hirsel_mod::Descriptor {
+        identity: name,
+        revision: Some(&revision.0),
+    }
+    .schema_fingerprint()
+    .expect("closed schema has a revision"))
 }

@@ -31,7 +31,7 @@ use host::Access;
 pub use raw::RawCode;
 use retire::Retire;
 use runs::Runs;
-pub use slot::{BorrowToken, Checkout, CodePin, RawSlot, Registered, Slot, Worker};
+pub use slot::{BindingSlot, BorrowToken, Checkout, CodePin, RawSlot, Registered, Slot, Worker};
 pub use table::Hit;
 use table::{DataRow, Owner, Table};
 

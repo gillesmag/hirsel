@@ -297,6 +297,38 @@ impl Checkout {
     }
 }
 
+/// Installation authority for activation-only images. The worker borrows their
+/// generation to call a bound adapter. The activation address is never callable
+/// through a public Code or RawSlot.
+pub struct BindingSlot {
+    lease: Arc<Lease>,
+}
+
+impl BindingSlot {
+    pub fn new(loader: &super::Loader) -> Self {
+        Self {
+            lease: Lease::new(loader.0.clone()),
+        }
+    }
+
+    pub fn accepts(&self, bindings: &super::Bindings) -> bool {
+        Arc::ptr_eq(&self.lease.0.shared, &bindings.image().0.shared)
+    }
+
+    pub fn publish(&self, expected: u64, bindings: &super::Bindings) -> Result<Checkout, Stop> {
+        let version = self.lease.0.activate(
+            expected,
+            Some(bindings.image().0.clone()),
+            bindings.activator,
+        )?;
+        Ok(Checkout {
+            lease: self.lease.clone(),
+            version,
+            order: RegistrationOrder::Empty,
+        })
+    }
+}
+
 /// Untyped slot handle for the runtime bridge (`CodeSlot[F]`, PACK-14).
 #[derive(Clone)]
 pub struct RawSlot {
@@ -553,11 +585,31 @@ impl Worker {
         })
     }
 
+    /// Keep the generation current at entry pinned through the whole invocation.
+    pub fn with_checkout<R>(
+        &mut self,
+        checkout: &Checkout,
+        invoke: impl FnOnce() -> R,
+    ) -> Result<Option<R>, Refusal> {
+        self.with_image(checkout, |_| Ok(invoke()))
+    }
+
     fn with_registration<R>(
         &mut self,
         checkout: &Checkout,
         ordinal: usize,
         with: impl FnOnce(&Image, usize) -> Result<R, Refusal>,
+    ) -> Result<Option<R>, Refusal> {
+        self.with_image(checkout, |image| {
+            let index = checkout.order.get(ordinal).ok_or(Refusal::NoEntry)?;
+            with(image, index as usize)
+        })
+    }
+
+    fn with_image<R>(
+        &mut self,
+        checkout: &Checkout,
+        with: impl FnOnce(&Image) -> Result<R, Refusal>,
     ) -> Result<Option<R>, Refusal> {
         if !Arc::ptr_eq(&self.shared, &checkout.lease.0.shared) {
             return Err(Refusal::NotAdmitted);
@@ -574,8 +626,7 @@ impl Worker {
                 BorrowToken::Promoted => None,
             }
             .ok_or(Refusal::NoEntry)?;
-            let index = checkout.order.get(ordinal).ok_or(Refusal::NoEntry)?;
-            with(image, index as usize)
+            with(image)
         })
         .transpose()
     }

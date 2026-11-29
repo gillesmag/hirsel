@@ -301,7 +301,7 @@ fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send,
         Some(checked_argument(ca, n, s)))?
     if keeps_rows(r) {
         let adapter: StaticFn[fn(BoundTransact[H, Env, A, R, E], mut store.BodyDraft,
-            store.WriteIndexes, H, Caller, Bytes) -> Result[Outcome, Outcome]] = bound_adapter(
+            store.WriteIndexes, PackedWrite[H]) -> Result[Outcome, Outcome]] = bound_adapter(
             bound_transact)
         bind_row(mut r, 2u64, descriptor_word(adapter), BoundTransact(entry: store.copy_env(entry),
             n: n), n, s)
@@ -317,10 +317,10 @@ type BoundTransact[H, Env: inert + send, A, R, E]: send {
 }
 
 fn bound_transact[H: shareable + inert + send, Env: inert + send, A, R, E](capture: BoundTransact[H,
-    Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, handles: H,
-    author: Caller, raw: Bytes) -> Result[Outcome, Outcome] {
-    let body = TransactBody(entry: store.copy_env(capture.entry), handles: store.copy_env(handles),
-        caller: clone(author), raw: clone(raw))
+    Env, A, R, E], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedWrite[
+    H]) -> Result[Outcome, Outcome] {
+    let body = TransactBody(entry: store.copy_env(capture.entry), handles: store.copy_env(
+        operands.handles), caller: clone(operands.author), raw: clone(operands.raw))
     packed_local_transact(mut draft, writes, (take body, capture.n))
 }
 
@@ -330,12 +330,12 @@ type BoundFenced[H, Env: inert + send, A, R]: send {
 }
 
 fn bound_fenced[H: shareable + inert + send, Env: inert + send, A, R](capture: BoundFenced[H, Env,
-    A, R], mut draft: store.BodyDraft, writes: store.WriteIndexes, handles: H,
-    tables: triggers.Tables, active: triggers.Attempt, arg: Bytes) -> Result[Outcome,
-    FencedRefusal] {
-    let raw: Bytes = clone(arg)
-    packed_fenced_entry(mut draft, writes, (store.copy_env(capture.entry), store.copy_env(tables),
-        store.copy_env(active), take raw, capture.n, store.copy_env(handles)))
+    A, R], mut draft: store.BodyDraft, writes: store.WriteIndexes, operands: PackedAttempt[H]) ->
+    Result[Outcome, FencedRefusal] {
+    let raw: Bytes = clone(operands.raw)
+    packed_fenced_entry(mut draft, writes, (store.copy_env(capture.entry), store.copy_env(
+        operands.tables), store.copy_env(operands.active), take raw, capture.n, store.copy_env(
+        operands.handles)))
 }
 
 pub fn transact_key[F, A, R](definition: StaticFn[F], recovery: Recovery, arg: std.codec.Codec[A],
@@ -419,10 +419,24 @@ pub fn register_attempt[G: send, H: shareable + inert + send, F, Env: inert + se
         None)?
     if keeps_rows(registered) {
         let closed: StaticFn[fn(BoundFenced[H, Env, A, R], mut store.BodyDraft, store.WriteIndexes,
-            H, triggers.Tables, triggers.Attempt, Bytes) -> Result[Outcome, FencedRefusal]] =
-            bound_adapter(bound_fenced)
+            PackedAttempt[H]) -> Result[Outcome, FencedRefusal]] = bound_adapter(bound_fenced)
         bind_row(mut registered, 4u64, descriptor_word(closed), BoundFenced(entry: take kept, n: n),
             n, steps)
     }
     Ok(())
+}
+
+// The Store owns these operands. Packing lends each call record as one native
+// place, including when H has a scalar or empty representation.
+pub scoped type PackedWrite[H] {
+    handles: View[H],
+    author: View[Caller],
+    raw: View[Bytes],
+}
+
+pub scoped type PackedAttempt[H] {
+    handles: View[H],
+    tables: View[triggers.Tables],
+    active: View[triggers.Attempt],
+    raw: View[Bytes],
 }

@@ -31,6 +31,8 @@ pub struct Execution {
     pub(crate) launch: Option<Box<Launch>>,
     /// The worst status any unit of a pool run has returned.
     pub(crate) worst: AtomicU8,
+    // A synchronous Place can lend a guest Map to a later root in this execution.
+    map_seed: std::sync::OnceLock<[u8; 16]>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Execution, generation) == 0);
@@ -62,6 +64,7 @@ impl Execution {
             } else {
                 None
             }),
+            map_seed: std::sync::OnceLock::new(),
         }
     }
 
@@ -84,6 +87,22 @@ impl Execution {
         let mut execution = Self::contained();
         execution.generation.pool = std::sync::OnceLock::from(handle);
         Some(execution)
+    }
+
+    pub(crate) fn map_seed(
+        &self,
+        fresh: impl FnOnce() -> std::io::Result<[u8; 16]>,
+    ) -> std::io::Result<[u8; 16]> {
+        if let Some(key) = self.map_seed.get() {
+            return Ok(*key);
+        }
+        let key = fresh()?;
+        Ok(*self.map_seed.get_or_init(|| key))
+    }
+
+    /// True while the supplied task runs under this execution's stop and ownership domain.
+    pub fn owns_context(&self, context: &crate::Context) -> bool {
+        context.runs_under(&self.generation)
     }
 
     pub(crate) fn pool(&self) -> u64 {

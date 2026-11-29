@@ -177,6 +177,22 @@ pub fn write_export_selection(
     out.write_all(b"\n")
 }
 
+/// Write the sole registration root and its checked schema selection for a Place.
+pub fn write_place_selection(
+    mut out: impl Write,
+    registration: &ExportSelection,
+    schema: &ExportSelection,
+) -> std::io::Result<()> {
+    serde_json::to_writer(
+        &mut out,
+        &hirsel_core_ids::module_build::PlaceSelection {
+            registration: registration.clone(),
+            schema: schema.clone(),
+        },
+    )?;
+    out.write_all(b"\n")
+}
+
 /// Measure the wire input using the same encoder that will write it to the worker.
 struct InputBudget(u64);
 
@@ -276,14 +292,69 @@ impl Service {
         request: &Request<'_>,
         exports: &[ExportSelection],
     ) -> Result<Built, Refusal> {
+        self.compile_selected(request, exports, None)
+    }
+
+    /// Assemble a serving image from the host's checked registration and schema
+    /// descriptors. Only the registration is an executable root.
+    pub fn compile_place(
+        &self,
+        request: &Request<'_>,
+        registration: hirsel_mod::Descriptor<'_>,
+        schema: hirsel_mod::Descriptor<'_>,
+    ) -> Result<Built, Refusal> {
+        let root = ExportSelection::from_descriptor(registration.identity)
+            .ok_or_else(|| Refusal::Rejected("invalid registration descriptor".into()))?;
+        let expected = schema
+            .schema_fingerprint()
+            .ok_or_else(|| Refusal::Rejected("Store schema has no code revision".into()))?;
+        let schema = ExportSelection::from_descriptor(schema.identity)
+            .ok_or_else(|| Refusal::Rejected("invalid Store schema descriptor".into()))?;
+        let built = self.compile_selected(request, std::slice::from_ref(&root), Some(&schema))?;
+        let module =
+            Module::parse(&built.bytes).map_err(|error| Refusal::Internal(format!("{error:?}")))?;
+        if module
+            .registration()
+            .map_err(|error| Refusal::Internal(format!("{error:?}")))?
+            != Some(registration)
+        {
+            return Err(Refusal::Rejected(
+                "assembly selected a different registration revision".into(),
+            ));
+        }
+        let table = module
+            .binding_table()
+            .map_err(|error| Refusal::Internal(format!("{error:?}")))?;
+        if table.and_then(|t| t.schema) != Some(expected) {
+            return Err(Refusal::Rejected(
+                "Store schema revision differs from the assembled image".into(),
+            ));
+        }
+        Ok(built)
+    }
+
+    fn compile_selected(
+        &self,
+        request: &Request<'_>,
+        exports: &[ExportSelection],
+        schema: Option<&ExportSelection>,
+    ) -> Result<Built, Refusal> {
+        let write_selections = |out: &mut dyn Write| -> std::io::Result<()> {
+            if let Some(schema) = schema {
+                write_place_selection(out, &exports[0], schema)
+            } else {
+                for export in exports {
+                    write_export_selection(&mut *out, export)?;
+                }
+                Ok(())
+            }
+        };
         let mut input = InputBudget(self.caps.input_bytes);
         for (name, bytes) in request.files {
             input.charge(name.len())?;
             input.charge(bytes.len())?;
         }
-        for export in exports {
-            write_export_selection(&mut input, export).map_err(|_| Refusal::Limit(Limit::Input))?;
-        }
+        write_selections(&mut input).map_err(|_| Refusal::Limit(Limit::Input))?;
         for (name, _) in request.files {
             let inside = Path::new(name)
                 .components()
@@ -324,9 +395,7 @@ impl Service {
             Stdio::null()
         } else {
             let mut file = tempfile::tempfile_in(&job.0).map_err(unavailable)?;
-            for export in exports {
-                write_export_selection(&mut file, export).map_err(unavailable)?;
-            }
+            write_selections(&mut file).map_err(unavailable)?;
             file.rewind().map_err(unavailable)?;
             file.into()
         };

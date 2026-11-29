@@ -1,12 +1,16 @@
 //! The PACK-17 binding contract of an installed Place image: where its activation
 //! and its table's functions are, and which closed adapter a row's descriptor names.
 use super::{ImageEntries, Installed, Refusal};
+use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_mod::{BindingCandidate, EntryRole, Module};
 
 /// Native addresses of one installed Place's activation and binding table
 /// functions. It keeps the image installed.
 pub struct Bindings {
     image: Installed,
+    /// Closed registration named by the activation root.
+    pub registration: ExportSelection,
+    pub schema: Option<hirsel_core_ids::ContentHash>,
     /// `activate(context, table, n_place) -> status`.
     pub activator: usize,
     /// `fact(context, out, table, row, field) -> status`.
@@ -33,6 +37,12 @@ impl Installed {
         let Some(table) = module.binding_table().map_err(Refusal::Malformed)? else {
             return Ok(None);
         };
+        let descriptor = module
+            .registration()
+            .map_err(Refusal::Malformed)?
+            .ok_or(Refusal::NoEntry)?;
+        let registration =
+            ExportSelection::from_descriptor(descriptor.identity).ok_or(Refusal::NoEntry)?;
         if !matches!(self.0.entries, ImageEntries::Native { .. }) {
             return Err(Refusal::Unsupported);
         }
@@ -68,6 +78,8 @@ impl Installed {
         let text = |offset: u32| self.0.text + offset as usize;
         Ok(Some(Bindings {
             image: self.clone(),
+            registration,
+            schema: table.schema,
             activator: text(activator),
             fact: text(table.fact),
             key: text(table.key),
