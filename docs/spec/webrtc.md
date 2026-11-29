@@ -328,9 +328,12 @@ handshake as `Fingerprint`. The home unit shares a self-signed P-256 certificate
 from `std.x509_build.self_signed_p256` across sessions. Each session has independent traffic keys. `Config.srtp` prefers
 `AeadAes128Gcm`, `AeadAes256Gcm`, `Aes128CmHmacSha1_80` in that order.
 DTLS-5 chooses the first of those that the client offers.
-Drop and count media until `Connected` supplies the SRTP schedule through `take_srtp`.
+Drop and count media during the handshake. The peer takes the DTLS schedule once
+and becomes ready when SRTP construction succeeds. If construction refuses, the
+peer closes with the typed `Srtp` error and releases its keys. Afterward, `poll`
+returns `Idle`, and `receive` returns the same error. The client must reconnect.
 
-An SRTP refusal changes only drop counters. Statistics, loss tracking, NACK, TWCC,
+An SRTP packet refusal changes only drop counters. Statistics, loss tracking, NACK, TWCC,
 history, rewriting, BWE, speaker scores and stream bindings require an authenticated
 packet. If the isolated RTP decoder fails on an authenticated packet, `receive`
 returns `IngressFailure`. A malformed RTP header counts as a drop and returns `Nothing`.
@@ -350,7 +353,7 @@ view. RTC-5 routes it as late media. Authenticated RTCP must pass `rtcp.check` i
 the agreed mode before feedback is returned as `Control`.
 
 `poll` covers DTLS retransmissions, ICE consent, RTCP reports, TWCC, NACK, pacing
-and keyframe throttles. `WakeAt` gives the earliest deadline. Closing removes the
+and keyframe throttles. `WakeAt` gives the earliest deadline. Explicit `close` removes the
 path, invalidates credentials and erases DTLS and SRTP state. Pacer and repair
 entries are released. The sole permitted closing datagram is `close_notify` on
 ordinary leave. RTC-7 governs revoke.

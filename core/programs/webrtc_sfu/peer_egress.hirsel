@@ -539,9 +539,6 @@ fn any_rtx_pt(a: sdp.Agreed) -> Option[u8] {
 // the leg's MID and the next transport number, and no publisher's media, so its tag
 // names no source.
 fn pad_out(mut p: PeerSession, now: u64, pad: u8, mut out: Outbox) -> Result[(), PeerError] {
-    if p.closed {
-        return Ok(())
-    }
     let Some(to) = p.path else {
         return Ok(())
     }
@@ -591,7 +588,7 @@ fn pad_out(mut p: PeerSession, now: u64, pad: u8, mut out: Outbox) -> Result[(),
 /// after a cluster that left the target where it was, the next waits 5 s, or 1 s within
 /// 5 s of the session's first cluster. It answers the pacer's next send, as `poll` would.
 pub fn probe(mut p: PeerSession, want_bps: u64, now: u64, mut out: Outbox) -> Option[u64] {
-    if p.closed || !connected(p) || list.len(pad_tracks(p)) == 0 {
+    if !connected(p) || list.len(pad_tracks(p)) == 0 {
         return None
     }
     let target = rtp.bwe.target(p.bwe)
@@ -623,7 +620,7 @@ pub fn probe(mut p: PeerSession, want_bps: u64, now: u64, mut out: Outbox) -> Op
 fn emit(mut p: PeerSession, now: u64, q: Paced, mut out: Outbox) -> Result[(), PeerError] {
     let at: u64 = int.widen(q.slot)
     list.push(mut p.free, q.slot)
-    if p.closed || barred(p, q.src) {
+    if barred(p, q.src) {
         return Ok(())
     }
     let Some(t) = track_index(p, q.track) else {
@@ -722,8 +719,8 @@ pub fn unpace(mut p: PeerSession, track: u16) {
 /// dropped and counted when the leg negotiated no RTX; `Drop` and `Wait` send nothing.
 pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Bytes,
     past: rtp.red.Ring, mut out: Outbox) -> Result[Sent, PeerError] {
-    if p.closed {
-        return Error(Closed)
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
     }
     let Some(t) = track_index(p, track) else {
         return Error(Sdp(AnswerMismatch(0)))
@@ -831,7 +828,7 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
 /// recorded output rewrite, never from the track's current state.
 pub fn resend(mut p: PeerSession, now: u64, ask: RepairAsk, payload: Bytes, mut out: Outbox) ->
     Result[bool, PeerError] {
-    if p.closed {
+    if let Failed(_) = p.phase {
         return Ok(false)
     }
     let Some(t) = track_index(p, ask.track) else {
@@ -954,7 +951,7 @@ fn feedback(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErr
 }
 
 pub fn poll(mut p: PeerSession, now: u64, mut out: Outbox) -> Poll {
-    if p.closed {
+    if let Failed(_) = p.phase {
         return Idle
     }
     let before = list.len(out.pkts)
@@ -1012,8 +1009,7 @@ pub fn close(take p: PeerSession, notify: bool, mut out: Outbox) {
     if notify {
         if let Some(to) = s.path {
             let tag = own_tag(s)
-            if let Some(take held) = replace(mut s.dtls, None) {
-                let mut e = take held
+            if let Some(mut e) = s.dtls {
                 let mut d: Bytes = list.with_capacity(SLOT)
                 if let Ok(_) = dtls.close(mut e, mut d) {
                     let _ = queue(mut out, to, d, tag)
@@ -1021,6 +1017,5 @@ pub fn close(take p: PeerSession, notify: bool, mut out: Outbox) {
             }
         }
     }
-    s.closed = true
     drop(take s)
 }

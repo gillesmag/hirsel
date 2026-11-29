@@ -331,6 +331,15 @@ fn established_as(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: 
 /// The same, with the session's `limits`.
 fn established_limits(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: Addr,
     limits: peer.PeerLimits, ufrag: Bytes) -> Rig {
+    let (take r, _) = handshake(seed, offer_bytes, who, client, limits, ufrag, false)
+    if !peer.connected(r.p) {
+        fail("DTLS did not connect the session")
+    }
+    take r
+}
+
+fn handshake(seed: u64, offer_bytes: Bytes, who: peer.Participant, client: Addr,
+    limits: peer.PeerLimits, ufrag: Bytes, refuse_srtp: bool) -> (Rig, Option[Capacity]) {
     let mut local = rig_local()
     local.ice_ufrag = copy_of(ufrag)
     let Party(id: take server_id, certificate: server_certificate) = party(seed)
@@ -366,17 +375,31 @@ fn established_limits(seed: u64, offer_bytes: Bytes, who: peer.Participant, clie
     let rc = provide.random(seed + 3)
     let mut c = result.unwrap(dtls.client(take client_id, dtls.defaults(), server_addr()))
     result.unwrap(dtls.expect(mut c, pin_list(server_certificate)))
+    let mut refusal: Option[Capacity] = None
     for _ in 0u64 .. 8 {
         while true {
             let mut f: Bytes = list.with_capacity(1500)
             match dtls.poll(mut c, 0, rc, mut f) {
                 Ok(Send(_)) => {
-                    let _ = result.unwrap(peer.receive(mut p, 0, client, mut f, mut out))
+                    if refuse_srtp {
+                        match peer.fixture_refuse_srtp(mut p, f, mut out) {
+                            Ok(()) => (),
+                            Error(Srtp(Capacity(reason))) => {
+                                refusal = Some(reason)
+                                break
+                            },
+                            _ => fail("expected SRTP Capacity after DTLS key issuance"),
+                        }
+                    } else {
+                        let _ = result.unwrap(peer.receive(mut p, 0, client, mut f, mut out))
+                    }
                 },
                 _ => break,
             }
         }
-        let _ = peer.poll(mut p, 0, mut out)
+        if !refuse_srtp {
+            let _ = peer.poll(mut p, 0, mut out)
+        }
         for tx in out.pkts {
             let UdpTx(to: _, at: _, len, ecn: _) = tx
             if len > int.widen(limits.dtls_transport.mtu) {
@@ -385,15 +408,55 @@ fn established_limits(seed: u64, offer_bytes: Bytes, who: peer.Participant, clie
         }
         to_client(mut c, rc, 0, out)
         peer.clear_outbox(mut out)
-    }
-    if !peer.connected(p) {
-        fail("DTLS did not connect the session")
+        if let Some(_) = refusal {
+            break
+        }
     }
     let profile = option.unwrap(dtls.srtp_profile(c))
     let keys = result.unwrap(dtls.take_srtp(mut c))
     let cs = result.unwrap(srtp.session(take keys, profile, srtp.Limits(send_streams: 32,
         receive_streams: 32, ended_streams: 32)))
-    Rig(p: take p, c: take c, cs: take cs, out: take out)
+    (Rig(p: take p, c: take c, cs: take cs, out: take out), refusal)
+}
+
+/// bug: after SRTP startup is refused, more DTLS traffic asks for the spent schedule.
+/// oracle: a startup refusal closes the peer with the original reason and emits no media.
+@test
+fn sfu_srtp_startup_refusal_is_terminal() -> Result[(), ()] {
+    let limits = peer.PeerLimits(sections: 8, down_tracks: 4, rtx_bytes: 1048576, pacer_packets: 64,
+        start_bps: 300000, dtls_transport: peer.DTLS_DEFAULT, repair_profile: peer.DEFAULT_REPAIR)
+    let who = peer.Participant(gen: Gen(id: 1, epoch: 1), room: RoomId(7))
+    let (take rig, Some(reason)) = handshake(45, session_offer(), who, client_addr(), limits,
+        b"server", true) else {
+        fail("SRTP constructor was never refused")
+    }
+    let mut r = take rig
+    let mut record: Bytes = list.with_capacity(1500)
+    let _ = result.unwrap(dtls.send(mut r.c, b"probe", mut record))
+    let mut packet = media(mut r.cs, CLIENT_SSRC, 1, b"a", 96)
+    for now in[MS, 3000 * MS] {
+        if let Idle = peer.poll(mut r.p, now, mut r.out) {} else {
+            fail("failed peer scheduled another transmission")
+        }
+        match peer.receive(mut r.p, now, client_addr(), mut record, mut r.out) {
+            Error(Srtp(Capacity(c))) if c.requested == reason.requested && c.available ==
+                reason.available => (),
+            Error(Dtls(Taken)) => fail("peer requested the spent DTLS schedule"),
+            _ => fail("DTLS receive did not report the SRTP startup refusal"),
+        }
+        match peer.receive(mut r.p, now, client_addr(), mut packet, mut r.out) {
+            Error(Srtp(Capacity(c))) if c.requested == reason.requested && c.available ==
+                reason.available => (),
+            _ => fail("failed peer accepted media or lost its failure reason"),
+        }
+        if peer.connected(r.p) || list.len(r.out.pkts) != 0 {
+            fail("failed peer became ready or emitted a datagram")
+        }
+    }
+    if peer.selected(r.p) != None || peer.named(r.p, b"server") {
+        fail("failed peer kept admitting traffic to its association")
+    }
+    Ok(())
 }
 
 /// bug: the SFU opens DTLS with a fixed MTU and ignores the session's path budget.

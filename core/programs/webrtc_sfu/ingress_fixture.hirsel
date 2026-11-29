@@ -5,6 +5,22 @@ fn fixture_increment(n: u64) -> u64 {
     n + 1
 }
 
+// Drive DTLS at the usual budget, then cut the budget at the SRTP handoff.
+pub fn fixture_refuse_srtp(mut p: PeerSession, packet: Bytes, mut out: Outbox) -> Result[(),
+    PeerError] {
+    if let Some(mut e) = p.dtls {
+        let mut data: Bytes = list.new()
+        let _ = result.unwrap(dtls.receive(mut e, 0, p.random, packet, mut data))
+    } else {
+        fail("DTLS fixture has no endpoint")
+    }
+    let _ = result.unwrap(flush_dtls(mut p, 0, mut out))
+    // The schedule costs 512 bytes. A subsequent SRTP opener cannot fit.
+    result.unwrap(bound bytes 512 {
+        start_srtp(mut p)
+    })
+}
+
 fn overflow_site(causes: Causes) -> Site {
     for cause in causes {
         if let Overflow = cause.kind {

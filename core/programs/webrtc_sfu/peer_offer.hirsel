@@ -63,8 +63,8 @@ fn opus_fmtp_differs(s: sdp.Section, fmtp: Bytes) -> bool {
 /// made: the answer is `None`, and `reoffer_due` holds until that answer is taken.
 pub fn reoffer(mut p: PeerSession, policy: sdp.Policy, mut text: Bytes) -> Result[Option[u64],
     PeerError] {
-    if p.closed {
-        return Error(Closed)
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
     }
     if let Some(_) = p.offered {
         p.reoffer_due = true
@@ -155,8 +155,8 @@ pub fn reoffer_due(p: PeerSession) -> bool {
 /// changes nothing here: the caller revokes the participant, which closes the session,
 /// and the participant renegotiates by rejoining. A matching answer installs the agreement.
 pub fn answer_reoffer(mut p: PeerSession, version: u64, text: Bytes) -> Result[(), PeerError] {
-    if p.closed {
-        return Error(Closed)
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
     }
     let Some((v, take sent)) = replace(mut p.offered, None) else {
         return Error(Sdp(AnswerMismatch(0)))
@@ -173,8 +173,8 @@ pub fn answer_reoffer(mut p: PeerSession, version: u64, text: Bytes) -> Result[(
 
 /// Install a renegotiated agreement. Bindings of sections no longer receiving go.
 pub fn renegotiated(mut p: PeerSession, agreed: sdp.Negotiated) -> Result[(), PeerError] {
-    if p.closed {
-        return Error(Closed)
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
     }
     let sections = build_sections(agreed, p.limits)?
     p.sections = take sections

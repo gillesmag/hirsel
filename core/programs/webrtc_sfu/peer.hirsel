@@ -306,6 +306,8 @@ type Section {
     twcc: bool
 }
 
+type MediaPhase = Handshaking | MediaReady(srtp.Session) | Failed(srtp.SrtpError)
+
 pub opaque type PeerSession {
     who: Participant,
     limits: PeerLimits,
@@ -317,9 +319,9 @@ pub opaque type PeerSession {
     ice: stun_ice.Lite,
     path: Option[Addr],
     identity: Option[dtls.Identity],
+    // The DTLS association stays live after SRTP starts for retransmissions and close_notify.
     dtls: Option[dtls.Endpoint],
-    srtp: Option[srtp.Session],
-    closed: bool,
+    phase: MediaPhase,
     ingress_failure: Option[Causes],
     drops: Drops,
     inbound: List[Inbound],
@@ -630,7 +632,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     list.fill(mut slots, int.widen(limits.down_tracks), NO_TRACK)
     let mut p = PeerSession(who: participant, limits: limits, repair_window: window, random: r,
         base: base, agreed: clone(agreed), sections: take sections, ice: take ice, path: None,
-        identity: Some(take cert), dtls: None, srtp: None, closed: false, ingress_failure: None,
+        identity: Some(take cert), dtls: None, phase: Handshaking, ingress_failure: None,
         drops: no_drops(), inbound: list.new(), tracks: list.with_capacity(int.widen(
         limits.down_tracks)), track_slots: take slots, used: list.with_capacity(ssrcs(limits)),
         control: 0, cname: take cname, recv_log: take recv_log, send_log: take send_log,
@@ -721,9 +723,9 @@ pub fn selected(p: PeerSession) -> Option[Addr] {
 }
 
 pub fn connected(p: PeerSession) -> bool {
-    match p.srtp {
-        Some(_) => true,
-        None => false,
+    match p.phase {
+        MediaReady(_) => true,
+        _ => false,
     }
 }
 
@@ -756,7 +758,10 @@ pub fn who(p: PeerSession) -> Participant {
 /// Whether `ufrag` is the session's own ICE username fragment, the part of a
 /// Binding request's USERNAME before its colon (RFC 8445 section 7.2.2).
 pub fn named(p: PeerSession, ufrag: Bytes) -> bool {
-    !p.closed && list.compare_bytes(p.agreed.local.ice_ufrag, ufrag) == Equal
+    match p.phase {
+        Failed(_) => false,
+        _ => list.compare_bytes(p.agreed.local.ice_ufrag, ufrag) == Equal,
+    }
 }
 
 /// Fence publisher `id` at `epoch` and below in this session (RTC-7 step 2): every
@@ -817,8 +822,8 @@ pub fn target_bps(p: PeerSession) -> u64 {
 // ---- Ingress ----
 pub fn receive(mut p: PeerSession, now: u64, from: Addr, mut slot: Bytes, mut out: Outbox) ->
     Result[Input, PeerError] {
-    if p.closed {
-        return Error(Closed)
+    if let Failed(reason) = p.phase {
+        return Error(Srtp(reason))
     }
     let class = classify(list.slice(slot, 0, if list.len(slot) < 2 {
         list.len(slot)
@@ -910,11 +915,9 @@ fn dtls_in(mut p: PeerSession, now: u64, slot: Bytes, mut out: Outbox) -> Result
     }
     let before = list.len(out.pkts)
     let r = p.random
-    if let Some(take held) = replace(mut p.dtls, None) {
-        let mut e = take held
+    if let Some(mut e) = p.dtls {
         let mut data: Bytes = list.new()
         let got = dtls.receive(mut e, now, r, slot, mut data)
-        p.dtls = Some(take e)
         let _ = got ?=> |take x| Dtls(x)
     }
     flush_dtls(mut p, now, mut out)?
@@ -961,32 +964,38 @@ fn flush_dtls(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[Option[u6
 }
 
 fn start_srtp(mut p: PeerSession) -> Result[(), PeerError] {
-    if let Some(_) = p.srtp {
+    if let Handshaking = p.phase {} else {
         return Ok(())
     }
-    let mut ready: Option[schedule.SrtpProfile] = None
-    if let Some(e) = p.dtls {
-        if let Connected = dtls.state(e) {
-            ready = dtls.srtp_profile(e)
-        }
+    let (take keys, profile) = match p.dtls {
+        Some(mut e) => {
+            if let Connected = dtls.state(e) {} else {
+                return Ok(())
+            }
+            let Some(profile) = dtls.srtp_profile(e) else {
+                return Ok(())
+            }
+            let keys = dtls.take_srtp(mut e) ?=> |take x| Dtls(x)
+            (take keys, profile)
+        },
+        None => return Ok(()),
     }
-    let Some(profile) = ready else {
-        return Ok(())
-    }
-    let Some(take held) = replace(mut p.dtls, None) else {
-        return Ok(())
-    }
-    let mut e = take held
-    let keys = dtls.take_srtp(mut e)
-    p.dtls = Some(take e)
-    let k = keys ?=> |take x| Dtls(x)
     let tracks: u32 = int.widen(p.limits.down_tracks)
     let sections: u32 = int.widen(p.limits.sections)
     // Media, RTX and FlexFEC for each down-track, the control SSRC and one spare.
     let streams: u32 = 3 * tracks + 2
     let inbound: u32 = 8 * sections
     let l = srtp.Limits(send_streams: streams, receive_streams: inbound, ended_streams: streams)
-    let s = srtp.session(take k, profile, l) ?=> |take x| Srtp(x)
-    p.srtp = Some(take s)
-    Ok(())
+    match srtp.session(take keys, profile, l) {
+        Ok(take s) => {
+            p.phase = MediaReady(take s)
+            Ok(())
+        },
+        Error(reason) => {
+            p.phase = Failed(reason)
+            p.dtls = None
+            p.path = None
+            Error(Srtp(reason))
+        },
+    }
 }

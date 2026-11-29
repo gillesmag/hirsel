@@ -1,45 +1,38 @@
 // RTC-3 media and control ingress after the selected path: SRTP open, binding and RTX repair.
 // ---- SRTP, held in the session once DTLS completes ----
 fn open_rtp(mut p: PeerSession, mut slot: Bytes) -> Option[Result[srtp.Opened, srtp.SrtpError]] {
-    let Some(take held) = replace(mut p.srtp, None) else {
-        return None
+    if let MediaReady(mut s) = p.phase {
+        return Some(srtp.unprotect_rtp(mut s, mut slot))
     }
-    let mut s = take held
-    let r = srtp.unprotect_rtp(mut s, mut slot)
-    p.srtp = Some(take s)
-    Some(r)
+    None
 }
 
 fn open_rtcp(mut p: PeerSession, mut slot: Bytes) -> Option[Result[u64, srtp.SrtpError]] {
-    let Some(take held) = replace(mut p.srtp, None) else {
-        return None
+    if let MediaReady(mut s) = p.phase {
+        return Some(srtp.unprotect_rtcp(mut s, mut slot))
     }
-    let mut s = take held
-    let r = srtp.unprotect_rtcp(mut s, mut slot)
-    p.srtp = Some(take s)
-    Some(r)
+    None
 }
 
 fn seal(mut p: PeerSession, rtcp: bool, mut b: Bytes) -> Result[(), PeerError] {
-    let Some(take held) = replace(mut p.srtp, None) else {
-        return Error(Closed)
+    match p.phase {
+        MediaReady(mut s) => {
+            let r = if rtcp {
+                srtp.protect_rtcp(mut s, mut b)
+            } else {
+                srtp.protect_rtp(mut s, mut b)
+            }
+            let _ = r ?=> |take x| Srtp(x)
+            Ok(())
+        },
+        Handshaking => Error(Closed),
+        Failed(reason) => Error(Srtp(reason)),
     }
-    let mut s = take held
-    let r = if rtcp {
-        srtp.protect_rtcp(mut s, mut b)
-    } else {
-        srtp.protect_rtp(mut s, mut b)
-    }
-    p.srtp = Some(take s)
-    let _ = r ?=> |take x| Srtp(x)
-    Ok(())
 }
 
 fn end_send(mut p: PeerSession, ssrc: u32) {
-    if let Some(take held) = replace(mut p.srtp, None) {
-        let mut s = take held
+    if let MediaReady(mut s) = p.phase {
         srtp.end_send(mut s, ssrc)
-        p.srtp = Some(take s)
     }
 }
 
