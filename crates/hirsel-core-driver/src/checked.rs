@@ -1,4 +1,5 @@
 use crate::product::ProductLibraries;
+use crate::request::launch::dev::compiler::Build as DevBuild;
 use crate::{
     CheckProduct, CheckRequest, ContentHash, CorpusManifest, Meter, ModuleInput, Site,
     reachability, request_record,
@@ -7,18 +8,28 @@ use hirsel_core_ids::DefPath;
 use std::io;
 use std::sync::Arc;
 
+pub(super) enum CheckReuse<'a, 'cache> {
+    Ordinary,
+    Editor(
+        &'a mut crate::lsp::cache::Cache,
+        &'a mut crate::lsp::cache::Check,
+    ),
+    Dev(&'a mut DevBuild<'cache>),
+}
+
 /// A request's check: its product with the key of its request record, or
 /// the record's answer.
 pub(crate) enum Checked {
     Product(Arc<CheckProduct>, Option<ContentHash>),
     Hit(request_record::Hit),
+    Unchanged,
 }
 impl Checked {
     pub(super) fn product(self) -> io::Result<Arc<CheckProduct>> {
         match self {
             Self::Product(product, _) => Ok(product),
-            Self::Hit(_) => Err(io::Error::other(
-                "internal error: a request record answered a request that names none",
+            Self::Hit(_) | Self::Unchanged => Err(io::Error::other(
+                "internal error: this request did not produce a check product",
             )),
         }
     }
@@ -108,7 +119,7 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
-            self.check_inner::<false>(request, meter, None, false, exports, None)?
+            self.check_inner::<false>(request, meter, None, false, exports, CheckReuse::Ordinary)?
                 .product()
         })
     }
@@ -120,13 +131,32 @@ impl Driver {
         meter: &mut Meter,
         record: Option<&request_record::Request>,
     ) -> io::Result<Checked> {
+        self.check_reusing(request, meter, record, CheckReuse::Ordinary)
+    }
+
+    pub(crate) fn check_for_dev(
+        &mut self,
+        request: CheckRequest,
+        meter: &mut Meter,
+        build: &mut DevBuild<'_>,
+    ) -> io::Result<Checked> {
+        self.check_reusing(request, meter, None, CheckReuse::Dev(build))
+    }
+
+    fn check_reusing(
+        &mut self,
+        request: CheckRequest,
+        meter: &mut Meter,
+        record: Option<&request_record::Request>,
+        reuse: CheckReuse<'_, '_>,
+    ) -> io::Result<Checked> {
         if meter.enabled() {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<true>(request, meter, record, false, &[], None)
+                self.check_inner::<true>(request, meter, record, false, &[], reuse)
             })
         } else {
             hirsel_core_ids::published::catch_io(|| {
-                self.check_inner::<false>(request, meter, record, false, &[], None)
+                self.check_inner::<false>(request, meter, record, false, &[], reuse)
             })
         }
     }
@@ -135,8 +165,15 @@ impl Driver {
         request: CheckRequest,
     ) -> io::Result<Arc<CheckProduct>> {
         hirsel_core_ids::published::catch_io(|| {
-            self.check_inner::<false>(request, &mut Meter::new(false), None, true, &[], None)?
-                .product()
+            self.check_inner::<false>(
+                request,
+                &mut Meter::new(false),
+                None,
+                true,
+                &[],
+                CheckReuse::Ordinary,
+            )?
+            .product()
         })
     }
 
@@ -153,7 +190,7 @@ impl Driver {
                 None,
                 true,
                 &[],
-                Some((cache, editor)),
+                CheckReuse::Editor(cache, editor),
             )?
             .product()
         })

@@ -1,4 +1,5 @@
 use super::*;
+use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
 mod check_library;
@@ -8,6 +9,7 @@ mod read_source;
 fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     let [arg] = args else { return None };
     match arg.as_str() {
+        compiler::WORKER => Some(compiler::run_worker),
         check_library::WORKER_ARG => Some(check_library::run_worker),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
         hirsel_compiler::PUBLICATION_WORKER => {
@@ -299,7 +301,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(0))
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run()?)),
-        Invocation::Compiler(request) => run_compiler(request),
+        Invocation::Compiler(request) => run_compiler(request, None),
     }
 }
 
@@ -405,6 +407,7 @@ fn check_registry_member(
         PackageInput::Captured(app),
         None,
         None,
+        None,
     ) {
         Ok(Outcome::Exit(0)) => Ok(()),
         other => {
@@ -416,7 +419,24 @@ fn check_registry_member(
     }
 }
 
-fn run_compiler(mut invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::error::Error>> {
+pub(crate) fn build_for_dev(
+    args: Vec<String>,
+    build: &mut compiler::Build<'_>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    match crate::cli::parse(args)? {
+        crate::cli::Action::Invoke(Invocation::Compiler(request))
+            if request.command.name == "build" =>
+        {
+            run_compiler(request, Some(build))
+        }
+        _ => Err("the dev compiler expects a build request".into()),
+    }
+}
+
+fn run_compiler(
+    mut invocation: Request<Opt>,
+    dev: Option<&mut compiler::Build<'_>>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     if invocation.command.name == "tape replay"
         && !invocation.options.iter().any(|o| matches!(o, Opt::Tape(_)))
     {
@@ -506,5 +526,6 @@ fn run_compiler(mut invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::er
         PackageInput::Discover(package_mode, store),
         remote,
         None,
+        dev,
     )
 }

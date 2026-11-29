@@ -17,8 +17,9 @@
 //!
 //! A record that fails its digest or decode is a miss, never a hit.
 use crate::store::Store;
-use crate::{decode, encode};
+use crate::{ModuleInput, decode, encode};
 use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_resolve::{Definition, DefinitionId, NameIndex};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -302,4 +303,38 @@ pub(crate) fn forge(
     let (root, bytes) = Store::frame(&encode(&node).unwrap());
     store.write_framed(root, &bytes).unwrap();
     store.select(SELECTION, root).unwrap();
+}
+
+/// The file record: namespace map and anchor map (item ordinal, line base).
+pub(super) fn file_record(
+    index: &NameIndex,
+    module: &ModuleInput,
+    bytes: &[u8],
+    source: ContentHash,
+    definitions: &[(DefinitionId, Definition)],
+) -> FileRecord {
+    let path = index.module_path(module.id);
+    let mut record = FileRecord {
+        module: (path.package.name, path.package.version, path.modules),
+        source,
+        names: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+    };
+    let mut line = 0u32;
+    let mut at = 0usize;
+    let mut starts = BTreeMap::new();
+    for (i, item) in module.syntax.items().enumerate() {
+        let offset = (item.file_offset as usize).clamp(at, bytes.len());
+        line += bytes[at..offset].iter().filter(|&&b| b == b'\n').count() as u32;
+        at = offset;
+        starts.insert(i as u32, line);
+    }
+    for &(id, d) in definitions {
+        let def = index.definition_path(id);
+        if let Some(&line) = starts.get(&d.site.item) {
+            record.anchors.insert(d.site.item, (def.clone(), line));
+        }
+        record.names.insert(def.0.name.clone(), def);
+    }
+    record
 }

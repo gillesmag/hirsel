@@ -345,13 +345,11 @@ impl Dev {
         }
     }
 
-    fn place_pid(&self) -> u32 {
-        let pid = self.child.id();
-        let children = crate::host::child_pids(pid as libc::pid_t).unwrap();
-        let [child] = children[..] else {
-            panic!("one serving child, not {children:?}")
-        };
-        child as u32
+    fn children(&self) -> Vec<libc::pid_t> {
+        let mut children = crate::host::child_pids(self.child.id() as libc::pid_t).unwrap();
+        children.sort_unstable();
+        assert!(!children.is_empty());
+        children
     }
 
     fn interrupt_at(mut self, marker: &Path) {
@@ -485,13 +483,13 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
 
     let mut live = fixture.dev("live", &[]);
     live.wait_for("hirsel dev listening on ");
-    let live_pid = live.place_pid();
+    let children = live.children();
     fixture.law.write(
         "runner/dev_place.hirsel",
         format!("{FIXTURE}\n// same program\n"),
     );
     live.wait_for("hirsel dev: unchanged");
-    assert_eq!(live.place_pid(), live_pid);
+    assert_eq!(live.children(), children);
     fixture.release(1);
     live.wait_for("OLD reopened");
     assert!(live.log().contains("migration refused: Migration"));
@@ -851,11 +849,24 @@ fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
     assert_eq!(code, Some(0), "{ready}");
     let active = &ready["result"]["active"];
     assert!(!active.is_null(), "{ready}");
+    let children = dev.children();
+    let mut saved = tempfile::NamedTempFile::new_in(fixture.law.path("runner")).unwrap();
+    saved.write_all(FIXTURE.as_bytes()).unwrap();
+    saved
+        .persist(fixture.law.path("runner/dev_place.hirsel"))
+        .unwrap();
+    let (code, unchanged) = cli(&["dev", "wait"]);
+    assert_eq!(unchanged["result"]["state"], "Unchanged", "{unchanged}");
+    assert_eq!(code, Some(0), "{unchanged}");
+    assert_eq!(&unchanged["result"]["active"], active);
+    assert!(unchanged["result"]["superseded"].is_null());
+    assert_eq!(dev.children(), children);
     fixture
         .law
         .write("runner/dev_place.hirsel", "pub fn broken(");
     let (code, rejected) = cli(&["dev", "wait"]);
     assert_eq!(code, Some(1), "{rejected}");
+    assert_eq!(rejected["result"]["state"], "Failed");
     assert!(!rejected["result"]["attempted"]["edit"].is_null());
     assert_eq!(&rejected["result"]["active"], active);
     assert!(rejected["result"]["superseded"].is_null());
@@ -870,4 +881,11 @@ fn package_dev_wait_reports_failed_edit_and_serving_predecessor() {
     assert_eq!(records.first().unwrap()["kind"], "snapshot");
     assert_eq!(records.last().unwrap()["kind"], "end");
     assert_eq!(records.iter().filter(|r| r["kind"] == "end").count(), 1);
+    let receipt = &records
+        .iter()
+        .find(|r| r["kind"] == "event" && r["payload"]["state"] == "Unchanged")
+        .expect("unchanged edit's terminal event")["payload"];
+    for field in ["attempted", "active", "superseded", "state"] {
+        assert_eq!(receipt[field], unchanged["result"][field]);
+    }
 }

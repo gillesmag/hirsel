@@ -1,9 +1,9 @@
 use super::completion::Callable;
-use crate::{ContentHash, ModuleInput, Resolution};
+use crate::{ContentHash, ModuleInput, Resolution, parse_cache::ParseCache};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{NameIndex, SourceId};
 use hirsel_core_syntax::{Derive, Item, ParseMode, ParseOutput, Span, Symbols};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
@@ -14,12 +14,20 @@ type EditorType = (Span, String, Option<DefPath>);
 const PARSE_BUDGET: usize = 32 << 20;
 const TYPE_BUDGET: usize = 16 << 20;
 
-#[derive(Default)]
 pub(crate) struct Cache {
-    parsed: HashMap<ContentHash, Parsed>,
-    parse_bytes: usize,
+    parse: ParseCache,
     bodies: BTreeMap<(DefPath, ContentHash), Arc<[EditorType]>>,
     body_bytes: usize,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            parse: ParseCache::new(PARSE_BUDGET),
+            bodies: BTreeMap::new(),
+            body_bytes: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -30,12 +38,6 @@ pub(super) struct Stats {
     pub(super) body_hits: usize,
     pub(super) body_checks: usize,
     pub(super) retained_bytes: usize,
-}
-
-struct Parsed {
-    output: ParseOutput,
-    added: Vec<String>,
-    after: ContentHash,
 }
 
 #[derive(Default)]
@@ -152,7 +154,7 @@ impl Check {
 
     pub(super) fn stats(&self, cache: &Cache) -> Stats {
         Stats {
-            retained_bytes: cache.body_bytes + cache.parse_bytes,
+            retained_bytes: cache.body_bytes + cache.parse.retained_bytes(),
             ..self.stats
         }
     }
@@ -167,56 +169,16 @@ impl Check {
         mode: ParseMode,
         derive: Option<&Derive>,
     ) -> io::Result<(ParseOutput, bool)> {
-        let style = derive.map(|d| (&d.codec, &d.path));
-        let key = crate::native::key("hirsel.editor-parse.v1", &(*prefix, hash, mode, style))?;
-        if let Some(parsed) = cache.parsed.get(&key) {
+        let (output, parsed) = cache
+            .parse
+            .parse(prefix, symbols, hash, bytes, mode, derive)?;
+        if parsed {
+            self.stats.parse_misses += 1;
+            self.stats.parsed_bytes += bytes.len();
+        } else {
             self.stats.parse_hits += 1;
-            for name in &parsed.added {
-                symbols.intern(name);
-            }
-            *prefix = parsed.after;
-            return Ok((parsed.output.clone(), false));
         }
-        self.stats.parse_misses += 1;
-        self.stats.parsed_bytes += bytes.len();
-        let start = symbols.len();
-        let output = hirsel_core_resolve::parse_module(bytes, mode, symbols, derive);
-        let added = crate::resident::symbol_suffix(symbols, start);
-        if !added.is_empty() {
-            *prefix = crate::native::key("hirsel.editor-symbols.v1", &(*prefix, &added))?;
-        }
-        let syntax = &output.syntax;
-        let size = std::mem::size_of::<Parsed>()
-            + syntax.source.len()
-            + syntax.items.len() * std::mem::size_of::<hirsel_core_syntax::ItemRange>()
-            + syntax.tree.tokens.len() * std::mem::size_of::<hirsel_core_syntax::Token>()
-            + syntax.tree.nodes.len() * std::mem::size_of::<hirsel_core_syntax::Node>()
-            + syntax.tree.edges.len() * std::mem::size_of::<hirsel_core_syntax::NodeId>()
-            + syntax.tree.canonical.len()
-            + syntax.tree.canonical_offsets.len() * std::mem::size_of::<u32>()
-            + added.len() * std::mem::size_of::<String>()
-            + added.iter().map(String::capacity).sum::<usize>();
-        // Refusals may own unbounded diagnostic text. Keep only clean parses
-        // within the retention budget. A miss always does the same work.
-        if output.diagnostics.is_empty()
-            && output.resource_refusal.is_none()
-            && size <= PARSE_BUDGET
-        {
-            if cache.parse_bytes + size > PARSE_BUDGET {
-                cache.parsed.clear();
-                cache.parse_bytes = 0;
-            }
-            cache.parsed.insert(
-                key,
-                Parsed {
-                    output: output.clone(),
-                    added,
-                    after: *prefix,
-                },
-            );
-            cache.parse_bytes += size;
-        }
-        Ok((output, true))
+        Ok((output, parsed))
     }
 }
 

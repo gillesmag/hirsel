@@ -23,7 +23,6 @@ struct Attempt {
     elapsed: Duration,
     receipt: Value,
     work: Value,
-    unchanged: bool,
 }
 
 impl Dev {
@@ -44,7 +43,6 @@ impl Dev {
         let (_, begin) = self.record();
         let (end, terminal) = self.record();
         let mut work = serde_json::Map::new();
-        let mut unchanged = false;
         let mut notes = String::new();
         loop {
             let mut line = String::new();
@@ -57,7 +55,6 @@ impl Dev {
                     assert!(work.insert(name, value).is_none(), "{line}");
                 }
             }
-            unchanged |= line.trim_end() == "hirsel dev: unchanged";
             notes.push_str(&line);
         }
 
@@ -106,15 +103,18 @@ impl Dev {
             assert_eq!(ready["result"]["active"], self.active, "{ready}");
         }
 
-        assert!(work.contains_key("parsed_bytes"), "{notes}");
-        if expected == "Activated" || unchanged {
-            assert!(work["native"]["linked"].is_boolean(), "{notes}");
+        if expected == "Unchanged" {
+            assert!(work.is_empty(), "{notes}");
+        } else {
+            assert!(work.contains_key("parsed_bytes"), "{notes}");
+            if expected == "Activated" {
+                assert!(work["native"]["linked"].is_boolean(), "{notes}");
+            }
         }
         Attempt {
             elapsed: end - start,
             receipt: receipt.clone(),
             work: Value::Object(work),
-            unchanged,
         }
     }
 
@@ -173,7 +173,7 @@ fn sample(run: &mut Run, path: &'static str, attempt: Attempt) {
         path,
         attempt.elapsed,
         json!({
-            "receipt": attempt.receipt, "work": attempt.work, "unchanged": attempt.unchanged,
+            "receipt": attempt.receipt, "work": attempt.work,
         }),
     );
 }
@@ -241,10 +241,8 @@ pub(super) fn measure(run: &mut Run) {
     let warmed = release(2);
 
     // Rewrite byte-identical input so the watcher's edit identity changes.
-    // Unchanged snapshots also produce Failed receipts.
     for _ in 0..run.samples {
-        let attempt = dev.save(run, &original, "Failed");
-        assert!(attempt.unchanged, "same bytes must keep the active image");
+        let attempt = dev.save(run, &original, "Unchanged");
         sample(run, "dev_unchanged", attempt);
     }
     dev.save(run, &warmed, "Activated");
@@ -262,7 +260,6 @@ pub(super) fn measure(run: &mut Run) {
         sample(run, "dev_relink_activation", attempt);
 
         let attempt = dev.save(run, "pub fn broken(", "Failed");
-        assert!(!attempt.unchanged, "compiler refusal must be distinct");
         sample(run, "dev_refusal", attempt);
     }
     dev.finish();

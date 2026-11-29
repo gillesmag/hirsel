@@ -135,6 +135,10 @@ pub(super) fn conclude_with_remote(
         }
         return Ok(outcome);
     }
+    if dev::compiler::in_worker() {
+        finish_uploads();
+        return Ok(outcome);
+    }
     match outcome {
         Outcome::Exit(code) => {
             finish_uploads();

@@ -121,6 +121,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
         PackageInput::Discover(mode, store),
         None,
         Some(&mut snapshot),
+        None,
     )?;
     match exit {
         Outcome::Exit(0) => snapshot.ok_or_else(|| "comparison produced no checked plan".into()),

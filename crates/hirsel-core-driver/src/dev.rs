@@ -7,6 +7,7 @@ use crate::{
     package_workspace::Workspace,
     sdk::{Describe, Reader, Schema},
 };
+use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -14,15 +15,16 @@ use std::{
     io::{self, Write},
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+#[path = "dev_compile.rs"]
+pub(crate) mod compiler;
 #[path = "dev_control.rs"]
 pub(crate) mod control;
 #[path = "dev_directory.rs"]
@@ -50,52 +52,6 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
-}
-
-struct ChildProcess(Child);
-
-impl ChildProcess {
-    fn spawn(command: &mut Command) -> io::Result<Self> {
-        crate::host::die_with_parent(command, libc::SIGTERM);
-        Ok(Self(command.spawn()?))
-    }
-
-    fn wait(&mut self) -> io::Result<ExitStatus> {
-        loop {
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(status);
-            }
-            if STOP.load(Ordering::Relaxed) {
-                return Err(io::Error::from(io::ErrorKind::Interrupted));
-            }
-            thread::sleep(POLL);
-        }
-    }
-
-    fn stop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(None)) {
-            return;
-        }
-        // SAFETY: this is a child owned by the supervisor that has not been reaped.
-        unsafe {
-            libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM);
-        }
-        let deadline = Instant::now() + STOP_GRACE;
-        while Instant::now() < deadline {
-            if !matches!(self.0.try_wait(), Ok(None)) {
-                return;
-            }
-            thread::sleep(POLL);
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-impl Drop for ChildProcess {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 struct Options {
@@ -243,23 +199,25 @@ impl Options {
         build
     }
 
-    fn build(&self, directory: &directory::Directory, output: &Path) -> Result<bool, Error> {
-        let mut command = Command::new(std::env::current_exe()?);
-        command
-            .arg("build")
-            .arg(&self.server)
-            .arg("--store")
-            .arg(directory.root.join("compiler"))
-            .args(self.grants(&directory.store))
-            .arg("--output")
-            .arg(output);
-        // The public listening address is the first stdout line.
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            command.stdout(Stdio::from(std::io::stderr().as_fd().try_clone_to_owned()?));
-        }
-        Ok(ChildProcess::spawn(&mut command)?.wait()?.success())
+    fn build_args(
+        &self,
+        directory: &directory::Directory,
+        output: &Path,
+    ) -> Result<Vec<String>, Error> {
+        [
+            OsString::from("build"),
+            self.server.clone().into(),
+            "--store".into(),
+            directory.root.join("compiler").into(),
+        ]
+        .into_iter()
+        .chain(self.grants(&directory.store))
+        .chain(["--output".into(), output.into()])
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| "dev build arguments must be UTF-8".into())
+        })
+        .collect()
     }
 }
 
@@ -344,6 +302,7 @@ struct ImageRef {
 struct Image {
     reference: ImageRef,
     describe: Arc<Describe>,
+    build: Option<ContentHash>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -409,6 +368,7 @@ fn describe(path: &Path, n_place: u64, number: u64) -> Result<Image, Error> {
     Ok(Image {
         reference: ImageRef { number, identity },
         describe: Arc::new(describe),
+        build: None,
     })
 }
 
@@ -426,6 +386,7 @@ struct Supervisor<'a> {
     locator: directory::Locator,
     announced: bool,
     control: control::State,
+    compiler: Option<compiler::Compiler>,
 }
 
 impl Supervisor<'_> {
@@ -660,19 +621,19 @@ impl Supervisor<'_> {
         Ok(())
     }
 
-    fn activate(&mut self, candidate: Image) -> Result<(), Error> {
+    fn activate(&mut self, candidate: Image) -> Result<bool, Error> {
         self.reap()?;
-        if let Some(active) = &self.active {
+        if let Some(active) = &mut self.active {
             let old = active.image.reference;
             let id = (active.proof.store_hi, active.proof.store_lo);
             let version = active.proof.version;
             if active.image.describe.digest == candidate.describe.digest {
                 self.directory.discard(candidate.reference.number)?;
-                eprintln!("hirsel dev: unchanged");
-                return Ok(());
+                active.image.build = candidate.build;
+                return Ok(true);
             }
             if old.identity != candidate.reference.identity && version != 0 {
-                return self.migrate(
+                self.migrate(
                     candidate,
                     CurrentStore {
                         id,
@@ -680,7 +641,8 @@ impl Supervisor<'_> {
                         claimed: false,
                     },
                     Some(old),
-                );
+                )?;
+                return Ok(false);
             }
             let store = (version != 0).then_some(id);
             self.stop_place();
@@ -694,7 +656,7 @@ impl Supervisor<'_> {
                     self.broken("previous place could not reopen", error);
                 }
             }
-            return Ok(());
+            return Ok(false);
         }
 
         match self.open(&candidate, None, None) {
@@ -728,33 +690,65 @@ impl Supervisor<'_> {
                 self.broken("start failed", open_problem(other));
                 Ok(())
             }
-        }
+        }?;
+        Ok(false)
     }
 
-    fn build(&mut self, files: &[PathBuf]) -> Result<(), Error> {
+    /// Returns whether the candidate and the serving image are the same.
+    fn build(&mut self, files: &[PathBuf]) -> Result<bool, Error> {
+        use compiler::ResultKind;
         if let Err(error) = self.directory.verify(files) {
             self.broken("store refused", error);
-            return Ok(());
+            return Ok(false);
         }
         if let Some(pending) = self.locator.pending {
-            return self.recover(pending, None);
+            self.recover(pending, None)?;
+            return Ok(false);
         }
         let (number, path) = self.directory.allocate()?;
-        if !self.options.build(self.directory, &path)? {
-            self.directory.discard(number)?;
-            self.reap()?;
-            self.broken("build failed", "the compiler refused the package");
-            return Ok(());
+        let args = self.options.build_args(self.directory, &path)?;
+        if self.compiler.is_none() {
+            self.compiler = Some(compiler::Compiler::start()?);
         }
+        let active = self.active.as_ref().and_then(|active| active.image.build);
+        let mut answer = self.compiler.as_mut().unwrap().build(&args, active);
         if stopped() {
-            return Ok(());
+            return Ok(false);
         }
-        match describe(&path, self.options.n_place, number) {
-            Ok(candidate) => self.activate(candidate),
-            Err(error) => {
+        self.reap()?;
+        if matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none() {
+            // The image may have exited while the compiler captured inputs.
+            answer = self.compiler.as_mut().unwrap().build(&args, None);
+            if stopped() {
+                return Ok(false);
+            }
+        }
+        match answer {
+            Ok(ResultKind::Built(build)) => match describe(&path, self.options.n_place, number) {
+                Ok(mut candidate) => {
+                    candidate.build = build;
+                    self.activate(candidate)
+                }
+                Err(error) => {
+                    self.directory.discard(number)?;
+                    self.broken("identity refusal", error);
+                    Ok(false)
+                }
+            },
+            Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
-                self.broken("identity refusal", error);
-                Ok(())
+                Ok(true)
+            }
+            Ok(ResultKind::Failed) => {
+                self.directory.discard(number)?;
+                self.broken("build failed", "the compiler refused the package");
+                Ok(false)
+            }
+            Err(error) => {
+                self.compiler = None;
+                self.directory.discard(number)?;
+                self.broken("build failed", error);
+                Ok(false)
             }
         }
     }
@@ -870,6 +864,7 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
         locator,
         announced: false,
         control,
+        compiler: None,
     };
     let result = watch(&mut dev, discovery);
     dev.stop_place();
@@ -925,7 +920,7 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
                     files.sort();
                     files.dedup();
                     seen = source_state(&files);
-                    Ok(())
+                    Ok(false)
                 }
             };
             let current = dev.active.as_ref().map(|active| active.image.reference);
@@ -934,6 +929,9 @@ fn watch(dev: &mut Supervisor<'_>, discovery: Result<Vec<PathBuf>, Error>) -> Re
             let superseded = predecessor.filter(|_| advanced).map(image_ref_json);
             let outcome = if stopped() {
                 "Interrupted"
+            } else if matches!(result, Ok(true)) {
+                eprintln!("hirsel dev: unchanged");
+                "Unchanged"
             } else if result.is_ok() && advanced {
                 "Activated"
             } else {

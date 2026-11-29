@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 mod dispatch;
 mod flags;
+pub(crate) use dispatch::build_for_dev;
 pub use dispatch::main;
 mod lean;
 mod module;
@@ -41,6 +42,7 @@ fn run_compiler_request(
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
     capture: Option<&mut Option<crate::test_run::Snapshot>>,
+    mut dev: Option<&mut launch::dev::compiler::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let historical = capture.is_some();
     let conclude = |outcome| {
@@ -855,11 +857,14 @@ fn run_compiler_request(
     } else {
         None
     };
-    // The request record: not for an image or a test run, nor for an
-    // observation build, whose report is a second output; a request whose
-    // options or toolchain cannot be read goes on without one and meets
-    // that error where it always has.
-    let record = match &mut prepared {
+    let variant = (source_core, source_std, core_product.is_some());
+    // A recipe build needs a request key only when dev compares it with the serving image.
+    let record = match (&mut prepared, &mut dev) {
+        (Some(Ok(options)), Some(build)) => {
+            build.request =
+                crate::request_record::Request::new(command, variant, Some(options)).ok();
+            None
+        }
         _ if command == "image"
             || pack_check
             || test_command
@@ -871,20 +876,11 @@ fn run_compiler_request(
         {
             None
         }
-        Some(Ok(options)) if options.logical_charge_report.is_none() => {
-            crate::request_record::Request::new(
-                command,
-                (source_core, source_std, core_product.is_some()),
-                Some(options),
-            )
-            .ok()
+        (Some(Ok(options)), _) if options.logical_charge_report.is_none() => {
+            crate::request_record::Request::new(command, variant, Some(options)).ok()
         }
-        Some(_) => None,
-        None => Some(crate::request_record::Request::new(
-            command,
-            (source_core, source_std, core_product.is_some()),
-            None,
-        )?),
+        (Some(_), _) => None,
+        (None, _) => Some(crate::request_record::Request::new(command, variant, None)?),
     };
     let mut driver = Driver::default();
     let (checked, image) = if command == "image" {
@@ -916,13 +912,16 @@ fn run_compiler_request(
             return module::build(request?, &exports, &mut meter, &options, &sources);
         }
         meter.trace_build = recipe_command && crate::meter::trace::enabled();
-        let checked =
-            request.and_then(|request| driver.check_recorded(request, &mut meter, record.as_ref()));
+        let checked = request.and_then(|request| match dev {
+            Some(build) => driver.check_for_dev(request, &mut meter, build),
+            None => driver.check_recorded(request, &mut meter, record.as_ref()),
+        });
         let checked = output::check_result(checked, &sources, command, json)?;
         (checked, None)
     };
     let (product, key) = match checked {
         crate::Checked::Product(product, key) => (product, key),
+        crate::Checked::Unchanged => return conclude(Outcome::Exit(0)),
         crate::Checked::Hit(hit) => {
             let native = prepared.as_ref().and_then(|p| p.as_ref().ok());
             return output::answer_hit(

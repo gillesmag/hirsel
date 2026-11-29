@@ -991,7 +991,7 @@ marked separately below.
 | Form | Does |
 |---|---|
 | `hirsel dev [SERVER] [--listen ADDR] [--store DIR] [--fresh] [--set place.n_place=BYTES] [--json]` | Runs the loop. |
-| `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to activate or fail. |
+| `hirsel dev wait [SERVER] [--json]` | Waits for the selected edit to settle. |
 | `hirsel status [SERVER] --context dev [--json]` | Reads the current session. |
 | `hirsel dev stop [SERVER]` | Stops the loop for the package. |
 
@@ -1072,6 +1072,7 @@ during a build yields the receipt of the bytes compiled.
 | `Building` | the previous generation, if any | blocks |
 | `Swapping` | nothing; connections wait (rule 10) | blocks |
 | `Serving` | generation `g` | 0 at the success observation |
+| `Unchanged` | the current generation | 0 at the unchanged observation |
 | `Broken(build)`, `Broken(discover)` | the previous generation, if any | 1 at the failure observation |
 | `Broken(migration)` | OLD, reopened | 1 at the failure observation |
 | `Broken(start)`, `Broken(crashed)` | nothing | 1 at the failure observation |
@@ -1103,8 +1104,11 @@ Rules:
    dev captures again and runs another cycle if the capture differs from the receipt.
    Settlement is serialized with child exits and SDK publication.
 5. **Three-way gate.** Against the serving generation:
-   - the same executable digest: nothing the place runs changed. Dev discards the candidate,
-     records its receipt as serving and reports `unchanged`. The place keeps running;
+   - the same captured build inputs as the serving image: dev reports `Unchanged` before
+     checking or producing an executable. If the inputs differ, dev reuses clean parses
+     whose source and symbol assignments still match. If the build produces the same
+     executable digest, dev discards the candidate and also reports `Unchanged`. In both
+     cases, the place keeps running;
    - the same identity, another executable (a foreign archive, a backend option, a lowering
      change): stop and reap OLD, start NEW with a plain reopen and require `PlaceOpened`
      (rule 6a). No install runs. A refusal is `Broken(start)`, and dev reopens OLD as in rule 7;
@@ -1224,12 +1228,14 @@ to stderr.
 With `--json`, stdout carries NDJSON. The first edit produces a snapshot, later edit
 attempts and results produce events, and a controlled stop produces one end record.
 An edit receipt names the attempted edit, the active generation and any generation
-superseded by activation. Failed edits can report a predecessor still serving.
+superseded by activation. An `Activated` receipt names the new generation. An `Unchanged`
+receipt names the current generation with no superseded generation. A compiler refusal
+reports `Failed` and leaves the previous generation serving if one was active.
 
 | Command | 0 | 1 | 2 | 75 |
 |---|---|---|---|---|
 | `hirsel dev` | the loop stopped | an error stopped the loop | usage or startup refusal | the store is held |
-| `hirsel dev wait [DIR]` | the selected edit activated | the selected edit failed | usage | the edit could not be observed or was superseded before observation |
+| `hirsel dev wait [DIR]` | the selected edit activated or was unchanged | the selected edit failed | usage | the edit could not be observed or was superseded before observation |
 | `hirsel status [DIR] --context dev` | a live session answered | known unready with `--ready` | usage | no session or no serving proof with `--ready` |
 | `hirsel dev stop [DIR]` | the loop stopped | — | usage | no session or the stop could not be observed |
 

@@ -72,6 +72,7 @@ mod package_resolve;
 mod package_store;
 mod package_update;
 mod package_workspace;
+mod parse_cache;
 mod prebuild;
 mod prof_command;
 mod registry_fetch;
@@ -296,8 +297,14 @@ impl Driver {
         record: Option<&request_record::Request>,
         report_authority: bool,
         pack_exports: &[DefPath],
-        mut editor: Option<(&mut lsp::cache::Cache, &mut lsp::cache::Check)>,
+        reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
+        use checked::CheckReuse;
+        let (mut editor, mut dev) = match reuse {
+            CheckReuse::Ordinary => (None, None),
+            CheckReuse::Editor(cache, check) => (Some((cache, check)), None),
+            CheckReuse::Dev(build) => (None, Some(build)),
+        };
         let trace_work = meter.trace_build;
         request.inputs.normalise(request.manifest.as_deref());
         #[cfg(test)]
@@ -383,6 +390,11 @@ impl Driver {
             &request.entry,
             &program_exports,
         ))?);
+        if let Some(build) = &mut dev
+            && build.matches_active(snapshot, &resolution_inputs)?
+        {
+            return Ok(Checked::Unchanged);
+        }
         let store = self.check_store(&request.store)?;
         meter.finish("load/request identity and store");
         let record = record.map(|record| (record, record.key(snapshot)));
@@ -429,11 +441,10 @@ impl Driver {
                 )
             })
             .transpose()?;
-        let mut editor_prefix = editor
-            .is_some()
+        let mut parse_prefix = (editor.is_some() || dev.is_some())
             .then(|| {
                 native::key(
-                    "hirsel.editor-symbols-base.v1",
+                    "hirsel.parse-cache-symbols-base.v1",
                     &(
                         image.as_ref().map(|i| i.identity),
                         crate::resident::symbol_suffix(&symbols, base_symbols),
@@ -452,7 +463,16 @@ impl Driver {
             let (output, parsed) = if let Some((cache, check)) = &mut editor {
                 check.parse(
                     cache,
-                    editor_prefix.as_mut().unwrap(),
+                    parse_prefix.as_mut().unwrap(),
+                    &mut symbols,
+                    *hash,
+                    bytes,
+                    *mode,
+                    derive.as_ref(),
+                )?
+            } else if let Some(build) = &mut dev {
+                build.parse.parse(
+                    parse_prefix.as_mut().unwrap(),
                     &mut symbols,
                     *hash,
                     bytes,
@@ -1003,7 +1023,7 @@ impl Driver {
             let rows = names.remove(&Some(m.source)).unwrap_or_default();
             publication
                 .files
-                .push(file_record(&index, &m, &bytes, source, &rows));
+                .push(check_index::file_record(&index, &m, &bytes, source, &rows));
             let file_names = rows.into_iter().map(|(_, d)| d).collect();
             if m.syntax.source.is_empty() && !bytes.is_empty() {
                 result.unparsed_sources.push((m.source, bytes));
@@ -1106,39 +1126,6 @@ fn body_record(
     };
     let product = DefinitionProduct::from_head(&head, record, body::decode_head, source);
     Ok(product.filter(|product| product.definition == *path))
-}
-/// The file record: namespace map and anchor map (item ordinal, line base).
-fn file_record(
-    index: &NameIndex,
-    module: &ModuleInput,
-    bytes: &[u8],
-    source: ContentHash,
-    definitions: &[(DefinitionId, Definition)],
-) -> check_index::FileRecord {
-    let path = index.module_path(module.id);
-    let mut record = check_index::FileRecord {
-        module: (path.package.name, path.package.version, path.modules),
-        source,
-        names: BTreeMap::new(),
-        anchors: BTreeMap::new(),
-    };
-    let mut line = 0u32;
-    let mut at = 0usize;
-    let mut starts = BTreeMap::new();
-    for (i, item) in module.syntax.items().enumerate() {
-        let offset = (item.file_offset as usize).clamp(at, bytes.len());
-        line += bytes[at..offset].iter().filter(|&&b| b == b'\n').count() as u32;
-        at = offset;
-        starts.insert(i as u32, line);
-    }
-    for &(id, d) in definitions {
-        let def = index.definition_path(id);
-        if let Some(&line) = starts.get(&d.site.item) {
-            record.anchors.insert(d.site.item, (def.clone(), line));
-        }
-        record.names.insert(def.0.name.clone(), def);
-    }
-    record
 }
 /// A record's sites are canonical. An image body is reported as it stands, so
 /// bind its sites and anchors to the image's items once, when it is decoded;
