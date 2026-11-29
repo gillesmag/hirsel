@@ -11,6 +11,11 @@ pub(crate) fn task_child(
     task: u64,
     share_heap: bool,
 ) -> Context {
+    #[cfg(feature = "testing")]
+    // SAFETY: the active spawner holds its payer under the scheduler commit.
+    unsafe {
+        (*parent).payer().sweep_inherit(task)
+    };
     let reservation = record.partition(bytes).prepaid(bytes);
     reservation.task_owner(task);
     let primary = record.partition(hirsel_core_layout::charge::CAUSE_CELL);

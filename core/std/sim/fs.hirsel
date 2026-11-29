@@ -14,6 +14,11 @@ pub opaque type Fs: send {
     torn: List[sim.world.Receipt]
 }
 
+/// Successful file changes and barriers in serving order. Directory events
+/// carry the names present at that operation, keyed by their actual inode.
+pub type IoEvent: send = FileChanged(u64) | FileSynced(u64) | DirectorySynced(u64, Map[String, u64])
+    | Renamed(u64, String, u64, Map[String, u64])
+
 type Inode: send {
     directory: bool,
     history: List[sim.fs_disk.Version],
@@ -43,6 +48,7 @@ type Session {
     files: Map[u64, OpenFile],
     listings: Map[u64, Listing],
     tap: Option[Sender[sim.world.Receipt]],
+    io_trace: Option[List[IoEvent]],
     // Per inode, the version whose damaged read was last reported.
     reported: Map[u64, u64]
 }
@@ -381,6 +387,9 @@ fn open(mut fs: Fs, mut session: Session, dir: u64, p: String, mode: OpenMode, s
             return
         }
         edit(mut fs, node, take v)
+        if let Some(mut trace) = session.io_trace {
+            list.push(mut trace, FileChanged(node))
+        }
         fs.sequence = seq
     } else {
         if !answer(mut s, take c, File(id)) {
@@ -572,6 +581,12 @@ fn write(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, fault: Opti
         if f.durable {
             settle(mut fs, f.node)
         }
+        if let Some(mut trace) = session.io_trace {
+            list.push(mut trace, FileChanged(f.node))
+            if f.durable {
+                list.push(mut trace, FileSynced(f.node))
+            }
+        }
         if offset == None {
             let _ = map.update(mut session.files, id, scoped fn(mut file: OpenFile) {
                 file.cursor = at + n
@@ -652,8 +667,8 @@ fn remove(mut fs: Fs, dir: u64, p: String, tree: bool, modified: i64, mut s: Ser
     }
 }
 
-fn rename(mut fs: Fs, dir: u64, from: String, to: String, modified: i64, mut s: Served[DirOp],
-    take c: Call[DirOp]) {
+fn rename(mut fs: Fs, mut session: Session, dir: u64, from: String, to: String, modified: i64,
+    mut s: Served[DirOp], take c: Call[DirOp]) {
     let bases = (parent(fs, dir, from), parent(fs, dir, to))
     let (old_base, new_base) = match bases {
         (Ok(old), Ok(dest)) => (old, dest),
@@ -691,6 +706,7 @@ fn rename(mut fs: Fs, dir: u64, from: String, to: String, modified: i64, mut s: 
         if answer(mut s, take c, Done) {
             edit(mut fs, old_base, take source)
             fs.sequence = seq
+            note_rename(fs, mut session, new_base, new_name, node)
         }
     } else {
         let mut dest = sim.fs_disk.revised(current(fs.nodes[new_base]), seq, modified)
@@ -700,7 +716,14 @@ fn rename(mut fs: Fs, dir: u64, from: String, to: String, modified: i64, mut s: 
             edit(mut fs, old_base, take source)
             edit(mut fs, new_base, take dest)
             fs.sequence = seq
+            note_rename(fs, mut session, new_base, new_name, node)
         }
+    }
+}
+
+fn note_rename(fs: Fs, mut session: Session, dir: u64, name: String, node: u64) {
+    if let Some(mut trace) = session.io_trace {
+        list.push(mut trace, Renamed(dir, clone(name), node, clone(current(fs.nodes[dir]).names)))
     }
 }
 
@@ -779,6 +802,16 @@ fn sync(mut fs: Fs, mut session: Session, node: u64, op: String, fault: Option[s
         undelivered(mut fs, mut session, node, op)
     } else if delivered && advanced {
         settle(mut fs, node)
+        if !error {
+            if let Some(mut trace) = session.io_trace {
+                if fs.nodes[node].directory {
+                    list.push(mut trace, DirectorySynced(node, clone(current(
+                        fs.nodes[node]).names)))
+                } else {
+                    list.push(mut trace, FileSynced(node))
+                }
+            }
+        }
     }
 }
 
@@ -907,8 +940,10 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
         },
         Rename(dir: dir, from: a, to: b) => {
             match (read_name(c, 1, a), read_name(c, 2, b)) {
-                (Ok(take from), Ok(take to)) => rename(mut fs, dir_handle(session, dir), from, to,
-                    modified, mut s, take c),
+                (Ok(take from), Ok(take to)) => {
+                    let base = dir_handle(session, dir)
+                    rename(mut fs, mut session, base, from, to, modified, mut s, take c)
+                },
                 (Error(e), _) => refuse(mut s, take c, e),
                 (_, Error(e)) => refuse(mut s, take c, e)
             }
@@ -1015,7 +1050,7 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
 /// Runs a mounted filesystem until quiescence. Fault sites are the zero-based
 /// order in which operations are taken from this port, excluding releases.
 pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) waits {
-    serve_with(mut fs, mut plan, c, take port, None)
+    let _ = serve_with(mut fs, mut plan, c, take port, None, None)
 }
 
 /// Serves as `serve` does and also sends a `Receipt` on `tap` before it
@@ -1023,15 +1058,22 @@ pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[D
 /// plan, so a tapped serve takes the same decisions as an untapped one.
 pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
     take tap: Sender[sim.world.Receipt]) waits {
-    serve_with(mut fs, mut plan, c, take port, Some(take tap))
+    let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None)
+}
+
+/// Returns successful file changes and barriers when the mount closes.
+pub fn serve_observed(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) ->
+    List[IoEvent] waits {
+    option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(list.new())))
 }
 
 fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
-    take tap: Option[Sender[sim.world.Receipt]]) waits {
+    take tap: Option[Sender[sim.world.Receipt]], take io_trace: Option[List[IoEvent]]) -> Option[
+    List[IoEvent]] waits {
     fs.mounts += 1
     let mut s = take port
     let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(),
-        listings: map.new(), tap: take tap, reported: map.new())
+        listings: map.new(), tap: take tap, io_trace: take io_trace, reported: map.new())
     while let Some(take call) = provide.next(mut s) {
         let modified: i64 = int.truncate(order.min(host.mono_ns(c), 9223372036854775807))
         request(mut fs, mut session, mut plan, modified, mut s, take call)
@@ -1039,4 +1081,5 @@ fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
     for (_, file) in session.files {
         let _ = map.remove(mut fs.nodes[file.node].locks, file.identity)
     }
+    replace(mut session.io_trace, None)
 }

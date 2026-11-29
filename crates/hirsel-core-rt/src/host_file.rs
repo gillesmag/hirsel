@@ -330,6 +330,16 @@ pub(crate) struct Files {
     pub(crate) registry: Registry,
 }
 impl Registry {
+    #[cfg(feature = "testing")]
+    pub(crate) fn owned_count(&self) -> usize {
+        self.owned
+            .lock()
+            .unwrap()
+            .live
+            .as_ref()
+            .map_or(0, |files| files.values.len())
+    }
+
     pub(crate) fn run_grants(&self) -> &RunGrants {
         &self.run
     }

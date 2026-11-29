@@ -1074,17 +1074,6 @@ pub unsafe extern "C" fn hirsel_core_release_buffer_enqueue(
     }
 }
 
-/// Count one emitted admission and consult the deterministic test injector.
-/// This does not debit storage; the emitted path performs the usual balance test.
-/// # Safety
-/// Context is the current task and its local payer is exclusively borrowed.
-#[cfg(feature = "testing")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_test_inline_admission(context: *const Context) -> bool {
-    // SAFETY: the test object runs under the same task/payer discipline as alloc.
-    unsafe { (&*context).payer().injected() }
-}
-
 /// Emitted free when lowering proves this block was admitted from the still
 /// current record. No scope switch, handover or finalizer may intervene.
 /// # Safety

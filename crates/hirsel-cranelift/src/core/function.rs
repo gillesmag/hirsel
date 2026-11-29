@@ -319,7 +319,7 @@ pub(super) fn emit(
         cause_owner_reference: None,
         propagation: None,
         cause_slot: None,
-        testing: tables.trace_drops,
+        testing: tables.test_admissions,
         empty_bound: !tables.observe_charge && fast::empty_bound(body),
         contain: super::contain::State::new(body, tables.observe_charge),
         observe_charge: tables.observe_charge,

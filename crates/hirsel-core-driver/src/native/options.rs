@@ -159,6 +159,47 @@ pub struct BuildProduct {
     pub(crate) coverage: Option<Arc<hirsel_core_ir::coverage::Fragment>>,
 }
 
+pub(super) fn emit_cranelift(
+    module: &Module,
+    symbols: impl FnOnce() -> Vec<String>,
+    options: &NativeOptions,
+    object_key: ContentHash,
+    instance: &Identity,
+) -> Result<hirsel_core_ir::source::NativeObject, String> {
+    let symbols = symbols();
+    let layouts = hirsel_core_layout::compute(&module.types).expect("producer layouts");
+    let emission = hirsel_cranelift::core::Options {
+        target: &options.target,
+        // Library bodies share the image's per-instance object cache.
+        // Optimise them once while retaining cheap user-code emission.
+        optimize: options.optimize
+            || instance.definition.package_is("core", "1")
+            || instance.definition.package_is("std", "1"),
+        debug_lines: true,
+    };
+    #[cfg(test)]
+    if admission_hooks() {
+        return hirsel_cranelift::core::emit_object_for_admission_test(
+            module, &symbols, &layouts, &emission, object_key,
+        )
+        .map_err(|error| error.to_string());
+    }
+    hirsel_cranelift::core::emit_object_with_charge_observation(
+        module,
+        &symbols,
+        &layouts,
+        &emission,
+        object_key,
+        options.logical_charge_report.is_some(),
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+fn admission_hooks() -> bool {
+    std::env::var_os("HIRSEL_TEST_ADMISSION_EMISSION").is_some()
+}
+
 /// The environment every development object key starts with, encoded: the
 /// object schema, the compiler, the runtime ABI, the engine library, the
 /// target, the backend and the emission settings.
@@ -179,6 +220,10 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
     // Coverage and store-teardown switches append their tags only when set.
     if let Some(scope) = &options.coverage {
         environment.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
+    }
+    #[cfg(test)]
+    if admission_hooks() {
+        environment.extend(encode(&"hirsel.test-admission.v1")?);
     }
     if options.store_teardown {
         environment.extend(encode(&"hirsel.store-teardown.v1")?);

@@ -7,6 +7,11 @@
 use crate::Capacity;
 #[path = "limit_admit.rs"]
 mod admit;
+#[cfg(any(test, feature = "testing"))]
+#[path = "limit_inject.rs"]
+mod inject;
+#[cfg(any(test, feature = "testing"))]
+pub(crate) use inject::AdmissionSite;
 mod isolate;
 pub(crate) use isolate::ReservedPayer;
 #[path = "limit_refunds.rs"]
@@ -183,6 +188,8 @@ struct Forest {
     attempts: usize,
     #[cfg(any(test, feature = "testing"))]
     fail: Option<(usize, bool)>,
+    #[cfg(feature = "testing")]
+    sweep: Option<inject::Sweep>,
 }
 impl Forest {
     fn first(&self) -> &Slot {
@@ -713,6 +720,8 @@ impl Funding {
                 attempts: 0,
                 #[cfg(any(test, feature = "testing"))]
                 fail: None,
+                #[cfg(feature = "testing")]
+                sweep: None,
             }),
             handles: Cell::new(1),
             owner: Some(thread()),
@@ -995,17 +1004,12 @@ impl Funding {
         // Active contexts always hold a canonical record. A reservation moves
         // available bytes, not outstanding charges, and transfers the parent's pin.
         let parent = self.payer.get();
-        #[cfg(any(test, feature = "testing"))]
-        let injected = {
-            let f = parent.forest();
-            f.attempts += 1;
-            f.fail
-                .is_some_and(|(n, later)| f.attempts == n || later && f.attempts >= n)
-        };
-        #[cfg(not(any(test, feature = "testing")))]
-        let injected = false;
         // SAFETY: the task exclusively owns this live canonical context record.
         let r = unsafe { &mut *self.raw_local() };
+        #[cfg(any(test, feature = "testing"))]
+        let injected = parent.injected(AdmissionSite::Scope, Some(bytes), r.available);
+        #[cfg(not(any(test, feature = "testing")))]
+        let injected = false;
         if injected || bytes > r.available {
             return Err(crate::tasks::capacity_refused(bytes, r.available));
         }
@@ -1169,24 +1173,6 @@ impl Funding {
         f.release(old);
         self.payer.set(winner);
     }
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn inject(&self, n: usize, later: bool) {
-        let f = self.payer.get().forest();
-        f.attempts = 0;
-        f.fail = Some((n, later));
-    }
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn attempts(&self) -> usize {
-        self.payer.get().forest().attempts
-    }
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn records(&self) -> usize {
-        let f = self.payer.get().forest();
-        f.slots()
-            .filter(|slot| unsafe { (*slot.links.get()).occupied })
-            .count()
-    }
-
     #[cfg(test)]
     pub(crate) fn scope_debug(&self) -> (usize, usize, usize, usize, u64) {
         let f = self.payer.get().forest();

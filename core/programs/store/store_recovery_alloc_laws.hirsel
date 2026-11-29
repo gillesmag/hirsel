@@ -1,0 +1,199 @@
+type RecoveryCut {
+    image: std.sim.fs.Fs,
+    options: Options,
+    history: RecoveryHistory,
+    trace: List[std.sim.fs.IoEvent],
+    packs: List[String]
+}
+
+type RecoveryHistory: send {
+    rows: Table[u64, Bytes],
+    pinned_version: u64,
+    floor: u64
+}
+
+fn recovery_commit(mut db: Db, rows: Table[u64, Bytes], key: u64, edit: u8) -> Result[(),
+    Error] waits {
+    let main = main_branch(db)
+    let mut edits: List[(u64, Option[u8])] = list.with_capacity(1)
+    list.push(mut edits, (key, Some(edit)))
+    let Some(ticket) = csim_commit(mut db, main, rows, edits)? else {
+        return Error(Missing("recovery fixture commit"))
+    }
+    durable(mut db, ticket)
+}
+
+fn recovery_cut(tasks: Tasks, c: Clock, r: Random, observe: bool) -> Result[RecoveryCut,
+    Error] waits {
+    let mut options = csim_publication_options()
+    let (take tap, take observed) = if observe {
+        let (send, recv): (Sender[List[std.sim.fs.IoEvent]], Receiver[List[std.sim.fs.IoEvent]]) =
+            channel.new(1)
+        (Some(IoOrder(take send)), Some(take recv))
+    } else {
+        (None, None)
+    }
+    let (root, server) = sim_disk_mount_with(tasks, c, std.sim.fs.new(), std.sim.world.plan(3684),
+        CSIM_ROOM, take tap)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open(tasks, dir, c, r, options)?
+    let rows = csim_schema(mut db)?
+    recovery_commit(mut db, rows, 1, 11)?
+    recovery_commit(mut db, rows, 2, 12)?
+    let old = snapshot(db)
+    let pinned_version = version(old)
+    let held = pin(mut db, "before", old)?
+    durable(mut db, held)?
+    recovery_commit(mut db, rows, 1, 21)?
+    if observe {
+        host.sync_dir(root) ?=> Io
+    }
+    let _ = checkpoint(mut db)?
+    let mut packs: List[String] = list.new()
+    if observe {
+        // The root directory differs from the Store directory. Its barrier
+        // marks receipt of the checkpoint reply without settling Store names.
+        host.sync_dir(root) ?=> Io
+        let (id, take published) = read_page_manifest_file(dir)?
+        let validated = validate_page_manifest(dir, id, take published)?
+        for (pack, entry) in validated.inventory {
+            if entry.foreign == None {
+                list.push(mut packs, failure_result_from_rep(manifest.paged_pack_path(pack))?)
+            }
+        }
+    }
+    // An acknowledged journal tail above the selected checkpoint must replay.
+    recovery_commit(mut db, rows, 2, 22)?
+    let floor = version(snapshot(db))
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let trace = match take observed {
+        Some(take recv) => channel.receive(recv) ?=> |_| Missing("checkpoint trace did not arrive"),
+        None => list.new(),
+    }
+    let mut cut = std.sim.world.plan(3685)
+    std.sim.fs.crash(mut image, mut cut)
+    options.create = false
+    options.lock_wait_ms = 0
+    Ok(RecoveryCut(image: take image, options: take options, history: RecoveryHistory(
+        rows: take rows, pinned_version, floor), trace: take trace, packs: take packs))
+}
+
+fn recovery_history(db: Db, fixture: RecoveryHistory) -> Result[(), Error] waits {
+    let head = snapshot(db)
+    let Some(before) = pinned(db, "before") else {
+        return Error(Missing("recovery lost the pin"))
+    }
+    if version(head) != fixture.floor || version(before) != fixture.pinned_version {
+        return Error(Missing("recovery changed the acknowledged history floor"))
+    }
+    let rd = reader(db, 0)?
+    if get(rd, before, fixture.rows, 1)? != Some(csim_value(1, 11)) || get(rd, before, fixture.rows,
+        2)? != Some(csim_value(2, 12)) || get(rd, head, fixture.rows, 1)? != Some(csim_value(1,
+        21)) || get(rd, head, fixture.rows, 2)? != Some(csim_value(2, 22)) {
+        return Error(Missing("recovery changed the two-key history"))
+    }
+    Ok(())
+}
+
+type CutOrder = MissingPackBarrier | MissingManifestSync | MissingManifestBarrier | MissingExposure
+    | Ordered(u64, u64)
+
+fn checkpoint_order(trace: List[std.sim.fs.IoEvent], packs: List[String], expose: u64, ack: u64) ->
+    CutOrder {
+    let Renamed(dir, _, manifest_node, exposed_names) = trace[expose] else {
+        return MissingExposure
+    }
+    let mut synced: Map[u64, bool] = map.new()
+    let mut dir_sync: Option[u64] = None
+    let mut first_final: Option[u64] = None
+    for i in 0u64 .. ack {
+        match trace[i] {
+            FileChanged(node) => {
+                let _ = map.remove(mut synced, node)
+            },
+            FileSynced(node) => map.insert(mut synced, node, true),
+            DirectorySynced(node, names) if node == dir => {
+                if i < expose {
+                    dir_sync = Some(i)
+                } else if map.get(names, "MANIFEST") == Some(view manifest_node) && first_final ==
+                    None {
+                    first_final = Some(i)
+                }
+            },
+            _ => (),
+        }
+        if i == expose {
+            let Some(pre) = dir_sync else {
+                return MissingPackBarrier
+            }
+            let DirectorySynced(_, settled) = trace[pre] else {
+                return MissingPackBarrier
+            }
+            for name in packs {
+                let Some(node) = map.get(exposed_names, name) else {
+                    return MissingPackBarrier
+                }
+                if map.get(settled, name) != Some(view node) || !map.contains(synced, node) {
+                    return MissingPackBarrier
+                }
+            }
+            if !map.contains(synced, manifest_node) {
+                return MissingManifestSync
+            }
+        }
+    }
+    match (dir_sync, first_final) {
+        (Some(pre), Some(post)) => Ordered(pre, post),
+        _ => MissingManifestBarrier,
+    }
+}
+
+@test
+fn test_directory_checkpoint_barrier_order(tasks: Tasks, c: Clock, r: Random) -> Result[(),
+    Error] waits {
+    let fixture = recovery_cut(tasks, c, r, true)?
+    let mut marks: List[u64] = list.new()
+    for i in 0u64 .. list.len(fixture.trace) {
+        if let DirectorySynced(0, _) = fixture.trace[i] {
+            list.push(mut marks, i)
+        }
+    }
+    if list.len(marks) != 3 || list.len(fixture.packs) == 0 {
+        return Error(Missing("checkpoint trace lacks its scope markers or referenced packs"))
+    }
+    let replied = marks[2u64]
+    let mut exposure: Option[u64] = None
+    for i in marks[1u64] + 1 .. replied {
+        if let Renamed(_, name, _, _) = fixture.trace[i] {
+            if name == "MANIFEST" {
+                if exposure != None {
+                    return Error(Missing("checkpoint exposed MANIFEST more than once"))
+                }
+                exposure = Some(i)
+            }
+        }
+    }
+    let Some(expose) = exposure else {
+        return Error(Missing("checkpoint did not expose MANIFEST before replying"))
+    }
+    let Ordered(pre, post) = checkpoint_order(fixture.trace, fixture.packs, expose, replied) else {
+        return Error(Missing("checkpoint exposed MANIFEST or replied before a barrier"))
+    }
+    let mut no_pack_barrier: List[std.sim.fs.IoEvent] = clone(fixture.trace)
+    let _ = list.remove(mut no_pack_barrier, pre)
+    if let MissingPackBarrier = checkpoint_order(no_pack_barrier, fixture.packs, expose - 1,
+        replied - 1) {
+        ()
+    } else {
+        return Error(Missing("trace without the pack barrier was accepted"))
+    }
+    let mut no_final_barrier: List[std.sim.fs.IoEvent] = clone(fixture.trace)
+    let _ = list.remove(mut no_final_barrier, post)
+    if let MissingManifestBarrier = checkpoint_order(no_final_barrier, fixture.packs, expose,
+        replied - 1) {
+        Ok(())
+    } else {
+        Error(Missing("trace without the final MANIFEST barrier was accepted"))
+    }
+}

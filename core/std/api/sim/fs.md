@@ -57,3 +57,10 @@ A `Refused` receipt for a write on a durable handle carries the range the
 refused write left readable. Receipts are for test
 oracles; the server never reads them back. `receipts_dropped` counts
 receipts the server could not send because the tap was full or closed.
+
+Use `serve_observed` to collect successful file changes, file syncs,
+renames and directory syncs in serving order. Renames and directory
+syncs include the directory's current names and their inode identities.
+A failed sync does not enter this trace, even if its persistence outcome
+is unknown to the caller. The server returns the trace when the mount
+closes.

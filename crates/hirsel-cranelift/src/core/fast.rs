@@ -64,18 +64,23 @@ impl Function<'_, '_, '_> {
         let fits = if self.testing {
             // Only emitted test objects poll the deterministic refusal injector.
             // This hook counts the same attempt without debiting it a second time.
-            let refused = self.c_call(
-                "hirsel_core_test_inline_admission",
-                &[P],
-                &[B],
-                &[self.context],
-            )?[0];
+            let refused = self.injected_admission(charge, false)?;
             let allowed = self.b.ins().icmp_imm_s(IntCC::Equal, refused, 0);
             self.b.ins().band(fits, allowed)
         } else {
             fits
         };
         Ok((fits, available))
+    }
+    fn injected_admission(&mut self, charge: Value, emit_refusal: bool) -> Result<Value> {
+        let site = self.site()?;
+        let emit_refusal = self.b.ins().iconst(types::I8, i64::from(emit_refusal));
+        Ok(self.c_call(
+            "hirsel_core_test_inline_admission",
+            &[P, U, U, B],
+            &[B],
+            &[self.context, charge, site, emit_refusal],
+        )?[0])
     }
     fn debit(&mut self, payer: Value, charge: Value, available: Value) -> Result<()> {
         let held = self.load_word(payer, memory_layout::LIMIT_OUTSTANDING);
@@ -130,13 +135,8 @@ impl Function<'_, '_, '_> {
         if self.testing {
             // The test-only probe emits an injected refusal event and counts the
             // attempt once. Real shortages reached the ordinary cold allocator.
-            let allowed = self.c_call(
-                "hirsel_core_test_probe_admission",
-                &[P, U],
-                &[B],
-                &[self.context, charge],
-            )?[0];
-            self.b.ins().brif(allowed, allocate, &[], refused, &[]);
+            let injected = self.injected_admission(charge, true)?;
+            self.b.ins().brif(injected, refused, &[], allocate, &[]);
         } else {
             self.b.ins().jump(allocate, &[]);
         }

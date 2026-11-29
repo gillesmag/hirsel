@@ -137,23 +137,9 @@ fn emit_unit(
     let module = &shared;
     hirsel_core_ir::wf::module(module)?;
     match options.backend {
-        Backend::Cranelift => hirsel_cranelift::core::emit_object_with_charge_observation(
-            module,
-            &symbols(),
-            &hirsel_core_layout::compute(&module.types).expect("producer layouts"),
-            &hirsel_cranelift::core::Options {
-                target: &options.target,
-                // Library bodies share the image's per-instance object cache.
-                // Optimise them once while retaining cheap user-code emission.
-                optimize: options.optimize
-                    || instance.definition.package_is("core", "1")
-                    || instance.definition.package_is("std", "1"),
-                debug_lines: true,
-            },
-            object_key,
-            options.logical_charge_report.is_some(),
-        )
-        .map_err(|e| e.to_string()),
+        Backend::Cranelift => {
+            options::emit_cranelift(module, symbols, options, object_key, instance)
+        }
         Backend::Llvm => {
             let target = hirsel_core_layout::Target::from_triple(&options.target)
                 .ok_or_else(|| format!("unsupported LLVM target {}", options.target))?;
@@ -1666,6 +1652,7 @@ pub(crate) mod tests {
     include!("startup_native.rs");
     include!("test_run_suite.rs");
     mod dev_laws;
+    mod store_recovery;
     include!("clone_native.rs");
     include!("record_native.rs");
     include!("source_sites_native.rs");

@@ -1,0 +1,139 @@
+// The native fixture registers this law with the testing runtime and its
+// allocator probes. Ordinary package tests do not link the foreign controls.
+pub opaque type RecoveryAdmissions {}
+
+type RecoveryAttempt: send {
+    tasks: Tasks,
+    clock: Clock,
+    rng: Random,
+    dir: Dir,
+    options: Options,
+    history: RecoveryHistory,
+    hooks: Foreign[RecoveryAdmissions],
+    ordinal: u64,
+    persistent: u64
+}
+
+fn recovery_open(take job: RecoveryAttempt) -> Result[(u64, bool), Error] waits {
+    // A spawned task's first cause cell is charged to its spawner. Fund
+    // the replacement from this task before measuring, so future isolate
+    // catches exchange two cells charged to the same allowance.
+    let Ok(Error(_)) = isolate(scoped fn() -> () {
+        fail("fund the recovery fixture cause cell")
+    }) else {
+        fail("the recovery fixture did not fund its cause cell")
+    }
+    let authority = log_authority(job.dir)
+    let hooks = job.hooks
+    let handles = recovery_admission.handles(hooks)
+    let room = recovery_admission.begin(hooks, job.ordinal, job.persistent)
+    let attempted = open_authority(job.tasks, take authority, job.clock, job.rng, job.options)
+    let hits = recovery_admission.end(hooks)
+    let (take opened, refused) = match take attempted {
+        Ok(take db) => (take db, false),
+        Error(Refusal(error: Full(Allocation(_)), authority: take returned)) if hits > 0 => {
+            let refunded = recovery_admission.room(hooks)
+            if refunded != room {
+                let mut note = string.from("refused recovery grant before ")
+                string.push_u64(mut note, room)
+                string.push(mut note, ", after ")
+                string.push_u64(mut note, refunded)
+                return Error(Missing(take note))
+            }
+            if recovery_admission.handles(hooks) != handles {
+                return Error(Missing("refused recovery stranded a file handle"))
+            }
+            let retry = open_authority(job.tasks, take returned, job.clock, job.rng, job.options)
+            (retry ?=> |Refusal(error: take problem, ..)| take problem, true)
+        },
+        Error(Refusal(error: take problem, ..)) => return Error(take problem),
+    }
+    recovery_history(opened, job.history)?
+    close(take opened)?
+    Ok((hits, refused))
+}
+
+fn recovery_attempt(tasks: Tasks, clock: Clock, rng: Random, fixture: RecoveryCut, hooks: Foreign[
+    RecoveryAdmissions], ordinal: u64, persistent: u64) -> Result[(u64, bool), String] waits {
+    let (root, server) = sim_disk_mount(tasks, clock, clone(fixture.image), std.sim.world.plan(
+        3686), CSIM_ROOM)
+    let dir = host.open_dir(root, "store") ?=> |_| "mount recovery fixture"
+    let worker = task.spawn(tasks, bytes 402653184, RecoveryAttempt(tasks, clock, rng, dir,
+        options: clone(fixture.options), history: clone(fixture.history), hooks, ordinal,
+        persistent), recovery_open)
+    let joined = task.join(take worker)
+    let _ = sim_disk_unmount(take root, take server)
+    match take joined {
+        Ok(attempt) => Ok(attempt ?=> |e| recovery_failure(persistent, ordinal, e)),
+        Error(Failed(take causes)) => {
+            let mut reason = recovery_failure(persistent, ordinal, Missing("unexpected cause"))
+            for cause in causes {
+                match cause.kind {
+                    Capacity(room) => {
+                        string.push(mut reason, " capacity ")
+                        string.push_u64(mut reason, room.requested)
+                        string.push(mut reason, "/")
+                        string.push_u64(mut reason, room.available)
+                    },
+                    Fail(message) => string.push(mut reason, message),
+                    _ => (),
+                }
+            }
+            Error(take reason)
+        },
+        Error(_) => Error("recovery task was cancelled"),
+    }
+}
+
+fn recovery_failure(mode: u64, ordinal: u64, problem: Error) -> String {
+    let mut reason = string.from("recovery sweep mode ")
+    string.push_u64(mut reason, mode)
+    string.push(mut reason, " ordinal ")
+    string.push_u64(mut reason, ordinal)
+    string.push(mut reason, " returned ")
+    string.push(mut reason, csim_error_name(problem))
+    if let Missing(note) = problem {
+        string.push(mut reason, " ")
+        string.push(mut reason, note)
+    }
+    take reason
+}
+
+fn recovery_allocation_sweep(tasks: Tasks, clock: Clock, rng: Random, out: Stdout, hooks: Foreign[
+    RecoveryAdmissions]) -> Result[(), String] waits {
+    let fixture = recovery_cut(tasks, clock, rng, false) ?=> |e| recovery_failure(0, 0, e)
+    for persistent in 0u64 .. 2 {
+        let mut ordinal = 1u64
+        let mut total = 0u64
+        let mut refusals = 0u64
+        loop {
+            let (hits, refused) = recovery_attempt(tasks, clock, rng, fixture, hooks, ordinal,
+                persistent)?
+            if hits == 0 {
+                if total == 0 {
+                    return Error("the recovery sweep finished without an injected admission")
+                }
+                break
+            }
+            total += hits
+            if refused {
+                refusals += 1
+            }
+            ordinal += 1
+        }
+        let mut summary = string.from(if persistent == 0 {
+            "single"
+        } else {
+            "persistent"
+        })
+        string.push(mut summary, " unhit ordinal ")
+        string.push_u64(mut summary, ordinal)
+        string.push(mut summary, ", hits ")
+        string.push_u64(mut summary, total)
+        string.push(mut summary, ", refused opens ")
+        string.push_u64(mut summary, refusals)
+        string.push(mut summary, "\n")
+        stdout.write(out, summary) ?=> |_| "write recovery sweep counts"
+    }
+    Ok(())
+}

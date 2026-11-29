@@ -102,6 +102,13 @@ pub(super) struct Compilation {
     frontend: FunctionBuilderContext,
 }
 
+#[derive(Clone, Copy)]
+enum TestHooks {
+    None,
+    Admission,
+    AdmissionAndDrops,
+}
+
 pub(super) struct Tables<'a> {
     input: &'a c::Module,
     layouts: &'a [hirsel_core_layout::RecipeRow],
@@ -115,6 +122,7 @@ pub(super) struct Tables<'a> {
     glues: &'a drop::Glues,
     task_entries: &'a task_entry::Glues,
     trace_drops: bool,
+    test_admissions: bool,
     observe_charge: bool,
     debug: bool,
     c_abi: CAbi,
@@ -208,7 +216,7 @@ pub fn emit_object_with_layouts(
         layouts,
         options,
         object_key,
-        false,
+        TestHooks::None,
         false,
         &(),
     )
@@ -240,7 +248,7 @@ pub fn emit_object_for_test_observed(
         layouts,
         options,
         object_key,
-        true,
+        TestHooks::AdmissionAndDrops,
         observe_charge,
         &(),
     )
@@ -261,7 +269,7 @@ pub fn emit_object_profiled(
         layouts,
         options,
         object_key,
-        false,
+        TestHooks::None,
         false,
         observer,
     )
@@ -283,11 +291,32 @@ pub fn emit_object_with_charge_observation(
         layouts,
         options,
         object_key,
-        false,
+        TestHooks::None,
         observe_charge,
         &(),
     )
 }
+/// Emit the allocator probes without tracing cleanup fields.
+#[doc(hidden)]
+pub fn emit_object_for_admission_test(
+    input: &c::Module,
+    symbols: &[String],
+    layouts: &[hirsel_core_layout::RecipeRow],
+    options: &Options<'_>,
+    object_key: hirsel_core_ids::ContentHash,
+) -> Result<Object> {
+    emit(
+        input,
+        symbols,
+        layouts,
+        options,
+        object_key,
+        TestHooks::Admission,
+        false,
+        &(),
+    )
+}
+
 /// Each function a body of this unit describes (`Inst::DescriptorRef`), its
 /// descriptor `{code, length, revision}` then the identity bytes, defined weak
 /// beside the described instance: every unit that describes it defines
@@ -400,7 +429,7 @@ fn emit(
     layouts: &[hirsel_core_layout::RecipeRow],
     options: &Options<'_>,
     object_key: hirsel_core_ids::ContentHash,
-    trace_drops: bool,
+    test_hooks: TestHooks,
     observe_charge: bool,
     observer: &impl profile::Observer,
 ) -> Result<Object> {
@@ -527,7 +556,8 @@ fn emit(
         descriptors: &descriptors,
         glues: &glues,
         task_entries: &task_entries,
-        trace_drops,
+        trace_drops: matches!(test_hooks, TestHooks::AdmissionAndDrops),
+        test_admissions: !matches!(test_hooks, TestHooks::None),
         observe_charge,
         c_abi,
         debug: options.debug_lines,

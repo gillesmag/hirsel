@@ -270,14 +270,16 @@ pub fn disk_read_file(d: Dir, path: String, limit: u64) -> Result[Bytes, types.F
 }
 
 pub fn disk_read_buffer(size: u64) -> Result[Bytes, types.Failure] {
-    let charge = if size > 18446744073709551608u64 {
-        18446744073709551615u64
-    } else {
-        format.round8(size)
+    // Empty-list growth is exact from four elements up. A shorter I/O
+    // probe must preserve its width, since host.read uses the spare capacity.
+    if size != 0 && size < 4 {
+        return disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
+            Ok(list.with_capacity(size))
+        })
     }
-    types.capacity(bound bytes charge {
-        list.with_capacity(size)
-    })
+    let mut raw: Bytes = list.new()
+    types.capacity(list.try_reserve(mut raw, size))?
+    Ok(take raw)
 }
 
 pub fn read_disk_bytes(mut handle: HostFile, path: String, offset: u64, size: u64) -> Result[Bytes,

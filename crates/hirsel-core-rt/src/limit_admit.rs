@@ -31,13 +31,20 @@ impl Payer {
     #[inline(always)]
     fn debit<const PINS: bool>(self, bytes: Option<u64>) -> Result<(), Capacity> {
         let payer = self;
-        #[cfg(any(test, feature = "testing"))]
-        let injected = payer.injected();
-        #[cfg(not(any(test, feature = "testing")))]
-        let injected = false;
         // SAFETY: admission takes a canonical live payer under the
         // task's exclusive custody. Block words canonicalize before admission.
         let r = unsafe { &mut *payer.0.as_ptr().cast::<LimitRecord>() };
+        #[cfg(any(test, feature = "testing"))]
+        let injected = {
+            let site = if PINS {
+                super::AdmissionSite::Block
+            } else {
+                super::AdmissionSite::Frame
+            };
+            payer.injected(site, bytes, r.available)
+        };
+        #[cfg(not(any(test, feature = "testing")))]
+        let injected = false;
         match bytes {
             Some(n) if !injected && n <= r.available => {
                 r.available = r.available.wrapping_sub(n);
@@ -62,12 +69,5 @@ impl Payer {
             .run_owned
             .fetch_add(bytes.unwrap(), Ordering::Relaxed);
         Ok(())
-    }
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn injected(self) -> bool {
-        let f = self.forest();
-        f.attempts += 1;
-        f.fail
-            .is_some_and(|(n, later)| f.attempts == n || later && f.attempts >= n)
     }
 }

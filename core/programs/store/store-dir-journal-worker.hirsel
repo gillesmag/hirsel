@@ -45,9 +45,11 @@ fn journal_fixed_check(schema_binding: Bytes, raw: Bytes, at: u64, length: u64) 
 }
 
 pub fn journal_buffers() -> Result[JournalBuffers, Capacity] {
-    let mut end_bytes: Bytes = list.with_capacity(96)
+    let mut end_bytes: Bytes = list.new()
+    list.try_reserve(mut end_bytes, 96)?
     list.fill(mut end_bytes, 96, 0u8)
-    let mut schema_binding: Bytes = list.with_capacity(33)
+    let mut schema_binding: Bytes = list.new()
+    list.try_reserve(mut schema_binding, 33)?
     list.fill(mut schema_binding, 33, 0u8)
     Ok(JournalBuffers(end_bytes: take end_bytes, binding: take schema_binding))
 }

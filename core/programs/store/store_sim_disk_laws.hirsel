@@ -1,9 +1,12 @@
+type SimDiskTap: send = Faults(Sender[std.sim.world.Receipt]) | IoOrder(Sender[List[
+    std.sim.fs.IoEvent]])
+
 type SimDiskMount: send {
     image: std.sim.fs.Fs,
     plan: std.sim.world.Plan,
     clock: Clock,
     port: core.Served[DirOp],
-    tap: Option[Sender[std.sim.world.Receipt]]
+    tap: Option[SimDiskTap]
 }
 
 fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
@@ -12,8 +15,12 @@ fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
     let mut image = take saved
     let mut plan = take decisions
     match take tap {
-        Some(take sender) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port,
+        Some(Faults(take sender)) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port,
             take sender),
+        Some(IoOrder(take sender)) => {
+            let trace = std.sim.fs.serve_observed(mut image, mut plan, clock, take port)
+            let _ = channel.send(sender, take trace)
+        },
         None => std.sim.fs.serve(mut image, mut plan, clock, take port),
     }
     take image
@@ -28,6 +35,16 @@ fn sim_disk_mount(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, take plan: 
 fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     take plan: std.sim.world.Plan, room: u64, take tap: Option[Sender[std.sim.world.Receipt]]) -> (
     Dir, Task[std.sim.fs.Fs]) {
+    let capture = match take tap {
+        Some(take sender) => Some(Faults(take sender)),
+        None => None,
+    }
+    sim_disk_mount_with(tasks, c, take image, take plan, room, take capture)
+}
+
+fn sim_disk_mount_with(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
+    take plan: std.sim.world.Plan, room: u64, take tap: Option[SimDiskTap]) -> (Dir, Task[
+    std.sim.fs.Fs]) {
     let (d, port) = provide.dir(bytes 65536)
     let server = task.spawn(tasks, bytes room, SimDiskMount(image: take image, plan: take plan,
         clock: c, port: take port, tap: take tap), sim_disk_serve)
