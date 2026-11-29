@@ -5,6 +5,19 @@ pub mod clock;
 #[cfg(target_vendor = "apple")]
 #[path = "clock_darwin.rs"]
 pub mod clock;
+pub mod envelope;
+#[cfg(target_os = "linux")]
+#[path = "sys_linux.rs"]
+pub mod sys;
+#[cfg(target_vendor = "apple")]
+#[path = "sys_darwin.rs"]
+pub mod sys;
+#[cfg(target_os = "linux")]
+#[path = "warm_linux.rs"]
+pub mod warm;
+#[cfg(target_vendor = "apple")]
+#[path = "warm_darwin.rs"]
+pub mod warm;
 use crate::heap::HostMemory;
 #[cfg(target_os = "linux")]
 #[path = "fault_linux.rs"]

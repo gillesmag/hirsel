@@ -13,9 +13,9 @@ pub(super) fn prepare_host() -> io::Result<()> {
             // A contained serving child has the container init as parent.
             .filter(|pid| *pid > 0)
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-        crate::host::sys::exit_with_parent(expected)?;
+        hirsel_rt_kernel::host::sys::exit_with_parent(expected)?;
     }
-    crate::host::sys::raise_fd_limit();
+    hirsel_rt_kernel::host::sys::raise_fd_limit();
     Ok(())
 }
 
@@ -186,7 +186,7 @@ pub(crate) unsafe fn open_slots(
     let mut resolved = Vec::new();
     for index in 0..input.directories_len {
         let slot = if index == 0 && inherited {
-            crate::host::sys::INHERITED_STORE
+            hirsel_rt_kernel::host::sys::INHERITED_STORE
         } else {
             // SAFETY: this index names one pinned directory view.
             unsafe { bytes(*input.directories.add(index)) }

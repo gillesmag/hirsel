@@ -180,8 +180,9 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
         0
     }
 
-    use crate::{foreign::helpers::Helpers, host::envelope::HostEnvelope};
+    use crate::foreign::helpers::Helpers;
     use hirsel_core_ids::{foreign_settings::ForeignSettings, launch::Metadata};
+    use hirsel_rt_kernel::host::envelope::HostEnvelope;
     let policy = ForeignSettings {
         helper_width: 1,
         ..Default::default()

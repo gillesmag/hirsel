@@ -119,9 +119,9 @@ pub(crate) unsafe fn receive_operator() -> io::Result<Option<(OwnedFd, u32)>> {
             Ok(value)
         }
     };
-    if crate::host::sys::socket_domain(OPERATOR_FD)? != libc::AF_UNIX
+    if hirsel_rt_kernel::host::sys::socket_domain(OPERATOR_FD)? != libc::AF_UNIX
         || option(libc::SO_TYPE)? != libc::SOCK_STREAM
-        || !crate::host::sys::listening(OPERATOR_FD)?
+        || !hirsel_rt_kernel::host::sys::listening(OPERATOR_FD)?
     {
         return Err(invalid());
     }
@@ -223,7 +223,7 @@ fn address(path: &[u8]) -> (libc::sockaddr_un, libc::socklen_t) {
 
 fn socket(kind: i32) -> Result<OwnedFd> {
     // SAFETY: success returns one fresh descriptor.
-    let fd = retry(|| crate::host::sys::socket(libc::AF_UNIX, kind))?;
+    let fd = retry(|| hirsel_rt_kernel::host::sys::socket(libc::AF_UNIX, kind))?;
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
 }
 
@@ -356,10 +356,12 @@ pub(crate) fn accept(sockets: &mut Sockets, fd: i32, uid: Option<u32>) -> Result
     let accepted = loop {
         // SAFETY: no peer address is requested. Success returns a fresh descriptor.
         let accepted = retry(|| unsafe {
-            crate::host::sys::accept(fd, std::ptr::null_mut(), std::ptr::null_mut())
+            hirsel_rt_kernel::host::sys::accept(fd, std::ptr::null_mut(), std::ptr::null_mut())
         })?;
         let accepted = unsafe { OwnedFd::from_raw_fd(accepted as i32) };
-        if uid.is_none_or(|uid| crate::host::sys::peer_uid(accepted.as_raw_fd()) == Some(uid)) {
+        if uid.is_none_or(|uid| {
+            hirsel_rt_kernel::host::sys::peer_uid(accepted.as_raw_fd()) == Some(uid)
+        }) {
             break accepted;
         }
     };
@@ -402,7 +404,8 @@ fn recv(fd: i32, buf: &mut Buffer) -> Result<Outcome> {
         unsafe { buf.data.add(buf.len) }
     };
     // SAFETY: `data` is the buffer's spare room.
-    let len = retry(|| unsafe { crate::host::sys::receive_packet(fd, data, room) })? as usize;
+    let len =
+        retry(|| unsafe { hirsel_rt_kernel::host::sys::receive_packet(fd, data, room) })? as usize;
     let written = room.min(len);
     buf.len += written;
     Ok(Outcome {
@@ -416,12 +419,12 @@ fn recv(fd: i32, buf: &mut Buffer) -> Result<Outcome> {
 fn poll_retry(sockets: &mut Sockets) -> Result<u64> {
     // Linux gives no writable notification on an unconnected sender when
     // the receiver gains room, including a stream connect with a full backlog.
-    let timer = crate::host::sys::timer().map_err(host)?;
+    let timer = hirsel_rt_kernel::host::sys::timer().map_err(host)?;
     unsafe { adopt_socket(sockets, timer) }.map_err(host)
 }
 
 fn tick(fd: i32) {
-    let _ = retry(|| crate::host::sys::tick(fd));
+    let _ = retry(|| hirsel_rt_kernel::host::sys::tick(fd));
 }
 
 fn finish(n: &mut UnixRequest, outcome: Outcome) -> Step {

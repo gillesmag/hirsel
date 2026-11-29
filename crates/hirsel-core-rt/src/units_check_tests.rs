@@ -25,7 +25,7 @@ fn search(case: &str) -> (Option<(u64, String)>, u64, u64, u64) {
     let mut inconclusive = 0u64;
     let mut completed = 0u64;
     let mut reached_goal = 0u64;
-    let cpus = crate::host::sys::allowed_cpus();
+    let cpus = hirsel_rt_kernel::host::sys::allowed_cpus();
     let case_index = CASES.iter().position(|entry| entry.name == case).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let exe = std::env::current_exe().unwrap();
@@ -103,7 +103,7 @@ fn check(case: &str) {
             .ok()
             .and_then(|c| c.parse::<usize>().ok())
         {
-            crate::host::sys::pin_to_cpu(cpu);
+            hirsel_rt_kernel::host::sys::pin_to_cpu(cpu);
         }
         let seed = std::env::var("HIRSEL_CHECK_SEED").unwrap().parse().unwrap();
         let out = std::env::var("HIRSEL_CHECK_OUT").unwrap();

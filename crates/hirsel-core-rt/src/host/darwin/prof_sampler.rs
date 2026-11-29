@@ -55,7 +55,7 @@ pub(crate) struct Sampler {
 impl Sampler {
     pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
-            own: super::sys::thread_id(),
+            own: hirsel_rt_kernel::host::sys::thread_id(),
         })
     }
 

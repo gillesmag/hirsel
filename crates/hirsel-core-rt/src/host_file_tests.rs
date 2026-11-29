@@ -361,8 +361,8 @@ fn slot_file_fixture<T: Send>(
 }
 
 fn check_file_backend() {
-    let expected_helper = crate::host::sys::file_helper_expected();
-    let threads = crate::host::sys::thread_names();
+    let expected_helper = hirsel_rt_kernel::host::sys::file_helper_expected();
+    let threads = hirsel_rt_kernel::host::sys::thread_names();
     assert_eq!(
         threads.iter().any(|comm| comm == "hirsel-host"),
         expected_helper,
@@ -514,7 +514,7 @@ fn slot_ring_writes_report_progress_and_preserve_positioned_cursor() {
 
 /// How many of this process's descriptors refer to `path`.
 fn descriptors_on(path: &std::path::Path) -> usize {
-    std::fs::read_dir(crate::host::sys::FD_DIR)
+    std::fs::read_dir(hirsel_rt_kernel::host::sys::FD_DIR)
         .unwrap()
         .filter(|fd| std::fs::read_link(fd.as_ref().unwrap().path()).is_ok_and(|to| to == path))
         .count()
@@ -669,7 +669,10 @@ fn ring_write_loop_continues_and_retries_the_remainder() {
 
     slot_file_fixture(directory, |_| {
         let has_ring = crate::units::uses_file_ring();
-        assert_eq!(has_ring, !crate::host::sys::file_helper_expected());
+        assert_eq!(
+            has_ring,
+            !hirsel_rt_kernel::host::sys::file_helper_expected()
+        );
         for ring in [false, true].into_iter().filter(|ring| !ring || has_ring) {
             let path = root.path().join(if ring { "ring" } else { "syscall" });
             std::fs::write(&path, &untouched).unwrap();

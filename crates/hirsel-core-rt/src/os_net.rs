@@ -165,7 +165,7 @@ unsafe fn socket(n: &mut NetworkRequest, listener: bool) -> Result<u64, i32> {
         } else {
             libc::AF_INET6
         };
-        let fd = retry(|| crate::host::sys::socket(domain, libc::SOCK_STREAM))? as i32;
+        let fd = retry(|| hirsel_rt_kernel::host::sys::socket(domain, libc::SOCK_STREAM))? as i32;
         let owned = OwnedFd::from_raw_fd(fd);
         options(fd, n.address.family, listener, false)?;
         register_socket(n, owned)
@@ -197,7 +197,7 @@ pub(crate) unsafe fn writev_pipe_nosigpipe(
         },
     ];
     // SAFETY: `parts` points to pinned request buffers; host seam suppresses SIGPIPE.
-    unsafe { crate::host::sys::writev_pipe_nosigpipe(fd, &parts) }
+    unsafe { hirsel_rt_kernel::host::sys::writev_pipe_nosigpipe(fd, &parts) }
 }
 
 /// An attempt with two nonempty parts is one sendmsg. An empty part still
@@ -360,7 +360,7 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                 let mut len = size_of::<libc::sockaddr_storage>() as u32;
                 let accepted = loop {
                     let result = retry(|| {
-                        crate::host::sys::accept(
+                        hirsel_rt_kernel::host::sys::accept(
                             sockets.fd(key),
                             (&mut peer as *mut libc::sockaddr_storage).cast(),
                             &mut len,
@@ -447,7 +447,7 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                 // readable; none is consumed, so the receive still reports it.
                 let mut poll = libc::pollfd {
                     fd: sockets.fd(key),
-                    events: libc::POLLIN | crate::host::sys::PEER_CLOSED,
+                    events: libc::POLLIN | hirsel_rt_kernel::host::sys::PEER_CLOSED,
                     revents: 0,
                 };
                 match retry(|| libc::poll(&mut poll, 1, 0) as isize) {

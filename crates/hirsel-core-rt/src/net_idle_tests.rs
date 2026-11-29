@@ -20,7 +20,7 @@ struct ShortWakeScenario {
 }
 
 fn thread_minor_faults() -> i64 {
-    crate::host::sys::thread_minor_faults()
+    hirsel_rt_kernel::host::sys::thread_minor_faults()
 }
 
 /// Writes pages of stack well below the reader's parked frame.

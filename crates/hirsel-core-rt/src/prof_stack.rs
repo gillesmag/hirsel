@@ -13,7 +13,7 @@ thread_local! {
 
 /// Called before the first task starts on the serial replay thread.
 pub(crate) fn prepare() {
-    if let Some(bounds) = crate::host::sys::stack_bounds() {
+    if let Some(bounds) = hirsel_rt_kernel::host::sys::stack_bounds() {
         HOST.set(bounds);
     }
 }

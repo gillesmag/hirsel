@@ -28,7 +28,7 @@ pub(crate) unsafe fn receive_listener() -> io::Result<Option<OwnedFd>> {
         .to_str()
         .and_then(|s| s.parse().ok())
         .ok_or_else(invalid)?;
-    if pid != crate::host::sys::activation_pid() {
+    if pid != hirsel_rt_kernel::host::sys::activation_pid() {
         return Ok(None);
     }
     let count = env::var_os("LISTEN_FDS")
@@ -79,9 +79,9 @@ fn socket_option(fd: BorrowedFd<'_>, level: i32, name: i32) -> Result<i32, i32> 
 fn inherited_address(listener: &TcpListener) -> Result<Address, i32> {
     let fd = listener.as_fd();
     if socket_option(fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
-        || !crate::host::sys::listening(fd.as_raw_fd())
+        || !hirsel_rt_kernel::host::sys::listening(fd.as_raw_fd())
             .map_err(|e| e.raw_os_error().unwrap_or(libc::EINVAL))?
-        || match crate::host::sys::PROTOCOL {
+        || match hirsel_rt_kernel::host::sys::PROTOCOL {
             Some(name) => socket_option(fd, libc::SOL_SOCKET, name)? != libc::IPPROTO_TCP,
             None => false,
         }
@@ -175,7 +175,7 @@ pub(crate) fn receive_launch_image() -> io::Result<Option<[u8; 32]>> {
         .filter(|fd| *fd >= 6)
         .ok_or_else(invalid)?;
     let digest = prepare_hex(digest.as_bytes())?;
-    if !crate::host::sys::running_image(fd)? {
+    if !hirsel_rt_kernel::host::sys::running_image(fd)? {
         return Err(invalid());
     }
     // SAFETY: the launch transferred this descriptor for the running image.

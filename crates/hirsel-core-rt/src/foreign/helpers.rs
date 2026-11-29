@@ -19,8 +19,8 @@ use std::{
     thread::JoinHandle,
 };
 
-use crate::host::envelope::HostEnvelope;
 use hirsel_core_ids::foreign_settings::ForeignSettings;
+use hirsel_rt_kernel::host::envelope::HostEnvelope;
 pub(crate) struct Helpers {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,

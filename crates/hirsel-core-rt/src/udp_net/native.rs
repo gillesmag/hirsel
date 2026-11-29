@@ -27,7 +27,7 @@ impl KernelAllowance {
                 if bytes == 0 {
                     return Some(Self::new(0, 1));
                 }
-                crate::host::sys::udp_queue_bytes()
+                hirsel_rt_kernel::host::sys::udp_queue_bytes()
                     .filter(|per_socket| *per_socket != 0)
                     .map(|per_socket| Self::new(bytes, per_socket))
             })

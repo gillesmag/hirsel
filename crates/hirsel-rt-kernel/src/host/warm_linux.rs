@@ -4,7 +4,8 @@ use std::os::unix::fs::FileExt as _;
 
 /// This executable's `main`, from its own symbol table: an executable
 /// exports no `main` to the dynamic linker.
-pub(crate) fn main_entry() -> Option<usize> {
+#[inline]
+pub fn main_entry() -> Option<usize> {
     let file = std::fs::File::open("/proc/self/exe").ok()?;
     let read = |at: u64, len: usize| -> Option<Vec<u8>> {
         let mut bytes = vec![0u8; len];
@@ -52,7 +53,8 @@ pub(crate) fn main_entry() -> Option<usize> {
 
 /// Bytes the allocator holds for the program, its arena, mapped regions,
 /// resident pages, open descriptors and threads.
-pub(crate) fn counters() -> [u64; 6] {
+#[inline]
+pub fn counters() -> [u64; 6] {
     #[cfg(target_env = "gnu")]
     // SAFETY: mallinfo has no preconditions.
     let (held, arena) = {

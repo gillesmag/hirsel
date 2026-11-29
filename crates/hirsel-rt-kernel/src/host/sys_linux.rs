@@ -6,7 +6,8 @@ use std::{
 };
 
 /// Raise the soft descriptor limit at startup if the host permits it.
-pub(crate) fn raise_fd_limit() {
+#[inline]
+pub fn raise_fd_limit() {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -23,22 +24,23 @@ pub(crate) fn raise_fd_limit() {
 
 /// This thread's errno.
 #[inline(always)]
-pub(crate) fn errno() -> *mut libc::c_int {
+pub fn errno() -> *mut libc::c_int {
     // SAFETY: the location is this thread's own errno.
     unsafe { libc::__errno_location() }
 }
 
 /// The value of a terminal's special character that is switched off (glibc's
 /// `_POSIX_VDISABLE`, which the libc crate does not name on Linux).
-pub(crate) const VDISABLE: libc::cc_t = 0;
+pub const VDISABLE: libc::cc_t = 0;
 
 /// A one-way wakeup a writer posts and one reader takes: an eventfd, whose
 /// single descriptor is both ends.
-pub(crate) struct Notice(OwnedFd);
+pub struct Notice(OwnedFd);
 
 impl Notice {
     /// `nonblocking` makes [`take`] on an empty notice fail with EAGAIN.
-    pub(crate) fn new(nonblocking: bool) -> io::Result<Self> {
+    #[inline]
+    pub fn new(nonblocking: bool) -> io::Result<Self> {
         let flags = libc::EFD_CLOEXEC | if nonblocking { libc::EFD_NONBLOCK } else { 0 };
         // SAFETY: eventfd either returns an owned fd or signals a host error.
         let fd = unsafe { libc::eventfd(0, flags) };
@@ -49,31 +51,36 @@ impl Notice {
         Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
     }
 
-    pub(crate) fn reader(&self) -> RawFd {
+    #[inline]
+    pub fn reader(&self) -> RawFd {
         self.0.as_raw_fd()
     }
 
-    pub(crate) fn writer(&self) -> RawFd {
+    #[inline]
+    pub fn writer(&self) -> RawFd {
         self.0.as_raw_fd()
     }
 }
 
 /// Post one wakeup to a notice's writer: one async-signal-safe write. A full
 /// counter is already readable, so a failed post loses nothing.
-pub(crate) fn post(writer: RawFd) -> isize {
+#[inline]
+pub fn post(writer: RawFd) -> isize {
     // SAFETY: eight readable bytes for this one write.
     unsafe { libc::write(writer, 1u64.to_ne_bytes().as_ptr().cast(), 8) }
 }
 
 /// Take every posted wakeup from a notice's reader.
-pub(crate) fn take(reader: RawFd) -> isize {
+#[inline]
+pub fn take(reader: RawFd) -> isize {
     let mut count = 0u64;
     // SAFETY: count holds the eventfd's eight bytes.
     unsafe { libc::read(reader, (&raw mut count).cast(), 8) }
 }
 
 /// A close-on-exec, nonblocking socket, or -1 with errno.
-pub(crate) fn socket(domain: libc::c_int, kind: libc::c_int) -> isize {
+#[inline]
+pub fn socket(domain: libc::c_int, kind: libc::c_int) -> isize {
     // SAFETY: success returns one fresh descriptor.
     unsafe { libc::socket(domain, kind | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) as isize }
 }
@@ -82,20 +89,18 @@ pub(crate) fn socket(domain: libc::c_int, kind: libc::c_int) -> isize {
 ///
 /// # Safety
 /// `address` and `len` are null or a writable address and its length.
-pub(crate) unsafe fn accept(
-    fd: RawFd,
-    address: *mut libc::sockaddr,
-    len: *mut libc::socklen_t,
-) -> isize {
+#[inline]
+pub unsafe fn accept(fd: RawFd, address: *mut libc::sockaddr, len: *mut libc::socklen_t) -> isize {
     // SAFETY: by the contract.
     unsafe { libc::accept4(fd, address, len, libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as isize }
 }
 
 /// The socket option naming a socket's protocol, where the host has one.
-pub(crate) const PROTOCOL: Option<libc::c_int> = Some(libc::SO_PROTOCOL);
+pub const PROTOCOL: Option<libc::c_int> = Some(libc::SO_PROTOCOL);
 
 /// Whether the socket `fd` is listening.
-pub(crate) fn listening(fd: RawFd) -> io::Result<bool> {
+#[inline]
+pub fn listening(fd: RawFd) -> io::Result<bool> {
     let mut value: libc::c_int = 0;
     let mut len = size_of::<libc::c_int>() as libc::socklen_t;
     // SAFETY: value and len are live and sized for the option.
@@ -116,7 +121,8 @@ pub(crate) fn listening(fd: RawFd) -> io::Result<bool> {
 }
 
 /// The address family of the socket `fd`.
-pub(crate) fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
+#[inline]
+pub fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
     let mut value: libc::c_int = 0;
     let mut len = size_of::<libc::c_int>() as libc::socklen_t;
     // SAFETY: value and len are live and sized for the option.
@@ -142,7 +148,8 @@ pub(crate) fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
 ///
 /// # Safety
 /// `data` is writable for `room` bytes, or `room` is 0.
-pub(crate) unsafe fn receive_packet(fd: RawFd, data: *mut u8, room: usize) -> isize {
+#[inline]
+pub unsafe fn receive_packet(fd: RawFd, data: *mut u8, room: usize) -> isize {
     let mut iov = libc::iovec {
         iov_base: data.cast(),
         iov_len: room,
@@ -156,7 +163,8 @@ pub(crate) unsafe fn receive_packet(fd: RawFd, data: *mut u8, room: usize) -> is
 }
 
 /// The UID of the process at the other end of a connected Unix stream.
-pub(crate) fn peer_uid(fd: RawFd) -> Option<u32> {
+#[inline]
+pub fn peer_uid(fd: RawFd) -> Option<u32> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -177,23 +185,25 @@ pub(crate) fn peer_uid(fd: RawFd) -> Option<u32> {
 }
 
 /// The poll bit for a peer that shut down its sending half.
-pub(crate) const PEER_CLOSED: libc::c_short = libc::POLLRDHUP;
+pub const PEER_CLOSED: libc::c_short = libc::POLLRDHUP;
 
 /// A [`random`] flag: fail with EAGAIN rather than wait for the pool.
-pub(crate) const RANDOM_NOWAIT: u32 = libc::GRND_NONBLOCK;
+pub const RANDOM_NOWAIT: u32 = libc::GRND_NONBLOCK;
 
 /// Fill a prefix of `len` bytes at `data` from the kernel's pool, returning
 /// its length, or -1 with errno.
 ///
 /// # Safety
 /// `data` is writable for `len` bytes.
-pub(crate) unsafe fn random(data: *mut u8, len: usize, flags: u32) -> isize {
+#[inline]
+pub unsafe fn random(data: *mut u8, len: usize, flags: u32) -> isize {
     // SAFETY: by the contract.
     unsafe { libc::getrandom(data.cast(), len, flags) as isize }
 }
 
 /// A descriptor that turns readable every millisecond until [`tick`].
-pub(crate) fn timer() -> io::Result<OwnedFd> {
+#[inline]
+pub fn timer() -> io::Result<OwnedFd> {
     // SAFETY: success returns one fresh descriptor.
     let raw = unsafe {
         libc::timerfd_create(
@@ -222,7 +232,8 @@ pub(crate) fn timer() -> io::Result<OwnedFd> {
 }
 
 /// Consume a [`timer`]'s expirations.
-pub(crate) fn tick(fd: RawFd) -> isize {
+#[inline]
+pub fn tick(fd: RawFd) -> isize {
     let mut count = 0u64;
     // SAFETY: a live timerfd and its exact eight-byte result slot.
     unsafe { libc::read(fd, (&raw mut count).cast(), size_of::<u64>()) }
@@ -230,7 +241,8 @@ pub(crate) fn tick(fd: RawFd) -> isize {
 
 /// Die with the parent `expected`: the kernel kills this process when its
 /// parent exits. Fails with ESRCH when the parent is already gone.
-pub(crate) fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
+#[inline]
+pub fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
     // SAFETY: these calls take no memory arguments and affect only this process.
     unsafe {
         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) == -1 {
@@ -245,14 +257,16 @@ pub(crate) fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
 
 /// This thread's kernel thread id.
 #[cfg(feature = "prof")]
-pub(crate) fn thread_id() -> u64 {
+#[inline]
+pub fn thread_id() -> u64 {
     // SAFETY: gettid has no operands.
     unsafe { libc::syscall(libc::SYS_gettid) as u64 }
 }
 
 #[cfg(feature = "prof")]
 /// This thread's stack as `(lowest address, one past the highest)`.
-pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
+#[inline]
+pub fn stack_bounds() -> Option<(usize, usize)> {
     // SAFETY: pthread attributes are initialized by pthread_getattr_np and
     // destroyed once.
     unsafe {
@@ -272,7 +286,8 @@ pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
 #[cfg(feature = "record")]
 /// Run this thread only on time other threads leave: the idle scheduling
 /// class. Best effort; a refusal leaves normal priority.
-pub(crate) fn background_thread() {
+#[inline]
+pub fn background_thread() {
     let idle = libc::sched_param { sched_priority: 0 };
     // SAFETY: plain syscall on the calling thread with a valid parameter.
     unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &idle) };
@@ -284,7 +299,8 @@ pub(crate) fn background_thread() {
 /// container's) has no `net.core.{r,w}mem_default` files, so the sizes
 /// then come from a fresh socket, whose SO_RCVBUF and SO_SNDBUF report each
 /// default doubled (socket(7)).
-pub(crate) fn udp_queue_bytes() -> Option<u64> {
+#[inline]
+pub fn udp_queue_bytes() -> Option<u64> {
     let size = |name| {
         std::fs::read_to_string(format!("/proc/sys/net/core/{name}"))
             .ok()
@@ -324,14 +340,16 @@ fn probed_udp_queue_bytes() -> Option<u64> {
 
 /// The CPU this thread is running on, for the unit observer's trace lines.
 #[cfg(feature = "testing")]
-pub(crate) fn cpu() -> u32 {
+#[inline]
+pub fn cpu() -> u32 {
     // SAFETY: sched_getcpu takes no pointers and has no program-visible effect.
     unsafe { libc::sched_getcpu() as u32 }
 }
 
 /// The CPUs this process may run on, for tests that pin one child per CPU.
-#[cfg(test)]
-pub(crate) fn allowed_cpus() -> Vec<usize> {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn allowed_cpus() -> Vec<usize> {
     // SAFETY: zeroed is the empty set; the call fills it.
     let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
     unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) };
@@ -341,8 +359,9 @@ pub(crate) fn allowed_cpus() -> Vec<usize> {
 }
 
 /// Pins this process's main thread, and the threads it starts later, to `cpu`.
-#[cfg(test)]
-pub(crate) fn pin_to_cpu(cpu: usize) {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn pin_to_cpu(cpu: usize) {
     // SAFETY: a one-CPU set for this process's main thread.
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
@@ -352,8 +371,9 @@ pub(crate) fn pin_to_cpu(cpu: usize) {
 }
 
 /// Minor page faults taken by the calling thread.
-#[cfg(test)]
-pub(crate) fn thread_minor_faults() -> i64 {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn thread_minor_faults() -> i64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage writes the whole rusage on success.
     assert_eq!(
@@ -364,8 +384,9 @@ pub(crate) fn thread_minor_faults() -> i64 {
 }
 
 /// The names of this process's live threads.
-#[cfg(test)]
-pub(crate) fn thread_names() -> Vec<String> {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn thread_names() -> Vec<String> {
     std::fs::read_dir("/proc/self/task")
         .unwrap()
         .filter_map(|task| std::fs::read_to_string(task.unwrap().path().join("comm")).ok())
@@ -375,27 +396,30 @@ pub(crate) fn thread_names() -> Vec<String> {
 
 /// Whether file operations take the `hirsel-host` helper thread: only epoll
 /// has no ring to submit them to.
-#[cfg(test)]
-pub(crate) fn file_helper_expected() -> bool {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn file_helper_expected() -> bool {
     hirsel_core_net::reactor().unwrap() == hirsel_core_net::Reactor::Epoll
 }
 
-#[cfg(test)]
+#[cfg(feature = "unit-check")]
 /// The directory listing this process's open descriptors.
-pub(crate) const FD_DIR: &str = "/proc/self/fd";
+pub const FD_DIR: &str = "/proc/self/fd";
 
 /// The PID an inherited listener's `LISTEN_PID` names: this process, which
 /// the launcher's clone made before it wrote the environment.
-pub(crate) fn activation_pid() -> u32 {
+#[inline]
+pub fn activation_pid() -> u32 {
     std::process::id()
 }
 
 /// A shell's spelling of `activation_pid` for the process it execs: its own PID.
-#[cfg(test)]
-pub(crate) const ACTIVATION_PID_SHELL: &str = "$$";
+#[cfg(feature = "unit-check")]
+pub const ACTIVATION_PID_SHELL: &str = "$$";
 
 /// Whether the open descriptor `fd` is the running executable's file.
-pub(crate) fn running_image(fd: RawFd) -> io::Result<bool> {
+#[inline]
+pub fn running_image(fd: RawFd) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let image = std::fs::metadata(format!("/proc/self/fd/{fd}"))?;
     let running = std::fs::metadata("/proc/self/exe")?;
@@ -403,28 +427,31 @@ pub(crate) fn running_image(fd: RawFd) -> io::Result<bool> {
 }
 
 /// The path that opens the store directory a launcher passed on descriptor 5.
-pub(crate) const INHERITED_STORE: &[u8] = b"/proc/self/fd/5";
+pub const INHERITED_STORE: &[u8] = b"/proc/self/fd/5";
 
 /// This process's page map (`/proc/self/pagemap`): one word per virtual page
 /// whose bits 63 (present) and 62 (swapped) tell a page with no page table
 /// entry, which reads as zero in a private anonymous mapping. `None` when it
 /// cannot be opened.
-pub(crate) fn page_map() -> Option<std::fs::File> {
+#[inline]
+pub fn page_map() -> Option<std::fs::File> {
     std::fs::File::open("/proc/self/pagemap").ok()
 }
 
 /// This process's resident set in bytes (`/proc/self/statm`).
 #[cfg(feature = "prof")]
-pub(crate) fn resident_bytes() -> Option<u64> {
+#[inline]
+pub fn resident_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages = statm.split_ascii_whitespace().nth(1)?.parse::<u64>().ok()?;
-    Some(pages * hirsel_rt_kernel::extent::page_bytes() as u64)
+    Some(pages * crate::extent::page_bytes() as u64)
 }
 
 /// This process's mappings as `/proc/self/maps` lists them, for a profile's
 /// symbolization.
 #[cfg(feature = "prof")]
-pub(crate) fn mappings() -> Option<Vec<u8>> {
+#[inline]
+pub fn mappings() -> Option<Vec<u8>> {
     std::fs::read("/proc/self/maps").ok()
 }
 
@@ -435,10 +462,8 @@ pub(crate) fn mappings() -> Option<Vec<u8>> {
 ///
 /// # Safety
 /// `parts` points to pinned readable buffers for the duration of the syscall.
-pub(crate) unsafe fn writev_pipe_nosigpipe(
-    fd: i32,
-    parts: &[libc::iovec; 2],
-) -> Result<isize, i32> {
+#[inline]
+pub unsafe fn writev_pipe_nosigpipe(fd: i32, parts: &[libc::iovec; 2]) -> Result<isize, i32> {
     // SAFETY: thread-local sigmask save/restore + writev + zero-timeout drain.
     unsafe {
         let mut pipe_set: libc::sigset_t = std::mem::zeroed();

@@ -46,7 +46,8 @@ pub(crate) struct Keys {
 
 impl Keys {
     pub(crate) fn of(modes: &libc::termios) -> Self {
-        let key = |n: usize| Some(modes.c_cc[n]).filter(|&c| c != crate::host::sys::VDISABLE);
+        let key =
+            |n: usize| Some(modes.c_cc[n]).filter(|&c| c != hirsel_rt_kernel::host::sys::VDISABLE);
         Self {
             erase: key(libc::VERASE),
             kill: key(libc::VKILL),

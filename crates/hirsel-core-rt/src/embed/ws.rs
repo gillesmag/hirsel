@@ -27,7 +27,8 @@ fn fill_mask() -> [u8; 4] {
     let mut off = 0;
     while off < 4 {
         // SAFETY: mask slice is valid writable memory of length 4 - off.
-        let n = unsafe { crate::host::sys::random(mask.as_mut_ptr().add(off), 4 - off, 0) };
+        let n =
+            unsafe { hirsel_rt_kernel::host::sys::random(mask.as_mut_ptr().add(off), 4 - off, 0) };
         if n > 0 {
             off += n as usize;
         } else {

@@ -344,9 +344,7 @@ fn resumption(run: &mut Run, second: HandshakeKind) {
     assert_eq!(peer.join().unwrap(), [HandshakeKind::Full, second]);
 }
 
-fn fds() -> usize {
-    std::fs::read_dir(crate::host::sys::FD_DIR).unwrap().count()
-}
+use crate::net_tests::fds;
 
 fn assert_error(outcome: Outcome, expected: Outcome) {
     assert_eq!(outcome.status, 0);

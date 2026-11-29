@@ -114,7 +114,7 @@ fn names(directory: &OwnedFd) -> io::Result<Vec<CString>> {
         // SAFETY: this function owns the live stream. readdir reports the end
         // and an error with null, and errno tells them apart.
         let entry = unsafe {
-            *crate::host::sys::errno() = 0;
+            *hirsel_rt_kernel::host::sys::errno() = 0;
             libc::readdir(stream).as_ref()
         };
         let Some(entry) = entry else {

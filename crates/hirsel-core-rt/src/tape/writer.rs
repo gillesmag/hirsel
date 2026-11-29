@@ -244,7 +244,7 @@ fn run() {
     // The writer shares the workers' CPUs; at idle priority it only takes
     // time they leave, so it never preempts a worker. Best effort: if the
     // policy is refused it runs at normal priority.
-    crate::host::sys::background_thread();
+    hirsel_rt_kernel::host::sys::background_thread();
     let mut batch = VecDeque::new();
     loop {
         {

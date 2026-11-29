@@ -5,7 +5,6 @@
 pub(crate) mod compiler;
 #[cfg(target_vendor = "apple")]
 mod darwin;
-pub(crate) mod envelope;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod exec_helper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -69,7 +68,7 @@ pub(crate) mod unix_api;
 mod unix_native;
 #[cfg(feature = "prof")]
 pub(crate) use provider::prof_sampler;
-pub(crate) use provider::{file, path, stat::stat, sync, sys, warm};
+pub(crate) use provider::{file, path, stat::stat, sync};
 
 /// A terminal's size as `cols | rows << 16` from `TIOCGWINSZ`, zero when the
 /// descriptor answers no size or either dimension is zero. Linux and Darwin

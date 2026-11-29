@@ -721,7 +721,7 @@ impl Live {
     }
 
     fn worker(&self) -> LiveWorker {
-        let tid = crate::host::sys::thread_id();
+        let tid = hirsel_rt_kernel::host::sys::thread_id();
         super::prof_stack::prepare();
         LiveWorker {
             sampler: Sampler::new(prof::now_ns() ^ tid.wrapping_mul(0xff51_afd7_ed55_8ccd)),
@@ -777,7 +777,7 @@ pub(crate) fn residency() -> Option<Residency> {
     let page = hirsel_rt_kernel::extent::page_bytes();
     let samples = live.samples.lock().unwrap();
     let timestamp = prof::now_ns();
-    let rss = crate::host::sys::resident_bytes()?;
+    let rss = hirsel_rt_kernel::host::sys::resident_bytes()?;
     let samples = samples
         .iter()
         .filter_map(|(&address, sample)| {

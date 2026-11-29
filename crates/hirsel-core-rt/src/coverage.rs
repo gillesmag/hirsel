@@ -280,7 +280,7 @@ mod warm {
         let Some((input, output)) = pair(descriptors) else {
             refuse(b"HIRSEL_COVERAGE_WARM is not two descriptors R,W");
         };
-        let Some(main) = crate::host::warm::main_entry() else {
+        let Some(main) = hirsel_rt_kernel::host::warm::main_entry() else {
             refuse(b"this executable's `main` is not found on this host");
         };
         // SAFETY: the address of this executable's own `main`.
@@ -363,7 +363,7 @@ mod warm {
                     }
                 }
                 Some(SAMPLE) => {
-                    let counters = crate::host::warm::counters();
+                    let counters = hirsel_rt_kernel::host::warm::counters();
                     reply.clear();
                     reply.extend(SAMPLE.to_le_bytes());
                     reply.extend((counters.len() as u32).to_le_bytes());

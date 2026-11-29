@@ -1,20 +1,21 @@
 //! Host limits used for scheduler startup admission.
 use std::io;
 
-pub(crate) const HAS_IO_URING: bool = cfg!(target_os = "linux");
+pub const HAS_IO_URING: bool = cfg!(target_os = "linux");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HostEnvelope {
-    pub(crate) page_bytes: usize,
-    pub(crate) allowed_cpus: usize,
-    pub(crate) memory_limit: Option<u64>,
-    pub(crate) address_space_limit: Option<u64>,
-    pub(crate) thread_limit: Option<usize>,
-    pub(crate) memlock_limit: Option<u64>,
+pub struct HostEnvelope {
+    pub page_bytes: usize,
+    pub allowed_cpus: usize,
+    pub memory_limit: Option<u64>,
+    pub address_space_limit: Option<u64>,
+    pub thread_limit: Option<usize>,
+    pub memlock_limit: Option<u64>,
 }
 
 impl HostEnvelope {
-    pub(crate) fn observe() -> io::Result<Self> {
+    #[inline]
+    pub fn observe() -> io::Result<Self> {
         // SAFETY: sysconf needs no storage or initialized process state.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         let page_bytes = usize::try_from(page)
@@ -54,8 +55,8 @@ impl HostEnvelope {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) const UNLIMITED: Self = Self {
+    #[cfg(feature = "unit-check")]
+    pub const UNLIMITED: Self = Self {
         page_bytes: 4096,
         allowed_cpus: 1,
         memory_limit: None,
@@ -65,7 +66,8 @@ impl HostEnvelope {
     };
 }
 
-pub(crate) fn min_limit<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+#[inline]
+pub fn min_limit<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

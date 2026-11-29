@@ -125,7 +125,7 @@ pub(crate) fn newline(fd: i32) {
     ttou_blocked(|| {
         // SAFETY: one byte from a static, to a live descriptor.
         while unsafe { libc::write(fd, b"\n".as_ptr().cast(), 1) } < 0
-            && unsafe { *crate::host::sys::errno() } == libc::EINTR
+            && unsafe { *hirsel_rt_kernel::host::sys::errno() } == libc::EINTR
         {}
     });
 }
@@ -151,7 +151,7 @@ pub(crate) fn release_fd(fd: i32) {
 /// otherwise put stale modes over the ones the foreground has set since.
 pub(crate) fn restore_now() {
     if let Some((fd, saved, quiet)) = saved() {
-        let errno = crate::host::sys::errno();
+        let errno = hirsel_rt_kernel::host::sys::errno();
         // SAFETY: errno belongs to the calling thread; tcgetattr fills `now`.
         unsafe {
             let kept = *errno;
@@ -210,7 +210,7 @@ fn set(fd: i32, action: i32, termios: &libc::termios) {
     ttou_blocked(|| {
         // SAFETY: a live descriptor and an initialized termios.
         while unsafe { libc::tcsetattr(fd, action, termios) } != 0
-            && unsafe { *crate::host::sys::errno() } == libc::EINTR
+            && unsafe { *hirsel_rt_kernel::host::sys::errno() } == libc::EINTR
         {}
     });
 }

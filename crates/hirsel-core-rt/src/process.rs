@@ -343,7 +343,9 @@ fn map_hash_key() -> std::io::Result<[u8; 16]> {
     let mut remaining = &mut key[..];
     while !remaining.is_empty() {
         // SAFETY: remaining is a writable slice passed for exactly its length.
-        let n = unsafe { crate::host::sys::random(remaining.as_mut_ptr(), remaining.len(), 0) };
+        let n = unsafe {
+            hirsel_rt_kernel::host::sys::random(remaining.as_mut_ptr(), remaining.len(), 0)
+        };
         if n < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {

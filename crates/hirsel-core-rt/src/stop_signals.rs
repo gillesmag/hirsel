@@ -2,9 +2,9 @@
 //! the scheduler's ordinary provider readiness path.
 use crate::{
     entry::ProcessOperations,
-    host::sys::{self, Notice},
     provider::{CANCELLED, deliver},
 };
+use hirsel_rt_kernel::host::sys::{self, Notice};
 use hirsel_rt_kernel::provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait};
 
 use std::{

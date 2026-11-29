@@ -103,7 +103,7 @@ impl Binding {
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let memory = super::envelope::HostEnvelope::observe()?
+            let memory = hirsel_rt_kernel::host::envelope::HostEnvelope::observe()?
                 .memory_limit
                 .unwrap_or(isize::MAX as u64);
             let settings = hirsel_compiler::GrantSettings::read(file, assignments, memory)

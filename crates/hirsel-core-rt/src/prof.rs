@@ -255,7 +255,7 @@ impl Worker {
         let Some(shared) = RUN.lock().unwrap().clone() else {
             return Self(false);
         };
-        let tid = crate::host::sys::thread_id() as u32;
+        let tid = hirsel_rt_kernel::host::sys::thread_id() as u32;
         let (thread, capacity) = match Thread::new(tid, shared.chunk_bytes) {
             Ok(thread) => (thread, shared.chunk_bytes),
             Err(_) => (Thread::new(tid, 0).unwrap(), 0),
@@ -443,7 +443,7 @@ impl Run {
     ) -> io::Result<Self> {
         let mut output = BufWriter::new(File::options().write(true).truncate(true).open(path)?);
         output.write_all(&MAGIC)?;
-        if let Some(maps) = crate::host::sys::mappings() {
+        if let Some(maps) = hirsel_rt_kernel::host::sys::mappings() {
             let stamp = now_ns();
             let pid = std::process::id();
             for line in maps

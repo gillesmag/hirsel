@@ -288,7 +288,11 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
             len: target.len(),
         },
     };
-    let fds = || std::fs::read_dir(crate::host::sys::FD_DIR).unwrap().count();
+    let fds = || {
+        std::fs::read_dir(hirsel_rt_kernel::host::sys::FD_DIR)
+            .unwrap()
+            .count()
+    };
     let before = fds();
     // SAFETY: constructor copies its views and owns the duplicated descriptors.
     unsafe {

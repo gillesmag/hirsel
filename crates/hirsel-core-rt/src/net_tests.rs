@@ -1,5 +1,5 @@
 use crate::{context, entry::*, host_file::Files, net::*, provider::*};
-use hirsel_rt_kernel::{Context, provider::*, tasks::clock};
+use hirsel_rt_kernel::{Context, host::sys, provider::*, tasks::clock};
 use std::{
     fs::File,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -7,8 +7,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-fn fds() -> usize {
-    std::fs::read_dir(crate::host::sys::FD_DIR).unwrap().count()
+pub(crate) fn fds() -> usize {
+    std::fs::read_dir(sys::FD_DIR).unwrap().count()
 }
 pub(crate) fn isolated(law: &str) {
     let output = crate::test_process::command()
@@ -351,8 +351,8 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     );
 }
 fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process::Command {
-    use crate::host::sys::ACTIVATION_PID_SHELL as PID;
     use std::{os::fd::AsRawFd, os::unix::process::CommandExt, process::Command};
+    use sys::ACTIVATION_PID_SHELL as PID;
     let fd = listener.as_raw_fd();
     let executable = crate::test_process::command();
     let mut child = Command::new("sh");
@@ -996,7 +996,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                 let mut empty = [0];
                 assert_eq!(peer.read(&mut empty).unwrap(), 0);
                 if law == "spurious_connect" {
-                    let fd = crate::host::sys::socket(libc::AF_INET, libc::SOCK_STREAM);
+                    let fd = sys::socket(libc::AF_INET, libc::SOCK_STREAM);
                     assert!(fd >= 0);
                     let key = (*(*context).host_files)
                         .insert(OwnedFd::from_raw_fd(fd as std::os::fd::RawFd))

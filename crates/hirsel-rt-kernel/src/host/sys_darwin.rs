@@ -6,7 +6,8 @@ use std::{
 };
 
 /// Raise the soft descriptor limit at startup if the host permits it.
-pub(crate) fn raise_fd_limit() {
+#[inline]
+pub fn raise_fd_limit() {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -29,13 +30,13 @@ pub(crate) fn raise_fd_limit() {
 
 /// This thread's errno.
 #[inline(always)]
-pub(crate) fn errno() -> *mut libc::c_int {
+pub fn errno() -> *mut libc::c_int {
     // SAFETY: the location is this thread's own errno.
     unsafe { libc::__error() }
 }
 
 /// The value of a terminal's special character that is switched off.
-pub(crate) const VDISABLE: libc::cc_t = libc::_POSIX_VDISABLE;
+pub const VDISABLE: libc::cc_t = libc::_POSIX_VDISABLE;
 
 fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
     if fd < 0 {
@@ -63,14 +64,15 @@ fn set_flags(fd: RawFd, descriptor: libc::c_int, status: libc::c_int) -> io::Res
 
 /// A one-way wakeup a writer posts and one reader takes: a pipe whose write
 /// end never blocks, so a signal handler can always post.
-pub(crate) struct Notice {
+pub struct Notice {
     read: OwnedFd,
     write: OwnedFd,
 }
 
 impl Notice {
     /// `nonblocking` makes [`take`] on an empty notice fail with EAGAIN.
-    pub(crate) fn new(nonblocking: bool) -> io::Result<Self> {
+    #[inline]
+    pub fn new(nonblocking: bool) -> io::Result<Self> {
         let mut ends = [-1; 2];
         // SAFETY: pipe writes exactly two new descriptors.
         if unsafe { libc::pipe(ends.as_mut_ptr()) } < 0 {
@@ -86,25 +88,29 @@ impl Notice {
         Ok(notice)
     }
 
-    pub(crate) fn reader(&self) -> RawFd {
+    #[inline]
+    pub fn reader(&self) -> RawFd {
         self.read.as_raw_fd()
     }
 
-    pub(crate) fn writer(&self) -> RawFd {
+    #[inline]
+    pub fn writer(&self) -> RawFd {
         self.write.as_raw_fd()
     }
 }
 
 /// Post one wakeup to a notice's writer: one async-signal-safe write. A full
 /// pipe is already readable, so a failed post loses nothing.
-pub(crate) fn post(writer: RawFd) -> isize {
+#[inline]
+pub fn post(writer: RawFd) -> isize {
     // SAFETY: one readable byte for this one write.
     unsafe { libc::write(writer, [1u8].as_ptr().cast(), 1) }
 }
 
 /// Take posted wakeups from a notice's reader. Wakeups beyond one read's
 /// buffer stay readable and cost the reader one more turn.
-pub(crate) fn take(reader: RawFd) -> isize {
+#[inline]
+pub fn take(reader: RawFd) -> isize {
     let mut drained = [0u8; 64];
     // SAFETY: the buffer is writable for its length.
     unsafe { libc::read(reader, drained.as_mut_ptr().cast(), drained.len()) }
@@ -112,7 +118,8 @@ pub(crate) fn take(reader: RawFd) -> isize {
 
 /// A close-on-exec, nonblocking socket that never raises SIGPIPE, or -1
 /// with errno.
-pub(crate) fn socket(domain: libc::c_int, kind: libc::c_int) -> isize {
+#[inline]
+pub fn socket(domain: libc::c_int, kind: libc::c_int) -> isize {
     // SAFETY: success returns one fresh descriptor.
     let fd = unsafe { libc::socket(domain, kind, 0) };
     finish_socket(fd)
@@ -153,11 +160,8 @@ fn finish_socket(fd: libc::c_int) -> isize {
 ///
 /// # Safety
 /// `address` and `len` are null or a writable address and its length.
-pub(crate) unsafe fn accept(
-    fd: RawFd,
-    address: *mut libc::sockaddr,
-    len: *mut libc::socklen_t,
-) -> isize {
+#[inline]
+pub unsafe fn accept(fd: RawFd, address: *mut libc::sockaddr, len: *mut libc::socklen_t) -> isize {
     // SAFETY: by the contract.
     finish_socket(unsafe { libc::accept(fd, address, len) })
 }
@@ -165,11 +169,12 @@ pub(crate) unsafe fn accept(
 /// Darwin has no socket option naming a protocol; a stream socket of an
 /// Internet family is TCP.
 #[cfg(target_os = "macos")]
-pub(crate) const PROTOCOL: Option<libc::c_int> = None;
+pub const PROTOCOL: Option<libc::c_int> = None;
 
 /// The address family of the socket `fd`.
 #[cfg(target_os = "macos")]
-pub(crate) fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
+#[inline]
+pub fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
     // SAFETY: integer-only address storage, sized by len.
     let mut address: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let mut len = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
@@ -185,7 +190,8 @@ pub(crate) fn socket_domain(fd: RawFd) -> io::Result<libc::c_int> {
 /// `so_options` in `proc_pidfdinfo`'s `socket_fdinfo` (792 bytes, options
 /// at byte 188 in the macOS 26 SDK).
 #[cfg(target_os = "macos")]
-pub(crate) fn listening(fd: RawFd) -> io::Result<bool> {
+#[inline]
+pub fn listening(fd: RawFd) -> io::Result<bool> {
     const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
     const SOCKET_FDINFO: usize = 792;
     const SOI_OPTIONS: usize = 188;
@@ -220,7 +226,8 @@ pub(crate) fn listening(fd: RawFd) -> io::Result<bool> {
 ///
 /// # Safety
 /// `data` is writable for `room` bytes, or `room` is 0.
-pub(crate) unsafe fn receive_packet(fd: RawFd, data: *mut u8, room: usize) -> isize {
+#[inline]
+pub unsafe fn receive_packet(fd: RawFd, data: *mut u8, room: usize) -> isize {
     let mut len = first_packet(fd);
     if len == 0 {
         // SAFETY: an empty iovec is never written.
@@ -273,7 +280,8 @@ unsafe fn receive(fd: RawFd, data: *mut u8, room: usize, flags: libc::c_int) -> 
 }
 
 /// The UID of the process at the other end of a connected Unix stream.
-pub(crate) fn peer_uid(fd: RawFd) -> Option<u32> {
+#[inline]
+pub fn peer_uid(fd: RawFd) -> Option<u32> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: both outputs are live.
     (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
@@ -281,18 +289,19 @@ pub(crate) fn peer_uid(fd: RawFd) -> Option<u32> {
 
 /// Darwin reports a peer's shutdown as readable end of stream; there is no
 /// separate poll bit.
-pub(crate) const PEER_CLOSED: libc::c_short = 0;
+pub const PEER_CLOSED: libc::c_short = 0;
 
 /// A [`random`] flag. Darwin's pool is seeded before user space runs, so no
 /// draw waits and the flag has no effect.
-pub(crate) const RANDOM_NOWAIT: u32 = 1;
+pub const RANDOM_NOWAIT: u32 = 1;
 
 /// Fill a prefix of `len` bytes at `data` from the kernel's pool, returning
 /// its length, or -1 with errno. One `getentropy` call fills at most 256.
 ///
 /// # Safety
 /// `data` is writable for `len` bytes.
-pub(crate) unsafe fn random(data: *mut u8, len: usize, _flags: u32) -> isize {
+#[inline]
+pub unsafe fn random(data: *mut u8, len: usize, _flags: u32) -> isize {
     let len = len.min(256);
     // SAFETY: by the contract, for the clamped length.
     if unsafe { libc::getentropy(data.cast(), len) } < 0 {
@@ -303,7 +312,8 @@ pub(crate) unsafe fn random(data: *mut u8, len: usize, _flags: u32) -> isize {
 
 /// A descriptor that turns readable every millisecond until [`tick`]: a
 /// kqueue holding one periodic timer.
-pub(crate) fn timer() -> io::Result<OwnedFd> {
+#[inline]
+pub fn timer() -> io::Result<OwnedFd> {
     // SAFETY: success returns one fresh descriptor.
     let kq = owned(unsafe { libc::kqueue() })?;
     set_flags(kq.as_raw_fd(), libc::FD_CLOEXEC, 0)?;
@@ -333,7 +343,8 @@ pub(crate) fn timer() -> io::Result<OwnedFd> {
 }
 
 /// Consume a [`timer`]'s expirations.
-pub(crate) fn tick(fd: RawFd) -> isize {
+#[inline]
+pub fn tick(fd: RawFd) -> isize {
     // SAFETY: an all-zero kevent is a valid output slot.
     let mut fired: libc::kevent = unsafe { std::mem::zeroed() };
     let now = libc::timespec {
@@ -348,7 +359,8 @@ pub(crate) fn tick(fd: RawFd) -> isize {
 /// thread waits on the parent's exit and kills this process. Fails with ESRCH
 /// when the parent is already gone.
 #[cfg(target_os = "macos")]
-pub(crate) fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
+#[inline]
+pub fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
     // SAFETY: success returns one fresh descriptor.
     let kq = owned(unsafe { libc::kqueue() })?;
     let change = libc::kevent {
@@ -407,7 +419,8 @@ pub(crate) fn exit_with_parent(expected: libc::pid_t) -> io::Result<()> {
 
 /// This thread's kernel thread id.
 #[cfg(feature = "prof")]
-pub(crate) fn thread_id() -> u64 {
+#[inline]
+pub fn thread_id() -> u64 {
     let mut id = 0u64;
     // SAFETY: a null thread names the caller; id is a live output.
     unsafe { libc::pthread_threadid_np(0, &mut id) };
@@ -417,7 +430,8 @@ pub(crate) fn thread_id() -> u64 {
 #[cfg(feature = "prof")]
 /// This thread's stack as `(lowest address, one past the highest)`. Darwin
 /// reports the stack's top address and its size.
-pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
+#[inline]
+pub fn stack_bounds() -> Option<(usize, usize)> {
     // SAFETY: queries on the calling thread.
     let (top, size) = unsafe {
         let this = libc::pthread_self();
@@ -432,7 +446,8 @@ pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
 #[cfg(feature = "record")]
 /// Run this thread only on time other threads leave: Darwin's background
 /// band. Best effort; a refusal leaves normal priority.
-pub(crate) fn background_thread() {
+#[inline]
+pub fn background_thread() {
     // SAFETY: affects only the calling thread.
     unsafe { libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG) };
 }
@@ -440,7 +455,8 @@ pub(crate) fn background_thread() {
 /// The bytes a new UDP socket's two kernel queues start with, or `None` when
 /// either cannot be read. Darwin sizes a UDP socket's receive queue from
 /// `net.inet.udp.recvspace` and its send queue from `net.inet.udp.maxdgram`.
-pub(crate) fn udp_queue_bytes() -> Option<u64> {
+#[inline]
+pub fn udp_queue_bytes() -> Option<u64> {
     sysctl_size(c"net.inet.udp.recvspace")?.checked_add(sysctl_size(c"net.inet.udp.maxdgram")?)
 }
 
@@ -467,25 +483,29 @@ fn sysctl_size(name: &std::ffi::CStr) -> Option<u64> {
 /// `u32::MAX`, the observer's "not recorded", until pthread_cpu_number_np is on
 /// the libSystem allowlist.
 #[cfg(feature = "testing")]
-pub(crate) fn cpu() -> u32 {
+#[inline]
+pub fn cpu() -> u32 {
     u32::MAX
 }
 
 /// The CPUs this process may run on, for tests that pin one child per CPU.
 /// Darwin has no affinity masks, so this is every CPU.
-#[cfg(test)]
-pub(crate) fn allowed_cpus() -> Vec<usize> {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn allowed_cpus() -> Vec<usize> {
     (0..std::thread::available_parallelism().map_or(1, usize::from)).collect()
 }
 
 /// Darwin cannot pin a thread to a CPU; the scheduler places it.
-#[cfg(test)]
-pub(crate) fn pin_to_cpu(_cpu: usize) {}
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn pin_to_cpu(_cpu: usize) {}
 
 /// Minor page faults taken by the process: Darwin's getrusage has no
 /// per-thread count, so callers compare deltas on a quiet process.
-#[cfg(test)]
-pub(crate) fn thread_minor_faults() -> i64 {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn thread_minor_faults() -> i64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage writes the whole rusage on success.
     assert_eq!(
@@ -497,12 +517,13 @@ pub(crate) fn thread_minor_faults() -> i64 {
 
 /// `<sys/proc_info.h>`'s flavor that lists a process's thread handles; the
 /// libc crate does not export it.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(feature = "unit-check", target_os = "macos"))]
 const PROC_PIDLISTTHREADS: libc::c_int = 6;
 
 /// The names of this process's live threads.
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn thread_names() -> Vec<String> {
+#[cfg(all(feature = "unit-check", target_os = "macos"))]
+#[inline]
+pub fn thread_names() -> Vec<String> {
     let pid = std::process::id() as libc::c_int;
     let mut handles = vec![0u64; 4096];
     // SAFETY: the buffer holds `handles.len()` thread handles.
@@ -545,31 +566,34 @@ pub(crate) fn thread_names() -> Vec<String> {
 
 /// Whether file operations take the `hirsel-host` helper thread: kqueue has
 /// no file ring, so they always do.
-#[cfg(test)]
-pub(crate) fn file_helper_expected() -> bool {
+#[cfg(feature = "unit-check")]
+#[inline]
+pub fn file_helper_expected() -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(feature = "unit-check")]
 /// The directory listing this process's open descriptors.
-pub(crate) const FD_DIR: &str = "/dev/fd";
+pub const FD_DIR: &str = "/dev/fd";
 
 /// The PID an inherited listener's `LISTEN_PID` names: the launcher, this
 /// process's parent, since posix_spawn fixes the environment before the child
 /// has a PID (launch.md, "macOS").
 #[cfg(target_os = "macos")]
-pub(crate) fn activation_pid() -> u32 {
+#[inline]
+pub fn activation_pid() -> u32 {
     // SAFETY: getppid takes no arguments.
     unsafe { libc::getppid() as u32 }
 }
 
 /// A shell's spelling of `activation_pid` for the process it execs: its parent's PID.
-#[cfg(test)]
-pub(crate) const ACTIVATION_PID_SHELL: &str = "$PPID";
+#[cfg(feature = "unit-check")]
+pub const ACTIVATION_PID_SHELL: &str = "$PPID";
 
 /// Whether the open descriptor `fd` is the running executable's file.
 #[cfg(target_os = "macos")]
-pub(crate) fn running_image(fd: RawFd) -> io::Result<bool> {
+#[inline]
+pub fn running_image(fd: RawFd) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: an all-zero stat is a valid output record; fstat writes one.
     let mut image: libc::stat = unsafe { std::mem::zeroed() };
@@ -582,18 +606,20 @@ pub(crate) fn running_image(fd: RawFd) -> io::Result<bool> {
 
 /// The path that opens the store directory a launcher passed on descriptor 5;
 /// Darwin's /dev/fd opens a duplicate of it.
-pub(crate) const INHERITED_STORE: &[u8] = b"/dev/fd/5";
+pub const INHERITED_STORE: &[u8] = b"/dev/fd/5";
 
 /// No page map: Darwin has no query that tells a never-backed page from one
 /// the kernel compressed (`mincore` reports both as not resident), so a zero
 /// fill writes every page.
-pub(crate) fn page_map() -> Option<std::fs::File> {
+#[inline]
+pub fn page_map() -> Option<std::fs::File> {
     None
 }
 
 /// This process's resident set in bytes (`proc_pid_rusage`'s `ri_resident_size`).
 #[cfg(feature = "prof")]
-pub(crate) fn resident_bytes() -> Option<u64> {
+#[inline]
+pub fn resident_bytes() -> Option<u64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
     // SAFETY: RUSAGE_INFO_V4 writes one rusage_info_v4 into the buffer.
     let rc = unsafe {
@@ -612,7 +638,8 @@ pub(crate) fn resident_bytes() -> Option<u64> {
 /// symbolizes sampled PCs the way it does on Linux. An image from the shared
 /// cache has no file of its own and reports device and inode zero.
 #[cfg(feature = "prof")]
-pub(crate) fn mappings() -> Option<Vec<u8>> {
+#[inline]
+pub fn mappings() -> Option<Vec<u8>> {
     use std::io::Write as _;
     use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _};
     const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -671,7 +698,8 @@ pub(crate) fn mappings() -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "ios")]
-pub(crate) fn exit_with_parent(_: libc::pid_t) -> io::Result<()> {
+#[inline]
+pub fn exit_with_parent(_: libc::pid_t) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(libc::ENOTSUP))
 }
 
@@ -679,10 +707,8 @@ pub(crate) fn exit_with_parent(_: libc::pid_t) -> io::Result<()> {
 ///
 /// # Safety
 /// `parts` points to pinned readable buffers for the duration of the syscall.
-pub(crate) unsafe fn writev_pipe_nosigpipe(
-    fd: i32,
-    parts: &[libc::iovec; 2],
-) -> Result<isize, i32> {
+#[inline]
+pub unsafe fn writev_pipe_nosigpipe(fd: i32, parts: &[libc::iovec; 2]) -> Result<isize, i32> {
     // SAFETY: `F_SETNOSIGPIPE` is set on the pipe write end at creation/adoption.
     unsafe {
         loop {

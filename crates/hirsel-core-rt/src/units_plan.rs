@@ -1,9 +1,9 @@
 //! Fund the untied scheduler's resources before it starts any units.
 use super::Unit;
-use hirsel_rt_kernel::fiber::RESERVE;
-pub(super) use crate::host::envelope::HostEnvelope;
-use crate::host::envelope::{HAS_IO_URING, min_limit};
 use hirsel_core_net::{RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
+use hirsel_rt_kernel::fiber::RESERVE;
+pub(super) use hirsel_rt_kernel::host::envelope::HostEnvelope;
+use hirsel_rt_kernel::host::envelope::{HAS_IO_URING, min_limit};
 
 const KIB: usize = 1024;
 const MIB: usize = KIB * KIB;

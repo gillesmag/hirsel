@@ -77,7 +77,7 @@ impl Listing {
             // SAFETY: the listing owns the live stream and exclusively advances it.
             // readdir reports EOF and errors with null, distinguishing them by errno.
             let entry = unsafe {
-                *crate::host::sys::errno() = 0;
+                *hirsel_rt_kernel::host::sys::errno() = 0;
                 libc::readdir(self.stream.as_ptr()).as_ref()
             };
             let Some(entry) = entry else {

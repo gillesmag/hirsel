@@ -61,7 +61,7 @@ pub(super) fn enabled() -> bool {
 }
 
 fn cpu() -> u32 {
-    crate::host::sys::cpu()
+    hirsel_rt_kernel::host::sys::cpu()
 }
 
 pub(super) fn queued(unit: &Unit) {
