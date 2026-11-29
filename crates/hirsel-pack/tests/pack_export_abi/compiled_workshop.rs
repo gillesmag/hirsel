@@ -12,10 +12,28 @@ impl CompilerProcess {
             data: arg.as_ptr(),
             len: arg.len(),
         };
+        unsafe extern "C" fn resolve(name: View) -> u64 {
+            // SAFETY: startup passes the pinned name from the configuration below.
+            if unsafe { std::slice::from_raw_parts(name.data, name.len) } == b"bots" {
+                secondary_loader().1
+            } else {
+                0
+            }
+        }
+        let name = View {
+            data: b"bots".as_ptr(),
+            len: 4,
+        };
+        let loaders = entry::LoaderGrants {
+            names: &name,
+            len: 1,
+            resolve,
+        };
         let input = OsConfig {
+            loaders: &loaders,
             args: &view,
             args_len: 1,
-            grant_mask: 1 << entry::COMPILER,
+            grant_mask: (1 << entry::COMPILER) | (1 << entry::LOADER),
             root_limit: 1 << 20,
             stdout_fd: 1,
             stderr_fd: 2,
@@ -32,12 +50,12 @@ impl CompilerProcess {
         Self(opened.process)
     }
 
-    fn grant(&self) -> Grant {
+    fn grant(&self, kind: u8) -> Grant {
         // SAFETY: the process owns the table and designation through the contained run.
         unsafe {
             let config = &*entry::hirsel_core_os_process_config(self.0);
             let grants = std::slice::from_raw_parts(config.capabilities, config.capabilities_len);
-            *grants.iter().find(|g| g.kind == entry::COMPILER).unwrap()
+            *grants.iter().find(|g| g.kind == kind).unwrap()
         }
     }
 }
@@ -91,17 +109,13 @@ pub(super) fn exercise() {
         )
         .unwrap();
     let compiler = CompilerProcess::new(driver(dir.path()).get_program().as_ref());
-    let pool = Grant {
-        kind: entry::LOADER,
-        provider: std::ptr::null(),
-        handle: bots,
-        terminal: false,
-    };
+    let pool = compiler.grant(entry::LOADER);
+    assert_eq!(pool.handle, bots);
     // SAFETY: the exercise adapter accepts Compiler and Loader and returns a u64.
     let call: unsafe extern "C" fn(*mut Context, *mut u64, u64, u64) -> u8 =
         unsafe { std::mem::transmute(code.entry()) };
     let mut answer = 0;
-    let status = run_with_grants(1 << 20, &[compiler.grant(), pool], |ctx| {
+    let status = run_with_grants(1 << 20, &[compiler.grant(entry::COMPILER), pool], |ctx| {
         // SAFETY: the caller owns the grants and code for the duration of this run.
         unsafe {
             call(

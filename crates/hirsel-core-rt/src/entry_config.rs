@@ -28,8 +28,17 @@ pub const CRED: u8 = 14;
 pub const COMPILER: u8 = 15;
 pub const LOADER: u8 = 16;
 
+/// The launcher's pool designations, in Loader parameter order.
 #[repr(C)]
-#[derive(Clone, Copy)]
+pub struct LoaderGrants {
+    pub names: *const View,
+    pub len: usize,
+    /// Returns the pool's host-issued handle, or zero when the pool is unavailable.
+    pub resolve: unsafe extern "C" fn(View) -> u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct OsConfig {
     pub root_limit: u64,
     pub args: *const View,
@@ -74,6 +83,7 @@ pub struct OsConfig {
     pub compiler_ops: *const CompilerOperations,
     pub stdin_secret_ops: *const crate::stdin_secret::Operations,
     pub cred_ops: *const crate::cred::GrantOperations,
+    pub loaders: *const LoaderGrants,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {

@@ -86,6 +86,11 @@ HirselCoreHostOutcome hirsel_core_host_file(HirselCoreContext *, HirselCoreHostF
    descriptors). OS calls retain the guarded foreign-call stack rule. */
 void hirsel_core_hostfile_drop(HirselCoreContext *, HirselCoreHostFile);
 typedef struct { const uint8_t *data; size_t len; } HirselCoreView;
+typedef struct {
+    const HirselCoreView *names;
+    size_t len;
+    uint64_t (*resolve)(HirselCoreView);
+} HirselCoreLoaderGrants;
 /* Compiler-provider library admission: input is borrowed and output receives
    the exact-sized owned answer carrier. */
 HirselCoreHostOutcome hirsel_core_check_library(HirselCoreContext *, uint64_t compiler,
@@ -242,6 +247,7 @@ typedef struct {
     const HirselCoreStdinSecretOperations *stdin_secret_ops;
     /* Set to &hirsel_core_os_cred_ops for a launch with Cred grants. */
     const HirselCoreCredOperations *cred_ops;
+    const HirselCoreLoaderGrants *loaders;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

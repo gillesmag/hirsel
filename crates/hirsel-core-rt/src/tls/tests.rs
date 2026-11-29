@@ -57,36 +57,13 @@ impl Run {
         ];
         let config = OsConfig {
             root_limit: 1 << 20,
-            args: ptr::null(),
-            args_len: 0,
-            directories: ptr::null(),
-            directories_len: 0,
             grant_mask: (1 << NET) | (1 << CLOCK),
             stdout_fd: 1,
             stderr_fd: 2,
-            parameters: ptr::null(),
-            parameters_len: 0,
             net_rules: rules.as_ptr(),
             net_rules_len: rules.len(),
-            directory_ops: ptr::null(),
-            process_ops: ptr::null(),
-            socket_activation: ptr::null(),
-            secret_grants: core::ptr::null(),
-            secret_grants_len: 0,
-            env_patterns: Default::default(),
-            secret_ops: std::ptr::null(),
-            env_ops: std::ptr::null(),
-            exec_bindings: std::ptr::null(),
-            exec_bindings_len: 0,
-            exec_ops: std::ptr::null(),
-            revision: std::ptr::null(),
-            place: 0,
-            compiler_ops: std::ptr::null(),
-            stdin_secret_ops: std::ptr::null(),
-            cred_ops: std::ptr::null(),
-            cred_grants: std::ptr::null(),
-            cred_grants_len: 0,
             target: view(b"test-target"),
+            ..OsConfig::default()
         };
         unsafe {
             let os = hirsel_core_os_process_new(&config);

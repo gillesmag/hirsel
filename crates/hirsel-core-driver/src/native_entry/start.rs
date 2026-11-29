@@ -218,6 +218,7 @@ pub(super) fn emit(
     let launch_word = f.address(launch);
     let place = f.load(I64, launch_word, 0);
     for (offset, value) in [
+        (abi::OS_CONFIG_LOADERS, f.constant(0)),
         (abi::OS_CONFIG_ROOT_LIMIT, limit),
         (abi::OS_CONFIG_ARGS, args),
         (abi::OS_CONFIG_ARGS_LEN, n),

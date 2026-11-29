@@ -86,6 +86,7 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
         compiler_ops: std::ptr::null(),
         stdin_secret_ops: std::ptr::null(),
         cred_ops: std::ptr::null(),
+        loaders: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {

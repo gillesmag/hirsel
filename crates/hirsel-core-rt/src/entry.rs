@@ -5,8 +5,8 @@ use crate::host_file;
 #[path = "entry_config.rs"]
 mod config;
 pub use config::{
-    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, NET, OsConfig, PROCESS, RANDOM,
-    SECRET, STDERR, STDIN, STDOUT, TASKS, hirsel_core_entry_grant,
+    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
+    PROCESS, RANDOM, SECRET, STDERR, STDIN, STDOUT, TASKS, hirsel_core_entry_grant,
     hirsel_core_entry_grants_present,
 };
 #[path = "entry_launch.rs"]
@@ -470,6 +470,19 @@ impl OsProcess {
                         handle,
                         terminal: false,
                     });
+                }
+                if input.grant_mask & (1 << LOADER) != 0
+                    && let Some(loaders) = input.loaders.as_ref()
+                {
+                    for i in 0..loaders.len {
+                        let handle = (loaders.resolve)(*loaders.names.add(i));
+                        metadata.push(Grant {
+                            kind: LOADER,
+                            provider: std::ptr::null(),
+                            handle,
+                            terminal: false,
+                        });
+                    }
                 }
                 for kind in (NET..=TASKS).chain([COMPILER]) {
                     if input.grant_mask & (1 << kind) != 0 {
