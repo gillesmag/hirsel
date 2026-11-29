@@ -169,15 +169,14 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
             Exact(_) => fail("runner: event content classification"),
             Reset(_) => return Some(HttpReset(version)),
             Content(take content) => {
-                let OweContent(complete: complete, groups: take groups, ended: take ended, ..) =
-                    take content
+                let OweContent(groups: take groups, ended: take ended, ..) = take content
                 for take terminal in take ended {
                     let TerminalUpdate(outcome: take outcome, version: at, ..) = take terminal
                     return Some(HttpEnded(at, take outcome))
                 }
                 for take group in take groups {
-                    let OwedGroup(payload: take data, ..) = take group
-                    return Some(HttpBatch(version, list.len(complete) > 0u64, take data))
+                    let OwedGroup(complete: complete, payload: take data, ..) = take group
+                    return Some(HttpBatch(version, complete, take data))
                 }
             },
         }

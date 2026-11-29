@@ -140,10 +140,10 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
             _ => return false,
         }
         let ok = if n == 0u64 {
-            o.version == v1 && list.len(owe_content_view(o).complete) == 1u64 && apply(mut cl,
+            o.version == v1 && list.len(owe_completes(owe_content_view(o))) == 1u64 && apply(mut cl,
                 take o) && holds(cl, keys, 1u64, 1u32, Some(1u8), Some(0u8))
         } else {
-            o.version == v3 && list.len(owe_content_view(o).complete) == 0u64 && apply(mut cl,
+            o.version == v3 && list.len(owe_completes(owe_content_view(o))) == 0u64 && apply(mut cl,
                 take o) && holds(cl, keys, 1u64, 1u32, Some(1u8), Some(7u8))
         }
         if !ok {
@@ -183,7 +183,7 @@ fn drain_content(from: Receiver[WireEvent], mut versions: List[u64], sub: u32, m
             Ok(take x) => {
                 let Notice(e: take e) = publisher_notice(take x)
                 if let Updated(Update(version: _, content: Some(take o), outcomes: _)) = take e {
-                    for s in owe_content_view(o).complete {
+                    for s in owe_completes(owe_content_view(o)) {
                         named = named || s == sub
                     }
                     for w in owe_content_view(o).rows {
@@ -424,8 +424,8 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
             WPoll(true))) {
             let _ = result.unwrap((service.step)(mut service.context, mut work, WSent))
             let down = match take frame {
-                Batch(v, take complete, take groups, _, _) => Batched(KeyedBatch(version: v,
-                    complete: take complete, rows: publication_rows(take groups),
+                Batch(v, take groups, _, _) => Batched(KeyedBatch(version: v,
+                    complete: complete_subs(groups), rows: publication_rows(take groups),
                     outcomes: list.new())),
                 Ended(sub, take outcome) => Ended(sub, take outcome),
                 Reset(v, _, _) => KeyedReset(v, list.new()),
@@ -516,12 +516,11 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         list.push(mut rows, SubRow(sub: 1u32, key: no_arg(), value: None))
         list.push(mut rows, SubRow(sub: 3u32, key: no_arg(), value: None))
         let mut groups: List[OwedGroup] = list.new()
-        list.push(mut groups, fixture_owed_group(1u32, rows))
-        list.push(mut groups, fixture_owed_group(3u32, rows))
+        list.push(mut groups, fixture_owed_group(1u32, false, rows))
+        list.push(mut groups, fixture_owed_group(3u32, false, rows))
         let o = Owe(session: 7u64, version: 9u64, body: Content(OweContent(
-            generations: fixture_generations(generation), complete: list.new(), rows: take rows,
-            groups: take groups, ended: list.new(), group_bytes: 0u64,
-            frame_limit: 18446744073709551615u64)))
+            generations: fixture_generations(generation), rows: take rows, groups: take groups,
+            ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
         if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(),
             None), 0u64, deque.new(), None))) {
             return false
@@ -717,8 +716,8 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let mut fixed: List[Owe] = list.new()
     repair(mut b, mut joined, mut fixed)
     let image = list.len(fixed) == 1u64 && fixed[0].session == 4u64 && fixed[0].version ==
-        published_version(b.base) && list.len(owe_content_view(fixed[0]).complete) == 1u64 &&
-        owe_content_view(fixed[0]).complete[0] == 1u32 && list.len(owe_content_view(
+        published_version(b.base) && list.len(owe_completes(owe_content_view(fixed[0]))) == 1u64 &&
+        owe_completes(owe_content_view(fixed[0]))[0] == 1u32 && list.len(owe_content_view(
         fixed[0]).ended) == 0u64 && !owe_is_reset(fixed[0]) && list.len(owe_content_view(
         fixed[0]).rows) == 2u64 && owe_content_view(fixed[0]).rows[0].sub == 1u32 &&
         owe_content_view(fixed[0]).rows[1].sub == 1u32 && !joined[0].due

@@ -32,7 +32,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
     let mut waiting: List[Replies] = list.new()
     let first = event_law_at_base(mut topics, mut board, 1u64, 3u32, 1u64, gap_law_input(key, 1u64,
         7u8))
-    if list.len(owe_content_view(first).complete) != 1u64 {
+    if list.len(owe_completes(owe_content_view(first))) != 1u64 {
         return Error("initial grant")
     }
     let base = store.main_commit_version(db)
@@ -53,7 +53,6 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
         board.newest = Some(store.snapshot(db))
         let mut fenced = Fenced(sessions: map.new())
         let mut owes = round(mut board, mut fenced)
-        event_projections(topics, mut board.subs, mut owes)
         let exact = apply_event_audience(topics, mut board.subs, mut owes, joined, take tail, at,
             1048576u64)
         fence_round(mut joined, take fenced, at, mut rounds)
@@ -80,7 +79,8 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
             let Some(image) = group_payload(fresh) else {
                 return Error("fresh authorization denied")
             }
-            if image.value != b"\x01\0\0\0\0\0\0\0" {
+            if list.len(owe_completes(owe_content_view(fresh))) != 1u64 || list.len(image.events) !=
+                0u64 {
                 return Error("regrant replayed events")
             }
         } else {
@@ -92,8 +92,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
             if list.len(content.groups) != 1u64 || content.groups[0u64].sub != 4u32 {
                 return Error("wrong recipient")
             }
-            let group = unpack_group(content.groups[0u64])
-            if group.value != b"\0\0\0\0\x01\0\0\0\0\0\0\0C" {
+            if !event_law_occurrence(content.groups[0u64], 0u32, b"C") {
                 return Error("wrong authorized occurrence")
             }
         }

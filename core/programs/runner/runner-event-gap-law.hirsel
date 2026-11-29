@@ -41,13 +41,13 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     for who in 1u64 .. 3u64 {
         let first = event_law_at_base(mut topics, mut board, who, 1u32, 1u64, gap_law_input(key,
             1u64, 7u8))
-        if list.len(owe_content_view(first).complete) != 1u64 {
+        if list.len(owe_completes(owe_content_view(first))) != 1u64 {
             return Error("missing fresh image")
         }
     }
     let repeated = event_law_at_base(mut topics, mut board, 2u64, 2u32, 2u64, gap_law_input(key,
         1u64, 7u8))
-    if list.len(owe_content_view(repeated).complete) != 1u64 {
+    if list.len(owe_completes(owe_content_view(repeated))) != 1u64 {
         return Error("duplicate topic admission")
     }
     for i in 0u64 .. 2u64 {
@@ -68,9 +68,9 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
             return Error("duplicate subscribers lost a group")
         }
         for group in groups {
-            let decoded = unpack_group(group)
-            if list.len(decoded.value) != 13u64 || decoded.value[4u64] != 1u8 ||
-                decoded.value[8u64] != 0u8 || decoded.value[12u64] != int.narrow(65u64 + i) {
+            let mut letter: Bytes = list.new()
+            list.push(mut letter, int.narrow(65u64 + i))
+            if !event_law_occurrence(group, 0u32, letter) {
                 return Error("duplicate groups did not share one visible event order")
             }
         }
@@ -126,7 +126,8 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     let Some(fresh) = group_payload(restored) else {
         return Error("repair missing")
     }
-    if fresh.value != b"\x01\0\0\0\0\0\0\0" {
+    if list.len(owe_completes(owe_content_view(restored))) != 1u64 || list.len(fresh.events) !=
+        0u64 {
         return Error("repair replayed old events")
     }
     result.unwrap(store.close(take db))
@@ -164,7 +165,7 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
         event_join(mut topics, mut board, mut joined, mut owes, 1u64, int.narrow(n), n, take input)
         let body = owe_content_view(owes[0u64])
         if n <= count {
-            if list.len(body.complete) != 1u64 {
+            if list.len(owe_completes(body)) != 1u64 {
                 return Error("funded instance refused")
             }
         } else {
@@ -184,7 +185,7 @@ fn event_index_capacity(clock: Clock, random: Random) -> Result[(), String] wait
         return Error("largest admitted duplicate fanout lost a group")
     }
     for group in owe_content_view(batch[0u64]).groups {
-        if unpack_group(group).value != b"\0\0\0\0\x01\0\0\0\0\0\0\0A" {
+        if !event_law_occurrence(group, 0u32, b"A") {
             return Error("wrong duplicate occurrence")
         }
     }

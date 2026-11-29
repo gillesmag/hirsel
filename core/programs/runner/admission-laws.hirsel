@@ -119,7 +119,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let mut retained = 0u64
     for o in work.state.output {
-        if let Batch(_, _, _, ds, _) = o.frame {
+        if let Batch(_, _, ds, _) = o.frame {
             for d in ds {
                 retained += wire_done_size(d.outcome)
             }
@@ -254,7 +254,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         n: 1u64), p: 2u64, wire_slot: 0xffffffffu32, deadline: 10u32, arg: list.new(), at: at,
         grows: true)))
     let refused = match transport_receive(mut s, mut work) {
-        Some(Batch(0u64, _, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
+        Some(Batch(0u64, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
             Refused(NoEntry) => true,
             _ => false
         },
@@ -463,9 +463,8 @@ fn w3c_stream(rig: W3cRig, n: u32) -> store.StreamId {
 fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expected: Outcome) ->
     bool {
     match frame {
-        Batch(v, complete, rows, done, _) => {
-            if v != version || list.len(complete) != 0u64 || list.len(rows) != 0u64 || list.len(
-                done) != 1u64 {
+        Batch(v, rows, done, _) => {
+            if v != version || list.len(rows) != 0u64 || list.len(done) != 1u64 {
                 return false
             }
             let got = done[0u64]
@@ -631,7 +630,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     if !w3c_answer(sent, version, stream, 0u64, expected) {
         return Error(2u64)
     }
-    let Batch(_, _, _, done, _) = sent else {
+    let Batch(_, _, done, _) = sent else {
         return Error(2u64)
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
@@ -660,7 +659,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     list.push(mut rows, Done(stream, p: 0u64, outcome: take outcome))
     let socket = std.wsock.defaults()
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
-    let encoded_frame = wire_encode(outbound, Batch(version, list.new(), list.new(), take rows,
+    let encoded_frame = wire_encode(outbound, Batch(version, list.new(), take rows,
         list.new())) ?=> |_| 11u64
     let mut decoder = std.websocket.decoder(Client, socket.max_frame)
     let mut cursor = 0u64
@@ -699,9 +698,9 @@ fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: R
 
 fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     match frame {
-        Some(Batch(_, complete, groups, done, _)) => list.len(complete) == 1u64 && complete[0] ==
-            sub && list.len(groups) == 1u64 && list.len(groups[0u64].rows) == count && list.len(
-            done) == 0u64,
+        Some(Batch(_, groups, done, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
+            groups)) == 1u64 && group_sub(groups[0u64]) == sub && list.len(law_group_rows(
+            groups[0u64])) == count && list.len(done) == 0u64,
         _ => false,
     }
 }
@@ -757,7 +756,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
-    // hirsel.5 sub ids: the replacement removes the old id and uses a fresh one.
+    // hirsel.6 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
     wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None,
@@ -787,8 +786,9 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     wire_deliver_content(mut owner, mut work, inbox)
     let after_end = transport_receive(mut owner, mut work)
     let other_sub_kept = match take after_end {
-        Some(Batch(_, complete, groups, _, _)) => list.len(complete) == 0u64 && list.len(groups) ==
-            1u64 && groups[0u64].sub == 10u32 && list.len(groups[0u64].rows) == 1u64,
+        Some(Batch(_, groups, _, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
+            groups)) == 0u64 && group_sub(groups[0u64]) == 10u32 && list.len(law_group_rows(
+            groups[0u64])) == 1u64,
         _ => false,
     }
     let renewed = transport_receive(mut owner, mut work)
@@ -898,15 +898,15 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     let mut work = wire_work()
     let mut ok = true
     for p in 5u64 .. 7u64 {
-        let mut complete: List[u32] = list.new()
-        list.push(mut complete, 1u32)
+        let mut whole: List[Group] = list.new()
+        list.push(mut whole, Complete(1u32, list.new(), list.new()))
         let mut done: List[Done] = list.new()
         list.push(mut done, Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(
             NoEntry)))
-        wire_queue_checked(mut work.state.output, Batch(4u64, take complete, list.new(), take done,
-            list.new()), list.new(), list.new(), Some(4u64))
+        wire_queue_checked(mut work.state.output, Batch(4u64, take whole, take done, list.new()),
+            list.new(), list.new(), Some(4u64))
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Batch(_, _, _, _, _)) => true,
+            Some(Batch(_, _, _, _)) => true,
             _ => false,
         }
         let dropped = match wire_step(mut owner, mut work, WDropped) {

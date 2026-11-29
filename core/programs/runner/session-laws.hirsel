@@ -398,7 +398,7 @@ fn call_window_codec_range() -> Result[(), String] {
     match window_settings(input, 0u64) {
         Error(Range(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.5 field must refuse"),
+        _ => Error("a share count wider than the hirsel.6 field must refuse"),
     }
 }
 
@@ -1196,8 +1196,7 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
                     }
                     grant = current
                 },
-                Batch(_, _, _, rows, local) if list.len(rows) == 1u64 && list.len(local) == 0u64 =>
-                    {
+                Batch(_, _, rows, local) if list.len(rows) == 1u64 && list.len(local) == 0u64 => {
                     let row = view rows[0u64]
                     let expected = if send == 2u64 {
                         14u32

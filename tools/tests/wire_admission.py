@@ -201,19 +201,25 @@ class Decode:
                 out += (self.blob(),)
         elif tag == 6:
             version = self.word(8)
-            complete = [self.word() for _ in range(self.word())]
             groups = []
             for _ in range(self.word()):
-                sub, value = self.word(), self.blob()
+                kind, sub = self.word(), self.word()
+                assert kind in (0, 1)
+                # A Complete carries its value. A Delta carries Option[value].
+                value = self.blob() if kind == 0 or self.word() == 1 else None
                 rows = []
                 for _ in range(self.word()):
                     slot, key = self.word(2), self.blob()
                     present = self.word()
                     assert present in (0, 1)
                     rows.append((slot, key, self.blob() if present else None))
-                groups.append((sub, value, rows))
+                if kind == 0:
+                    groups.append(('complete', sub, value, rows))
+                else:
+                    events = [(self.word(), self.blob()) for _ in range(self.word())]
+                    groups.append(('delta', sub, value, rows, events))
             done = [self.done() for _ in range(self.word())]
-            out = ('batch', version, complete, groups, done)
+            out = ('batch', version, groups, done)
             self.no_local()
         elif tag == 7:
             out = ('ended', self.word(), self.outcome())
@@ -271,7 +277,7 @@ def welcomed(names=(), credential=CREDENTIAL, calls=True):
 def done(s, expected, version):
     answer = receive(s)
     stream, p, outcome = expected
-    assert answer == ('batch', version, [], [], [((TEST_BIRTH, stream), p, outcome)]), answer
+    assert answer == ('batch', version, [], [((TEST_BIRTH, stream), p, outcome)]), answer
 
 
 def store_identity_placement():
@@ -345,7 +351,7 @@ def resume_unknown():
             s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown')))
             assert receive(s) == ('reset', 0, [])
         s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0)))
-        assert receive(s) == ('batch', BASE, [3], [(3, b'', [])], [])
+        assert receive(s) == ('batch', BASE, [('complete', 3, b'', [])], [])
 
 
 def request_mismatch_wire():
@@ -357,7 +363,7 @@ def request_mismatch_wire():
         done(s, (0, 0, ('refused', 6)), BASE + COMMIT)
         s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0)))
         answer = receive(s)
-        assert answer == ('batch', BASE + COMMIT, [1], [(1, b'', [(0, data_key(0), u32(7))])], []), answer
+        assert answer == ('batch', BASE + COMMIT, [('complete', 1, b'', [(0, data_key(0), u32(7))])], []), answer
 
 
 def resend_same_p():
@@ -366,8 +372,8 @@ def resend_same_p():
         with reader:
             reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0)))
             value = receive(reader)
-            assert value[0] == 'batch' and value[2] == [1] and value[4] == [], value
-            return value[1], [row[2] for sub, _, rows in value[3] if sub == 1 for row in rows]
+            assert value[0] == 'batch' and [g[:2] for g in value[2]] == [('complete', 1)] and value[3] == [], value
+            return value[1], [row[2] for row in value[2][0][3]]
 
     peer, principal = welcomed(('put',))
     request_bytes = frame(2, call(0, 0, arg=u32(7)))
@@ -415,7 +421,7 @@ def reply_over_done_max():
         s.sendall(frame(2, call(2, 0, 1, u32(8157))))
         done(s, (2, 0, ('out_of_bytes', 8161, 8160)), BASE + COMMIT)
         s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0)))
-        assert receive(s) == ('batch', BASE + COMMIT, [1], [(1, b'', [])], [])
+        assert receive(s) == ('batch', BASE + COMMIT, [('complete', 1, b'', [])], [])
 
 
 def welcome_with_small_budget():
@@ -762,7 +768,7 @@ def supplied_id_never_rotates():
                            if line.lower().startswith(b'sec-websocket-key:'))
                 accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
                 s.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
+                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.6\r\n\r\n')
                 op, payload = read_frame(s, masked=True)
                 assert op == 2 and payload[:4] == u32(0)
                 welcome = stand_in_welcome(bytes([2]) + blob(b'one-caller'), t + 6000000000)
@@ -816,7 +822,7 @@ def cli_call_fingerprint_mismatch():
                            if line.lower().startswith(b'sec-websocket-key:'))
                 accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
                 s.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
+                          b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.6\r\n\r\n')
                 op, hello_bytes = read_frame(s, masked=True)
                 # Hello with no credential, exactly one want.
                 assert op == 2 and Decode(hello_bytes).word() == 0, hello_bytes
@@ -916,10 +922,10 @@ def cli_dev_restores_subscription():
                     assert placed == ('placed', 0, 0), placed
                     client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0)))
                     before = receive(client)
-                    assert before[0] == 'batch' and before[2:] == ([7], [(7, u64(41), [])], []), before
+                    assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
                     source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))
                     after = receive(client)
-                    assert after[0] == 'batch' and after[2:] == ([7], [(7, u32(42), [])], []), after
+                    assert after[0] == 'batch' and after[2:] == ([('complete', 7, u32(42), [])], []), after
                     assert after[1] > before[1], (before, after)
             finally:
                 stop_process(dev)

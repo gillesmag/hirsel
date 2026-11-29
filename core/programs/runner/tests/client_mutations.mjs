@@ -42,8 +42,8 @@ export const controls = {
       '    this.sendCallFrame(epoch, calls, local);\n    await this.options.storage.write(state, replaceRecords);\n  }');
   }],
   settle_each_reply: ['adjacent_replies_share_a_durable_completion', text => replace(text,
-    '        for (const row of frame.values[3]) done.push(row);',
-    '        for (const row of frame.values[3]) done.push(row);\n        await flush();'), 'wire'],
+    '        for (const row of frame.values[2]) done.push(row);',
+    '        for (const row of frame.values[2]) done.push(row);\n        await flush();'), 'wire'],
   delay_invalidation_until_loss_recorded: ['L_D1e_invalidate_before_replacement', text => replace(text,
     "          ...teardown, {tag: 'RecordLoss'});",
     "          ...teardown.filter(action => action.tag !== 'ClearSubscriptions'), {tag: 'RecordLoss'});"), 'state'],
@@ -56,8 +56,8 @@ export const controls = {
     "if (frame.tag === 'Batch' && frame.values[1].length === 0 &&"), 'wire'],
   // Partial publication: an invalid part is skipped and the rest of the unit is published.
   publish_valid_prefix: ['batch_complete', text => replace(text,
-    'if (!group || (!replace && !sub.server)) return undefined;',
-    'if (!group || (!replace && !sub.server)) continue;'), 'image'],
+    'if ((!step.first && !sub.server) || step.events.length !== 0) return undefined;',
+    'if ((!step.first && !sub.server) || step.events.length !== 0) continue;'), 'image'],
   resend_on_mismatch: ['request_mismatch_fences', text => replace(text,
     "if (refusal.tag === 'RequestMismatch') await this.fence('RequestMismatch', lane);",
     "if (refusal.tag === 'RequestMismatch') await this.retryPending(lane, true);")],
@@ -114,7 +114,7 @@ export async function mutations(codec,names) {
   return {cases:names.length};
 }
 
-export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,returned,entries,savedStream}) {
+export function optimisticLaws({setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}) {
   async function board(second=false) {
     const h=await setup(); await ready(h);
     const subscribe=()=>{
@@ -126,14 +126,13 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
     };
     const left=subscribe(), right=second ? subscribe() : undefined;
     await settle();
-    const emit=async(version,complete,groups,outcomes=[])=>{
-      h.server.emit(h.server.sockets.at(-1),batch(BigInt(version),complete,groups,outcomes));
+    const emit=async(version,groups,outcomes=[])=>{
+      h.server.emit(h.server.sockets.at(-1),batch(BigInt(version),groups,outcomes));
       await settle();
     };
     // Answers the i-th Call the server received: each in-flight call has its own stream.
     const done=(i,outcome=returned(8))=>{const {stream,p}=h.server.calls[i].frame;return {stream,p,outcome};};
-    await emit(1,second ? [0,1] : [0],
-      [group(0,[row(0,1,10)],bytes(4)),...(second ? [group(1,[row(0,1,20)])] : [])]);
+    await emit(1,[complete(0,[row(0,1,10)],bytes(4)),...(second ? [complete(1,[row(0,1,20)])] : [])]);
     const call=optimistic=>h.client.call(want,bytes(8),x=>x,{optimistic});
     return {...h,...left,right,emit,done,call};
   }
@@ -158,9 +157,9 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
       assert.equal(server.calls.length,3);
       assert.deepEqual([at(sub),at(sub,2),at(sub,3)],[11,12,13]);
-      await emit(2,[],[group(0,[row(0,1,11)])],[done(0)]);
-      await emit(3,[],[group(0,[row(0,2,12)])],[done(1)]);
-      await emit(4,[],[group(0,[row(0,3,13)])],[done(2)]);
+      await emit(2,[delta(0,[row(0,1,11)])],[done(0)]);
+      await emit(3,[delta(0,[row(0,2,12)])],[done(1)]);
+      await emit(4,[delta(0,[row(0,3,13)])],[done(2)]);
       assert.deepEqual((await Promise.all([first,second,third])).map(x=>x.tag),Array(3).fill('Returned'));
     },
     async 'L-D3b_atomic_confirmation'() {
@@ -172,7 +171,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
       assert.deepEqual([at(sub),at(sub,2)],[11,30]);
       changes.length=0;
-      await emit(2,[],[group(0,[row(0,1,11),row(0,2,31)])],[done(0)]);
+      await emit(2,[delta(0,[row(0,1,11),row(0,2,31)])],[done(0)]);
       assert.equal((await result).tag,'Returned');
       assert.deepEqual([at(sub),at(sub,2)],[11,31]);
       assert.equal(changes.length,1);
@@ -183,7 +182,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
       const visible=sub.rows(0).value;
       changes.length=0;
-      await emit(3,[],[group(0,[row(0,1,12)])],[done(1)]);
+      await emit(3,[delta(0,[row(0,1,12)])],[done(1)]);
       assert.equal((await equal).tag,'Returned');
       assert.equal(changes.length,0);
       assert.strictEqual(sub.rows(0).value,visible);
@@ -194,7 +193,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       const decoded=api.subscribeDecoded.main.rows(3,(_,change)=>decodedChanges.push(change));
       await settle();
       const send=async frame=>{h.server.emit(h.server.sockets[0],frame);await settle();};
-      await send(batch(1n,[0],[group(0,[])]));
+      await send(batch(1n,[complete(0,[])]));
       assert.deepEqual(decoded.rows('rows'),{tag:'Ready',value:[]});
       decodedChanges.length=0;
       const inserted={slot:'rows',key:7n,value:{tag:'Some',value:bytes(9)}};
@@ -207,7 +206,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       assert.deepEqual(decodedChanges[0].rows,[{slot:'rows',key:'0000000000000007',new:inserted}]);
       const wire={slot:0,key:bytes(0,0,2,31,0,0,0,0,0,0,0,7),value:{tag:'Some',value:bytes(1,0,0,0,9)}};
       const outcome={tag:'Returned',value:bytes(8,0,0,0,0,0,0,0)};
-      await send(batch(2n,[],[group(0,[wire])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome}]));
+      await send(batch(2n,[delta(0,[wire])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome}]));
       assert.deepEqual(await confirmation,{tag:'Returned',value:8n});
       assert.equal(decodedChanges.length,1,'confirming an empty-slot insert must emit no second change');
       assert.strictEqual(decoded.map('rows').value,index);
@@ -222,11 +221,11 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
       assert.equal(at(sub),11);
       changes.length=0;
-      await emit(2,[],[group(0,[row(0,1,40)])]);
+      await emit(2,[delta(0,[row(0,1,40)])]);
       assert.equal(at(sub),41);
       assert.equal(changes.length,1);
       assert.deepEqual(changes[0].change.rows,[{slot:0,key:'01',old:row(0,1,11),new:row(0,1,41)}]);
-      await emit(3,[],[group(0,[row(0,1,41)])],[done(0)]);
+      await emit(3,[delta(0,[row(0,1,41)])],[done(0)]);
       assert.equal((await result).tag,'Returned');
       assert.equal(changes.length,1);
     },
@@ -249,12 +248,12 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       assert.equal(diagnostics.filter(d=>d.includes('optimistic recipe rejected')).length,1);
       changes.length=0;
       const failed={tag:'Failed',value:{tag:'Raised',value:1}};
-      await emit(2,[],[],[done(0,failed)]);
+      await emit(2,[],[done(0,failed)]);
       assert.deepEqual(await result,failed);
       assert.equal(changes.length,1);
       assert.deepEqual(changes[0].image.value.get('01'),row(0,1,10));
       assert.deepEqual(changes[0].value.value,bytes(4));
-      await emit(3,[],[],[done(1)]);
+      await emit(3,[],[done(1)]);
       assert.equal((await throwing).tag,'Returned');
       assert.equal(changes.length,1);
     },
@@ -273,8 +272,8 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
         assert.deepEqual(changes.map(({change})=>change.rows),[[{slot:0,key:'01',old:row(0,1,10),new:row(0,1,12)}]]);
         release();await settle();
         assert.equal(server.calls.length,2,'both calls go out once the write lands');
-        await emit(2,[],[],[done(0)]);
-        await emit(3,[],[group(0,[row(0,1,12)])],[done(1)]);
+        await emit(2,[],[done(0)]);
+        await emit(3,[delta(0,[row(0,1,12)])],[done(1)]);
         assert.deepEqual((await Promise.all([first,second])).map(x=>x.tag),['Returned','Returned']);
         assert.equal(at(sub),12);
       });
@@ -288,7 +287,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       await settle();
       assert.equal(server.calls.length,1);
       await holdingWrite(storage,async release=>{
-        void emit(2,[],[group(0,[row(0,2,20)])],[done(0)]);
+        void emit(2,[delta(0,[row(0,2,20)])],[done(0)]);
         await settle();
         changes.length=0;
         const second=call(draft=>draft.put(sub,0,bytes(1),row(0,1,12)));
@@ -299,7 +298,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
         assert.equal((await first).tag,'Returned');
         assert.equal(changes.length,1,'confirming the first overlay must be silent');
         assert.deepEqual([at(sub),at(sub,2)],[12,20]);
-        await emit(3,[],[group(0,[row(0,1,12)])],[done(1)]);
+        await emit(3,[delta(0,[row(0,1,12)])],[done(1)]);
         assert.equal((await second).tag,'Returned');
       });
     },
@@ -319,7 +318,7 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
         release();await settle();
         await refused;
         await time.advance(50);
-        await emit(1,[1],[group(1,[row(0,1,10)],bytes(4))]);
+        await emit(1,[complete(1,[row(0,1,10)],bytes(4))]);
         assert.equal(sub.current(),true);
         assert.equal(at(sub),10);
       });
@@ -339,16 +338,16 @@ export function optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,re
       assert.deepEqual(changes.map(({change})=>change),[{invalidated:true,replaced:false,rows:[]}]);
       await settle(); await time.advance(50);
       assert.equal(server.calls.length,2);
-      await emit(1,[],[],[done(0)]);
+      await emit(1,[],[done(0)]);
       assert.equal((await result).tag,'Returned');
       assert.deepEqual(sub.get(0,bytes(1)),{tag:'Pending'});
       assert.equal(changes.length,1);
-      await emit(2,[2],[group(2,[row(0,1,12)],bytes(4))]);
+      await emit(2,[complete(2,[row(0,1,12)],bytes(4))]);
       assert.equal(sub.current(),true);
       assert.equal(right.sub.current(),false);
       assert.equal(at(sub),11,'the recovered overlay must survive until both subscriptions are current');
       assert.deepEqual(changes[1].image.value.get('01'),row(0,1,11));
-      await emit(3,[3],[group(3,[row(0,1,21)])]);
+      await emit(3,[complete(3,[row(0,1,21)])]);
       assert.deepEqual([at(sub),at(right.sub)],[12,21]);
       assert.deepEqual(changes.slice(1).map(({image})=>image.value.get('01').value.value[0]),[11,12]);
     },

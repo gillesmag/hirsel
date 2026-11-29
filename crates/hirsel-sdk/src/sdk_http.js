@@ -1,5 +1,5 @@
 import {defaultClock} from './browser.js';
-import {applyImage, commitVisible, freezeDecoded, invalidation, stageImage, stageImageValue, subscriptionHandle} from './image.js';
+import {applyImage, commitVisible, freezeDecoded, invalidation, stageImageValue, subscriptionHandle} from './image.js';
 import {eventCallback} from './event.js';
 import {decimalU64} from './persistence.js';
 
@@ -393,9 +393,8 @@ function subscribeHttp(client, options, binding, request, subscription = {}) {
               const batch = sseGroup(binding, JSON.parse(data), version !== undefined);
               if (version !== undefined && batch.version < version) throw new TypeError('SSE version went backwards');
               const group = {sub: 0, rows: batch.rows};
-              const edit = binding.event
-                ? stageImageValue(binding.codec, state.server, group, batch.replaced, batch.value)
-                : stageImage(binding.codec, state.server, {...group, value: batch.value ?? new Uint8Array()}, batch.replaced);
+              const changed = binding.event || batch.replaced || batch.value?.length ? batch.value : undefined;
+              const edit = stageImageValue(binding.codec, state.server, group, batch.replaced, changed);
               state.server ??= {value: edit.value, slots: new Map()};
               applyImage(state.server, edit);
               const change = commitVisible(state, edit);

@@ -437,7 +437,6 @@ impl ClientEngine {
         match frame {
             Frame::Batch {
                 version,
-                complete,
                 groups,
                 outcomes,
                 local,
@@ -451,30 +450,12 @@ impl ClientEngine {
                 st.phase = tr.phase;
 
                 // 1. Apply subscription groups.
-                let mut completed_set: BTreeSet<u32> = complete.into_iter().collect();
-                let mut seen_groups: BTreeSet<u32> = BTreeSet::new();
+                // Groups apply in wire order: a Complete replaces the image from empty.
                 for group in &groups {
-                    seen_groups.insert(group.sub);
-                    let is_comp = completed_set.remove(&group.sub);
-                    let (more, paused) = self.apply_group_locked(st, group, is_comp);
+                    let (more, paused) = self.apply_group_locked(st, group);
                     out.extend(more);
                     if paused {
                         pause_reads = true;
-                    }
-                }
-                // Any completed sub not mentioned in `groups` completed with empty image.
-                for sub_id in completed_set {
-                    if !seen_groups.contains(&sub_id) {
-                        let empty = Group {
-                            sub: sub_id,
-                            value: Vec::new(),
-                            rows: Vec::new(),
-                        };
-                        let (more, paused) = self.apply_group_locked(st, &empty, true);
-                        out.extend(more);
-                        if paused {
-                            pause_reads = true;
-                        }
                     }
                 }
                 // 2. Apply call outcomes.
@@ -623,20 +604,15 @@ impl ClientEngine {
         (out, pause_reads)
     }
 
-    fn apply_group_locked(
-        &self,
-        st: &mut SessionState,
-        group: &Group,
-        is_complete: bool,
-    ) -> (Vec<Frame>, bool) {
+    fn apply_group_locked(&self, st: &mut SessionState, group: &Group) -> (Vec<Frame>, bool) {
         let mut out = Vec::new();
         let mut pause_reads = false;
-        let Some(sub) = st.wire_subs.get_mut(&group.sub) else {
+        let Some(sub) = st.wire_subs.get_mut(&group.sub()) else {
             return (out, false);
         };
         let host_id = sub.host_id;
         let is_room = sub.is_room;
-        match sub.image.apply_group(group, is_complete, &self.account) {
+        match sub.image.apply_group(group, &self.account) {
             Ok(Some(change)) => {
                 let bytes = if is_room {
                     RoomEvent::Admission(change).encode_bytes()
@@ -672,7 +648,7 @@ impl ClientEngine {
             Err(_) => {
                 // EMB-4: image growth exceeded client_bytes -> end sub with SubEnd::ClientCapacity,
                 // free image, send Unsubscribe.
-                if let Some(mut removed) = st.wire_subs.remove(&group.sub) {
+                if let Some(mut removed) = st.wire_subs.remove(&group.sub()) {
                     removed.image.release(&self.account);
                     self.account.refund(removed.base_charge);
                     let started = removed.terminal_started.clone();
@@ -702,7 +678,7 @@ impl ClientEngine {
                             })),
                         });
                     }
-                    out.push(Frame::Unsubscribe(group.sub));
+                    out.push(Frame::Unsubscribe(group.sub()));
                 }
             }
         }

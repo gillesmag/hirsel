@@ -55,7 +55,7 @@ fn drive_expiry_at_bind(take job: Expiring) -> () waits {
 fn expiry_ends(wire: wire_client.Conn, context: String) -> () waits {
     loop {
         match wire_client.wait(wire) {
-            Got(Batch(_, _, _, done, _)) if list.len(done) != 0u64 => fail(clone(context)),
+            Got(Batch(_, _, done, _)) if list.len(done) != 0u64 => fail(clone(context)),
             Got(_) => (),
             Woke(_) => (),
             Gone => break,

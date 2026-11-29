@@ -110,10 +110,9 @@ An Event entry exposes `api.subscribeDecoded.<module>.<feed>(topic, handlers)` a
 decoded form uses the feed's payload codec. The raw form delivers its encoded bytes.
 Both use the ordinary subscription's value and row image.
 
-For an Event group, decode the projected `Option[R]` and the ordered list of
-`(u32, P)` pairs from its value bytes. A complete requires `Some` and an empty
-event list. Validate the whole batch, including the final payload, before updating
-any handle. Apply all groups and outcomes, notify changes, then invoke
+For an Event group, decode the value as R and each occurrence's payload as P.
+Only a `Delta` group carries occurrences. Validate the whole batch, including the
+final payload, before updating any handle. Apply all groups and outcomes, notify changes, then invoke
 `onEvent(sub, {version, order, payload})` in visible emission order. Break ties
 by increasing subscription ID. The version is a bigint and the order is a number.
 Finish with `onBatch(version)`. Reentrant operations run after dispatch. Report a
@@ -256,14 +255,14 @@ The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
 `frame.js` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
-and BadKind number tables, and `subprotocol = "hirsel.5"`. Frame is a protocol
+and BadKind number tables, and `subprotocol = "hirsel.6"`. Frame is a protocol
 type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
 change. The client checks the negotiated subprotocol. The server answers HTTP
-400 if the offer omits `hirsel.5`. The SDK reports Close 1009 as `ReplyTooLarge`.
+400 if the offer omits `hirsel.6`. The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -508,7 +507,7 @@ VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero, and reads Batch and Reset frames until the
 matching Done arrives. The Place applies its normal credential binding.
-The upgrade offers `hirsel.5`
+The upgrade offers `hirsel.6`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
 connection and supplies the Call's `deadline_ms`. A session that

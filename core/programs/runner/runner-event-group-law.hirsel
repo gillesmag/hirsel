@@ -7,27 +7,20 @@ fn event_group_contract() -> Result[(), String] {
     if description_bytes != b"\x0f\0\0\0hirsel.event.v1\x01\0\0\0R\0\0\0\0\x01\0\0\0P" {
         return Error("event result description")
     }
-    let empty: Bytes = list.new()
-    let none_visible: List[OrderedEvent] = list.new()
-    let complete = result.unwrap(event_group_value(Some(view empty), none_visible))
-    if complete != b"\x01\0\0\0\0\0\0\0" {
-        return Error("complete unit value")
-    }
+    // A delta payload is Option[Bytes], List[Row], List[GroupEvent]: None, no rows, then each
+    // occurrence as its order and its length-prefixed P bytes.
     let mut visible: List[OrderedEvent] = list.new()
     let payload = arc.new(b"A")
     list.push(mut visible, OrderedEvent(order: 0u32, payload: clone(payload)))
     list.push(mut visible, OrderedEvent(order: 2u32, payload: take payload))
-    let delta = result.unwrap(event_group_value(None, visible))
-    if delta != b"\0\0\0\0\x02\0\0\0\0\0\0\0A\x02\0\0\0A" {
+    let delta = result.unwrap(pack_delta(false, list.new(), list.new(), visible))
+    if list.compare_bytes(delta,
+        b"\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0A\x02\0\0\0\x01\0\0\0A") != Equal {
         return Error("visible orders or duplicate payload")
     }
-    let codec: std.codec.Codec[(Option[()], List[(u32, u8)])] = std.codec.of()
-    let (value, events) = result.unwrap(std.codec.decode(codec, delta))
-    if let Some(_) = value {
-        return Error("delta supplied a value")
-    }
-    if list.len(events) != 2u64 || events[0] != (0u32, 65u8) || events[1] != (2u32, 65u8) {
-        return Error("typed payload or visible order")
+    let changed = result.unwrap(pack_delta(true, list.new(), list.new(), list.new()))
+    if list.compare_bytes(changed, b"\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0") != Equal {
+        return Error("a changed unit value was not Some of zero bytes")
     }
     Ok(())
 }

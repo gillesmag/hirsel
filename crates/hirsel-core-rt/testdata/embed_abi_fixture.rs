@@ -219,7 +219,6 @@ unsafe extern "C" fn fixture_entry(
                                 let raw = o.encode_bytes();
                                 let batch = Frame::Batch {
                                     version,
-                                    complete: vec![],
                                     groups: vec![],
                                     outcomes: vec![KeyedDone {
                                         stream,
@@ -509,7 +508,6 @@ fn run_kernel_script(script: &str) -> String {
                 epoch: parts[1].parse().unwrap(),
                 frame: Frame::Batch {
                     version: parts[2].parse().unwrap(),
-                    complete: vec![],
                     groups: vec![],
                     outcomes: vec![],
                     local: vec![],

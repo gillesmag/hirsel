@@ -45,7 +45,7 @@ fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identi
     Ok(())
 }
 
-fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, expected: Bytes) -> Result[(),
+fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, letters: Bytes) -> Result[(),
     String] {
     let mut decoder = std.websocket.decoder(Client, 65536u64)
     let mut index = 0u64
@@ -53,18 +53,26 @@ fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, expected: Byte
         return Error("socket frame was incomplete")
     }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    let Batch(at, complete, groups, done, local) = result.unwrap(std.codec.decode(codec,
-        body)) else {
+    let Batch(at, groups, done, local) = result.unwrap(std.codec.decode(codec, body)) else {
         return Error("expected a batch")
     }
-    if index != list.len(packet) || at != version || list.len(complete) != 0u64 || list.len(
-        groups) != 1u64 || list.len(done) != 0u64 || list.len(local) != 1u64 {
+    if index != list.len(packet) || at != version || list.len(groups) != 1u64 || list.len(done) !=
+        0u64 || list.len(local) != 1u64 {
         return Error("batch boundaries or outcomes changed")
     }
-    let g = view groups[0u64]
-    if g.sub != 1u32 || g.value != expected || list.len(g.rows) != 1u64 || g.rows[0u64].value !=
-        Some(encoded_u64(value)) {
+    // One delta: R unchanged, the intermediate row, and one occurrence per letter in order.
+    let Delta(1u32, None, rows, events) = view groups[0u64] else {
+        return Error("the update was not a delta that leaves the value alone")
+    }
+    if list.len(rows) != 1u64 || rows[0u64].value != Some(encoded_u64(value)) || list.len(events) !=
+        list.len(letters) {
         return Error("intermediate row or event bytes changed")
+    }
+    for n in 0u64 .. list.len(letters) {
+        if events[n].order != int.narrow(n) || list.len(events[n].payload) != 1u64 ||
+            events[n].payload[0u64] != letters[n] {
+            return Error("intermediate row or event bytes changed")
+        }
     }
     let LocalDone(id: got, outcome: Returned(reply)) = view local[0u64] else {
         return Error("call failed")
@@ -252,9 +260,9 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         wire_sent(mut peer.owner, mut peer.work)
         let write = result.unwrap(channel.receive(recorded))
         let expected = if i == 0u64 {
-            b"\0\0\0\0\x02\0\0\0\0\0\0\0A\x01\0\0\0A"
+            b"AA"
         } else {
-            b"\0\0\0\0\x01\0\0\0\0\0\0\0B"
+            b"B"
         }
         board_packet(write.packet, a + i + 2u64, 21u64 + i, 1u64 - i, expected)?
     }

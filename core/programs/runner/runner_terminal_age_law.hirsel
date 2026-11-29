@@ -1,11 +1,16 @@
-fn fixture_owed_group(sub: u32, rows: List[SubRow]) -> OwedGroup {
+fn fixture_owed_group(sub: u32, complete: bool, rows: List[SubRow]) -> OwedGroup {
     let mut members: List[Row] = list.with_capacity(list.len(rows))
     for row in rows {
         if row.sub == sub {
             list.push(mut members, Row(slot: 0u16, key: clone(row.key), value: clone(row.value)))
         }
     }
-    OwedGroup(sub: sub, payload: result.unwrap(pack_group(list.new(), members)))
+    let packed = if complete {
+        pack_complete(list.new(), members)
+    } else {
+        pack_delta(false, list.new(), members, list.new())
+    }
+    OwedGroup(sub: sub, complete: complete, payload: result.unwrap(take packed))
 }
 
 fn terminal_age_owe(task: u64, at: u64, sub: u32) -> List[Owe] {
@@ -35,8 +40,7 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let mut fresh: List[Owe] = list.new()
     let fresh_index = owe(mut fresh, 1u64, 9u64)
     owe_law_stamp(mut fresh[fresh_index], 3u32, 1u64)
-    owe_law_push_complete(mut fresh[fresh_index], 3u32)
-    owe_law_push_group(mut fresh[fresh_index], fixture_owed_group(3u32, list.new()))
+    owe_law_push_group(mut fresh[fresh_index], fixture_owed_group(3u32, true, list.new()))
     settle(mut active, mut joined, mut waiting, take fresh, 9u64)
     let message = result.unwrap(channel.try_receive(inbox))
     let Notice(e: Updated(take pending)) = publisher_notice(take message) else {
@@ -62,8 +66,9 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let mut old_end_seen = false
     for item in work.state.output {
         match item.frame {
-            Batch(9u64, done, _, _, _) => {
-                if item.check != Some(9u64) || list.len(done) != 1u64 || done[0u64] != 3u32 {
+            Batch(9u64, _, _, _) => {
+                if item.check != Some(9u64) || list.len(item.tapes) != 1u64 ||
+                    !item.tapes[0u64].complete || item.tapes[0u64].sub != 3u32 {
                     return Error("an older Ended changed the Batch's release check")
                 }
                 batch_seen = true
@@ -93,4 +98,68 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
 fn test_bounced_ended_ages(tasks: Tasks, clock: Clock, random: Random) -> Result[(), String] {
     terminal_age_case(tasks, clock, random, true)?
     terminal_age_case(tasks, clock, random, false)
+}
+
+// Bug: a round that owes a session a Delta and then a repair Complete for the same sub
+// reaches the wire with the Complete first (or the two folded into one group). The client
+// then applies the stale delta onto the fresh image and keeps a row the Runner removed.
+@test
+fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
+    String] {
+    let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
+    let mut joined: List[Joiner] = list.new()
+    list.push(mut joined, Joiner(grants: None, who: 1u64, to: take to, closed: None,
+        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
+        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    let mut active = subscriptions()
+    let mut waiting: List[Replies] = list.new()
+    let mut stale: List[SubRow] = list.new()
+    list.push(mut stale, SubRow(sub: 3u32, key: b"stale", value: Some(b"old")))
+    let mut image: List[SubRow] = list.new()
+    list.push(mut image, SubRow(sub: 3u32, key: b"kept", value: Some(b"new")))
+    let mut owes: List[Owe] = list.new()
+    let row = owe(mut owes, 1u64, 9u64)
+    owe_law_stamp(mut owes[row], 3u32, 1u64)
+    owe_law_push_group(mut owes[row], fixture_owed_group(3u32, false, stale))
+    let mut fresh = empty_owe(1u64, 9u64)
+    owe_law_stamp(mut fresh, 3u32, 1u64)
+    owe_law_push_group(mut fresh, fixture_owed_group(3u32, true, image))
+    merge_owe(mut owes[row], take fresh)
+    settle(mut active, mut joined, mut waiting, take owes, 9u64)
+    let message = result.unwrap(channel.try_receive(inbox))
+    let Notice(e: Updated(take pending)) = publisher_notice(take message) else {
+        return Error("missing owner update")
+    }
+    let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
+        wire_defaults(1048576u64), string.new())
+    let Service(context: take initial, ..) = take service
+    let mut owner = take initial
+    let mut work = wire_work()
+    owner.joined = Some(1u64)
+    list.push(mut owner.subs, (3u32, 1u64))
+    result.unwrap(wire_update(mut owner, mut work, take pending))
+    let mut sent: List[Group] = list.new()
+    for item in work.state.output {
+        let Batch(9u64, take groups, _, _) = materialize_frame(clone(item.frame), item.tapes) else {
+            return Error("unexpected frame")
+        }
+        for take group in take groups {
+            list.push(mut sent, take group)
+        }
+    }
+    if list.len(sent) != 2u64 {
+        return Error("the Delta and the Complete did not both reach the wire")
+    }
+    let Delta(3u32, None, before, events) = sent[0u64] else {
+        return Error("the Complete overtook the Delta")
+    }
+    let Complete(3u32, _, after) = sent[1u64] else {
+        return Error("the Complete lost its place behind the Delta")
+    }
+    if list.len(events) != 0u64 || list.len(before) != 1u64 || before[0u64].key != b"stale" ||
+        list.len(after) != 1u64 || after[0u64].key != b"kept" {
+        return Error("the groups changed their rows")
+    }
+    Ok(())
 }

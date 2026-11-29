@@ -179,53 +179,72 @@ fn selected_occurrences(ordered: List[IndexedEmission], mask: u64, visible: u64)
     take result
 }
 
-fn event_delta_bytes(previous: Bytes, records: List[OrderedEvent]) -> Result[Bytes, Capacity] {
-    if list.len(previous) == 0u64 || previous[0u64] == 0u8 {
-        return event_group_value(None, records)
-    }
-    // A changed projection was encoded as Some(R) followed by an empty occurrence list.
-    event_group_value(Some(list.slice(previous, 4u64, list.len(previous) - 4u64)), records)
-}
-
+// Occurrences join the sub's newest delta in this content. After a complete, or with no group
+// yet, they open a new delta behind it, so a complete never carries an occurrence.
 fn add_event_group(mut owed: OweContent, sub: u32, generation: u64, limit: u64, records: List[
     OrderedEvent]) -> bool {
-    let mut index = 0u64
-    while index < list.len(owed.groups) && owed.groups[index].sub != sub {
-        index += 1u64
+    let mut index = list.len(owed.groups)
+    let mut fresh = true
+    let mut k = list.len(owed.groups)
+    while k != 0u64 {
+        k -= 1u64
+        if owed.groups[k].sub == sub {
+            fresh = false
+            if !owed.groups[k].complete {
+                index = k
+            }
+            break
+        }
     }
-    let old = if index == list.len(owed.groups) {
-        Group(sub: sub, value: list.new(), rows: list.new())
-    } else {
-        owed.group_bytes -= 4u64 + list.len(owed.groups[index].payload)
-        unpack_group(owed.groups[index])
-    }
-    let mut extra = if list.len(old.value) == 0u64 {
-        8u64
-    } else {
-        list.len(old.value)
+    let mut value: Bytes = list.new()
+    let mut changed = false
+    let mut rows: List[Row] = list.new()
+    let mut events: List[OrderedEvent] = list.new()
+    let mut replaced = 0u64
+    if index != list.len(owed.groups) {
+        replaced = owed_group_size(owed.groups[index])
+        let Delta(_, take old_value, take old_rows, take old_events) = unpack_group(
+            owed.groups[index]) else {
+            fail("runner: complete group taken as a delta")
+        }
+        if let Some(take r) = take old_value {
+            value = take r
+            changed = true
+        }
+        rows = take old_rows
+        for take occurrence in take old_events {
+            let GroupEvent(order: order, payload: take payload) = take occurrence
+            list.push(mut events, OrderedEvent(order: order, payload: arc.new(take payload)))
+        }
     }
     for occurrence in records {
-        extra = int.saturating_add(extra, 4u64 + list.len(occurrence.payload))
+        list.push(mut events, OrderedEvent(order: occurrence.order, payload: arc.share(
+            occurrence.payload)))
     }
-    let required = int.saturating_add(owed.group_bytes, 36u64 + 4u64 * list.len(owed.complete) +
-        slot_payload_size(extra, old.rows))
+    let value_size = if changed {
+        Some(list.len(value))
+    } else {
+        None
+    }
+    let others = owed.group_bytes - replaced
+    let required = int.saturating_add(others, BATCH_HEADER_BYTES + 8u64 + delta_payload_size(
+        value_size, rows, events))
     if limit < owed.frame_limit {
         owed.frame_limit = limit
     }
     if required > owed.frame_limit {
         return false
     }
-    let Ok(take encoded_value) = event_delta_bytes(old.value, records) else {
+    let Ok(take body) = pack_delta(changed, value, rows, events) else {
         return false
     }
-    let Ok(take packed) = pack_group(encoded_value, old.rows) else {
-        return false
-    }
-    owed.group_bytes += 4u64 + list.len(packed)
-    let group = OwedGroup(sub: sub, payload: take packed)
+    owed.group_bytes = others + 8u64 + list.len(body)
+    let group = OwedGroup(sub: sub, complete: false, payload: take body)
     if index == list.len(owed.groups) {
         list.push(mut owed.groups, take group)
-        stamp_rows(mut owed.generations, sub, generation)
+        if fresh {
+            stamp_rows(mut owed.generations, sub, generation)
+        }
     } else {
         let _ = list.set(mut owed.groups, index, take group)
     }

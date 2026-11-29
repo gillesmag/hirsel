@@ -53,20 +53,17 @@ pub fn step(mut s: State, e: observe.Obs) {
             let mut at = 0u64
             let tag = result.unwrap(std.codec.take_u32(w.frame, mut at))
             if tag == 6u32 {
-                version(mut s, w.conn, result.unwrap(std.codec.take_u64(w.frame, mut at)))
-                let done = result.unwrap(std.codec.take_list(w.frame, mut at, std.codec.of_u32()))
-                for id in done {
-                    map.insert(mut s.complete, sub_key(w.conn, int.widen(id)), true)
+                let frames: std.codec.Codec[runner.Frame] = std.codec.of()
+                let Batch(at_version, groups, _, _) = result.unwrap(std.codec.decode(frames,
+                    w.frame)) else {
+                    fail("observe session: tag 6 is not a Batch")
                 }
-                let n: u64 = int.widen(result.unwrap(std.codec.take_u32(w.frame, mut at)))
-                for _ in 0u64 .. n {
-                    let id: u64 = int.widen(result.unwrap(std.codec.take_u32(w.frame, mut at)))
+                version(mut s, w.conn, at_version)
+                for group in groups {
+                    let id: u64 = int.widen(runner.group_sub(group))
                     let k = sub_key(w.conn, id)
-                    let _ = result.unwrap(std.codec.take_list(w.frame, mut at, std.codec.of_u8()))
-                    let has_value = result.unwrap(std.codec.take_tag(w.frame, mut at, 2u32))
-                    if has_value == 1u32 {
-                        let _ = result.unwrap(std.codec.take_list(w.frame, mut at,
-                            std.codec.of_u8()))
+                    if let Complete(..) = group {
+                        map.insert(mut s.complete, sub_key(w.conn, id), true)
                     }
                     s.w4.hits += 1u64
                     if map.contains(s.live, k) && !map.contains(s.complete, k) {

@@ -1,6 +1,6 @@
 import type {Caller, StreamId} from './persistence.js';
 
-// The wire frames and the values they carry (hirsel.5).
+// The wire frames and the values they carry (hirsel.6).
 export type Option<T> = {tag: 'None'} | {tag: 'Some'; value: T};
 export type Recovery = {tag: 'Recovered' | 'Unrecovered' | 'Participating'};
 export interface Want {
@@ -20,7 +20,11 @@ export type WireOutcome<R> = {tag: 'Returned'; value: R} | {tag: 'Failed'; value
   | {tag: 'Refused'; value: Refusal} | {tag: 'Abandoned' | 'InDoubt'};
 export type Outcome<R> = WireOutcome<R> | {tag: 'LocallyUnknown' | 'RequestMismatch'};
 export interface SlotRow { slot: number; key: Uint8Array; value: Option<Uint8Array> }
-export interface Group { sub: number; value: Uint8Array; rows: SlotRow[] }
+export interface GroupEvent { order: number; payload: Uint8Array }
+// One subscription's content in a Batch. A Complete replaces the image from empty. A Delta
+// changes it, carries the value only when it changed, and alone carries events.
+export type Group = {tag: 'Complete'; values: [number, Uint8Array, SlotRow[]]}
+  | {tag: 'Delta'; values: [number, Option<Uint8Array>, SlotRow[], GroupEvent[]]};
 export interface Done {stream: StreamId; p: bigint; outcome: Outcome<Uint8Array>}
 export interface LocalDone {id: bigint; outcome: Outcome<Uint8Array>}
 export type Entry = {tag: 'Ready'; value: number} | {tag: 'Resolve'; values: [number, Uint8Array]} | {tag: 'Gone'};
@@ -37,7 +41,7 @@ export type Frame = {tag: 'Hello'; values: [Option<Uint8Array>, Want[], WindowWa
   | {tag: 'Unsubscribe'; value: number}
   | {tag: 'Welcome'; values: [Caller, bigint, Grant, number, bigint, Uint8Array, string, bigint, bigint, bigint]}
   | {tag: 'Placed'; value: Entry}
-  | {tag: 'Batch'; values: [bigint, number[], Group[], Done[], LocalDone[]]}
+  | {tag: 'Batch'; values: [bigint, Group[], Done[], LocalDone[]]}
   | {tag: 'Ended'; values: [number, WireOutcome<Uint8Array>]}
   | {tag: 'Reset'; values: [bigint, Done[], LocalDone[]]}
   | {tag: 'Set'; values: [number, Option<Uint8Array>]}
@@ -125,7 +129,7 @@ export class Inbox {
   private async drain(messages: unknown[], codec: Codec, receive: Receive): Promise<void> {
     let version: bigint | undefined, done: Done[] = [];
     const flush = async () => {
-      if (version !== undefined) await receive.frame({tag: 'Batch', values: [version, [], [], done, []]});
+      if (version !== undefined) await receive.frame({tag: 'Batch', values: [version, [], done, []]});
       version = undefined; done = [];
     };
     for (const message of messages) {
@@ -137,10 +141,10 @@ export class Inbox {
       // Preserve every boundary where an image, a refusal or a callback can
       // observe the version between these calls.
       if (frame.tag === 'Batch' && receive.unobserved() && frame.values[1].length === 0 &&
-          frame.values[2].length === 0 && frame.values[4].length === 0 && frame.values[3].every(({outcome}) =>
+          frame.values[3].length === 0 && frame.values[2].every(({outcome}) =>
             outcome.tag === 'Returned' || outcome.tag === 'Failed')) {
         version = frame.values[0];
-        for (const row of frame.values[3]) done.push(row);
+        for (const row of frame.values[2]) done.push(row);
       } else {
         await flush();
         await receive.frame(frame);

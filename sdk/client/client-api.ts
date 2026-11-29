@@ -1,7 +1,7 @@
 import type {Clock, Socket} from './browser.js';
 import {equal, type Change, type CallOptions, type Subscription, type SubscriptionCodec} from './image.js';
 import type {HttpOptions, HttpReply} from './delivery.js';
-import type {DecodeEventGroup, EventHandlers} from './event.js';
+import type {DecodePayload, EventHandlers} from './event.js';
 import type {Storage} from './persistence.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
 import type {Codec, Outcome, SlotRow, SubscriptionEnd, Want} from './wire.js';
@@ -20,7 +20,7 @@ export interface Transport {
 
 export interface EventTransport extends Transport {
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
-    handlers: EventHandlers<P, V, Slots, Keys>, envelope: DecodeEventGroup<P>,
+    handlers: EventHandlers<P, V, Slots, Keys>, payload: DecodePayload<P>,
     codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
 }
 

@@ -4,10 +4,16 @@ fn event_law_at_base[G: send, H: shareable + inert + send](mut topics: EventTopi
     event_leave(mut topics, board.subs, who, sub)
     let initial = at_base_generation(mut board, who, sub, generation, take input)
     result.unwrap(index_admitted(mut topics, board.subs, who, sub))
-    let mut owes: List[Owe] = list.new()
-    list.push(mut owes, take initial)
-    event_projections(topics, mut board.subs, mut owes)
-    option.unwrap(list.pop(mut owes))
+    take initial
+}
+
+// The group is a Delta that leaves R alone, has no rows and carries exactly this occurrence.
+fn event_law_occurrence(group: OwedGroup, order: u32, payload: Bytes) -> bool {
+    let Delta(_, None, rows, events) = unpack_group(group) else {
+        return false
+    }
+    list.len(rows) == 0u64 && list.len(events) == 1u64 && events[0u64].order == order &&
+        events[0u64].payload == payload
 }
 
 @test
@@ -55,7 +61,8 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
             let Some(group) = group_payload(projected) else {
                 return Error("missing initial image")
             }
-            if list.len(content.complete) != 1u64 || group.value != b"\x01\0\0\0\0\0\0\0" {
+            if list.len(owe_completes(content)) != 1u64 || list.len(group.value) != 0u64 ||
+                list.len(group.events) != 0u64 {
                 return Error("fresh join carried the wrong event group")
             }
         } else {

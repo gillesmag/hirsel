@@ -69,7 +69,7 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.5\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.6\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""
@@ -173,16 +173,21 @@ def parse_welcome_now_ms(payload: bytes) -> int:
 
 
 def extract_first_outcome_from_batch(payload: bytes) -> bytes:
-    # Frame::Batch (tag 6): version u64, complete list<u32>, groups list<Group>, outcomes list<KeyedDone>
+    # Frame::Batch (tag 6): version u64, groups list<Group>, outcomes list<Done>, local list<LocalDone>
     off = 0
-    tag, version, n_comp = struct.unpack_from("<IQI", payload, off)
+    tag, version, n_groups = struct.unpack_from("<IQI", payload, off)
     assert tag == 6, f"expected Batch tag 6, got {tag}"
-    off += 16 + 4 * n_comp
-    (n_groups,) = struct.unpack_from("<I", payload, off)
-    off += 4
+    off += 16
     for _ in range(n_groups):
-        _, vlen = struct.unpack_from("<II", payload, off)
-        off += 8 + vlen
+        # Complete (0): sub, value, rows. Delta (1): sub, Option[value], rows, events.
+        kind, _ = struct.unpack_from("<II", payload, off)
+        off += 8
+        if kind == 1:
+            (present,) = struct.unpack_from("<I", payload, off)
+            off += 4
+        if kind == 0 or present == 1:
+            (vlen,) = struct.unpack_from("<I", payload, off)
+            off += 4 + vlen
         (n_rows,) = struct.unpack_from("<I", payload, off)
         off += 4
         for _ in range(n_rows):
@@ -193,6 +198,12 @@ def extract_first_outcome_from_batch(payload: bytes) -> bytes:
             if opt == 1:
                 (rlen,) = struct.unpack_from("<I", payload, off)
                 off += 4 + rlen
+        if kind == 1:
+            (n_events,) = struct.unpack_from("<I", payload, off)
+            off += 4
+            for _ in range(n_events):
+                _, plen = struct.unpack_from("<II", payload, off)
+                off += 8 + plen
     (n_out,) = struct.unpack_from("<I", payload, off)
     assert n_out == 1, "expected one outcome in Batch"
     off += 4

@@ -1,4 +1,4 @@
-import {stageImage, stageImageValue, type BatchFrame, type Change, type StagedBatch, type Sub, type Subscription} from './image.js';
+import {foldGroups, stageImageValue, type BatchFrame, type Change, type StagedBatch, type Sub, type Subscription} from './image.js';
 import type {Options} from './client-api.js';
 import type {Subscriptions} from './subscriptions.js';
 import type {SubscriptionEnd} from './wire.js';
@@ -18,13 +18,11 @@ export interface EventHandlers<P, V, Slots extends object, Keys extends Record<k
   onEnd?: (reason: SubscriptionEnd) => void;
 }
 
-export type DecodeEventGroup<P> = (bytes: Uint8Array) => {
-  value: Uint8Array | undefined;
-  events: Array<Omit<Occurrence<P>, 'version'>>;
-};
+// Decodes one occurrence's payload from P's codec bytes.
+export type DecodePayload<P> = (bytes: Uint8Array) => P;
 
 export interface EventFeed {
-  decode: DecodeEventGroup<unknown>;
+  decode: DecodePayload<unknown>;
   onEvent(event: Occurrence<unknown>): void;
   onGap(gap: EventGap): void;
 }
@@ -37,31 +35,21 @@ export function eventCallback(callback: () => void, diagnostic?: (message: strin
 }
 
 function stageEventBatch(subscriptions: Iterable<Sub>, frame: BatchFrame) {
-  const [version, complete, groups] = frame.values;
-  const indexed = new Map(groups.map(group => [group.sub, group]));
-  const completing = new Set(complete);
-  if (indexed.size !== groups.length || completing.size !== complete.length ||
-      complete.some(id => !indexed.has(id))) throw new TypeError('invalid batch groups');
-  const staged = new Map<Sub, ReturnType<typeof stageImage>>();
+  const [version, groups] = frame.values;
+  const steps = foldGroups(groups);
+  const staged: StagedBatch['staged'] = new Map();
   const events: {id: number; feed: EventFeed; event: Occurrence<unknown>}[] = [];
   for (const sub of subscriptions) {
     const id = sub.id;
     if (id === undefined) continue;
-    const group = indexed.get(id);
-    if (!group) continue;
-    const replace = completing.has(id);
-    if (!replace && !sub.server) throw new TypeError('delta before complete');
+    const step = steps.get(id);
+    if (!step) continue;
+    if (!step.first && !sub.server) throw new TypeError('delta before complete');
     const feed = sub.event;
-    if (!feed) {
-      staged.set(sub, stageImage(sub.codec, sub.server, group, replace));
-      continue;
-    }
-    const envelope = feed.decode(group.value);
-    if (replace && (envelope.value === undefined || envelope.events.length !== 0)) {
-      throw new TypeError('invalid complete event image');
-    }
-    staged.set(sub, stageImageValue(sub.codec, sub.server, group, replace, envelope.value));
-    for (const occurrence of envelope.events) events.push({id, feed, event: {...occurrence, version}});
+    if (!feed && step.events.length !== 0) throw new TypeError('events on an ordinary subscription');
+    staged.set(sub, stageImageValue(sub.codec, sub.server, step, step.replaced, step.value));
+    if (!feed) continue;
+    for (const {order, payload} of step.events) events.push({id, feed, event: {version, order, payload: feed.decode(payload)}});
   }
   events.sort((a, b) => a.event.order - b.event.order || a.id - b.id);
   return {staged, events};

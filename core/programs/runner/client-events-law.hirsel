@@ -45,12 +45,10 @@ fn event_client_peer(take seed: EventClientPeer) waits {
         if slot != wanted || id != wanted {
             fail("E6 subscription placement")
         }
-        let mut complete: List[u32] = list.new()
-        list.push(mut complete, id)
         let mut groups: List[runner.Group] = list.new()
-        list.push(mut groups, runner.Group(sub: id, value: b"\x01\0\0\0\0\0\0\0", rows: list.new()))
-        event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, take complete,
-            take groups, list.new(), list.new()))
+        list.push(mut groups, Complete(id, list.new(), list.new()))
+        event_client_send(mut outgoing, mut output, seed.clock, Batch(1u64, take groups, list.new(),
+            list.new()))
     }
     let Call(stored, _) = result.unwrap(wire_client.receive(mut incoming, mut outgoing, mut output,
         seed.clock, Never)) else {
@@ -59,12 +57,15 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let mut rows: List[runner.Row] = list.new()
     list.push(mut rows, runner.Row(slot: 0u16, key: b"A", value: Some(b"\x01")))
     let mut groups: List[runner.Group] = list.new()
-    list.push(mut groups, runner.Group(sub: 1u32, value: b"\0\0\0\0\x01\0\0\0\x01\0\0\0B",
-        rows: clone(rows)))
-    list.push(mut groups, runner.Group(sub: 0u32, value: b"\0\0\0\0\x02\0\0\0\0\0\0\0A\x02\0\0\0A",
-        rows: take rows))
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, list.new(), take groups,
-        list.new(), list.new()))
+    let mut later: List[runner.GroupEvent] = list.new()
+    list.push(mut later, runner.GroupEvent(order: 1u32, payload: b"B"))
+    list.push(mut groups, Delta(1u32, None, clone(rows), take later))
+    let mut outer: List[runner.GroupEvent] = list.new()
+    list.push(mut outer, runner.GroupEvent(order: 0u32, payload: b"A"))
+    list.push(mut outer, runner.GroupEvent(order: 2u32, payload: b"A"))
+    list.push(mut groups, Delta(0u32, None, take rows, take outer))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, take groups, list.new(),
+        list.new()))
     for expected in[(0u32, 65u8), (1u32, 66u8), (2u32, 65u8)] {
         if result.unwrap(channel.receive(seed.inspected)) != expected {
             fail("E6 visitor did not observe both feeds in commit order")
@@ -73,8 +74,8 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     let item = view stored[0u64]
     let mut replies: List[runner.Done] = list.new()
     list.push(mut replies, runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
-    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, list.new(), list.new(),
-        take replies, list.new()))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, list.new(), take replies,
+        list.new()))
 }
 
 fn event_client_board(_tx: store.Tx, _h: (), _c: runner.Caller, take _topic: ()) -> Result[

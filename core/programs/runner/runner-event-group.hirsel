@@ -48,34 +48,3 @@ type OrderedEvent: send {
     order: u32,
     payload: Arc[Bytes],
 }
-
-// R and P have already been encoded with the declared codecs. A Bytes
-// length prefix around either would change the type of the group value.
-fn event_group_value(value: Option[View[Bytes]], events: List[OrderedEvent]) -> Result[Bytes,
-    Capacity] {
-    let mut length = 8u64
-    if let Some(projected) = value {
-        length = add_place_bytes(length, list.len(projected))?
-    }
-    for occurrence in events {
-        length = add_place_bytes(length, add_place_bytes(4u64, list.len(occurrence.payload))?)?
-    }
-    if length > 4294967295u64 {
-        return Error(Capacity(requested: length, available: 4294967295u64))
-    }
-    let mut raw_value: Bytes = list.new()
-    list.try_reserve(mut raw_value, length)?
-    match value {
-        Some(projected) => {
-            std.codec.put_u32(1u32, mut raw_value)
-            list.append(mut raw_value, projected)
-        },
-        None => std.codec.put_u32(0u32, mut raw_value),
-    }
-    std.codec.put_u32(int.narrow(list.len(events)), mut raw_value)
-    for occurrence in events {
-        std.codec.put_u32(occurrence.order, mut raw_value)
-        list.append(mut raw_value, occurrence.payload)
-    }
-    Ok(take raw_value)
-}

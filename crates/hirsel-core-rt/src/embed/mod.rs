@@ -11,6 +11,7 @@ mod codec_embed;
 pub mod delivery;
 pub mod dial;
 pub mod grants;
+mod group;
 mod image;
 pub mod kernel;
 mod kernel_step;

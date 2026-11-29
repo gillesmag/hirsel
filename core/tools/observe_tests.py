@@ -121,7 +121,7 @@ def traced_calls(files, work):
     want(finish(take s0, 1008u64), "session_mismatch: the session did not end")''')
     text = replace(text, '''    wire_client.send_frame(wire, runner.single_call(store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested, k_write()), 10000u32, u64_arg(5u64)))
     let observed = match wire_client.next(wire) {
-        Ok(Batch(_, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {''', '''
+        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {''', '''
     let mut cn = trace_conn(d, Socket(take wire, Some(take session), birth))
     ask(mut cn, d.clock, 7u64, 0u64, k_write(), u64_arg(5u64), LATER)
     let got = match cn.link {
@@ -129,7 +129,7 @@ def traced_calls(files, work):
         _ => fail("anonymous call needs a socket"),
     }
     let observed = match got {
-        Ok(Batch(v, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
+        Ok(Batch(v, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream == store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
             trace_event(cn, Got(observe.Reply(conn: cn.id, stream: sid(7u64), p: 0u64,
                 version: v, outcome: observe.from_runner(done[0u64].outcome), at: host.mono_ns(cn.clock))))''')
     text = replace(text, '''    let _ = wire_client.close(take wire)
@@ -140,7 +140,7 @@ def traced_calls(files, work):
     for p in 0u64 .. 2u64 {
         wire_client.send_frame(wire, runner.single_call(wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64)))
         let returned = match wire_client.next(wire) {
-            Ok(Batch(_, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p => match done[0u64].outcome {
+            Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p => match done[0u64].outcome {
                 Returned(raw) => match std.codec.decode(std.codec.of_u64(), raw) {
                     Ok(value) => value == 41u64 + p,
                     _ => false,

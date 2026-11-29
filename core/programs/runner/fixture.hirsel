@@ -440,17 +440,22 @@ fn named(ids: List[u32], id: u32) -> bool {
     false
 }
 
-// Applies one Batch to the subscription caches as the client cache does: a sub named in
-// `complete` restarts from an empty image, then each row replaces or removes its key.
-fn apply(mut c: Client, version: u64, complete: List[u32], rows: List[runner.SubRow]) {
-    for i in 0u64 .. list.len(c.subs) {
-        if named(complete, c.subs[i].id) {
-            c.subs[i].rows = list.new()
-            c.subs[i].ready = true
+// Applies one Batch to the subscription caches as the client cache does: in wire order, a
+// Complete group restarts its sub from an empty image, then each row replaces or removes its key.
+fn apply(mut c: Client, version: u64, groups: List[runner.Group]) {
+    for group in groups {
+        let (sub, whole, rows) = match group {
+            Complete(sub, _, rows) => (sub, true, rows),
+            Delta(sub, _, rows, _) => (sub, false, rows),
         }
-    }
-    for row in rows {
-        if let Some(at) = find_sub(c.subs, row.sub) {
+        let Some(at) = find_sub(c.subs, sub) else {
+            continue
+        }
+        if whole {
+            c.subs[at].rows = list.new()
+            c.subs[at].ready = true
+        }
+        for row in rows {
             let mut kept: List[runner.SubRow] = list.new()
             for old in c.subs[at].rows {
                 if old.key != row.key {
@@ -458,7 +463,8 @@ fn apply(mut c: Client, version: u64, complete: List[u32], rows: List[runner.Sub
                 }
             }
             if let Some(_) = row.value {
-                list.push(mut kept, clone(row))
+                list.push(mut kept, runner.SubRow(sub: sub, key: clone(row.key), value: clone(
+                    row.value)))
             }
             c.subs[at].rows = take kept
         }
@@ -480,9 +486,8 @@ fn step(mut c: Client, want: Option[u64]) -> Step waits {
         return Gone
     }
     match wire_client.wait(c.conn) {
-        Got(Batch(version, take complete, take groups, take done, _)) => {
-            let rows = runner.publication_rows(take groups)
-            apply(mut c, version, complete, rows)
+        Got(Batch(version, take groups, take done, _)) => {
+            apply(mut c, version, groups)
             if let Some(p) = want {
                 for take d in take done {
                     let runner.Done(stream: stream, p: at, outcome: take outcome) = take d

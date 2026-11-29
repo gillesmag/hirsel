@@ -123,7 +123,7 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
         if (captured) captured.push({stream, p, args: args.slice()});
         else assert.deepEqual(args, new Uint8Array());
         const reply = slot === 3 ? recoveredPayload : payload;
-        emit({tag: 'Batch', values: [version, [], [], [{stream, p, outcome: {tag: 'Returned', value: reply}}], []]});
+        emit({tag: 'Batch', values: [version, [], [{stream, p, outcome: {tag: 'Returned', value: reply}}], []]});
       }
     },
     close() {},
@@ -343,7 +343,7 @@ const roomSocket = (): Socket => {
         if (frame.tag === 'Subscribe') {
           const [id, slot] = frame.values;
           assert.equal(slot, 2);
-          emit({tag: 'Batch', values: [1n, [id], [{sub: id, value: codec.Value2.encode({tag: 'Join'}), rows: []}], [], []]});
+          emit({tag: 'Batch', values: [1n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), []]}], [], []]});
         }
       }
     },

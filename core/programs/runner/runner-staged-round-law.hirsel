@@ -39,7 +39,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     fence_round(mut joined, Fenced(sessions: map.new()), a, mut rounds)
     let visible = latest.handle(rounds.round)
     let initial = at_base_generation(mut b, 1u64, 1u32, 1u64, failed_read_sub())
-    if list.len(owe_content_view(initial).complete) != 1u64 {
+    if list.len(owe_completes(owe_content_view(initial))) != 1u64 {
         return Error("initial subscription")
     }
     let before = option.unwrap(sub_at(b.subs, 1u64, 1u32)).charge
@@ -229,7 +229,7 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
     let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
     let version = match frame {
-        Batch(at, _, _, _, _) => at,
+        Batch(at, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
     let out = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
@@ -760,11 +760,10 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     }
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take reply_notice)))
     let out_frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-    let Batch(batch_at, dropped_subs, sub_groups, reply_rows, _) = view out_frame else {
+    let Batch(batch_at, sub_groups, reply_rows, _) = view out_frame else {
         return Error("L91 F5: expected Batch reply frame")
     }
-    if batch_at != v || list.len(dropped_subs) != 0u64 || list.len(sub_groups) != 0u64 || list.len(
-        reply_rows) != 1u64 {
+    if batch_at != v || list.len(sub_groups) != 0u64 || list.len(reply_rows) != 1u64 {
         return Error(
             "L91 F5: unchanged-version Release emitted a subscription frame or wrong reply count")
     }
@@ -782,7 +781,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     list.push(mut expected_rows, Done(stream: sid, p: 0u64, outcome: Returned(take reply_payload)))
     let expected_ws = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
     let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, list.new(),
-        list.new(), take expected_rows, list.new()), peer.work.state.packing))
+        take expected_rows, list.new()), peer.work.state.packing))
     if recorded_bytes != expected_bytes {
         return Error("L91 F5: socket bytes did not equal the reply-only frame")
     }

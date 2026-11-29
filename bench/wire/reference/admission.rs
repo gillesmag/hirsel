@@ -111,7 +111,7 @@ impl Calls {
 
     pub fn settle_at_delivery(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, _, d, _) | Frame::Reset(_, d, _) => d,
+            Frame::Batch(_, _, d, _) | Frame::Reset(_, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -132,7 +132,7 @@ impl Calls {
     /// Called when the writer takes the frame, before any socket await.
     pub fn hand_to_writer(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, _, d, _) | Frame::Reset(_, d, _) => d,
+            Frame::Batch(_, _, d, _) | Frame::Reset(_, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -169,7 +169,6 @@ mod tests {
         let mut frame = Frame::Batch(
             1,
             vec![],
-            vec![],
             vec![Done {
                 stream: stream(0),
                 p: 0,
@@ -186,7 +185,6 @@ mod tests {
             frame,
             Frame::Batch(
                 1,
-                vec![],
                 vec![],
                 vec![Done {
                     stream: stream(0),
@@ -226,7 +224,6 @@ mod tests {
         ));
         let mut frame = Frame::Batch(
             1,
-            vec![],
             vec![],
             vec![Done {
                 stream: stream(0),

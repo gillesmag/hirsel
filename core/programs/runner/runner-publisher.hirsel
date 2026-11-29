@@ -215,7 +215,6 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
     b.newest = Some(take committed)
     let mut fenced = Fenced(sessions: map.new())
     let mut owes = round(mut b, mut fenced)
-    event_projections(topics, mut b.subs, mut owes)
     let exact = apply_event_audience(topics, mut b.subs, mut owes, joined, take tail, at, staging)
     stage_room_grants(b.subs, mut joined, at)
     fence_round(mut joined, take fenced, at, mut rounds)
@@ -223,7 +222,6 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
     sweep_retiring(mut b.subs, mut joined, mut topics, event_forget)
     let mut repairs: List[Owe] = list.new()
     repair(mut b, mut joined, mut repairs)
-    event_projections(topics, mut b.subs, mut repairs)
     for take restored in repairs {
         let k = owe(mut owes, restored.session, at)
         merge_owe(mut owes[k], take restored)

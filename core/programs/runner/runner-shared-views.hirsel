@@ -269,11 +269,11 @@ fn repair_entry[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u
                     clear_due(mut b.subs, id)
                     if let Content(mut content) = owes[0u64].body {
                         content.rows = wire_rows(take materialized, sub)
-                        content.group_bytes = 4u64 + list.len(packed)
-                        list.push(mut content.groups, OwedGroup(sub: sub, payload: take packed))
+                        content.group_bytes = 8u64 + list.len(packed)
+                        list.push(mut content.groups, OwedGroup(sub: sub, complete: true,
+                            payload: take packed))
                         content.frame_limit = frame_limit
                         stamp_rows(mut content.generations, sub, generation)
-                        list.push(mut content.complete, sub)
                     }
                 },
                 Error(problem) => end_round_sub(mut b.subs, mut owes[0u64], id, generation, Refused(

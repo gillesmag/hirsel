@@ -201,11 +201,13 @@ fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
 fn sse_law_render_rows(to: Sender[WireEvent], at: u64, complete: bool, take rows: List[Row]) waits {
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, at)
-    if complete {
-        owe_law_push_complete(mut frames[index], 0u32)
+    let packed = if complete {
+        pack_complete(b"", rows)
+    } else {
+        pack_delta(false, b"", rows, list.new())
     }
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, payload: result.unwrap(pack_group(
-        b"", rows))))
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete,
+        payload: result.unwrap(take packed)))
     result.unwrap(channel.send(to, wire_event(FromRunner(update(at, Some(list.remove(mut frames,
         index)), list.new())))))
 }
@@ -734,9 +736,8 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     result.unwrap(channel.send(events, wire_event(JoinReady)))
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, 1u64)
-    owe_law_push_complete(mut frames[index], 0u32)
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, payload: arc.new(std.http.copy_bytes(
-        b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true, payload: arc.new(
+        std.http.copy_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
     result.unwrap(channel.send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
         mut frames, index)), list.new())))))
     result.unwrap(std.http_client.finish_request(mut client, 65536u64))
@@ -899,11 +900,14 @@ fn sse_law_fill_publisher(to: Sender[PubIn]) {
 fn sse_expiry_batch(events: Sender[WireEvent], version: u64, complete: bool) waits {
     let mut frames: List[Owe] = list.new()
     let index = owe(mut frames, 1u64, version)
-    if complete {
-        owe_law_push_complete(mut frames[index], 0u32)
+    // A complete is an empty value and no rows; a delta adds its empty occurrence list.
+    let payload = if complete {
+        b"\x00\x00\x00\x00\x00\x00\x00\x00"
+    } else {
+        b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     }
-    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, payload: arc.new(std.http.copy_bytes(
-        b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
+    owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: complete, payload: arc.new(
+        std.http.copy_bytes(payload))))
     let _ = channel.send(events, wire_event(FromRunner(update(version, Some(list.remove(mut frames,
         index)), list.new()))))
 }

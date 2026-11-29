@@ -35,8 +35,8 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
         let (to, completed): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
         let mut groups: List[Group] = list.new()
-        list.push(mut groups, Group(sub: 1u32, value: b"private-first-byte", rows: list.new()))
-        let private_frame = Batch(7u64, list.new(), take groups, list.new(), list.new())
+        list.push(mut groups, Complete(1u32, b"private-first-byte", list.new()))
+        let private_frame = Batch(7u64, take groups, list.new(), list.new())
         let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
         let job = WireWrite(source: EventPrefix(box.new(EventFrame(packet: take original,
             instances: take generations, check: take check))), cursor: 0u64, writer: box.new(
@@ -86,8 +86,8 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         }
         let codec: std.codec.Codec[Frame] = std.codec.of()
         match result.unwrap(std.codec.decode(codec, full)) {
-            Batch(7u64, _, items, _, _) if arm == 0u64 && items[0u64].value ==
-                b"private-first-byte" => (),
+            Batch(7u64, items, _, _) if arm == 0u64 && law_complete_value(items[0u64],
+                b"private-first-byte") => (),
             Reset(8u64, _, local) if arm != 0u64 && list.len(local) == 1u64 => {
                 if let LocalDone(id: 22u64, outcome: Returned(payload)) = local[0u64] {
                     if payload != b"owed" {
@@ -110,9 +110,9 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
     let mut body = empty_owe_content()
     let mut payload: Bytes = list.with_capacity(128u64)
     list.fill(mut payload, 128u64, 65u8)
-    let packed = result.unwrap(pack_group(payload, list.new()))
-    body.group_bytes = 4u64 + list.len(packed)
-    list.push(mut body.groups, OwedGroup(sub: sub, payload: take packed))
+    let packed = result.unwrap(pack_delta(true, payload, list.new(), list.new()))
+    body.group_bytes = 8u64 + list.len(packed)
+    list.push(mut body.groups, OwedGroup(sub: sub, complete: false, payload: take packed))
     list.push(mut body.generations, (sub, generation))
     let mut outcomes: List[DeliveryRow] = list.new()
     if let Some(id) = saved_call {

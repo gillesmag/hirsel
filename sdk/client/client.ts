@@ -13,8 +13,8 @@ import {applyBatchImages, stagePlainBatch, type CallOptions, type Change, type S
   type Subscription, type SubscriptionCodec} from './image.js';
 import {type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import {Subscriptions} from './subscriptions.js';
-import {EventDelivery, type DecodeEventGroup, type EventHandlers} from './event.js';
-export type {DecodeEventGroup, EventGap, EventHandlers, Occurrence} from './event.js';
+import {EventDelivery, type DecodePayload, type EventHandlers} from './event.js';
+export type {DecodePayload, EventGap, EventHandlers, Occurrence} from './event.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Draft, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
 import {canReconnect, credential, current, initialPhase, laneOwed, stableMs, step, type Action, type Event, type Phase} from './state.js';
@@ -290,7 +290,7 @@ export class Client implements EventTransport {
   }
   private openSocket(epoch: number): void {
     let socket: Socket;
-    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.5'); }
+    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, 'hirsel.6'); }
     catch { void this.run({tag: 'Transient', epoch}); return; }
     this.socket = socket; socket.binaryType = 'arraybuffer';
     socket.onopen = () => this.post({tag: 'SocketOpen', epoch});
@@ -351,7 +351,7 @@ export class Client implements EventTransport {
   }
   private async receive(frame: Update, epoch: number): Promise<void> {
     if (frame.tag === 'Batch') {
-      const [version, , , outcomes, local] = frame.values;
+      const [version, , outcomes, local] = frame.values;
       let batch: ReturnType<typeof stagePlainBatch>;
       try { batch = this.prepareBatch(this.subscriptions.entries, frame); }
       catch { await this.incompatible(1007); return; }
@@ -970,10 +970,10 @@ export class Client implements EventTransport {
     return this.subscriptions.subscribe(want, args, onChange, onEnd, decode);
   }
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
-    handlers: EventHandlers<P, V, Slots, Keys>, envelope: DecodeEventGroup<P>,
+    handlers: EventHandlers<P, V, Slots, Keys>, payload: DecodePayload<P>,
     codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
     if (resolveBinding(this.wants, this.kinds, want)?.kind !== 'event') throw new ClientError('UnknownEvent');
-    return this.subscriptions.subscribeEvent(want, topic, handlers, envelope, codec);
+    return this.subscriptions.subscribeEvent(want, topic, handlers, payload, codec);
   }
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M, V, Slots, Keys>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {

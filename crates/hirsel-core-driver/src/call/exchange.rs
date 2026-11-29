@@ -242,7 +242,7 @@ pub(super) fn exchange(
                 return Err(window_refused(values));
             }
             "Batch" | "Reset" if sent => {
-                let index = if tag == "Batch" { 3 } else { 1 };
+                let index = if tag == "Batch" { 2 } else { 1 };
                 let outcomes = &values[index + usize::from(local)];
                 if let Some(done) = outcomes.as_array().into_iter().flatten().find(|d| {
                     if local {

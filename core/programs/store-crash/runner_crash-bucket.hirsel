@@ -96,14 +96,15 @@ fn bucket_sim(key: Secret, c: Clock, n: Net, out: Stdout) -> Result[(), Exit] wa
 
 fn live_counter(cn: runner.wire_client.Conn, out: Stdout) -> u64 waits {
     runner.wire_client.send_frame(cn, Subscribe(1u32, 1u32, list.new(), None))
-    let Ok(Batch(_, complete, groups, outcomes, _)) = runner.wire_client.next(cn) else {
+    let Ok(Batch(_, groups, outcomes, _)) = runner.wire_client.next(cn) else {
         fail("L61: missing initial Batch")
     }
-    want(list.len(complete) == 1u64 && complete[0u64] == 1u32 && list.len(outcomes) == 0u64,
-        "L61: initial completion")
-    want(list.len(groups) == 1u64 && groups[0u64].sub == 1u32 && list.len(groups[0u64].rows) ==
-        0u64, "L61: initial value-only group")
-    let number = result.unwrap(std.codec.decode(std.codec.of_u64(), groups[0u64].value))
+    want(list.len(groups) == 1u64 && list.len(outcomes) == 0u64, "L61: initial completion")
+    let Complete(1u32, value, rows) = groups[0u64] else {
+        fail("L61: initial group is not the sub's Complete")
+    }
+    want(list.len(rows) == 0u64, "L61: initial value-only group")
+    let number = result.unwrap(std.codec.decode(std.codec.of_u64(), value))
     say(out, "SUBSCRIBED")
     number
 }
@@ -117,13 +118,15 @@ fn bump_once(cn: runner.wire_client.Conn, p: u64, observed: Option[(Stdout, u64)
     let mut replied: Option[(bool, u64)] = None
     loop {
         match runner.wire_client.next(cn) {
-            Ok(Batch(at, complete, groups, done, _)) => {
+            Ok(Batch(at, groups, done, _)) => {
                 if let Some((out, expected_count)) = observed {
                     if list.len(groups) != 0u64 {
-                        want(published == None && list.len(complete) == 0u64 && list.len(groups) ==
-                            1u64, "L61: expected one delta group")
-                        let group = view groups[0u64]
-                        want(group.sub == 1u32 && list.len(group.rows) == 0u64 && group.value ==
+                        want(published == None && list.len(groups) == 1u64,
+                            "L61: expected one delta group")
+                        let Delta(1u32, Some(value), rows, events) = groups[0u64] else {
+                            fail("L61: counter group is not the sub's Delta")
+                        }
+                        want(list.len(rows) == 0u64 && list.len(events) == 0u64 && value ==
                             u64_bytes(expected_count), "L61: counter group bytes")
                         published = Some(at)
                         let mut line = string.from("GROUP ")

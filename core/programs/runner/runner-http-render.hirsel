@@ -1,10 +1,13 @@
-/// The entry's codec value (an Event entry carries its event envelope) and encoded rows.
-/// Row keys omit the table prefix. A present zero-byte value is distinct from a deletion.
+/// The entry's codec value, encoded rows and encoded occurrences. A delta that leaves the
+/// value unchanged has `value` None. `events` is a codec `List[GroupEvent]`, absent on a
+/// complete. Row keys omit the table prefix. A present zero-byte value is distinct from a
+/// deletion.
 pub scoped type HttpRenderBatch {
     version: u64,
     complete: bool,
-    value: View[Bytes],
+    value: Option[View[Bytes]],
     rows: View[Bytes],
+    events: Option[View[Bytes]],
 }
 
 pub scoped type HttpRenderRow {
@@ -93,10 +96,23 @@ fn http_render_batch(renderer: Option[View[HttpRenderer]], mut image: Bytes, pla
         return Error(LengthOverflow)
     }
     let available = selected.allowance - charged
-    let mut cursor = 0u64
-    let value = http_counted_span(payload, mut cursor) ?=> |_| Binary(Invalid(0u64))
-    let batch = HttpRenderBatch(version: at, complete, value: list.slice(payload, value.start,
-        value.end), rows: list.slice(payload, cursor, list.len(payload)))
+    let head = http_group_head(payload, complete) ?=> |_| Binary(Invalid(0u64))
+    let mut cursor = head.rows_at
+    let row_count: u64 = int.widen(std.codec.take_u32(payload, mut cursor) ?=> Binary)
+    for _ in 0u64 .. row_count {
+        let _ = http_envelope_row(payload, mut cursor) ?=> |_| Binary(Invalid(0u64))
+    }
+    let value: Option[View[Bytes]] = match head.value {
+        Some(span) => Some(list.slice(payload, span.start, span.end)),
+        None => None,
+    }
+    let events: Option[View[Bytes]] = if complete {
+        None
+    } else {
+        Some(list.slice(payload, cursor, list.len(payload)))
+    }
+    let batch = HttpRenderBatch(version: at, complete, value, rows: list.slice(payload,
+        head.rows_at, cursor), events)
     let ran = bound bytes available {
         isolate(scoped fn() -> Result[HttpRendered, core.OutOfTime] {
             bound steps selected.steps {

@@ -858,7 +858,7 @@ fn wire_offer_taken[G: send](mut s: WireSession[G], work: WireWork) {
         return
     }
     for o in work.state.output {
-        if wire_carries_complete(o.frame) {
+        if wire_carries_complete(o.frame, o.tapes) {
             return
         }
     }
@@ -872,11 +872,21 @@ fn wire_offer_taken[G: send](mut s: WireSession[G], work: WireWork) {
     let _ = channel.try_send(wire_publisher(s), PubIn(e: Drained))
 }
 
-fn wire_carries_complete(f: Frame) -> bool {
-    match f {
-        Batch(_, complete, _, _, _) => list.len(complete) != 0u64,
-        _ => false
+// A queued Batch holds its groups as tapes until the frame is chosen for sending.
+fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool {
+    for tape in tapes {
+        if tape.complete {
+            return true
+        }
     }
+    if let Batch(_, groups, _, _) = f {
+        for group in groups {
+            if let Complete(..) = group {
+                return true
+            }
+        }
+    }
+    false
 }
 
 fn wire_open_after_flush[G: send](mut s: WireSession[G]) {

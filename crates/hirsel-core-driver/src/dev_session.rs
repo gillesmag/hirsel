@@ -115,7 +115,7 @@ impl Session {
         match frame["tag"].as_str() {
             Some("Batch" | "Reset") => {
                 self.version = values[0].as_u64().ok_or("missing batch version")?;
-                let index = if frame["tag"] == "Batch" { 3 } else { 1 };
+                let index = if frame["tag"] == "Batch" { 2 } else { 1 };
                 for done in values[index].as_array().into_iter().flatten() {
                     if let Some(key) = stored_key(done) {
                         self.pending.remove(&key);
@@ -148,7 +148,7 @@ impl Session {
         send(
             client,
             codec,
-            &json!({"tag":"Batch", "values":[self.version, [], [], done, local]}),
+            &json!({"tag":"Batch", "values":[self.version, [], done, local]}),
         )
     }
 

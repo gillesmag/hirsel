@@ -465,12 +465,7 @@ pub struct Row {
     pub value: Option<Vec<u8>>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Group {
-    pub sub: u32,
-    pub value: Vec<u8>,
-    pub rows: Vec<Row>,
-}
+pub use super::group::{Group, GroupEvent};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyedDone {
@@ -519,7 +514,6 @@ pub enum Frame {
     Placed(Entry),
     Batch {
         version: u64,
-        complete: Vec<u32>,
         groups: Vec<Group>,
         outcomes: Vec<KeyedDone>,
         local: Vec<LocalDone>,
@@ -643,22 +637,43 @@ impl Frame {
             }
             Self::Batch {
                 version,
-                complete,
                 groups,
                 outcomes,
                 local,
             } => {
                 w.put_u32(6);
                 w.put_u64(*version);
-                w.put_list(complete, |w, &s| w.put_u32(s));
                 w.put_list(groups, |w, g| {
-                    w.put_u32(g.sub);
-                    w.put_bytes(&g.value);
-                    w.put_list(&g.rows, |w, row| {
-                        w.put_u16(row.slot);
-                        w.put_bytes(&row.key);
-                        w.put_option(row.value.as_ref(), |w, v| w.put_bytes(v));
-                    });
+                    let put_rows = |w: &mut Writer, rows: &[Row]| {
+                        w.put_list(rows, |w, row| {
+                            w.put_u16(row.slot);
+                            w.put_bytes(&row.key);
+                            w.put_option(row.value.as_ref(), |w, v| w.put_bytes(v));
+                        });
+                    };
+                    match g {
+                        Group::Complete { sub, value, rows } => {
+                            w.put_u32(0);
+                            w.put_u32(*sub);
+                            w.put_bytes(value);
+                            put_rows(w, rows);
+                        }
+                        Group::Delta {
+                            sub,
+                            value,
+                            rows,
+                            events,
+                        } => {
+                            w.put_u32(1);
+                            w.put_u32(*sub);
+                            w.put_option(value.as_ref(), |w, v| w.put_bytes(v));
+                            put_rows(w, rows);
+                            w.put_list(events, |w, e| {
+                                w.put_u32(e.order);
+                                w.put_bytes(&e.payload);
+                            });
+                        }
+                    }
                 });
                 w.put_list(outcomes, |w, d| {
                     w.put_u64(d.stream.t);
@@ -820,10 +835,14 @@ impl Frame {
             }
             6 => {
                 let version = r.take_u64()?;
-                let complete = r.take_list(|r| r.take_u32())?;
                 let groups = r.take_list(|r| {
+                    let tag = r.take_u32()?;
                     let sub = r.take_u32()?;
-                    let value = r.take_bytes()?;
+                    let value = match tag {
+                        0 => Some(r.take_bytes()?),
+                        1 => r.take_option(|r| r.take_bytes())?,
+                        _ => return Err(DecodeErr("invalid group tag")),
+                    };
                     let rows = r.take_list(|r| {
                         Ok(Row {
                             slot: r.take_u16()?,
@@ -831,12 +850,24 @@ impl Frame {
                             value: r.take_option(|r| r.take_bytes())?,
                         })
                     })?;
-                    Ok(Group { sub, value, rows })
+                    match (tag, value) {
+                        (0, Some(value)) => Ok(Group::Complete { sub, value, rows }),
+                        (_, value) => Ok(Group::Delta {
+                            sub,
+                            value,
+                            rows,
+                            events: r.take_list(|r| {
+                                Ok(GroupEvent {
+                                    order: r.take_u32()?,
+                                    payload: r.take_bytes()?,
+                                })
+                            })?,
+                        }),
+                    }
                 })?;
                 let outcomes = r.take_list(decode_keyed_done)?;
                 Self::Batch {
                     version,
-                    complete,
                     groups,
                     outcomes,
                     local: r.take_list(decode_local_done)?,

@@ -197,7 +197,6 @@ mod tests {
                 epoch: 1,
                 frame: Frame::Batch {
                     version: 1,
-                    complete: vec![],
                     groups: vec![],
                     outcomes: vec![],
                     local: vec![],

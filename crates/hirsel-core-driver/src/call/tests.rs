@@ -99,7 +99,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     assert_eq!(attempt(&["--label", "x"]), "missing --n u64");
 }
 
-/// One `exchange` against a scripted hirsel.5 server that grants one call and
+/// One `exchange` against a scripted hirsel.6 server that grants one call and
 /// `grant` bytes, places the entry, then ends its side. Returns the client's
 /// error, the demand in its Hello (calls, bytes, head) and the length of each
 /// message it sent after the Hello.
@@ -137,7 +137,7 @@ fn call_under_grant(local: bool, grant: u64) -> (Value, (u32, u64, u32), Vec<usi
         let accept = base64(&sha1(
             format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
         ));
-        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n").unwrap();
+        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.6\r\n\r\n").unwrap();
         let hello = message(&mut stream).unwrap();
         let want = &hello[hello.len() - 16..];
         let demand = (

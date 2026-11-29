@@ -53,12 +53,6 @@ pub type Row: codec + send {
     value: Option[Bytes]
 }
 
-pub type Group: codec + send {
-    sub: u32,
-    value: Bytes,
-    rows: List[Row]
-}
-
 pub type RegisterError: shareable + cross = Full(Capacity) | AlreadyRegistered(Bytes) | Bounds
     | RoomBounds | InvalidBinding(BindError) | Diverged(u64)
 
@@ -2566,9 +2560,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         let (has_content, handing) = match next.body {
             Reset(_) => (true, 0u64),
             Exact(_) => fail("runner: round already offered"),
-            Content(content) => (list.len(content.complete) > 0u64 || list.len(content.rows) >
-                0u64 || list.len(content.groups) > 0u64 || list.len(content.ended) > 0u64, list.len(
-                content.complete)),
+            Content(content) => (list.len(content.rows) > 0u64 || list.len(content.groups) > 0u64 ||
+                list.len(content.ended) > 0u64, list.len(owe_completes(content))),
         }
         if !has_content && list.len(rows) == 0u64 {
             i += 1u64
@@ -2914,8 +2907,8 @@ fn hand(to: Sender[Down], take o: Owe, mut dropped: List[u32], take outcomes: Li
             let _ = channel.send(to, KeyedReset(v, take outcomes))
         },
         Content(take owed) => {
-            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) =
-                take owed
+            let complete = owe_completes(owed)
+            let OweContent(rows: take rows, ended: take ended, ..) = take owed
             for sub in complete {
                 forgive(mut dropped, sub)
             }
@@ -3046,8 +3039,8 @@ fn apply(mut c: Client, take o: Owe) -> bool {
             true
         },
         Content(take owed) => {
-            let OweContent(complete: take complete, rows: take rows, ended: take ended, ..) =
-                take owed
+            let complete = owe_completes(owed)
+            let OweContent(rows: take rows, ended: take ended, ..) = take owed
             for sub in complete {
                 drop_cache(mut c, who, sub)
                 list.push(mut c.caches, Cached(who: who, sub: sub, rows: map.new()))

@@ -1,4 +1,4 @@
-import type {Frame, Group, SlotRow, SubscriptionEnd, Want} from './wire.js';
+import type {Frame, Group, GroupEvent, SlotRow, SubscriptionEnd, Want} from './wire.js';
 import type {EventFeed} from './event.js';
 
 export type Access<T> = {tag: 'Pending' | 'Ended'} | {tag: 'Ready'; value: T};
@@ -99,7 +99,7 @@ export interface ImageState { server?: Image; image?: Image }
 export type BatchFrame = Extract<Frame, {tag: 'Batch'}>;
 type Notify = (callback: () => void) => void;
 export interface StagedBatch {
-  staged: Map<Sub, ReturnType<typeof stageImage>>;
+  staged: Map<Sub, ReturnType<typeof stageImageValue>>;
   dispatch(publish: (notify?: Notify) => void, onBatch: () => void): void;
 }
 
@@ -108,18 +108,42 @@ function publishBatch(publish: () => void, onBatch: () => void): void {
   onBatch();
 }
 
+// One sub's groups in a Batch as a single image step. `first` is false when the sub's
+// first group is a Delta, which needs an image to change.
+export interface GroupStep {
+  sub: number; first: boolean; replaced: boolean; value: Uint8Array | undefined; rows: SlotRow[]; events: GroupEvent[];
+}
+
+// Groups apply in wire order. A Complete discards the value and rows that earlier groups
+// of its sub carried and keeps their events; a later Delta's rows follow the earlier rows.
+export function foldGroups(groups: readonly Group[]): Map<number, GroupStep> {
+  const steps = new Map<number, GroupStep>();
+  for (const group of groups) {
+    const sub = group.values[0];
+    const prior = steps.get(sub);
+    if (group.tag === 'Complete') {
+      steps.set(sub, {sub, first: !prior || prior.first, replaced: true, value: group.values[1],
+        rows: group.values[2], events: prior?.events ?? []});
+      continue;
+    }
+    const [, value, rows, events] = group.values;
+    const bytes = value.tag === 'Some' ? value.value : undefined;
+    if (!prior) steps.set(sub, {sub, first: false, replaced: false, value: bytes, rows, events});
+    else steps.set(sub, {...prior, value: bytes ?? prior.value, rows: [...prior.rows, ...rows],
+      events: [...prior.events, ...events]});
+  }
+  return steps;
+}
+
 export function stagePlainBatch(subscriptions: Iterable<Sub>, frame: BatchFrame): StagedBatch | undefined {
-  const [, complete, groups] = frame.values;
-  const indexed = new Map(groups.map(group => [group.sub, group]));
-  const completing = new Set(complete);
-  const staged = new Map<Sub, ReturnType<typeof stageImage>>();
+  const steps = foldGroups(frame.values[1]);
+  const staged: StagedBatch['staged'] = new Map();
   for (const sub of subscriptions) {
     if (sub.id === undefined) continue;
-    const replace = completing.has(sub.id);
-    const group = indexed.get(sub.id);
-    if (!group && !replace) continue;
-    if (!group || (!replace && !sub.server)) return undefined;
-    staged.set(sub, stageImage(sub.codec, sub.server, group, replace));
+    const step = steps.get(sub.id);
+    if (!step) continue;
+    if ((!step.first && !sub.server) || step.events.length !== 0) return undefined;
+    staged.set(sub, stageImageValue(sub.codec, sub.server, step, step.replaced, step.value));
   }
   return {staged, dispatch: publishBatch};
 }
@@ -156,14 +180,8 @@ export function freezeDecoded(value: unknown): unknown {
   return value;
 }
 
-export function stageImage(codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>,
-  image: Image | undefined, group: Group, replaced: boolean) {
-  const bytes = replaced || group.value.length > 0 ? group.value : undefined;
-  return stageImageValue(codec, image, group, replaced, bytes);
-}
-
 export function stageImageValue(codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>,
-  image: Image | undefined, group: Pick<Group, 'sub' | 'rows'>, replaced: boolean, bytes: Uint8Array | undefined) {
+  image: Image | undefined, group: {sub: number; rows: readonly SlotRow[]}, replaced: boolean, bytes: Uint8Array | undefined) {
   const value = bytes !== undefined && (!image || !equal(image.value.raw, bytes))
     ? {raw: bytes, decoded: freezeDecoded(codec.value(bytes))} : undefined;
   const slots = new Map<PropertyKey, SlotEdits>();
@@ -221,7 +239,7 @@ export function slotEdits(slots: ImageEdits['slots'], slot: PropertyKey): SlotEd
   return edits;
 }
 
-export function commitVisible(sub: ImageState, serverEdit?: ReturnType<typeof stageImage>,
+export function commitVisible(sub: ImageState, serverEdit?: ReturnType<typeof stageImageValue>,
   prior?: ImageEdits, next?: ImageEdits): ImageChange | undefined {
   const {image, server} = sub;
   if (!server) return;

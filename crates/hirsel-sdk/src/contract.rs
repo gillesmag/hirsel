@@ -113,15 +113,14 @@ impl ClientSchema {
         let verdict = sum!(defs, "FateOutcome", "Runner"[outcome, u64_ty], "LocallyUnknown"[],
             "LocalRefusal"[json!([13])]);
         let fate = record!(defs, "Fate", "intent":bytes, "outcome":verdict);
-        let event = record!(defs, "Occurrence", "sub":u32_ty, "order":u32_ty, "payload":bytes);
         let recovery =
             record!(defs, "RecoveryIdentity", "scope":scope, "intent":bytes, "position":position);
         let capacity =
             record!(defs, "CapacityEnd", "required":budget, "hard":budget, "owed":list(&recovery));
         let reason = sum!(defs, "EndReason", "Subscription"[u32_ty, outcome], "Closed"[], "Capacity"[capacity],
             "CapabilityUnavailable"[capability], "Malformed"[], "Fenced"[], "StorageUnavailable"[]);
-        let batch = record!(defs, "PublishedBatch", "version":option(&u64_ty), "complete":list(&u32_ty),
-            "groups":list(&group), "events":list(&event), "fates":list(&fate));
+        let batch = record!(defs, "PublishedBatch", "version":option(&u64_ty), "groups":list(&group),
+            "fates":list(&fate));
         let gap = record!(defs, "PublishedGap", "after":option(&u64_ty), "handles":list(&u32_ty), "fates":list(&fate));
         let ended = record!(defs, "PublishedEnd", "reason":reason, "fates":list(&fate));
         let publication = sum!(

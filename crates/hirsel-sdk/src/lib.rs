@@ -613,19 +613,12 @@ fn generate_with_frame(
                 let payload_name = format!("Payload{i}");
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
-                js.push_str(&format!(
-                    "export const EventGroup{i} = makeEventGroup({}, {}, {}, {});\n",
-                    query.value.root,
-                    json!(query.value.definitions),
-                    payload.root,
-                    json!(payload.definitions),
-                ));
                 entries.push_str(&format!(
-                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},bytes => codec.EventGroup{i}(bytes,true));\n",
+                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},bytes => bytes.slice());\n",
                     at("subscribe")
                 ));
                 entries.push_str(&format!(
-                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},codec.EventGroup{i},{decode});\n",
+                    "{} = (topic,handlers) => client.subscribeEvent(want[{i}],codec.{arg_name}.encode(topic),handlers ?? {{}},codec.{payload_name}.decode,{decode});\n",
                     at("subscribeDecoded")
                 ));
                 subscriptions.insert(path, format!(
@@ -693,9 +686,6 @@ fn generate_with_frame(
     };
 }
 "#);
-    }
-    if has_events {
-        js.push_str(include_str!("sdk_event.js"));
     }
     let (transport, event_import, event_kind) = if has_events {
         ("EventTransport", ", EventHandlers", " | 'event'")

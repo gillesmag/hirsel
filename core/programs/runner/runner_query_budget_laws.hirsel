@@ -50,7 +50,7 @@ fn budget_board(db: store.Db, h: Qh, base: store.Snapshot, bytes_limit: u64, ste
 }
 
 fn budget_complete(owing: Owe) -> bool {
-    !owe_is_reset(owing) && list.len(owe_content_view(owing).complete) == 1 && list.len(
+    !owe_is_reset(owing) && list.len(owe_completes(owe_content_view(owing))) == 1 && list.len(
         owe_content_view(owing).ended) == 0
 }
 
@@ -188,8 +188,8 @@ fn budget_projection_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u6
     }
     let stopped = at_base(mut b, 1, 7, take key, budget_arguments(input))
     if !budget_ended(stopped, 7, steps, byte_limit) || list.len(owe_content_view(stopped).rows) !=
-        0 || list.len(owe_content_view(stopped).complete) != 0 || !ended_entry(b.subs, SubId(who: 1,
-        sub: 7, serial: 0)) {
+        0 || list.len(owe_completes(owe_content_view(stopped))) != 0 || !ended_entry(b.subs, SubId(
+        who: 1, sub: 7, serial: 0)) {
         return false
     }
     b.reads = publisher_reads()
@@ -219,7 +219,7 @@ fn budget_run_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> b
     let mut b = take prepared
     let stopped = at_base(mut b, 1, 7, take key, budget_arguments(input))
     if !budget_ended(stopped, 7, steps, false) || list.len(owe_content_view(stopped).rows) != 0 ||
-        list.len(owe_content_view(stopped).complete) != 0 {
+        list.len(owe_completes(owe_content_view(stopped))) != 0 {
         return false
     }
     let mut fenced = Fenced(sessions: map.new())

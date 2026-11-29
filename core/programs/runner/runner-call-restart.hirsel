@@ -591,7 +591,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     wire_client.send_frame(connection, runner.single_call(connection.stream, 0u64, wire_client.slot(
         client_keys(), k_write()), 1000u32, u64_arg(43u64)))
     match wire_client.next(connection) {
-        Ok(Batch(_, _, _, done, _)) => {
+        Ok(Batch(_, _, done, _)) => {
             want(list.len(done) == 1u64 && done[0u64].p == 0u64, "lag: wrong outcome count")
             if let Returned(_) = done[0u64].outcome {} else {
                 fail("lag: send refused before admission closed")
@@ -717,7 +717,7 @@ fn ping_call(client: wire_client.Conn, ping_keys: List[Bytes], key: Bytes, posit
         ping_keys, key), 1000u32, u64_arg(arg)))
     loop {
         match wire_client.next(client) {
-            Ok(Batch(_, _, _, done, _)) => for item in done {
+            Ok(Batch(_, _, done, _)) => for item in done {
                 if item.p == position {
                     let Returned(raw) = view item.outcome else {
                         fail("stop: call not returned")

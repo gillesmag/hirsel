@@ -438,29 +438,34 @@ fn corpus_down(mut t: Tape, c: Corpus, mut p: CorpusPeer) -> runner.Frame waits 
     string.push(mut line, corpus_frame_hex(f))
     string.push(mut line, "\"")
     match f {
-        Batch(v, complete, groups, outcomes, _) => {
+        Batch(v, groups, outcomes, _) => {
             want(v >= p.version, "corpus: a frame version went back (rule 9)")
             p.version = v
             string.push(mut line, ",\"unit\":\"batch\",\"version\":")
             string.push_u64(mut line, v)
             string.push(mut line, ",\"cuts\":[")
             let mut touched: List[u32] = list.new()
+            let mut complete: List[u32] = list.new()
             for g in groups {
-                let Some(i) = corpus_sub_slot(p, g.sub) else {
+                let (sub, whole, rows) = match g {
+                    Complete(sub, _, rows) => (sub, true, rows),
+                    Delta(sub, _, rows, _) => (sub, false, rows),
+                }
+                let Some(i) = corpus_sub_slot(p, sub) else {
                     fail("corpus: content for a subscription the case does not hold")
                 }
-                if corpus_has(complete, g.sub) && !corpus_has(touched, g.sub) {
+                if whole {
                     p.subs[i].image = list.new()
+                    if !corpus_has(complete, sub) {
+                        list.push(mut complete, sub)
+                    }
                 }
-                for row in g.rows {
+                for row in rows {
                     corpus_apply_row(mut p.subs[i].image, row.key, row.value)
                 }
-                if !corpus_has(touched, g.sub) {
-                    list.push(mut touched, g.sub)
+                if !corpus_has(touched, sub) {
+                    list.push(mut touched, sub)
                 }
-            }
-            for id in complete {
-                want(corpus_has(touched, id), "corpus: a complete ID without its group")
             }
             let at = if list.len(touched) == 0u64 {
                 0u64
@@ -532,8 +537,16 @@ fn corpus_down(mut t: Tape, c: Corpus, mut p: CorpusPeer) -> runner.Frame waits 
 fn corpus_batch_shape(f: runner.Frame, version: u64, groups_count: u64, completes: u64,
     replies: u64) -> bool {
     match f {
-        Batch(v, complete, groups, outcomes, _) => v == version && list.len(groups) ==
-            groups_count && list.len(complete) == completes && list.len(outcomes) == replies,
+        Batch(v, groups, outcomes, _) => {
+            let mut whole = 0u64
+            for g in groups {
+                if let Complete(_, _, _) = g {
+                    whole += 1u64
+                }
+            }
+            v == version && list.len(groups) == groups_count && whole == completes && list.len(
+                outcomes) == replies
+        },
         _ => false,
     }
 }
@@ -632,7 +645,7 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     loop {
         match corpus_down(mut t, c, mut a) {
             Reset(_, _, _) => break,
-            Batch(_, _, _, _, _) => {
+            Batch(_, _, _, _) => {
                 deltas += 1u64
             },
             _ => fail("stalled: only updates precede the Reset"),

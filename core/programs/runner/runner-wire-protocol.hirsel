@@ -29,10 +29,9 @@ pub type LocalDone: codec + send {
 pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Call(List[CallItem],
     List[LocalItem]) | Subscribe(u32, u32, Bytes, Option[Bytes]) | Unsubscribe(u32) | Welcome(
     Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64) | Placed(Entry) | Batch(u64,
-    List[u32], List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[
-    Done], List[LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[
-    Part]) | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32,
-    u32)
+    List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[Done], List[
+    LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
+    | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32, u32)
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
@@ -42,7 +41,7 @@ pub const LOCAL_ITEM_HEADER_BYTES: u64 = 20u64
 
 const WIRE_FRAME_MAX: u64 = 262144u64
 
-const BATCH_HEADER_BYTES: u64 = 28u64
+const BATCH_HEADER_BYTES: u64 = 24u64
 
 pub const WIRE_FRAME_FLOOR: u64 = DONE_FRAME_RESERVE + BATCH_HEADER_BYTES
 
@@ -176,8 +175,8 @@ fn wire_output_size(f: Frame) -> u64 {
         Placed(Ready(_)) => 12u64,
         Placed(Resolve(_, args)) => 16u64 + list.len(args),
         Placed(Gone) => 8u64,
-        Batch(_, complete, groups, done, local) => BATCH_HEADER_BYTES + 4u64 * list.len(complete) +
-            wire_groups_size(groups) + wire_done_bytes(done) + wire_local_done_bytes(local),
+        Batch(_, groups, done, local) => BATCH_HEADER_BYTES + wire_groups_size(groups) +
+            wire_done_bytes(done) + wire_local_done_bytes(local),
         Reset(_, done, local) => RESET_HEADER_BYTES + wire_done_bytes(done) + wire_local_done_bytes(
             local),
         Ended(_, o) => 8u64 + wire_done_size(o) - DONE_POSITION_BYTES,
@@ -204,7 +203,10 @@ fn wire_output_size(f: Frame) -> u64 {
 pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
     let mut output: List[SubRow] = list.new()
     for take group in groups {
-        let Group(sub: sub, rows: take members, ..) = take group
+        let (sub, take members) = match take group {
+            Complete(sub, _, take rows) => (sub, take rows),
+            Delta(sub, _, take rows, _) => (sub, take rows),
+        }
         for take row in members {
             let Row(key: take key, value: take value, ..) = take row
             list.push(mut output, SubRow(sub: sub, key: take key, value: take value))
@@ -213,30 +215,79 @@ pub fn publication_rows(take groups: List[Group]) -> List[SubRow] {
     take output
 }
 
+// The subs whose image a Batch replaces from empty, in wire order.
+pub fn complete_subs(groups: List[Group]) -> List[u32] {
+    let mut complete: List[u32] = list.new()
+    for group in groups {
+        if let Complete(sub, _, _) = group {
+            list.push(mut complete, sub)
+        }
+    }
+    take complete
+}
+
 fn unpack_group(packed: OwedGroup) -> Group {
-    let payload_codec: std.codec.Codec[(Bytes, List[Row])] = std.codec.of()
-    let (take value, take rows) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
-    Group(sub: packed.sub, value: take value, rows: take rows)
+    if packed.complete {
+        let payload_codec: std.codec.Codec[(Bytes, List[Row])] = std.codec.of()
+        let (take value, take rows) = result.unwrap(std.codec.decode(payload_codec, packed.payload))
+        return Complete(packed.sub, take value, take rows)
+    }
+    let payload_codec: std.codec.Codec[(Option[Bytes], List[Row], List[GroupEvent])] =
+        std.codec.of()
+    let (take value, take rows, take events) = result.unwrap(std.codec.decode(payload_codec,
+        packed.payload))
+    Delta(packed.sub, take value, take rows, take events)
+}
+
+fn wire_group_size(group: Group) -> u64 {
+    match group {
+        Complete(_, value, rows) => 16u64 + slot_payload_size(list.len(value), rows),
+        Delta(_, value, rows, events) => {
+            let mut size = 20u64 + slot_payload_size(wire_optional_bytes(value), rows)
+            for occurrence in events {
+                size += 8u64 + list.len(occurrence.payload)
+            }
+            size
+        },
+    }
 }
 
 fn wire_groups_size(groups: List[Group]) -> u64 {
     let mut total = 0u64
     for group in groups {
-        total += 12u64 + slot_payload_size(list.len(group.value), group.rows)
+        total += wire_group_size(group)
     }
     total
 }
 
+fn retained_rows_charge(rows: List[Row]) -> u64 {
+    let mut room_needed = wire_round(58u64 * list.capacity(rows))
+    for row in rows {
+        room_needed += wire_round(list.capacity(row.key))
+        if let Some(value) = row.value {
+            room_needed += wire_round(list.capacity(value))
+        }
+    }
+    room_needed
+}
+
 fn retained_groups_charge(groups: List[Group]) -> u64 {
-    let mut room_needed = wire_round(52u64 * list.capacity(groups))
+    let mut room_needed = wire_round(64u64 * list.capacity(groups))
     for group in groups {
-        room_needed += wire_round(list.capacity(group.value)) + wire_round(58u64 * list.capacity(
-            group.rows))
-        for row in group.rows {
-            room_needed += wire_round(list.capacity(row.key))
-            if let Some(value) = row.value {
-                room_needed += wire_round(list.capacity(value))
-            }
+        match group {
+            Complete(_, value, rows) => {
+                room_needed += wire_round(list.capacity(value)) + retained_rows_charge(rows)
+            },
+            Delta(_, value, rows, events) => {
+                if let Some(changed) = value {
+                    room_needed += wire_round(list.capacity(changed))
+                }
+                room_needed += retained_rows_charge(rows) + wire_round(32u64 * list.capacity(
+                    events))
+                for occurrence in events {
+                    room_needed += wire_round(list.capacity(occurrence.payload))
+                }
+            },
         }
     }
     std.order.max(room_needed, wire_groups_size(groups))
@@ -245,7 +296,7 @@ fn retained_groups_charge(groups: List[Group]) -> u64 {
 fn cached_groups_size(packed: List[OwedGroup]) -> u64 {
     let mut total = 0u64
     for group in packed {
-        total += 4u64 + list.len(group.payload)
+        total += owed_group_size(group)
     }
     total
 }
@@ -262,14 +313,14 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
     if list.len(tapes) == 0u64 {
         return take frame
     }
-    let Batch(version, take complete, _, take done, take local) = take frame else {
+    let Batch(version, _, take done, take local) = take frame else {
         fail("runner: group tapes outside Batch")
     }
     let mut groups: List[Group] = list.with_capacity(list.len(tapes))
     for group in tapes {
         list.push(mut groups, unpack_group(group))
     }
-    Batch(version, take complete, take groups, take done, take local)
+    Batch(version, take groups, take done, take local)
 }
 
 fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[
@@ -277,17 +328,20 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
-    let Batch(version, complete, _, done, local) = view frame else {
+    let Batch(version, _, done, local) = view frame else {
         fail("runner: group tapes outside Batch")
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
     std.wsock.try_encode_parts(out, size, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
         std.codec.put_u32(6u32, mut bytes_out)
         std.codec.put_u64(version, mut bytes_out)
-        let ids: std.codec.Codec[List[u32]] = std.codec.of_list()
-        std.codec.encode(ids, complete, mut bytes_out) ?=> |_| 1011u16
         std.codec.put_u32(int.truncate(list.len(tapes)), mut bytes_out)
         for group in tapes {
+            std.codec.put_u32(if group.complete {
+                0u32
+            } else {
+                1u32
+            }, mut bytes_out)
             std.codec.put_u32(group.sub, mut bytes_out)
             list.append(mut bytes_out, group.payload)
         }
@@ -304,27 +358,23 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
     let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed,
         marks: take marks, generations: take generations, external: external, check: check) =
         take output
-    let Batch(version, take ids, take groups, take done, take local) = take frame else {
+    let Batch(version, take groups, take done, take local) = take frame else {
         return None
     }
-    let mut complete = take ids
-    filter_content(mut complete, stamps, present, fn(sub: u32) -> u32 {
-        sub
-    })
     let mut held = take groups
     filter_content(mut held, stamps, present, fn(group: Group) -> u32 {
-        group.sub
+        group_sub(group)
     })
     let mut tapes = take packed
     filter_content(mut tapes, stamps, present, fn(group: OwedGroup) -> u32 {
         group.sub
     })
-    let content = list.len(complete) != 0u64 || list.len(held) != 0u64 || list.len(tapes) != 0u64
+    let content = list.len(held) != 0u64 || list.len(tapes) != 0u64
     if !content && list.len(done) == 0u64 && list.len(packed_rows) == 0u64 && list.len(local) ==
         0u64 {
         return None
     }
-    Some(WireOutput(frame: Batch(version, take complete, take held, take done, take local),
+    Some(WireOutput(frame: Batch(version, take held, take done, take local),
         encoded: take packed_rows, tapes: take tapes, marks: take marks,
         generations: take generations, external: external, check: if content {
         check

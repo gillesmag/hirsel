@@ -23,12 +23,12 @@ pub struct Client {
     pub board_slot: u32,
     /// The one stream this principal's calls use. A reconnect that resends a call keeps it.
     pub stream: StreamId,
-    /// `complete`s that replaced a live image: the publisher's repairs (RUNNER-SPEC §3 "Repair").
+    /// `Complete`s that replaced a live image: the publisher's repairs (RUNNER-SPEC §3 "Repair").
     pub repairs: usize,
     resubscribes: usize,
     subscribed: bool,
     sub: u32,
-    /// The current subscription's first `complete` has not arrived.
+    /// The current subscription's first `Complete` has not arrived.
     pending: bool,
     window: Window,
     /// Frames read while waiting for call credit, in wire order.
@@ -65,7 +65,7 @@ impl Client {
         let mut request = url.into_client_request()?;
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "hirsel.5".parse()?);
+            .insert("Sec-WebSocket-Protocol", "hirsel.6".parse()?);
         let (mut socket, _) = tokio_tungstenite::connect_async_with_config(
             request,
             Some(crate::websocket_config()),
@@ -157,14 +157,12 @@ impl Client {
     pub async fn snapshot(&mut self) -> Result<usize> {
         self.subscribe().await?;
         loop {
-            if let Frame::Batch(_, complete, rows, ..) = self.receive().await?
-                && complete.contains(&self.sub)
+            if let Frame::Batch(_, groups, ..) = self.receive().await?
+                && let Some(whole) = groups.iter().rev().find(
+                    |group| matches!(group, codec::Group::Complete(sub, ..) if *sub == self.sub),
+                )
             {
-                return Ok(rows
-                    .iter()
-                    .filter(|group| group.sub == self.sub)
-                    .map(|group| group.rows.len())
-                    .sum());
+                return Ok(whole.rows().len());
             }
         }
     }
@@ -182,12 +180,12 @@ impl Client {
             },
         };
         match &frame {
-            Frame::Batch(version, complete, rows, ..) => {
+            Frame::Batch(version, groups, ..) => {
                 if *version < self.version {
                     return Err("session version decreased".into());
                 }
                 self.version = *version;
-                if apply_batch(&mut self.image, &mut self.pending, self.sub, complete, rows)? {
+                if apply_batch(&mut self.image, &mut self.pending, self.sub, groups)? {
                     self.repairs += 1;
                 }
             }
@@ -285,43 +283,45 @@ impl Client {
     }
 }
 
-/// WIRE §3: every `complete` naming the subscription replaces its image from empty, the
-/// first one and each repair alike, so a key absent from it is gone. Other rows apply to the
-/// image. Returns whether a `complete` replaced an image the subscription had already completed.
+/// WIRE §3: groups apply in wire order. Every `Complete` for the subscription replaces its
+/// image from empty, the first one and each repair alike, so a key absent from it is gone. A
+/// `Delta` applies to the image. Returns whether a `Complete` replaced an image the
+/// subscription had already completed.
 fn apply_batch(
     image: &mut Vec<u8>,
     pending: &mut bool,
     sub: u32,
-    complete: &[u32],
     groups: &[codec::Group],
 ) -> Result<bool> {
-    let ours = groups
-        .iter()
-        .filter(|group| group.sub == sub)
-        .flat_map(|group| &group.rows);
-    if complete.contains(&sub) {
-        let mut whole = vec![0; IMAGE_BYTES];
-        for row in ours {
-            codec::apply_row(&mut whole, row)?;
+    let mut repaired = false;
+    for group in groups.iter().filter(|group| group.sub() == sub) {
+        match group {
+            codec::Group::Complete(_, _, rows) => {
+                let mut whole = vec![0; IMAGE_BYTES];
+                for row in rows {
+                    codec::apply_row(&mut whole, row)?;
+                }
+                *image = whole;
+                repaired |= !*pending;
+                *pending = false;
+            }
+            codec::Group::Delta(_, _, rows, _) => {
+                if *pending {
+                    return Err("live subscription row arrived before its Complete".into());
+                }
+                for row in rows {
+                    codec::apply_row(image, row)?;
+                }
+            }
         }
-        *image = whole;
-        let repaired = !*pending;
-        *pending = false;
-        return Ok(repaired);
     }
-    if *pending && groups.iter().any(|group| group.sub == sub) {
-        return Err("live subscription row arrived before its complete marker".into());
-    }
-    for row in ours {
-        codec::apply_row(image, row)?;
-    }
-    Ok(false)
+    Ok(repaired)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    // A repair's `complete` without a chunk the image holds clears that chunk: merging it into
+    // A repair's `Complete` without a chunk the image holds clears that chunk: merging it into
     // the image would leave the chunk painted forever (overload-advice-1449).
     #[test]
     fn every_complete_replaces_the_image_from_empty() -> Result<()> {
@@ -334,8 +334,7 @@ mod tests {
                 &mut image,
                 &mut pending,
                 2,
-                &[],
-                &[codec::Group::board(2, vec![codec::chunk_row(0, &bits)])]
+                &[codec::Group::changed(2, vec![codec::chunk_row(0, &bits)])]
             )
             .is_err()
         );
@@ -343,18 +342,22 @@ mod tests {
             &mut image,
             &mut pending,
             2,
-            &[2],
-            &[codec::Group::board(2, vec![codec::chunk_row(0, &bits)])]
+            &[codec::Group::whole(2, vec![codec::chunk_row(0, &bits)])]
         )?);
         assert_eq!(image[0], 2);
-        assert!(apply_batch(&mut image, &mut pending, 2, &[2], &[])?);
+        assert!(apply_batch(
+            &mut image,
+            &mut pending,
+            2,
+            &[codec::Group::whole(2, vec![])]
+        )?);
         assert_eq!(image[0], 0);
         Ok(())
     }
 }
 pub fn outcomes(frame: Frame) -> Vec<Done> {
     match frame {
-        Frame::Batch(_, _, _, done, _) | Frame::Reset(_, done, _) => done,
+        Frame::Batch(_, _, done, _) | Frame::Reset(_, done, _) => done,
         _ => vec![],
     }
 }

@@ -125,7 +125,7 @@ type Got {
 // number remains the observer's logical key across its shared-principal sockets.
 fn received(take incoming: runner.Frame) -> Got {
     match take incoming {
-        Batch(v, _, take rows, take outcomes, _) => {
+        Batch(v, take rows, take outcomes, _) => {
             if list.len(rows) != 0u64 || list.len(outcomes) != 1u64 {
                 fail("observe drive: one outcome per Batch")
             }

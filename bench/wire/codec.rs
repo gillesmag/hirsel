@@ -133,19 +133,36 @@ pub struct Row {
     pub value: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Group {
-    pub sub: u32,
-    pub value: Vec<u8>,
-    pub rows: Vec<Row>,
+pub struct GroupEvent {
+    pub order: u32,
+    pub payload: Vec<u8>,
+}
+/// One subscription's part of a Batch (RUNNER-SPEC §3). `Complete` replaces the image from
+/// empty. `Delta` applies to the image the subscription holds, and only it carries occurrences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Group {
+    Complete(u32, Vec<u8>, Vec<Row>),
+    Delta(u32, Option<Vec<u8>>, Vec<Row>, Vec<GroupEvent>),
 }
 
 impl Group {
-    pub fn board(sub: u32, rows: Vec<Row>) -> Self {
-        Self {
-            sub,
-            value: Vec::new(),
-            rows,
+    pub fn sub(&self) -> u32 {
+        match self {
+            Self::Complete(sub, ..) | Self::Delta(sub, ..) => *sub,
         }
+    }
+    pub fn rows(&self) -> &[Row] {
+        match self {
+            Self::Complete(_, _, rows) | Self::Delta(_, _, rows, _) => rows,
+        }
+    }
+    /// A board image from empty. The board has no result value.
+    pub fn whole(sub: u32, rows: Vec<Row>) -> Self {
+        Self::Complete(sub, Vec::new(), rows)
+    }
+    /// Changed board rows over the image the subscription holds.
+    pub fn changed(sub: u32, rows: Vec<Row>) -> Self {
+        Self::Delta(sub, None, rows, Vec::new())
     }
 }
 
@@ -154,7 +171,7 @@ pub struct Caller {
     pub issuer: u8,
     pub subject: Vec<u8>,
 }
-/// One room's delta in a Live frame (RUNNER-SPEC §3, hirsel.5).
+/// One room's delta in a Live frame (RUNNER-SPEC §3, hirsel.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub sub: u32,
@@ -192,7 +209,7 @@ pub enum Frame {
         u64,
     ),
     Placed(Entry),
-    Batch(u64, Vec<u32>, Vec<Group>, Vec<Done>, Vec<LocalDone>),
+    Batch(u64, Vec<Group>, Vec<Done>, Vec<LocalDone>),
     Ended(u32, Outcome),
     Reset(u64, Vec<Done>, Vec<LocalDone>),
     Set(u32, Option<Vec<u8>>),
@@ -377,7 +394,7 @@ record!(Room {
 record!(Caller { issuer, subject });
 record!(Bad { kind, at });
 record!(Row { slot, key, value });
-record!(Group { sub, value, rows });
+record!(GroupEvent { order, payload });
 record!(StreamId { t, n });
 record!(Done { stream, p, outcome });
 record!(Part {
@@ -402,6 +419,7 @@ macro_rules! sum {
     }};
 }
 sum!(Recovery { 0 => Recovered, 1 => Unrecovered, 2 => Participating });
+sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });
 sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index) });
@@ -411,7 +429,7 @@ sum!(Frame {
     2 => Subscribe(sub, slot, arg, resume), 3 => Unsubscribe(sub),
     4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention),
     5 => Placed(entry),
-    6 => Batch(version, complete, groups, done, local), 7 => Ended(sub, outcome),
+    6 => Batch(version, groups, done, local), 7 => Ended(sub, outcome),
     8 => Reset(version, done, local),
     9 => Set(sub, state), 10 => Send(sub, to, message), 11 => Live(parts),
     12 => Window(epoch, demand, spent_calls, spent_bytes), 13 => Credit(epoch, credit),

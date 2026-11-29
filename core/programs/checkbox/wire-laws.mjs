@@ -14,7 +14,7 @@ const url = new URL('/hirsel', origin);
 url.protocol = 'ws:';
 const imported = file => import(pathToFileURL(resolve(generated, file)).href);
 const {Frame, subprotocol} = await imported('frame.js');
-const {values, keys, EventGroup1} = await imported('codec.js');
+const {values, keys, Payload1} = await imported('codec.js');
 const {want, kind, identity, bind} = await imported('entries.js');
 const sockets = new Set();
 
@@ -103,13 +103,11 @@ async function image(client, sub) {
   for (;;) {
     const update = await client.next();
     assert.equal(update.tag, 'Batch');
-    const [, complete, groups] = update.values;
-    if (!complete.includes(sub)) continue;
-    const group = groups.find(g => g.sub === sub);
-    assert.ok(group);
-    assert.deepEqual(EventGroup1(group.value), {value: new Uint8Array(), events: []});
+    const group = update.values[1].find(g => g.tag === 'Complete' && g.values[0] === sub);
+    if (!group) continue;
+    assert.deepEqual(group.values[1], new Uint8Array());
     const result = new Uint8Array(125000);
-    for (const row of group.rows) {
+    for (const row of group.values[2]) {
       if (row.value.tag !== 'Some') continue;
       const start = keys.u32.decode(row.key.subarray(4)) * 64;
       result.set(values.bytes.decode(row.value.value).subarray(0, result.length - start), start);
@@ -178,7 +176,7 @@ async function bit_pixels() {
     await call(client, p, index);
     const batch = await client.next();
     assert.equal(batch.tag, 'Batch');
-    assert.deepEqual(batch.values[3], [{stream: client.stream, p, outcome: {
+    assert.deepEqual(batch.values[2], [{stream: client.stream, p, outcome: {
       tag: 'Returned', value: Uint8Array.of(0, 0, 0, 0, 1),
     }}]);
     expected[offset] ^= mask;
@@ -196,11 +194,10 @@ async function toggle_no_rerun() {
     peer.send({tag: 'Subscribe', values: [sub, peer.slots[1], values.unit.encode(undefined), none]});
     const initial = await peer.next();
     assert.equal(initial.tag, 'Batch');
-    assert.deepEqual(initial.values[1], [sub]);
-    const rows = initial.values[2][0].rows;
+    const rows = initial.values[1][0].values[2];
     const marker = {slot: 0, key: new Uint8Array(), value: none};
-    assert.deepEqual(initial.values[2], [{sub, value: Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0),
-      rows: rows.length ? [marker] : []}]);
+    assert.deepEqual(initial.values[1], [{tag: 'Complete', values: [sub, new Uint8Array(),
+      rows.length ? [marker] : []]}]);
     return rows.length;
   }));
   assert.equal(initialRuns.reduce((a, b) => a + b, 0), 1, 'the eight subscriptions share one initial query');
@@ -212,18 +209,19 @@ async function toggle_no_rerun() {
     await call(callPeer, p, 3);
     const response = await callPeer.next();
     assert.equal(response.tag, 'Batch');
-    assert.deepEqual(response.values[3], [{stream: callPeer.stream, p, outcome: {
+    assert.deepEqual(response.values[2], [{stream: callPeer.stream, p, outcome: {
       tag: 'Returned', value: Uint8Array.of(0, 0, 0, 0, Number(checked)),
     }}]);
     await Promise.all(subscribers.map(async (peer) => {
       const update = await peer.next();
       assert.equal(update.tag, 'Batch');
       assert.equal(update.values[0], response.values[0]);
-      const group = update.values[2].find(group => group.sub === sub);
-      const {rows} = group;
-      assert.deepEqual(EventGroup1(group.value), {
-        value: undefined, events: [{order: 0, payload: {index: 3, checked}}],
-      });
+      const group = update.values[1].find(group => group.values[0] === sub);
+      assert.equal(group.tag, 'Delta');
+      const [, value, rows, events] = group.values;
+      assert.deepEqual(value, none);
+      assert.deepEqual(events.map(({order, payload}) => ({order, payload: Payload1.decode(payload)})),
+        [{order: 0, payload: {index: 3, checked}}]);
       const boardRows = rows.filter(row => row.key.length > 0);
       reruns += rows.length - boardRows.length;
       const chunk = new Uint8Array(64);

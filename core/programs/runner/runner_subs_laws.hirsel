@@ -77,8 +77,8 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     law_set(mut db, mut model, t, 1u64, 1u64)
     b.newest = Some(store.snapshot(db))
     let first = at_base(mut b, 0u64, 1u32, clone(k1), no_arg())
-    if first.version != 4u64 || list.len(owe_content_view(first).complete) != 1u64 || !apply(mut cl,
-        take first) || !holds(cl, keys, 0u64, 1u32, Some(0u8), Some(0u8)) {
+    if first.version != 4u64 || list.len(owe_completes(owe_content_view(first))) != 1u64 || !apply(
+        mut cl, take first) || !holds(cl, keys, 0u64, 1u32, Some(0u8), Some(0u8)) {
         return false
     }
     list.push(mut watched, Watched(who: 0u64, sub: 1u32, q: Q1))
@@ -116,9 +116,9 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
         return false
     }
     let empty_result = at_base(mut b, 1u64, 3u32, clone(k1), no_arg())
-    if list.len(owe_content_view(empty_result).complete) != 1u64 || owe_content_view(
-        empty_result).complete[0] != 3u32 || list.len(owe_content_view(empty_result).rows) !=
-        0u64 || !apply(mut cl, take empty_result) {
+    if list.len(owe_completes(owe_content_view(empty_result))) != 1u64 || owe_completes(
+        owe_content_view(empty_result))[0] != 3u32 || list.len(owe_content_view(
+        empty_result).rows) != 0u64 || !apply(mut cl, take empty_result) {
         return false
     }
     list.push(mut watched, Watched(who: 1u64, sub: 3u32, q: Q1))

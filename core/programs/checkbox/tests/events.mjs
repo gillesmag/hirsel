@@ -1,5 +1,5 @@
-// E6 oracle: DESIGN §1 and the 3718 version-v transcript. A complete carries
-// Some(unit) and no occurrences. A commit can deliver equal payloads twice.
+// E6 oracle: DESIGN §1 and the 3718 version-v transcript. A Complete carries
+// the unit value and cannot carry occurrences. A commit can deliver equal payloads twice.
 export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind}) {
   function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -13,14 +13,15 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   const none = {tag: 'None'};
   const some = value => ({tag: 'Some', value});
   const bytes = (...values) => Uint8Array.of(...values);
-  const complete = bytes(1, 0, 0, 0, 0, 0, 0, 0);
   const caller = {issuer: 2, subject: bytes(1)};
-  const batch = (version, complete, groups, outcomes = []) => ({tag: 'Batch',
-    values: [BigInt(version), complete, groups, outcomes, []]});
-  const group = (sub, value, bit) => ({sub, value, rows: bit === undefined ? [] : [{
+  const batch = (version, groups, outcomes = []) => ({tag: 'Batch',
+    values: [BigInt(version), groups, outcomes, []]});
+  const rows = bit => [{
     slot: 0, key: bytes(0, 0, 0, 1, 0, 0, 0, 0),
     value: some(bytes(64, 0, 0, 0, bit, ...new Uint8Array(63))),
-  }]});
+  }];
+  const complete = (sub, bit) => ({tag: 'Complete', values: [sub, bytes(), rows(bit)]});
+  const delta = (sub, events, bit) => ({tag: 'Delta', values: [sub, none, rows(bit), events]});
   const emit = (socket, frame) => {
     const encoded = Frame.encode(frame);
     queueMicrotask(() => socket.onmessage({data: encoded.slice().buffer}));
@@ -84,7 +85,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     });
     await settle();
     equal(ids.length, 2);
-    emit(sockets[0], batch(1, ids.slice(), ids.map(id => group(id, complete, 0))));
+    emit(sockets[0], batch(1, ids.map(id => complete(id, 0))));
     await settle();
     equal(board.value().tag, 'Ready');
     equal(board.value().value, undefined);
@@ -99,9 +100,9 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     const held = await Promise.race([callSent, call.then(() => { throw new Error('reply before send'); })]);
     history.length = 0;
 
-    const payloads = bytes(0, 0, 0, 0, 2, 0, 0, 0,
-      0, 0, 0, 0, 3, 0, 0, 0, 1, 1, 0, 0, 0, 3, 0, 0, 0, 1);
-    emit(sockets[0], batch(2, [], [group(ids[1], payloads, 8), group(ids[0], payloads, 8)],
+    const toggled = bytes(3, 0, 0, 0, 1);
+    const payloads = [{order: 0, payload: toggled}, {order: 1, payload: toggled}];
+    emit(sockets[0], batch(2, [delta(ids[1], payloads, 8), delta(ids[0], payloads, 8)],
       [{stream: held.stream, p: held.p, outcome: {tag: 'Returned', value: bytes(0, 0, 0, 0, 1)}}]));
     equal((await call).tag, 'Returned');
     await settle();
@@ -116,7 +117,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     await settle();
     equal(history, [['change', null, true], ['gap', 2, 'Pending']]);
     equal(ids.length, 4);
-    emit(sockets[0], batch(3, ids.slice(2), ids.slice(2).map(id => group(id, complete, 8))));
+    emit(sockets[0], batch(3, ids.slice(2).map(id => complete(id, 8))));
     await settle();
     equal(history.slice(2), [['change', 8, false], ['batch', 3]]);
 
@@ -130,14 +131,13 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     await client.whenReady();
     equal(sockets.length, 2);
     equal(ids.length, 6);
-    emit(sockets[1], batch(3, ids.slice(4), ids.slice(4).map(id => group(id, complete, 8))));
+    emit(sockets[1], batch(3, ids.slice(4).map(id => complete(id, 8))));
     await settle();
     equal(history.filter(([type]) => type === 'event' || type === 'second'), []);
 
     history.length = 0;
-    const malformed = payloads.slice();
-    malformed[malformed.length - 1] = 2;
-    emit(sockets[1], batch(4, [], [group(ids[4], payloads, 0), group(ids[5], malformed, 0)]));
+    const malformed = [payloads[0], {order: 1, payload: bytes(3, 0, 0, 0, 2)}];
+    emit(sockets[1], batch(4, [delta(ids[4], payloads, 0), delta(ids[5], malformed, 0)]));
     await settle();
     equal(client.state, 'Incompatible');
     equal(history.filter(([type, value, invalidated]) => type === 'event' || type === 'second' || type === 'batch' ||

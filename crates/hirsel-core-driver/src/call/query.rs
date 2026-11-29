@@ -80,20 +80,24 @@ impl<'a> Query<'a> {
                     if version < self.version {
                         return Err("Batch version went backwards".into());
                     }
-                    let group = values[2].as_array().ok_or("Batch has no groups")?;
-                    let complete = values[1].as_array().ok_or("Batch has no complete IDs")?;
-                    if group.is_empty() && complete.is_empty() {
-                        continue;
-                    }
-                    let [group] = group.as_slice() else {
+                    let groups = values[1].as_array().ok_or("Batch has no groups")?;
+                    // Groups apply in wire order, so a Complete discards what precedes it.
+                    let from = groups
+                        .iter()
+                        .rposition(|group| group["tag"] == "Complete")
+                        .unwrap_or(0);
+                    let [group] = &groups[from..] else {
+                        if groups.is_empty() {
+                            continue;
+                        }
                         return Err("Batch has more than one query group".into());
                     };
-                    if group["sub"] != self.sub
-                        || (!complete.is_empty() && complete.as_slice() != [json!(self.sub)])
-                    {
+                    let (tag, _) = tagged(group, "group")?;
+                    let complete = tag == "Complete";
+                    let group = &group["values"];
+                    if group[0] != self.sub {
                         return Err("Batch names an unexpected subscription".into());
                     }
-                    let complete = !complete.is_empty();
                     if !complete && !self.complete {
                         return Err("query received a delta before its complete image".into());
                     }
@@ -129,7 +133,7 @@ impl<'a> Query<'a> {
     }
 
     fn cut(&self, group: &Value, version: u64, complete: bool) -> Result<Value, Error> {
-        let rows = group["rows"].as_array().ok_or("group has no rows")?;
+        let rows = group[2].as_array().ok_or("group has no rows")?;
         let rows = rows.iter().map(|row| {
             let index = row["slot"].as_u64().ok_or("row has no slot")?;
             let slot = self.entry.slots.get(usize::try_from(index)?).ok_or("unknown row slot")?;
@@ -143,11 +147,22 @@ impl<'a> Query<'a> {
             };
             Ok(json!({"slot": slot.name, "key": key, "value": value}))
         }).collect::<Result<Vec<_>, Error>>()?;
-        let value = wire_bytes(&group["value"])?;
         let mut line =
             json!({"tag": "Cut", "version": version, "complete": complete, "rows": rows});
-        if complete || !value.is_empty() {
-            line["value"] = decode(&self.entry.result, &value)?;
+        // A Complete carries the value. A Delta carries it only when it changed.
+        let value = if complete {
+            Some(&group[1])
+        } else {
+            if group[3].as_array().is_none_or(|events| !events.is_empty()) {
+                return Err("query group carries events".into());
+            }
+            match tagged(&group[1], "group value")?.0 {
+                "Some" => Some(&group[1]["value"]),
+                _ => None,
+            }
+        };
+        if let Some(value) = value {
+            line["value"] = decode(&self.entry.result, &wire_bytes(value)?)?;
         }
         Ok(line)
     }

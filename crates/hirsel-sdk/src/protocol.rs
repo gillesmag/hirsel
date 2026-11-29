@@ -49,10 +49,10 @@ pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result
     }
     let exports = exports.join(",");
     let mut js = format!(
-        "export {{{exports}}} from './codec.js';\nexport const subprotocol = 'hirsel.5';\n"
+        "export {{{exports}}} from './codec.js';\nexport const subprotocol = 'hirsel.6';\n"
     );
     let mut ts =
-        format!("export {{{exports}}} from './codec.js';\nexport const subprotocol: 'hirsel.5';\n");
+        format!("export {{{exports}}} from './codec.js';\nexport const subprotocol: 'hirsel.6';\n");
     for (name, codes) in [
         ("Raised", contract::RAISED),
         ("BadKind", contract::BAD_KIND),

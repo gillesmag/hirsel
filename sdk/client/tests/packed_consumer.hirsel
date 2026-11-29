@@ -90,8 +90,7 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
     let key = runner.entry_key(identity, args_fp, std.codec.fingerprint_of(result_schema), None)
     runner.fixture_subscribe(owner, 0u32, take key, list.new())
     let frame: runner.Frame = match result.unwrap(runner.fixture_receive(owner)) {
-        Batched(runner.KeyedBatch(version: v, complete: take complete, rows: take rows,
-            outcomes: _)) => {
+        Batched(runner.KeyedBatch(version: v, rows: take rows, ..)) => {
             let mut members: List[runner.Row] = list.with_capacity(list.len(rows))
             for take row in rows {
                 let runner.SubRow(key: take tree_key, value: take value, ..) = take row
@@ -99,8 +98,9 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
                     value: take value))
             }
             let mut groups: List[runner.Group] = list.new()
-            list.push(mut groups, runner.Group(sub: 0u32, value: list.new(), rows: take members))
-            Batch(v, take complete, take groups, list.new(), list.new())
+            let initial: runner.Group = Complete(0u32, list.new(), take members)
+            list.push(mut groups, take initial)
+            Batch(v, take groups, list.new(), list.new())
         },
         _ => fail("expected the place's initial Batch"),
     }

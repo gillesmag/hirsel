@@ -80,14 +80,14 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
   function translate(p, frame) {
     const done=rows=>rows.map(row=>({...row,stream:p.calls.get(row.stream.n+':'+row.p).sent.stream,p:p.calls.get(row.stream.n+':'+row.p).sent.p}));
     if(frame.tag==='Batch') {
-      const [version,complete,groups,outcomes,local]=frame.values;
-      return {tag:'Batch',values:[version,complete.map(id=>p.handles.get(id).id),groups.map(g=>({...g,sub:p.handles.get(g.sub).id})),done(outcomes),local]};
+      const [version,groups,outcomes,local]=frame.values;
+      return {tag:'Batch',values:[version,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),done(outcomes),local]};
     }
     if(frame.tag==='Reset')return {tag:'Reset',values:[frame.values[0],done(frame.values[1]),frame.values[2]]};
     return {tag:'Ended',values:[p.handles.get(frame.values[0]).id,frame.values[1]]};
   }
   function fates(p, step, frame, slice) {
-    const rows=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[1] : [];
+    const rows=frame.tag==='Batch' ? frame.values[2] : frame.tag==='Reset' ? frame.values[1] : [];
     const seen=slice.filter(e=>e.tag==='fate');
     assert.equal(seen.length,step.fates.length,'each reply of the unit resolves its call, and no other call resolves');
     for(const [i,fate] of step.fates.entries()) {
@@ -112,8 +112,8 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
     const slice=p.log.slice(start);
     if(run.length>1) {
       // Neighbouring reply-only frames.
-      const all={fates:run.flatMap(step=>step.fates)}, rows=frames.flatMap(f=>f.values[3]);
-      fates(p,all,{tag:'Batch',values:[0n,[],[],rows,[]]},slice);
+      const all={fates:run.flatMap(step=>step.fates)}, rows=frames.flatMap(f=>f.values[2]);
+      fates(p,all,{tag:'Batch',values:[0n,[],rows,[]]},slice);
       if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),run.map(step=>BigInt(step.version)),
         'each reply frame is delivered under its own version, in order');
       else if(rows.every(row=>row.outcome.tag==='Returned' || row.outcome.tag==='Failed') && !p.handles.size)
@@ -168,25 +168,21 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus}) {
     out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };
   }
   // Bug: a client that publishes the valid part of a unit it then rejects. The peers here are
-  // scripted, not Runner: Runner never sends these frames. A complete ID without its group,
-  // and a valid first group followed by an update for a handle that holds no image, each
-  // publish nothing of the unit: no content, no version and no Fate.
+  // scripted, not Runner: Runner never sends these frames. A valid first group followed by a
+  // Delta for a handle that holds no image publishes nothing of the unit: no content, no
+  // version and no Fate.
   out.corpus_malformed_peers=async()=>{
     const good=corpus.cases.find(test=>test.name==='ordered_units').steps;
-    for(const shape of ['complete_without_group','invalid_late_group']) {
+    for(const shape of ['invalid_late_group']) {
       const p=await peer(true);
       for(const step of good.slice(1,3))step.up ? await up(p,codec.decode(unhex(step.up))) : await down(p,[step],true);
       await up(p,codec.decode(unhex(good[3].up))); await down(p,[good[4]],true);
       await up(p,codec.decode(unhex(good[5].up)));
       const first=p.handles.get(1), update=translate(p,codec.decode(unhex(good[6].down)));
-      const [version,,groups,outcomes]=update.values;
-      let frame;
-      if(shape==='complete_without_group')frame={tag:'Batch',values:[version,[first.id],[],outcomes,[]]};
-      else {
-        const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
-        late.id=p.subscribes().at(-1).values[0];
-        frame={tag:'Batch',values:[version,[],[groups[0],{...groups[0],sub:late.id}],outcomes,[]]};
-      }
+      const [version,groups,outcomes]=update.values;
+      const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
+      late.id=p.subscribes().at(-1).values[0];
+      const frame={tag:'Batch',values:[version,[groups[0],{tag:'Delta',values:[late.id,...groups[0].values.slice(1)]}],outcomes,[]]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();
       // The protocol error ends the session, which invalidates the image. Nothing else is published.

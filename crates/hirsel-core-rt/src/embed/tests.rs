@@ -259,7 +259,6 @@ unsafe extern "C" fn mock_place_entry(
                 version += 1;
                 let batch = Frame::Batch {
                     version,
-                    complete: vec![],
                     groups: vec![],
                     outcomes,
                     local: vec![],
@@ -529,7 +528,6 @@ unsafe extern "C" fn mock_place_entry(
                                 let raw = o.encode_bytes();
                                 let batch = Frame::Batch {
                                     version,
-                                    complete: vec![],
                                     groups: vec![],
                                     outcomes: vec![KeyedDone {
                                         stream,
@@ -560,8 +558,7 @@ unsafe extern "C" fn mock_place_entry(
                             version += 1;
                             let batch = Frame::Batch {
                                 version,
-                                complete: vec![sub],
-                                groups: vec![Group {
+                                groups: vec![Group::Complete {
                                     sub,
                                     value: vec![0x77],
                                     rows: vec![Row {

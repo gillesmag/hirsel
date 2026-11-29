@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.5 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.6 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -53,12 +53,17 @@ def board_row(chunk):
     return row(0, key, blob(pixels))
 
 
-def group(sub, value, rows):
-    return u32(sub) + blob(value) + seq(rows)
+def complete(sub, value, rows):
+    return u32(0) + u32(sub) + blob(value) + seq(rows)
 
 
-def batch(complete, groups, outcomes, version=V, local=()):
-    return pack('<IQ', 6, version) + seq([u32(sub) for sub in complete]) + seq(groups) + seq(outcomes) + seq(local)
+def delta(sub, value, rows, events):
+    changed = optional(None if value is None else blob(value))
+    return u32(1) + u32(sub) + changed + seq(rows) + seq([u32(order) + blob(payload) for order, payload in events])
+
+
+def batch(groups, outcomes, version=V, local=()):
+    return pack('<IQ', 6, version) + seq(groups) + seq(outcomes) + seq(local)
 
 
 def vectors():
@@ -148,19 +153,25 @@ def vectors():
         row(3, key, None), 'slot u16, key blob and None tag')
     sample = board_row(0x05060708)
     add('row', 'Row', 'row(0x05060708u32)', sample, 'slot u16, key blob, Some tag and value blob')
-    frame('batch_empty', 'batch_empty()', batch([], [], []), 'Batch tag, version and four empty lists')
-    frame('empty_initial', 'batch_initial()', batch([7], [group(7, b'', [])], []),
-          'one complete id and its group with an empty value and no rows', True)
-    update = group(7, b'', [sample])
-    frame('viewer_update', 'batch_viewer()', batch([], [update], []), 'one group with one row and no outcomes', True)
-    frame('caller_update', 'batch_caller()', batch([], [update], [done]), 'one group with one row and one Done', True)
+    frame('batch_empty', 'batch_empty()', batch([], []), 'Batch tag, version and three empty lists')
+    frame('empty_initial', 'batch_initial()', batch([complete(7, b'', [])], []),
+          'one Complete group with an empty value and no rows', True)
+    update = delta(7, None, [sample], [])
+    frame('viewer_update', 'batch_viewer()', batch([update], []), 'one Delta group with one row and no outcomes', True)
+    frame('caller_update', 'batch_caller()', batch([update], [done]), 'one Delta group with one row and one Done', True)
     local_done = u32(0) + blob(bytes.fromhex('aabb'))
-    frame('local_update', f'Batch({HV}, list.new(), list.new(), list.new(), one(runner.LocalDone(id: 7u64, outcome: Returned(b("aabb")))))',
-          batch([], [], [], local=[pack('<Q', 7) + local_done]), 'one local outcome with no subscription or stream outcomes')
-    board = group(7, b'', [board_row(chunk) for chunk in range(1954)])
-    frame('full_board', 'batch_board()', batch([7], [board], []), 'one complete id and one group with 1954 rows', True)
-    moved = group(7, pack('<I', 19), [row(0, key, None), row(2, key, b'\x07')])
-    frame('slot_move', 'batch_move()', batch([], [moved], []), 'one group holding the new value and both slot changes', True)
+    frame('local_update', f'Batch({HV}, list.new(), list.new(), one(runner.LocalDone(id: 7u64, outcome: Returned(b("aabb")))))',
+          batch([], [], local=[pack('<Q', 7) + local_done]), 'one local outcome with no subscription or stream outcomes')
+    board = complete(7, b'', [board_row(chunk) for chunk in range(1954)])
+    frame('full_board', 'batch_board()', batch([board], []), 'one Complete group with 1954 rows', True)
+    moved = delta(7, pack('<I', 19), [row(0, key, None), row(2, key, b'\x07')], [])
+    frame('slot_move', 'batch_move()', batch([moved], []), 'one Delta group holding the new value and both slot changes', True)
+    occurred = delta(7, None, [], [(0, identity), (2, bytes.fromhex('cafe'))])
+    frame('event_delta', 'batch_events()', batch([occurred], []),
+          'one Delta group with an unchanged value, no rows and two ordered occurrences', True)
+    replaced = [delta(7, None, [sample], []), complete(7, pack('<I', 19), [])]
+    frame('delta_then_complete', 'batch_replaced()', batch(replaced, []),
+          'a Delta then a Complete for the same sub, in wire order', True)
     reset = pack('<IQ', 8, V)
     frame('reset_empty', f'Reset({HV}, list.new(), list.new())', reset + seq([]) + seq([]), 'Reset tag, version and no outcomes')
     frame('reset_outcome', f'Reset({HV}, one({HD}), list.new())', reset + seq([done]) + seq([]), 'Reset tag, version and one Done')
@@ -172,8 +183,8 @@ def vectors():
     budget_expr = f'runner.Done(stream: {HS}, p: 0x{POSITION:016x}u64, outcome: {budget})'
     budget_done = stream + pack('<QIIQQ', POSITION, 2, 4, 0x4142434445464748, 0x5152535455565758)
     add('done_refused_budget', 'Done', budget_expr, budget_done, '48 bytes: stream, position, two tags and Room')
-    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, list.new(), list.new(), one({budget_expr}), list.new())',
-          batch([], [], [budget_done], VERSION), '28-byte Batch envelope and one 48-byte Done', True)
+    frame('batch_one_refusal', f'Batch(0x{VERSION:016x}u64, list.new(), one({budget_expr}), list.new())',
+          batch([], [budget_done], VERSION), '24-byte Batch envelope and one 48-byte Done', True)
     frame('reset_one_refusal', f'Reset(0x{VERSION:016x}u64, one({budget_expr}), list.new())',
           pack('<IQ', 8, VERSION) + seq([budget_done]) + seq([]), '20-byte Reset envelope and one 48-byte Done', True)
     future = f'Refused(StreamFuture(0x{NOW:016x}u64))'
@@ -203,7 +214,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC section 3, hirsel.5',
+    document = dict(contract='RUNNER-SPEC section 3, hirsel.6',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

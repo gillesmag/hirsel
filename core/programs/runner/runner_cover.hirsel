@@ -67,7 +67,8 @@ type D: send {
 // The initial Batch of `sub`, whole: it names sub complete and carries `rows` rows.
 fn initial(cn: wire_client.Conn, sub: u32, rows: u64) -> () waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, take complete, take groups, _, _)) => {
+        Ok(Batch(_, take groups, _, _)) => {
+            let complete = runner.complete_subs(groups)
             let got = runner.publication_rows(take groups)
             if list.len(complete) != 1u64 || complete[0u64] != sub || list.len(got) != rows {
                 fail("runner_cover: an initial Batch not whole")

@@ -30,7 +30,11 @@ fn rows_allowance_keeps_the_v211_refusal_reserve() {
             let rows = (sub * CHUNKS..((sub + 1) * CHUNKS).min(count))
                 .map(|i| codec::chunk_row(i % CHUNKS, &image))
                 .collect();
-            groups.push(Group::board(sub + 1, rows));
+            groups.push(if sub == 0 {
+                Group::whole(sub + 1, rows)
+            } else {
+                Group::changed(sub + 1, rows)
+            });
         }
         let done = vec![Done {
             stream: stream(0),
@@ -42,10 +46,11 @@ fn rows_allowance_keeps_the_v211_refusal_reserve() {
                 .admit(stream(0), 0, 0, 30000, &0u32.to_le_bytes()),
             Admission::Forward
         ));
-        assert!(peer.send(Frame::Batch(1, vec![1], groups, done, vec![])));
+        assert!(peer.send(Frame::Batch(1, groups, done, vec![])));
         rx.try_recv().unwrap()
     }
-    // At 90 B per row, 2,454 fit under the envelope, the 28 B hirsel.5 Batch header and two group headers.
+    // The row allowance is 262,144 - 5 * 8,228 = 221,004 B. The envelope (24 B), one Complete
+    // header (16 B) and one Delta header (20 B) leave 220,944 B: 2,454 rows of 90 B.
     assert!(matches!(send(2454), Output::Frame(Frame::Batch(1, ..))));
     let Output::Frame(Frame::Reset(1, done, _)) = send(2455) else {
         panic!("must retain the V1 refusal reserve");
@@ -151,8 +156,7 @@ fn slow_reader_coalesces_latest_chunk_without_losing_outcomes() {
         ));
         assert!(p.send(Frame::Batch(
             n,
-            vec![],
-            vec![Group::board(1, vec![row])],
+            vec![Group::changed(1, vec![row])],
             vec![Done {
                 stream: stream(1),
                 p: n,
@@ -166,14 +170,14 @@ fn slow_reader_coalesces_latest_chunk_without_losing_outcomes() {
         Output::Frame(Frame::Batch(1, ..))
     ));
     assert!(p.flush());
-    let Output::Frame(Frame::Batch(v, _, rows, done, _)) = rx.try_recv().unwrap() else {
+    let Output::Frame(Frame::Batch(v, rows, done, _)) = rx.try_recv().unwrap() else {
         panic!()
     };
     assert_eq!(v, 3);
-    assert_eq!(rows[0].rows[0].value, Some(vec![3]));
+    assert_eq!(rows[0].rows()[0].value, Some(vec![3]));
     assert_eq!(done.iter().map(|d| d.p).collect::<Vec<_>>(), [2, 3]);
     let Some(Frame::Reset(version, kept, _)) = coalesce(
-        Frame::Batch(3, vec![], vec![], done.clone(), vec![]),
+        Frame::Batch(3, vec![], done.clone(), vec![]),
         Frame::Reset(4, vec![], vec![]),
     ) else {
         panic!("Reset must retain pending outcomes");

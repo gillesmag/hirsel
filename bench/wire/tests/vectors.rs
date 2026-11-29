@@ -148,8 +148,7 @@ fn frame(name: &str) -> Frame {
         ),
         "row_removed" => Frame::Batch(
             V,
-            vec![],
-            vec![Group::board(
+            vec![Group::changed(
                 7,
                 vec![Row {
                     slot: 3,
@@ -162,34 +161,30 @@ fn frame(name: &str) -> Frame {
         ),
         "row" | "viewer_update" => Frame::Batch(
             V,
-            vec![],
-            vec![Group::board(7, vec![row(0x05060708)])],
+            vec![Group::changed(7, vec![row(0x05060708)])],
             vec![],
             vec![],
         ),
-        "batch_empty" => Frame::Batch(V, vec![], vec![], vec![], vec![]),
-        "empty_initial" => Frame::Batch(V, vec![7], vec![Group::board(7, vec![])], vec![], vec![]),
+        "batch_empty" => Frame::Batch(V, vec![], vec![], vec![]),
+        "empty_initial" => Frame::Batch(V, vec![Group::whole(7, vec![])], vec![], vec![]),
         "caller_update" => Frame::Batch(
             V,
-            vec![],
-            vec![Group::board(7, vec![row(0x05060708)])],
+            vec![Group::changed(7, vec![row(0x05060708)])],
             vec![done()],
             vec![],
         ),
         "full_board" => Frame::Batch(
             V,
-            vec![7],
-            vec![Group::board(7, (0..1954).map(row).collect())],
+            vec![Group::whole(7, (0..1954).map(row).collect())],
             vec![],
             vec![],
         ),
         "slot_move" => Frame::Batch(
             V,
-            vec![],
-            vec![Group {
-                sub: 7,
-                value: 19u32.to_le_bytes().to_vec(),
-                rows: vec![
+            vec![Group::Delta(
+                7,
+                Some(19u32.to_le_bytes().to_vec()),
+                vec![
                     Row {
                         slot: 0,
                         key: bytes("0102030405060708"),
@@ -201,19 +196,16 @@ fn frame(name: &str) -> Frame {
                         value: Some(vec![7]),
                     },
                 ],
-            }],
+                vec![],
+            )],
             vec![],
             vec![],
         ),
         "reset_empty" => Frame::Reset(V, vec![], vec![]),
         "done_refused_budget" => Frame::Reset(V, vec![budget_refusal()], vec![]),
-        "batch_one_refusal" => Frame::Batch(
-            0x6162636465666768,
-            vec![],
-            vec![],
-            vec![budget_refusal()],
-            vec![],
-        ),
+        "batch_one_refusal" => {
+            Frame::Batch(0x6162636465666768, vec![], vec![budget_refusal()], vec![])
+        }
         "reset_one_refusal" => Frame::Reset(0x6162636465666768, vec![budget_refusal()], vec![]),
         "done_stream_future" => Frame::Reset(
             V,
@@ -344,7 +336,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.5 vectors", vectors.len());
+    println!("matched {} canonical hirsel.6 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

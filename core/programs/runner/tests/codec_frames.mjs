@@ -10,7 +10,7 @@ const wantHex = '02000000 8c00000000000000 5a000000';
 const creditHex = '0400000000000000 c800000000000000 03000000 7800000000000000';
 
 export async function vectors(c,frame,entries,http) {
-  assert.equal(frame.subprotocol,'hirsel.5');
+  assert.equal(frame.subprotocol,'hirsel.6');
   assert.strictEqual(frame.Frame,c.Frame);
   assert.deepEqual(frame.Raised,{Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});
   assert.deepEqual(frame.BadKind,{Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});
@@ -81,13 +81,13 @@ export async function vectors(c,frame,entries,http) {
   vector({tag:'Placed',value:{tag:'Ready',value:3}},'05000000 00000000 03000000');
   vector({tag:'Placed',value:{tag:'Resolve',values:[3,bytes('07')]}},'05000000 01000000 03000000 01000000 07');
   vector({tag:'Placed',value:{tag:'Gone'}},'05000000 02000000');
-  vector({tag:'Batch',values:[2n,[],[],[],[]]},'06000000 0200000000000000 00000000 00000000 00000000 00000000');
-  vector({tag:'Batch',values:[2n,[7],[{sub:7,value:bytes(''),rows:[]}],[],[]]},
-    '06000000 0200000000000000 01000000 07000000 01000000 07000000 00000000 00000000 00000000 00000000');
-  vector({tag:'Batch',values:[2n,[],[{sub:3,value:bytes(''),rows:[{slot:2,key:bytes('aa'),value:{tag:'None'}}]}],[{stream:{t:0n,n:4n},p:5n,outcome:{tag:'Returned',value:bytes('')}}],[]]},
-    '06000000 0200000000000000 00000000 01000000 03000000 00000000 01000000 0200 01000000 aa 00000000 01000000 0000000000000000 0400000000000000 0500000000000000 00000000 00000000 00000000');
-  vector({tag:'Batch',values:[2n,[7],[{sub:7,value:bytes('cc'),rows:[{slot:3,key:bytes('aa'),value:{tag:'Some',value:bytes('bb')}}]}],[],[]]},
-    '06000000 0200000000000000 01000000 07000000 01000000 07000000 01000000 cc 01000000 0300 01000000 aa 01000000 01000000 bb 00000000 00000000');
+  vector({tag:'Batch',values:[2n,[],[],[]]},'06000000 0200000000000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n,[{tag:'Complete',values:[7,bytes(''),[]]}],[],[]]},
+    '06000000 0200000000000000 01000000 00000000 07000000 00000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n,[{tag:'Delta',values:[3,{tag:'None'},[{slot:2,key:bytes('aa'),value:{tag:'None'}}],[{order:1,payload:bytes('dd')}]]}],[{stream:{t:0n,n:4n},p:5n,outcome:{tag:'Returned',value:bytes('')}}],[]]},
+    '06000000 0200000000000000 01000000 01000000 03000000 00000000 01000000 0200 01000000 aa 00000000 01000000 01000000 01000000 dd 01000000 0000000000000000 0400000000000000 0500000000000000 00000000 00000000 00000000');
+  vector({tag:'Batch',values:[2n,[{tag:'Complete',values:[7,bytes('cc'),[{slot:3,key:bytes('aa'),value:{tag:'Some',value:bytes('bb')}}]]}],[],[]]},
+    '06000000 0200000000000000 01000000 00000000 07000000 01000000 cc 01000000 0300 01000000 aa 01000000 01000000 bb 00000000 00000000');
   vector({tag:'Reset',values:[2n,[],[]]},'08000000 0200000000000000 00000000 00000000');
   vector({tag:'Reset',values:[2n,[{stream:{t:0n,n:3n},p:4n,outcome:{tag:'Refused',value:{tag:'HistoryUnavailable'}}}],[]]},'08000000 0200000000000000 01000000 0000000000000000 0300000000000000 0400000000000000 02000000 07000000 00000000');
   for (const [outcome,hex] of [
@@ -144,7 +144,7 @@ export function differential(c) {
       case 3: value={tag:'Unsubscribe',value:i}; break;
       case 4: value={tag:'Welcome',values:[{issuer:2,subject:bytes('0102')},4n,windowGrant,262144,n,bytes('03'),'t',16777216n,p,5184000000n]}; break;
       case 5: value={tag:'Placed',value:state%3 === 0 ? {tag:'Ready',value:i} : state%3 === 1 ? {tag:'Resolve',values:[i,bytes('09')]} : {tag:'Gone'}}; break;
-      case 6: value={tag:'Batch',values:[n,state%2 === 0 ? [i] : [],[{sub:i,value:bytes(''),rows:[{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}]}],[{stream,p,outcome:{tag:'Returned',value:bytes('04')}}],[]]}; break;
+      case 6: value={tag:'Batch',values:[n,[state%2 === 0 ? {tag:'Complete',values:[i,bytes(''),[{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}]]} : {tag:'Delta',values:[i,{tag:'None'},[{slot:0,key:bytes('01'),value:{tag:'Some',value:bytes('03')}}],[]]}],[{stream,p,outcome:{tag:'Returned',value:bytes('04')}}],[]]}; break;
       case 7: value={tag:'Ended',values:[i,i%2 === 0 ? {tag:'Failed',value:{tag:'Raised',value:state}} : {tag:'Refused',value:{tag:'Deadline'}}]}; break;
       case 8: value={tag:'Reset',values:[n,[{stream,p,outcome:[{tag:'Abandoned'},{tag:'InDoubt'},{tag:'Refused',value:{tag:'RequestMismatch'}},{tag:'Refused',value:{tag:'HistoryUnavailable'}}][state%4]}],[]]}; break;
       case 9: value={tag:'Window',values:[n,want,1n,50n]}; break;

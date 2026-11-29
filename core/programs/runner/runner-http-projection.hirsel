@@ -1,16 +1,15 @@
 // This form is private to the HTTP sink. The key still starts with the
 // collection id, followed by K's value codec bytes for B-4.
-fn http_group_keys(group: Arc[Bytes], bindings: List[BoundSlot], maximum: u64) -> Result[Arc[Bytes],
-    Outcome] {
-    // A value-only group already has the same layout on both transports.
-    let mut row_count_at = 0u64
-    let _ = result.unwrap(http_counted_span(group, mut row_count_at))
+fn http_group_keys(group: Arc[Bytes], complete: bool, bindings: List[BoundSlot], maximum: u64) ->
+    Result[Arc[Bytes], Outcome] {
+    // A group without rows already has the same layout on both transports.
+    let mut row_count_at = result.unwrap(http_group_head(group, complete)).rows_at
     if result.unwrap(std.codec.take_u32(group, mut row_count_at)) == 0u32 {
         return Ok(arc.share(group))
     }
     let encoded_keys: Result[Result[Arc[Bytes], Outcome], Capacity] = bound bytes maximum {
         let rebuilt = isolate(scoped fn() -> Result[Arc[Bytes], store.Error] {
-            http_recode_group(group, bindings)
+            http_recode_group(group, complete, bindings)
         })
         match take rebuilt {
             Ok(Ok(take result)) => match take result {
@@ -35,9 +34,9 @@ fn http_group_keys(group: Arc[Bytes], bindings: List[BoundSlot], maximum: u64) -
     }
 }
 
-fn http_recode_group(group: Bytes, bindings: List[BoundSlot]) -> Result[Arc[Bytes], store.Error] {
-    let mut at = 0u64
-    let _ = http_counted_span(group, mut at)?
+fn http_recode_group(group: Bytes, complete: bool, bindings: List[BoundSlot]) -> Result[Arc[Bytes],
+    store.Error] {
+    let mut at = http_group_head(group, complete)?.rows_at
     let rows = std.codec.take_u32(group, mut at) ?=> |_| Limit(Value)
     let mut output: Bytes = list.with_capacity(list.len(group))
     list.append(mut output, list.slice(group, 0u64, at))
@@ -72,9 +71,11 @@ fn http_recode_group(group: Bytes, bindings: List[BoundSlot]) -> Result[Arc[Byte
         }
         list.append(mut output, list.slice(group, key_end, at))
     }
-    if at != list.len(group) {
+    // A delta's occurrences carry no keys and pass through unchanged.
+    if complete && at != list.len(group) {
         return Error(Limit(Value))
     }
+    list.append(mut output, list.slice(group, at, list.len(group)))
     Ok(arc.new(take output))
 }
 
@@ -95,10 +96,10 @@ fn http_project_owes[G: send, H: shareable + inert + send](mut b: Board[G, H], m
             for g in 0u64 .. list.len(content.groups) {
                 let sub = content.groups[g].sub
                 let before = list.len(content.groups[g].payload)
-                let envelope = 24u64 + 4u64 * list.len(content.complete)
-                let occupied = int.saturating_add(envelope, content.group_bytes - before)
+                let occupied = int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes - before)
                 let available = int.saturating_sub(content.frame_limit, occupied)
-                let keys = http_group_for(b, who, sub, content.groups[g].payload, available)
+                let keys = http_group_for(b, who, sub, content.groups[g].payload,
+                    content.groups[g].complete, available)
                 match take keys {
                     None => (),
                     Some(Ok(take payload)) => {
@@ -111,7 +112,6 @@ fn http_project_owes[G: send, H: shareable + inert + send](mut b: Board[G, H], m
                             Some(n) => n,
                             None => 0u64
                         }
-                        list.clear(mut content.complete)
                         list.clear(mut content.groups)
                         list.clear(mut content.rows)
                         content.group_bytes = 0u64
@@ -127,7 +127,7 @@ fn http_project_owes[G: send, H: shareable + inert + send](mut b: Board[G, H], m
 }
 
 fn http_group_for[G: send, H: shareable + inert + send](b: Board[G, H], who: u64, sub: u32,
-    packed: Arc[Bytes], available: u64) -> Option[Result[Arc[Bytes], Outcome]] {
+    packed: Arc[Bytes], complete: bool, available: u64) -> Option[Result[Arc[Bytes], Outcome]] {
     let Some(entry) = sub_at(b.subs, who, sub) else {
         return None
     }
@@ -143,7 +143,7 @@ fn http_group_for[G: send, H: shareable + inert + send](b: Board[G, H], who: u64
     let Some(bindings) = view registered.bindings else {
         fail("runner: unbound query")
     }
-    let result = http_group_keys(packed, bindings, subscription_frame_limit(entry.input))
+    let result = http_group_keys(packed, complete, bindings, subscription_frame_limit(entry.input))
     match take result {
         Ok(payload) if list.len(payload) > available => Some(Error(Refused(Budget(Room(
             requested: list.len(payload), available: available))))),

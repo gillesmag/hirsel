@@ -30,8 +30,9 @@ const equalBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[
 const settle = async () => { for (let i=0;i<40;i++) await new Promise(resolve => setImmediate(resolve)); };
 const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefined
   ? {tag:'None'} : {tag:'Some',value:bytes(value)}});
-const group = (sub, rows, value = bytes()) => ({sub,value,rows});
-const batch = (version, complete, groups, outcomes = []) => ({tag:'Batch',values:[version,complete,groups,outcomes,[]]});
+const complete = (sub, rows, value = bytes()) => ({tag:'Complete',values:[sub,value,rows]});
+const delta = (sub, rows, value, events = []) => ({tag:'Delta',values:[sub,value === undefined ? {tag:'None'} : {tag:'Some',value},rows,events]});
+const batch = (version, groups, outcomes = []) => ({tag:'Batch',values:[version,groups,outcomes,[]]});
 
 class Time {
   time=0; serial=0; timers=new Map();
@@ -141,8 +142,8 @@ class Server {
   emit(socket,frame){
     const data=this.codec.encode(frame);
     queueMicrotask(()=>{if(!socket.closed)socket.onmessage?.({data:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)});});
-    const outcomes=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[1] : [];
-    const local=frame.tag==='Batch' ? frame.values[4] : frame.tag==='Reset' ? frame.values[2] : [];
+    const outcomes=frame.tag==='Batch' ? frame.values[2] : frame.tag==='Reset' ? frame.values[1] : [];
+    const local=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[2] : [];
     let freed=false;
     for(const row of outcomes)freed=socket.active.delete(streamKey(row.stream)+':'+row.p)||freed;
     for(const row of local)freed=socket.active.delete('local:'+row.id)||freed;
@@ -151,7 +152,7 @@ class Server {
   answer(socket,stream,p,outcome,tag='Batch'){
     if(stream===0)stream=this.calls.findLast(row=>row.socket===socket)?.frame.stream;
     const row={stream,p,outcome};
-    this.emit(socket,tag==='Batch'?batch(1n,[],[],[row]):{tag,values:[1n,[row],[]]});
+    this.emit(socket,tag==='Batch'?batch(1n,[],[row]):{tag,values:[1n,[row],[]]});
   }
   close(socket,code,reason){socket.closed=true;socket.onclose?.({code,reason});}
   check(){if(this.errors.length)throw this.errors[0];}
@@ -366,11 +367,12 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const changes=[];
     const sub=h.client.subscribe(want,bytes(1),(_,change)=>changes.push(change),undefined,decode);
     await settle();
-    const emit=async(version,complete,rows,value)=>{
-      h.server.emit(h.server.sockets[0],batch(BigInt(version),complete ? [0] : [],[group(0,rows,value)]));
+    const send=async(version,groups)=>{
+      h.server.emit(h.server.sockets[0],batch(BigInt(version),groups));
       await settle();
     };
-    return {sub,changes,emit};
+    const emit=(version,replace,rows,value)=>send(version,[replace ? complete(0,rows,value) : delta(0,rows,value)]);
+    return {sub,changes,emit,send};
   }
   tests.lost_stream_fences_generation=async()=>{
     const h=await setup();await ready(h);
@@ -517,7 +519,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       h.server.pauseCredit=true;
       try {
         for(const [i,{stream,p}] of calls.entries())
-          h.server.emit(socket,batch(BigInt(i+1),[],[],[{stream,p,outcome:returned(i+7)}]));
+          h.server.emit(socket,batch(BigInt(i+1),[],[{stream,p,outcome:returned(i+7)}]));
         await settle();
         assert.deepEqual(delivered,[]);
         assert.deepEqual(versions,[]);
@@ -588,7 +590,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.close(previous,1001);await settle();await h.time.advance(50);await settle();
     assert.equal(h.server.calls.length,4);
     const stored=structuredClone(h.storage.raw);
-    previous.onmessage({data:codec.encode(batch(5n,[],[],rows))});await settle();
+    previous.onmessage({data:codec.encode(batch(5n,[],rows))});await settle();
     assert.equal(settled,0);assert.deepEqual(h.storage.raw,stored);
     for(const i of [1,0])h.server.answer(h.server.sockets[1],rows[i].stream,rows[i].p,returned(i+1));
     await settle();
@@ -849,7 +851,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const c=source(),fresh=bytes(...Array(16).fill(2));
     const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
     const changes=[];h.client.subscribe(want,bytes(1),(_,change)=>changes.push(change));await settle();
-    h.server.emit(h.server.sockets[0],batch(1n,[0],[group(0,[row(0,1,1)])]));await settle();
+    h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[row(0,1,1)])]));await settle();
     const answer=h.client.call(want,bytes(7),x=>x);await settle();
     assert.deepEqual(h.server.calls[0].frame,call(savedStream(h.storage.raw).id,0n,7));
     const seen=changes.length;
@@ -966,7 +968,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const {stream:id,p}=h.server.calls.at(-1).frame;
     const previous=h.server.sockets[1];
     h.server.close(previous,1001);await settle();h.client.reconnect();await ready(h);
-    previous.onmessage({data:codec.encode(batch(5n,[],[],[{stream:id,p,outcome:returned(99)}]))});
+    previous.onmessage({data:codec.encode(batch(5n,[],[{stream:id,p,outcome:returned(99)}]))});
     await settle();
     assert.deepEqual(batches,[]);
     assert.equal(savedStream(h.storage.raw).pending.p,p);
@@ -1052,14 +1054,14 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup();await ready(h);const caches=[];
     h.client.subscribe(want,bytes(1),(sub,change)=>{if(!change.invalidated)caches.push(sub.rows(0).value);});await settle();
     const a=h.client.call(want,bytes(7),x=>x);await settle();
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[1n,[0],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}]}],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}],[]]});await settle();await a;
+    h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}]));await settle();await a;
     assert.equal(caches[0][0].value.value[0],2);
     h.server.emit(h.server.sockets[0],{tag:'Reset',values:[2n,[],[]]});await settle();assert.equal(caches.length,1);
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[],[{sub:0,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'None'}}]}],[],[]]});await settle();assert.equal(caches.length,1);
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[2n,[1],[{sub:1,value:bytes(),rows:[]}],[],[]]});await settle();assert.deepEqual(caches,[caches[0],[]]);
+    h.server.emit(h.server.sockets[0],batch(2n,[delta(0,[{slot:0,key:bytes(1),value:{tag:'None'}}])]));await settle();assert.equal(caches.length,1);
+    h.server.emit(h.server.sockets[0],batch(2n,[complete(1,[])]));await settle();assert.deepEqual(caches,[caches[0],[]]);
     const before=caches.length;
     h.server.emit(h.server.sockets[0],{tag:'Reset',values:[3n,[],[]]});await settle();
-    h.server.emit(h.server.sockets[0],{tag:'Batch',values:[3n,[],[{sub:2,value:bytes(),rows:[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(3)}}]}],[],[]]});await settle();
+    h.server.emit(h.server.sockets[0],batch(3n,[delta(2,[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(3)}}])]));await settle();
     assert.equal(h.client.state,'Incompatible');assert.equal(caches.length,before);
   };
   tests.grouped_accessors=async()=>{
@@ -1081,16 +1083,16 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await settle();
     const socket=h.server.sockets[0];
     const sample={slot:0,key:bytes(8),value:{tag:'Some',value:bytes(12)}};
-    const batch=(version,complete,groups)=>h.server.emit(socket,{tag:'Batch',values:[version,complete,groups,[],[]]});
-    batch(1n,[0,1],[{sub:0,value:bytes(),rows:[sample]},{sub:1,value:bytes(9),rows:[]}]);
+    const send=(version,groups)=>h.server.emit(socket,batch(version,groups));
+    send(1n,[complete(0,[sample]),complete(1,[],bytes(9))]);
     await settle();
     assert.deepEqual(calls,[[{tag:'Ready',value:undefined},{tag:'Ready',value:9}]]);
     assert.equal(unitDecodes,1);
     assert.deepEqual(first.rows('left'),{tag:'Ready',value:[{...sample,slot:'left'}]});
     assert.deepEqual(second.rows('right'),{tag:'Ready',value:[]});
-    batch(2n,[],[
-      {sub:0,value:bytes(),rows:[{...sample,value:{tag:'None'}},{...sample,slot:1}]},
-      {sub:1,value:bytes(11),rows:[]},
+    send(2n,[
+      delta(0,[{...sample,value:{tag:'None'}},{...sample,slot:1}]),
+      delta(1,[],bytes(11)),
     ]);
     await settle();
     assert.equal(unitDecodes,1);
@@ -1101,9 +1103,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.emit(socket,{tag:'Reset',values:[3n,[],[]]}); await settle();
     assert.deepEqual(first.rows('right'),pending);
     assert.deepEqual(second.value(),pending);
-    batch(3n,[],[{sub:0,value:bytes(42),rows:[]}]); await settle();
+    send(3n,[delta(0,[],bytes(42))]); await settle();
     assert.equal(calls.length,2,'the retired id must be ignored');
-    batch(4n,[2],[{sub:2,value:bytes(4),rows:[]}]); await settle();
+    send(4n,[complete(2,[],bytes(4))]); await settle();
     assert.deepEqual(first.value(),{tag:'Ready',value:4});
     h.server.close(socket,1001);
     assert.deepEqual(first.value(),pending);
@@ -1121,6 +1123,20 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     await emit(3,false,[sample,row(0,10)],bytes(9));
     assert.equal(changes.length,1,'identical images and no-op edits are silent');
     assert.strictEqual(sub.rows(0).value,original);
+  };
+  // Bug: a client that keys a Batch's groups by sub keeps one of them, or lays the Delta
+  // over the Complete's image, and keeps showing a row the replacement dropped.
+  tests.same_sub_groups_apply_in_wire_order=async()=>{
+    const {sub,changes,send}=await subscribed();
+    await send(1,[complete(0,[row(0,1,10)],bytes(9))]);
+    changes.length=0;
+    await send(2,[delta(0,[row(0,2,20)]),complete(0,[row(0,3,30)],bytes(8))]);
+    assert.deepEqual([...sub.map(0).value.keys()],['03']);
+    assert.deepEqual(sub.value().value,bytes(8));
+    assert.deepEqual(changes.map(change=>change.replaced),[true]);
+    await send(3,[complete(0,[row(0,4,40)],bytes(7)),delta(0,[row(0,5,50),row(0,4)])]);
+    assert.deepEqual([...sub.map(0).value.keys()],['05']);
+    assert.deepEqual(sub.value().value,bytes(7));
   };
   tests.L_D1b_memo_per_slot=async()=>{
     const {sub,emit}=await subscribed();
@@ -1213,16 +1229,16 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const first=h.server.sockets[0];
     const emit=async(socket,frame)=>{h.server.emit(socket,frame);await settle();};
     const secret=row(0,1,41), fresh=row(0,2,17);
-    await emit(first,batch(1n,[0,1],[group(0,[secret],bytes(90)),group(1,[secret],bytes(91))]));
+    await emit(first,batch(1n,[complete(0,[secret],bytes(90)),complete(1,[secret],bytes(91))]));
     const expectCleared=(offset,handles=[left,right])=>{
       assert.deepEqual(events.slice(offset),handles.map(sub=>({sub,change:invalidation,view:bothPending})),
         'cleared handles must invalidate while their public images are Pending');
     };
     await emit(first,{tag:'Reset',values:[2n,[],[]]});
     expectCleared(2);
-    await emit(first,batch(2n,[0],[group(0,[secret],bytes(90))]));
+    await emit(first,batch(2n,[complete(0,[secret],bytes(90))]));
     expectCleared(2);
-    await emit(first,batch(3n,[2],[group(2,[fresh],bytes(17))]));
+    await emit(first,batch(3n,[complete(2,[fresh],bytes(17))]));
     assert.deepEqual(events[4].change,{replaced:true,value:{new:bytes(17)},rows:[{slot:0,key:'02',new:fresh}]});
     assert.deepEqual(events[4].view[1],bothPending[1]);
 
@@ -1236,12 +1252,12 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       if(record.next===1n && record.pending===undefined)return new Promise(resolve=>{release=resolve;});
     };
     try {
-      await emit(first,batch(4n,[3],[group(3,[secret],bytes(91))],[{stream,p:0n,outcome:returned(5)}]));
+      await emit(first,batch(4n,[complete(3,[secret],bytes(91))],[{stream,p:0n,outcome:returned(5)}]));
       assert.equal(typeof release,'function','reply settlement must be in progress when the socket closes');
       const late=first.onmessage;
       h.server.close(first,1001);
       expectCleared(5,[left]);
-      late({data:codec.encode(batch(5n,[2],[group(2,[secret],bytes(90))]))});
+      late({data:codec.encode(batch(5n,[complete(2,[secret],bytes(90))]))});
     } finally {
       h.storage.beforeWrite=undefined;
       release?.();
@@ -1251,7 +1267,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     expectCleared(5,[left]);
 
     const second=h.server.sockets[1];
-    await emit(second,batch(1n,[4,5],[group(4,[]),group(5,[fresh],bytes(17))]));
+    await emit(second,batch(1n,[complete(4,[]),complete(5,[fresh],bytes(17))]));
     assert.deepEqual(events[6].change,{replaced:true,value:{new:bytes()},rows:[]});
     assert.deepEqual(events[7].change,{replaced:true,value:{new:bytes(17)},rows:[{slot:0,key:'02',new:fresh}]});
     h.opts.onState=state=>{if(state==='StorageUnavailable')writeViews.push(view());};
@@ -1557,7 +1573,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await rm(dir,{recursive:true,force:true});
     }
   };
-  Object.assign(tests,optimisticLaws({setup,ready,want,bytes,row,group,batch,settle,returned,entries,savedStream}));
+  Object.assign(tests,optimisticLaws({setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
   if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus}));
   let cases=0;
   try {

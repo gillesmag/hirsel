@@ -1,17 +1,47 @@
+pub type GroupEvent: codec + send {
+    order: u32,
+    payload: Bytes
+}
+
+// One subscription's content in a Batch: its sub, R's codec bytes, the slot rows, and for a
+// Delta the visible events with P's codec bytes. A Complete replaces the image from empty.
+// A Delta's value is None when R is unchanged.
+pub type Group: codec + send = Complete(u32, Bytes, List[Row]) | Delta(u32, Option[Bytes], List[
+    Row], List[GroupEvent])
+
+pub fn group_sub(group: Group) -> u32 {
+    match group {
+        Complete(sub, _, _) => sub,
+        Delta(sub, _, _, _) => sub,
+    }
+}
+
+// One subscription's group as the wire carries it after the union tag and sub. A complete
+// payload encodes (Bytes, List[Row]). A delta payload encodes (Option[Bytes], List[Row],
+// List[GroupEvent]).
 type OwedGroup: send {
     sub: u32,
+    complete: bool,
     payload: Arc[Bytes]
 }
 
-fn pack_group(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
-    let requested = int.saturating_add(8u64, slot_payload_size(list.len(value), projected))
-    let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
-        let mut body_bytes: Bytes = list.with_capacity(requested)
-        std.codec.encode(std.codec.of_bytes(), value, mut body_bytes)?
-        let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
-        std.codec.encode(row_codec, projected, mut body_bytes)?
-        Ok(arc.new(take body_bytes))
-    })
+fn owed_group_size(group: OwedGroup) -> u64 {
+    8u64 + list.len(group.payload)
+}
+
+fn delta_payload_size(value: Option[u64], projected: List[Row], events: List[OrderedEvent]) -> u64 {
+    let mut wanted = 12u64 + slot_payload_size(0u64, projected)
+    if let Some(n) = value {
+        wanted = int.saturating_add(wanted, 4u64 + n)
+    }
+    for occurrence in events {
+        wanted = int.saturating_add(wanted, 8u64 + list.len(occurrence.payload))
+    }
+    wanted
+}
+
+fn packed_result(requested: u64, take packed: Result[Result[Result[Arc[Bytes],
+    std.codec.EncodeError], core.Causes], Capacity]) -> Result[Arc[Bytes], Capacity] {
     match take packed {
         Ok(Ok(Ok(take body))) => Ok(take body),
         Ok(Ok(Error(CountOverflow(n)))) => Error(Capacity(requested: n, available: 4294967295u64)),
@@ -20,13 +50,56 @@ fn pack_group(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity
     }
 }
 
+fn pack_complete(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
+    let requested = int.saturating_add(8u64, slot_payload_size(list.len(value), projected))
+    let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
+        let mut body_bytes: Bytes = list.with_capacity(requested)
+        std.codec.encode(std.codec.of_bytes(), value, mut body_bytes)?
+        let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
+        std.codec.encode(row_codec, projected, mut body_bytes)?
+        Ok(arc.new(take body_bytes))
+    })
+    packed_result(requested, take packed)
+}
+
+// `value` is the delta's R when `changed` holds and is not read otherwise.
+fn pack_delta(changed: bool, value: Bytes, projected: List[Row], events: List[OrderedEvent]) ->
+    Result[Arc[Bytes], Capacity] {
+    let requested = delta_payload_size(if changed {
+        Some(list.len(value))
+    } else {
+        None
+    }, projected, events)
+    let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
+        let mut body_bytes: Bytes = list.with_capacity(requested)
+        if changed {
+            std.codec.put_u32(1u32, mut body_bytes)
+            std.codec.encode(std.codec.of_bytes(), value, mut body_bytes)?
+        } else {
+            std.codec.put_u32(0u32, mut body_bytes)
+        }
+        let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
+        std.codec.encode(row_codec, projected, mut body_bytes)?
+        if list.len(events) > 4294967295u64 {
+            return Error(CountOverflow(list.len(events)))
+        }
+        std.codec.put_u32(int.narrow(list.len(events)), mut body_bytes)
+        for occurrence in events {
+            std.codec.put_u32(occurrence.order, mut body_bytes)
+            std.codec.encode(std.codec.of_bytes(), occurrence.payload, mut body_bytes)?
+        }
+        Ok(arc.new(take body_bytes))
+    })
+    packed_result(requested, take packed)
+}
+
 fn complete_group(limit: u64, value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
     let available = int.saturating_sub(limit, 40u64)
     let requested = slot_payload_size(list.len(value), projected)
     if requested > available {
         return Error(Capacity(requested: requested, available: available))
     }
-    pack_group(value, projected)
+    pack_complete(value, projected)
 }
 
 fn deliver_round_group(mut subs: Subscriptions, mut owes: List[Owe], id: SubId, version: u64,

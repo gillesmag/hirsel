@@ -243,7 +243,7 @@ fn image_law_expect(owing: Owe, rows: List[Row], value: Option[u64], complete: b
         None => list.new()
     }
     if owe_is_reset(owing) || list.len(owe_content_view(owing).ended) != 0u64 || (list.len(
-        owe_content_view(owing).complete) == 1u64) != complete || payload.value != expected ||
+        owe_completes(owe_content_view(owing))) == 1u64) != complete || payload.value != expected ||
         list.len(payload.rows) != list.len(rows) {
         return Error(clone(message))
     }

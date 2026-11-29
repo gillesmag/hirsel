@@ -1,6 +1,6 @@
 import {ClientError} from './client-api.js';
-import type {DecodeEventGroup, EventHandlers} from './event.js';
-import {commitVisible, invalidation, rawSubscription, runOverlay, stageImage, subscriptionHandle,
+import type {DecodePayload, EventHandlers} from './event.js';
+import {commitVisible, invalidation, rawSubscription, runOverlay, subscriptionHandle, type StagedBatch,
   type Change, type Layer, type Overlay, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, sameWant} from './lanes.js';
 import {RoomMember, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
@@ -45,7 +45,7 @@ export class Subscriptions {
     return handle;
   }
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
-    handlers: EventHandlers<P, V, Slots, Keys>, decode: DecodeEventGroup<P>,
+    handlers: EventHandlers<P, V, Slots, Keys>, decode: DecodePayload<P>,
     selected?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
     if (!this.wants.some(w => sameWant(w, want))) throw new ClientError('UnknownWant');
     const codec = (selected ?? rawSubscription) as unknown as Sub['codec'];
@@ -120,7 +120,7 @@ export class Subscriptions {
     }
   }
   recompute(overlays: Map<symbol, Overlay>, notify: (fn: () => void) => void,
-    diagnostic: ((message: string) => void) | undefined, staged?: Map<Sub, ReturnType<typeof stageImage>>): void {
+    diagnostic: ((message: string) => void) | undefined, staged?: StagedBatch['staged']): void {
     const next: Layer = new Map();
     const diagnostics: string[] = [];
     for (const [id, overlay] of overlays) {

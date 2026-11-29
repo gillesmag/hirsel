@@ -237,7 +237,7 @@ enum Output {
 /// image. The mechanisms differ. This reference merges one pending frame per peer by
 /// `(sub, key)`, and only a merged frame over the row allowance becomes a `Reset`. Hirsel
 /// keeps no bounced rows: it marks the subscription due and, once the owner drains, sends one
-/// whole `complete` at its base, which the client applies by replacing the image from empty.
+/// whole `Complete` at its base, which the client applies by replacing the image from empty.
 struct Peer {
     principal: Principal,
     slots: Vec<Option<usize>>,
@@ -272,15 +272,15 @@ impl Peer {
             frame
         };
         let rows_over = match &combined {
-            Frame::Batch(_, complete, rows, ..) => {
-                28 + 4 * complete.len() + rows.iter().map(group_bytes).sum::<usize>()
+            Frame::Batch(_, rows, ..) => {
+                24 + rows.iter().map(group_bytes).sum::<usize>()
                     > MAX_FRAME - crate::OUTCOME_RESERVE
             }
             _ => false,
         };
         if rows_over {
             let (version, done) = match combined {
-                Frame::Batch(v, _, _, d, _) | Frame::Reset(v, d, _) => (v, d),
+                Frame::Batch(v, _, d, _) | Frame::Reset(v, d, _) => (v, d),
                 _ => return false,
             };
             if self.overrun {
@@ -302,54 +302,70 @@ fn row_bytes(row: &Row) -> usize {
 }
 
 fn group_bytes(group: &Group) -> usize {
-    12 + group.value.len() + group.rows.iter().map(row_bytes).sum::<usize>()
+    let head = match group {
+        Group::Complete(_, value, _) => 16 + value.len(),
+        Group::Delta(_, value, _, events) => {
+            20 + value.as_ref().map_or(0, |v| 4 + v.len())
+                + events.iter().map(|e| 8 + e.payload.len()).sum::<usize>()
+        }
+    };
+    head + group.rows().iter().map(row_bytes).sum::<usize>()
+}
+
+fn merge_rows(prior: &mut Vec<Row>, newer: Vec<Row>) {
+    let mut rows: BTreeMap<(u16, Vec<u8>), Row> = std::mem::take(prior)
+        .into_iter()
+        .map(|row| ((row.slot, row.key.clone()), row))
+        .collect();
+    for row in newer {
+        rows.insert((row.slot, row.key.clone()), row);
+    }
+    *prior = rows.into_values().collect();
 }
 
 fn coalesce(old: Frame, new: Frame) -> Option<Frame> {
     match (old, new) {
-        (
-            Frame::Batch(_, mut complete, rows, mut done, _),
-            Frame::Batch(version, completed, newer, outcomes, _),
-        ) => {
-            let mut kept: BTreeMap<u32, Group> =
-                rows.into_iter().map(|group| (group.sub, group)).collect();
-            for new_group in newer {
-                if completed.contains(&new_group.sub) {
-                    kept.insert(new_group.sub, new_group);
-                } else if let Some(prior) = kept.get_mut(&new_group.sub) {
-                    let mut rows: BTreeMap<(u16, Vec<u8>), Row> = std::mem::take(&mut prior.rows)
-                        .into_iter()
-                        .map(|row| ((row.slot, row.key.clone()), row))
-                        .collect();
-                    for row in new_group.rows {
-                        rows.insert((row.slot, row.key.clone()), row);
+        (Frame::Batch(_, groups, mut done, _), Frame::Batch(version, newer, outcomes, _)) => {
+            // One group per subscription: a Complete replaces what is pending, and a Delta
+            // folds into it, so a pending Complete stays one whole image.
+            let mut kept: BTreeMap<u32, Group> = BTreeMap::new();
+            for group in groups.into_iter().chain(newer) {
+                match (kept.get_mut(&group.sub()), group) {
+                    (Some(Group::Complete(_, value, rows)), Group::Delta(_, changed, newer, _)) => {
+                        merge_rows(rows, newer);
+                        if let Some(changed) = changed {
+                            *value = changed;
+                        }
                     }
-                    prior.rows = rows.into_values().collect();
-                    if !new_group.value.is_empty() {
-                        prior.value = new_group.value;
+                    (
+                        Some(Group::Delta(_, value, rows, events)),
+                        Group::Delta(_, changed, newer, later),
+                    ) => {
+                        merge_rows(rows, newer);
+                        if changed.is_some() {
+                            *value = changed;
+                        }
+                        events.extend(later);
                     }
-                } else {
-                    kept.insert(new_group.sub, new_group);
+                    (_, group) => {
+                        kept.insert(group.sub(), group);
+                    }
                 }
             }
             done.extend(outcomes);
-            complete.extend(completed);
-            complete.sort_unstable();
-            complete.dedup();
             Some(Frame::Batch(
                 version,
-                complete,
                 kept.into_values().collect(),
                 done,
                 vec![],
             ))
         }
-        (Frame::Reset(_, mut done, _), Frame::Batch(version, _, _, outcomes, _)) => {
+        (Frame::Reset(_, mut done, _), Frame::Batch(version, _, outcomes, _)) => {
             done.extend(outcomes);
             Some(Frame::Reset(version, done, vec![]))
         }
         (
-            Frame::Batch(_, _, _, mut done, _) | Frame::Reset(_, mut done, _),
+            Frame::Batch(_, _, mut done, _) | Frame::Reset(_, mut done, _),
             Frame::Reset(version, outcomes, _),
         ) => {
             done.extend(outcomes);
@@ -521,8 +537,7 @@ impl Head {
                     }
                 } else if !peer.send(Frame::Batch(
                     version,
-                    vec![*sub],
-                    vec![Group::board(*sub, rows)],
+                    vec![Group::whole(*sub, rows)],
                     std::mem::take(&mut done),
                     vec![],
                 )) {
@@ -533,7 +548,7 @@ impl Head {
             if !changed.is_empty() {
                 for sub in &peer.subs {
                     if !completing.contains(sub) {
-                        rows.push(Group::board(
+                        rows.push(Group::changed(
                             *sub,
                             changed
                                 .iter()
@@ -544,7 +559,7 @@ impl Head {
                 }
             }
             if !rows.is_empty() || !done.is_empty() {
-                peer.send(Frame::Batch(version, vec![], rows, done, vec![]))
+                peer.send(Frame::Batch(version, rows, done, vec![]))
             } else {
                 peer.flush()
             }
@@ -685,13 +700,13 @@ fn handshake(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .split(',')
-        .any(|token| token.trim() == "hirsel.5");
+        .any(|token| token.trim() == "hirsel.6");
     if !current {
         return Err(Response::builder().status(400).body(None).unwrap());
     }
     response
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.5".parse().unwrap());
+        .insert("Sec-WebSocket-Protocol", "hirsel.6".parse().unwrap());
     Ok(response)
 }
 
@@ -885,7 +900,7 @@ async fn session(
                 row = refusals.recv() => {
                     let Some(HeldRefusal { done, unit }) = row else { return Ok(1008); };
                     drop(unit);
-                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, vec![], vec![], vec![done], vec![])).into())).await?;
+                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, vec![], vec![done], vec![])).into())).await?;
                     continue;
                 }
             };

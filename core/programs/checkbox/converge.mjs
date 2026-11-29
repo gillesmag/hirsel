@@ -148,14 +148,14 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
           if (resetting && frame.tag === 'Reset' && !resetSeen) {
             resetSeen = true;
             adapter.onmessage?.(event);
-            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, [], [], [], []]})});
+            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, [], [], []]})});
             return;
           }
         }
         if (replacement && frame.tag === 'Batch') {
-          const [version, complete, groups, outcomes, local] = frame.values;
-          const remapped = Frame.encode({tag: 'Batch', values: [version, complete.map(clientSub),
-            groups.map(group => ({...group, sub: clientSub(group.sub)})), outcomes, local]});
+          const [version, groups, outcomes, local] = frame.values;
+          const remapped = Frame.encode({tag: 'Batch', values: [version,
+            groups.map(({tag, values: [sub, ...rest]}) => ({tag, values: [clientSub(sub), ...rest]})), outcomes, local]});
           adapter.onmessage?.({data: remapped.slice().buffer});
         } else adapter.onmessage?.(event);
       };

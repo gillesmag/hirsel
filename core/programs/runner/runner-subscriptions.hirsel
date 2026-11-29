@@ -599,12 +599,11 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                         Ok(()) => {
                             if let Content(mut content) = o.body {
                                 content.rows = wire_rows(take projected, sub)
-                                content.group_bytes = 4u64 + list.len(packed)
-                                list.push(mut content.groups, OwedGroup(sub: sub,
+                                content.group_bytes = 8u64 + list.len(packed)
+                                list.push(mut content.groups, OwedGroup(sub: sub, complete: true,
                                     payload: take packed))
                                 content.frame_limit = limit
                                 stamp_rows(mut content.generations, sub, generation)
-                                list.push(mut content.complete, sub)
                             }
                         },
                         Error(_) => {
@@ -814,19 +813,19 @@ fn end_round_sub(mut subs: Subscriptions, mut out: Owe, id: SubId, generation: u
 fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[Row], packed: Arc[
     Bytes], limit: u64) -> bool {
     if let Content(mut content) = out.body {
-        content.group_bytes = int.saturating_add(content.group_bytes, 4u64 + list.len(packed))
+        content.group_bytes = int.saturating_add(content.group_bytes, 8u64 + list.len(packed))
         if limit < content.frame_limit {
             content.frame_limit = limit
         }
-        let envelope = 24u64 + 4u64 * list.len(content.complete)
-        if int.saturating_add(envelope, content.group_bytes) > content.frame_limit {
+        if int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes) > content.frame_limit {
             return false
         }
         for row in projected {
             list.push(mut content.rows, SubRow(sub: id.sub, key: clone(row.key), value: clone(
                 row.value)))
         }
-        list.push(mut content.groups, OwedGroup(sub: id.sub, payload: arc.share(packed)))
+        list.push(mut content.groups, OwedGroup(sub: id.sub, complete: false, payload: arc.share(
+            packed)))
         stamp_rows(mut content.generations, id.sub, generation)
     }
     true
@@ -835,8 +834,7 @@ fn append_round_group(mut out: Owe, id: SubId, generation: u64, projected: List[
 fn owe_frame_fits(out: Owe) -> bool {
     match out.body {
         Content(content) => {
-            let envelope = 24u64 + 4u64 * list.len(content.complete)
-            int.saturating_add(envelope, content.group_bytes) <= content.frame_limit
+            int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes) <= content.frame_limit
         },
         Exact(_) => true,
         Reset(_) => true,
@@ -856,12 +854,7 @@ fn project_group(take output: Log[Row], value: Bytes, changed: bool) -> Option[G
     if !changed && list.len(rows) == 0u64 {
         return None
     }
-    let packed = if changed {
-        pack_group(value, rows)
-    } else {
-        let elision: Bytes = list.new()
-        pack_group(elision, rows)
-    }
+    let packed = pack_delta(changed, value, rows, list.new())
     Some(GroupProjection(rows: take rows, packed: take packed))
 }
 

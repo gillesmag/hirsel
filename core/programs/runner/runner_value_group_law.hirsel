@@ -18,17 +18,30 @@ fn value_group_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
     query(mut r, code.describe(value_group_query), take declarations, 65536u64, DEFAULT_STEPS)
 }
 
-type GroupLawPayload: codec {
+// `value` is empty for a delta that leaves R unchanged.
+type GroupLawPayload {
     value: Bytes,
-    rows: List[Row]
+    rows: List[Row],
+    events: List[GroupEvent]
+}
+
+fn law_group_payload(group: OwedGroup) -> GroupLawPayload {
+    match unpack_group(group) {
+        Complete(_, take value, take rows) => GroupLawPayload(value: take value, rows: take rows,
+            events: list.new()),
+        Delta(_, take changed, take rows, take events) => GroupLawPayload(
+            value: match take changed {
+            Some(take value) => take value,
+            None => list.new()
+        }, rows: take rows, events: take events),
+    }
 }
 
 fn group_payload(owing: Owe) -> Option[GroupLawPayload] {
     if list.len(owe_content_view(owing).groups) != 1u64 {
         return None
     }
-    Some(result.unwrap(std.codec.decode(std.codec.of(), owe_content_view(
-        owing).groups[0u64].payload)))
+    Some(law_group_payload(owe_content_view(owing).groups[0u64]))
 }
 
 fn group_number(encoded_value: Bytes, expected: u64) -> bool {
@@ -69,7 +82,7 @@ fn view_image_at(images: List[ViewImage], who: u64) -> Option[u64] {
 }
 
 fn apply_view(mut images: List[ViewImage], owing: Owe) -> bool {
-    if list.len(owe_content_view(owing).complete) != 0u64 {
+    if list.len(owe_completes(owe_content_view(owing))) != 0u64 {
         if let Some(i) = view_image_at(images, owing.session) {
             let _ = list.remove(mut images, i)
         }
@@ -80,11 +93,7 @@ fn apply_view(mut images: List[ViewImage], owing: Owe) -> bool {
         None => return false,
     }
     for g in owe_content_view(owing).groups {
-        let groups: std.codec.Codec[GroupLawPayload] = std.codec.of()
-        let payload = match std.codec.decode(groups, g.payload) {
-            Ok(take p) => take p,
-            Error(_) => return false,
-        }
+        let payload = law_group_payload(g)
         if list.len(payload.value) != 0u64 {
             images[i].value = clone(payload.value)
         }
@@ -164,8 +173,8 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     let Some(initial) = group_payload(first) else {
         return Error("first complete must carry a full group")
     }
-    if list.len(owe_content_view(first).complete) != 1u64 || list.len(owe_content_view(
-        joined).complete) != 1u64 || list.compare_bytes(owe_content_view(
+    if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(owe_completes(
+        owe_content_view(joined))) != 1u64 || list.compare_bytes(owe_content_view(
         first).groups[0u64].payload, owe_content_view(joined).groups[0u64].payload) != Equal ||
         !group_number(initial.value, 1u64) || list.len(initial.rows) != 1u64 ||
         initial.rows[0u64].slot != 0u16 {
@@ -264,8 +273,8 @@ fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
     let Some(repaired) = group_payload(full) else {
         return Error("repair needs a full group")
     }
-    if list.len(owe_content_view(full).complete) != 1u64 || !group_number(repaired.value, 1u64) ||
-        list.len(repaired.rows) != 1u64 || repaired.rows[0u64].slot != 1u16 {
+    if list.len(owe_completes(owe_content_view(full))) != 1u64 || !group_number(repaired.value,
+        1u64) || list.len(repaired.rows) != 1u64 || repaired.rows[0u64].slot != 1u16 {
         return Error("repair elided or misplaced content")
     }
     if !apply_view(mut images, full) || !view_images_match(images, key1, model) {

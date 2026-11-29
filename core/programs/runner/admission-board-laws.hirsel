@@ -39,15 +39,12 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
         let version: u64 = 10u64 + int.widen(mark)
         let mut generations: List[(u32, u64)] = list.new()
         list.push(mut generations, (1u32, 1u64))
-        let mut complete: List[u32] = list.new()
-        list.push(mut complete, 1u32)
         let rows = repair_board(mark)
         let mut groups: List[OwedGroup] = list.new()
-        list.push(mut groups, fixture_owed_group(1u32, rows))
+        list.push(mut groups, fixture_owed_group(1u32, true, rows))
         let owed = Owe(session: 7u64, version: version, body: Content(OweContent(
-            generations: take generations, complete: take complete, rows: take rows,
-            groups: take groups, ended: list.new(), group_bytes: 0u64,
-            frame_limit: 18446744073709551615u64)))
+            generations: take generations, rows: take rows, groups: take groups, ended: list.new(),
+            group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
         if let Error(_) = wire_update(mut owner, mut work, Update(version: version, content: Some(
             take owed), outcomes: list.new())) {
             delivered = false
@@ -58,7 +55,8 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
     let mut reset = false
     while let Some(take frame) = transport_receive(mut owner, mut work) {
         match take frame {
-            Batch(_, take complete, take groups, _, _) => {
+            Batch(_, take groups, _, _) => {
+                let complete = complete_subs(groups)
                 let rows = publication_rows(take groups)
                 if list.len(complete) == 1u64 && complete[0] == 1u32 {
                     image = map.new()
@@ -196,7 +194,7 @@ fn repair_offer(mut b: Board[(), Qh], mut joined: List[Joiner]) -> u64 waits {
     repair(mut b, mut joined, mut owes)
     let mut offered = 0u64
     for o in owes {
-        offered += list.len(owe_content_view(o).complete)
+        offered += list.len(owe_completes(owe_content_view(o)))
     }
     let mut waiting: List[Replies] = list.new()
     let at = published_version(b.base)
@@ -275,7 +273,8 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
     let held = repair_offer(mut b, mut joined) == 0u64 && joined[0].due
     // The writer sends the first repair; the owner wakes the publisher.
     let sent_complete = match wire_step(mut owner, mut work, WPoll(true)) {
-        Ok(Some(Batch(_, complete, _, _, _))) => list.len(complete) == 1u64 && complete[0] == 1u32,
+        Ok(Some(Batch(_, groups, _, _))) => list.len(groups) == 1u64 && list.len(complete_subs(
+            groups)) == 1u64 && group_sub(groups[0u64]) == 1u32,
         _ => false,
     }
     let sent = sent_complete && match wire_step(mut owner, mut work, WSent) {

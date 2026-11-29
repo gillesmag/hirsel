@@ -19,7 +19,7 @@ KEY = b'dGhlIHNhbXBsZSBub25jZQ=='
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 REQUEST = (b'GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n'
            b'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
-           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
+           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.6\r\n\r\n')
 EMPTY_RESET = struct.pack('<IQII', 8, 0, 0, 0)
 EMPTY_HELLO = struct.pack('<IIIIQI', 0, 0, 0, 0, 0, 0)
 
@@ -139,10 +139,10 @@ def incomplete_deadline(port):
 
 def max_batch_exchange():
     # The transport fixture echoes Send as a Batch with one Done and no LocalDone rows.
-    # The Batch envelope is 28 bytes and the Returned row header is 32 bytes.
-    arg = b'a' * (262144 - 60)
+    # The Batch envelope is 24 bytes and the Returned row header is 32 bytes.
+    arg = b'a' * (262144 - 56)
     request = struct.pack('<IIII', 10, 7, 0, len(arg)) + arg
-    batch = (struct.pack('<IQIII', 6, 0, 0, 0, 1) +
+    batch = (struct.pack('<IQII', 6, 0, 0, 1) +
              struct.pack('<QQQII', 0, 7, 2, 0, len(arg)) + arg + struct.pack('<I', 0))
     assert len(batch) == 262144
     return request, batch
@@ -369,9 +369,9 @@ def main():
                     request = head(peer)
                     key = next(line.split(b':',1)[1].strip() for line in request.split(b'\r\n') if line.lower().startswith(b'sec-websocket-key:'))
                     assert len(base64.b64decode(key, validate=True)) == 16
-                    assert b'Sec-WebSocket-Protocol: hirsel.5' in request
+                    assert b'Sec-WebSocket-Protocol: hirsel.6' in request
                     accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
-                    peer.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: hirsel.5\r\nSec-WebSocket-Accept: '+accept+b'\r\n\r\n'+frame(2,b'abc',False))
+                    peer.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: hirsel.6\r\nSec-WebSocket-Accept: '+accept+b'\r\n\r\n'+frame(2,b'abc',False))
                     for opcode, payload in [(2,b'abc'), (9,b'abc'), (10,b'abc')]:
                         assert read_frame(peer, True) == (opcode, payload)
                         if opcode == 9:

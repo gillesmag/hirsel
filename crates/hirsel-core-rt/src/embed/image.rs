@@ -30,11 +30,10 @@ impl SubImage {
     pub(crate) fn apply_group(
         &mut self,
         group: &Group,
-        is_complete: bool,
         account: &ClientAccount,
     ) -> Result<Option<Change>, AccountError> {
         let mut delta_bytes: i64 = 0;
-        let replaced = is_complete;
+        let replaced = group.is_complete();
         let mut old_rows = if replaced {
             Some(std::mem::take(&mut self.rows))
         } else {
@@ -47,20 +46,20 @@ impl SubImage {
         }
 
         let mut value_change = None;
-        let new_val_len = group.value.len();
-        let old_val_len = self.value.as_ref().map_or(0, Vec::len);
-        let value_changed = match &self.value {
-            None => true,
-            Some(prev) => prev.as_slice() != group.value.as_slice(),
-        };
-        if value_changed {
-            delta_bytes += new_val_len as i64 - old_val_len as i64;
+        // A Delta without a value leaves the value unchanged.
+        let new_value = group
+            .value()
+            .filter(|new| self.value.as_deref() != Some(*new));
+        if let Some(new) = new_value {
+            let old_val_len = self.value.as_ref().map_or(0, Vec::len);
+            delta_bytes += new.len() as i64 - old_val_len as i64;
         }
 
         // Precompute row changes and net byte delta.
-        let mut row_changes = Vec::with_capacity(group.rows.len());
-        let mut staged: Vec<(u32, Vec<u8>, Option<Vec<u8>>)> = Vec::with_capacity(group.rows.len());
-        for row in &group.rows {
+        let mut row_changes = Vec::with_capacity(group.rows().len());
+        let mut staged: Vec<(u32, Vec<u8>, Option<Vec<u8>>)> =
+            Vec::with_capacity(group.rows().len());
+        for row in group.rows() {
             let slot = u32::from(row.slot);
             let stripped = if row.key.len() >= STORE_KEY_PREFIX_BYTES {
                 row.key[STORE_KEY_PREFIX_BYTES..].to_vec()
@@ -120,15 +119,15 @@ impl SubImage {
             self.image_charge -= actual;
         }
 
-        if value_changed {
-            let old = self.value.replace(group.value.clone());
+        if let Some(new) = new_value {
+            let old = self.value.replace(new.to_vec());
             // For an empty initial completion with empty value, keep `value: None` if value is empty and first?
             // Spec: "A Change with replaced and empty rows and value is the first completion of an empty image."
             // When `group.value` is non-empty OR `old` was Some, report ValueChange.
-            if !group.value.is_empty() || old.is_some() {
+            if !new.is_empty() || old.is_some() {
                 value_change = Some(ValueChange {
                     old,
-                    new: group.value.clone(),
+                    new: new.to_vec(),
                 });
             }
         }
@@ -192,7 +191,7 @@ mod tests {
     fn subscription_image_strips_4_byte_prefix_and_resets() {
         let acc = ClientAccount::new(super::super::account::PROGRESS_RESERVE + 4096).unwrap();
         let mut img = SubImage::new();
-        let group = Group {
+        let group = Group::Complete {
             sub: 1,
             value: vec![1],
             rows: vec![super::super::codec::Row {
@@ -201,7 +200,7 @@ mod tests {
                 value: Some(vec![0xcc]),
             }],
         };
-        let ch = img.apply_group(&group, true, &acc).unwrap().unwrap();
+        let ch = img.apply_group(&group, &acc).unwrap().unwrap();
         assert!(ch.replaced);
         assert!(!ch.invalidated);
         assert_eq!(ch.rows.len(), 1);

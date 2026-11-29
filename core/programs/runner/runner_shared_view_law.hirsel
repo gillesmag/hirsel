@@ -31,8 +31,8 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 136u64, 1u8, refund))
     let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8,
         refund))
-    if list.len(owe_content_view(first).complete) != 1u64 || list.len(owe_content_view(
-        joined).complete) != 1u64 {
+    if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(owe_completes(
+        owe_content_view(joined))) != 1u64 {
         return Error("joining a plain view did not complete")
     }
     if map.len(b.subs.indexed) != 1u64 {
@@ -79,7 +79,7 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     }
     let current = at_base_generation(mut b, 3u64, 30u32, 1u64, shared_input(key, 65536u64, 3u8,
         refund))
-    if list.len(owe_content_view(current).complete) != 1u64 || list.len(owe_content_view(
+    if list.len(owe_completes(owe_content_view(current))) != 1u64 || list.len(owe_content_view(
         current).rows) != 1u64 {
         return Error("join did not get the refreshed image")
     }

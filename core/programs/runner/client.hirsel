@@ -292,16 +292,23 @@ pub fn close(take c: Client) -> () waits {
     let _ = wire_client.send(mut w, mut out, 8u8, list.new(), clock)
 }
 
-fn apply(mut c: Client, version: u64, complete: List[u32], take rows: List[runner.SubRow]) {
-    for id in complete {
-        if let Some(_) = map.remove(mut c.subs, id) {
-            map.insert(mut c.subs, id, Sub(ready: true, rows: map.new()))
+// Groups apply in wire order: a Complete replaces the sub's image, a Delta edits it.
+fn apply(mut c: Client, version: u64, take groups: List[runner.Group]) {
+    for take group in take groups {
+        let (sub, replace_image, take rows) = match take group {
+            Complete(sub, _, take rows) => (sub, true, take rows),
+            Delta(sub, _, take rows, _) => (sub, false, take rows),
         }
-    }
-    for take row in take rows {
-        let runner.SubRow(sub, key: take key, value: take value) = take row
-        if let Some(take held) = map.remove(mut c.subs, sub) {
-            let mut s = take held
+        let Some(take held) = map.remove(mut c.subs, sub) else {
+            continue
+        }
+        let mut s = if replace_image {
+            Sub(ready: true, rows: map.new())
+        } else {
+            take held
+        }
+        for take row in take rows {
+            let runner.Row(key: take key, value: take value, ..) = take row
             match take value {
                 Some(take data) => map.insert(mut s.rows, clone(key), runner.SubRow(sub: sub,
                     key: take key, value: Some(take data))),
@@ -309,8 +316,8 @@ fn apply(mut c: Client, version: u64, complete: List[u32], take rows: List[runne
                     let _ = map.remove(mut s.rows, key)
                 },
             }
-            map.insert(mut c.subs, sub, take s)
         }
+        map.insert(mut c.subs, sub, take s)
     }
     c.version = version
 }
@@ -393,14 +400,13 @@ type Awaited = Position(u64, runner.Kind) | Local(u64) | Nothing
 fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor) -> Result[Option[
     runner.Outcome], CallError] {
     match take f {
-        Batch(version, take complete, take groups, take done, take local) => {
+        Batch(version, take groups, take done, take local) => {
             let events = if let Some(_) = c.events {
-                Some(stage_events(c, complete, groups)?)
+                Some(stage_events(c, groups)?)
             } else {
                 None
             }
-            let rows = runner.publication_rows(take groups)
-            apply(mut c, version, complete, take rows)
+            apply(mut c, version, take groups)
             let reply = awaited_reply(mut c, want, take done, take local)
             if let Some(take edits) = take events {
                 visit_events(mut c, version, take edits, visit)

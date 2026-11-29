@@ -1,18 +1,25 @@
 fn owe_content_view(o: Owe) -> OweContent {
     match o.body {
         Exact(body) => clone(body),
-        Content(content) => OweContent(generations: clone(content.generations), complete: clone(
-            content.complete), rows: clone(content.rows), groups: clone(content.groups),
-            ended: clone(content.ended), group_bytes: content.group_bytes,
-            frame_limit: content.frame_limit),
+        Content(content) => OweContent(generations: clone(content.generations), rows: clone(
+            content.rows), groups: clone(content.groups), ended: clone(content.ended),
+            group_bytes: content.group_bytes, frame_limit: content.frame_limit),
         Reset(_) => empty_owe_content(),
     }
 }
 
-fn owe_law_push_complete(mut o: Owe, sub: u32) {
-    if let Content(mut content) = o.body {
-        list.push(mut content.complete, sub)
+fn law_group_rows(group: Group) -> List[Row] {
+    match group {
+        Complete(_, _, rows) => clone(rows),
+        Delta(_, _, rows, _) => clone(rows),
     }
+}
+
+fn law_complete_value(group: Group, expected: Bytes) -> bool {
+    if let Complete(_, value, _) = group {
+        return value == expected
+    }
+    false
 }
 
 fn owe_law_push_group(mut o: Owe, take group: OwedGroup) {

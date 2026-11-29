@@ -365,7 +365,7 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     let id = loop {
         let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
             Never))
-        if let Batch(_, _, _, done, _) = view packet {
+        if let Batch(_, _, done, _) = view packet {
             if list.len(done) == 0u64 {
                 continue
             }
@@ -653,15 +653,13 @@ fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random:
     wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None))
     loop {
         match wire_client.next(observer) {
-            Ok(Batch(_, _, groups, _, _)) => {
-                for observed in groups {
-                    for row in observed.rows {
-                        if row.value != Some(u64_arg(2u64)) {
-                            return Error("peer loss cleanup recorded the wrong cause")
-                        }
-                        let _ = wire_client.close(take observer)
-                        return Ok(())
+            Ok(Batch(_, take groups, _, _)) => {
+                for row in runner.publication_rows(take groups) {
+                    if row.value != Some(u64_arg(2u64)) {
+                        return Error("peer loss cleanup recorded the wrong cause")
                     }
+                    let _ = wire_client.close(take observer)
+                    return Ok(())
                 }
             },
             _ => return Error("peer loss observation closed"),
