@@ -164,7 +164,8 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: Some(take drive),
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(true))
+        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        operator.upkeep_defaults()))
     (take head, take from, take running)
 }
 

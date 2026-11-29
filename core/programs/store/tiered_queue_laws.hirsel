@@ -435,8 +435,8 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
 
 // L87 drain (§13.6 "Deferred frees", §13.6a T8 step 4). Each 1,100-byte body
 // is a class-4 BLOB. A whole-Log trim after a reopen loses the Cold root, every
-// leaf and every blob. With `free_budget` 1, each cut drains exactly one
-// queued page, oldest first, and files it dead on main; a drained leaf queues
+// leaf and every blob. The first cut drains one queued page and preserves the
+// pre-trim snapshot. Reopen allows two pages per cut. A drained leaf queues
 // its blobs at the end, and a blob row reads no frame. After every cut, each
 // pack's `live` is its laid-out payload less each lost frame that no queue row
 // still names. After the last drain the queue reopens empty.
@@ -446,7 +446,12 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let floor = 182375272u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 1100)?
-    let mut db = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
+    let mut settings = default_settings()
+    settings.resident_limit = Some(floor)
+    settings.compact_permille = Some(0)
+    settings.free_budget = Some(1)
+    let mut db = open(tasks, d, c, r, writer_opening(Directory, 2147483648, settings))?
+    let mut before_trim = Some(snapshot(db))
     let root = l69_cold_root(db, events.binding.id)?
     let mut page_ptrs: List[std.page.PagePtr] = list.new()
     let mut blobs: List[(std.page.PagePtr, std.page.BlobRef)] = list.new()
@@ -490,8 +495,9 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     }
     let page_laid = l69_pack_live(db, root.pack)
     let blob_laid = l69_pack_live(db, blob_pack)
-    let Committed(_) = run(mut db, Some(100000), copy_env((events, appended)), fn(mut tx: Tx, env: (
-        Log[Bytes], u64)) -> Result[(), Error] {
+    let trimmed: Log[Bytes] = clone(events)
+    let Committed(_) = run(mut db, Some(100000), copy_env((take trimmed, appended)), fn(mut tx: Tx,
+        env: (Log[Bytes], u64)) -> Result[(), Error] {
         trim_before(mut tx, env.0, env.1)
     })? else {
         fail("L87: the whole-Log trim commits")
@@ -504,12 +510,30 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
     }
     let mut cuts = 0u64
+    let mut allowed = 0u64
     loop {
         let _ = checkpoint(mut db)?
         cuts += 1
-        if cuts == 1 {
+        if let Some(take at) = replace(mut before_trim, None) {
+            allowed += 1
+            {
+                let reading = reader(db, READER_PIN_MIN)?
+                let mut cursor = log_scan(reading, at, events, Unbounded, Unbounded)?
+                for seq in 0u64 .. appended {
+                    let Some((key, take body)) = next(reading, mut cursor)? else {
+                        fail("draining a page lost a row reachable from the pre-trim snapshot")
+                    }
+                    if key != seq || list.len(body) != 1100 || body[0] != int.truncate(seq) {
+                        fail("draining a page changed a reachable blob")
+                    }
+                }
+            }
+            drop(take at)
             close(take db)?
-            db = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
+            settings.free_budget = Some(2)
+            db = open(tasks, d, c, r, writer_opening(Directory, 2147483648, settings))?
+        } else {
+            allowed += 2
         }
         let queued = l87_queue(db)?
         let mut page_rows = 0u64
@@ -552,8 +576,8 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
                 blob_kept += 8 + body.len
             }
         }
-        if page_rows != int.saturating_sub(dropped_pages, cuts) {
-            fail("L87: each cut drains exactly one queued page")
+        if page_rows != int.saturating_sub(dropped_pages, allowed) {
+            fail("L87: each cut drains its configured page budget")
         }
         if l69_pack_live(db, root.pack) != page_laid - (page_total - page_kept) || l69_pack_live(db,
             blob_pack) != blob_laid - (blob_total - blob_kept) {
@@ -567,7 +591,7 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
     }
     close(take db)?
-    let reopened = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
+    let reopened = open(tasks, d, c, r, writer_opening(Directory, 2147483648, settings))?
     if manifest.pack_lists(disk_state(reopened).packs).deferred_next <= dropped_rows {
         fail("L87: a drained leaf queues its blobs")
     }

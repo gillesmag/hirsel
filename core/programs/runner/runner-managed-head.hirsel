@@ -387,7 +387,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: take trigger_drive,
         parked: list.new(), recovery: take recovery, session: take session, upkeep: upkeep(
-        operator.idle_pack_scrub(placing.settings)))
+        operator.upkeep_policy(placing.settings)))
     Ok((take hd, take publisher_task))
 }
 

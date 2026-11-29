@@ -63,6 +63,7 @@ pkg_v1.Package(
         ("runner-keyed-binding.hirsel", "runner"),
         ("runner-keyed-recovery.hirsel", "runner"),
         ("runner-settings.hirsel", "operator"),
+        ("runner-upkeep-settings.hirsel", "operator"),
         ("runner-http-arguments.hirsel", "runner"),
         ("runner-http-response.hirsel", "runner"),
         ("runner-http-stream.hirsel", "runner"),

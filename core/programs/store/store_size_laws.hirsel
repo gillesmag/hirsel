@@ -504,7 +504,10 @@ fn store_setting_refusals() -> Result[(), ()] {
             fail("invalid paced tour must refuse its qualified setting")
         }
     }
-    for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
+    for (source, key) in[(b"store.Settings(free_budget: Some(0))", "store.free_budget"), (
+        b"store.Settings(probe_budget: Some(0))", "store.probe_budget"), (
+        b"store.Settings(compact_permille: Some(1001))", "store.compact_permille"), (
+        b"store.Settings(scrub: Some(ScrubSettings(target_ms: Some(1))))",
         "store.scrub.min_rate_bps"), (
         b"store.Settings(scrub: Some(ScrubSettings(min_rate_bps: Some(1))))",
         "store.scrub.target_ms"), (
@@ -516,7 +519,7 @@ fn store_setting_refusals() -> Result[(), ()] {
         "store.scrub.round_history")] {
         let input = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(Directory, input) != Some(clone(key)) {
-            fail("invalid scrub settings produced an open plan")
+            fail("invalid maintenance setting did not name the refused field")
         }
     }
     for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
@@ -532,12 +535,15 @@ fn store_setting_refusals() -> Result[(), ()] {
     }
     // Stream policy accepts every u64 value, including zero. The decoder
     // refuses an unrepresentable value before any opener can use it.
-    for source in[b"store.Settings(stream_retention_ms: Some(18446744073709551616))",
+    for source in[b"store.Settings(free_budget: Some(-1))",
+        b"store.Settings(probe_budget: Some(-1))", b"store.Settings(compact_permille: Some(-1))",
+        b"store.Settings(repair_cuts: Some(64))",
+        b"store.Settings(stream_retention_ms: Some(18446744073709551616))",
         b"store.Settings(streams_per_caller_max: Some(18446744073709551616))",
         b"store.Settings(streams_max: Some(18446744073709551616))"] {
         match read_settings(source, budget) {
             Error(std.data.DataError(reason: Invalid(_), ..)) => (),
-            _ => fail("out-of-range stream policy was accepted"),
+            _ => fail("invalid Store policy was accepted"),
         }
     }
     let mut supplied = default_settings()

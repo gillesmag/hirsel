@@ -121,10 +121,11 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
-    let mut options = l70_open_options(floor)?
-    options.probe_budget = 1
-    options.compact_permille = 900
-    let mut db = open_funded(tasks, d, c, r, options)?
+    let mut settings = default_settings()
+    settings.resident_limit = Some(floor)
+    settings.probe_budget = Some(1)
+    settings.compact_permille = Some(900)
+    let mut db = open(tasks, d, c, r, writer_opening(Directory, 2147483648, settings))?
     let (leaf, floor_seq) = l87_first_leaf(d, db, events.binding.id)?
     let probed = leaf.pack
     // The trim detaches the first leaf; its cut drains the queue row and

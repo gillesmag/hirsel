@@ -31,9 +31,9 @@ pub type Settings: cross {
     create: Option[bool],
     /// All writers. The default funds the registry handles and a head with one row per 1024 resident bytes, up to 16384 eligible rows. The grant must cover four registry handles. The writer also funds private preparation and the directory walk.
     head_directory_bytes: Option[u64],
-    /// Disk writers. Defaults to FREE_BUDGET deferred pages per cut. Zero disables the drain. Deferred pages remain held until checked and released.
+    /// Disk writers. Defaults to FREE_BUDGET deferred pages per cut. Requires a positive page count. Deferred pages remain held until checked and released.
     free_budget: Option[u64],
-    /// Disk writers. Defaults to PROBE_BUDGET index rows per cut. Zero disables probing. A probe starts a candidate for compaction.
+    /// Disk writers. Defaults to PROBE_BUDGET index rows per cut. Requires a positive row count. Reading probes check these rows against the participating roots. An idle cut finishes each pack it starts.
     probe_budget: Option[u64],
     /// Disk writers. Defaults to COMPACT_PERMILLE per thousand. Accepts 0 through 1000. The live fraction determines compaction eligibility.
     compact_permille: Option[u64],
@@ -219,6 +219,12 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
             }
             return Some("store.limits.meta")
         }
+    }
+    if o.free_budget == Some(0u64) {
+        return Some("store.free_budget")
+    }
+    if o.probe_budget == Some(0u64) {
+        return Some("store.probe_budget")
     }
     if let Some(ratio) = o.compact_permille {
         if ratio > 1000 {

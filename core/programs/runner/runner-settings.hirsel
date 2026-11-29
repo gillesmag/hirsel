@@ -12,23 +12,6 @@ pub type Place {
     call_window: Option[CallWindow],
 }
 
-pub type Upkeep {
-    idle_pack_scrub: Option[bool],
-}
-
-type Switch {
-    key: String,
-    anchor: String,
-    default_value: bool,
-    effect: String,
-}
-
-fn idle_scrub_switch() -> Switch {
-    Switch(key: "place.upkeep.idle_pack_scrub", anchor: "place-upkeep-idle-pack-scrub",
-        default_value: true,
-        effect: "False skips idle pack tours, their reads and their leases. Explicit inspection remains available.")
-}
-
 pub type Keyed {
     recover_ms: Option[u64],
     recover_max: Option[u8],
@@ -72,10 +55,11 @@ pub type WindowOrigin: shareable + cross + send {
 pub type Refusal = Data(document: String, place: String, detail: std.data.DataError) | UnknownPlace(
     document: String, place: String) | Range(document: String, place: String, source: Source,
     key: String, value: u64, min: u64, max: u64) | Deadline(document: String, place: String,
-    source: Source, key: String, period_ns: u64, now_ns: u64)
+    source: Source, key: String, period_ns: u64, now_ns: u64) | DuplicateJob(document: String,
+    place: String, source: Source, key: String, job: UpkeepJob)
 
 pub opaque type BoundPlace: shareable + send {
-    idle_pack_scrub: bool,
+    upkeep: UpkeepPolicy,
     http: HttpPolicy,
     recovery_ns: u64,
     max_refusals: u8,
@@ -207,22 +191,11 @@ pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
 }
 
 pub fn defaults() -> BoundPlace {
-    BoundPlace(idle_pack_scrub: idle_scrub_switch().default_value, http: http_defaults(),
+    BoundPlace(upkeep: upkeep_defaults(), http: http_defaults(),
         recovery_ns: recover_ms().default_value * NS_PER_MS, max_refusals: int.narrow(
         recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
         reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
-}
-
-fn scrub_assignment(input: Option[Upkeep]) -> Option[bool] {
-    match input {
-        Some(s) => s.idle_pack_scrub,
-        None => None,
-    }
-}
-
-pub fn idle_pack_scrub(settings: BoundPlace) -> bool {
-    settings.idle_pack_scrub
 }
 
 pub fn call_window(settings: BoundPlace) -> Window {
@@ -294,7 +267,7 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let empty = Place(upkeep: None, http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
-        None => empty,
+        None => clone(empty),
     }
     let instance: Place = match settings.places {
         Some(places) => {
@@ -343,9 +316,8 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         place)?
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
-    let (scrub_enabled, _) = selected(scrub_assignment(instance.upkeep), scrub_assignment(
-        template.upkeep), idle_scrub_switch().default_value)
-    Ok(BoundPlace(idle_pack_scrub: scrub_enabled, http, recovery_ns: period_ns, max_refusals: count,
+    let upkeep = resolve_upkeep(instance.upkeep, template.upkeep, document, place)?
+    Ok(BoundPlace(upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count,
         first_tick: Some(first_tick), window, window_origin: Some(take origin)))
 }
 
@@ -393,7 +365,9 @@ pub fn reference() -> String {
     string.push(mut output,
         "Resolve a Place's `.hcfg` document with `runner.operator.read` before opening it. Supply the active Place name and all Place names the program declares. `UnknownPlace` identifies any undeclared Place named in the document. Settings for declared inactive Places are ignored. Pass the result to `runner.with_place_settings` for a managed Place or to `runner.operate_http_with_settings` for an HTTP Place.\n")
     for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay(),
-        relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms()] {
+        relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms(),
+        upkeep_rows(), upkeep_sweep_bytes(), upkeep_projector_bytes(), upkeep_scrub_bytes(),
+        upkeep_rest_ms(), upkeep_project_commits()] {
         string.push(mut output, "\n<a id=\"")
         string.push(mut output, setting.anchor)
         string.push(mut output, "\"></a>\n\n## `")
@@ -416,19 +390,6 @@ pub fn reference() -> String {
         string.push(mut output, setting.refusal)
         string.push(mut output, "\n")
     }
-    let switch = idle_scrub_switch()
-    string.push(mut output, "\n<a id=\"")
-    string.push(mut output, switch.anchor)
-    string.push(mut output, "\"></a>\n\n## `")
-    string.push(mut output, switch.key)
-    string.push(mut output, "`\n\nRunner binds this `bool` at Place activation. The default is ")
-    string.push(mut output, if switch.default_value {
-        "true"
-    } else {
-        "false"
-    })
-    string.push(mut output, ". ")
-    string.push(mut output, switch.effect)
-    string.push(mut output, " Other input types refuse.\n")
+    upkeep_jobs_reference(mut output)
     take output
 }

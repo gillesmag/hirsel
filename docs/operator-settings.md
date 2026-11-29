@@ -76,11 +76,59 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Sets the leading retry field in each completing initial SSE batch. Refuses values outside the input type.
 
-<a id="place-upkeep-idle-pack-scrub"></a>
+<a id="place-upkeep-rows"></a>
 
-## `place.upkeep.idle_pack_scrub`
+## `place.upkeep.rows`
 
-Runner binds this `bool` at Place activation. The default is true. False skips idle pack tours, their reads and their leases. Explicit inspection remains available. Other input types refuse.
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in rows. The default is 1024 and the range is 1 through 18446744073709551615.
+
+Limits rows in each index build, expiry sweep, retention sweep, projector step and index walk. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-sweep-bytes"></a>
+
+## `place.upkeep.sweep_bytes`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in row bytes. The default is 1048576 and the range is 1 through 18446744073709551615.
+
+Limits row bytes in an expiry sweep. A first oversized row still progresses. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-projector-bytes"></a>
+
+## `place.upkeep.projector_bytes`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in bytes. The default is 1048576 and the range is 1 through 18446744073709551615.
+
+Sets the byte budget of each projector step. A first oversized unit still progresses where the Store permits it. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-scrub-bytes"></a>
+
+## `place.upkeep.scrub_bytes`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in examined bytes. The default is 1048576 and the range is 1 through 18446744073709551615.
+
+Sets the byte budget of an idle scrub step. The last indivisible unit may exceed it. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-rest-ms"></a>
+
+## `place.upkeep.rest_ms`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 3600000 and the range is 1 through 18446744073709551615.
+
+Sets the rest after a completed scrub or index walk. A next start outside the Store clock range ends that job for this open. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-project-commits"></a>
+
+## `place.upkeep.project_commits`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in main-branch commits. The default is 32 and the range is 1 through 18446744073709551615.
+
+Schedules one enabled projector turn between calls after this many commits. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-jobs"></a>
+
+## `place.upkeep.jobs`
+
+Runner binds this ordered list of jobs at Place activation. The default order is Build, Sweep, Retention, Project, Scrub, Verify. Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.
 
 <a id="store-scrub-target-ms"></a>
 
@@ -212,13 +260,13 @@ Store binds this `u64` at open. All writers. The default funds the registry hand
 
 ## `store.free_budget`
 
-Store binds this `u64` at open. Disk writers. Defaults to 4096 deferred pages per cut. Zero disables the drain. Deferred pages remain held until checked and released.
+Store binds this `u64` at open. Disk writers. Defaults to 4096 deferred pages per cut. Requires a positive page count. Deferred pages remain held until checked and released.
 
 <a id="store-probe-budget"></a>
 
 ## `store.probe_budget`
 
-Store binds this `u64` at open. Disk writers. Defaults to 65536 index rows per cut. Zero disables probing. A probe starts a candidate for compaction.
+Store binds this `u64` at open. Disk writers. Defaults to 65536 index rows per cut. Requires a positive row count. Reading probes check these rows against the participating roots. An idle cut finishes each pack it starts.
 
 <a id="store-compact-permille"></a>
 
