@@ -989,6 +989,17 @@ makes progress. Rows exceeding the session budget reset under the runner's sessi
 rule. After Reset, a fresh request obtains the full subscription state. B-11 governs the
 writer's release check for each event.
 
+**Event entries.** An HTTP Subscribe binding to an Event entry uses one B-9 SSE subscription.
+The server checks the bound Caller and topic before sending the response head. Denial returns
+HTTP 403. Each delivered commit is one complete SSE `batch`. Its group carries `sub`, the
+optional projected `value`, ordinary `rows`, and `events`, an array of objects with `order`
+and `payload`. The payload uses the entry's HTTP codec. A complete image carries an empty
+event array. The B-9 size limit applies after JSON expansion to the whole event.
+
+Reset ends the response. On Reset or stream loss, the managed client invalidates the
+established instance, reports one gap through its last fully applied version, and starts a
+fresh subscription. The new image contains zero past events. Event streams omit SSE IDs.
+
 ### B-10: Generated router, client and OpenAPI
 
 From Place Describe the generator produces a handler per binding and an alias per durable
@@ -1006,7 +1017,7 @@ claim header names and K-6's retention extensions.
 
 ### B-11: One-shot reads
 
-A query returns `Answer[R]` with a value and an opaque CoverSet. A Read takes one of
+One-shot reads accept state queries only; an Event entry has no one-shot read. A query returns `Answer[R]` with a value and an opaque CoverSet. A Read takes one of
 `reads_max` slots or gives 503 `Refused(Overloaded)`. The handler joins under its Caller and
 subscribes on PubIn with a retirement mark. It waits for the completing initial Batch under
 the HTTP-5 handler deadline. The publisher's base version at subscription determines the Cover's rows
