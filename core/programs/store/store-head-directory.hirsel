@@ -368,10 +368,10 @@ pub fn exclusive(mut bank: Bank) -> bool {
 pub fn binding_unique(mut bank: Bank, n: u64) -> bool {
     match bank {
         NarrowBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u32]) -> bool {
-            directory_blocks.unique(mut held.leaves, n / SLOT_GROUP)
+            directory_blocks.unique(mut held.leaves, n / LEAF_GROUP)
         }) == Some(true),
         WideBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u64]) -> bool {
-            directory_blocks.unique(mut held.leaves, n / SLOT_GROUP)
+            directory_blocks.unique(mut held.leaves, n / LEAF_GROUP)
         }) == Some(true),
         _ => true,
     }
@@ -380,8 +380,8 @@ pub fn binding_unique(mut bank: Bank, n: u64) -> bool {
 fn set_block_binding[I: plain + shareable + send](mut b: Arc[BlockBank[I]], n: u64, page: Option[
     Arc[std.page.Page]]) {
     let _ = option.unwrap(arc.with_unique(mut b, scoped fn(mut held: BlockBank[I]) {
-        directory_blocks.edit(mut held.leaves, n / SLOT_GROUP, scoped fn(mut group: LeafGroup) {
-            group.leaves[n % SLOT_GROUP] = match page {
+        directory_blocks.edit(mut held.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
+            group.leaves[n % LEAF_GROUP] = match page {
                 Some(leaf) => Occupied(arc.share(leaf)),
                 None => Vacant(0),
             }

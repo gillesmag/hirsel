@@ -96,8 +96,8 @@ pub fn height_for(size: u64) -> u64 {
     height
 }
 
-// Both vectors use the row capacity's height. A leaf number can be reused in
-// a different order after recovery. Its lookup must still take the same steps.
+// The caller sets the height from row capacity. Reusing a different leaf
+// number after recovery keeps the same lookup depth.
 pub fn raise[T: shareable + send](mut blocks: Blocks[T], height: u64) {
     while blocks.height < height {
         if let Some(mut root) = blocks.root {

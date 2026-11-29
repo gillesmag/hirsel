@@ -10,9 +10,13 @@ type RowGroup[I: plain + shareable + send]: shareable + send {
 
 type Binding: shareable + send = Occupied(Arc[std.page.Page]) | Vacant(u64)
 
+// Leaf bindings hold Arcs. Copy a smaller group when a leaf changes so the
+// private bank needs fewer page shares. Bucket growth still uses SLOT_GROUP.
+const LEAF_GROUP: u64 = 32
+
 type LeafGroup: shareable + send {
     leaves: List[Binding],
-    collections: Inline[u32, 256]
+    collections: Inline[u32, 32]
 }
 
 type BlockBank[I: plain + shareable + send]: shareable + send {
@@ -33,25 +37,29 @@ fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] {
 }
 
 fn leaf_group() -> LeafGroup {
-    let mut leaves: List[Binding] = list.with_capacity(SLOT_GROUP)
-    for _i in 0u64 .. SLOT_GROUP {
+    let mut leaves: List[Binding] = list.with_capacity(LEAF_GROUP)
+    for _i in 0u64 .. LEAF_GROUP {
         list.push(mut leaves, Vacant(0))
     }
-    LeafGroup(leaves: take leaves, collections: [0; 256])
+    LeafGroup(leaves: take leaves, collections: [0; 32])
 }
 
 fn leaf_group_bytes() -> u64 {
     option.unwrap(charge.counted(bytes[LeafGroup])) + option.unwrap(charge.seq(bytes[Binding],
-        SLOT_GROUP))
+        LEAF_GROUP))
+}
+
+fn leaf_height(capacity: u64) -> u64 {
+    directory_blocks.height_for(capacity / LEAF_GROUP)
 }
 
 fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64, leaves: u64) ->
     Option[u64] {
     let row_bytes = charge.counted(bytes[RowGroup[I]])?
-    let height = directory_blocks.height_for(capacity / SLOT_GROUP)
-    let rows = directory_blocks.storage(capacity / SLOT_GROUP, height, directory_blocks.node_width(
-        bank.rows), row_bytes)?
-    let refs = directory_blocks.storage(int.div_ceil(leaves, SLOT_GROUP), height,
+    let row_groups = capacity / SLOT_GROUP
+    let rows = directory_blocks.storage(row_groups, directory_blocks.height_for(row_groups),
+        directory_blocks.node_width(bank.rows), row_bytes)?
+    let refs = directory_blocks.storage(int.div_ceil(leaves, LEAF_GROUP), leaf_height(capacity),
         directory_blocks.node_width(bank.leaves), leaf_group_bytes())?
     int.checked_add(charge.counted(bytes[BlockBank[I]])?, int.checked_add(rows, refs)?)
 }
@@ -63,12 +71,12 @@ fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] {
 
 fn block_binding[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> View[Arc[
     std.page.Page]] in bank {
-    let group = directory_blocks.get(bank.leaves, n / SLOT_GROUP)
+    let group = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
     bound_page(group, n)
 }
 
 fn bound_page(group: LeafGroup, n: u64) -> View[Arc[std.page.Page]] in group {
-    let Occupied(page) = view group.leaves[n % SLOT_GROUP] else {
+    let Occupied(page) = view group.leaves[n % LEAF_GROUP] else {
         fail("vacant directory binding")
     }
     view page
@@ -76,12 +84,12 @@ fn bound_page(group: LeafGroup, n: u64) -> View[Arc[std.page.Page]] in group {
 
 fn bind_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, collection: u32,
     leaf: Arc[std.page.Page]) {
-    if n / SLOT_GROUP == directory_blocks.count(bank.leaves) {
+    if n / LEAF_GROUP == directory_blocks.count(bank.leaves) {
         directory_blocks.push(mut bank.leaves, leaf_group())
     }
-    directory_blocks.edit(mut bank.leaves, n / SLOT_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % SLOT_GROUP] = Occupied(arc.share(leaf))
-        group.collections[n % SLOT_GROUP] = collection
+    directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
+        group.leaves[n % LEAF_GROUP] = Occupied(arc.share(leaf))
+        group.collections[n % LEAF_GROUP] = collection
     })
 }
 
@@ -125,7 +133,7 @@ fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Sh
     for _i in 0u64 .. capacity / SLOT_GROUP {
         directory_blocks.push(mut bank.rows, row_group(zero))
     }
-    directory_blocks.raise(mut bank.leaves, directory_blocks.height_for(capacity / SLOT_GROUP))
+    directory_blocks.raise(mut bank.leaves, leaf_height(capacity))
     bank.mask = int.next_power_of_two(capacity) - 1
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     walk_leaves(root, mut stack, scoped fn(leaf, collection, _route) {
@@ -161,8 +169,8 @@ fn block_probe[I: plain + shareable + send](bank: BlockBank[I], collection: u32,
         let i = at % SLOT_GROUP
         if group.marks[i] == mark {
             let leaf_number = decode(group.row_leaves[i]) - 1
-            let leaves = directory_blocks.get(bank.leaves, leaf_number / SLOT_GROUP)
-            if leaves.collections[leaf_number % SLOT_GROUP] == collection {
+            let leaves = directory_blocks.get(bank.leaves, leaf_number / LEAF_GROUP)
+            if leaves.collections[leaf_number % LEAF_GROUP] == collection {
                 let leaf = bound_page(leaves, leaf_number)
                 let slot: u64 = int.widen(group.slots[i])
                 if std.page.leaf_key_matches(std.page.image_of(leaf), slot, key) {
