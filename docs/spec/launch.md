@@ -2204,11 +2204,13 @@ The launcher waits on a single epoll set for its control session, cold listeners
 child endpoints, pidfds and cgroup population changes.
 
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
-assembly. A release that reaches Foreign or Exec, carries a secret, requires independent
-OS hard-kill, needs confidentiality across organizations, or requires a raw TCP or UDP
-listener outside the Front's protocols runs in a dedicated process.
-For a shared launch the launcher selects a pack host for the same owner, trust domain
-and policy bits. The host must admit the serving module's complete import table under
+assembly. A Place runs in a dedicated OS process if it reaches Foreign or Exec,
+requires independent hard-kill, requires a raw TCP or UDP listener outside the
+Front's protocols, or declares a need for confidentiality from its co-tenants.
+The launcher also selects a dedicated process when the recipe grants a
+secret-bearing capability, including Secret, Cred or a TLS private key.
+Other Places may share a pack host across owners when their policy bits permit it.
+The host must admit the serving module's complete import table under
 [PACK-7](packing.md#pack-7-the-import-mask). The launcher supplies the release and
 its recipe under the group's approved grants. The endpoint starts the package's
 [serving factory](packing.md#pack-17-runner-installed-image-and-place-instance)
