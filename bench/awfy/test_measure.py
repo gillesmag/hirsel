@@ -379,12 +379,31 @@ class BoardCompletion(unittest.TestCase):
                 ("Notes release", "cold", "instructions"), ("Notes release", "edit", "peak_rss_kib"),
                 (board_counters.CHURN, board_counters.CHURN_ROW, "launcher_fds"),
             })
-            self.assertFalse(any(metric == "seconds" or metric.startswith("work/") for _, _, metric in gates))
+            self.assertFalse(any(metric.startswith("work/") for _, _, metric in gates))
         density = json.loads(place_density.BASELINE.read_text())
         current = deepcopy(density)
         for rate, failed in ((0.1, False), (0.1001, True)):
             current["metrics"]["idle_instructions_per_second"] = rate
             self.assertEqual(list(place_density.compare(current, density))[-1][0], failed)
+
+    def test_counter_row_with_history_but_no_baseline_is_gated(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            base = Path(directory)
+            run = base / "runs/20261128T031502Z-earlier"
+            (run / "board").mkdir(parents=True)
+            earlier = self.board_fixture(run / "board")
+            earlier.report["commit"] = "1234abcd" * 5
+            earlier.finish()
+            subprocess.run([sys.executable, build.ROOT / "tools/board-history.py", "append", "--base", base, run],
+                           check=True)
+            (base / "current").mkdir()
+            board = self.board_fixture(base / "current")
+            rows = {(row["goal"], row["row"]): row["samples"]["hirsel"] for row in board.report["rows"]}
+            rows["Memory Store", "dev/R1"]["instructions"] = 1000
+            self.assertEqual(board.finish(history=base / "history.sqlite"), 3)
+            failed = {(gate["goal"], gate["row"], gate["metric"])
+                      for gate in board.report["counter_comparison"] if gate["status"] == "fail"}
+            self.assertEqual(failed, {("Memory Store", "dev/R1", "instructions")})
 
     def test_second_descriptor_cannot_take_measurement_lock(self):
         with tempfile.TemporaryDirectory() as temp:

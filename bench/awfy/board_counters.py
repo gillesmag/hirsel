@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -51,8 +52,14 @@ EXPECTED = {
     "Notes release": ("cold", "edit"),
     CHURN: (CHURN_ROW,),
 }
-NOTE = ("The unshielded tier gates instructions at +2%, Notes peak RSS at +5%, packet allocations at zero, "
-        "and launcher and platform FDs and threads at their starting counts. Notes patch work and wall time are trends.")
+# Absolute ceilings hold for every row, with or without a reference: 10 minutes of wall time for a Store,
+# Multicore or Notes row, 1,000,000 instructions per packet, and the 2 GiB admission limit for Notes peak RSS.
+CEILINGS = {"seconds": 600, INSTRUCTIONS: 1_000_000, "peak_rss_kib": 2 * 1024 * 1024}
+RELATIVE = (INSTRUCTIONS, "instructions", "peak_rss_kib")
+NOTE = ("The unshielded tier gates instructions at +2% and Notes peak RSS at +5% over the promoted baseline, or "
+        "over the newest history value when no baseline has the row, packet allocations at zero, launcher and "
+        "platform FDs and threads at their starting counts, and every row under its absolute ceiling (600 s wall "
+        "time, 1,000,000 instructions per packet, 2 GiB Notes peak RSS). Notes patch work is a trend.")
 
 
 def fields_for(goal, row, values):
@@ -84,13 +91,36 @@ def limit_for(metric, sample, previous):
         return 0
     if metric in RESOURCES:
         return sample["starting"][metric]
-    if metric in (INSTRUCTIONS, "instructions", "peak_rss_kib") and previous is not None:
+    ceiling = CEILINGS.get(metric)
+    if metric in RELATIVE and previous is not None and metric in previous:
         increase = Decimal("1.05") if metric == "peak_rss_kib" else Decimal("1.02")
-        return Decimal(str(previous[metric])) * increase
-    return None
+        relative = Decimal(str(previous[metric])) * increase
+        return relative if ceiling is None else min(relative, Decimal(ceiling))
+    return None if ceiling is None else Decimal(ceiling)
 
 
-def compare(report, baseline=None):
+def recent_values(path, commit):
+    """Newest history.sqlite value of each counter row measured at another commit, complete board or not."""
+    if path is None or not path.exists():
+        return {}
+    try:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            found = db.execute("SELECT samples.goal, samples.row, samples.metric, samples.value FROM samples "
+                               "JOIN runs ON runs.name = samples.run WHERE samples.side = 'hirsel' "
+                               "AND runs.commit_sha IS NOT ? ORDER BY runs.started", (commit,)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error as error:
+        raise ValueError(f"{path}: {error}") from error
+    values = {}
+    for goal, row, metric, value in found:
+        if goal in EXPECTED and metric in RELATIVE and metric_valid(metric, value):
+            values.setdefault((goal, row), {})[metric] = value
+    return values
+
+
+def compare(report, baseline=None, history=None):
     prior = {}
     current = [row for row in report["rows"] if row["goal"] in EXPECTED]
     if baseline is not None:
@@ -110,11 +140,12 @@ def compare(report, baseline=None):
             if previous["status"] != "ok":
                 raise ValueError(f"{goal}/{name}: incomplete nightly counter baseline")
             previous = previous["samples"]["hirsel"]
+        else:
+            previous = (history or {}).get((goal, name))
         for metric in row["metrics"]:
-            if metric == "seconds" or metric.startswith("work/"):
+            if metric.startswith("work/"):
                 continue
-            relative = metric in (INSTRUCTIONS, "instructions", "peak_rss_kib")
-            if relative and previous is not None and not metric_valid(metric, previous[metric]):
+            if metric in RELATIVE and metric in (previous or {}) and not metric_valid(metric, previous[metric]):
                 raise ValueError(f"{goal}/{name}/{metric}: invalid nightly counter baseline")
             limit = limit_for(metric, sample, previous)
             value = sample[metric]

@@ -172,13 +172,12 @@ class Board:
         write_json(self.out / "board.json", self.report)
         (self.out / "board.md").write_text(board_markdown.render(self.report, expected, place_density.GOAL))
 
-    def finish(self, baseline=None):
+    def finish(self, baseline=None, history=None):
         self.save()
-        status = self.finish_counters(baseline)
+        status = self.finish_counters(baseline, history)
         if self.counters_only:
             self.report["comparison_not_run"] = "counter tier only"
-        else:
-            # Exit codes rank by severity: FAIL (3) > REFUSED (2) > incomplete (1) > ok.
+        else:  # Exit codes rank by severity: FAIL (3) > REFUSED (2) > incomplete (1) > ok.
             status = max(status, self.finish_nightly(baseline))
         if status == 0 and not self.report["complete"]:
             status = 1
@@ -187,12 +186,12 @@ class Board:
         print(self.out / "board.md", flush=True)
         return status
 
-    def finish_counters(self, baseline):
+    def finish_counters(self, baseline, history=None):
         try:
             previous = receipt.read(baseline) if baseline is not None else None
             if previous is not None and previous["complete"] is not True:
                 raise ValueError("incomplete board baseline")
-            gates = board_counters.compare(self.report, previous)
+            gates = board_counters.compare(self.report, previous, board_counters.recent_values(history, self.report["commit"]))
         except receipt.INVALID_RECEIPT as error:
             # Keep absolute gate verdicts even if the relative comparison is refused.
             self.report["counter_comparison"] = gates = board_counters.compare(self.report)
@@ -1346,6 +1345,7 @@ def main():
     parser.add_argument("s4_evidence", type=Path, nargs="?", help="S4 counts from law_board.py")
     parser.add_argument("--baseline", type=lambda path: Path(path).resolve(),
                         help="prior complete board.json for nightly gates")
+    parser.add_argument("--history", type=Path, help="history.sqlite: counter reference when no baseline has the row")
     parser.add_argument("--counter-tier-only", action="store_true", help="run the unshielded counter rows")
     for name in PINS:
         parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(),
@@ -1405,12 +1405,12 @@ def main():
             artifact_file, env, jobs=board_counters.JOBS))
         if toolchain:
             board.attempt("Nightly counters", board_counters.collect, board, artifact_file, toolchain[0])
-        return board.finish(args.baseline)
+        return board.finish(args.baseline, args.history)
     board = Board(out, git(ROOT, "rev-parse", "HEAD"))
     board.attempt("S4 evidence", board.ingest_s4, args.s4_evidence)
     board.save()
     board.attempt("Board", run_board, board, args)
-    return board.finish(args.baseline)
+    return board.finish(args.baseline, args.history)
 
 
 if __name__ == "__main__":

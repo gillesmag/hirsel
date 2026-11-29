@@ -226,7 +226,7 @@ if (( status == 0 )); then
   taskset -c 8-11,16-19 python3 bench/awfy/board.py "$run/board" "$run/s4/counts.json" \
     --build-cpus 8-11 --measure-cpus 16-19 --awfy "$base/peers/awfy" \
     --resid "$base/peers/resid" --goose "$base/peers/goose" --langarena "$base/peers/langarena" \
-    "${baseline[@]}" >>"$run/run.log" 2>&1 || status=$?
+    --history "$base/history.sqlite" "${baseline[@]}" >>"$run/run.log" 2>&1 || status=$?
 fi
 if (( status == 0 )); then
   step="promote baseline"
