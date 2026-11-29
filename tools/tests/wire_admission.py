@@ -53,6 +53,17 @@ READ_RESULT_FP = crc64(
     + blob(b'\x04\0\0\0\0\x06') + blob(b'\x03\0\0\0\0\x06') + blob(b'\x03\0\0\0\0\x05')
 )
 
+# The args schema of stamps_q, List[store.ExportStamp], encoded by hand from the record's
+# declaration in core/programs/store/store-export.hirsel and the value schema layout of
+# std.codec (codec.md "Format"; codec.hirsel `define`, `record`, `field`): version 03, one
+# definition (its path, 0 type arguments, opcode 0 record, the field count, then per field
+# opcode 0, its name and its type), then the root List (14) of definition reference 19, 0.
+U32, U64, BYTES = b'\x05', b'\x06', b'\x0e\x03'
+EXPORT_STAMP = (('attempt', BYTES), ('store_hi', U64), ('store_lo', U64), ('opened', U64), ('branch', U32), ('head', U64),
+                ('next_table', U32), ('activation', U64), ('binding', BYTES), ('terminal', U64), ('end', U64))
+STAMPS_ARGS_FP = crc64(b'\x03' + u32(1) + blob(b'store.store.ExportStamp') + u32(0) + b'\x00' + u32(len(EXPORT_STAMP))
+                       + b''.join(b'\x00' + blob(name.encode()) + t for name, t in EXPORT_STAMP) + b'\x0e\x13' + u32(0))
+
 # Recovery tag 0 (Recovered) of Option[Recovery]: transact_recovered entries' Want choice.
 RECOVERED = 0
 
@@ -64,11 +75,31 @@ ENTRIES = {
     'big': (b'\x02hirsel%2Eai%2Fwire@1/admission/big(take u32)->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]', fingerprint(5), fingerprint(14, 3), None),
     'read': (b'\x02hirsel%2Eai%2Fwire@1/admission/read(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take u32)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', fingerprint(5), READ_RESULT_FP, None),
     'stream_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stream_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take store@1/store/StreamId)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x206fba08206543bf, READ_RESULT_FP, None),
-    'stamps_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x84237020b835b8d7, READ_RESULT_FP, None),
+    'stamps_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', STAMPS_ARGS_FP, READ_RESULT_FP, None),
     'gone': (b'retired', 0, 0, None),
     'unknown': (b'unknown', 0, 0, None),
 }
 CREDENTIAL = bytes(16)
+# Store versions are derived, never copied from a run. Each law starts its own
+# fixture process over a fresh memory Store. STORE-SPEC "Create the base": the
+# genesis MANIFEST puts main at version 0. The fixture declares with Migrate, and
+# `seal` in Migrate is "the one schema commit" at version + 1. The fixture's
+# `store.admit` only reserves: "The reservation consumes no branch version"
+# (STORE-SPEC S7). So every law begins at BASE.
+BASE = 1
+# Commits per call, RUNNER-SPEC §1.3: a recovered transact `Returned` is "effect
+# and reply in one commit", and a `Failed` (byte exhaustion after entry, `Gone`) a
+# "reply-only commit at p": one each. A `Refused` and a compute call record
+# nothing. A V1 refusal carries the session's last sent version (0 before any
+# batch); V3 answers (`Duplicate`, `RequestMismatch`, `HistoryUnavailable`) carry
+# the publisher's base, here the newest commit.
+COMMIT = 1
+# A published Row.key is the data-tree key: the table id as u32 big-endian, then the key
+# codec bytes (RUNNER-SPEC F10, L16). The fixture declares one table, "data", and the
+# first id `next_table` issues is 1 (STORE-SPEC: "the first id issued is 1"). Its key
+# codec is key_u64, big-endian so that bytes order as numbers.
+DATA_TABLE = 1
+data_key = lambda k: struct.pack('>IQ', DATA_TABLE, k)
 TEST_BIRTH = time.time_ns() // 1000000
 TRACE = []
 # The compiler, runtime and linker for the hirsel call laws, set by main.
@@ -224,10 +255,13 @@ def upgraded(tail=b''):
     return s
 
 
-def welcomed(names=(), credential=CREDENTIAL):
+def welcomed(names=(), credential=CREDENTIAL, calls=True):
+    # Call credit is bounded across a Caller's connections by its stream quota (RUNNER-SPEC
+    # §3.1 bound 3), so a second session of a Caller that holds it may get none; a session
+    # that only subscribes does not ask for it.
     s = upgraded(frame(2, hello(names, credential)))
     welcome = receive(s)
-    assert welcome[:1] == ('welcome',) and welcome[5] == 1048576 and welcome[3][0] >= 1, welcome
+    assert welcome[:1] == ('welcome',) and welcome[5] == 1048576 and (welcome[3][0] >= 1 or not calls), welcome
     assert welcome[1][0] == 2 and len(welcome[1][1]) == 16
     for slot, name in enumerate(names):
         assert receive(s) == (('placed', 2) if name in ('gone', 'unknown') else ('placed', 0, slot))
@@ -258,7 +292,7 @@ def hello_order():
         assert receive(s) == ('placed', 2)
         assert receive(s) == ('placed', 0, 2)
         s.sendall(frame(2, call(0, 0, arg=u32(7))))
-        done(s, (0, 0, ('returned', u32(0) + u64(4))), 4)
+        done(s, (0, 0, ('returned', u32(0) + u64(BASE + COMMIT))), BASE + COMMIT)
     with upgraded(frame(2, call(0, 0))) as s:
         assert receive(s)[:2] == ('close', 1008)
 
@@ -270,13 +304,14 @@ def slot_out_of_range():
             s.sendall(frame(2, call(0, 0, slot, u32(7))))
             done(s, (0, 0, ('refused', 0)), 0)
         s.sendall(frame(2, call(0, 0, 0, u32(7))))
-        done(s, (0, 0, ('returned', u32(0) + u64(4))), 4)
+        done(s, (0, 0, ('returned', u32(0) + u64(BASE + COMMIT))), BASE + COMMIT)
 
 
 def gone_slot_v5():
     s, _ = welcomed(('gone',))
     with s:
-        for p, version in ((0, 3), (0, 3), (1, 5), (1, 5)):
+        # Each fresh position commits Failed(Gone); its resend is a Duplicate.
+        for p, version in ((0, BASE + COMMIT), (0, BASE + COMMIT), (1, BASE + 2 * COMMIT), (1, BASE + 2 * COMMIT)):
             s.sendall(frame(2, call(77, p)))
             done(s, (77, p, ('gone',)), version)
 
@@ -310,24 +345,24 @@ def resume_unknown():
             s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown')))
             assert receive(s) == ('reset', 0, [])
         s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0)))
-        assert receive(s) == ('batch', 2, [3], [(3, b'', [])], [])
+        assert receive(s) == ('batch', BASE, [3], [(3, b'', [])], [])
 
 
 def request_mismatch_wire():
     s, _ = welcomed(('put', 'read'))
     with s:
         s.sendall(frame(2, call(0, 0, arg=u32(7))))
-        done(s, (0, 0, ('returned', u32(0) + u64(4))), 4)
+        done(s, (0, 0, ('returned', u32(0) + u64(BASE + COMMIT))), BASE + COMMIT)
         s.sendall(frame(2, call(0, 0, arg=u32(8))))
-        done(s, (0, 0, ('refused', 6)), 4)
+        done(s, (0, 0, ('refused', 6)), BASE + COMMIT)
         s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0)))
         answer = receive(s)
-        assert answer == ('batch', 4, [1], [(1, b'', [(0, bytes(8), u32(7))])], []), answer
+        assert answer == ('batch', BASE + COMMIT, [1], [(1, b'', [(0, data_key(0), u32(7))])], []), answer
 
 
 def resend_same_p():
     def snapshot():
-        reader, _ = welcomed(('read',))
+        reader, _ = welcomed(('read',), calls=False)
         with reader:
             reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0)))
             value = receive(reader)
@@ -337,7 +372,7 @@ def resend_same_p():
     peer, principal = welcomed(('put',))
     request_bytes = frame(2, call(0, 0, arg=u32(7)))
     before = snapshot()
-    assert before[1] == [], before
+    assert before == (BASE, []), before
     with peer:
         peer.sendall(request_bytes[:-1])
         peer.shutdown(socket.SHUT_WR)
@@ -350,7 +385,7 @@ def resend_same_p():
         peer.sendall(request_bytes)
         assert peer.recv(1) == b'', 'the write cut did not occur before the outcome reached the client'
     committed = snapshot()
-    assert committed == (before[0] + 2, [u32(7)]), (before, committed)
+    assert committed == (BASE + COMMIT, [u32(7)]), (before, committed)
 
     peer, _ = welcomed(('put',), principal)
     with peer:
@@ -364,22 +399,23 @@ def resend_same_p():
 def history_below_latest():
     s, _ = welcomed(('put',))
     with s:
-        for p, version in ((0, 4), (1, 6)):
+        for p, version in ((0, BASE + COMMIT), (1, BASE + 2 * COMMIT)):
             s.sendall(frame(2, call(0, p, arg=u32(7))))
             done(s, (0, p, ('returned', u32(0) + u64(version))), version)
         s.sendall(frame(2, call(0, 0, arg=u32(9))))
-        done(s, (0, 0, ('refused', 7)), 6)
+        done(s, (0, 0, ('refused', 7)), BASE + 2 * COMMIT)
 
 
 def reply_over_done_max():
     s, _ = welcomed(('large', 'big', 'read'))
     with s:
         s.sendall(frame(2, call(1, 0, 0, u32(8153))))
-        done(s, (1, 0, ('out_of_bytes', 8161, 8160)), 4)
+        done(s, (1, 0, ('out_of_bytes', 8161, 8160)), BASE + COMMIT)
+        # The compute reply records nothing and carries the session's last version.
         s.sendall(frame(2, call(2, 0, 1, u32(8157))))
-        done(s, (2, 0, ('out_of_bytes', 8161, 8160)), 4)
+        done(s, (2, 0, ('out_of_bytes', 8161, 8160)), BASE + COMMIT)
         s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0)))
-        assert receive(s) == ('batch', 4, [1], [(1, b'', [])], [])
+        assert receive(s) == ('batch', BASE + COMMIT, [1], [(1, b'', [])], [])
 
 
 def welcome_with_small_budget():

@@ -115,12 +115,11 @@ fn stamps_q(tx: store.Tx, h: H, caller: runner.Caller, take _arg: List[store.Exp
     runner.table_answer("data", h.table, Included(0u64), Included(0u64))
 }
 
+// The gone entry's key in the Runner's entry-key form, so a Hello that wants it is Gone.
 fn retired() -> Bytes {
-    let mut key: Bytes = list.new()
-    list.append(mut key, string.as_bytes("retired"))
-    std.codec.put_u64(0u64, mut key)
-    std.codec.put_u64(0u64, mut key)
-    key
+    let mut identity: Bytes = list.new()
+    list.append(mut identity, string.as_bytes("retired"))
+    runner.entry_key(view identity, 0u64, 0u64, None)
 }
 
 fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
