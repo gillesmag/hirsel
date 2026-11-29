@@ -318,7 +318,7 @@ commands! {
     "test", "test [package-dir] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, WriteLaws, LawsBaseline, HELP,
-            Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, TestJobs,
+            Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestCache, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
@@ -369,6 +369,9 @@ commands! {
     "mcp", "mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";
         Mcp(McpOption), None: DriveAllow as Repeatable, Url, CredentialEnv, HELP;
 }
+/// The spelling used by CLI selectors for fully qualified definitions.
+pub const DEFINITION_PATH_FORM: &str = "<package>@<major>/<module>/<definition>";
+
 mod help_text;
 pub use help_text::{describe, help, named};
 pub use parsing::{command_path, parse_detailed};

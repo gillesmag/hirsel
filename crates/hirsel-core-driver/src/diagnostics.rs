@@ -4,6 +4,7 @@ use hirsel_core_resolve::{CausalRole, ModulePath, Namespace, RefusalDetail};
 use hirsel_core_syntax::Span;
 
 mod name_candidates;
+pub use name_candidates::spelling_distance;
 mod ownership_fixes;
 mod refusal_fixes;
 

@@ -246,13 +246,17 @@ fn recorded(
     pin: Option<ContentHash>,
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
-    if let Some(name) = entry
-        && name.as_bytes() != header.identity
-    {
-        return Err(Failure::negative(
-            "EntryMismatch",
-            "entry differs from the recorded release",
-        ));
+    if let Some(written) = entry {
+        use crate::definition_path;
+        let recorded = std::str::from_utf8(&header.identity)
+            .ok()
+            .and_then(definition_path::parse);
+        if definition_path::parse(&written).is_none_or(|path| Some(path) != recorded) {
+            return Err(Failure::input(
+                "entry",
+                definition_path::refusal(&written, recorded),
+            ));
+        }
     }
     let state = store(state)?;
     crate::operator::check_state(&state).map_err(Failure::io)?;

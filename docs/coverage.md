@@ -318,8 +318,9 @@ text line, then one line per key, `  + KEY` for gained and `  - KEY` for lost, t
 of one profile ("Others"), over every build: its text line, `others against DEFINITION  +O
 sites, -T`, then `  + KEY` for each site only the other tests reached and `  - KEY` for each
 site only DEFINITION reached, each followed by its shape when it has one. With `--json` it
-prints `{"test", "others_only", "test_only"}`. A profile with no run of DEFINITION is
-refused.
+prints `{"test", "others_only", "test_only"}`. Write DEFINITION as
+`<package>@<major>/<module>/<definition>`. If the profile has no run of DEFINITION,
+Hirsel refuses and suggests the closest test in the profile.
 
 **`hirsel laws`** keeps only `check` and `write`. It runs no test and has no coverage
 option.

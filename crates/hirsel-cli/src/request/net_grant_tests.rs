@@ -29,7 +29,8 @@ fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
         "run",
     )
     .expect("scoped names are valid definition paths");
-    let parts = |p: &hirsel_core_ids::DefPath| {
+    let parts = |written: &String| {
+        let p = crate::definition_path::parse(written).unwrap();
         (
             p.0.package.name.clone(),
             p.0.package.version.clone(),

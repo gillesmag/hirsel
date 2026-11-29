@@ -28,6 +28,136 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
+fn build_entry_path_suggests_the_qualified_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+    sources: [("main.hirsel", "main")], dependencies: [])"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("main.hirsel"), "pub fn loopback() {}\n").unwrap();
+    let output = run_in(dir.path(), &["build", ".", "--entry", "main.loopback"]);
+    assert_eq!(output.status.code(), Some(2));
+    let diagnostic = stderr(&output);
+    assert!(
+        diagnostic.contains("<package>@<major>/<module>/<definition>"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("did you mean `local/app@1/main/loopback`?"),
+        "{diagnostic}"
+    );
+    assert!(!dir.path().join("hirsel.lock").exists());
+    let help = stdout(&run_in(dir.path(), &["build", "--help"]));
+    assert!(
+        help.contains("<package>@<major>/<module>/<definition>"),
+        "{help}"
+    );
+}
+
+#[test]
+fn definition_path_diagnostics_corpus() {
+    use hirsel_core_driver::coverage::{Build, Profile};
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::write(
+        dir.join("main.hirsel"),
+        "pub fn earlier() {}\n@test fn loopback() -> Result[(), ()] { Ok(()) }\n",
+    )
+    .unwrap();
+    let app = "local/app@1/main/loopback";
+    let build = Build {
+        engine: "cranelift".into(),
+        optimize: false,
+        target: "x86_64-unknown-linux-gnu".into(),
+    };
+    let (profile, _) = Profile::of_run(&build, app, None, true, Some(Vec::new()), false);
+    std::fs::write(
+        dir.join("coverage.json"),
+        profile.report(None, None).document.to_string(),
+    )
+    .unwrap();
+    let app_paths = [
+        "main/loopback",
+        "local/appp@1/main/loopback",
+        "local/app@1/maim/loopback",
+        "local/app@1/main/loopbac",
+    ];
+    let commands: &[(&[&str], &str)] = &[
+        (&["build", "."], "--entry"),
+        (
+            &["build", ".", "--target", "wasm32-unknown-unknown"],
+            "--entry",
+        ),
+        (&["check", "."], "--entry"),
+        (&["run", "."], "--entry"),
+        (&["prof", "run", "."], "--entry"),
+        (&["prof", "replay", ".", "--tape", "unused"], "--entry"),
+        (&["tape", "replay", ".", "--tape", "unused"], "--entry"),
+        (&["sdk", "json", "."], "--entry"),
+        (&["sdk", "ts", ".", "-o", "bindings"], "--entry"),
+        (
+            &[
+                "sdk",
+                "ts",
+                ".",
+                "--target",
+                "wasm32-unknown-unknown",
+                "-o",
+                "bindings",
+            ],
+            "--entry",
+        ),
+        (&["sdk", "swift", ".", "-o", "bindings"], "--entry"),
+        (&["test", "."], "--entry"),
+        (&["test", "."], "--exact"),
+        (&["inspect", "."], "--dependents"),
+        (&["coverage", "diff", "coverage.json"], "--test"),
+    ];
+    let assert_refusal = |command: &[&str], flag, input, suggestion, status| {
+        let mut args = command.to_vec();
+        args.extend([flag, input]);
+        let output = run_in(dir, &args);
+        let diagnostic = stderr(&output);
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {diagnostic}");
+        assert!(diagnostic.contains(&format!("invalid definition path {input:?}. Expected <package>@<major>/<module>/<definition>")), "{args:?}: {diagnostic}");
+        assert!(
+            diagnostic.contains(&format!("did you mean `{suggestion}`?")),
+            "{args:?}: {diagnostic}"
+        );
+    };
+    for &(command, flag) in commands {
+        for (case, input) in app_paths.into_iter().enumerate() {
+            // Inspect also accepts package-relative paths. Use a dotted typo there.
+            let input = if flag == "--dependents" && case == 0 {
+                "main.loopbac"
+            } else {
+                input
+            };
+            let status = if flag == "--test" { 1 } else { 2 };
+            assert_refusal(command, flag, input, app, status);
+        }
+    }
+    for command in ["core-product", "std-product"] {
+        for input in [
+            "string.byte_len",
+            "coree@1/string/byte_len",
+            "core@1/strinng/byte_len",
+            "core@1/string/byte_lenn",
+        ] {
+            assert_refusal(
+                &[command, "--store", "products"],
+                "--name",
+                input,
+                "core@1/string/byte_len",
+                2,
+            );
+        }
+    }
+}
+
+#[test]
 fn hirsel_build_refuses_ios_executables_before_reading_source() {
     let dir = tempfile::tempdir().unwrap();
     for target in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {

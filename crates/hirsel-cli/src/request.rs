@@ -2,7 +2,7 @@
 //! the `hirsel` executable's whole behaviour after process setup. It lives in
 //! the library so that a test process can run a request exactly as the
 //! executable does (request_sequences.rs compares their outputs).
-use crate::operator_cli;
+use crate::{definition_path, operator_cli};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::installation::installed_packages;
@@ -206,6 +206,8 @@ fn run_compiler_request(
     let pack_check = workspace_app.is_some();
     let mut package_stages = PackageStages::new(metrics.is_some());
     let mut foreign_symbols = None;
+    let explicit_definition = entry.is_some() || !test_exact.is_empty();
+    let mut pending_lock = None;
     if manifest.is_some() {
         package_mode.require_workspace("--inputs")?;
     } else if recipe_root.is_some() {
@@ -268,15 +270,14 @@ fn run_compiler_request(
                         path,
                     )?);
                 }
+                let mut deferred_lock = None;
                 if historical && vector.is_none() {
                     Lock::compare(&resolved, Mode::Frozen)?;
                 } else if vector.is_none()
                     && ((!static_laws && !test_explain) || package_mode.flag().is_some())
                 {
-                    package_stages.measure("lock", || {
-                        Lock::compare(&resolved, package_mode)?.commit(&resolved.workspace)?;
-                        Ok::<(), Box<dyn std::error::Error>>(())
-                    })?;
+                    deferred_lock =
+                        package_stages.lock(&resolved, package_mode, explicit_definition)?;
                 }
                 let include_tests = static_laws
                     || matches!(command, "check" | "test")
@@ -288,11 +289,11 @@ fn run_compiler_request(
                     source_core = true;
                 } else {
                     workspace_app = Some(package_stages.measure("package inputs", || {
-                        let app =
-                            resolved.package_dir(&selected, include_tests, installed_packages);
-                        drop(resolved);
-                        app
+                        resolved.package_dir(&selected, include_tests, installed_packages)
                     })?);
+                }
+                if let Some(lock) = deferred_lock {
+                    pending_lock = Some((lock, resolved.workspace));
                 }
             } else {
                 if let Some(name) = dependency {
@@ -356,9 +357,6 @@ fn run_compiler_request(
     };
     let dir = app_directory;
     let runner = flags::runner(emulator, sysroot, &target, profile.is_some())?;
-    if test_command && entry.is_some() {
-        return Err("test selects marked functions with --filter or --exact, not --entry".into());
-    }
     let executable = hirsel_host_tools::compiler_executable()?;
     let installed = hirsel_core_driver::installation::Installed::discover(&executable)?;
     let observe = profile
@@ -425,7 +423,6 @@ fn run_compiler_request(
         return Err("--profile-front requires --metrics".into());
     }
     let mut meter = Meter::new(metrics.is_some());
-    meter.result.package_layer = package_stages.into_stages();
     if profile_front {
         meter.profile_image_index();
     }
@@ -557,17 +554,13 @@ fn run_compiler_request(
                 &mut meter,
             )?;
         }
-        let name = if let Some(name) = product_name {
-            let found = image.resolve_name(&name)?.is_some();
+        let name = if let Some(written) = product_name {
+            let name = definition_path::resolve_product(&written, &image)?;
             meter.finish("package name resolution");
-            let declaration = if found {
-                image.demand_declaration(&name)?
-            } else {
-                false
-            };
+            let declaration = image.demand_declaration(&name)?;
             meter.finish("package signature demand");
             Some(
-                serde_json::json!({"path":name.to_string(),"found":found,"declaration":declaration}),
+                serde_json::json!({"path":name.to_string(),"found":true,"declaration":declaration}),
             )
         } else {
             None
@@ -582,12 +575,6 @@ fn run_compiler_request(
             meter.write_metrics(path)?;
         }
         return conclude(Outcome::Exit(0));
-    }
-    if !emit_recipe
-        && native_command
-        && (matches!(backend, Some(Backend::Llvm)) || (backend.is_none() && release))
-    {
-        hirsel_llvm_lazy::llvm_library()?;
     }
     let image = image_path
         .as_ref()
@@ -640,8 +627,16 @@ fn run_compiler_request(
         };
         CheckRequest::from_app(app, libraries, &store)?
     };
-    if entry.is_some() {
-        request.entry = entry;
+    let test_exact = definition_path::resolve_request(&mut request, entry, test_exact)?;
+    if let Some((lock, workspace)) = pending_lock {
+        package_stages.measure("lock publication", || lock.commit(&workspace))?;
+    }
+    meter.result.package_layer = package_stages.into_stages();
+    if !emit_recipe
+        && native_command
+        && (matches!(backend, Some(Backend::Llvm)) || (backend.is_none() && release))
+    {
+        hirsel_llvm_lazy::llvm_library()?;
     }
     if let Some((module, print)) = inspect_foreign {
         let manifested =

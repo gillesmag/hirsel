@@ -2,7 +2,7 @@
 use hirsel_cli_args::CompilerOption as Opt;
 use hirsel_core_driver::Backend;
 use hirsel_core_driver::installation::Flavour;
-use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::OutputKind;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -23,15 +23,15 @@ pub(super) struct CompilerFlags {
     pub(super) core_product: Option<PathBuf>,
     pub(super) source_core: bool,
     pub(super) source_std: bool,
-    pub(super) product_name: Option<DefPath>,
-    pub(super) entry: Option<DefPath>,
+    pub(super) product_name: Option<String>,
+    pub(super) entry: Option<String>,
     pub(super) recipe_root: Option<ContentHash>,
     pub(super) code_store: Option<PathBuf>,
     pub(super) release_manifest: Option<PathBuf>,
     pub(super) n_place: Option<u64>,
     pub(super) place_timeout: Duration,
     pub(super) test_filter: Option<String>,
-    pub(super) test_exact: Vec<DefPath>,
+    pub(super) test_exact: Vec<String>,
     pub(super) test_jobs: Option<std::num::NonZeroUsize>,
     pub(super) test_timeout: Option<Duration>,
     pub(super) test_sim: bool,
@@ -197,10 +197,7 @@ impl CompilerFlags {
                 Opt::LinkKit(value) => flags.link_kit = Some(PathBuf::from(value)),
                 Opt::SourceCore => flags.source_core = true,
                 Opt::SourceStd => flags.source_std = true,
-                Opt::Name(value) => {
-                    flags.product_name =
-                        Some(DefPath::from_full(&value).ok_or("invalid --name definition path")?)
-                }
+                Opt::Name(value) => flags.product_name = Some(value),
                 Opt::CoreProduct(value) => flags.core_product = Some(PathBuf::from(value)),
                 Opt::Dir(value) => {
                     let mut slot = hirsel_core_ids::launch::dir_slot(&value)?;
@@ -216,9 +213,7 @@ impl CompilerFlags {
                 }
                 Opt::Grant(value) => flags.grants.grant(&value)?,
                 Opt::Filter(value) => flags.test_filter = Some(value),
-                Opt::TestExact(value) => flags.test_exact.push(
-                    DefPath::from_full(&value).ok_or("--exact expects a full definition path")?,
-                ),
+                Opt::TestExact(value) => flags.test_exact.push(value),
                 Opt::TestJobs(value) => {
                     flags.test_jobs = Some(
                         value
@@ -257,9 +252,8 @@ impl CompilerFlags {
                 Opt::Emulator(value) => flags.emulator = Some(PathBuf::from(value)),
                 Opt::Sysroot(value) => flags.sysroot = Some(PathBuf::from(value)),
                 Opt::Output(value) => flags.output_path = Some(PathBuf::from(value)),
-                Opt::Entry(value) => {
-                    flags.entry = Some(DefPath::from_full(&value).ok_or("invalid entry path")?)
-                }
+                Opt::Entry(value) if command == "test" => flags.test_exact.push(value),
+                Opt::Entry(value) => flags.entry = Some(value),
                 Opt::Libraries(value) => flags.libraries = Some(PathBuf::from(value)),
                 Opt::Store(value) => flags.store = Some(PathBuf::from(value)),
                 Opt::Inputs(value) => flags.manifest = Some(PathBuf::from(value)),

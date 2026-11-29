@@ -208,16 +208,15 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                 .last();
             let kind = output_kind(request.command.name, emit.as_deref())?;
             if request.command.name == "sdk swift" {
-                crate::sdk_command::swift::run(request)?;
-                return conclude(Outcome::Exit(0));
+                return conclude(Outcome::Exit(crate::sdk_command::swift::run(request)?));
             }
             for option in &request.options {
                 if let SdkOption::Target(target) = option {
                     admit_target(target, kind)?;
                 }
             }
-            crate::sdk_command::run(crate::sdk_command::Options::read(request)?)?;
-            conclude(Outcome::Exit(0))
+            let options = crate::sdk_command::Options::read(request)?;
+            conclude(Outcome::Exit(crate::sdk_command::run(options)?))
         }
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))

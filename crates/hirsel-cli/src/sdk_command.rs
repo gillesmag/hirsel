@@ -113,7 +113,7 @@ impl Options {
 
 /// The launcher owns timeout, kill/reap and response bounds. Generation has no
 /// output effects until the child and every schema/name have succeeded.
-pub fn run(options: Options) -> Result<(), Error> {
+pub fn run(options: Options) -> Result<i32, Error> {
     run_with(options, describe)
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn describe(
 fn run_with(
     options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
-) -> Result<(), Error> {
+) -> Result<i32, Error> {
     let work = tempfile::tempdir()?;
     let executable = if options.program.is_file() {
         if let Some(flag) = options.build.first() {
@@ -164,19 +164,19 @@ fn run_with(
             .stdout(Stdio::null())
             .status()?;
         if !status.success() {
-            return Err("SDK program build failed".into());
+            return Ok(status.code().unwrap_or(1));
         }
         executable
     };
     let response = describe(&executable, options.n_place, options.timeout)?;
     let description = Describe::read(&response)?;
     if let Some(out) = options.out {
-        write_with_frame(&description, FRAME_SCHEMA, &out)
+        write_with_frame(&description, FRAME_SCHEMA, &out)?;
     } else {
         let manifest = manifest_json(&description)?;
         std::io::stdout().lock().write_all(manifest.as_bytes())?;
-        Ok(())
     }
+    Ok(0)
 }
 
 #[cfg(test)]

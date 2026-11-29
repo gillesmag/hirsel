@@ -410,7 +410,7 @@ impl Search<'_> {
             }
             let path_text = path.join(".");
             let rank = Rank::ExactMember {
-                distance: damerau_distance(&written_text, &path_text),
+                distance: spelling_distance(&written_text, &path_text),
                 segments: path.len(),
                 length_delta: written_text
                     .chars()
@@ -533,11 +533,12 @@ fn spelling_rank(written: &str, name: &str) -> Option<Rank> {
     if written.chars().count().abs_diff(name.chars().count()) > limit {
         return None;
     }
-    let distance = damerau_distance(&written, &name);
+    let distance = spelling_distance(&written, &name);
     (distance <= limit).then_some(Rank::Spelling(distance))
 }
 
-fn damerau_distance(written: &str, name: &str) -> usize {
+/// Edit distance with a cost of one for an adjacent transposition.
+pub fn spelling_distance(written: &str, name: &str) -> usize {
     // Restricted Damerau-Levenshtein: an adjacent transposition costs one edit.
     let written: Vec<_> = written.chars().collect();
     let mut previous: Vec<_> = (0..=written.len()).collect();

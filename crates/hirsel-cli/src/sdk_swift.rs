@@ -13,7 +13,7 @@ use std::process::Command;
 
 type Error = Box<dyn std::error::Error>;
 
-pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
+pub(crate) fn run(request: Request<SdkOption>) -> Result<i32, Error> {
     let flags = &request.options;
     if flags
         .iter()
@@ -33,7 +33,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
         .iter()
         .any(|flag| matches!(flag, SdkOption::Inputs(_)));
     let entry = flags.iter().rev().find_map(|flag| match flag {
-        SdkOption::Entry(entry) => hirsel_core_ids::DefPath::from_full(entry),
+        SdkOption::Entry(entry) => Some(entry.clone()),
         _ => None,
     });
     let options = Options::read(request)?;
@@ -41,26 +41,23 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
         .out
         .as_ref()
         .ok_or("sdk swift requires --output DIR")?;
-    let name = if inputs {
-        let name = entry
-            .ok_or("sdk swift with --inputs requires --entry")?
-            .0
-            .package
-            .name;
-        if !hirsel_pkg::package_manifest::name::any(&name) {
-            return Err(format!("bad package name {name:?}").into());
-        }
-        hirsel_core_resolve::short_name(&name).to_owned()
+    if inputs && entry.is_none() {
+        return Err("sdk swift with --inputs requires --entry".into());
+    }
+    let mut name = if inputs {
+        None
     } else {
         if !options.program.is_dir() {
             return Err("sdk swift requires a program directory".into());
         }
-        match hirsel_pkg::package_workspace::Workspace::discover(&options.program)? {
-            Some(workspace) => {
-                hirsel_core_resolve::short_name(&workspace.selected()?.name).to_owned()
-            }
-            None => "app".into(),
-        }
+        Some(
+            match hirsel_pkg::package_workspace::Workspace::discover(&options.program)? {
+                Some(workspace) => {
+                    hirsel_core_resolve::short_name(&workspace.selected()?.name).to_owned()
+                }
+                None => "app".into(),
+            },
+        )
     };
     let work = tempfile::tempdir()?;
     let mut slices: Vec<Slice> = Vec::new();
@@ -68,7 +65,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
     for apple in Target::ALL.into_iter().filter_map(Target::apple) {
         let dir = work.path().join(apple.xcframework_slice);
         fs::create_dir(&dir)?;
-        let archive = dir.join(format!("lib{name}.a"));
+        let archive = dir.join("libprogram.a");
         let mut build = Command::new(std::env::current_exe()?);
         build.arg("build");
         if !inputs {
@@ -81,13 +78,18 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
             .arg(&archive)
             .output()?;
         if !output.status.success() {
-            return Err(format!(
-                "sdk swift: static library build for {} failed\n{}{}",
-                apple.triple,
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
+            use std::io::Write;
+            let mut stderr = std::io::stderr().lock();
+            stderr.write_all(&output.stdout)?;
+            stderr.write_all(&output.stderr)?;
+            return Ok(output.status.code().unwrap_or(1));
+        }
+        if name.is_none() {
+            let entry = entry
+                .as_deref()
+                .and_then(crate::definition_path::parse)
+                .expect("the build resolved its entry");
+            name = Some(hirsel_core_resolve::short_name(&entry.0.package.name).to_owned());
         }
         let slice = read_slice(apple, archive)?;
         let current = binding_projection(&slice.manifest)?;
@@ -104,7 +106,13 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<(), Error> {
         }
         slices.push(slice);
     }
-    publish(out, &name, &projection, &slices)
+    publish(
+        out,
+        &name.expect("an Apple slice supplied the package name"),
+        &projection,
+        &slices,
+    )?;
+    Ok(0)
 }
 
 fn read_slice(apple: &'static AppleRecord, archive: PathBuf) -> Result<Slice, Error> {

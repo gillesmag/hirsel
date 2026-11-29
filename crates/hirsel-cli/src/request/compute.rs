@@ -1,7 +1,7 @@
 //! Select and build the freestanding product for both the CLI and SDK.
 use super::*;
+use crate::definition_path;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
-use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
@@ -58,11 +58,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             Opt::Locked if mode != Mode::Frozen => mode = Mode::Locked,
             Opt::Locked => {}
             Opt::Frozen => mode = Mode::Frozen,
-            Opt::Entry(v) => {
-                let root = DefPath::from_full(&v)
-                    .ok_or("compute --entry requires a full definition path")?;
-                roots.push(root);
-            }
+            Opt::Entry(value) => roots.push(value),
             other => return Err(format!("unsupported compute build option {other:?}").into()),
         }
     }
@@ -73,36 +69,38 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     };
     let dir = Path::new(directory.as_deref().unwrap_or("."));
     let workspace = Workspace::discover(dir)?;
-    if roots.is_empty()
+    let manifest_roots = if roots.is_empty()
         && let Some(workspace) = &workspace
     {
-        roots.clone_from(
-            &workspace.members[workspace.selected()?]
-                .package
-                .compute_exports,
-        );
-    }
-    if roots.is_empty() {
+        workspace.members[workspace.selected()?]
+            .package
+            .compute_exports
+            .clone()
+    } else {
+        Vec::new()
+    };
+    if roots.is_empty() && manifest_roots.is_empty() {
         return Err(
             "compute requires at least one --entry or manifest compute_exports entry".into(),
         );
     }
-    let mut app = if let Some(workspace) = workspace {
+    let (mut app, pending_lock) = if let Some(workspace) = workspace {
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
             workspace,
             PackageStore::with_transport(packages, mode.transport()),
             mode == Mode::Frozen,
         )?;
-        Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
-        resolution.package_dir(
+        let lock = Lock::compare(&resolution, mode)?;
+        let app = resolution.package_dir(
             &member,
             false,
             hirsel_core_driver::installation::installed_packages,
-        )?
+        )?;
+        (app, Some((lock, resolution.workspace)))
     } else {
         mode.require_workspace("the directory convention")?;
-        PackageDir::convention(dir)?
+        (PackageDir::convention(dir)?, None)
     };
     let mut grants = Grants::default();
     app.program_grants("build", &mut grants)?;
@@ -126,6 +124,18 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             None => hirsel_core_driver::PackageProduct::bundled_std_manifest(Path::new("core/std")),
         });
     }
+    let resolved = if roots.is_empty() {
+        manifest_roots
+    } else {
+        request.capture_sources()?;
+        roots
+            .iter()
+            .map(|written| definition_path::resolve(written, &request))
+            .collect::<std::io::Result<Vec<_>>>()?
+    };
+    if let Some((lock, workspace)) = pending_lock {
+        lock.commit(&workspace)?;
+    }
     request.entry = None;
     let kit = kit()?;
     let profile = ComputeProfile {
@@ -136,7 +146,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     let (_, wasm) = Driver::new(hirsel_compiler_id::IDENTITY).compile_compute_abi(
         request,
         &package,
-        &roots,
+        &resolved,
         &kit,
         profile,
         1024 * 1024,

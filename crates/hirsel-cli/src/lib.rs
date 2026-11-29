@@ -2,6 +2,7 @@
 pub mod call;
 pub mod cli_tools;
 mod coverage;
+mod definition_path;
 pub mod describe;
 mod host;
 pub mod incident;

@@ -32,8 +32,8 @@ flags! {
     Interface ["--interface"] => "Print public declarations.";
     InspectModule ["--module"] "MODULE" => "Restrict --interface to declarations in MODULE (for example json or sim/fs).";
     InspectFilter ["--filter"] "TEXT" => "Restrict --interface to declarations whose path, signature or doc contains TEXT.";
-    ForeignHeader ["--foreign-header"] "MODULE" => "Print the C header of a foreign module by its full definition path.";
-    ForeignAbi ["--foreign-abi"] "MODULE" => "Print the ABI text of a foreign module by its full definition path.";
+    ForeignHeader ["--foreign-header"] "MODULE" => "Print the C header of a foreign module by its full module path.";
+    ForeignAbi ["--foreign-abi"] "MODULE" => "Print the ABI text of a foreign module by its full module path.";
     Dependents ["--dependents"] "DEF" => "List definitions that use DEF. Use a full or package-relative definition path.";
     Transitive ["--transitive"] => "Follow indirect users with --dependents.";
     Unused ["--unused"] => "List unreachable definitions. An app starts at main and its tests. A library starts at its public items.";
@@ -109,12 +109,12 @@ flags! {
     Json ["--json"] => "Print structured JSON.";
     SourceCore ["--source-core"] => "Check supplied core and std sources.";
     SourceStd ["--source-std"] => "Check std from source instead of its product.";
-    Name ["--name"] "DEFINITION" => "Demand one published declaration.";
+    Name ["--name"] "DEFINITION" => "Demand one published declaration as <package>@<major>/<module>/<definition>.";
     CoreProduct ["--core-product"] "CACHE" => "Select the published package cache; enables products for check.";
     Dir ["--dir"] "PATH" => "Grant a confined directory. Repeat for more directories.";
     Grant ["--grant"] "KIND" => "Grant a capability kind. Net takes explicit Connect, Listen, UdpBind, UdpSend, Tls or Resolve rules separated by semicolons. Env requires Env=<pattern>[,<pattern>]. Repeat for more kinds.";
     Filter ["--filter"] "TEXT" => "Select test definition paths containing TEXT.";
-    TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (package@version/module/name). Repeat to select more tests. Conflicts with --filter.";
+    TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
     TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
@@ -143,7 +143,7 @@ flags! {
     Emulator ["--emulator"] "FILE" => "Run through this explicit QEMU user executable.";
     Sysroot ["--sysroot"] "DIR" => "Use this QEMU runtime sysroot with --emulator.";
     Output ["-o", "--output"] "PATH" => "Write the command output to this path.";
-    Entry ["--entry"] "DEFINITION" => "Select an entry by its full definition path. Repeat to export multiple compute functions.";
+    Entry ["--entry"] "DEFINITION" => "Select an entry as <package>@<major>/<module>/<definition>. Repeat for compute exports or marked tests.";
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
     Fresh ["--fresh"] => "Start a new dev-owned store generation.";
     TokenLifetime ["--lifetime"] "SECONDS" => "Set the local token lifetime, from 1 to 3600 seconds (default 600).";

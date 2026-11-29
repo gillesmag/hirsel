@@ -326,6 +326,11 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Test definitions with runs in this profile, one per observed build.
+    pub fn test_definitions(&self) -> impl Iterator<Item = &str> {
+        self.tests.keys().map(|(definition, _)| definition.as_str())
+    }
+
     /// The profile of one selected run. `observed` is each site the run's
     /// map holds, with whether the run set its flag, or none for an
     /// unobserved run. A key held twice (two ids that share a site) is

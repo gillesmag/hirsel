@@ -85,8 +85,21 @@ fn diff(base: &Path, new: &Path, json: bool) -> hirsel_core_driver::coverage::Re
 /// tests reached (`+`), and only TEST reached (`-`), each with its shape.
 fn others(path: &Path, test: &str, json: bool) -> hirsel_core_driver::coverage::Result<()> {
     let profile = profile(path)?;
-    let others = Others::of(&profile, test)
-        .ok_or_else(|| at(path, Refusal(format!("the profile holds no run of {test}"))))?;
+    let parsed = crate::definition_path::parse(test);
+    let others = parsed
+        .as_ref()
+        .and_then(|_| Others::of(&profile, test))
+        .ok_or_else(|| {
+            let candidates = profile
+                .test_definitions()
+                .filter_map(crate::definition_path::parse);
+            let mut diagnostic = crate::definition_path::refusal(test, candidates).to_string();
+            if let Some(definition) = &parsed {
+                use std::fmt::Write;
+                let _ = write!(diagnostic, "\n  the profile holds no run of {definition}");
+            }
+            at(path, Refusal(diagnostic))
+        })?;
     if json {
         println!("{}", others.json());
     } else {

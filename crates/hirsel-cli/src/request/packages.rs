@@ -219,6 +219,22 @@ impl PackageStages {
         Self(enabled.then(Vec::new))
     }
 
+    pub(super) fn lock(
+        &mut self,
+        resolution: &Resolution,
+        mode: Mode,
+        defer: bool,
+    ) -> Result<Option<Lock>, Box<dyn std::error::Error>> {
+        self.measure("lock", || {
+            let lock = Lock::compare(resolution, mode)?;
+            if defer {
+                return Ok(Some(lock));
+            }
+            lock.commit(&resolution.workspace)?;
+            Ok(None)
+        })
+    }
+
     pub(super) fn measure<T>(&mut self, name: &'static str, work: impl FnOnce() -> T) -> T {
         let Some(stages) = &mut self.0 else {
             return work();

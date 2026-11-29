@@ -4,7 +4,6 @@ use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::diagnostics::interface::{Interface, interface};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{DefinitionId, DefinitionKind};
-use hirsel_core_syntax::{Item, NodeKind, TokenKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -209,10 +208,14 @@ impl<'a> Definitions<'a> {
     }
 
     fn resolve(&self, name: &str) -> io::Result<DefinitionId> {
+        use crate::definition_path;
+        let refused = || definition_path::refusal(name, self.names.keys().cloned());
+        if name.contains('@') {
+            return definition_path::parse(name)
+                .and_then(|path| self.names.get(&path).copied())
+                .ok_or_else(refused);
+        }
         let matches = |path: &&DefPath| {
-            if name.contains('@') {
-                return path.to_string() == name;
-            }
             path.0.package == self.package
                 && (!name.contains('/') && path.0.name == name
                     || path
@@ -224,12 +227,7 @@ impl<'a> Definitions<'a> {
                         .eq(name.split('/')))
         };
         let mut found = self.names.keys().filter(matches);
-        let path = found.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("unknown definition: {name}"),
-            )
-        })?;
+        let path = found.next().ok_or_else(refused)?;
         if found.next().is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
