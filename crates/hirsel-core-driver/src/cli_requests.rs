@@ -201,6 +201,8 @@ pub enum CallOption {
     Setting(String),
     CallStream(String),
     Url(String),
+    CredentialEnv(String),
+    Follow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

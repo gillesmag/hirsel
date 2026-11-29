@@ -2,14 +2,17 @@
 """W3c laws over real sockets, with independent codec and store-version oracles."""
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
 import socket
+import socketserver
 import struct
 import subprocess
+import threading
 from tempfile import TemporaryDirectory
 import time
 import traceback
@@ -76,6 +79,13 @@ def hello(names=(), credential=CREDENTIAL):
     return u32(0) + option + u32(len(names)) + wants
 
 
+def stand_in_welcome(caller, now):
+    """A Welcome granting four calls and 1 MiB, with no launch identity to check."""
+    credit = u64(4) + u64(1048576) + u32(4) + u64(1048576)
+    return (u32(4) + caller + u64(0) + credit + u32(1048576) + u64(1048576) + blob(b'') + blob(b'')
+            + u64(0) + u64(now) + u64(5184000000))
+
+
 def call(stream, p, slot=0, arg=b'', deadline=10000):
     return u32(1) + u64(TEST_BIRTH) + u64(stream) + u64(p) + u32(slot) + u32(deadline) + blob(arg)
 
@@ -129,8 +139,11 @@ class Decode:
     def read(self):
         tag = self.word()
         if tag == 4:
-            out = ('welcome', (self.word(1), self.blob()), self.word(), self.word(8), self.blob(),
-                   self.blob(), self.word(8), self.word(8), self.word(8))
+            # Caller, epoch, CallCredit, frame limit, budget, launch digest, target,
+            # n_place, keyed time and retention (runner-wire-protocol.hirsel).
+            out = ('welcome', (self.word(1), self.blob()), self.word(8),
+                   (self.word(8), self.word(8), self.word(), self.word(8)), self.word(), self.word(8),
+                   self.blob(), self.blob(), self.word(8), self.word(8), self.word(8))
         elif tag == 5:
             entry = self.word()
             out = ('placed', entry) if entry == 2 else ('placed', entry, self.word())
@@ -386,13 +399,128 @@ def faulted_owner_releases_slot():
 
 
 
-def hirsel_call(url, *call, stream=None):
-    # Describe the admission fixture at the same n_place it serves.
-    command = [CLI['compiler'], 'call', CLI['server'], '--url', url,
-               '--set', 'place.n_place=1048576']
+@contextmanager
+def published_place():
+    """Publish the fixture's actual SDK manifest and relay its wire connection."""
+    import select
+
+    manifest = subprocess.check_output([CLI['compiler'], 'sdk', 'json', CLI['server'],
+                                        '--set', 'place.n_place=1048576'])
+    retired = threading.Event()
+
+    class Ingress(socketserver.BaseRequestHandler):
+        def handle(self):
+            client = self.request
+            client.settimeout(30)
+            request = head(client)
+            if request.startswith(b'GET /hirsel/manifest.json '):
+                client.sendall(b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n'
+                               b'Content-Length: ' + str(len(manifest)).encode() + b'\r\n\r\n' + manifest)
+                return
+            assert request.startswith(b'GET /hirsel '), request
+            with socket.create_connection(('127.0.0.1', PORT), timeout=30) as place:
+                place.sendall(request)
+                while True:
+                    for source in select.select([client, place], [], [], 30)[0]:
+                        data = source.recv(65536)
+                        if not data:
+                            retired.set()
+                            return
+                        target = place if source is client else client
+                        target.sendall(data)
+
+    with socketserver.ThreadingTCPServer(('127.0.0.1', 0), Ingress) as ingress:
+        task = threading.Thread(target=ingress.serve_forever)
+        task.start()
+        try:
+            yield f'ws://127.0.0.1:{ingress.server_address[1]}/hirsel', retired
+        finally:
+            ingress.shutdown()
+            task.join()
+
+
+def hirsel_call(url, *call, stream=None, credential=None, follow=False, published=False):
+    command = [CLI['compiler'], 'call']
+    if not published:
+        # Describe the admission fixture at the same n_place it serves.
+        command.extend([CLI['server'], '--set', 'place.n_place=1048576'])
+    command.extend(['--url', url])
     if stream is not None:
         command.extend(['--stream', stream])
-    return subprocess.Popen(command + ['--', *call], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    env = None
+    if credential is not None:
+        command.extend(['--credential-env', 'WIRE_CALL_CREDENTIAL'])
+        env = os.environ | {'WIRE_CALL_CREDENTIAL': credential.hex()}
+    if follow:
+        command.append('--follow')
+    return subprocess.Popen(command + ['--', *call], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env)
+
+
+def cli_query_caller_cuts():
+    # Oracle: each credential covers the one u64 key made from the first
+    # eight bytes of SHA-256("hirsel.example.credential.v1" || credential).
+    # Seed both callers, replace our row and delete it. The other row survives.
+    import select
+
+    url = f'ws://127.0.0.1:{PORT}/hirsel'
+    other = bytes([1]) * 16
+    our_key = hashlib.sha256(b'hirsel.example.credential.v1' + CREDENTIAL).hexdigest()[:16]
+
+    def edit(credential, value):
+        process = hirsel_call(url, 'admission/edit_own', '--arg', json.dumps(value), credential=credential)
+        try:
+            out, err = process.communicate(timeout=30)
+        finally:
+            stop_process(process)
+        assert process.returncode == 0, (out, err)
+        fate = json.loads(out)
+        version = fate['deliveryVersion']
+        assert fate == {'tag': 'Returned', 'deliveryVersion': version,
+                        'value': {'tag': 'Ok', 'value': None}}, fate
+        return version
+
+    def rows(value):
+        return [{'slot': 'data', 'key': our_key, 'value': value}]
+
+    edit(other, {'tag': 'Some', 'value': 91})
+    version = edit(CREDENTIAL, {'tag': 'Some', 'value': 17})
+    with published_place() as (published_url, retired):
+        once = hirsel_call(published_url, 'admission/own_row', credential=CREDENTIAL, published=True)
+        try:
+            out, err = once.communicate(timeout=30)
+        finally:
+            stop_process(once)
+        assert once.returncode == 0, (out, err)
+        image = json.loads(out)
+        assert image == {'tag': 'Cut', 'version': version, 'complete': True, 'value': None,
+                         'rows': rows({'tag': 'Some', 'value': 17})}, image
+        assert retired.wait(8), 'one-shot query left its wire connection open'
+        retired.clear()
+
+        follow = hirsel_call(published_url, 'admission/own_row', credential=CREDENTIAL,
+                             follow=True, published=True)
+        try:
+            def cut():
+                assert select.select([follow.stdout], [], [], 30)[0], 'query did not print its Cut'
+                line = follow.stdout.readline()
+                assert line, follow.stderr.read()
+                return json.loads(line)
+
+            assert cut() == image
+            update_version = edit(CREDENTIAL, {'tag': 'Some', 'value': 23})
+            update = cut()
+            assert update == {'tag': 'Cut', 'version': update_version, 'complete': False,
+                              'rows': rows({'tag': 'Some', 'value': 23})}, update
+            assert update_version > version
+            delete_version = edit(CREDENTIAL, {'tag': 'None'})
+            delete = cut()
+            assert delete == {'tag': 'Cut', 'version': delete_version, 'complete': False,
+                              'rows': rows({'tag': 'None'})}, delete
+            assert delete_version > update_version
+        finally:
+            stop_process(follow)
+        assert retired.wait(8), 'cancelled query left its wire connection open'
 
 
 def supplied_id_never_rotates():
@@ -414,18 +542,16 @@ def supplied_id_never_rotates():
                           b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n')
                 op, payload = read_frame(s, masked=True)
                 assert op == 2 and payload[:4] == u32(0)
-                caller = bytes([2]) + blob(b'one-caller')
-                welcome = (u32(4) + caller + u32(4) + u64(1048576) + blob(b'') + blob(b'') + u64(0)
-                           + u64(t + 6000000000) + u64(5184000000))
+                welcome = stand_in_welcome(bytes([2]) + blob(b'one-caller'), t + 6000000000)
                 s.sendall(frame(2, welcome, masked=False) + frame(2, u32(5) + u32(0) + u32(0), masked=False))
                 op, payload = read_frame(s, masked=True)
-                assert op == 2 and payload[:32] == u32(1) + u64(t) + u64(n) + u64(0) + u32(0), payload
+                assert op == 2 and payload[:36] == u32(1) + u32(1) + u64(t) + u64(n) + u64(0) + u32(0), payload
                 done = u64(t) + u64(n) + u64(0) + u32(2) + u32(7)
-                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u32(0) + u32(1) + done, masked=False))
+                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u32(0) + u32(1) + done + u32(0), masked=False))
                 assert read_frame(s, masked=True)[0] == 8
             out, err = process.communicate(timeout=10)
             assert process.returncode == 1 and json.loads(out) == {
-                'tag': 'Refused', 'value': {'tag': 'HistoryUnavailable'}}, (out, err)
+                'tag': 'Refused', 'deliveryVersion': 0, 'value': {'tag': 'HistoryUnavailable'}}, (out, err)
         finally:
             if process.poll() is None:
                 stop_process(process)
@@ -443,7 +569,8 @@ def cli_call_exact_value():
     finally:
         stop_process(process)
     assert process.returncode == 0, err
-    assert json.loads(out) == {'tag': 'Returned', 'value': {
+    fate = json.loads(out)
+    assert fate == {'tag': 'Returned', 'deliveryVersion': fate['deliveryVersion'], 'value': {
         'sum': {'tag': 'Large', 'values': [n, {'tag': 'Some', 'value': n + 2}]},
         'nested': {'tag': 'Some', 'value': {'tag': 'None'}}, 'total': n + 2}}, out
 
@@ -471,8 +598,7 @@ def cli_call_fingerprint_mismatch():
                 # Hello with no credential, exactly one want.
                 assert op == 2 and Decode(hello_bytes).word() == 0, hello_bytes
                 assert hello_bytes[4:12] == u32(0) + u32(1), hello_bytes
-                welcome = (u32(4) + bytes([1]) + blob(bytes(16)) + u32(4) + u64(1048576) + blob(b'') + blob(b'')
-                           + u64(0) + u64(TEST_BIRTH) + u64(5184000000))
+                welcome = stand_in_welcome(bytes([1]) + blob(bytes(16)), TEST_BIRTH)
                 s.sendall(frame(2, welcome, masked=False) + frame(2, u32(5) + u32(2), masked=False))
                 after = []
                 while not after or after[-1][0] != 8:
@@ -582,7 +708,7 @@ def cli_dev_restores_subscription():
 CASES = {f.__name__: f for f in (store_identity_placement, hello_order, slot_out_of_range, gone_slot_v5, second_hello_closes,
          request_mismatch_wire, resend_same_p, held_request_mismatch, hello_deadline, resume_unknown,
          history_below_latest, reply_over_done_max, faulted_owner_releases_slot, welcome_with_small_budget, welcome_samples_store_stream_time,
-         cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates)}
+         cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts)}
 
 
 def main():

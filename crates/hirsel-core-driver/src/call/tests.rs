@@ -1,4 +1,7 @@
+use super::websocket::{sha1, upgrade_head_end};
 use super::*;
+use std::io::Read;
+use std::net::TcpStream;
 
 #[test]
 fn call_reports_a_server_that_closed_before_the_read() {
@@ -15,7 +18,7 @@ fn call_reports_a_server_that_closed_before_the_read() {
     let mut session = Session {
         stream,
         input: Vec::new(),
-        deadline: Instant::now() + Duration::from_secs(10),
+        deadline: Some(Instant::now() + Duration::from_secs(10)),
     };
     assert_eq!(
         session.message().unwrap_err().to_string(),
@@ -71,12 +74,14 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
         let mut call = vec!["m/record".to_owned()];
         call.extend(flags.iter().map(|f| (*f).to_owned()));
         let options = Options {
-            server: server.clone(),
+            server: Some(server.clone()),
             url: Some("ws://127.0.0.1:1/".into()),
             n_place: 17,
             place_timeout: Duration::from_secs(1),
             timeout: Duration::from_secs(1),
             stream: None,
+            credential: None,
+            follow: false,
             call,
         };
         run_with(options, |_, _, _| Ok(describe.clone()))
@@ -98,7 +103,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
 /// `grant` bytes, places the entry, then ends its side. Returns the client's
 /// error, the demand in its Hello (calls, bytes, head) and the length of each
 /// message it sent after the Hello.
-fn call_under_grant(local: bool, grant: u64) -> (String, (u32, u64, u32), Vec<usize>) {
+fn call_under_grant(local: bool, grant: u64) -> (Value, (u32, u64, u32), Vec<usize>) {
     use std::net::{Shutdown, TcpListener};
 
     fn message(stream: &mut TcpStream) -> Option<Vec<u8>> {
@@ -167,51 +172,32 @@ fn call_under_grant(local: bool, grant: u64) -> (String, (u32, u64, u32), Vec<us
         }
         (demand, sent)
     });
-    let entry = Exported {
-        kind: 1,
-        identity: vec![0xbb],
-        args: Vec::new(),
-        result: Vec::new(),
-        recovery: local.then_some(hirsel_sdk::Recovery::Unrecovered),
-        args_fp: 1,
-        result_fp: 2,
-        revision: Vec::new(),
-        slots: Vec::new(),
-        value: Vec::new(),
-    };
-    let description = Describe {
+    let entry: Entry = serde_json::from_value(json!({
+        "kind": "transact", "module": ["m"], "name": "echo", "identity": [187],
+        "args": Schema::value(json!([0]), vec![]),
+        "result": Schema::value(json!([0]), vec![]),
+        "args_fp": "1", "result_fp": "2", "slots": [],
+        "recovery": local.then_some(hirsel_sdk::Recovery::Unrecovered),
+    }))
+    .unwrap();
+    let launch = Launch {
         digest: Vec::new(),
         target: String::new(),
-        n_place: 0,
-        revision: Vec::new(),
-        exported: Vec::new(),
-        tables: Vec::new(),
-        bindings: Vec::new(),
-        hooks: Vec::new(),
-    };
-    let options = Options {
-        server: PathBuf::new(),
-        url: None,
-        n_place: 0,
-        place_timeout: Duration::from_secs(10),
-        timeout: Duration::from_secs(10),
-        stream: None,
-        call: Vec::new(),
+        n_place: "0".into(),
     };
     let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap();
-    let error = exchange(
-        &url,
-        &frame,
-        &description,
-        "m/echo",
-        &entry,
-        vec![0xaa, 0xbb],
-        &options,
-    )
-    .unwrap_err()
-    .to_string();
+    let request = exchange::EntryRequest {
+        url: &url,
+        frame: &frame,
+        launch: &launch,
+        entry: &entry,
+        timeout: Duration::from_secs(10),
+        credential: None,
+    };
+    let outcome =
+        exchange(request, &[0xaa, 0xbb], None).unwrap_or_else(|error| json!(error.to_string()));
     let (demand, sent) = server.join().unwrap();
-    (error, demand, sent)
+    (outcome, demand, sent)
 }
 
 #[test]
@@ -226,12 +212,12 @@ fn call_item_bytes_match_runner_charge() {
         let demand = (1, u64::from(charge), charge);
         assert_eq!(
             call_under_grant(local, u64::from(charge) - 1),
-            ("server closed the connection".into(), demand, vec![])
+            (json!("server closed the connection"), demand, vec![])
         );
         assert_eq!(
             call_under_grant(local, u64::from(charge)),
             (
-                "LocallyUnknown: server closed the connection".into(),
+                json!({"tag": "LocallyUnknown", "reason": "server closed the connection"}),
                 demand,
                 vec![charge as usize + 12]
             )

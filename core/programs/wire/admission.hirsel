@@ -80,6 +80,32 @@ fn read(tx: store.Tx, h: H, take _arg: u32) -> Result[runner.Answer[()], Capacit
     runner.table_answer("data", h.table, Included(0u64), Included(0u64))
 }
 
+fn caller_key(caller: runner.Caller) -> u64 {
+    let mut key = 0u64
+    for i in 0u64 .. 8u64 {
+        key = (key << 8) | int.widen(caller.subject[i])
+    }
+    key
+}
+
+fn own_row(tx: store.Tx, h: H, caller: runner.Caller, take _arg: ()) -> Result[runner.Answer[()],
+    Capacity] {
+    let key = caller_key(caller)
+    runner.table_answer("data", h.table, Included(key), Included(key))
+}
+
+fn edit_own(mut tx: store.Tx, h: H, caller: runner.Caller, take value: Option[u32]) -> Result[(),
+    u32] {
+    let key = caller_key(caller)
+    match take value {
+        Some(n) => store.put(mut tx, h.table, key, n) ?=> |_| 1u32,
+        None => {
+            let _ = store.delete(mut tx, h.table, key) ?=> |_| 1u32
+        },
+    }
+    Ok(())
+}
+
 fn stream_q(tx: store.Tx, h: H, take _arg: store.StreamId) -> Result[runner.Answer[()], Capacity] {
     runner.table_answer("data", h.table, Included(0u64), Included(0u64))
 }
@@ -105,6 +131,8 @@ fn place(mut r: Reg) -> Result[(), runner.RegisterError] {
     runner.query(mut r, code.describe(stream_q), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(stamps_q), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
     runner.compute(mut r, code.describe(shape), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query_as(mut r, code.describe(own_row), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut r, code.describe(edit_own), 65536u64, runner.DEFAULT_STEPS)?
     runner.retain_gone(mut r, retired())
 }
 

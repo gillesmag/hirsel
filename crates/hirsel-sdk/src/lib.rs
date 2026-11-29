@@ -303,7 +303,7 @@ pub struct Exported {
     pub value: Vec<u8>,
 }
 
-#[derive(Clone, Copy, serde::Serialize)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Recovery {
     Recovered,

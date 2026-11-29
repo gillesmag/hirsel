@@ -353,8 +353,8 @@ commands! {
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
-    "call", "call SERVER --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]", "List a running place's entries, or call one, typed from the server's Describe.";
-        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, HELP;
+    "call", "call [SERVER] --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]", "List entries, call an entry, or read and follow a query.";
+        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CredentialEnv, Follow, HELP;
 }
 #[path = "cli_help.rs"]
 mod help_text;

@@ -7,28 +7,32 @@
 //! entry from the terminal".
 use crate::cli::{CallOption as Opt, Request};
 use hirsel_core_ids::hex;
-use hirsel_sdk::{Describe, Exported, Schema, stub_paths};
+use hirsel_sdk::{Describe, Schema};
 use serde_json::{Map, Number, Value, json};
-use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use websocket::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, UPGRADE_HEAD_LIMIT, upgrade_head_end};
+use websocket::{Session, Url};
+pub(crate) use websocket::{base64, random, sha1};
 
 type Error = Box<dyn std::error::Error>;
 
+mod catalog;
 mod exchange;
+mod query;
 pub(crate) mod websocket;
+use catalog::{Catalog, Entry, Launch};
 use exchange::exchange;
-const KINDS: [&str; 6] = ["compute", "transact", "query", "granted", "room", "event"];
 
 pub struct Options {
-    pub server: PathBuf,
+    pub server: Option<PathBuf>,
     pub url: Option<String>,
     pub n_place: u64,
     pub place_timeout: Duration,
     pub timeout: Duration,
     stream: Option<(u64, u64)>,
+    credential: Option<Vec<u8>>,
+    follow: bool,
     /// The entry name and its flags, after `--`.
     pub call: Vec<String>,
 }
@@ -37,24 +41,27 @@ use crate::cli::launch_settings as settings;
 
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {
-        let server: PathBuf = invocation
-            .positional
-            .ok_or("call requires the server executable; use help call")?
-            .into();
+        let server = invocation.positional.map(PathBuf::from);
+        let allowance = server
+            .as_deref()
+            .and_then(crate::native_entry::launch_config::allowance);
         let mut settings = settings::Assignments::default();
         let mut options = Self {
-            server: server.clone(),
+            server,
             url: None,
-            n_place: crate::native_entry::launch_config::allowance(&server)
-                .unwrap_or(settings::PLACE_DEFAULT_BYTES),
+            n_place: allowance.unwrap_or(settings::PLACE_DEFAULT_BYTES),
             place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
             timeout: Duration::from_millis(settings::CALL_TIMEOUT_MS),
             stream: None,
+            credential: None,
+            follow: false,
             call: invocation.arguments,
         };
         for option in invocation.options {
             match option {
                 Opt::Url(text) => options.url = Some(text),
+                Opt::CredentialEnv(name) => options.credential = Some(credential(&name)?),
+                Opt::Follow => options.follow = true,
                 Opt::Setting(value) => settings.insert(&value)?,
                 Opt::CallStream(text) => {
                     let bytes: [u8; 16] = hex::decode(&text)
@@ -90,79 +97,92 @@ fn run_with(
     options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
 ) -> Result<i32, Error> {
-    if !options.server.is_file() {
-        return Err(format!(
-            "call requires the built server executable; {} is not a file",
-            options.server.display()
-        )
-        .into());
-    }
-    let description = Describe::read(&describe(
-        &options.server,
-        options.n_place,
-        options.place_timeout,
-    )?)?;
-    let entries = named(&description)?;
-    let mut call = options.call.iter();
-    let name = match call.next().map(String::as_str) {
-        None | Some("--help" | "-h") => {
-            print!("{}", listing(&description, &entries)?);
+    let url = options.url.as_deref().map(Url::parse).transpose()?;
+    let catalog = match &options.server {
+        Some(server) => {
+            if !server.is_file() {
+                return Err(format!("{} is not a server executable", server.display()).into());
+            }
+            let description =
+                Describe::read(&describe(server, options.n_place, options.place_timeout)?)?;
+            Catalog::read(hirsel_sdk::manifest_json(&description)?.as_bytes())?
+        }
+        None => Catalog::fetch(url.as_ref().ok_or("call requires --url")?, options.timeout)?,
+    };
+    let (name, flags) = match options.call.split_first() {
+        None => {
+            print!("{}", listing(&catalog));
             return Ok(0);
         }
-        Some(name) => name,
+        Some((name, _)) if name == "--help" || name == "-h" => {
+            print!("{}", listing(&catalog));
+            return Ok(0);
+        }
+        Some(call) => call,
     };
-    let entry = entries
+    let entry = catalog
+        .entries
         .iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, e)| *e)
-        .ok_or_else(|| {
-            format!(
-                "{} has no entry `{name}`; use -- --help",
-                options.server.display()
-            )
-        })?;
-    let flags: Vec<String> = call.cloned().collect();
-    let args = Schema::read(&entry.args)?;
+        .find(|e| e.path() == *name)
+        .ok_or_else(|| format!("the Place has no entry `{name}`; use -- --help"))?;
     if flags.iter().any(|f| f == "--help" || f == "-h") {
-        print!("{}", entry_help(name, entry, &args)?);
+        print!("{}", entry_help(entry));
         return Ok(0);
     }
-    if let kind @ ("query" | "room" | "event") = KINDS[entry.kind as usize] {
-        let refusal = format!("`{name}` is a {kind} entry; hirsel call does not subscribe");
-        return Err(format!("{refusal} (unsupported)").into());
+    use catalog::Kind;
+    if matches!(entry.kind, Kind::Room | Kind::Event) {
+        return Err(format!("`{name}` is a {} entry (unsupported)", entry.kind.name()).into());
     }
-    let result = Schema::read(&entry.result)?;
-    let argument = arguments(&args, &flags)?;
-    let url = Url::parse(
-        options
-            .url
-            .as_deref()
-            .ok_or("call requires --url ws://HOST:PORT/PATH")?,
-    )?;
+    if options.follow && entry.kind != Kind::Query {
+        return Err("--follow requires a query".into());
+    }
+    let argument = arguments(&entry.args, flags)?;
+    let url = url
+        .as_ref()
+        .ok_or("call requires --url ws://HOST:PORT/PATH")?;
     let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA)?;
-    let outcome = exchange(&url, &frame, &description, name, entry, argument, &options)?;
-    let returned = outcome["tag"] == "Returned";
-    let shown = if returned {
-        let bytes = hex::decode(outcome["value"].as_str().unwrap_or_default())
-            .ok_or("Malformed: Returned bytes")?;
-        json!({"tag": "Returned", "value": decode(&result, &bytes)?})
-    } else {
-        outcome
+    let request = exchange::EntryRequest {
+        url,
+        frame: &frame,
+        launch: &catalog.launch,
+        entry,
+        timeout: options.timeout,
+        credential: options.credential.as_deref(),
     };
-    println!("{shown}");
-    Ok(if returned { 0 } else { 1 })
+    if entry.kind == Kind::Query {
+        if options.stream.is_some() {
+            return Err("--stream is unavailable for a query".into());
+        }
+        return query::run(request, &argument, options.follow, std::io::stdout().lock());
+    }
+    let outcome = exchange(request, &argument, options.stream)?;
+    let outcome = decode_outcome(&entry.result, outcome)?;
+    println!("{outcome}");
+    Ok(if outcome["tag"] == "Returned" { 0 } else { 1 })
 }
 
-/// Each entry under its terminal name, `MODULE/NAME` (docs/spec/sdk.md).
-fn named(description: &Describe) -> Result<Vec<(String, &Exported)>, Error> {
-    Ok(stub_paths(description)?
-        .into_iter()
-        .zip(&description.exported)
-        .map(|(path, entry)| {
-            let (name, module) = path.split_last().expect("stub path has a module");
-            (format!("{}/{name}", module.join(".")), entry)
+fn credential(name: &str) -> Result<Vec<u8>, Error> {
+    let text = std::env::var(name)
+        .map_err(|_| format!("credential environment variable `{name}` is missing or invalid"))?;
+    hex::decode(&text)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            format!("credential environment variable `{name}` must contain nonempty hex").into()
         })
-        .collect())
+}
+
+fn wire_bytes(value: &Value) -> Result<Vec<u8>, Error> {
+    value
+        .as_str()
+        .and_then(hex::decode)
+        .ok_or_else(|| "Malformed: wire bytes".into())
+}
+
+fn decode_outcome(schema: &Schema, mut outcome: Value) -> Result<Value, Error> {
+    if outcome["tag"] == "Returned" {
+        outcome["value"] = decode(schema, &wire_bytes(&outcome["value"])?)?;
+    }
+    Ok(outcome)
 }
 
 // ---------------------------------------------------------------------------
@@ -289,50 +309,67 @@ fn flag_lines(schema: &Schema) -> Vec<String> {
     }
 }
 
-fn listing(description: &Describe, entries: &[(String, &Exported)]) -> Result<String, Error> {
+fn listing(catalog: &Catalog) -> String {
     let mut out = format!(
         "Entries (target {}, n_place {}):\n",
-        description.target, description.n_place
+        catalog.launch.target, catalog.launch.n_place
     );
-    for (name, entry) in entries {
-        let args = Schema::read(&entry.args)?;
-        let (result, _) = result_types(entry)?;
-        let flags = flag_lines(&args).join(" ");
+    for entry in &catalog.entries {
+        let (result, _) = result_types(entry);
+        let flags = flag_lines(&entry.args).join(" ");
         out.push_str(&format!(
-            "  {name} ({}) {}{}-> {}\n",
-            KINDS[entry.kind as usize],
+            "  {} ({}) {}{}-> {}\n",
+            entry.path(),
+            entry.kind.name(),
             flags,
             if flags.is_empty() { "" } else { " " },
             result
         ));
     }
     out.push_str("\nUse -- MODULE/NAME --help for one entry's flags and types.\n");
-    Ok(out)
+    out
 }
 
-fn result_types(entry: &Exported) -> Result<(String, Vec<Schema>), Error> {
+fn result_types(entry: &Entry) -> (String, Vec<&Schema>) {
     let name = |schema: &Schema| type_name(schema.root(), schema.definitions());
-    let result = match entry.kind {
-        2 => return Ok(entry.query_schemas()?.describe_types(name)),
-        4 => return Ok(entry.room_schemas()?.describe_types(name)),
-        5 => return Ok(entry.event_schemas()?.describe_types(name)),
-        _ => Schema::read(&entry.result)?,
-    };
-    Ok((name(&result), vec![result]))
+    let mut result = name(&entry.result);
+    let mut schemas = vec![&entry.result];
+    for slot in &entry.slots {
+        result.push_str(&format!(
+            ", {}: rows[{}, {}]",
+            slot.name,
+            name(&slot.key),
+            name(&slot.value)
+        ));
+        schemas.extend([&slot.key, &slot.value]);
+    }
+    if let Some(room) = &entry.room {
+        result.push_str(&format!(
+            ", state: {}, message: {}",
+            name(&room.state),
+            name(&room.message)
+        ));
+        schemas.extend([&room.state, &room.message]);
+    }
+    if let Some(event) = &entry.event {
+        result.push_str(&format!(", event: {}", name(&event.payload)));
+        schemas.push(&event.payload);
+    }
+    (result, schemas)
 }
 
-fn entry_help(name: &str, entry: &Exported, args: &Schema) -> Result<String, Error> {
-    let mut out = format!("{name} ({})\n", KINDS[entry.kind as usize]);
-    let flags = flag_lines(args);
+fn entry_help(entry: &Entry) -> String {
+    let mut out = format!("{} ({})\n", entry.path(), entry.kind.name());
+    let flags = flag_lines(&entry.args);
     if flags.is_empty() {
         out.push_str("  (no flags)\n");
     }
     for flag in flags {
         out.push_str(&format!("  {flag}\n"));
     }
-    let (result, result_schemas) = result_types(entry)?;
+    let (result, result_schemas) = result_types(entry);
     out.push_str(&format!("returns {result}\n"));
-    for schema in std::iter::once(args).chain(&result_schemas) {
+    for schema in std::iter::once(&entry.args).chain(result_schemas) {
         for d in schema.definitions() {
             out.push_str(&format!(
                 "  {} = {}\n",
@@ -342,7 +379,7 @@ fn entry_help(name: &str, entry: &Exported, args: &Schema) -> Result<String, Err
         }
     }
     out.push_str("Composite values are JSON; see docs/spec/sdk.md, \"Calling an entry from the terminal\".\n");
-    Ok(out)
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -901,299 +938,6 @@ fn float(x: f64, canonical_nan: bool) -> Result<Value, String> {
         Some(n) => Value::Number(n),
         None => Value::String(if x > 0.0 { "inf" } else { "-inf" }.into()),
     })
-}
-
-// ---------------------------------------------------------------------------
-// One RFC 6455 client session speaking hirsel.5
-
-struct Url {
-    host: String,
-    port: u16,
-    path: String,
-}
-impl Url {
-    fn parse(text: &str) -> Result<Self, Error> {
-        if text.starts_with("wss://") {
-            return Err(
-                "wss:// is not supported by hirsel call yet; use ws:// (unsupported)".into(),
-            );
-        }
-        let rest = text
-            .strip_prefix("ws://")
-            .ok_or_else(|| format!("--url expects ws://HOST:PORT/PATH, got `{text}`"))?;
-        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((host, port)) if !host.ends_with(']') || authority.starts_with('[') => (
-                host,
-                port.parse()
-                    .map_err(|_| format!("--url has a bad port `{port}`"))?,
-            ),
-            _ => (authority, 80),
-        };
-        if host.is_empty() {
-            return Err(format!("--url has no host: `{text}`").into());
-        }
-        Ok(Self {
-            host: host.to_owned(),
-            port,
-            path: if path.is_empty() {
-                "/".into()
-            } else {
-                path.into()
-            },
-        })
-    }
-}
-
-pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
-    let mut bytes = [0u8; N];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
-struct Session {
-    stream: TcpStream,
-    input: Vec<u8>,
-    deadline: Instant,
-}
-impl Session {
-    fn open(url: &Url, deadline: Instant) -> Result<Self, Error> {
-        let address = (
-            url.host.trim_start_matches('[').trim_end_matches(']'),
-            url.port,
-        )
-            .to_socket_addrs()?
-            .next()
-            .ok_or("--url host has no address")?;
-        let left = deadline.saturating_duration_since(Instant::now());
-        let stream = TcpStream::connect_timeout(&address, left.max(Duration::from_millis(1)))
-            .map_err(|e| format!("connect {}:{}: {e}", url.host, url.port))?;
-        hirsel_host_tools::socket_option(stream.set_nodelay(true))?;
-        let mut session = Self {
-            stream,
-            input: Vec::new(),
-            deadline,
-        };
-        let key = base64(&random::<16>()?);
-        let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n",
-            url.path, url.host, url.port
-        );
-        session.stream.write_all(request.as_bytes())?;
-        let end = loop {
-            if let Some(end) = upgrade_head_end(&session.input) {
-                break end;
-            }
-            if session.input.len() >= UPGRADE_HEAD_LIMIT {
-                return Err("WebSocket upgrade response head is too large".into());
-            }
-            session.fill()?;
-        };
-        let head = String::from_utf8_lossy(&session.input[..end]).into_owned();
-        session.input.drain(..end);
-        let mut lines = head.split("\r\n");
-        let status = lines.next().unwrap_or_default();
-        if !status.starts_with("HTTP/1.1 101 ") {
-            return Err(format!("server refused the WebSocket upgrade: {status}").into());
-        }
-        let header = |name: &str| {
-            head.split("\r\n").skip(1).find_map(|line| {
-                let (n, v) = line.split_once(':')?;
-                n.trim()
-                    .eq_ignore_ascii_case(name)
-                    .then(|| v.trim().to_owned())
-            })
-        };
-        let accept = base64(&sha1(
-            format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
-        ));
-        if header("Sec-WebSocket-Accept").as_deref() != Some(accept.as_str()) {
-            return Err("server's Sec-WebSocket-Accept does not answer our key".into());
-        }
-        if header("Sec-WebSocket-Protocol").as_deref() != Some("hirsel.5") {
-            return Err("server did not select the hirsel.5 subprotocol".into());
-        }
-        Ok(session)
-    }
-
-    fn fill(&mut self) -> Result<(), Error> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err("timed out waiting for the server".into());
-        }
-        hirsel_host_tools::socket_option(self.stream.set_read_timeout(Some(left)))?;
-        let mut buffer = [0u8; 65536];
-        match self.stream.read(&mut buffer) {
-            Ok(0) => Err("server closed the connection".into()),
-            Ok(n) => {
-                self.input.extend_from_slice(&buffer[..n]);
-                Ok(())
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                Err("timed out waiting for the server".into())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    fn send(&mut self, opcode: u8, payload: &[u8]) -> Result<(), Error> {
-        let mut frame = vec![0x80 | opcode];
-        match payload.len() {
-            n if n < 126 => frame.push(0x80 | n as u8),
-            n if n < 65536 => {
-                frame.push(0x80 | 126);
-                frame.extend_from_slice(&(n as u16).to_be_bytes());
-            }
-            n => {
-                frame.push(0x80 | 127);
-                frame.extend_from_slice(&(n as u64).to_be_bytes());
-            }
-        }
-        let mask = random::<4>()?;
-        frame.extend_from_slice(&mask);
-        frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-        self.stream.write_all(&frame)?;
-        Ok(())
-    }
-
-    /// The next complete binary message. Pings are answered; Close ends the session.
-    fn message(&mut self) -> Result<Vec<u8>, Error> {
-        let mut message: Vec<u8> = Vec::new();
-        let mut fragmented = false;
-        loop {
-            while self.input.len() < 2 {
-                self.fill()?;
-            }
-            let (first, second) = (self.input[0], self.input[1]);
-            if first & 0x70 != 0 || second & 0x80 != 0 {
-                return Err("server sent a malformed WebSocket frame".into());
-            }
-            let (header, length) = match second & 0x7f {
-                126 => (4, None),
-                127 => (10, None),
-                n => (2, Some(n as usize)),
-            };
-            while self.input.len() < header {
-                self.fill()?;
-            }
-            let length = match length {
-                Some(n) => n,
-                None if header == 4 => u16::from_be_bytes([self.input[2], self.input[3]]) as usize,
-                None => usize::try_from(u64::from_be_bytes(self.input[2..10].try_into().unwrap()))
-                    .unwrap_or(usize::MAX),
-            };
-            if length > MESSAGE_LIMIT - message.len() {
-                return Err(format!("server message exceeds {MESSAGE_LIMIT_MIB} MiB").into());
-            }
-            while self.input.len() < header + length {
-                self.fill()?;
-            }
-            let payload: Vec<u8> = self.input.drain(..header + length).skip(header).collect();
-            let fin = first & 0x80 != 0;
-            match first & 0x0f {
-                0x9 => self.send(0xA, &payload)?,
-                0xA => {}
-                0x8 => {
-                    let code = payload.get(..2).map(|c| u16::from_be_bytes([c[0], c[1]]));
-                    let _ = self.send(0x8, payload.get(..2).unwrap_or_default());
-                    return Err(match code {
-                        Some(code) => format!("server closed the session with code {code}"),
-                        None => "server closed the session".into(),
-                    }
-                    .into());
-                }
-                0x2 if !fragmented => {
-                    message = payload;
-                    if fin {
-                        return Ok(message);
-                    }
-                    fragmented = true;
-                }
-                0x0 if fragmented => {
-                    message.extend_from_slice(&payload);
-                    if fin {
-                        return Ok(message);
-                    }
-                }
-                op => return Err(format!("server sent unexpected WebSocket opcode {op}").into()),
-            }
-        }
-    }
-
-    fn close(&mut self) {
-        let _ = self.send(0x8, &1000u16.to_be_bytes());
-        let _ = self.stream.shutdown(std::net::Shutdown::Write);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// RFC 3174 SHA-1 and RFC 4648 base64, for the RFC 6455 accept check only.
-
-pub(crate) fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let mut padded = data.to_vec();
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for block in padded.chunks(64) {
-        let mut w = [0u32; 80];
-        for (word, bytes) in w.iter_mut().zip(block.chunks(4)) {
-            *word = u32::from_be_bytes(bytes.try_into().unwrap());
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, word) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A827999),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
-                _ => (b ^ c ^ d, 0xCA62C1D6),
-            };
-            let t = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*word);
-            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-pub(crate) fn base64(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in data.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | ((*b as u32) << (16 - 8 * i)));
-        for i in 0..4 {
-            out.push(if i <= chunk.len() {
-                ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char
-            } else {
-                '='
-            });
-        }
-    }
-    out
 }
 
 #[cfg(test)]

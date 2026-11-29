@@ -489,9 +489,9 @@ SSE subscription holds one HTTP/1.1 connection for its current request.
 
 ## Calling an entry from the terminal
 
-`hirsel call SERVER --url ws://HOST:PORT/PATH [--stream 32-HEX] [-- ENTRY [--FLAG VALUE...]]`
-lists a running place's entries, or calls one of them, for debugging. SERVER is
-the built executable the place runs. Without ENTRY, or with `-- --help`, the
+`hirsel call [SERVER] --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]`
+lists a running Place's entries, calls one of them or reads a query. SERVER is
+the optional built executable the Place runs. Without ENTRY, or with `-- --help`, the
 command prints every entry with its kind, flags and result type. `-- ENTRY
 --help` also prints the entry's named types.
 
@@ -502,25 +502,27 @@ then `/` and the function's name, the stub path of the TypeScript bindings
 other module. The listing prints each entry in this form, and the stub path
 rules, including `DuplicateStubName`, apply as they do in `hirsel sdk ts`.
 
-**Transport.** The call is an ordinary client session on the server's ingress,
-as the TypeScript client's is. It sends Hello without an application credential.
+**Transport.** The call opens a client session on the server's ingress.
+`--credential-env VAR` reads the hex-encoded application credential from
+VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero, and reads Batch and Reset frames until the
-matching Done arrives. A place applies its credential binding to the CLI's
-empty credential as it would to any other client. The upgrade offers `hirsel.5`
+matching Done arrives. The Place applies its normal credential binding.
+The upgrade offers `hirsel.5`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
 connection and supplies the Call's `deadline_ms`. A session that
-ends after the Call was sent reports LocallyUnknown. The command sends once
+ends after the Call was sent reports `LocallyUnknown`. The command sends once
 and prints the received outcome, including HistoryUnavailable or Overloaded.
 With `--stream`, it uses the supplied ID as-is. The 32 hexadecimal digits
 encode the 64-bit birth stamp followed by the 64-bit nonce in most-significant
 digit first order. Repeat the command with the same Caller, ID and arguments
 to recover a retained outcome. `wss://` is refused as unsupported.
 
-**Schemas.** Entry identities, fingerprints and argument and result schemas come
-from SERVER's describe launch mode, as in `hirsel sdk ts`. The registration
-allowance must match the serving Place. The Frame codec is the same one the SDK
+**Schemas.** With SERVER, the CLI builds the SDK manifest from its Describe.
+The Describe registration allowance must match the serving Place. Without
+SERVER, the CLI fetches the v2 manifest published alongside the WebSocket
+ingress at the HTTP path with `/manifest.json` appended. The Frame codec is the same one the SDK
 uses, from the checked-in Runner frame schema. Before sending a Call, the CLI
 checks two things:
 
@@ -531,8 +533,20 @@ checks two things:
   identity with those fingerprints, and the CLI refuses without sending the
   Call. So does Resolve, which the CLI does not support.
 
-Query entries are listed, but calling one is refused as unsupported, because a
-query streams rows rather than returning one outcome.
+**Queries.** After placement, a query sends Subscribe and exits after a complete
+image. `--follow` keeps the subscription open. The initial image and each later
+change print a `Cut` with the Batch `version`, the `complete` flag and the
+`rows`. A complete Cut replaces the image, including on repair. A non-complete
+Cut applies changes to the preceding image. Each row has a slot name in
+`slot`, the hex key without its collection prefix in `key`, and `value` as
+`Some` of the decoded row or `None` for a deletion. The Cut's query `value`
+is omitted when the delta carries no value change.
+
+A `Reset` with its wire `version` invalidates the image. The client subscribes
+again and waits for a complete replacement. A query that ends prints its
+terminal Fate and exits 1. The call timeout bounds the initial image and any
+Reset repair. An established follow subscription can idle. Stopping the
+command closes the session.
 
 **Arguments.** Every flag is typed against the argument schema before the Frame
 probe or any connection runs:
@@ -580,8 +594,11 @@ mapping. For Returned, the payload is decoded with the entry's result schema,
 for example `{"tag":"Returned","value":{"tag":"Ok","value":4}}`. Other outcomes
 print as the Frame codec decodes them, for example
 `{"tag":"Failed","value":{"tag":"Raised","value":1}}`. The exit status is 0 for
-Returned and 1 for any other outcome. Refusals before sending, and transport
-errors, exit 2 with a message on stderr.
+Returned and 1 for any other Fate. A call Fate from Batch or Reset carries
+`deliveryVersion` from that frame. If the reply is lost, the client prints
+`{"tag":"LocallyUnknown","reason":"..."}` with no delivery version.
+The command never retries `InDoubt` or `LocallyUnknown`. Errors before sending
+exit 2 with a message on stderr.
 
 ## Compute call ABI v1
 
