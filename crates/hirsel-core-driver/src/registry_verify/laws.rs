@@ -273,9 +273,10 @@ fn reviewed_entry_bundles() {
     let reviewed = include_str!("../../../../core/tests/decoder-corpus/c2sp-bundle.json");
     let projection = include_str!("../../../../core/programs/registry/entry_bundle_fixture.hirsel");
     let literal = projection
-        .lines()
-        .find_map(|line| line.strip_prefix("const C2SP_BUNDLE_JSON: String = "))
-        .expect("C2SP corpus projection contains its JSON literal");
+        .split_once("const C2SP_BUNDLE_JSON: String =")
+        .expect("C2SP corpus projection contains its JSON literal")
+        .1
+        .trim();
     let projected: String = serde_json::from_str(literal).unwrap();
     assert_eq!(
         projected.as_bytes(),
