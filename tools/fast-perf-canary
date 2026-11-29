@@ -252,6 +252,9 @@ class Controller:
         if not checkout.is_dir():
             self.git.run(deadline, 'worktree', 'add', '--quiet', '--detach', str(checkout), sha)
         self.host(self.root, work, checkout).admit(build=True)
+        # The same bootstrap cache as the measured run's build scope.
+        cache = checkout.parent / 'build-cache'
+        os.environ.update(XDG_CACHE_HOME=str(cache), CARGO_HOME=str(cache / 'cargo'))
         git = Git(checkout)
         git.checkout_sha(sha, deadline)
         try:
