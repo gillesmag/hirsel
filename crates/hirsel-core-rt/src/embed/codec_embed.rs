@@ -380,6 +380,11 @@ mod tests {
                 }]),
                 "0b000000 01000000 07000000 01 01000000 08000000 000102030405060708090a0b0c0d0e0f 0807060504030201 01 01000000 09000000 02 10000000 000102030405060708090a0b0c0d0e0f 01000000 09000000 01000000 02000000 aabb 01000000 09000000 01 02000000 cafe 01000000 0a000000 0b000000 0c000000 01",
             ),
+            // frame-vectors.json `window_refused`: tag 14, epoch, head bytes, maximum bytes.
+            (
+                Frame::WindowRefused(9, 513, 512),
+                "0e000000 0900000000000000 01020000 00020000",
+            ),
         ];
         for (frame, expected_hex) in cases {
             let expected = hex(expected_hex);

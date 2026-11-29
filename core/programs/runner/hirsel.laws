@@ -8,6 +8,7 @@ runner@1/runner/activation_fate_survives_bucket_crash src=50fdb467fa9f5d2a sig=b
 runner@1/runner/activation_fate_survives_crash src=3c7aa68b8b768cb1 sig=797b91766ecb1c7e run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/activation_settles_held src=6d770299a1c53056 sig=3f8f59a85243c7af run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/bucket_reopens_without_objects_cache src=ec0156ebefc3005d sig=e2841c6706779672 run=f8edcacf92eec475 bug=- oracle=- rows=pending
+runner@1/runner/call_charge_matches_vectors src=0101edf1f357ec3f sig=240de92ecc2f01ab run=c2c0c6612d4cbb79 bug=085dbabbc381ae1f oracle=e65459f95d78cad7 rows=pending
 runner@1/runner/call_window_byte_ceiling src=5446a1b7ef0f0cfd sig=97d98d5ba657824f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/call_window_byte_floor src=8fdbe73d2ec23201 sig=97d98d5ba657824f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/call_window_call_range src=843659204eb1fc12 sig=97d98d5ba657824f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending

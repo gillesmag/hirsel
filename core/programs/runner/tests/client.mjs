@@ -246,6 +246,31 @@ export async function laws(codec, only, mutant, entries, http) {
     assert.deepEqual(await second,returned(8));
     h.server.check();
   };
+  // Bug: the client sizes an item differently from Runner's charge (the encoded Call less its
+  // 12-byte header), so it sends over its grant and earns 1008, or strands a grant that fits.
+  // Oracle: RUNNER-SPEC 3.1 and frame-vectors.json. With a 2-byte argument call_streamid is
+  // 50 bytes and call_local is 34, so the charges are 38 and 22.
+  tests.credit_exact_item_bytes=async()=>{
+    for(const [entry,charge] of [[want,38],[{...want,recovery:unrecovered},22]]){
+      const h=await setup(new Memory(),{wants:[entry]});
+      await ready(h);
+      const socket=h.server.sockets[0];
+      h.server.pauseCredit=true;
+      h.client.call(entry,bytes(7,8),x=>x).catch(()=>{});await settle();
+      assert.deepEqual(socket.demand,{calls:1,byte_count:BigInt(charge),head_bytes:charge});
+      const grant=n=>{
+        socket.credit={calls:1n,byte_count:BigInt(n),share_calls:1,share_bytes:BigInt(n)};
+        h.server.emit(socket,{tag:'Credit',values:[socket.epoch,socket.credit]});
+      };
+      const sent=()=>h.server.sent.filter(f=>f.tag==='Call');
+      grant(charge-1);await settle();
+      assert.equal(sent().length,0);
+      grant(charge);await settle();
+      assert.deepEqual(sent().map(f=>codec.encode(f).byteLength),[charge+12]);
+      h.server.check();
+      await h.client.close();
+    }
+  };
   tests.unrecovered_send_once=async()=>{
     const localWant={...want,recovery:unrecovered};
     const items=[],storage=new Memory();

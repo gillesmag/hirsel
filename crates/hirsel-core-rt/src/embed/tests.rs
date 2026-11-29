@@ -80,12 +80,18 @@ enum MockMode {
     HoldTwoCallsThenRelease,
     SpontaneousRunStopAfterReady,
     ForeignWaitOnStop,
+    /// Welcome grants one call and 37 bytes; after two Ping round trips and a
+    /// recorded head the grant rises to 38.
+    ExactCallCredit,
 }
 
 static MOCK_MODE: Mutex<MockMode> = Mutex::new(MockMode::Normal);
 static RELEASE_HELD_CALLS: AtomicBool = AtomicBool::new(false);
 static HELD_CALL_COUNT: AtomicUsize = AtomicUsize::new(0);
 static FOREIGN_CALL_ENTERED: AtomicBool = AtomicBool::new(false);
+static CREDIT_CALL_EARLY: AtomicBool = AtomicBool::new(false);
+static CREDIT_WANT_HEAD: AtomicUsize = AtomicUsize::new(0);
+static CREDIT_CALL_FRAME: AtomicUsize = AtomicUsize::new(0);
 static FOREIGN_CALL_RELEASE: AtomicBool = AtomicBool::new(false);
 static FOREIGN_CALL_EXITED: AtomicBool = AtomicBool::new(false);
 
@@ -205,6 +211,9 @@ unsafe extern "C" fn mock_place_entry(
     }
 
     let mut version = 1u64;
+    let exact = matches!(mode, MockMode::ExactCallCredit);
+    let mut raised = false;
+    let mut pongs = 0u8;
     let dial_key = Arc::as_ptr(&dial_inbox.0) as usize;
     let mut sealing: std::collections::HashMap<usize, crate::units::ledger::conn::Inbox> =
         std::collections::HashMap::new();
@@ -377,6 +386,18 @@ unsafe extern "C" fn mock_place_entry(
                         }
                         continue;
                     }
+                    if exact && opcode == ws::OP_PONG {
+                        pongs += 1;
+                        if pongs == 1
+                            && let Some(ref out_c) = session_out
+                        {
+                            send_ws_bytes(
+                                &mut unit,
+                                out_c,
+                                &encode_server_ws_frame(ws::OP_PING, &[]),
+                            );
+                        }
+                    }
                     if opcode != ws::OP_BINARY {
                         continue;
                     }
@@ -387,7 +408,11 @@ unsafe extern "C" fn mock_place_entry(
                         continue;
                     };
                     match frame {
-                        Frame::Hello(_cred, wants, _) => {
+                        Frame::Hello(_cred, wants, demand) => {
+                            if exact && demand.head_bytes != 0 {
+                                CREDIT_WANT_HEAD
+                                    .store(demand.head_bytes as usize, Ordering::SeqCst);
+                            }
                             // Read compiled target from Launch metadata.
                             // SAFETY: `cfg.launch` is live.
                             let target = unsafe { (*(*cfg).launch).target().to_owned() };
@@ -398,8 +423,8 @@ unsafe extern "C" fn mock_place_entry(
                                 },
                                 epoch: 1,
                                 grant: super::codec::CallCredit {
-                                    calls: 5,
-                                    byte_count: 262144,
+                                    calls: if exact { 1 } else { 5 },
+                                    byte_count: if exact { 37 } else { 262144 },
                                     share_calls: 5,
                                     share_bytes: 262144,
                                 },
@@ -424,9 +449,24 @@ unsafe extern "C" fn mock_place_entry(
                                     &encode_server_ws_frame(ws::OP_BINARY, &placed.encode()),
                                 );
                             }
+                            if exact {
+                                send_ws_bytes(
+                                    &mut unit,
+                                    out_c,
+                                    &encode_server_ws_frame(ws::OP_PING, &[]),
+                                );
+                            }
+                        }
+                        // Once the Call is in flight the demand has no queued head.
+                        Frame::Window(_, want, _, _) if exact && want.head_bytes != 0 => {
+                            CREDIT_WANT_HEAD.store(want.head_bytes as usize, Ordering::SeqCst);
                         }
                         Frame::Call(mut calls, local) => {
                             assert!(local.is_empty() && calls.len() == 1);
+                            if exact {
+                                CREDIT_CALL_EARLY.store(!raised, Ordering::SeqCst);
+                                CREDIT_CALL_FRAME.store(payload.len(), Ordering::SeqCst);
+                            }
                             let item = calls.pop().unwrap();
                             let (stream, p, args) = (item.stream, item.p, item.arg);
                             if matches!(mode, MockMode::HoldTwoCallsThenRelease) {
@@ -553,6 +593,30 @@ unsafe extern "C" fn mock_place_entry(
                         }
                         _ => {}
                     }
+                }
+                // Two Ping round trips put any Call sent under the 37-byte grant ahead of
+                // the raise; the recorded head shows the item was already queued.
+                if exact
+                    && !raised
+                    && pongs >= 2
+                    && CREDIT_WANT_HEAD.load(Ordering::SeqCst) != 0
+                    && let Some(ref out_c) = session_out
+                {
+                    raised = true;
+                    let credit = Frame::Credit(
+                        1,
+                        super::codec::CallCredit {
+                            calls: 1,
+                            byte_count: 38,
+                            share_calls: 5,
+                            share_bytes: 262144,
+                        },
+                    );
+                    send_ws_bytes(
+                        &mut unit,
+                        out_c,
+                        &encode_server_ws_frame(ws::OP_BINARY, &credit.encode()),
+                    );
                 }
             }
             _ => {}

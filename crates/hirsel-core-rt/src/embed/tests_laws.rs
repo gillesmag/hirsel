@@ -934,3 +934,50 @@ fn law_m3_exact_b_stalled_peak_b2_stop_barrier_and_m1_reconnect() {
         Some(100)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Call credit: the client's item size is Runner's charge, to the byte.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn law_call_credit_exact_item_bytes() {
+    // Bug: the client sizes a recovered Call item differently from Runner's
+    // charge, so it sends over its grant (close 1008) or strands a grant that
+    // fits exactly.
+    // Oracle: RUNNER-SPEC 3.1 and frame-vectors.json `call_streamid`: a recovered
+    // Call with a 2-byte argument is 50 bytes, 12 of them the frame header, so
+    // Runner charges 38.
+    let _serial = TEST_SERIAL.lock().unwrap();
+    register_program(&MOCK_PROGRAM);
+    *MOCK_MODE.lock().unwrap() = MockMode::ExactCallCredit;
+    CREDIT_CALL_EARLY.store(false, Ordering::SeqCst);
+    CREDIT_WANT_HEAD.store(0, Ordering::SeqCst);
+    CREDIT_CALL_FRAME.store(0, Ordering::SeqCst);
+    let fp = manifest_fingerprint(TEST_MANIFEST).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let rec = RuntimeRecorder::default();
+    let cfg = make_config(&fp, tmp.path().to_str().unwrap(), b"", &rec);
+    let mut rt = HirselRuntime::default();
+    assert_eq!(unsafe { hirsel_embed_v1_start(&cfg, &mut rt) }, HIRSEL_OK);
+    let srec = SessionRecorder::default();
+    let mut sess = HirselSession::default();
+    let cbs = make_callbacks(&srec);
+    assert_eq!(
+        unsafe { hirsel_embed_v1_open(rt, &cbs, HirselBytes::default(), &mut sess) },
+        HIRSEL_OK
+    );
+    assert_eq!(
+        unsafe { hirsel_embed_v1_call(sess, 1, 0, HirselBytes::from_slice(b"ok"), 5000) },
+        HIRSEL_OK
+    );
+    // The outcome arrives only if the 38-byte grant let the item go.
+    srec.wait_outcome(1);
+    assert!(
+        !CREDIT_CALL_EARLY.load(Ordering::SeqCst),
+        "the Call went out under a 37-byte grant"
+    );
+    assert_eq!(CREDIT_WANT_HEAD.load(Ordering::SeqCst), 38);
+    assert_eq!(CREDIT_CALL_FRAME.load(Ordering::SeqCst), 50);
+    assert_eq!(hirsel_embed_v1_stop(rt), HIRSEL_OK);
+    *MOCK_MODE.lock().unwrap() = MockMode::Normal;
+}

@@ -738,6 +738,8 @@ The stream laws compare outcomes, effects and release order on both sides of Sto
   the hand-built Want and the Describe bytes
 - L74 (`credit_fenced`): a `Credit` with another connection's epoch, or with totals below the client's, adds no credit, so the client sends no Call beyond its connection's grant
   the server's G_c and the client's sent items
+- L79 (`credit_exact_item_bytes`): each client sizes a Call item as Runner charges it, 36 bytes plus the argument when recovered and 20 plus the argument otherwise. A grant one byte short sends nothing and the exact grant sends the item
+  frame-vectors.json `call_streamid` and `call_local`
 
 L7's held-head case sends p+1 before p. At its deadline the send receives `Abandoned` and retains its credit until the §3.1 return condition. Sending p and retrying p+1 executes p+1 once.
 For L15, count received rows and outstanding sends lost at session end. Their sum never exceeds sends and equals sends when no work remains.

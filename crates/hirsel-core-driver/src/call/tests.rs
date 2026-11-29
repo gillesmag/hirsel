@@ -90,3 +90,147 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     );
     assert_eq!(attempt(&["--label", "x"]), "missing --n u64");
 }
+
+/// One `exchange` against a scripted hirsel.5 server that grants one call and
+/// `grant` bytes, places the entry, then ends its side. Returns the client's
+/// error, the demand in its Hello (calls, bytes, head) and the length of each
+/// message it sent after the Hello.
+fn call_under_grant(local: bool, grant: u64) -> (String, (u32, u64, u32), Vec<usize>) {
+    use std::net::{Shutdown, TcpListener};
+
+    fn message(stream: &mut TcpStream) -> Option<Vec<u8>> {
+        let mut head = [0u8; 6];
+        stream.read_exact(&mut head).ok()?;
+        let len = usize::from(head[1] & 0x7f);
+        assert!(head[0] == 0x82 && head[1] & 0x80 != 0 && len < 126);
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload).ok()?;
+        for (i, byte) in payload.iter_mut().enumerate() {
+            *byte ^= head[2 + i % 4];
+        }
+        Some(payload)
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        while upgrade_head_end(&head).is_none() {
+            let mut byte = [0u8];
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        let key = head
+            .split("\r\n")
+            .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+            .unwrap();
+        let accept = base64(&sha1(
+            format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+        ));
+        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.5\r\n\r\n").unwrap();
+        let hello = message(&mut stream).unwrap();
+        let want = &hello[hello.len() - 16..];
+        let demand = (
+            u32::from_le_bytes(want[..4].try_into().unwrap()),
+            u64::from_le_bytes(want[4..12].try_into().unwrap()),
+            u32::from_le_bytes(want[12..].try_into().unwrap()),
+        );
+        // Welcome: Caller (issuer 2, subject aa), epoch 1, the grant, frame
+        // limit 262144, budget 3, no digest, target "t", n_place, time, retention.
+        let mut welcome = vec![4, 0, 0, 0, 2, 1, 0, 0, 0, 0xaa];
+        welcome.extend(1u64.to_le_bytes());
+        welcome.extend(1u64.to_le_bytes());
+        welcome.extend(grant.to_le_bytes());
+        welcome.extend(1u32.to_le_bytes());
+        welcome.extend(grant.to_le_bytes());
+        welcome.extend(262144u32.to_le_bytes());
+        welcome.extend(3u64.to_le_bytes());
+        welcome.extend([0, 0, 0, 0, 1, 0, 0, 0, b't']);
+        for field in [4u64, 5, 6] {
+            welcome.extend(field.to_le_bytes());
+        }
+        // Placed(Ready(3)).
+        let placed = [5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0];
+        for payload in [&welcome[..], &placed[..]] {
+            stream.write_all(&[0x82, payload.len() as u8]).unwrap();
+            stream.write_all(payload).unwrap();
+        }
+        stream.shutdown(Shutdown::Write).unwrap();
+        let mut sent = Vec::new();
+        while let Some(payload) = message(&mut stream) {
+            sent.push(payload.len());
+        }
+        (demand, sent)
+    });
+    let entry = Exported {
+        kind: 1,
+        identity: vec![0xbb],
+        args: Vec::new(),
+        result: Vec::new(),
+        recovery: local.then_some(hirsel_sdk::Recovery::Unrecovered),
+        args_fp: 1,
+        result_fp: 2,
+        revision: Vec::new(),
+        slots: Vec::new(),
+        value: Vec::new(),
+    };
+    let description = Describe {
+        digest: Vec::new(),
+        target: String::new(),
+        n_place: 0,
+        revision: Vec::new(),
+        exported: Vec::new(),
+        tables: Vec::new(),
+        bindings: Vec::new(),
+    };
+    let options = Options {
+        server: PathBuf::new(),
+        url: None,
+        n_place: 0,
+        place_timeout: Duration::from_secs(10),
+        timeout: Duration::from_secs(10),
+        stream: None,
+        call: Vec::new(),
+    };
+    let frame = Schema::read(crate::product::bundled::FRAME_SCHEMA).unwrap();
+    let error = exchange(
+        &url,
+        &frame,
+        &description,
+        "m/echo",
+        &entry,
+        vec![0xaa, 0xbb],
+        &options,
+    )
+    .unwrap_err()
+    .to_string();
+    let (demand, sent) = server.join().unwrap();
+    (error, demand, sent)
+}
+
+#[test]
+fn call_item_bytes_match_runner_charge() {
+    // Bug: `hirsel call` sizes its item differently from Runner's charge, so
+    // it sends over its grant (close 1008) or holds back a Call that fits.
+    // Oracle: RUNNER-SPEC 3.1 and frame-vectors.json: with a 2-byte argument
+    // `call_streamid` is 50 bytes and `call_local` is 34, 12 of them the frame
+    // header, so Runner charges 38 and 22. A Call that went out before the
+    // server ended reports LocallyUnknown.
+    for (local, charge) in [(false, 38u32), (true, 22)] {
+        let demand = (1, u64::from(charge), charge);
+        assert_eq!(
+            call_under_grant(local, u64::from(charge) - 1),
+            ("server closed the connection".into(), demand, vec![])
+        );
+        assert_eq!(
+            call_under_grant(local, u64::from(charge)),
+            (
+                "LocallyUnknown: server closed the connection".into(),
+                demand,
+                vec![charge as usize + 12]
+            )
+        );
+    }
+}
