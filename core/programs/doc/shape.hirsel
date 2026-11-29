@@ -71,6 +71,13 @@ fn emit_shape(plan: std.json.JsonPlan, node: u64, raw: Bytes, mut pos: u64, mut 
                 end(mut b)
             }
         },
+        Tuple(fields) => {
+            array(mut b)
+            for item in fields {
+                emit_shape(plan, item, raw, mut pos, mut b, depth + 1)?
+            }
+            end(mut b)
+        },
         Pairs(k, item) => {
             let n: u64 = int.widen(std.codec.take_u32(raw, mut pos) ?=> |e| Codec(e))
             let named = std.json.string_map(plan, k)

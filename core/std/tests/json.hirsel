@@ -692,6 +692,99 @@ fn profile_law[T: codec](f: json.Format[T], v: T, alternative: String, canonical
     round_trip_bytes == expected && profile_encode(f, parsed) == canonical
 }
 
+// expect: run typed_json_tuple_containers() = true
+fn typed_json_tuple_containers() -> bool {
+    let Ok(items): Result[json.Format[List[(u16, bool)]], json.TypedError] = json.typed() else {
+        return false
+    }
+    let Ok(maybe): Result[json.Format[Option[(u16, bool)]], json.TypedError] = json.typed() else {
+        return false
+    }
+    let mut values: List[(u16, bool)] = list.new()
+    list.push(mut values, (7, true))
+    profile_law(items, values, " [ [7,true] ] ", "[[7,true]]") && profile_law(maybe, Some((7u16,
+        true)), " [7,true] ", "[7,true]") && profile_law(maybe, None, " null ", "null")
+}
+
+type TuplePayload: codec = WithPair((u16, bool))
+
+type TupleRecord: codec {
+    payload: TuplePayload,
+    nested: ((
+        u16,
+    ), bool)
+}
+
+// expect: run typed_json_tuple_products() = true
+fn typed_json_tuple_products() -> bool {
+    let record: json.Format[TupleRecord] = result.unwrap(json.interop())
+    let value = TupleRecord(payload: WithPair((17, true)), nested: ((
+        23,
+    ), false))
+    let canonical = "{\"payload\":{\"WithPair\":[17,true]},\"nested\":[[23],false]}"
+    if !profile_law(record, value,
+        " { \"nested\":[[23],false],\"payload\":{\"WithPair\":[17,true]} } ", canonical) {
+        return false
+    }
+    let wide: json.Format[(u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16)] = result.unwrap(
+        json.typed())
+    let wide_value: (u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16,
+        u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16, u16) = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+        33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
+        56, 57, 58, 59, 60, 61, 62, 63)
+    let array =
+        "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]"
+    profile_law(wide, wide_value, array, array) && typed_json_tuple_schema() &&
+        typed_json_tuple_refusals()
+}
+
+fn typed_json_tuple_schema() -> bool {
+    let format: json.Format[(u16, bool)] = result.unwrap(json.typed())
+    let mut annotations: List[(String, String)] = list.new()
+    list.push(mut annotations, ("/prefixItems/1", "Switch"))
+    let mut out: Bytes = list.new()
+    result.unwrap(json.schema(format, annotations, mut out))
+    let source = result.unwrap(string.from_utf8(take out))
+    region r {
+        let doc = result.unwrap(json.parse(r, source))
+        schema_description_at(doc, "/type", "array") && schema_description_at(doc,
+            "/prefixItems/0/type", "integer") && schema_description_at(doc, "/prefixItems/1/type",
+            "boolean") && schema_description_at(doc, "/prefixItems/1/description", "Switch") &&
+            schema_number_at(doc, "/minItems", 2) && schema_number_at(doc, "/maxItems", 2)
+    }
+}
+
+fn schema_number_at(doc: json.Json, path: String, expected: u64) -> bool {
+    if let Some(value) = json.pointer(doc, path) {
+        return json.as_u64(value) == Some(expected)
+    }
+    false
+}
+
+fn typed_json_tuple_refusals() -> bool {
+    let list_format: json.Format[List[(u16, bool)]] = result.unwrap(json.typed())
+    let option_format: json.Format[Option[(u16, bool)]] = result.unwrap(json.typed())
+    let too_short = match json.from_string(list_format, "[[7]]", 65536) {
+        Error(Input(3, path, ExpectedValue)) => path == "/0",
+        _ => false,
+    }
+    let too_long = match json.from_string(option_format, "[7,true,0]", 65536) {
+        Error(Input(7, path, ExpectedValue)) => path == "",
+        _ => false,
+    }
+    let wrong_type = match json.from_string(list_format, "[[7,0]]", 65536) {
+        Error(Input(4, path, ExpectedValue)) => path == "/0/1",
+        _ => false,
+    }
+    too_short && too_long && wrong_type
+}
+
 // B-4's canonical spellings, including declaration order, padded Bytes,
 // insertion order, float width, explicit None, and the multi-field sum.
 // expect: run typed_json_profile_round_trips() = true

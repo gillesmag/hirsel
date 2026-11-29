@@ -16,8 +16,8 @@ pointers, missing paths and ambiguous duplicate keys return None.
 ## JSON for codec types
 
 Use `json.typed()` with a result type of `Result[json.Format[T], json.TypedError]`
-to prepare a format once. T must have a codec. Preparation refuses tuples,
-options whose element already admits `null`, lists with zero-byte elements,
+to prepare a format once. T must have a codec. Preparation refuses options
+whose element already admits `null`, lists with zero-byte elements,
 maps with zero-byte entries, and schema cycles that can recur without consuming
 a codec byte. A schema refusal includes the relevant codec opcode.
 `Format[T]` is shareable and sendable. Cloning it shares the prepared plan
@@ -32,6 +32,11 @@ duplicate map keys. An input refusal gives a byte offset and an RFC 6901
 JSON Pointer. The empty path denotes the root. `Capacity` reports refusal to
 enter the byte bound. A refused allocation inside the bound raises Capacity.
 `LengthOverflow` reports a count that the codec cannot represent.
+
+Both profiles encode a tuple as a JSON array in element order. The array
+must have exactly the tuple's arity, including for a one-element tuple.
+An arity mismatch returns `Input` with `ExpectedValue`. An invalid element
+uses that element type's input error, with its index in the JSON Pointer.
 
 `from_string(format, input, byte_limit)` applies the same bound to a borrowed
 String. `from_string_in_scope(format, input)` uses the caller's current
@@ -91,7 +96,8 @@ default and optional fields may be absent. The interop decoder can also read
 records with extra members. Unit variants are tag strings. Payload variants
 are single-member objects keyed by the tag, and multi-field payloads are
 fixed-length arrays in declaration order. A Result uses an `ok` or `error`
-member. Recursive and shared shapes use local references. A pointer to a
+member. Tuple schemas use `prefixItems` and fix `minItems` and `maxItems`
+to the tuple arity. Recursive and shared shapes use local references. A pointer to a
 reference can give that occurrence its own description.
 
 The schema describes parsed JSON values. The decoder also checks the input's

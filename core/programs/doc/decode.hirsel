@@ -148,6 +148,15 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                 }
             }
         },
+        Tuple(fields) => {
+            if kind(v) != Array || len(v) != Some(list.len(fields)) {
+                return Error(wrong(s))
+            }
+            let n = contents(v)
+            for i in 0u64 .. n.count {
+                array_child(plan, fields[i], child(v, n, i), i, mut s, depth + 1)?
+            }
+        },
         Record(fields) => {
             if kind(v) != Object {
                 return Error(wrong(s))

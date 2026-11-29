@@ -1392,7 +1392,7 @@ pub type JsonPlan: shareable + send {
 pub type Profile: key = Strict | Interop
 
 pub type Shape: shareable + send = Atom(u8) | Array(u64) | Pairs(u64, u64) | Optional(u64)
-    | Outcome(u64, u64) | Record(List[Field]) | Sum(List[Variant]) | Via(u64)
+    | Outcome(u64, u64) | Tuple(List[u64]) | Record(List[Field]) | Sum(List[Variant]) | Via(u64)
 
 pub type Field: shareable + send {
     name: String,
@@ -1412,7 +1412,7 @@ pub type ShapeFact: shareable + send {
     state: u8
 }
 
-pub type SchemaIssue = Tuple | NullableOption | EmptyListElement | EmptyMapEntry | NonConsumingCycle
+pub type SchemaIssue = NullableOption | EmptyListElement | EmptyMapEntry | NonConsumingCycle
 
 pub type InputIssue = InvalidUtf8 | ExpectedValue | InvalidNumber | InvalidBase64 | UnknownMember
     | DuplicateMember | MissingMember | DepthLimit | CodecValue(codec.DecodeError)
@@ -1799,6 +1799,7 @@ fn read_shape(plan: JsonPlan, shape: u64, s: String, depth: u64, mut d: ReadType
             }
         },
         Outcome(ok, err) => read_outcome(plan, ok, err, s, depth, mut d, mut out),
+        Tuple(fields) => read_fixed_array(plan, fields, s, depth, mut d, mut out),
         Record(fields) => read_record(plan, form, fields, s, depth, mut d, mut out),
         Sum(variants) => read_sum(plan, variants, s, depth, mut d, mut out),
         Via(_) => fail("prepared JSON form has no via layer"),
@@ -2056,6 +2057,22 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
     Ok(())
 }
 
+fn read_fixed_array(plan: JsonPlan, fields: List[u64], s: String, depth: u64, mut d: ReadTyped,
+    mut out: Bytes) -> Result[(), TypedError] {
+    skip(s, mut d.pos)
+    open_typed(s, depth, b'[', mut d)?
+    let path = list.len(d.path)
+    for i in 0u64 .. list.len(fields) {
+        if i != 0 {
+            close_typed(s, b',', mut d)?
+        }
+        push_path(mut d, Index(i))
+        read_shape(plan, fields[i], s, depth + 1, mut d, mut out)?
+        truncate_path(mut d, path)
+    }
+    close_typed(s, b']', mut d)
+}
+
 fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut d: ReadTyped,
     mut out: Bytes) -> Result[(), TypedError] {
     let wrapped = at(s, d.pos) == b'{'
@@ -2080,18 +2097,7 @@ fn read_sum(plan: JsonPlan, variants: List[Variant], s: String, depth: u64, mut 
             if n == 1 {
                 read_shape(plan, fields[0], s, depth + 1, mut d, mut out)?
             } else if n > 1 {
-                skip(s, mut d.pos)
-                open_typed(s, depth + 1, b'[', mut d)?
-                let variant = list.len(d.path)
-                for i in 0u64 .. n {
-                    if i != 0 {
-                        close_typed(s, b',', mut d)?
-                    }
-                    push_path(mut d, Index(i))
-                    read_shape(plan, fields[i], s, depth + 2, mut d, mut out)?
-                    truncate_path(mut d, variant)
-                }
-                close_typed(s, b']', mut d)?
+                read_fixed_array(plan, fields, s, depth + 1, mut d, mut out)?
             }
             truncate_path(mut d, path)
             if wrapped {
@@ -2454,6 +2460,8 @@ const FRAME_VARIANT: u64 = 4
 
 const FRAME_STRING_MAP: u64 = 5
 
+const FRAME_TUPLE: u64 = 6
+
 type WriteCursor {
     frames: Inline[(u64, u64), 64],
     top: u64,
@@ -2535,6 +2543,11 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                         err
                     })
                     return Ok(Some(OutcomeKey(is_ok)))
+                },
+                Tuple(_) => {
+                    open_write(mut cursor)?
+                    emit_frame(mut cursor, id, FRAME_TUPLE, 0)
+                    return Ok(Some(One(b'[')))
                 },
                 Record(_) => {
                     open_write(mut cursor)?
@@ -2646,6 +2659,19 @@ fn next_piece(plan: JsonPlan, binary: Bytes, mut cursor: WriteCursor) -> Result[
                 cursor.frames[top] = (code, (state - 2) | 1)
                 cursor.pending = Some(value)
                 return Ok(Some(InteropKey(state & 1 != 0)))
+            },
+            6 => {
+                let Tuple(fields) = plan.shapes[id] else {
+                    fail("tuple frame has a tuple shape")
+                }
+                if state == list.len(fields) {
+                    return end_piece(mut cursor, One(b']'), 1u64)
+                }
+                cursor.frames[top] = (code, state + 1)
+                cursor.pending = Some(fields[state])
+                if state != 0 {
+                    return Ok(Some(One(b',')))
+                }
             },
             _ => {
                 let Sum(variants) = plan.shapes[id] else {
@@ -2807,39 +2833,13 @@ fn write_base64(w: TypedWriter, mut length: u64, b: Bytes) -> Result[(), TypedWr
     }
     output_byte(w, mut length, b'"')?
     for i in 0u64 .. (n + 2u64) / 3u64 {
-        let (a, mid, low, last) = base64_group(b, i * 3u64)
+        let (a, mid, low, last) = base64.encode_group(b, i * 3u64)
         output_byte(w, mut length, a)?
         output_byte(w, mut length, mid)?
         output_byte(w, mut length, low)?
         output_byte(w, mut length, last)?
     }
     output_byte(w, mut length, b'"')
-}
-
-fn base64_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) {
-    let alphabet = string.as_bytes(
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
-    let a: u64 = int.widen(b[offset])
-    let more = list.len(b) - offset
-    let mid: u64 = if more >= 2 {
-        int.widen(b[offset + 1])
-    } else {
-        0u64
-    }
-    let low: u64 = if more >= 3 {
-        int.widen(b[offset + 2])
-    } else {
-        0u64
-    }
-    (alphabet[a >> 2], alphabet[((a & 3) << 4) | (mid >> 4)], if more >= 2 {
-        alphabet[((mid & 15) << 2) | (low >> 6)]
-    } else {
-        b'='
-    }, if more >= 3 {
-        alphabet[low & 63]
-    } else {
-        b'='
-    })
 }
 
 /// Measures the JSON representation of codec bytes using a prepared schema.
@@ -2984,7 +2984,7 @@ fn stream_base64(binary: Bytes, mut chunk: Bytes, flush: scoped fn(Bytes) -> boo
         return false
     }
     for i in 0u64 .. (list.len(binary) + 2u64) / 3u64 {
-        let (a, b, c, d) = base64_group(binary, i * 3u64)
+        let (a, b, c, d) = base64.encode_group(binary, i * 3u64)
         if !stream_byte(a, mut chunk, flush) || !stream_byte(b, mut chunk, flush) || !stream_byte(c,
             mut chunk, flush) || !stream_byte(d, mut chunk, flush) {
             return false

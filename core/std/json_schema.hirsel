@@ -75,6 +75,9 @@ fn schema_references(plan: json.JsonPlan, root: u64) -> Bytes {
                 schema_count(plan, ok, mut shared)
                 schema_count(plan, err, mut shared)
             },
+            Tuple(fields) => for field in fields {
+                schema_count(plan, field, mut shared)
+            },
             Record(fields) => for field in fields {
                 schema_count(plan, field.shape, mut shared)
             },
@@ -194,6 +197,7 @@ fn schema_shape(plan: json.JsonPlan, id: u64, mut w: SchemaWriter) {
             schema_variant(plan, "error", fields, 1, mut w)
             string.push(mut w.text, "]")
         },
+        Tuple(fields) => schema_tuple(plan, fields, mut w),
         Record(fields) => schema_record(plan, id, fields, mut w),
         Sum(variants) => {
             let mut i: u64 = 0
@@ -288,6 +292,9 @@ fn schema_tuple(plan: json.JsonPlan, fields: List[u64], mut w: SchemaWriter) {
     string.push_u64(mut w.text, list.len(fields))
     string.push(mut w.text, ",\"maxItems\":")
     string.push_u64(mut w.text, list.len(fields))
+    if list.len(fields) == 0 {
+        return
+    }
     string.push(mut w.text, ",\"prefixItems\":[")
     let path = string.byte_len(w.path)
     string.push(mut w.path, "/prefixItems")
@@ -463,6 +470,13 @@ fn zero_text(plan: json.JsonPlan, id: u64, mut memo: List[Option[u64]]) -> Optio
     let amount = match plan.shapes[id] {
         Atom(0) => 4u64,
         Via(child) => zero_text(plan, child, mut memo)?,
+        Tuple(fields) => {
+            let mut sum = int.checked_add(2u64, int.saturating_sub(list.len(fields), 1u64))?
+            for field in fields {
+                sum = int.checked_add(sum, zero_text(plan, field, mut memo)?)?
+            }
+            sum
+        },
         Record(fields) => {
             let mut sum = 2u64
             for field in fields {
@@ -518,7 +532,16 @@ fn compile_shape(b: Bytes, mut pos: u64, mut shapes: List[json.Shape], mut seen:
             let ok = compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?
             Outcome(ok, compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?)
         },
-        18 => return Error(Schema(18, Tuple)),
+        18 => {
+            let n = codec.schema_word(b, pos)
+            pos += 4
+            let mut fields: List[u64] = list.with_capacity(n)
+            for _ in 0u64 .. n {
+                let child = compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?
+                list.push(mut fields, child)
+            }
+            Tuple(take fields)
+        },
         19 => {
             let node = codec.schema_word(b, pos)
             pos += 4
@@ -591,8 +614,8 @@ fn compile_definition(b: Bytes, mut shapes: List[json.Shape], mut seen: Bytes, m
     Ok(Sum(take variants))
 }
 
-// Only a record or via can follow a required child before consuming any codec
-// bytes. A DFS over just those edges both checks cycles and finds LEAST == 0.
+// Tuples, records and via types can follow a required child without consuming
+// codec bytes. A DFS over those edges checks cycles and finds LEAST == 0.
 fn shape_fact(shapes: List[json.Shape], mut facts: List[json.ShapeFact], node: u64) -> Result[(),
     json.TypedError] {
     match facts[node].state {
@@ -611,6 +634,13 @@ fn shape_fact(shapes: List[json.Shape], mut facts: List[json.ShapeFact], node: u
             shape_fact(shapes, mut facts, child)?
             empty = facts[child].empty
             form = facts[child].form
+        },
+        Tuple(fields) => {
+            empty = true
+            for field in fields {
+                shape_fact(shapes, mut facts, field)?
+                empty = empty && facts[field].empty
+            }
         },
         Record(fields) => {
             empty = true

@@ -20,6 +20,32 @@ fn value(x: u8) -> u8 {
     VALUES[x]
 }
 
+pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) {
+    let alphabet = string.as_bytes(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+    let a: u64 = int.widen(b[offset])
+    let more = list.len(b) - offset
+    let mid: u64 = if more >= 2 {
+        int.widen(b[offset + 1])
+    } else {
+        0u64
+    }
+    let low: u64 = if more >= 3 {
+        int.widen(b[offset + 2])
+    } else {
+        0u64
+    }
+    (alphabet[a >> 2], alphabet[((a & 3) << 4) | (mid >> 4)], if more >= 2 {
+        alphabet[((mid & 15) << 2) | (low >> 6)]
+    } else {
+        b'='
+    }, if more >= 3 {
+        alphabet[low & 63]
+    } else {
+        b'='
+    })
+}
+
 /// Appends RFC 4648's standard alphabet with '=' padding. O(n).
 /// Capacity leaves out unchanged. Ex: `base64.encode(b, mut out)`.
 pub fn encode(b: Bytes, mut out: Bytes) {

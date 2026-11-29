@@ -100,10 +100,6 @@ type HttpLawDoubleOption: codec {
     nested: Option[Option[u8]]
 }
 
-type HttpLawTupleField: codec {
-    pair: (u8, u8)
-}
-
 type HttpLawEmptyList: codec {
     entries: List[()]
 }
@@ -157,14 +153,11 @@ fn http_law_within_bound(c: Clock, plan: std.json.JsonPlan, binary: Bytes) waits
 fn test_l13(c: Clock) -> Result[(), ()] waits {
     let nested_option: StaticFn[fn(take HttpLawDoubleOption) -> Result[(), Capacity]] =
         code.describe(http_law_unit)
-    let tuple_value: StaticFn[fn(take HttpLawTupleField) -> Result[(), Capacity]] = code.describe(
-        http_law_unit)
     let empty_items: StaticFn[fn(take HttpLawEmptyList) -> Result[(), Capacity]] = code.describe(
         http_law_unit)
     let empty_pairs: StaticFn[fn(take HttpLawEmptyMap) -> Result[(), Capacity]] = code.describe(
         http_law_unit)
     http_law_check_shape(nested_option, "nested", 2u8)
-    http_law_check_shape(tuple_value, "pair", 1u8)
     http_law_check_shape(empty_items, "entries", 3u8)
     http_law_check_shape(empty_pairs, "entries", 4u8)
     let mut registered: Registry[(), HttpLawHandles] = registry()
@@ -179,6 +172,12 @@ fn test_l13(c: Clock) -> Result[(), ()] waits {
     }
     let blank: std.codec.Codec[HttpLawBlank] = std.codec.of()
     http_law_within_bound(c, http_law_json_plan(blank), b"")
+    let tuple: std.codec.Codec[((), (
+        (),
+    ))] = std.codec.of()
+    let tuple_plan = http_law_json_plan(tuple)
+    http_law_round_trip(c, tuple_plan, "[null,[null]]", b"", b"[null,[null]]")
+    http_law_within_bound(c, tuple_plan, b"")
     let map_of_unit: std.codec.Codec[Map[String, ()]] = std.codec.of()
     http_law_within_bound(c, http_law_json_plan(map_of_unit),
         b"\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00x")

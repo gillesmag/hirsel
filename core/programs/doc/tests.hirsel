@@ -313,6 +313,23 @@ fn d12_typed_shape() -> Result[(), ()] {
     if projected.count != 7 || projected.note != None || projected.content != b"\x00" {
         return Error(())
     }
+    let tuple_codec: std.codec.Codec[(u16, bool)] = std.codec.of()
+    let tuple_shape = result.unwrap(doc.shape(tuple_codec))
+    let tuple_doc = result.unwrap(doc.encode(tuple_shape, (7u16, true), doc.limits()))
+    let mut tuple_json: Bytes = list.new()
+    result.unwrap(doc.to_json(doc.root(tuple_doc), Interop, mut tuple_json))
+    if tuple_json != b"[7,true]" || result.unwrap(doc.decode_exact(tuple_shape, doc.root(
+        tuple_doc))) != (7u16, true) {
+        return Error(())
+    }
+    let short = result.unwrap(doc.from_json("[7]", Interop, doc.limits()))
+    if let Error(WrongKind(path)) = doc.decode_exact(tuple_shape, doc.root(short)) {
+        if path != "" {
+            return Error(())
+        }
+    } else {
+        return Error(())
+    }
     match doc.decode_exact(shape, doc.root(input)) {
         Error(Unknown(p)) if p == "/x" => Ok(()),
         _ => Error(())

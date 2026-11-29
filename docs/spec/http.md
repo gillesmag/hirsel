@@ -808,7 +808,7 @@ via a validator. A gone alias can check only the encoded keys.
 | 15 | `Map[K, V]`, any K | an array of `[k, v]` pairs in insertion order. A pair is a 2-element array; a duplicate key gives 400. An entry (key plus value) with LEAST 0 is refused at bind, the codec's minimum-size rule | refused |
 | 16 | `Option[T]` | `null` or T's form. As a record field, an absent member is also None. Refused at bind when T is nullable (below) | query: below. Path: refused |
 | 17 | `Result[T, E]` | `{"ok": t}` or `{"error": e}`, exactly one member | refused |
-| 18 | tuple | refused at bind | refused |
+| 18 | tuple | an array with exactly the tuple's arity, in element order | refused |
 | 19 | record | an object with its fields by name, in any member order. An unknown member gives 400. A missing member gives 400 unless the field is an `Option` (None) or has a declared default (the default, which is the HTTP form of RUNNER-SPEC §6's `Resolve`) | only its scalar fields, through `FieldSource` |
 | 19 | sum | a variant with 0 fields is `"Name"`; with 1 field `{"Name": v}`; with n ≥ 2 `{"Name": [v1, …, vn]}` | refused |
 | 19 | via | the form of the type it is written as | that type's form |
@@ -849,8 +849,9 @@ longest decimal at that width (quote 64-bit values), floats at 24 bytes, a char 
 String at 6 per byte plus 2, and Bytes at 4/3 per byte plus 2. Include punctuation and names
 for composites. Charge fixed text to the binary tag, count or other consuming ancestor, or
 to b at the root. Every recursion cycle must consume a tag or count. A zero-consuming cycle
-or u64 coefficient overflow refuses bind. Unit and empty records can contribute fixed text
-but cannot be zero-byte list elements or map entries (B-4).
+or u64 coefficient overflow refuses bind. Unit, records and tuples can contribute fixed
+text. A list element or map entry with a zero-byte codec representation is refused at bind
+(B-4).
 
 ### B-6: Retry identity under `Stream`
 

@@ -201,7 +201,6 @@ fn find_binding_entry(exports: List[Exported], key: Bytes) -> Result[u64, ()] {
 
 fn binding_shape(take e: std.json.TypedError) -> BindCheck {
     match take e {
-        Schema(op, Tuple) => Shape(op, 1u8),
         Schema(op, NullableOption) => Shape(op, 2u8),
         Schema(op, EmptyListElement) => Shape(op, 3u8),
         Schema(op, EmptyMapEntry) => Shape(op, 4u8),
