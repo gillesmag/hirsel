@@ -217,3 +217,47 @@ pub fn content_length(mut out: Bytes, n: u64) -> Result[(), http.ResponseError] 
     decimal(mut out, n, 1)?
     head_text(mut out, "\r\n")
 }
+
+// IMF-fixdate uses UTC and a four-digit year. Refuse at the Date field before
+// appending it when the wall time is outside std.time's timestamp range.
+fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), http.ResponseError] {
+    let Some(stamp) = time.from_unix_ms(wall_ms) else {
+        return Error(DateInvalid)
+    }
+    if list.capacity(out) - list.len(out) < http_date.DATE_BYTES + 8 {
+        return Error(HeadTooLarge)
+    }
+    head_text(mut out, "Date: ")?
+    http_date.push(mut out, stamp)
+    head_text(mut out, "\r\n")
+}
+
+pub opaque type DateCache {
+    second: Option[u64],
+    length: u64,
+    data: Inline[u8, 48]
+}
+
+pub fn date_cache() -> DateCache {
+    DateCache(second: None, length: 0, data: [0; 48])
+}
+
+pub fn append_date(mut out: Bytes, wall_ms: u64, mut cache: DateCache) -> Result[(),
+    http.ResponseError] {
+    let second = wall_ms / 1000
+    if cache.second == Some(second) {
+        if bytebuf.append_inline(mut out, cache.data, 0, cache.length) {
+            return Ok(())
+        }
+        return Error(HeadTooLarge)
+    }
+    let start = list.len(out)
+    date_field(mut out, wall_ms)?
+    let n = list.len(out) - start
+    for i in 0u64 .. n {
+        cache.data[i] = out[start + i]
+    }
+    cache.length = n
+    cache.second = Some(second)
+    Ok(())
+}

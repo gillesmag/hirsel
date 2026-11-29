@@ -1,8 +1,8 @@
 use super::case_runs::{ordered_case, run_lines_native};
-use crate::support::{native_options, source_request};
-use hirsel_core_driver::{Backend, Driver, Meter, package};
+use crate::support::{native_defaults, native_options, source_request, workspace};
+use hirsel_core_driver::{Backend, CheckRequest, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
-use hirsel_core_resolve::PackageManifest;
+use hirsel_core_resolve::{ModuleSource, PackageManifest};
 use hirsel_driver_fixtures::{assert_not_started, run_clean};
 use hirsel_pkg::grant::kind as grant_kind;
 use std::path::Path;
@@ -16,6 +16,50 @@ fn crc32c_contract_on_both_native_engines() {
     for engine in [Backend::Cranelift, Backend::Llvm] {
         run_lines_native(engine, &source[start..]);
     }
+}
+
+#[test]
+fn websocket_world_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let libraries = workspace().join("core");
+    let entry = DefPath::from_full("std@1/tests/websocket_upgrade/websocket_world_reply").unwrap();
+    let mut request = CheckRequest::libraries(&libraries, &dir.path().join("store")).unwrap();
+    let std = request
+        .inputs
+        .packages
+        .iter_mut()
+        .find(|p| p.package == package("std"))
+        .unwrap();
+    std.sources.push(ModuleSource {
+        file: libraries.join("std/tests/websocket_upgrade.hirsel"),
+        modules: vec!["tests".into(), "websocket_upgrade".into()],
+        signatures: false,
+        foreign: None,
+        captured: None,
+    });
+    request.entry = Some(entry.clone());
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let mut options = native_defaults(dir.path());
+    options.root_limit = 16 << 20;
+    options.grant_mask = ["Net", "Clock", "Tasks"]
+        .into_iter()
+        .fold(0, |mask, kind| mask | 1 << grant_kind(kind).unwrap());
+    options.net_rules = [
+        "Connect 127.0.0.1/32 1-65535",
+        "Listen 127.0.0.1/32 0-65535",
+    ]
+    .map(|rule| hirsel_core_net::GrantRule::parse(rule).unwrap())
+    .to_vec();
+    let built = product.build(&entry, &options).unwrap();
+    run_clean(&built.executable, 0);
 }
 
 /// core.md "Floats": the unary float operations and IEEE comparison predicates.

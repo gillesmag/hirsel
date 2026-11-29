@@ -203,49 +203,6 @@ fn push_field(mut r: Response, take name: FrozenBytes, take value: FrozenBytes) 
     Ok(())
 }
 
-// IMF-fixdate uses UTC and a four-digit year. Refuse at the Date field before
-// appending it when the wall time is outside std.time's timestamp range.
-fn date_field(mut out: Bytes, wall_ms: u64) -> Result[(), ResponseError] {
-    let Some(stamp) = time.from_unix_ms(wall_ms) else {
-        return Error(DateInvalid)
-    }
-    if list.capacity(out) - list.len(out) < http_date.DATE_BYTES + 8 {
-        return Error(HeadTooLarge)
-    }
-    http_writer.head_text(mut out, "Date: ")?
-    http_date.push(mut out, stamp)
-    http_writer.head_text(mut out, "\r\n")
-}
-
-type DateCache {
-    second: Option[u64],
-    length: u64,
-    data: Inline[u8, 48]
-}
-
-fn date_cache() -> DateCache {
-    DateCache(second: None, length: 0, data: [0; 48])
-}
-
-fn append_date(mut out: Bytes, wall_ms: u64, mut cache: DateCache) -> Result[(), ResponseError] {
-    let second = wall_ms / 1000
-    if cache.second == Some(second) {
-        if bytebuf.append_inline(mut out, cache.data, 0, cache.length) {
-            return Ok(())
-        }
-        return Error(HeadTooLarge)
-    }
-    let start = list.len(out)
-    date_field(mut out, wall_ms)?
-    let n = list.len(out) - start
-    for i in 0u64 .. n {
-        cache.data[i] = out[start + i]
-    }
-    cache.length = n
-    cache.second = Some(second)
-    Ok(())
-}
-
 fn has_body(status: u16) -> bool {
     status != 204 && status != 304
 }
@@ -253,7 +210,7 @@ fn has_body(status: u16) -> bool {
 // Construct the whole head before the first send. A full head leaves the
 // connection free to send a bounded error, with no partial header to undo.
 fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms: u64,
-    mut cache: DateCache) -> Result[(), ResponseError] {
+    mut cache: http_writer.DateCache) -> Result[(), ResponseError] {
     if r.invalid {
         return Error(HeaderInvalid)
     }
@@ -279,7 +236,7 @@ fn response_head(mut out: Bytes, r: Response, version: u8, close: bool, wall_ms:
     } else if version == 0 {
         http_writer.head_text(mut out, "Connection: keep-alive\r\n")?
     }
-    append_date(mut out, wall_ms, mut cache)?
+    http_writer.append_date(mut out, wall_ms, mut cache)?
     http_writer.head_text(mut out, "\r\n")
 }
 
@@ -677,8 +634,8 @@ pub fn handover_limits(r: Request) -> (u64, u64) {
 /// or the RFC refusal (426 carries `Sec-WebSocket-Version: 13`). The protocol
 /// task starts with `upgrade.start`, which writes the 101 and preserves
 /// the exact tail as initial frame input. A selected subprotocol must be offered.
-pub fn websocket_upgrade[A: codec + send](req: Request, subprotocol: Option[String], reserve: u64,
-    arg: A, run: fn(take upgrade.Taken) waits) -> Result[Outcome, HandlerError] {
+pub fn websocket_upgrade(req: Request, subprotocol: Option[String], reserve: u64,
+    take session: upgrade.Target) -> Result[Outcome, HandlerError] {
     let key = match websocket.accept_head(req.input, req.head, subprotocol) {
         Ok(x) => x,
         Error(status) => {
@@ -689,7 +646,7 @@ pub fn websocket_upgrade[A: codec + send](req: Request, subprotocol: Option[Stri
             return Ok(Reply(take reply))
         },
     }
-    let mut spec = upgrade.spec(req, "websocket", reserve, arg, run)?
+    let mut spec = upgrade.spec(req, "websocket", reserve, take session)?
     let challenge = websocket.accept(part(req.input, key))
     list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Accept"), take challenge))
     if let Some(protocol) = subprotocol {
@@ -1083,11 +1040,13 @@ fn drain(mut b: Body, remaining: u64, deadline: u64) -> bool waits {
 
 pub type Outcome: send = Reply(Response) | Upgrade(upgrade.Spec) | Stream(stream.Spec)
 
+type UpgradeEntry: send = Direct(fn(take upgrade.Taken) waits) | Context(u64)
+
 type UpgradeOffer: send {
     head: Bytes,
     argument: Bytes,
     bytes_reserved: u64,
-    run: fn(take upgrade.Taken) waits,
+    run: UpgradeEntry,
     pre_head: u64
 }
 
@@ -1126,7 +1085,7 @@ fn timed_error_step(mut b: Body, status: u16, end: u64) -> Step waits {
 }
 
 fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress: bool, close: bool,
-    cfg: Config, mut cache: DateCache) -> OutputResult waits {
+    cfg: Config, mut cache: http_writer.DateCache) -> OutputResult waits {
     if let Error(_) = response_head(mut out, r, version, close, host.wall_ms(b.clock), mut cache) {
         return ClosingReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 500,
             b.clock, clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms), b.stop)))
@@ -1175,7 +1134,7 @@ fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress
 pub fn write_stream_response(mut writer: WriteHalf, mut out: Bytes, reply: Response, version: u8,
     suppressed: bool, c: Clock, deadline: u64, signal: Option[DrainSignal]) -> Result[(),
     NetError] waits {
-    let mut cache = date_cache()
+    let mut cache = http_writer.date_cache()
     response_head(mut out, reply, version, true, host.wall_ms(c), mut cache) ?=> |_| Reset
     if suppressed {
         return write_wire_until(mut writer, out, b"", c, deadline, signal)
@@ -1208,20 +1167,26 @@ fn route_response[S: send](routes: router.Router[S], decoded: List[String], opti
 }
 
 fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_bytes: Option[u64],
-    c: Clock, mut cache: DateCache) -> Result[UpgradeOffer, HandlerError] {
-    let limit = upgrade_offer(req, spec.protocol)?
+    c: Clock, mut cache: http_writer.DateCache) -> Result[UpgradeOffer, HandlerError] {
+    let upgrade.Spec(protocol: take protocol, fields: take fields, reservation: reserve,
+        session: take session) = take spec
+    let limit = upgrade_offer(req, protocol)?
     let Some(authorized) = max_bytes else {
         return Error(InvalidUpgrade)
     }
-    if list.capacity(spec.argument) > limit || spec.reservation > authorized {
+    let (argument, run): (Bytes, UpgradeEntry) = match take session {
+        Encoded(take data, entry) => (take data, Direct(entry)),
+        Context(key) => (list.new(), Context(key)),
+    }
+    if list.capacity(argument) > limit || reserve > authorized {
         return Error(InvalidUpgrade)
     }
     list.clear(mut out)
     http_writer.head_text(mut out,
         "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ")?
-    http_writer.head_text(mut out, spec.protocol)?
+    http_writer.head_text(mut out, protocol)?
     http_writer.head_text(mut out, "\r\n")?
-    for (name, value) in spec.fields {
+    for (name, value) in fields {
         if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes(
             "upgrade")) {
             return Error(HeaderReserved)
@@ -1234,17 +1199,16 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
         http_writer.append_head(mut out, value)?
         http_writer.head_text(mut out, "\r\n")?
     }
-    append_date(mut out, host.wall_ms(c), mut cache)?
+    http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
     http_writer.head_text(mut out, "\r\n")?
     let head = copy_bytes(out)
-    let upgrade.Spec(protocol: _, fields: _, argument: take argument, reservation: reserve, run) =
-        take spec
     Ok(UpgradeOffer(head: take head, argument: take argument, bytes_reserved: reserve, run,
         pre_head: req.deadline))
 }
 
 fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, suppress: bool,
-    at: u64, pre_head: u64, mut cache: DateCache) -> Result[stream.Offer, HandlerError] {
+    at: u64, pre_head: u64, mut cache: http_writer.DateCache) -> Result[stream.Offer,
+    HandlerError] {
     list.clear(mut out)
     let length = stream.content_length(spec)
     http_writer.status_line(mut out, version, stream.status(spec))?
@@ -1267,7 +1231,7 @@ fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, 
         http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
     }
     http_writer.head_text(mut out, "Connection: close\r\n")?
-    append_date(mut out, host.wall_ms(c), mut cache)?
+    http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
     http_writer.head_text(mut out, "\r\n")?
     Ok(stream.prepare(take spec, out, length == None && version == 1, event_head.event_stream,
         suppress, at, pre_head))
@@ -1275,7 +1239,7 @@ fn encode_stream(mut out: Bytes, take spec: stream.Spec, c: Clock, version: u8, 
 
 fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: Framing, peer: Ip,
     take request_body: Body in input, mut out: Bytes, cfg: Config, routes: router.Router[S],
-    state: S, mut cache: DateCache) -> (Step, Option[Body]) in input waits {
+    state: S, mut cache: http_writer.DateCache) -> (Step, Option[Body]) in input waits {
     let mut b = take request_body
     let step = 'exchange: {
         let outcome = bound bytes cfg.handler_bytes {
@@ -1428,7 +1392,7 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
 }
 
 fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Response, HandlerError],
-    version: u8, suppress: bool, request_close: bool, cfg: Config, mut cache: DateCache,
+    version: u8, suppress: bool, request_close: bool, cfg: Config, mut cache: http_writer.DateCache,
     finished: Option[fn(S)], state: S) -> Step waits {
     let returned = host.mono_ns(b.clock)
     if let Some(e) = b.fault {
@@ -1554,13 +1518,16 @@ type UpgradeRequest: send {
     source_slot: u64,
     transfer: upgrade.Transfer,
     reserve: u64,
-    run: fn(take upgrade.Taken) waits,
+    run: UpgradeEntry,
     reply: Sender[Option[upgrade.Transfer]]
 }
 
-type UpgradeJob: send {
+type UpgradeDriver[U: send]: send = Direct(fn(take upgrade.Taken) waits) | Session(upgrade.Session[
+    U])
+
+type UpgradeJob[U: send]: send {
     transfer: upgrade.Transfer,
-    run: fn(take upgrade.Taken) waits,
+    run: UpgradeDriver[U],
     notice: EstablishedNotice,
     completion: Completion
 }
@@ -1616,12 +1583,19 @@ fn no_connection_retirement(_context: ()) -> bool {
     false
 }
 
-fn upgraded(take job: UpgradeJob) waits {
-    let UpgradeJob(transfer: take transfer, run, notice: take notice, completion: take done) =
-        take job
+fn upgraded[U: send](take job: UpgradeJob[U]) waits {
+    let UpgradeJob(transfer: take transfer, run: take run, notice: take notice,
+        completion: take done) = take job
     let mut completion = take done
     completion.armed = true
-    run(upgrade.hand_over(take transfer, take notice))
+    let socket = upgrade.hand_over(take transfer, take notice)
+    match take run {
+        Direct(entry) => entry(take socket),
+        Session(take session) => {
+            let upgrade.Session(state: take state, run: entry) = take session
+            entry(take socket, take state)
+        },
+    }
 }
 
 fn streaming[Q: send](take job: StreamJob[Q]) waits {
@@ -1658,8 +1632,8 @@ fn decline_stream(take transfer: stream.Transfer, signal: Option[DrainSignal]) w
 }
 
 fn send_upgrade_promotion(inbox: Sender[ConnectionSignal], slot: u64,
-    take transfer: upgrade.Transfer, reserve: u64, run: fn(take upgrade.Taken) waits, cfg: Config,
-    signal: Option[DrainSignal]) waits {
+    take transfer: upgrade.Transfer, reserve: u64, run: UpgradeEntry, cfg: Config, signal: Option[
+    DrainSignal]) waits {
     let (tx, rx): (Sender[Option[upgrade.Transfer]], Receiver[Option[upgrade.Transfer]]) =
         channel.new(1)
     let request = UpgradeRequest(source_slot: slot, transfer: take transfer, reserve, run,
@@ -1777,7 +1751,7 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
     let mut start = accepted
     let mut batch: u64 = 0
     let mut completed_replies: u64 = 0
-    let mut date = date_cache()
+    let mut date = http_writer.date_cache()
     let mut head = http1.head()
     loop {
         // Only the parsed field prefix is visible to request consumers.
@@ -2093,8 +2067,8 @@ fn bytes_for_connection(cfg: Config) -> u64 {
 /// and retirement slots. Router entries, ingress prefixes and listeners already belong
 /// to the caller when it transfers them. Kernel socket memory has its own account.
 pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, listeners: u64,
-    state_bytes: u64, stream_context: u64, upgrade: Option[u64], stream_group: Option[u64]) ->
-    Option[u64] {
+    state_bytes: u64, stream_context: u64, upgrade_retained: u64, upgrade: Option[u64],
+    stream_group: Option[u64]) -> Option[u64] {
     if !valid_config(cfg) {
         return None
     }
@@ -2132,7 +2106,7 @@ pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, lis
             let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
             let mut upgraded_bytes = int.checked_add(charge.task(bytes[()], n)?, complete)?
             for term in[charge.round(input)?, charge.round(cfg.out_cap)?, charge.round(
-                cfg.state_max)?] {
+                cfg.state_max)?, upgrade_retained] {
                 upgraded_bytes = int.checked_add(upgraded_bytes, term)?
             }
             total = int.checked_add(total, int.checked_mul(upgrades, upgraded_bytes)?)?
@@ -2175,9 +2149,10 @@ fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u6
     end
 }
 
-fn promote_upgrade(mut group: ServerTasks, tasks: Tasks, tx: Sender[ConnectionSignal], done: Sender[
-    ChildSlot], end: u64, mut generation: u64, signal: Option[DrainSignal],
-    take request: UpgradeRequest) {
+fn promote_upgrade[U: send, R: send](mut group: ServerTasks, tasks: Tasks, tx: Sender[
+    ConnectionSignal], done: Sender[ChildSlot], end: u64, mut generation: u64, signal: Option[
+    DrainSignal], state_max: u64, make_session: scoped[view] fn(u64, Option[R]) -> Option[
+    upgrade.Session[U]], states: List[Option[R]], take request: UpgradeRequest) {
     let UpgradeRequest(source_slot: slot, transfer: take transfer, reserve, run,
         reply: take reply) = take request
     let vacant = promotion_slot(group.promoted, 0, end)
@@ -2203,9 +2178,30 @@ fn promote_upgrade(mut group: ServerTasks, tasks: Tasks, tx: Sender[ConnectionSi
             return
         },
     }
-    let job = UpgradeJob(transfer: take transfer, run, notice: take mark,
+    let driver: UpgradeDriver[U] = match run {
+        Direct(entry) => Direct(entry),
+        Context(key) => {
+            let offered = bound bytes state_max {
+                if slot < list.len(states) {
+                    make_session(key, states[slot])
+                } else {
+                    make_session(key, None)
+                }
+            }
+            match take offered {
+                Ok(Some(take session)) => Session(take session),
+                _ => {
+                    group.connections[slot] = Some(take source)
+                    let _ = channel.try_send(reply, Some(take transfer))
+                    return
+                },
+            }
+        },
+    }
+    let job = UpgradeJob(transfer: take transfer, run: take driver, notice: take mark,
         completion: take completion)
-    match task.try_spawn(tasks, bytes reserve, take job, upgraded) {
+    let start: fn(take UpgradeJob[U]) waits = upgraded
+    match task.try_spawn(tasks, bytes reserve, take job, start) {
         Ok(take child) => {
             group.promoted[vacant] = Some(PromotedSlot(child: take child, first: source.first,
                 ip: source.ip, generation, stop: None, managed: false))
@@ -2443,8 +2439,8 @@ fn serve_without_managed[S: send, E: send](take listeners: List[Listener], c: Cl
         let state = make()?
         Ok(ConnectionPlan(state: take state, retire: None))
     }
-    serve_internal(take listeners, c, tasks, take cfg, take routes, factory, run, hooks, None,
-        no_connection_retirement, ignore_retirement, take incoming)
+    serve_internal(take listeners, c, tasks, take cfg, take routes, factory, run, hooks,
+        upgrade.no_session, None, no_connection_retirement, ignore_retirement, take incoming)
 }
 
 /// The supervisor retains retirement authority until the connection task ends.
@@ -2453,17 +2449,19 @@ pub type ConnectionPlan[S: send, R: send]: send {
     retire: Option[R]
 }
 
-pub fn serve_with_connection_plan[S: send, R: send](take listeners: List[Listener], c: Clock,
-    tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
+pub fn serve_with_connection_plan[S: send, R: send, U: send](take listeners: List[Listener],
+    c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
     plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
-    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[
-    u64]]) -> Result[(), ServeError] waits {
+    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, make_session: scoped[view] fn(u64,
+    Option[R]) -> Option[upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(),
+    ServeError] waits {
     let unused: scoped[view] fn(Option[R]) -> Option[()] = fn(_retirement: Option[R]) -> Option[
         ()] {
         None
     }
-    serve_with_stream_context(take listeners, c, tasks, take cfg, take routes, state_bytes, plan,
-        request_done, needs_retirement, retire, 0, unused, unused_managed, fn() {}, take incoming)
+    serve_with_promotion_context(take listeners, c, tasks, take cfg, take routes, state_bytes, plan,
+        request_done, needs_retirement, retire, 0, unused, unused_managed, fn() {}, make_session,
+        take incoming)
 }
 
 /// Uses the same HTTP connection loop and starts application subscription
@@ -2479,19 +2477,19 @@ pub fn serve_with_stream_factory[S: send, Q: send, R: send](take listeners: List
         Q] {
         Some(make_stream())
     }
-    serve_with_stream_context(take listeners, c, tasks, take cfg, take routes, state_bytes,
+    serve_with_promotion_context(take listeners, c, tasks, take cfg, take routes, state_bytes,
         make_state, request_done, needs_retirement, retire, stream_bytes, contextual, drive,
-        retired, take incoming)
+        retired, upgrade.no_session, take incoming)
 }
 
-/// Supplies a promoted stream's context using the originating connection's supervisor state.
-pub fn serve_with_stream_context[S: send, Q: send, R: send](take listeners: List[Listener],
-    c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
-    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
-    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
+/// Supplies stream and upgrade contexts from the originating connection's supervisor state.
+pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take listeners: List[
+    Listener], c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S],
+    state_bytes: u64, make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S,
+    RequestEnd) waits, needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
     make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
-    retired: scoped[view] fn(), take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
+    retired: scoped[view] fn(), make_session: scoped[view] fn(u64, Option[R]) -> Option[
+    upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
     let make: scoped[view] fn() -> Result[ConnectionPlan[S, R], Capacity] = fn() -> Result[
         ConnectionPlan[S, R], Capacity] {
         bound bytes state_bytes {
@@ -2509,16 +2507,17 @@ pub fn serve_with_stream_context[S: send, Q: send, R: send](take listeners: List
     }
     let hooks = StreamHooks(make: subscription, drive: drive, retired: cleanup)
     let run: fn(take ConnectionStart[S], S) waits = owned_connection
-    serve_internal(take listeners, c, tasks, take cfg, take routes, make, run, hooks, Some(
-        request_done), needs_retirement, retire, take incoming)
+    serve_internal(take listeners, c, tasks, take cfg, take routes, make, run, hooks, make_session,
+        Some(request_done), needs_retirement, retire, take incoming)
 }
 
-fn serve_internal[S: send, E: send, Q: send, R: send](take listeners: List[Listener], c: Clock,
-    tasks: Tasks, take cfg: Config, take routes: router.Router[S], make_state: scoped[view] fn() ->
-    Result[ConnectionPlan[E, R], Capacity], run: fn(take ConnectionStart[S], E) waits,
-    hooks: StreamHooks[Q, R], request_done: Option[fn(S, RequestEnd) waits], needs_retirement: fn(
-    R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[u64]]) -> Result[(),
-    ServeError] waits {
+fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: List[Listener],
+    c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S],
+    make_state: scoped[view] fn() -> Result[ConnectionPlan[E, R], Capacity], run: fn(
+    take ConnectionStart[S], E) waits, hooks: StreamHooks[Q, R], make_session: scoped[view] fn(u64,
+    Option[R]) -> Option[upgrade.Session[U]], request_done: Option[fn(S, RequestEnd) waits],
+    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[
+    u64]]) -> Result[(), ServeError] waits {
     if !valid_config(cfg) {
         return Error(Configuration)
     }
@@ -2805,7 +2804,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send](take listeners: List[Liste
                     let _ = channel.try_send(reply, Some(take transfer))
                 } else {
                     promote_upgrade(mut group, tasks, tx, done_tx, upgrade_slots, mut generation,
-                        signal, take request)
+                        signal, settings.state_max, make_session, retiring, take request)
                 }
             },
             PromoteStream(take request) => {

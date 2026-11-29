@@ -815,5 +815,6 @@ pub fn http_serve_connections[G: send, H: shareable + inert + send](take listene
     }
     let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
     std.http.serve_with_connection_plan(take listeners, clock, tasks, take cfg, take routes,
-        state_bytes, plan, request_done, http_needs_retirement, http_retire_connection, take stop)
+        state_bytes, plan, request_done, http_needs_retirement, http_retire_connection,
+        std.upgrade.no_session, take stop)
 }

@@ -349,7 +349,12 @@ independently of object size.
 **Upgrade.** Only the requested upgrade may be returned. Refuse a request with a nonzero
 Content-Length or any Transfer-Encoding with 400 before invoking the handler. `Taken`
 transfers both halves and the read buffer with the exact bytes after `head.end`, plus the
-encoded 101 head and argument. The protocol task must fit its declared `bytes n` before the
+encoded 101 head. An encoded target carries the route's bounded codec argument. For a
+contextual target the supervisor calls the session factory with the route's chosen key and
+the originating connection's retirement value after finding a slot. The factory may refuse
+or return an owned `S: send` and a plain `fn(take Taken, take S) waits`. The supervisor
+moves them into the protocol task with CONC-3. Refusal returns the socket for a 503.
+The protocol task must fit its declared `bytes n` before the
 first 101 byte. `upgrade.start` writes the whole 101 under one unit deadline, then yields
 the halves and tail. An incomplete 101 closes the socket. The runner's `GET /hirsel` is a
 raw upgrade route. The session's `hello_ms` starts at the 101. HTTP-1 governs both socket
@@ -424,7 +429,7 @@ promotion while the connection still owns its slot.
 | 14, 14a · Subscription and one-shot frame | Publisher's session budget pays for held content until retirement (§2, B-11). `reads_max` bounds waiting reads. |
 | 14b · Release fences | Each read or group funds its root, first `Arc[Fence]` and two handles. At `Joined` the publisher reserves two further `Arc[Fence]` and one `Arc[u64]` on its ledger. The writer shares the Place's round register (runner §3). |
 | Upgraded task U | `T(0) + n` for its declared byte allowance n. |
-| 15 · Upgrade handover `W_u` | At most `B_r + round8(out_cap) + round8(state_max)`. Charge transfers to the supervisor at connection exit. Free the 101 head when written, argument when decoded under n, and buffer when dropped. |
+| 15 · Upgrade handover `W_u` | At most `B_r + round8(out_cap) + round8(state_max) + upgrade_retained`. Charge transfers to the supervisor at connection exit. Free the 101 head when written and the buffer when dropped. `state_max` bounds either the encoded argument until decode under n or the session factory's new allocations until drop. `upgrade_retained` covers existing handler or connection allocations the session can keep after connection exit (MEM-20). Application-funded world channels continue to use their own reservation. |
 | 16–16c · Relay | B-8 specifies admission and refund for each relay charge. |
 | 17 · Keyed claims | K-7 prices Store rows and K-8 the recovery queue. |
 

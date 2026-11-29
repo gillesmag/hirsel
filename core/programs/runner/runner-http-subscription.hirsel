@@ -396,9 +396,10 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take listeners: List
         let _ = try_input(reads.publisher, Drained)
     }
     let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
-    Ok(std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes,
+    Ok(std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg, take routes,
         state_bytes, make_connection, request_done, http_needs_retirement, http_retire_connection,
-        HTTP_STREAM_CONTEXT, make, http_stream_drive, retire, take stop) ?=> Transport)
+        HTTP_STREAM_CONTEXT, make, http_stream_drive, retire, std.upgrade.no_session,
+        take stop) ?=> Transport)
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {

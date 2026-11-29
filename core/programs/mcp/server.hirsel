@@ -111,9 +111,9 @@ pub fn serve[App: send, Ctx: send](take listeners: List[Listener], clock: Clock,
         Ctx]]] = fn() -> std.http.ConnectionPlan[Endpoint[App, Ctx], Receiver[Invocation[Ctx]]] {
         connection(shared, registry, make_app(), verify)
     }
-    std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg, take routes,
+    std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg, take routes,
         connection_bytes, make, request_done, no_retirement, drop_handoff, 0, promote, drive,
-        fn() {}, take stop)
+        fn() {}, std.upgrade.no_session, take stop)
 }
 
 fn request_done[App: send, Ctx: send](_endpoint: Endpoint[App, Ctx], _end: std.http.RequestEnd) {}

@@ -52,13 +52,21 @@ Copy data into owned values to keep it in a reply. The handler returns
 `Reply(Response)`, `Stream(Spec)`, `Upgrade(Spec)` or an error.
 Streams and upgrades transfer the socket to a task admitted by the
 supervisor. [Streams](stream.md) · [Upgrade](upgrade.md)
-`websocket_upgrade` adapts an already routed RFC 6455 opening request to that
-handover. It checks the method, version, key, and upgrade tokens, plus the
+`websocket_upgrade(request, subprotocol, reserve, take session)` adapts an
+already routed RFC 6455 opening request to that handover. Pass `Context(key)`
+for a supervisor-supplied session or `upgrade.encoded(request, argument, run)?`
+for a route-supplied codec argument. It checks the method, version, key, and upgrade tokens, plus the
 client's offer when the route requires a subprotocol. It returns a refusal as
 an ordinary reply (426 carries `Sec-WebSocket-Version: 13`) or adds the accept
 field and any selected subprotocol to the upgrade spec. The promoted task still calls `upgrade.start`; read-ahead bytes
 remain its first frame input.
 One task parses, routes, handles and writes each request in turn.
+
+When sizing a server with `supervisor_bytes`, `upgrade_retained` is the maximum
+previously funded connection or handler storage that one contextual session
+can keep after the connection ends. Use zero for encoded targets or a sender
+to a world channel already funded by the application. The estimate includes
+new session-factory allocations separately under `state_max`.
 
 `method`, `target`, `path`, `query` and `field` borrow request bytes.
 `segments` borrows the decoded path segments. `capture` borrows a named

@@ -453,7 +453,7 @@ fn upgrade_echo(take handover: upgrade.Taken) waits {
 
 fn upgrade_route(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
     Result[http.Outcome, http.HandlerError] {
-    Ok(Upgrade(upgrade.spec(req, "echo", 4096, 7u64, upgrade_echo)?))
+    Ok(Upgrade(upgrade.spec(req, "echo", 4096, upgrade.encoded(req, 7u64, upgrade_echo)?)?))
 }
 
 // HTTP-10. The protocol receives the bytes after the head and writes only
@@ -944,7 +944,7 @@ fn controlled_upgrade(take handover: upgrade.Taken) waits {
 
 fn controlled_upgrade_route(req: http.Request, scratch: Region, mut out: http.Responder,
     state: EchoState) -> Result[http.Outcome, http.HandlerError] {
-    Ok(Upgrade(upgrade.spec(req, "echo", 4096, (), controlled_upgrade)?))
+    Ok(Upgrade(upgrade.spec(req, "echo", 4096, Encoded(list.new(), controlled_upgrade))?))
 }
 
 // HTTP-1. The established protocol reads the caller's exact stop deadline.
@@ -1932,7 +1932,7 @@ fn http_fetch_pool_parked_handler(n: Net, c: Clock, tasks: Tasks) -> bool waits 
         after == before
 }
 
-fn single_listener_ws_echo(take handover: upgrade.Taken) waits {
+fn ws_echo(take handover: upgrade.Taken) waits {
     let started: Result[upgrade.Started[()], upgrade.StartError] = upgrade.start(take handover)
     let mut session = match take started {
         Ok(take session) => take session,
@@ -1983,7 +1983,7 @@ fn single_listener_ws_echo(take handover: upgrade.Taken) waits {
 
 fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Responder,
     state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, Some("hirsel.7"), 4096, (), single_listener_ws_echo)
+    http.websocket_upgrade(req, Some("hirsel.7"), 4096, Encoded(list.new(), ws_echo))
 }
 
 fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,

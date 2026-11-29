@@ -336,7 +336,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         }
     }
     let Some(transport) = std.http.supervisor_bytes(http, bytes[std.router.Router[HttpConnection[G,
-        H]]], bytes[Option[HttpConnectionRetirement]], 1u64, state_bytes, HTTP_STREAM_CONTEXT,
+        H]]], bytes[Option[HttpConnectionRetirement]], 1u64, state_bytes, HTTP_STREAM_CONTEXT, 0,
         upgrade_bound, largest) else {
         return Error(Server(Transport(Configuration)))
     }

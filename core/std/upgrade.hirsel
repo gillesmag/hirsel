@@ -1,16 +1,35 @@
+/// Select a protocol entry or ask the supervisor for a typed session by key.
+pub type Target: send = Encoded(Bytes, fn(take Taken) waits) | Context(u64)
+
+pub type Session[S: send]: send {
+    state: S,
+    run: fn(take Taken, take S) waits
+}
+
+pub fn no_session[R: send](_key: u64, _connection: Option[R]) -> Option[Session[()]] {
+    None
+}
+
 pub type Spec: send {
     protocol: String,
     fields: List[(Bytes, Bytes)],
-    argument: Bytes,
     reservation: u64,
-    run: fn(take Taken) waits
+    session: Target
 }
 
-pub fn spec[A: codec + send](req: http.Request, protocol: String, reserve: u64, arg: A, run: fn(
-    take Taken) waits) -> Result[Spec, http.HandlerError] {
-    let limit = http.upgrade_offer(req, protocol)?
+pub fn spec(req: http.Request, protocol: String, reserve: u64, take session: Target) -> Result[Spec,
+    http.HandlerError] {
+    let _ = http.upgrade_offer(req, protocol)?
+    Ok(Spec(protocol: string.from(protocol), fields: list.new(), reservation: reserve,
+        session: take session))
+}
+
+/// Encode a route-selected argument for a protocol that decodes it with start.
+pub fn encoded[A: codec + send](req: http.Request, arg: A, run: fn(take Taken) waits) -> Result[
+    Target, http.HandlerError] {
+    let (_, limit) = http.handover_limits(req)
     let coding: codec.Codec[A] = codec.of()
-    let encoded: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((limit + 7) / 8 *
+    let made: Result[Result[Bytes, codec.EncodeError], Capacity] = bound bytes ((limit + 7) / 8 *
         8) {
         let mut out: Bytes = list.with_capacity(limit)
         match codec.encode(coding, arg, mut out) {
@@ -18,13 +37,11 @@ pub fn spec[A: codec + send](req: http.Request, protocol: String, reserve: u64, 
             Error(e) => Error(e),
         }
     }
-    let argument = match take encoded {
-        Ok(Ok(take argument)) => take argument,
-        Ok(Error(_)) => return Error(InvalidUpgrade),
-        Error(e) => return Error(Allocation(e)),
+    match take made {
+        Ok(Ok(take argument)) => Ok(Encoded(take argument, run)),
+        Ok(Error(_)) => Error(InvalidUpgrade),
+        Error(e) => Error(Allocation(e)),
     }
-    Ok(Spec(protocol: string.from(protocol), fields: list.new(), argument: take argument,
-        reservation: reserve, run))
 }
 
 pub type Transfer: send {

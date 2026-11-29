@@ -502,3 +502,95 @@ pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let _ = take hand
     Ok(())
 }
+
+fn world_reply(take requests: Receiver[Sender[Bytes]]) waits {
+    let reply = result.unwrap(channel.receive(requests))
+    result.unwrap(channel.send(reply, b"harbour"))
+}
+
+fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]) waits {
+    let started: upgrade.Started[()] = result.unwrap(upgrade.start(take handover))
+    let mut session = take started
+    if !upgrade.established(mut session.socket) {
+        fail("world session lost its admission")
+    }
+    let (reply, replies): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
+    result.unwrap(channel.send(world, take reply))
+    let payload = result.unwrap(channel.receive(replies))
+    let mut encoder = websocket.encoder(Server, 64)
+    let mut frame: Bytes = list.with_capacity(80)
+    result.unwrap(websocket.encode(mut encoder, true, 2, payload,[0u8; 4], mut frame))
+    let mut sent = 0u64
+    while sent < list.len(frame) {
+        let n = result.unwrap(upgrade.write(mut session.socket, list.slice(frame, sent, list.len(
+            frame)), Never))
+        if n == 0 {
+            fail("short world frame")
+        }
+        sent += n
+    }
+}
+
+fn world_route(req: http.Request, scratch: Region, mut out: http.Responder, _state: ()) -> Result[
+    http.Outcome, http.HandlerError] {
+    http.websocket_upgrade(req, Some("hirsel.7"), 4096, Context(7u64))
+}
+
+fn world_context(key: u64, connection: Option[Sender[Sender[Bytes]]]) -> Option[upgrade.Session[
+    Sender[Sender[Bytes]]]] {
+    let Some(world) = view connection else {
+        return None
+    }
+    if key == 7 {
+        Some(upgrade.Session(state: channel.sender(world), run: world_session))
+    } else {
+        None
+    }
+}
+
+fn world_listener(take job: (Listener, Clock, Tasks, Sender[Sender[Bytes]])) waits {
+    let (take listener, c, tasks, take world) = take job
+    let mut listeners: List[Listener] = list.new()
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/hirsel", router.Route(handler: world_route,
+        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    let plan: scoped[view] fn() -> http.ConnectionPlan[(), Sender[Sender[Bytes]]] = fn() ->
+        http.ConnectionPlan[(), Sender[Sender[Bytes]]] {
+        http.ConnectionPlan(state: (), retire: Some(channel.sender(world)))
+    }
+    let mut cfg = http.defaults()
+    cfg.http_max = 1
+    cfg.upgrades_max = 1
+    cfg.refuse_max = 0
+    result.unwrap(http.serve_with_connection_plan(take listeners, c, tasks, take cfg, result.unwrap(
+        router.build(take routes)), 0, plan, fn(_state: (), _end: http.RequestEnd) {}, fn(
+        _held: Sender[Sender[Bytes]]) -> bool {
+        false
+    }, fn(take _held: Sender[Sender[Bytes]]) {}, world_context, None))
+}
+
+// HTTP-10, CONC-3. The promoted task gets the originating connection's world sender.
+// expect: run websocket_world_reply(network) = Ok(())
+pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
+    let (world, requests): (Sender[Sender[Bytes]], Receiver[Sender[Bytes]]) = channel.new(1)
+    let owner = task.spawn(tasks, bytes 512, take requests, world_reply)
+    let (listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 8))
+    let _server = task.spawn(tasks, bytes 1048576, (take listener, c, tasks, take world),
+        world_listener)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let socket = result.unwrap(host.connect(n, addr, until))
+    let mut cfg = wsock.defaults()
+    cfg.max_frame = 64
+    let mut client = result.unwrap(wsock.client(take socket, b"localhost", cfg, c, provide.random(
+        1)))
+    let Ok(Message(reply)) = wsock.read(mut client.reader, until) else {
+        return Error(Exit(status: 1))
+    }
+    result.unwrap(task.join(take owner))
+    if reply == b"harbour" {
+        Ok(())
+    } else {
+        Error(Exit(status: 2))
+    }
+}

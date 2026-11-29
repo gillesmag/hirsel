@@ -56,7 +56,7 @@ fn accept_socket(take socket: std.upgrade.Taken) waits {
 
 fn game_socket(req: std.http.Request, scratch: Region, mut resp: std.http.Responder,
     game: GameConnection) -> Result[std.http.Outcome, std.http.HandlerError] {
-    std.http.websocket_upgrade(req, None, 4096, (), accept_socket)
+    std.http.websocket_upgrade(req, None, 4096, Encoded(list.new(), accept_socket))
 }
 
 fn serve_game(take job: (LiveServer, Sender[Player])) waits {
@@ -89,12 +89,12 @@ fn serve_game(take job: (LiveServer, Sender[Player])) waits {
     let mut cfg = live_config()
     cfg.upgrades_max = 1
     cfg.state_max = 64
-    result.unwrap(std.http.serve_with_stream_context(take listeners, clock, tasks, take cfg,
+    result.unwrap(std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg,
         result.unwrap(std.router.build(take routes)), 4096, make, fn(_site: GameConnection,
         _end: std.http.RequestEnd) {}, fn(_from: Receiver[server.Invocation[Visibility]]) -> bool {
         false
     }, fn(take _from: Receiver[server.Invocation[Visibility]]) {}, 0, server.promote, server.drive,
-        fn() {}, Some(take stop)))
+        fn() {}, std.upgrade.no_session, Some(take stop)))
 }
 
 fn expect_upgrade(peer: WirePeer) waits {
