@@ -57,7 +57,7 @@ def refused_identity_fields(report, keys, size_identity):
         if not match or match[1] not in keys:
             return set()
         fields = set(match[2].split(", "))
-        if not fields.issubset((*receipt.WORKLOAD_IDENTITY, "marker", "stdout")):
+        if not fields.issubset((*receipt.WORKLOAD_IDENTITY, "image_sha256", "marker", "stdout")):
             return set()
         changed.update(fields)
     if bool(changed) != (instruction["status"] == "Refused"):

@@ -197,12 +197,38 @@ class BoardCompletion(unittest.TestCase):
             board = self.board_fixture(current)
             rows = {row["key"]: row for row in board.report["instruction_receipt"]["rows"]}
             rows["awfy/Bounce"]["sample"]["instructions"] = 200
-            rows["awfy/CD"]["flags"] = ["--release", "--changed"]
+            rows["awfy/CD"]["argv"] = ["./other"]
             self.assertEqual(board.finish(previous / "board.json"), 3)
             comparison = board.report["instruction_comparison"]
             self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL")
                                 for line in comparison["details"]))
             self.assertTrue(any(line.startswith("awfy/CD REFUSED") for line in comparison["details"]))
+
+    def test_flag_only_change_with_the_same_artifact_is_gated(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            previous = Path(temp) / "previous"
+            previous.mkdir()
+            self.assertEqual(self.board_fixture(previous).finish(), 0)
+            baseline = json.loads((previous / "board.json").read_text())
+            current = Path(temp) / "current"
+            current.mkdir()
+            board = self.board_fixture(current)
+            for side in (baseline, board.report):  # The other rows measure a new, verified compiler build.
+                for row in side["instruction_receipt"]["rows"]:
+                    if side is board.report and row["key"] != "awfy/Bounce":
+                        row["compiler_sha256"] = "9" * 64
+                    row["manifest_sha256"] = "8" * 64
+                    row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
+                        field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
+            (previous / "board.json").write_text(json.dumps(baseline))
+            bounce = next(row for row in board.report["instruction_receipt"]["rows"] if row["key"] == "awfy/Bounce")
+            bounce["flags"] = [*bounce["flags"], "--set", "build.root_limit=67108864"]
+            bounce["build_record"]["flags"] = bounce["flags"]
+            bounce["sample"]["instructions"] = 136  # +10.6% over the fixture's 123.
+            self.assertEqual(board.finish(previous / "board.json"), 3)
+            details = board.report["instruction_comparison"]["details"]
+            self.assertIn("awfy/Bounce 123 -> 136 (+10.569%) FAIL", details)
+            self.assertFalse(any("REFUSED" in line for line in details), details)
 
     def test_rebaseline_accepts_identity_only_refusals(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as output:
@@ -217,8 +243,8 @@ class BoardCompletion(unittest.TestCase):
                 "complete": True,
                 "exit_status": 2,
                 "instruction_comparison": {"status": "Refused", "details": [
-                    "awfy/Bounce REFUSED (identity differs: awfy/Bounce: flags, affinity)",
-                    "awfy/CD REFUSED (identity differs: awfy/CD: flags, argv, affinity)",
+                    "awfy/Bounce REFUSED (identity differs: awfy/Bounce: image_sha256, affinity)",
+                    "awfy/CD REFUSED (identity differs: awfy/CD: image_sha256, argv, affinity)",
                     "awfy/Json 1,000 -> 1,002 (+0.200%)",
                 ]},
                 "size_comparison": ["hirsel 2,048 -> 2,048 B (+0 B)"],
@@ -255,7 +281,7 @@ class BoardCompletion(unittest.TestCase):
                 self.assertEqual(previous.resolve(), snapshot)
                 self.assertFalse(snapshot.is_symlink())
                 self.assertEqual(snapshot.read_bytes(), path.read_bytes())
-                self.assertIn("measurement identity changed: affinity, argv, flags", output.getvalue())
+                self.assertIn("measurement identity changed: affinity, argv, image_sha256", output.getvalue())
 
                 report["instruction_comparison"] = {"status": board_baseline.COMPARISON_PASSED, "details": [
                     "awfy/Json 1,000 -> 1,002 (+0.200%)",
@@ -651,8 +677,8 @@ class PairedSampling(unittest.TestCase):
             "manifest_sha256": "1" * 64,
         }
         base["build_record"] = base | {"accepted": True, "linked": True}
-        candidate = base | {"image_sha256": "e" * 64,
-                            "build_record": base["build_record"] | {"image_sha256": "e" * 64}}
+        rebuilt = {"image_sha256": "e" * 64, "compiler_sha256": "9" * 64}
+        candidate = base | rebuilt | {"build_record": base["build_record"] | rebuilt}
         cpu = min(os.sched_getaffinity(0))
         events = ("instructions:u", "cycles:u")
         counts = iter((100, 96, 101, 100, 100, 104) + (100, 103, 103, 100, 100, 103) * 2)

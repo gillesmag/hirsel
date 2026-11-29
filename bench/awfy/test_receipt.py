@@ -137,16 +137,13 @@ class InstructionGuard(unittest.TestCase):
             self.assertIn(f"Variable compiler_sha256 {'a' * 64} -> {'d' * 64}", result.stdout)
             self.assertIn("(+2.032%) FAIL", result.stdout)
 
+            # A changed image with unchanged sources is a different artifact: refused, even when verified.
             changed = deepcopy(baseline)
             changed["rows"][0]["image_sha256"] = "0" * 64
-            result = compare(changed)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("requires a verified build record", result.stderr)
             record_build(changed)
             result = compare(changed)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Variable image_sha256 ", result.stdout)
-            self.assertEqual(compare(changed, "--aa").returncode, 2)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("identity differs: arena/CLBG::Mandelbrot: image_sha256", result.stderr)
 
             paired["rows"][0]["runtime_archive_sha256"] = "e" * 64
             result = compare(paired)
@@ -224,12 +221,6 @@ class InstructionGuard(unittest.TestCase):
             result = compare(changed)
             self.assertEqual(result.returncode, 2)
             self.assertIn("fixture_sha256 differs from the recorded fixture files", result.stderr)
-
-            paired["rows"][0]["flags"] += ["--debug-lines", "on"]
-            record_build(paired)
-            result = compare(paired)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("identity differs: arena/CLBG::Mandelbrot: flags", result.stderr)
 
             missing = deepcopy(baseline)
             missing["rows"].clear()
