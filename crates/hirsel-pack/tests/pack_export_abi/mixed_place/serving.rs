@@ -211,25 +211,9 @@ impl FactoryGrants {
 pub(super) fn exercise_factory(
     pool: &hirsel_core_rt::HostPool,
     loader: &Loader,
-    bytes: &[u8],
     image: &PackedImage,
     schema: Descriptor<'_>,
 ) {
-    let module = Module::parse(bytes).unwrap();
-    let server = module
-        .entries()
-        .find(|entry| entry.role == hirsel_mod::EntryRole::ServingFactory)
-        .unwrap();
-    assert!(matches!(
-        loader.load_entry_raw(
-            bytes,
-            &server.identity,
-            &server.signature,
-            server.waits,
-            true
-        ),
-        Err(hirsel_code::Refusal::NoEntry)
-    ));
     ContainedWorker::scope(|runtime| {
         let slot = PackedSlot::new(loader).unwrap();
         let place = slot

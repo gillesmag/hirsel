@@ -321,8 +321,27 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             identity: &identity,
             revision: Some(&revision),
         };
-        serving::exercise_factory(pool, loader, &bytes, &image, schema_descriptor);
+        serving::exercise_factory(pool, loader, &image, schema_descriptor);
         exercise_checkout(loader, &slot, &image, schema_descriptor, &probes);
+
+        // The serving install does not create an ordinary Loader admission.
+        loader.admit_module(&bytes).unwrap();
+        let server = module
+            .entries()
+            .find(|entry| entry.role == hirsel_mod::EntryRole::ServingFactory)
+            .unwrap();
+        assert_eq!(
+            loader
+                .load_entry_raw(
+                    &bytes,
+                    &server.identity,
+                    &server.signature,
+                    server.waits,
+                    true
+                )
+                .err(),
+            Some(hirsel_code::Refusal::NoEntry)
+        );
         drop(slot);
         drop(image);
         let installed = loader.image(&bytes, true).unwrap();
