@@ -15,3 +15,13 @@ its buffer. Remove each allowlist entry in the commit that removes its last use.
 The observation buffer is private to an attempt. Its layout can change
 independently of the `.hrep` wire format. A change to the wire bytes must bump
 the version and refuse the old format.
+
+## Fleet
+
+A sealed source may contend for its Place with one F1 recovery permit on the
+original expected head. The source resumes serving after winning the head CAS
+at the successor epoch. A restarted target may contend under its new incarnation.
+
+Place requests and replies use pinned peer identities and incarnations. The
+serving worker checks its holding tenure and head epoch. Control RPC requires
+fresh controller observations even when the peers share a live Place link.

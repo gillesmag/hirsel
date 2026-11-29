@@ -1,4 +1,4 @@
-const ALPN: String = "hirsel-fleet-1"
+const ALPN: String = "hirsel-fleet-2"
 
 const RETRY_NS: u64 = 250000000
 
@@ -116,6 +116,21 @@ pub fn member(h: HostLinks, node: u64) -> Option[Member] {
     lookup(h.members, node)
 }
 
+pub fn member_at(h: HostLinks, slot: u64) -> Option[Member] {
+    if slot >= list.len(h.members.slots) {
+        return None
+    }
+    h.members.slots[slot]
+}
+
+pub fn local_node(h: HostLinks) -> u64 {
+    h.local
+}
+
+pub fn local_incarnation(h: HostLinks) -> u64 {
+    h.incarnation
+}
+
 pub fn connected(h: HostLinks, node: u64) -> bool {
     if let Some(m) = member(h, node) {
         if let Some(link) = h.links[advisory.roster_slot(node)] {
@@ -187,15 +202,14 @@ fn maintain(mut h: HostLinks, now: u64) {
         let Some(m) = h.members.slots[i] else {
             continue
         }
-        let allowed = peer_fresh(h, m.node)
         if let Some(link) = h.links[i] {
-            if allowed && std.clock.boot_ns(h.clock) < link.expires {
+            if std.clock.boot_ns(h.clock) < link.expires {
                 continue
             }
             forget(mut h, i)
         }
-        if !allowed || m.node == h.local || m.status == Revoked || m.status == Invited || !dialer(h,
-            m.node) || now < h.retry[i] {
+        if m.node == h.local || m.status == Revoked || m.status == Invited || !dialer(h, m.node) ||
+            now < h.retry[i] {
             continue
         }
         h.retry[i] = int.saturating_add(now, RETRY_NS)
@@ -226,9 +240,6 @@ fn authenticated_peer(h: HostLinks, handle: quic.ConnectionHandle) -> Option[Mem
 
 fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     let Some(m) = authenticated_peer(h, handle) else {
-        return false
-    }
-    if !peer_fresh(h, m.node) {
         return false
     }
     let slot = advisory.roster_slot(m.node)

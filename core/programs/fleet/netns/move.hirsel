@@ -12,9 +12,12 @@ const ISO_READY: u64 = 0xffffffff00000004
 const ISO_WAIT_NS: u64 = 200000
 
 type IsoReply {
+    node: u64,
+    incarnation: u64,
+    place: u64,
     nonce: u64,
     epoch: u64,
-    result: live.OpResult
+    result: roster.OpResult
 }
 
 type IsoClient {
@@ -51,12 +54,13 @@ fn iso_step(mut cl: IsoClient, clock: Clock) waits {
                     let _ = roster.rpc(mut cl.root.hub, 1, ISO_REFUSED, b"")
                     continue
                 }
-                let decoded = live.decode(data)
-                if let Some(PlaceReply(_, epoch, take outcome)) = take decoded {
-                    list.push(mut cl.replies, IsoReply(nonce: id, epoch, result: take outcome))
-                } else {
-                    result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub,
-                        from, inc, id, data))
+                result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub, from,
+                    inc, id, data))
+            },
+            PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) => {
+                if let PlaceReply(place, epoch, outcome) = msg {
+                    list.push(mut cl.replies, IsoReply(node: from, incarnation: inc, place,
+                        nonce: id, epoch, result: clone(outcome)))
                 }
             },
             Refused(_) => (),
@@ -67,26 +71,34 @@ fn iso_step(mut cl: IsoClient, clock: Clock) waits {
 
 // One client operation. With no fixed route it follows the controller's route
 // through `NotHolder`. With a fixed route it returns the first reply.
-fn iso_ask(mut cl: IsoClient, clock: Clock, place: u64, op: live.ClientOp, fixed: Option[(u64,
-    u64)], mut epochs: List[u64]) -> live.OpResult waits {
+fn iso_ask(mut cl: IsoClient, clock: Clock, place: u64, op: roster.ClientOp, fixed: Option[(u64,
+    u64)], mut epochs: List[u64]) -> roster.OpResult waits {
     let start = host.mono_ns(clock)
     cl.nonce += 1
     let id = cl.nonce
     let mut sent: u64 = 0
     while true {
         let now = host.mono_ns(clock)
+        let (node, epoch) = match fixed {
+            Some(route) => route,
+            None => option.unwrap(live.route(cl.control, place)),
+        }
+        let peer = roster.member(cl.root.hub, node)
         if now - sent > 5000000 {
             sent = now
-            let (node, epoch) = match fixed {
-                Some(route) => route,
-                None => option.unwrap(live.route(cl.control, place)),
+            if let Some(m) = peer {
+                let _ = roster.place_send_to(mut cl.root.hub, node, m.incarnation, id, PlaceOp(
+                    place, epoch, clone(op)))
             }
-            live.send(mut cl.root.hub, node, id, PlaceOp(place, epoch, clone(op)))
         }
         iso_step(mut cl, clock)
-        let mut answer: Option[live.OpResult] = None
+        let mut answer: Option[roster.OpResult] = None
         for r in cl.replies {
-            if r.nonce == id && (r.result != NotHolder || fixed != None) {
+            let Some(m) = peer else {
+                continue
+            }
+            if r.incarnation == m.incarnation && r.node == node && r.place == place && r.epoch ==
+                epoch && r.nonce == id && (r.result != NotHolder || fixed != None) {
                 answer = Some(clone(r.result))
                 list.push(mut epochs, r.epoch)
             }
@@ -307,6 +319,10 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
         }
         let mut stop = false
         for e in h.incoming {
+            if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
+                result.unwrap(live.worker_place(mut w, mut db, mut h.hub, clock, from, inc, id,
+                    msg))
+            }
             if let Message(node: from, nonce: id, data: data, ..) = e {
                 if from == 0 && id == ISO_STOP {
                     stop = true

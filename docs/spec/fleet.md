@@ -9,7 +9,9 @@ host packaged as one single-binary distribution, with no Kubernetes, no second h
 no embedded Raft beside Store and no gossip mesh. The control plane `fleet@1` is an ordinary
 standalone durable `Place` on a conditional-write object bucket (`objects@1`). When `fleet@1`
 is unreachable, already-placed workloads continue serving and healthy incumbents continue
-restarting locally; only new cross-host grants pause.
+restarting locally. A client with a cached Place route can contact its holder over
+a mutually pinned peer link. The holder serves only under its durable holding tenure at
+the requested head epoch. New cross-host grants require the control plane.
 
 ## FLT-1: Three workload archetypes
 
@@ -119,6 +121,14 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   `expect`. While `X` is open, only `X` and a recovery contender with the same `expect` can
   install a new `Permit`. Fleet settles `X` before authorizing any move from the successor
   pair, and acts on each settlement once.
+- After the source seals, loss of the primary link, an unhealthy target, a cordon,
+  revocation or a changed target incarnation allows one recovery permit. Fleet persists
+  it before sending the claim. An eligible new incarnation of the target can contend,
+  as can another eligible worker or the sealed source itself. The controller authorizes
+  each row pull for the requesting permit's node and incarnation against the original
+  seal. The source can propose a fresh holder over its sealed rows. It resumes serving
+  only after winning the same head CAS as any other contender. A remote win releases
+  the source by its original seal attempt.
 
 ### Deposed end cause and the three stale-open races
 
@@ -188,7 +198,11 @@ window:
   permit. On a host, reservations hold place slots in the host's own capacity ledger, one row
   per Place replaced by a higher generation, and end at the Place's assignment or at the end
   of the incarnation that made them (RUNNER-SPEC §14.12.3). Drain proceeds in phases (close admission, warm/transfer, collect settled receipts)
-  against declared disruption budgets.
+  against declared disruption budgets. A node is drained once it holds no Place, has
+  no open incoming permit and owes no source release. The controller persists the source
+  and seal attempt with the release disposition. An acknowledgement confirms release.
+  Revocation or removal waives it. A waived release makes no claim about erasure.
+  A silent enrolled source leaves the release pending and the drain incomplete.
 - **Routing.** Durable intent travels over scoped `CoverSet` subscriptions; volatile placement
   snapshots and deltas carry `(issuer_epoch, seq)` plus per-key monotone range generations
   (`merge = max(parent_a, parent_b) + 1`), bounded redirect hops and full snapshot repair on
@@ -358,7 +372,7 @@ The `fleet@1/roster` library stores operator invitations, joins, drain intent an
 in the control Place's `fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
 listen address and a SHA-256 SPKI pin. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
-over mutually pinned QUIC with ALPN `hirsel-fleet-1`. The controller compares the NodeId
+over mutually pinned QUIC with ALPN `hirsel-fleet-2`. The controller compares the NodeId
 in the request with the enrollment for the authenticated connection pin. It acknowledges
 the join after the Store durability barrier. Retrying the same incarnation returns the same
 row. A lower incarnation is stale and a revocation is terminal.
@@ -374,7 +388,11 @@ Each host uses one UDP socket. Workers dial the controller and the lower-numbere
 in each worker pair. Withdrawing a row closes its live handle and removes its pin from
 incoming handshakes. Live handles expire after 30 seconds of suspend-inclusive time.
 Worker-to-worker RPC admission also requires current controller observations for both
-members, which expire after 30 seconds. Each failed dial waits at least 250 milliseconds
+members, which expire after 30 seconds. Enrolled peers can reestablish pinned links
+for typed Place requests and replies after that observation expires. Both ends check
+the enrolled identities and incarnations. The serving peer checks its Place tenure
+and epoch, and the client correlates the reply with the requested peer, nonce, Place
+and epoch. Each failed dial waits at least 250 milliseconds
 before retry. Application RPCs carry a caller nonce and up to 1,024 bytes on a QUIC
 datagram. A link's 192 KiB send budget admits a burst of 64 maximum-size RPCs into an
 empty queue. When a datagram's charge exceeds the remaining budget, the call returns

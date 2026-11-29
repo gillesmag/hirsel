@@ -7,12 +7,15 @@ pub type Pending: codec + key + send {
     node: u64
 }
 
+pub type Release: codec + key + send = NoRelease | Awaiting(Pending) | Confirmed(Pending) | Waived(
+    Pending)
+
 pub type PlaceRow: codec + key + send {
     kernel: move_kernel.State,
     head: move_kernel.HeadView,
     source: u64,
     seal: Option[Seal],
-    release: Option[Pending]
+    release: Release
 }
 
 pub type Control {
@@ -81,7 +84,7 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
     }
     let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 1, holder), origin: None)
     let row = PlaceRow(kernel: move_kernel.init_state(place, 1, node, incarnation, head), head,
-        source: node, seal: None, release: None)
+        source: node, seal: None, release: NoRelease)
     save(mut c, mut db, i, take row)?
     Ok(head.pair)
 }
@@ -106,15 +109,6 @@ pub fn move_sealed(c: Control, place: u64) -> bool {
     }
 }
 
-fn issued(k: move_kernel.State) -> Option[(u64, move_kernel.ClaimAuth)] {
-    for entry in k.outbox {
-        if let IssueClaim(target, _, _, auth) = entry.cmd {
-            return Some((target, auth))
-        }
-    }
-    None
-}
-
 /// Authorize a move of `place` to `target`. The permit row is durable on return.
 pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, place: u64,
     target: u64) -> Result[move_kernel.Id16, MoveError] waits {
@@ -134,7 +128,7 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
     let Some(take row) = take current else {
         return Error(UnknownPlace)
     }
-    if let Some(_) = row.release {
+    if let Awaiting(_) = row.release {
         return Error(Busy)
     }
     let source = row.kernel.incumbent_node
@@ -145,23 +139,53 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
     }
     let attempt = kernel.open_permits[0].attempt
     save(mut c, mut db, i, PlaceRow(kernel: take kernel, head: row.head, source, seal: None,
-        release: None))?
+        release: NoRelease))?
     c.sent_at[i] = 0
     Ok(attempt)
 }
 
+fn eligible(hub: roster.HostLinks, node: u64) -> bool {
+    if let Some(m) = roster.member(hub, node) {
+        return m.status == Serving && roster.health(hub, node) == Healthy && roster.connected(hub,
+            node)
+    }
+    false
+}
+
 fn drain_target(c: Control, hub: roster.HostLinks, leaving: u64) -> Option[u64] {
-    for n in 0u64 .. advisory.MAX_ADVISORY_ENTRIES {
-        if n == leaving || n == c.me {
-            continue
-        }
-        if let Some(m) = roster.member(hub, n) {
-            if m.status == Serving && roster.health(hub, n) == Healthy && roster.connected(hub, n) {
-                return Some(n)
+    for i in 0u64 .. advisory.MAX_ADVISORY_ENTRIES {
+        if let Some(m) = roster.member_at(hub, i) {
+            if m.node != leaving && m.node != c.me && eligible(hub, m.node) {
+                return Some(m.node)
             }
         }
     }
     None
+}
+
+fn recovery_target(c: Control, hub: roster.HostLinks, row: PlaceRow) -> Option[u64] {
+    let primary = row.kernel.open_permits[0]
+    if eligible(hub, primary.target_node) {
+        let member = roster.member(hub, primary.target_node)?
+        if member.incarnation != primary.target_incarnation {
+            return Some(member.node)
+        }
+        return None
+    }
+    if let Some(other) = drain_target(c, hub, row.source) {
+        return Some(other)
+    }
+    if eligible(hub, row.source) {
+        return Some(row.source)
+    }
+    None
+}
+
+fn awaiting(release: Release) -> bool {
+    match release {
+        Awaiting(_) => true,
+        _ => false,
+    }
 }
 
 /// True when `place` has no open move and no source copy awaiting release.
@@ -170,19 +194,24 @@ pub fn settled(c: Control, place: u64) -> bool {
         return false
     }
     match c.rows[i] {
-        Some(row) => list.len(row.kernel.open_permits) == 0 && row.release == None,
+        Some(row) => list.len(row.kernel.open_permits) == 0 && !awaiting(row.release),
         None => false,
     }
 }
 
-/// True when no place is held by, moving from, or awaiting release on `node`.
+/// A drained node holds no Place, owes no source release and has no incoming permit.
 pub fn drained(c: Control, node: u64) -> bool {
     for row in c.rows {
         if let Some(r) = row {
             if r.kernel.incumbent_node == node {
                 return false
             }
-            if let Some(p) = r.release {
+            for permit in r.kernel.open_permits {
+                if permit.target_node == node {
+                    return false
+                }
+            }
+            if let Awaiting(p) = r.release {
                 if p.node == node {
                     return false
                 }
@@ -199,21 +228,22 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
     let now = host.mono_ns(clock)
     for i in 0u64 .. PLACES {
         let current: Option[PlaceRow] = clone(c.rows[i])
-        let Some(take row) = take current else {
+        let Some(take stored) = take current else {
             continue
         }
-        if let Some(p) = row.release {
+        let mut row = take stored
+        if let Awaiting(p) = row.release {
             let gone = match roster.member(hub, p.node) {
                 Some(m) => m.status == Revoked,
                 None => true,
             }
             if gone {
                 save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
-                    source: row.source, seal: None, release: None))?
+                    source: row.source, seal: None, release: Waived(p)))?
                 continue
             }
         }
-        if list.len(row.kernel.open_permits) == 0 && row.release == None {
+        if list.len(row.kernel.open_permits) == 0 && !awaiting(row.release) {
             if let Some(m) = roster.member(hub, row.kernel.incumbent_node) {
                 if m.status == Draining {
                     if let Some(target) = drain_target(c, hub, m.node) {
@@ -227,14 +257,39 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
             continue
         }
         c.sent_at[i] = now
-        if let Some(p) = row.release {
+        if let Awaiting(p) = row.release {
             send(mut hub, p.node, 0, MoveRelease(i + 1, p.attempt))
         }
-        if let Some((target, auth)) = issued(row.kernel) {
-            match row.seal {
-                None => send(mut hub, row.source, 0, MoveFreeze(i + 1, auth.attempt, target)),
-                Some(seal) => send(mut hub, target, 0, MoveClaim(i + 1, auth, row.source, clone(
-                    seal))),
+        if list.len(row.kernel.open_permits) == 0 {
+            continue
+        }
+        let primary = row.kernel.open_permits[0]
+        let frozen: Option[Seal] = clone(row.seal)
+        let Some(take seal) = take frozen else {
+            send(mut hub, row.source, 0, MoveFreeze(i + 1, primary.attempt, primary.expect))
+            continue
+        }
+        if list.len(row.kernel.open_permits) == 1 {
+            if let Some(target) = recovery_target(c, hub, row) {
+                let Some(m) = roster.member(hub, target) else {
+                    continue
+                }
+                let (take next, _) = move_kernel.step(row.kernel, RequestRecovery(target,
+                    m.incarnation, primary.generation, 0))
+                if list.len(next.open_permits) == 2 {
+                    row.kernel = take next
+                    save(mut c, mut db, i, clone(row))?
+                }
+            }
+        }
+        for entry in row.kernel.outbox {
+            if let IssueClaim(target, inc, _, auth) = entry.cmd {
+                if let Some(m) = roster.member(hub, target) {
+                    if m.incarnation == inc && m.status == Serving {
+                        send(mut hub, target, 0, MoveClaim(i + 1, auth, inc, row.source, clone(
+                            seal)))
+                    }
+                }
             }
         }
     }
@@ -255,7 +310,8 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
         return Ok(None)
     }
     let actual = row.head.pair
-    if actual.holder == holder {
+    if actual.holder == holder && row.kernel.incumbent_node == from &&
+        row.kernel.incumbent_incarnation == incarnation {
         if let Some(origin) = row.head.origin {
             if origin.attempt == auth.attempt {
                 return Ok(Some(MoveWon(place, auth.attempt, row.head)))
@@ -288,7 +344,11 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
         return Error(Storage)
     }
     save(mut c, mut db, i, PlaceRow(kernel: take kernel, head, source: row.source, seal: None,
-        release: Some(Pending(attempt: auth.attempt, node: row.source))))?
+        release: if from == row.source {
+        NoRelease
+    } else {
+        Awaiting(Pending(attempt: row.kernel.open_permits[0].attempt, node: row.source))
+    }))?
     c.sent_at[i] = 0
     Ok(Some(MoveWon(place, auth.attempt, head)))
 }
@@ -308,13 +368,36 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLin
             let Some(take row) = take current else {
                 return Ok(())
             }
-            if from != row.source || row.seal != None || list.len(row.kernel.open_permits) == 0 ||
+            if from != row.source || incarnation != row.kernel.incumbent_incarnation || row.seal !=
+                None || list.len(row.kernel.open_permits) == 0 ||
                 row.kernel.open_permits[0].attempt != attempt {
                 return Ok(())
             }
             save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
-                source: row.source, seal: Some(take seal), release: None))?
+                source: row.source, seal: Some(take seal), release: NoRelease))?
             c.sent_at[i] = 0
+        },
+        MovePull(place, attempt, seq) => {
+            let Some(i) = slot(place) else {
+                return Ok(())
+            }
+            let Some(row) = c.rows[i] else {
+                return Ok(())
+            }
+            for permit in row.kernel.open_permits {
+                if permit.attempt == attempt && permit.target_node == from &&
+                    permit.target_incarnation == incarnation && row.seal != None {
+                    send(mut hub, row.source, nonce, MoveRead(place,
+                        row.kernel.open_permits[0].attempt, attempt, from, incarnation, seq))
+                    return Ok(())
+                }
+            }
+            if let Some(origin) = row.head.origin {
+                if origin.attempt == attempt {
+                    return Ok(())
+                }
+            }
+            send(mut hub, from, nonce, MoveSuperseded(place, attempt, row.head.pair))
         },
         MoveCas(place, auth, holder) => {
             if let Some(take reply) = cas(mut c, mut db, hub, from, incarnation, place, auth,
@@ -330,9 +413,10 @@ pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLin
             let Some(take row) = take current else {
                 return Ok(())
             }
-            if row.release == Some(Pending(attempt, node: from)) {
+            let receipt = Pending(attempt, node: from)
+            if row.release == Awaiting(receipt) {
                 save(mut c, mut db, i, PlaceRow(kernel: clone(row.kernel), head: row.head,
-                    source: row.source, seal: None, release: None))?
+                    source: row.source, seal: None, release: Confirmed(receipt)))?
             }
         },
         _ => (),

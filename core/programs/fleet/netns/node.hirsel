@@ -88,6 +88,7 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.
                         fail("unknown RPC")
                     }
                 },
+                PlaceMessage(..) => (),
                 Refused(_) => (),
             }
         }

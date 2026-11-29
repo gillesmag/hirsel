@@ -181,6 +181,7 @@ fn bench_desk(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.Rost
                         bench_line(out, "desk_mark", issued, step_ns, rounds)
                     }
                 },
+                PlaceMessage(..) => (),
                 Refused(_) => (),
             }
         }

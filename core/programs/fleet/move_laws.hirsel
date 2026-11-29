@@ -2,9 +2,12 @@
 // their pinned QUIC links. Node 0 is the controller and the client. Nodes 1 and
 // 2 hold partitions. Every step asserts that no place has two serving hosts.
 type Reply {
+    node: u64,
+    incarnation: u64,
+    place: u64,
     nonce: u64,
     epoch: u64,
-    result: live.OpResult
+    result: roster.OpResult
 }
 
 type Seen {
@@ -26,6 +29,8 @@ type MoveCluster {
     replies: List[Reply],
     seen1: List[Seen],
     nonce: u64,
+    pump_moves: bool,
+    offline1: bool,
     spare_key: quic.handshake.Identity,
     initial: roster.Roster
 }
@@ -73,8 +78,8 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
     let w2 = result.unwrap(live.open_worker(mut db2, 0))
     MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, db1: take db1, w1: take w1, db2: take db2, w2: take w2,
-        replies: list.new(), seen1: list.new(), nonce: 0, spare_key: take spare_key,
-        initial: take initial)
+        replies: list.new(), seen1: list.new(), nonce: 0, pump_moves: true, offline1: false,
+        spare_key: take spare_key, initial: take initial)
 }
 
 fn seed_place(mut cl: MoveCluster, clock: Clock, place: u64, node: u64) ->
@@ -102,33 +107,46 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 let _ = result.unwrap(roster.admit(mut cl.root.hub, mut cl.db, cl.cell, req))
             },
             Message(node: from, incarnation: inc, nonce: id, data: data) => {
-                let decoded = live.decode(data)
-                if let Some(PlaceReply(_, epoch, take outcome)) = take decoded {
-                    list.push(mut cl.replies, Reply(nonce: id, epoch, result: take outcome))
-                } else {
-                    result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub,
-                        from, inc, id, data))
+                result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub, from,
+                    inc, id, data))
+            },
+            PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) => {
+                if let PlaceReply(place, epoch, outcome) = msg {
+                    list.push(mut cl.replies, Reply(node: from, incarnation: inc, place, nonce: id,
+                        epoch, result: clone(outcome)))
                 }
             },
             Refused(_) => (),
         }
     }
-    result.unwrap(live.control_pump(mut cl.control, mut cl.db, mut cl.root.hub, clock))
-    tick(mut cl.b, clock)
-    for e in cl.b.incoming {
-        if let Message(node: from, nonce: id, data: data, ..) = e {
-            if id != 0 {
-                if let Some(take msg) = live.decode(data) {
-                    list.push(mut cl.seen1, Seen(nonce: id, msg: take msg))
-                }
-            }
-            result.unwrap(live.worker_message(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, random,
-                from, id, data))
-        }
+    if cl.pump_moves {
+        result.unwrap(live.control_pump(mut cl.control, mut cl.db, mut cl.root.hub, clock))
     }
-    result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
+    if !cl.offline1 {
+        tick(mut cl.b, clock)
+        for e in cl.b.incoming {
+            if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
+                result.unwrap(live.worker_place(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, from,
+                    inc, id, msg))
+            }
+            if let Message(node: from, nonce: id, data: data, ..) = e {
+                if id != 0 {
+                    if let Some(take msg) = live.decode(data) {
+                        list.push(mut cl.seen1, Seen(nonce: id, msg: take msg))
+                    }
+                }
+                result.unwrap(live.worker_message(mut cl.w1, mut cl.db1, mut cl.b.hub, clock,
+                    random, from, id, data))
+            }
+        }
+        result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
+    }
     tick(mut cl.c, clock)
     for e in cl.c.incoming {
+        if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
+            result.unwrap(live.worker_place(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, from, inc,
+                id, msg))
+        }
         if let Message(node: from, nonce: id, data: data, ..) = e {
             result.unwrap(live.worker_message(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, random,
                 from, id, data))
@@ -149,26 +167,34 @@ fn routed(cl: MoveCluster, place: u64) -> (u64, u64) {
 // One client operation over the wire. With no fixed route the client follows
 // the controller's route and repeats through `NotHolder`. With a fixed route it
 // returns the first reply. Each answer's serving epoch is appended to `epochs`.
-fn place_ask(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, op: live.ClientOp,
-    fixed: Option[(u64, u64)], mut epochs: List[u64]) -> live.OpResult waits {
+fn place_ask(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, op: roster.ClientOp,
+    fixed: Option[(u64, u64)], mut epochs: List[u64]) -> roster.OpResult waits {
     let start = host.mono_ns(clock)
     cl.nonce += 1
     let id = cl.nonce
     let mut sent: u64 = 0
     while true {
         let now = host.mono_ns(clock)
+        let (node, epoch) = match fixed {
+            Some(route) => route,
+            None => routed(cl, place),
+        }
+        let peer = roster.member(cl.root.hub, node)
         if now - sent > 5000000 {
             sent = now
-            let (node, epoch) = match fixed {
-                Some(route) => route,
-                None => routed(cl, place),
+            if let Some(m) = peer {
+                let _ = roster.place_send_to(mut cl.root.hub, node, m.incarnation, id, PlaceOp(
+                    place, epoch, clone(op)))
             }
-            live.send(mut cl.root.hub, node, id, PlaceOp(place, epoch, clone(op)))
         }
         move_step(mut cl, clock, random)
-        let mut answer: Option[live.OpResult] = None
+        let mut answer: Option[roster.OpResult] = None
         for r in cl.replies {
-            if r.nonce == id && (r.result != NotHolder || fixed != None) {
+            let Some(m) = peer else {
+                continue
+            }
+            if r.incarnation == m.incarnation && r.node == node && r.place == place && r.epoch ==
+                epoch && r.nonce == id && (r.result != NotHolder || fixed != None) {
                 answer = Some(clone(r.result))
                 list.push(mut epochs, r.epoch)
             }
@@ -401,9 +427,16 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     // A permit names one incarnation. The node restarts before it can claim.
     let _ = result.unwrap(roster.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, false)))
     let permit = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    let sealing = host.mono_ns(clock)
+    while !live.move_sealed(cl.control, 2) {
+        move_step(mut cl, clock, random)
+        check_time(clock, sealing, "source did not seal")
+    }
+    // Deliver the stale claim before the next recovery pump.
+    cl.pump_moves = false
     result.unwrap(roster.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
-    let (take socket, _) = bind_host(network, 0x7f000002)
-    cl.b = test_host(clock, random, 1, 9, copy_key(cl.spare_key), take socket, clone(cl.initial))
+    cl.b.hub = result.unwrap(roster.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
+        clone(cl.initial)))
     let restart = host.mono_ns(clock)
     while !live.move_sealed(cl.control, 2) || !roster.connected(cl.b.hub, 0) || option.unwrap(
         roster.member(cl.root.hub, 1)).incarnation != 9 {
@@ -420,6 +453,170 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         fail("a stale incarnation changed durable state")
     }
     Ok(())
+}
+
+fn begin_sealed_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
+    let _ = seed_place(mut cl, clock, 1, 2)
+    let mut epochs: List[u64] = list.new()
+    let _ = claim_key(mut cl, clock, random, 1, 42, 0, mut epochs)
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
+    let start = host.mono_ns(clock)
+    while !live.move_sealed(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "source did not seal")
+    }
+}
+
+fn expect_recovery(mut cl: MoveCluster, clock: Clock, random: Random, node: u64) waits {
+    let start = host.mono_ns(clock)
+    while !live.settled(cl.control, 1) || routed(cl, 1) != (node, 2) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "sealed move did not settle to the eligible contender")
+    }
+    let mut acked: List[(u64, u64)] = list.new()
+    list.push(mut acked, (42, 1))
+    check_acked(mut cl, clock, random, 1, acked)
+}
+
+/// bug: Losing the primary connection after sealing strands the last acknowledged row.
+/// oracle: The surviving worker serves that row under the successor head.
+@test
+fn fleet_settlement_dead_target(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    begin_sealed_move(mut cl, clock, random)
+    result.unwrap(roster.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
+    cl.offline1 = true
+    expect_recovery(mut cl, clock, random, 2)
+    Ok(())
+}
+
+/// bug: A primary's new incarnation cannot pull the sealed rows with a fresh permit.
+/// oracle: Once the new incarnation has rejoined, it can win epoch two and read the old row.
+@test
+fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    begin_sealed_move(mut cl, clock, random)
+    result.unwrap(roster.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
+    cl.b.hub = result.unwrap(roster.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
+        clone(cl.initial)))
+    let start = host.mono_ns(clock)
+    while option.unwrap(roster.member(cl.root.hub, 1)).incarnation != 9 || !roster.connected(
+        cl.root.hub, 1) || !roster.connected(cl.b.hub, 2) {
+        admit_round(mut cl.root, clock, mut cl.db, cl.cell)
+        tick(mut cl.b, clock)
+        tick(mut cl.c, clock)
+        check_time(clock, start, "new target incarnation did not join")
+    }
+    expect_recovery(mut cl, clock, random, 1)
+    Ok(())
+}
+
+/// bug: Cordoning the only other placement node leaves the source permanently sealed.
+/// oracle: The source wins a fresh epoch through F1 and its acknowledged data survives.
+@test
+fn fleet_settlement_two_node_cordon(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    begin_sealed_move(mut cl, clock, random)
+    let _ = result.unwrap(roster.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
+    expect_recovery(mut cl, clock, random, 2)
+    Ok(())
+}
+
+/// bug: Drain reports an empty target complete while its pre-cordon permit is still open.
+/// oracle: The incoming permit blocks completion even before the source freezes.
+@test
+fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    let _ = seed_place(mut cl, clock, 1, 2)
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
+    let _ = result.unwrap(roster.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
+    if live.drained(cl.control, 1) {
+        fail("open incoming permit disappeared from drain")
+    }
+    Ok(())
+}
+
+/// bug: Revocation records the same release receipt as a durable source acknowledgement.
+/// oracle: Two moves from the same source retain distinguishable durable release dispositions.
+@test
+fn fleet_settlement_release_disposition(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    for place in 1u64 .. 3 {
+        let _ = seed_place(mut cl, clock, place, 2)
+        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 1))
+        let start = host.mono_ns(clock)
+        while routed(cl, place) != (1, 2) {
+            move_step(mut cl, clock, random)
+            check_time(clock, start, "move did not win")
+        }
+        if place == 2 {
+            let _ = result.unwrap(roster.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
+        }
+        while !live.settled(cl.control, place) {
+            move_step(mut cl, clock, random)
+            check_time(clock, start, "source release did not settle")
+        }
+    }
+    let reopened = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.table)))
+    let Some(acked) = reopened.rows[0] else {
+        fail("missing first place")
+    }
+    let Some(gone) = reopened.rows[1] else {
+        fail("missing second place")
+    }
+    let Confirmed(confirmed) = acked.release else {
+        fail("missing confirmed release")
+    }
+    let Waived(waived) = gone.release else {
+        fail("missing waived release")
+    }
+    if confirmed.node != 2 || waived.node != 2 {
+        fail("confirmed and waived source releases have identical dispositions")
+    }
+    Ok(())
+}
+
+/// bug: An expired controller observation shuts down cross-host reads of an unmoved Place.
+/// oracle: After controller loss, the peer rejects control RPC and the holder returns the committed row at its cached epoch.
+@test
+fn fleet_settlement_static_serving(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
+    let mut cl = move_cluster(network, clock, random)
+    let _ = seed_place(mut cl, clock, 1, 2)
+    let mut epochs: List[u64] = list.new()
+    let _ = claim_key(mut cl, clock, random, 1, 42, 0, mut epochs)
+    result.unwrap(roster.shutdown(mut cl.root.hub, mut cl.root.socket, clock))
+    std.clock.sleep_ns(clock, 31000000000)
+    let start = host.mono_ns(clock)
+    while true {
+        tick(mut cl.b, clock)
+        for e in cl.b.incoming {
+            if let PlaceMessage(node: 2, incarnation: 7, nonce: 73, msg: PlaceReply(1, 1, Found(
+                row))) = e {
+                if row.term == 1 && list.compare_bytes(row.payload, room(42)) == Equal {
+                    if let Ok(()) = roster.rpc(mut cl.b.hub, 2, 72, b"control") {
+                        fail("stale control RPC admitted on the serving link")
+                    }
+                    return Ok(())
+                }
+            }
+        }
+        let _ = roster.place_send(mut cl.b.hub, 2, 73, PlaceOp(1, 1, OpRead(42)))
+        tick(mut cl.c, clock)
+        for e in cl.c.incoming {
+            if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
+                result.unwrap(live.worker_place(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, from,
+                    inc, id, msg))
+            }
+        }
+        check_time(clock, start, "holder did not answer after controller expiry")
+    }
+    fail("unreachable")
 }
 
 /// bug: A drain leaves a place on the draining node, picks the leaving node as target, loses acknowledged rows, or strands clients on the old holder.

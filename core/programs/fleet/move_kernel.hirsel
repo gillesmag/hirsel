@@ -279,7 +279,8 @@ fn handle_request_recovery(mut s: State, target_node: u64, target_incarnation: u
         return
     }
     let primary = s.open_permits[0]
-    if target_node == primary.target_node || !all_share_expect(s.open_permits, primary.expect) {
+    if (target_node == primary.target_node && target_incarnation == primary.target_incarnation) ||
+        !all_share_expect(s.open_permits, primary.expect) {
         list.push(mut actions, Observe(ObsMoveRefused(target_node)))
         return
     }
