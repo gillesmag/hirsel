@@ -36,10 +36,8 @@ pub(super) fn parse<'a>(
     argv: impl Iterator<Item = &'a [u8]>,
     config: &OsConfig,
 ) -> Result<LaunchOptions<'a>, StartupError> {
-    let bound_place = (config.place > 1).then(|| config.place - 1);
-    let mut n_place = bound_place.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE);
-    let mut n_place_explicit = bound_place.is_some();
-    let mut passed_n_place = false;
+    let image_allowance = (config.place > 1).then(|| config.place - 1);
+    let mut launch_allowance = None;
     let mut describe_mode = false;
     let mut preview_mode = false;
     let mut wake = false;
@@ -138,15 +136,15 @@ pub(super) fn parse<'a>(
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?,
             );
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-n-place=") {
-            n_place = std::str::from_utf8(value)
+            let bytes = std::str::from_utf8(value)
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-            if passed_n_place || bound_place.is_some_and(|bound| bound != n_place) {
+            if (config.place != 0 && bytes > config.root_limit)
+                || launch_allowance.replace(bytes).is_some()
+            {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
-            passed_n_place = true;
-            n_place_explicit = true;
         } else {
             break;
         }
@@ -155,10 +153,11 @@ pub(super) fn parse<'a>(
     if move_envelope.is_some() && !wake && install_child.is_none() {
         return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
     }
+    let allowance = launch_allowance.or(image_allowance);
     Ok(LaunchOptions {
         compiler_worker,
-        n_place,
-        n_place_explicit,
+        n_place: allowance.unwrap_or(hirsel_core_ids::launch::DEFAULT_N_PLACE),
+        n_place_explicit: allowance.is_some(),
         describe_mode,
         preview_mode,
         wake,

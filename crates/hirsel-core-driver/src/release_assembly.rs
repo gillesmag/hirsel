@@ -27,7 +27,6 @@ pub(super) fn launch_options(
         wire::Backend::Llvm => Backend::Llvm,
     };
     options.root_limit = recipe.launch.root_limit;
-    options.place_allowance = Some(recipe.launch.n_place);
     options.directories.clear();
     options.grant_mask = 0;
     options.net_rules.clear();
@@ -410,6 +409,19 @@ impl Publication {
         counters: crate::reach::ReachCounters,
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
+        let mut options = options.clone();
+        options.place_allowance = Some(self.recipe.launch.n_place);
+        self.assemble_image(&options, counters, library)
+    }
+
+    /// Link with the caller's image allowance. The host leaves it unset and
+    /// passes each assembly record's allowance when it launches the shared image.
+    pub(crate) fn assemble_image(
+        self,
+        options: &NativeOptions,
+        counters: crate::reach::ReachCounters,
+        library: Option<&Path>,
+    ) -> Result<BuildProduct, NativeStop> {
         let std = self.std_side(options, library)?;
         self.assemble_over(options, counters, std, library)
     }
@@ -529,6 +541,7 @@ impl Publication {
                 link.identity,
                 options.debug_lines,
                 options.recording,
+                options.place_allowance,
                 &options.replay,
                 options
                     .logical_charge_report

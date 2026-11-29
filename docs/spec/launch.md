@@ -224,8 +224,11 @@ executable without the bit these words are ordinary `Args`: the program keeps it
 directories and its standard output, and receives the words as written. A malformed private
 option in the prefix is refused before user code: the process writes `not started: ` and the
 reason to standard error and exits 103. A launch that gives `--hirsel-n-place`<!-- doc-ref: external -->
-runs at that allowance in every mode; one that does not runs at its own `PlaceConfig.n_place`
-(a describe at the 16 MiB default), whose wire configuration must repeat that value or the
+runs at that allowance in every mode, within the Place's root limit. Without that
+option, a standalone image uses its linked allowance if present. The host links a
+shared image and passes the recipe allowance on each launch. With neither a launch
+nor a linked allowance, serving uses `PlaceConfig.n_place` and Describe uses its
+default. The wire configuration must repeat the serving allowance or the
 start is refused `Disagrees` naming both, and `Status` and Welcome report it (RUNNER-SPEC §6
 "One n_place"). There is no private option that names an assembly record (RUNNER-SPEC v2.42 deleted
 the planned one, never built). Evaluator and embedded launch configurations

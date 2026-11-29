@@ -970,7 +970,7 @@ fn assemble<'a>(
         None
     };
     let product = publication
-        .assemble_with(&native, Default::default(), library.as_deref())
+        .assemble_image(&native, Default::default(), library.as_deref())
         .map_err(|e| e.to_string())?;
     let record = product.assembly.ok_or("assembly returned no record")?;
     let image = fs::read(product.executable)?;
