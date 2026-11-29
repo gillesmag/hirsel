@@ -979,7 +979,9 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
 fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId) -> Result[(),
     ConnectRefusal] {
     let valid = result.unwrap(ingress.caller((), http_law_credential()))
-    if who != valid.caller { return Error(Denied) }
+    if who != valid.caller {
+        return Error(Denied)
+    }
     result.unwrap(store.put(mut tx, h.counter, id.version + 100u64, 1u64))
     Ok(())
 }
@@ -1019,9 +1021,9 @@ fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeI
     }
     let transport = ServeTransport(listener: take intake, config, window: operator.call_window(
         operator.defaults()), tasks: front.tasks, clock: front.clock, limit: 3u64,
-        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(), publisher: channel.sender(
-        front.publisher), inbox: take inbox, to: take to)
-    let state = new_session_owners(front.head, front.limits)
+        room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(),
+        publisher: channel.sender(front.publisher), inbox: take inbox, to: take to)
+    let state = new_session_owners(front.head, front.limits, front.tasks)
     result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
         HTTP_LAW_PLACE_BYTES), Some(take state), wire_hooked))
     stop_grants(Some(take binds))
@@ -1043,17 +1045,19 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
     let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
     let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
     let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)
-    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(), HttpLawHandles] {
+    let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
+        HttpLawHandles] {
         let registered = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
         let mut state = http_connection(take registered, arc.share(plans), http_law_bind(binds),
             relay_endpoint(endpoint), front.random, front.clock, front.tasks, 65536u64)
-        state.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
+        state.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(
+            arc.new(Vacant)))))
         take state
     }
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
-    result.unwrap(http_serve_connections(take listeners, front.clock, front.tasks, http_law_config(),
-        take routes, 2097152u64, make, Some(take stop)))
+    result.unwrap(http_serve_connections(take listeners, front.clock, front.tasks,
+        http_law_config(), take routes, 2097152u64, make, Some(take stop)))
     result.unwrap(channel.send(to, ServeRetire))
     result.unwrap(task.join(take owner))
     stop_grants(Some(take binds))
@@ -1081,19 +1085,23 @@ fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, R
     let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), Sockets(take ws),
-        channel.sender(ws_to), take ws_in), storm_wire)
+    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), Sockets(take ws), channel.sender(
+        ws_to), take ws_in), storm_wire)
     let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), Dials(take dials),
         channel.sender(dial_to), take dial_in), storm_wire)
-    let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop), storm_http)
+    let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop),
+        storm_http)
     let config = storm_wire_config()
-    let keys = http_law_keys(result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES)))
-    let client = result.unwrap(wire_client.connect(tasks, net, ws_addr, time, random, keys,
-        Some(http_law_credential()), config.socket))
+    let keys = http_law_keys(result.unwrap(placed(code.describe(storm_place),
+        HTTP_LAW_PLACE_BYTES)))
+    let client = result.unwrap(wire_client.connect(tasks, net, ws_addr, time, random, keys, Some(
+        http_law_credential()), config.socket))
     let stalled = result.unwrap(std.wsock.local_client(dialer, config.socket, time, random))
     let birth = host.wall_ms(time)
     let policy = storm_post(net, time, http_addr, b"denied-token-123", birth)
-    if policy.status != 403u16 || list.len(policy.body) != 0u64 { fail("HTTP hook denial") }
+    if policy.status != 403u16 || list.len(policy.body) != 0u64 {
+        fail("HTTP hook denial")
+    }
     for _ in 0u64 .. 61u64 {
         if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
             fail("admission ran out before the shared burst of 64")
@@ -1102,13 +1110,18 @@ fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, R
     if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
         fail("HTTP bypassed the shared burst")
     }
-    if let Error(Http(503u16)) = std.wsock.local_client(dialer, config.socket, time, random) {} else {
+    if let Error(Http(503u16)) = std.wsock.local_client(dialer, config.socket, time,
+        random) {} else {
         fail("dial bypassed the shared burst")
     }
-    if let Error(Http(503u16)) = wire_client.connect(tasks, net, ws_addr, time, random, keys,
-        Some(http_law_credential()), config.socket) {} else { fail("socket bypassed the shared burst") }
+    if let Error(Http(503u16)) = wire_client.connect(tasks, net, ws_addr, time, random, keys, Some(
+        http_law_credential()), config.socket) {} else {
+        fail("socket bypassed the shared burst")
+    }
     if http_law_count(http_law_wire(client, http_law_stream(birth, 9u32), 0u64, 0u32, 1000u32,
-        b"\x00\x00\x00\x00")) != 1u64 { fail("storm starved an admitted call") }
+        b"\x00\x00\x00\x00")) != 1u64 {
+        fail("storm starved an admitted call")
+    }
     let _ = wire_client.close(take client)
     drop(take stalled)
     result.unwrap(channel.send(ws_to, ServeRetire))
@@ -1128,7 +1141,8 @@ fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, R
     clock.advance_to(mut refill_hand, 1015625000u64)
     let mut incomplete: List[std.wsock.Connected] = list.new()
     for _ in 0u64 .. 3u64 {
-        list.push(mut incomplete, result.unwrap(std.wsock.local_client(dialer, config.socket, time, random)))
+        list.push(mut incomplete, result.unwrap(std.wsock.local_client(dialer, config.socket, time,
+            random)))
     }
     if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
         fail("unfinished handshakes did not occupy the three Place slots")
@@ -1136,7 +1150,9 @@ fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, R
     drop(take incomplete)
     result.unwrap(channel.send(dial_to, ServeRetire))
     result.unwrap(task.join(take dial_task))
-    if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 { fail("drain leaked a slot") }
+    if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
+        fail("drain leaked a slot")
+    }
     result.unwrap(channel.send(http_stop, std.clock.deadline_after_ms(host.mono_ns(time), 1000u64)))
     result.unwrap(task.join(take http_task))
     drop(take limits)
@@ -1145,12 +1161,14 @@ fn storm_drive(take job: (Sender[HeadInput], Sender[PubIn], Tasks, Net, Clock, R
 }
 
 @test
-fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), String] waits {
+fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), String] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(time, random, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64))
-    let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time, random), storm_drive)
+    let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time,
+        random), storm_drive)
     result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES, None,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {
@@ -1158,4 +1176,56 @@ fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, ne
         Error(Failed(causes)) => Error(http_law_cause(causes)),
         Error(Cancelled(causes)) => Error(http_law_cause(causes)),
     }
+}
+
+fn stream_close_record(mut tx: store.Tx, h: SseLawTables, _caller: Caller, id: SessionId,
+    cause: CloseCause) -> Result[(), store.Error] {
+    if let PeerLost = cause {
+        if id.version != 3u64 || store.fetch(tx, h.unit_rows, 1u32)? != None {
+            return Error(Changed("duplicate stream cleanup or wrong session"))
+        }
+        store.put(mut tx, h.unit_rows, 1u32, ())?
+        return store.put(mut tx, h.option_rows, 2u32, None)
+    }
+    if let Draining = cause {
+        if id.version == 2u64 && store.fetch(tx, h.unit_rows, 1u32)? == Some(()) {
+            return Ok(())
+        }
+    }
+    Error(Changed("unexpected stream cleanup"))
+}
+
+fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    sse_law_place(mut r)?
+    on_disconnect(mut r, code.describe(stream_close_record), 65536u64, DEFAULT_STEPS)
+}
+
+@test
+fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    String] waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut cfg = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    cfg.place = code.describe(stream_close_place)
+    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take cfg,
+        stop: take stopping), operate_http_law_run)
+    let mut observer = sse_law_dial(n, c, addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut observer, 65536u64))
+    if sse_law_event(mut observer) != sse_law_vector(B9_EMPTY, 2u64) {
+        return Error("observer did not receive its admitted snapshot")
+    }
+    let mut peer = sse_law_dial(n, c, addr, "/events", false)
+    result.unwrap(std.http_client.finish_request(mut peer, 65536u64))
+    if sse_law_event(mut peer) != sse_law_vector(B9_EMPTY, 3u64) {
+        return Error("second stream did not receive its admitted snapshot")
+    }
+    std.http_client.close(take peer)
+    if sse_law_event(mut observer) != sse_law_vector(B9_INSERTED, 4u64) {
+        return Error("peer cancellation did not publish its cleanup")
+    }
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(result.unwrap(task.join(take server)))
+    std.http_client.close(take observer)
+    Ok(())
 }

@@ -118,7 +118,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head),
         recovery_law_tick)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take woken, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take woken, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     for take helper in take helpers {
         let mut running = take helper

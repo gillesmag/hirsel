@@ -70,7 +70,8 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut built = take kept
@@ -125,7 +126,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let swept = take kept
@@ -342,7 +344,8 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut last: Option[store.Snapshot] = None
@@ -513,7 +516,8 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         take policy))
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut head, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let Head(db: take kept, ..) = take head
     let r = store.reader(kept, 0)?
     let mut rebound = false

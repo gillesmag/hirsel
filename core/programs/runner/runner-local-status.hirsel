@@ -105,7 +105,8 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     | PublisherStopped | InstallVersion(u64) | PredecessorChanged(Bytes) | InstallUncertain(
     store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(Bytes, u64, u64)
     | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | BindNoGrant | TriggerNoGrant(Bytes)
-    | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
+    | SessionCleanup(SessionId, CloseCause, store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes)
+    | Operator(OperatorRefusal)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String) | Exceeds(
     Bound) | Full(Capacity)
@@ -123,6 +124,7 @@ fn held_report_image(report: fate.HeldReport) -> Bytes {
 
 fn open_image(take problem: OpenError) -> OpenImage {
     match take problem {
+        SessionCleanup(id, cause, take failure) => SessionCleanup(id, cause, take failure),
         Store(take first) => Store(take first),
         Place(take first) => Place(take first),
         Migrate(take first) => Migrate(take first),
@@ -148,6 +150,7 @@ fn open_image(take problem: OpenError) -> OpenImage {
 fn open_of_image(problem: OpenImage) -> OpenError {
     let codec: std.codec.Codec[fate.HeldReport] = std.codec.of()
     match problem {
+        SessionCleanup(id, cause, failure) => SessionCleanup(id, cause, clone(failure)),
         Store(first) => Store(clone(first)),
         Place(first) => Place(clone(first)),
         Migrate(first) => Migrate(clone(first)),

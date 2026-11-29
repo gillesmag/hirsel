@@ -296,7 +296,7 @@ fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, take guar
 }
 
 type HttpStreamSite: send {
-    session: Option[Box[HttpSessions]],
+    session: Option[SessionStreamOwner],
     publisher: Sender[PubIn],
     tables: Arc[Map[u32, String]],
     frame_limit: u64,
@@ -356,19 +356,21 @@ pub fn http_serve[G: send, H: shareable + inert + send](take listeners: List[Lis
     let format: std.codec.Codec[Outcome] = std.codec.of()
     let shape = result.unwrap(std.codec.describe(format))
     let outcome = arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
-    let make: scoped[view] fn(Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] =
-        fn(remaining: Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] {
-        let mut session: Option[Box[HttpSessions]] = None
+    let make: scoped[view] fn(Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] = fn(
+        remaining: Option[HttpConnectionRetirement]) -> Option[HttpStreamSite] {
+        let mut session: Option[SessionStreamOwner] = None
         if let Some(held) = view remaining {
             if let Some(link) = view held.sessions {
-                if let Offering(_) = current_http_phase(latest.read(link.phase)) {
-                    session = Some(box.new(copy_http_sessions(link)))
+                if let Offering(id) = current_http_phase(latest.read(link.phase)) {
+                    session = Some(result.unwrap(SessionStreamOwner(to: channel.sender(link.to), id,
+                        armed: true)))
+                    latest.publish(link.phase, arc.new(Promoted(id)))
                 }
             }
         }
-        Some(HttpStreamSite(session: take session, publisher: channel.sender(reads.publisher), tables: arc.share(reads.tables),
-            frame_limit: reads.frame_limit, outcome: arc.share(outcome), inbox_size: inbox_size,
-            routes: arc.share(plans)))
+        Some(HttpStreamSite(session: take session, publisher: channel.sender(reads.publisher),
+            tables: arc.share(reads.tables), frame_limit: reads.frame_limit, outcome: arc.share(
+            outcome), inbox_size: inbox_size, routes: arc.share(plans)))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
         HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
@@ -392,12 +394,13 @@ fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {
 
 fn http_stream_drive(take work: std.stream.Work, take site: HttpStreamSite) waits {
     let mut selected = take site
-    let sessions = replace(mut selected.session, None)
-    if let Some(link) = view sessions {
-        if let Offering(id) = current_http_phase(latest.read(link.phase)) { latest.publish(link.phase, arc.new(Promoted(id))) }
-    }
+    let session = replace(mut selected.session, None)
     let cause = drive_http_stream(take work, take selected)
-    if let Some(link) = view sessions { end_http_session(link, cause) }
+    if let Some(take held) = take session {
+        let mut guard = take held
+        let _ = channel.send(guard.to, SessionEnding(guard.id, cause))
+        guard.armed = false
+    }
 }
 
 fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> CloseCause waits {
@@ -410,8 +413,8 @@ fn drive_http_stream(take work: std.stream.Work, take site: HttpStreamSite) -> C
         joined.to, http_stream_notice) else {
         return PeerLost
     }
-    let ending = http_stream_loop(writer, mut joined, take ports, site, clock, pre_head, lease_ms, write_ms,
-        expires_at_ms)
+    let ending = http_stream_loop(writer, mut joined, take ports, site, clock, pre_head, lease_ms,
+        write_ms, expires_at_ms)
     std.stream.finish_managed(take writer)
     let _ = take joined
     ending

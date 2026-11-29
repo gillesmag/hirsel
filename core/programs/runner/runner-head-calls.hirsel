@@ -391,6 +391,11 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
                 }
             }
         },
+        SessionLocal(take item) => {
+            let (take q, take tag) = box.unbox(take item)
+            execute_local(mut hd, take q, closed || hold)?
+            drop(take tag)
+        },
         LocalRequested(take q) => execute_local(mut hd, take q, closed || hold)?,
         OwnerLeft => refresh_waiting(mut hd, false),
     }

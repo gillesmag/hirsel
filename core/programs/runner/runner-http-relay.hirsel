@@ -24,7 +24,8 @@ pub type RelayDelivery: send = Answered(RelayOutcome) | RefusedBeforePost(Refusa
 type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired
 
 type RelayEvent: send = RelayAsk(Send, Sender[RelayResult]) | RelayExpired(u64) | RelayTold(u64,
-    RelayOutcome) | RelayEnd(Bytes, Sender[()])
+    RelayOutcome) | RelayEnd(Bytes, Sender[()]) | SessionAsk(Box[(Send, Sender[RelayResult], Box[
+    RelaySession])])
 
 type RelayRecipient: send {
     to: Sender[RelayEvent],
@@ -48,7 +49,15 @@ type RelayPosition {
     keyed: bool
 }
 
+// Allocate the work link in the sending request's reservation. A relay position
+// retains it through delivery even if its waiting HTTP handler has expired.
+type RelaySession: send {
+    work: SessionWork,
+    next: Option[Box[RelaySession]]
+}
+
 type RelayState {
+    session_work: Map[u64, Box[RelaySession]],
     sends: List[RelaySend],
     positions: List[RelayPosition],
     generation: u64,
@@ -189,9 +198,18 @@ pub fn relay_endpoint(r: Relay) -> Relay {
 
 pub fn relay_call(r: Relay, take send: Send, clock: Clock, tasks: Tasks, handler_deadline: u64) ->
     RelayDelivery waits {
+    relay_call_with_work(r, take send, clock, tasks, handler_deadline, None)
+}
+
+fn relay_call_with_work(r: Relay, take send: Send, clock: Clock, tasks: Tasks,
+    handler_deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
     let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
     let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
-    let ask = RelayAsk(take send, take to)
+    let ask = match work {
+        Some(tag) => SessionAsk(box.new((take send, take to, box.new(RelaySession(
+            work: copy_session_work(tag), next: None))))),
+        None => RelayAsk(take send, take to),
+    }
     // The credit queue counts queued and about-to-be-queued Asks. Both sends are
     // nonwaiting, with no allocation or cancellation point between them.
     if let Error(_) = channel.try_send(r.credit, ()) {
@@ -252,9 +270,9 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
         list.push(mut sends, Vacant)
     }
     let positions: List[RelayPosition] = list.with_capacity(c.positions_max)
-    let state = RelayState(sends: take sends, positions: take positions, generation: 0u64,
-        owner: take owner, inbox: channel.sender(inbox), clock: clock, tasks: tasks, config: c,
-        principal_max, key_max: key_max)
+    let state = RelayState(session_work: map.new(), sends: take sends, positions: take positions,
+        generation: 0u64, owner: take owner, inbox: channel.sender(inbox), clock: clock,
+        tasks: tasks, config: c, principal_max, key_max: key_max)
     if let Error(_) = channel.try_send(started, Relay(inbox: take inbox, credit: take credit,
         end_credit: take end_credit, head: take head)) {
         return None
@@ -264,6 +282,9 @@ fn relay_boot(take initial: RelayStart) -> Option[(RelayState, Receiver[RelayEve
 
 fn relay_refund(message: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
     match message {
+        SessionAsk(_) => {
+            let _ = channel.try_receive(ask)
+        },
         RelayAsk(..) => {
             let _ = channel.try_receive(ask)
         },
@@ -276,7 +297,11 @@ fn relay_refund(message: RelayEvent, ask: Receiver[()], ends: Receiver[()]) {
 
 fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
     match take message {
-        RelayAsk(take send, take reply) => relay_ask(mut state, take send, take reply),
+        RelayAsk(take send, take reply) => relay_ask(mut state, take send, take reply, None),
+        SessionAsk(take item) => {
+            let (take send, take reply, take work) = box.unbox(take item)
+            relay_ask(mut state, take send, take reply, Some(take work))
+        },
         RelayEnd(_, ack) => {
             let _ = channel.try_send(ack, ())
         },
@@ -301,6 +326,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
             }
         },
         RelayTold(position, take outcome) => {
+            let _ = map.remove(mut state.session_work, position)
             for i in 0u64 .. list.len(state.sends) {
                 let owed = match state.sends[i] {
                     Active(_, p, _, _) => p == position,
@@ -323,7 +349,8 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
     }
 }
 
-fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]) {
+fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult], take work: Option[
+    Box[RelaySession]]) {
     if list.len(send.key) > s.key_max {
         relay_refuse(reply, NoEntry);
         return
@@ -374,6 +401,11 @@ fn relay_ask(mut s: RelayState, take send: Send, take reply: Sender[RelayResult]
             }
             id
         },
+    }
+    if let Some(take node) = take work {
+        let mut link = take node
+        link.next = map.remove(mut s.session_work, position)
+        map.insert(mut s.session_work, position, take link)
     }
     let alarm = std.clock.alarm(s.tasks, s.clock, send.deadline, s.inbox, RelayExpired(id))
     let _ = list.set(mut s.sends, index, Active(id, position, take reply, take alarm))

@@ -249,6 +249,7 @@ If durability fails, the head releases nothing and the process exits. A client m
   - **Admission per subscriber.** A view is evaluated once, under its entry's byte and step bounds. Before the publisher installs a re-run's new read set, CoverSet and value for a subscriber, it reserves the complete change on that subscriber's session ledger. A ledger refusal ends only that subscriber instance with `Ended(sub, Refused(Budget))`: it is fenced in the hit round like every subscriber of the view, and its old read set, already charged, stays as its ended entry under the retention rule (§3 "Ended entries"). The view continues for the subscribers whose reservations succeeded. A join makes the same reservation and the whole-image size check (§3 "Frame bounds") before it attaches, and a refusal ends only the joiner. Only a failure of the evaluation itself (`Failed`, `Refused` from `look`), which is common to the view, ends all its live subscribers. So a session's admission never depends on who else watches, and no subscriber is charged less than its image.
   - **Leaving.** A live view with no subscribers is dropped. An ended view's read set lives on in its retention record, indexed and charged to each subscriber instance it protects, until the last of them drops (§3 "Ended entries").
   - **One group per round, two encodings.** A view's subscribers are either **synchronized** (they applied the view's previous image) or owed a `complete` (a joiner, a due subscriber being repaired, a reconnect). The round's common delta, an elided or new value plus the slot diffs, is encoded once and spliced into each synchronized subscriber's frame behind its own `sub`. A subscriber owed a `complete` gets the full-image encoding (the full value and every slot's full rows), also encoded at most once per round per view. A due subscriber gets neither until its repair.
+
 ### Session hooks
 
 A Place can register one `on_connect` and one `on_disconnect` in its registry.
@@ -256,7 +257,7 @@ Each declaration names a static function and its byte and step bounds.
 Activation records the role, function identity, revision and bounds. Hook
 registration adds no callable entry or client Want.
 
-A hooked Place owns one admission limiter per open Place. Its cap covers
+Each open Place with session hooks owns one admission limiter. Its cap covers
 every transport that Place serves, including WebSocket connections, in-process
 dials and managed HTTP requests. A pending handshake, live session or pending
 cleanup holds a session slot. The limiter spends an arrival token before
@@ -276,7 +277,18 @@ these values and the terminal cause. Cleanup and removal of the row commit in
 one transaction. On writer open Runner processes surviving rows as `Orphaned`
 in key order and waits for each transaction to become durable before taking
 another row. An incompatible disconnect contract refuses activation while an
-obligation survives. A hook fault leaves its obligation recoverable.
+obligation survives. A hook fault leaves its obligation recoverable and
+reports the SessionId, close cause and Store failure.
+
+The supervisor keeps the first terminal observation. A completed peer close
+handshake or HTTP response is `Clean`. Transport loss is `PeerLost`, a
+connection deadline is `TimedOut`, credential expiry is `AuthExpired`, a
+protocol violation is `Protocol`, and a close initiated by drain is
+`Draining`. Session work holds its admission until the head decides the
+request. A call timeout alone leaves the session open. The head runs
+disconnect after that work and acknowledges it after durability. On graceful
+stop the head and supervisor wait for every accepted ID through the drain
+deadline. A forced stop leaves any surviving obligations for the next open.
 
 ### Frames
 

@@ -136,11 +136,15 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
         Error(take problem) => return Ok(Reply(http_binding_error(take problem,
             state.routes.policy)?)),
     }
-    if let Error(status) = open_http_session(state.sessions, context.caller, state.clock, deadline) {
-        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {
+        Ok(take tag) => take tag,
+        Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
     }
-    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
-        if let Some(link) = view state.sessions { end_http_session(link, AuthExpired) }
+    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock,
+        context.expires_at_ms) {
+        if let Some(link) = view state.sessions {
+            end_http_session(link, AuthExpired)
+        }
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     let invoke: scoped[view] fn(take CallWant) -> Outcome waits = fn(take want: CallWant) ->
@@ -165,7 +169,7 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
         }
         let CallWant(key: take key, stream, p, arg: take arg, ..) = take want
         let sent = prepare_send(context, take key, stream, p, take arg, validated)
-        match http_relay_send(state, take sent, deadline) {
+        match http_relay_send(state, take sent, deadline, work) {
             Answered(take answer) => {
                 let codec: std.codec.Codec[Outcome] = std.codec.of()
                 result.unwrap(std.codec.decode(codec, answer.payload))

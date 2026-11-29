@@ -181,6 +181,23 @@ pub fn start_text(problem: StartError) -> String {
                 "; rebuild with a larger build.root_limit (runner.operate_bytes(config) is what operate spends)")
         },
         Listen(_) => string.push(mut line, "could not listen"),
+        Open(SessionCleanup(id, cause, failure)) => {
+            string.push(mut line, "session cleanup failed at ")
+            let codec: std.codec.Key[SessionId] = std.codec.key_of()
+            let mut raw: Bytes = list.new()
+            std.codec.encode_key(codec, id, mut raw)
+            string.push(mut line, std.hex.encode(raw))
+            string.push(mut line, match cause {
+                Clean => " (Clean) ",
+                PeerLost => " (PeerLost) ",
+                TimedOut => " (TimedOut) ",
+                AuthExpired => " (AuthExpired) ",
+                Draining => " (Draining) ",
+                Protocol => " (Protocol) ",
+                Orphaned => " (Orphaned) "
+            })
+            push_store_error(mut line, failure)
+        },
         Open(Store(e)) => {
             string.push(mut line, "store: ");
             push_store_error(mut line, e)

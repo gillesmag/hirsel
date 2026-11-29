@@ -731,8 +731,8 @@ fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_write
     WireUnit(frame: take frame, check: take checked, write_ack: write_ack)
 }
 
-fn wire_return_reader(to: Sender[WireEvent], why: CloseCause, take control: Box[std.websocket.Control],
-    take input: Box[std.wsock.Reader]) -> () waits {
+fn wire_return_reader(to: Sender[WireEvent], why: CloseCause, take control: Box[
+    std.websocket.Control], take input: Box[std.wsock.Reader]) -> () waits {
     let mut reader = take input
     std.wsock.finish_read(mut reader)
     let _ = channel.send(to, wire_event(ReadClosed(why, take control, take reader)))

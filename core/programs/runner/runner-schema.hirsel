@@ -45,7 +45,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             let made = (code.callable(schema))(mut declaration) ?=> Migrate
             if let Some(_) = view reg.lifecycle {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
-                stage_session_table(reg, mut stage) ?=> Migrate
+                stage_session_table(reg, mut stage, list.new()) ?=> Migrate
                 store.install_activation(mut db, take stage) ?=> Migrate
             } else {
                 let _ = store.seal(mut db, take declaration) ?=> Migrate
@@ -133,7 +133,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
     let h = (code.callable(schema))(mut declaration) ?=> Migrate
     let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
-    stage_session_table(reg, mut stage) ?=> Migrate
+    stage_session_table(reg, mut stage, record.binding) ?=> Migrate
     settle_held(db, mut stage, selection, reg, h, current, n_place)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()

@@ -63,7 +63,8 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     let driving = task.spawn(tasks, bytes 16777216u64, (take to_head, scratch_dir),
         backup_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let (take reply1, take reply2, take bad_reply) = result.unwrap(task.join(take driving))
     let Head(db: take kept, ..) = take hd
     store.close(take kept)?

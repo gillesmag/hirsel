@@ -483,12 +483,13 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
             take why),
         PlannedCalls(take plans, _) => {
             let mut pending = take plans
+            let previously_batching = work.state.batching
             work.state.batching = true
             while let Some(take planned) = deque.pop_front(mut pending) {
                 work.state.active_credit = deque.pop_front(mut work.state.call_credits)
                 wire_apply_plan(mut s, mut work, take planned)?
             }
-            work.state.batching = false
+            work.state.batching = previously_batching
             return Ok(())
         },
         LocalRefusal(id, take outcome) => return wire_local_reply(mut s, mut work, id,

@@ -245,7 +245,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
     }
     let slot_limit = http.conns_max + http.streams_max
     let sessions = match placing.made {
-        Ok(made) if made.1.session_hooks => {
+        Ok(made) if made.1 .session_hooks => {
             let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
             let (to, take owner) = start_http_sessions(tasks, head, limits, slot_limit)
             Some((take to, take owner, take limiter))
@@ -260,7 +260,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
         let mut client = http_connection(take registered, take compiled, take binding,
             take relay_copy, random, clock, tasks, request_bytes)
         if let Some((to, _, _)) = view sessions {
-            client.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
+            client.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(
+                arc.new(Vacant)))))
         }
         if let Some(claim_mint) = claims {
             let to_claim = channel.sender(claim_mint)
@@ -277,11 +278,11 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
     let served = http_serve(take listeners, clock, tasks, take http, take routes, plans, reads,
         state_bytes, make, stream_queue, Some(take from))
     let _ = task.cancel_join(take watcher)
-    let _ = task.cancel_join(take relaying)
     if let Some((take to_sessions, take owner, take limiter)) = take sessions {
         let _ = channel.send(to_sessions, ServeRetire)
         result.unwrap(task.join(take owner))
         result.unwrap(task.join(take limiter))
     }
+    let _ = task.cancel_join(take relaying)
     Ok(served ?=> Server)
 }

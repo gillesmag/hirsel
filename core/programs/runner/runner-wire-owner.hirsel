@@ -128,8 +128,13 @@ fn wire_owner[C: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]
 }
 
 fn wire_owner_selected[C: send, K: send](take x: WireOwner[C], take pool: Sender[WireAllocation[C]],
-    take returns: Sender[CreditRelease], take tail: WireTail, take ingress: K) -> Result[(), std.wsock.Error] waits {
-    let read_window = if bytes[K] == 0u64 { WIRE_OWNER_INBOX } else { 1u64 }
+    take returns: Sender[CreditRelease], take tail: WireTail, take ingress: K) -> Result[(),
+    std.wsock.Error] waits {
+    let read_window = if bytes[K] == 0u64 {
+        WIRE_OWNER_INBOX
+    } else {
+        1u64
+    }
     let (take st, take service) = match wire_owner_setup(take x, pool, take returns, read_window) {
         Ok(take ready) => take ready,
         Error(take done) => {
@@ -137,13 +142,14 @@ fn wire_owner_selected[C: send, K: send](take x: WireOwner[C], take pool: Sender
             return take done
         },
     }
-    wire_owner_run(WireSteady(ingress: take ingress, st: take st, service: take service, pool: take pool, tail: take tail))
+    wire_owner_run(WireSteady(ingress: take ingress, st: take st, service: take service,
+        pool: take pool, tail: take tail))
 }
 
 // Error(r) is the owner's result when it ends before its loop.
 fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C]],
-    take returns: Sender[CreditRelease], read_window: u64) -> Result[(WireLoop[C], Box[Service[C]]), Result[(),
-    std.wsock.Error]] waits {
+    take returns: Sender[CreditRelease], read_window: u64) -> Result[(WireLoop[C], Box[Service[C]]),
+    Result[(), std.wsock.Error]] waits {
     let WireOwner(upgraded: take up, service: take initial_service, publisher: take pub_to,
         config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed, allocate: _) =
         take x
@@ -224,25 +230,55 @@ fn wire_owner_setup[C: send](take x: WireOwner[C], pool: Sender[WireAllocation[C
     Ok((take st, take service))
 }
 
-fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(), std.wsock.Error] waits {
+fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(),
+    std.wsock.Error] waits {
     let WireSteady(st: take initial, service: take initial_service, pool: take pool,
         tail: take tail, ..) = take job
+    let mut end_reported = false
+    let mut session_work: Option[SessionWork] = None
     let mut abandoned = 0u64
     let mut st = take initial
     let mut service = take initial_service
+    if bytes[K] != 0u64 {
+        st.work.state.batching = true
+    }
     // Every normal exit goes through wire_join, including service refusal and
     // either child's Ended. Cancellation uses CONC-8 on the two owned handles.
     let result: Result[(), std.wsock.Error] = loop {
         wire_owner_join(mut st, mut service)
+        if bytes[K] != 0u64 {
+            if let Some(tag) = view session_work {
+                for i in 0u64 .. list.len(st.work.state.posts) {
+                    tag_wire_request(mut st.work.state.posts[i], tag)
+                }
+            }
+        }
         if !wire_post(mut st.work) {
             wire_owner_refuse(mut st, 1011u16)
+        }
+        if bytes[K] != 0u64 && st.closing && !end_reported {
+            let Hooked(control) = view tail else {
+                fail("hooked ingress needs an owner")
+            }
+            let why: CloseCause = if wire_admission_closed(st.work, st.clock) {
+                Draining
+            } else if std.stream_watch.revoked(st.auth_guard, st.clock) || std.stream.auth_lapsed(
+                st.clock, st.auth_end) {
+                AuthExpired
+            } else {
+                Protocol
+            }
+            let _ = channel.send(control.to, SessionEnding(control.id, why))
+            end_reported = true
         }
         let received = match wire_owner_next(mut st, mut service) {
             Some(take e) => take e,
             None => break Ok(()),
         }
-        if bytes[K] != 0u64 {
-            let Hooked(control) = view tail else { fail("hooked ingress needs an owner") }
+        if bytes[K] != 0u64 && !end_reported {
+            let Hooked(control) = view tail else {
+                fail("hooked ingress needs an owner")
+            }
             let observed: Option[CloseCause] = match received {
                 ReadClosed(cause, ..) => Some(cause),
                 AuthExpired => Some(AuthExpired),
@@ -254,6 +290,7 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(), st
             }
             if let Some(cause) = observed {
                 let _ = channel.send(control.to, SessionEnding(control.id, cause))
+                end_reported = true
             }
         }
         wire_room_drain(mut st.work)
@@ -318,41 +355,65 @@ fn wire_owner_run[C: send, K: send](take job: WireSteady[C, K]) -> Result[(), st
                     Error(why) => (Error(why), None, None),
                 }
                 if bytes[K] != 0u64 {
-                    let Hooked(control) = view tail else { fail("hooked ingress needs an owner") }
+                    let Hooked(control) = view tail else {
+                        fail("hooked ingress needs an owner")
+                    }
                     if let Ok(caller) = view identity_result {
                         if list.len(caller.subject) > SUBJECT_MAX {
                             wire_owner_refuse(mut st, 1008u16)
-                        } else if let Error(code) = session_wire_decision(control, caller, st.clock, st.hello_at) {
-                            wire_owner_refuse(mut st, code)
-                        } else if wire_admission_closed(st.work, st.clock) {
-                            wire_owner_refuse(mut st, 1001u16)
-                        } else if std.stream_watch.revoked(guard, st.clock) {
-                            wire_owner_refuse(mut st, 4401u16)
-                        } else if let Some(end) = auth_end {
-                            if host.wall_ms(st.clock) >= end { wire_owner_refuse(mut st, 4401u16) }
+                        } else {
+                            match session_wire_decision(control, caller, st.clock, st.hello_at) {
+                                Ok(take tag) => {
+                                    session_work = Some(take tag)
+                                },
+                                Error(code) => {
+                                    if code == 1008u16 {
+                                        let _ = channel.send(control.to, SessionEnding(control.id,
+                                            TimedOut))
+                                        end_reported = true
+                                    }
+                                    wire_owner_refuse(mut st, code)
+                                },
+                            }
+                        }
+                        if !st.closing {
+                            let reason: Option[(u16, CloseCause)] = if wire_admission_closed(
+                                st.work, st.clock) {
+                                Some((1001u16, Draining))
+                            } else if std.stream_watch.revoked(guard, st.clock) ||
+                                std.stream.auth_lapsed(st.clock, auth_end) {
+                                Some((4401u16, AuthExpired))
+                            } else {
+                                None
+                            }
+                            if let Some((code, why)) = reason {
+                                let _ = channel.send(control.to, SessionEnding(control.id, why))
+                                end_reported = true
+                                wire_owner_refuse(mut st, code)
+                            }
                         }
                     }
                 }
                 if st.closing {
                     None
                 } else {
-                match wire_owner_hello(mut st, take service, pool, take identity_result) {
-                    Some(take kept) => {
-                        service = take kept
-                        if !st.closing {
-                            st.auth_end = auth_end
-                            st.auth_guard = take guard
-                            st.auth_alarm = std.stream_watch.guard_alarm(st.tasks, st.clock,
-                                auth_end, st.auth_guard, st.to, wire_event(AuthExpired))
-                        }
-                        None
-                    },
-                    None => {
-                        let lost = wire_owner_lost(take st)
-                        wire_tail(take tail, take pool, 0u64)
-                        return lost
-                    },
-                }
+                    match wire_owner_hello(mut st, take service, pool, take identity_result) {
+                        Some(take kept) => {
+                            service = take kept
+                            if !st.closing {
+                                st.auth_end = auth_end
+                                st.auth_guard = take guard
+                                st.auth_alarm = std.stream_watch.guard_alarm(st.tasks, st.clock,
+                                    auth_end, st.auth_guard, st.to, wire_event(AuthExpired))
+                            }
+                            None
+                        },
+                        None => {
+                            let lost = wire_owner_lost(take st)
+                            wire_tail(take tail, take pool, 0u64)
+                            return lost
+                        },
+                    }
                 }
             },
             GrantedDone(take tick, take outcome) => {

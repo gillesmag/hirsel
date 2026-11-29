@@ -1069,15 +1069,14 @@ pub fn serve_observed(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port:
 
 /// Pauses the next direct write after a permit is supplied. The request is
 /// still outstanding when the observer receives its release sender.
-pub fn serve_with_write_gate(mut fs: Fs, mut plan: sim.world.Plan, c: Clock,
-    take port: Served[DirOp], take gates: Receiver[Sender[Sender[()]]]) waits {
+pub fn serve_with_write_gate(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[
+    DirOp], take gates: Receiver[Sender[Sender[()]]]) waits {
     let _ = serve_with(mut fs, mut plan, c, take port, None, None, Some(take gates))
 }
 
 fn serve_with(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp],
     take tap: Option[Sender[sim.world.Receipt]], take io_trace: Option[List[IoEvent]],
-    take gates: Option[Receiver[Sender[Sender[()]]]]) -> Option[
-    List[IoEvent]] waits {
+    take gates: Option[Receiver[Sender[Sender[()]]]]) -> Option[List[IoEvent]] waits {
     fs.mounts += 1
     let mut s = take port
     let mut session = Session(next_id: 1, site: 0, dirs: map.new(), files: map.new(),

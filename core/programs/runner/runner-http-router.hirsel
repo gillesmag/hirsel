@@ -413,11 +413,11 @@ fn http_binding_error(take problem: HttpBindError, policy: operator.HttpPolicy) 
 }
 
 fn http_relay_send[G: send, H: shareable + inert + send](state: HttpConnection[G, H],
-    take sent: Send, deadline: u64) -> RelayDelivery waits {
+    take sent: Send, deadline: u64, work: Option[SessionWork]) -> RelayDelivery waits {
     if sent.stream.caller.issuer == 1u8 {
         latest.publish(state.retire, arc.new(Some(clone(sent.stream.caller.subject))))
     }
-    relay_call(state.relay, take sent, state.clock, state.tasks, deadline)
+    relay_call_with_work(state.relay, take sent, state.clock, state.tasks, deadline, work)
 }
 
 fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
@@ -477,11 +477,15 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Error(take problem) => return Ok(Reply(http_binding_error(take problem,
             state.routes.policy)?)),
     }
-    if let Error(status) = open_http_session(state.sessions, context.caller, state.clock, deadline) {
-        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    let work = match open_http_session(state.sessions, context.caller, state.clock, deadline) {
+        Ok(take tag) => take tag,
+        Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
     }
-    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock, context.expires_at_ms) {
-        if let Some(link) = view state.sessions { end_http_session(link, AuthExpired) }
+    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock,
+        context.expires_at_ms) {
+        if let Some(link) = view state.sessions {
+            end_http_session(link, AuthExpired)
+        }
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     if binding.mode == Stream {
@@ -508,7 +512,7 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Transact => {
             let sent = prepare_send(context, std.http.copy_bytes(binding.entry), stream_id,
                 position, take payload, call_deadline)
-            let delivery = http_relay_send(state, take sent, deadline)
+            let delivery = http_relay_send(state, take sent, deadline, work)
             Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery, retry_s)?))
         },
         Compute => match call(state.registered, binding.entry, payload) {
@@ -704,15 +708,16 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
     if host.mono_ns(state.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
-    if let Error(status) = open_http_session(state.sessions, caller, state.clock, horizon) {
-        return Ok(Reply(http_reply(status, "", false, None, false)?))
+    let work = match open_http_session(state.sessions, caller, state.clock, horizon) {
+        Ok(take tag) => take tag,
+        Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
     }
     let digest = store.request_digest(binding.entry, raw)
     let stream = store.StreamKey(caller: take caller, id: store.StreamId(t: 0, n: 0))
     let sent = Send(stream: take stream, key: clone(name), p: 0, arg: take raw, digest,
         deadline: horizon, budget: state.budget, expires_at_ms: None, claim: Some(take claim_key))
-    let delivered = relay_call(state.relay, take sent, state.clock, state.tasks,
-        std.http.handler_deadline(req))
+    let delivered = relay_call_with_work(state.relay, take sent, state.clock, state.tasks,
+        std.http.handler_deadline(req), work)
     Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, retry_s)?))
 }
 
@@ -740,6 +745,7 @@ fn http_request_finished[G: send, H: shareable + inert + send](state: HttpConnec
             Completed => end_http_session(link, Clean),
             Draining => end_http_session(link, Draining),
             TimedOut => end_http_session(link, TimedOut),
+            AuthExpired => end_http_session(link, AuthExpired),
             PeerLost => end_http_session(link, PeerLost),
         }
     }
@@ -754,7 +760,11 @@ type HttpConnectionRetirement: send {
 
 fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
     if let Some(link) = view ended.sessions {
-        match current_http_phase(latest.read(link.phase)) { Active(_) => return true, Offering(_) => return true, _ => () }
+        match current_http_phase(latest.read(link.phase)) {
+            Active(_) => return true,
+            Offering(_) => return true,
+            _ => ()
+        }
     }
     let state: Option[Bytes] = http_retire_subject(latest.read(ended.register))
     match state {
@@ -765,7 +775,10 @@ fn http_needs_retirement(ended: HttpConnectionRetirement) -> bool {
 
 fn http_retire_connection(take ended: HttpConnectionRetirement) waits {
     if let Some(link) = view ended.sessions {
-        match current_http_phase(latest.read(link.phase)) { Promoted(_) => (), _ => end_http_session(link, PeerLost) }
+        match current_http_phase(latest.read(link.phase)) {
+            Promoted(_) => (),
+            _ => end_http_session(link, PeerLost)
+        }
     }
     http_retire_request(ended.relay, ended.register)
 }
@@ -778,7 +791,8 @@ fn http_connection_plan[G: send, H: shareable + inert + send](take state: HttpCo
         Some(link) => Some(box.new(copy_http_sessions(link))),
         None => None,
     }
-    let cleanup = HttpConnectionRetirement(relay: take relay, register: take register, sessions: take sessions)
+    let cleanup = HttpConnectionRetirement(relay: take relay, register: take register,
+        sessions: take sessions)
     std.http.ConnectionPlan(state: take state, retire: Some(take cleanup))
 }
 

@@ -67,9 +67,9 @@ fn l15_timers(tasks: Tasks) waits {
         let mut records: List[RelaySend] = list.with_capacity(2u64)
         list.push(mut records, Vacant)
         list.push(mut records, Vacant)
-        let mut state = RelayState(sends: take records, positions: list.with_capacity(
-            cfg.positions_max), generation: 0u64, owner: take own_head, inbox: channel.sender(to),
-            clock: time, tasks: tasks, config: cfg,
+        let mut state = RelayState(session_work: map.new(), sends: take records,
+            positions: list.with_capacity(cfg.positions_max), generation: 0u64,
+            owner: take own_head, inbox: channel.sender(to), clock: time, tasks: tasks, config: cfg,
             principal_max: operator.http_defaults().relay_principal_max, key_max: relay_key_max(
             reg.t, list.len(reg.slots)))
         let (first, closed_first): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
@@ -228,10 +228,10 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     let mut sends: List[RelaySend] = list.with_capacity(2u64)
     list.push(mut sends, Vacant)
     list.push(mut sends, Vacant)
-    let mut state = RelayState(sends: take sends, positions: list.with_capacity(6u64),
-        generation: 0u64, owner: take owner, inbox: take to, clock: time, tasks: tasks, config: cfg,
-        principal_max: operator.http_policy(settings).relay_principal_max, key_max: relay_key_max(
-        reg.t, list.len(reg.slots)))
+    let mut state = RelayState(session_work: map.new(), sends: take sends,
+        positions: list.with_capacity(6u64), generation: 0u64, owner: take owner, inbox: take to,
+        clock: time, tasks: tasks, config: cfg, principal_max: operator.http_policy(
+        settings).relay_principal_max, key_max: relay_key_max(reg.t, list.len(reg.slots)))
     for id in 1u32 .. 3u32 {
         let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, id, 0u64, 1u64), take reply))

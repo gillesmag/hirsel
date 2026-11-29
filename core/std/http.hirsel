@@ -374,45 +374,6 @@ type RequestHead {
     close: bool
 }
 
-type RequestField: key = HostField | ExpectField | ConnectionField | UpgradeField | LengthField
-    | EncodingField | OtherField
-
-fn request_field(name: Bytes) -> RequestField {
-    match list.len(name) {
-        4 => if http1.equal_ascii(name, string.as_bytes("host")) {
-            HostField
-        } else {
-            OtherField
-        },
-        6 => if http1.equal_ascii(name, string.as_bytes("expect")) {
-            ExpectField
-        } else {
-            OtherField
-        },
-        7 => if http1.equal_ascii(name, string.as_bytes("upgrade")) {
-            UpgradeField
-        } else {
-            OtherField
-        },
-        10 => if http1.equal_ascii(name, string.as_bytes("connection")) {
-            ConnectionField
-        } else {
-            OtherField
-        },
-        14 => if http1.equal_ascii(name, string.as_bytes("content-length")) {
-            LengthField
-        } else {
-            OtherField
-        },
-        17 => if http1.equal_ascii(name, string.as_bytes("transfer-encoding")) {
-            EncodingField
-        } else {
-            OtherField
-        },
-        _ => OtherField
-    }
-}
-
 type FramingFields {
     lengths: u64,
     encoding_fields: u64,
@@ -424,7 +385,8 @@ fn framing_fields() -> FramingFields {
     FramingFields(lengths: 0, encoding_fields: 0, length: empty)
 }
 
-fn count_framing(mut fields: FramingFields, kind: RequestField, value: http1.Span, index: u64) {
+fn count_framing(mut fields: FramingFields, kind: http_connection_fields.RequestField,
+    value: http1.Span, index: u64) {
     match kind {
         LengthField => {
             fields.lengths += 1
@@ -460,7 +422,7 @@ fn request_policy(b: Bytes, h: View[http1.Head]) -> Result[(RequestHead, Framing
     let mut wire_fields = framing_fields()
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        let kind = request_field(part(b, f.name))
+        let kind = http_connection_fields.request_field(part(b, f.name))
         match kind {
             HostField => {
                 if host != None || !valid_authority(part(b, f.value)) {
@@ -1204,9 +1166,10 @@ type UpgradeOffer: send {
 
 type Handover: send = ToUpgrade(UpgradeOffer) | ToStream(stream.Offer)
 
-pub type RequestEnd: send = Completed | PeerLost | TimedOut | Draining | Transferred
+pub type RequestEnd: send = Completed | PeerLost | TimedOut | AuthExpired | Draining | Transferred
 
-type Step = Keep(u64, u64) | RepliedAndClose | CloseConnection | MoveSocket(Handover)
+type Step = Keep(u64, u64) | RepliedAndClose(RequestEnd) | CloseConnection(RequestEnd) | MoveSocket(
+    Handover)
 
 fn discard(take bytes_to_drop: Bytes) {}
 
@@ -1217,14 +1180,21 @@ fn write_succeeded(r: Result[(), NetError]) -> bool {
     }
 }
 
-type OutputResult = FinalReply(bool) | ClosingReply(bool)
+type OutputResult = FinalReply(bool) | ClosingReply(bool) | EndedReply(bool, RequestEnd)
 
 fn error_step(mut w: WriteHalf, status: u16, clock: Clock, end: u64, signal: Option[DrainSignal]) ->
     Step waits {
-    if write_succeeded(http_writer.reply_error_until(mut w, status, clock, end, signal)) {
-        RepliedAndClose
-    } else {
-        CloseConnection
+    match http_writer.reply_error_until(mut w, status, clock, end, signal) {
+        Ok(()) => RepliedAndClose(Completed),
+        Error(TimedOut) => CloseConnection(TimedOut),
+        Error(_) => CloseConnection(PeerLost),
+    }
+}
+
+fn timed_error_step(mut b: Body, status: u16, end: u64) -> Step waits {
+    match error_step(mut b.writer, status, b.clock, end, b.stop) {
+        RepliedAndClose(_) => RepliedAndClose(TimedOut),
+        _ => CloseConnection(TimedOut),
     }
 }
 
@@ -1236,8 +1206,8 @@ fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress
     }
     let until = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
     if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
-        return ClosingReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 401,
-            b.clock, until, b.stop)))
+        return EndedReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 401, b.clock,
+            until, b.stop)), AuthExpired)
     }
     let write_end = stream.release_deadline(b.clock, r.auth_end, until)
     if let Some(release) = r.release {
@@ -1247,20 +1217,29 @@ fn send_response(mut b: Body, mut out: Bytes, r: Response, version: u8, suppress
                 suppress, release.retry_s, b.clock, end, b.stop)))
         }
     }
-    if suppress || !has_body(r.status) {
-        return FinalReply(write_succeeded(http_writer.write_guarded(mut b.writer, out,
-            string.as_bytes(""), b.clock, write_end, b.stop, r.auth_guard)))
+    let sent = if suppress || !has_body(r.status) {
+        write_succeeded(http_writer.write_guarded(mut b.writer, out, string.as_bytes(""), b.clock,
+            write_end, b.stop, r.auth_guard))
+    } else {
+        match r.body {
+            OwnedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out,
+                bytebuf.as_bytes(data), b.clock, write_end, b.stop, r.auth_guard)),
+            SharedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out, data,
+                b.clock, write_end, b.stop, r.auth_guard)),
+            JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut b.writer,
+                mut out, plan, root, list.slice(binary, offset, list.len(binary)), b.clock,
+                write_end, b.stop, r.auth_guard),
+            MeasuredBody(_, write) => http_writer.guarded_measured(mut b.writer, mut out, write,
+                b.clock, write_end, b.stop, r.auth_guard),
+        }
     }
-    let sent = match r.body {
-        OwnedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out,
-            bytebuf.as_bytes(data), b.clock, write_end, b.stop, r.auth_guard)),
-        SharedBody(data) => write_succeeded(http_writer.write_guarded(mut b.writer, out, data,
-            b.clock, write_end, b.stop, r.auth_guard)),
-        JsonBody(binary, plan, root, offset, _) => http_writer.guarded_json(mut b.writer, mut out,
-            plan, root, list.slice(binary, offset, list.len(binary)), b.clock, write_end, b.stop,
-            r.auth_guard),
-        MeasuredBody(_, write) => http_writer.guarded_measured(mut b.writer, mut out, write,
-            b.clock, write_end, b.stop, r.auth_guard),
+    if !sent {
+        if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
+            return EndedReply(false, AuthExpired)
+        }
+        if host.mono_ns(b.clock) >= write_end {
+            return EndedReply(false, TimedOut)
+        }
     }
     FinalReply(sent)
 }
@@ -1315,7 +1294,8 @@ fn encode_upgrade(mut out: Bytes, req: Request, take spec: upgrade.Spec, max_byt
     head_text(mut out, spec.protocol)?
     head_text(mut out, "\r\n")?
     for (name, value) in spec.fields {
-        if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes("upgrade")) {
+        if http_connection_fields.reserved_field(name) || http1.equal_ascii(name, string.as_bytes(
+            "upgrade")) {
             return Error(HeaderReserved)
         }
         if !http_connection_fields.valid_field(name, value) {
@@ -1430,7 +1410,7 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                             b = take resumed
                             take reply
                         },
-                        Error(_) => return (CloseConnection, None),
+                        Error(_) => return (CloseConnection(PeerLost), None),
                     }
                 } else {
                     region scratch {
@@ -1445,7 +1425,7 @@ fn handle[S: send](input: Bytes, h: View[http1.Head], meta: RequestHead, frame: 
                     advance_body_payload(mut b.decoder, remaining)
                 }
                 if b.output_failed {
-                    break 'exchange CloseConnection
+                    break 'exchange CloseConnection(PeerLost)
                 }
                 if let Some(BodyError(status: 413u16, ..)) = b.fault {
                     break 'exchange error_step(mut b.writer, 413, b.clock, clock.deadline_after_ms(
@@ -1527,13 +1507,12 @@ fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Respon
     let returned = host.mono_ns(b.clock)
     if let Some(e) = b.fault {
         if e.status == 408 || e.status == 503 {
-            return error_step(mut b.writer, e.status, b.clock, clock.deadline_after_ms(returned,
-                cfg.write_ms), b.stop)
+            return timed_error_step(mut b, e.status, clock.deadline_after_ms(returned,
+                cfg.write_ms))
         }
     }
     if returned >= clamp_deadline(b.stop, b.handler_deadline) {
-        return error_step(mut b.writer, 503, b.clock, clock.deadline_after_ms(returned,
-            cfg.write_ms), b.stop)
+        return timed_error_step(mut b, 503, clock.deadline_after_ms(returned, cfg.write_ms))
     }
     // Stream and upgrade outcomes take the halves here, before any
     // response is committed. The caller owns ordinary close and drain.
@@ -1563,13 +1542,15 @@ fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Respon
     }
     match sent {
         FinalReply(true) => if close {
-            RepliedAndClose
+            RepliedAndClose(Completed)
         } else {
             Keep(host.mono_ns(b.clock), order.min(b.body_deadline, clock.deadline_after_ms(returned,
                 cfg.drain_ms)))
         },
-        ClosingReply(true) => RepliedAndClose,
-        _ => CloseConnection,
+        ClosingReply(true) => RepliedAndClose(Completed),
+        EndedReply(true, cause) => RepliedAndClose(cause),
+        EndedReply(false, cause) => CloseConnection(cause),
+        _ => CloseConnection(PeerLost),
     }
 }
 
@@ -1967,9 +1948,8 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     MoveSocket(_) => Transferred,
                     _ if stop_deadline(signal) != None => Draining,
                     Keep(..) => Completed,
-                    RepliedAndClose => Completed,
-                    CloseConnection => if host.mono_ns(c) >= clock.deadline_after_ms(completed,
-                        cfg.handler_ms) { TimedOut } else { PeerLost },
+                    RepliedAndClose(cause) => cause,
+                    CloseConnection(cause) => cause,
                 }
                 finished_request(state, ending)
             }
@@ -1986,14 +1966,14 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     }
                     (stop_deadline(signal) == None && drain(mut body, cfg.drain_max, end), None)
                 },
-                RepliedAndClose => {
+                RepliedAndClose(_) => {
                     completed_replies += 1
                     if first {
                         let _ = channel.send(inbox, FirstResponse(slot))
                     }
                     (false, None)
                 },
-                CloseConnection => (false, None),
+                CloseConnection(_) => (false, None),
                 MoveSocket(take offer) => (false, Some(take offer)),
             }
             let Body(reader: take next_reader, writer: take next_writer, scratch: take s, input_at,
@@ -2559,8 +2539,8 @@ pub fn serve_with_stream_context[S: send, Q: send, R: send](take listeners: List
 fn serve_internal[S: send, E: send, Q: send, R: send](take listeners: List[Listener], c: Clock,
     tasks: Tasks, take cfg: Config, take routes: router.Router[S], make_state: scoped[view] fn() ->
     Result[ConnectionPlan[E, R], Capacity], run: fn(take ConnectionStart[S], E) waits,
-    hooks: StreamHooks[Q, R], request_done: Option[fn(S, RequestEnd) waits], needs_retirement: fn(R) -> bool,
-    retire: fn(take R) waits, take incoming: Option[Receiver[u64]]) -> Result[(),
+    hooks: StreamHooks[Q, R], request_done: Option[fn(S, RequestEnd) waits], needs_retirement: fn(
+    R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[u64]]) -> Result[(),
     ServeError] waits {
     if !valid_config(cfg) {
         return Error(Configuration)
@@ -2948,7 +2928,7 @@ fn collect_framing(b: Bytes, h: View[http1.Head]) -> FramingFields {
     let mut fields = framing_fields()
     for i in 0u64 .. h.count {
         let f = h.fields[i]
-        count_framing(mut fields, request_field(part(b, f.name)), f.value, i)
+        count_framing(mut fields, http_connection_fields.request_field(part(b, f.name)), f.value, i)
     }
     fields
 }

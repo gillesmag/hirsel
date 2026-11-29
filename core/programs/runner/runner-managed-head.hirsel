@@ -366,7 +366,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
     let shared = arc.new(take h)
     if let Error(take failure) = recover_sessions(mut owned, r, shared) {
         let _ = close_store(take owned)
-        return Error(Store(take failure))
+        return Error(take failure)
     }
     let mut images = false
     for row in r.slots {
@@ -401,8 +401,9 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
     let mut hd = take head
     let mut tables: Option[triggers.Tables] = None
     let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let served = match take health_setup {
-        Ok(()) => serve_head(mut hd, take woken, take drain, mut tables),
+        Ok(()) => serve_head(mut hd, take woken, take drain, mut tables, mut failed_cleanup),
         Error(take problem) => Error(take problem),
     }
     for take helper in take helpers {
@@ -410,7 +411,12 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
         task.cancel(mut stopping)
         let _ = task.join(take stopping)
     }
-    finish_head(take hd, take publisher_task, take served, take tables)
+    let finished = finish_head(take hd, take publisher_task, take served, take tables)
+    match (failed_cleanup, take finished) {
+        (Some((id, cause)), Error(Store(take problem))) => Error(SessionCleanup(id, cause,
+            take problem)),
+        (_, take result) => take result,
+    }
 }
 
 fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take publishing: Task[

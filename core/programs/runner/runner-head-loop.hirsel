@@ -1,8 +1,9 @@
 fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take inbox: Receiver[
-    HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables]) -> Result[bool,
-    store.Error] waits {
+    HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables],
+    mut failed_cleanup: Option[(SessionId, CloseCause)]) -> Result[bool, store.Error] waits {
     let mut closed = false
     let mut settled = false
+    let mut live_sessions = 0u64
     let mut input: Option[HeadInput] = None
     let mut pause: Option[WritePause] = None
     let mut held_write = false
@@ -57,7 +58,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
                 closed = true
                 close_head_admission(mut head)?
             }
-            if closed && !settled && list.len(head.group) == 0u64 && list.len(head.held) == 0u64 {
+            if closed && !settled && live_sessions == 0u64 && list.len(head.group) == 0u64 &&
+                list.len(head.held) == 0u64 {
                 let _ = channel.send(control.events, Settled)
                 settled = true
             }
@@ -90,11 +92,18 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
         take_waiter = !take_waiter
         match take next {
             Some(CloseSession(take request)) => {
-                close_session(mut head, box.unbox(take request))?
+                let closing = (request.id, request.cause)
+                if let Error(take problem) = close_session(mut head, box.unbox(take request)) {
+                    failed_cleanup = Some(closing)
+                    return Error(take problem)
+                }
+                live_sessions -= 1u64
                 continue
             },
             Some(OpenSession(take request)) => {
-                open_session(mut head, box.unbox(take request), closed || !none(pause))?
+                if open_session(mut head, box.unbox(take request), closed || !none(pause))? {
+                    live_sessions += 1u64
+                }
                 continue
             },
             Some(ReadStreamTime(to)) => {

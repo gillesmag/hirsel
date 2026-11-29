@@ -340,7 +340,8 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
         policy)))
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers)?
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let db = take kept

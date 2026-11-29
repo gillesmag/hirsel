@@ -172,3 +172,42 @@ pub fn valid_field(name: Bytes, value: Bytes) -> bool {
     let n = list.len(value)
     n == 0 || value[0] > 32 && value[n - 1] > 32
 }
+
+pub type RequestField: key = HostField | ExpectField | ConnectionField | UpgradeField | LengthField
+    | EncodingField | OtherField
+
+pub fn request_field(name: Bytes) -> RequestField {
+    match list.len(name) {
+        4 => if http1.equal_ascii(name, string.as_bytes("host")) {
+            HostField
+        } else {
+            OtherField
+        },
+        6 => if http1.equal_ascii(name, string.as_bytes("expect")) {
+            ExpectField
+        } else {
+            OtherField
+        },
+        7 => if http1.equal_ascii(name, string.as_bytes("upgrade")) {
+            UpgradeField
+        } else {
+            OtherField
+        },
+        10 => if http1.equal_ascii(name, string.as_bytes("connection")) {
+            ConnectionField
+        } else {
+            OtherField
+        },
+        14 => if http1.equal_ascii(name, string.as_bytes("content-length")) {
+            LengthField
+        } else {
+            OtherField
+        },
+        17 => if http1.equal_ascii(name, string.as_bytes("transfer-encoding")) {
+            EncodingField
+        } else {
+            OtherField
+        },
+        _ => OtherField
+    }
+}
