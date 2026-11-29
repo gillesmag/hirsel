@@ -154,9 +154,8 @@ pub fn put_binding(mut out: Bytes, ctx: DiskContext, offset: u64) -> Result[(), 
 
 pub fn disk_check_start(ctx: DiskContext, offset: u64, head: Bytes) -> Result[std.check.Xxh3,
     Capacity] {
-    let mut schema_binding: Bytes = (bound bytes round8(BINDING_BYTES) {
-        list.with_capacity(BINDING_BYTES)
-    })?
+    let mut schema_binding: Bytes = list.new()
+    list.try_reserve(mut schema_binding, BINDING_BYTES)?
     put_binding(mut schema_binding, ctx, offset)?
     let mut state = std.check.start()
     std.check.add(mut state, schema_binding, 0, BINDING_BYTES)

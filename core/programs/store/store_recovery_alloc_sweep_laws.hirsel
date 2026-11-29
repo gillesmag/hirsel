@@ -74,6 +74,8 @@ fn recovery_attempt(tasks: Tasks, clock: Clock, rng: Random, fixture: RecoveryCu
                         string.push_u64(mut reason, room.requested)
                         string.push(mut reason, "/")
                         string.push_u64(mut reason, room.available)
+                        string.push(mut reason, " at site ")
+                        string.push_u64(mut reason, core.site_word(cause.site))
                     },
                     Fail(message) => string.push(mut reason, message),
                     _ => (),
