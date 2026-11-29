@@ -20,7 +20,7 @@ private def omapRows : List String :=
     let branch := Node.mk 30 1 33 ⟨0, 0⟩ [] [left, right] (some [.Decoded 32])
     [row (snapshot (from_root (some branch))), row (snapshot (from_root (some left)))]
 
-private def registerRows : IO (List String) := (List.range 122).mapM fun edit => do
+private def registerRows : IO (List String) := (List.range 125).mapM fun edit => do
   let candidate : Hirsel.Bytes := (List.range 120).map UInt8.ofNat
   let keep : Nat → Bool := fun i =>
     (8 ≤ i && i < 16) || (48 ≤ i && i < 56) || (80 ≤ i && i < 112)
@@ -28,7 +28,13 @@ private def registerRows : IO (List String) := (List.range 122).mapM fun edit =>
     UInt8.ofNat (i.val + if i.val < 8 then 9 else if i.val < 16 then 41 else 65)
   let observed : Hirsel.Bytes := (List.range (if edit == 121 then 119 else 120)).map fun i =>
     UInt8.ofNat (i + (if keep i then 1 else 0) + if edit == i then 2 else 0)
-  match store.store.history_claim_same candidate saved observed with
+  let origin := Vector.ofFn (n := 65) fun i => UInt8.ofNat (i.val + 121)
+  let savedOrigin := if edit ≥ 122 then some origin else none
+  let observed := if edit == 122 || edit == 123 then
+    observed ++ (List.range 65).map (fun i =>
+      UInt8.ofNat (if edit == 123 && i == 17 then (i + 121) ^^^ 1 else i + 121))
+    else observed
+  match store.history.history_claim_same candidate saved savedOrigin observed with
   | .ok reply => return toString reply
   | .error e => throw <| IO.userError s!"register observation {edit} raised {repr e}"
 

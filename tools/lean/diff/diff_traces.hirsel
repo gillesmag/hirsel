@@ -93,7 +93,7 @@ fn diff_apply(mut tx: store.Tx, call: DiffCall) -> Result[DiffReply, Error] {
             finish_transact(mut tx, call.tables, diff_pending(id), terminal)?
             Ok(DApplied)
         },
-        DFence(a) => Ok(DFenced(fence(tx, call.tables, a)?)),
+        DFence(a) => Ok(DFenced(fence(mut tx, call.tables, a)?)),
     }
 }
 
@@ -203,6 +203,14 @@ fn diff_push_row(mut s: String, row: SubRow) {
             diff_push_bytes(mut s, x)
             string.push(mut s, " ")
             diff_push_bytes(mut s, y)
+        },
+        Parked(InDoubt(a, i, first_started)) => {
+            string.push(mut s, "InDoubt ")
+            string.push_u64(mut s, a)
+            string.push(mut s, " ")
+            string.push_u64(mut s, i)
+            string.push(mut s, " ")
+            string.push_u64(mut s, first_started)
         },
     }
     string.push(mut s, " cancel=")

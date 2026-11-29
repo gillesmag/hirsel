@@ -21,8 +21,8 @@ python3 -I -B tools/lean/check.py --hirsel PATH --evaluator PATH
 
 The suite uses the Lean and Lake version in `lean-toolchain`. It generates the Lean
 definitions in scratch space under `~/.cache/hirsel/lean` by default. Use `--scratch`
-to choose another directory outside the checkout. Normal builds and CI have no Lean
-dependency.
+to choose another directory outside the checkout. The suite requires Lean, Lake,
+and evaluator output for all three comparisons.
 
 The proofs apply to the extracted definitions. The evaluator comparisons test the
 extractor and its prelude against Hirsel:
@@ -36,7 +36,8 @@ extractor and its prelude against Hirsel:
   across any number of snapshots. The model retains the tree contents and root
   metadata. Holder counts, allocation charges, capacity and ownership-sensitive
   update operations are outside this projection.
-- **History register.** The extracted claim readback predicate rejects a different
-  length or a changed prefix, for arbitrary byte lists. The evaluator fixture also
-  covers the saved spans, compared slices, and tail. Object transport and retries
-  stay outside the proof.
+- **History register.** The extracted `store@1/history/history_claim_same` predicate
+  requires the candidate length when there is no saved origin. A saved origin adds
+  the 65-byte frame to that length. The no-origin proof also checks the prefix.
+  The evaluator compares the saved spans, slices, tail, and a single-byte edit
+  to the saved origin. Object transport and retries stay outside the proof.

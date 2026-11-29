@@ -122,6 +122,7 @@ def showRow (r : SubRow) : String :=
     | .Running => "Running"
     | .Parked (.Request a st x y) => s!"Request {a} {st} {showBytes x} {showBytes y}"
     | .Parked (.Revision x y) => s!"Revision {showBytes x} {showBytes y}"
+    | .Parked (.InDoubt a i first) => s!"InDoubt {a} {i} {first}"
   s!"path={showBytes r.path} schema={showBytes r.schema} due={r.due} granted={showBool r.granted} " ++
     s!"attempt={r.attempt} revision={showBytes r.revision} state={state} cancel={showBool r.cancel}"
 

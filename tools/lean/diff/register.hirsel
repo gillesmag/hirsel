@@ -1,4 +1,5 @@
-fn lean_diff_claim_observation(candidate: Bytes, saved: Inline[u8, 48], edit: u64) -> bool {
+fn lean_diff_claim_observation(candidate: Bytes, saved: Inline[u8, 48], origin: Inline[u8, 65],
+    edit: u64) -> bool {
     let mut observed: Bytes = list.new()
     let size = if edit == 121u64 {
         119u64
@@ -20,7 +21,22 @@ fn lean_diff_claim_observation(candidate: Bytes, saved: Inline[u8, 48], edit: u6
         })
         list.push(mut observed, byte)
     }
-    history_claim_same(candidate, saved, observed)
+    let saved_origin = if edit >= 122u64 {
+        if edit != 124u64 {
+            for i in 0u64 .. 65 {
+                let byte = if edit == 123u64 && i == 17u64 {
+                    origin[i] ^ 1u8
+                } else {
+                    origin[i]
+                }
+                list.push(mut observed, byte)
+            }
+        }
+        Some(origin)
+    } else {
+        None
+    }
+    history_claim_same(candidate, saved, saved_origin, observed)
 }
 
 pub fn lean_diff_register(out: Stdout) -> Result[(), ()] waits {
@@ -31,9 +47,15 @@ pub fn lean_diff_register(out: Stdout) -> Result[(), ()] waits {
         list.push(mut candidate, int.truncate(j))
         list.push(mut admitted, int.truncate(j + 1u64))
     }
+    for j in 120u64 .. 185u64 {
+        list.push(mut admitted, int.truncate(j + 1u64))
+    }
     let saved = history_claim_saved(admitted)
-    for edit in 0u64 .. 122u64 {
-        let readback_matches = lean_diff_claim_observation(candidate, saved, edit)
+    let Some(origin) = history_claim_saved_origin(admitted, 120u64) else {
+        return Error(())
+    }
+    for edit in 0u64 .. 125u64 {
+        let readback_matches = lean_diff_claim_observation(candidate, saved, origin, edit)
         if readback_matches {
             string.push(mut text_out, "true\n")
         } else {

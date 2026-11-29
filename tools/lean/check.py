@@ -34,10 +34,10 @@ TARGETS = {
         'OMap(head: root(m))', 'OMap(head: None)', 'OMapProofs',
     ),
     'Register': (
-        'store@1/store', 'core/programs/store/store-register.hirsel',
+        'store@1/history', 'core/programs/store/history-register.hirsel',
         ('history_claim_same',),
-        'list.slice(candidate, 112, list.len(candidate)) {\n        return false',
-        'list.slice(candidate, 112, list.len(candidate)) {\n        return true',
+        'Some(_) => base_len + ORIGIN_FRAME_BYTES,',
+        'Some(_) => base_len,',
         'RegisterProofs',
     ),
 }
@@ -85,7 +85,7 @@ def check_axioms(output):
         if 'depends on axioms' in line or 'does not depend on any axioms' in line:
             print(line)
     for theorem in ('terminal_never_changes', 'start_issues_next', 'snapshot_history',
-                    'claim_rejects_different_length'):
+                    'claim_rejects_different_length', 'claim_rejects_different_origin_length'):
         if not re.search(rf"'[\w.]*\b{theorem}' (depends on axioms|does not depend on any axioms)",
                          output):
             raise RuntimeError(f'no axiom audit for {theorem}')
@@ -170,13 +170,13 @@ def differential(evaluator, inputs, work, project):
     traces = copy.deepcopy(inputs)
     for package, module, file in (
         ('runner', 'triggers', 'diff_traces.hirsel'),
-        ('store', 'store', 'register.hirsel'),
+        ('store', 'history', 'register.hirsel'),
         ('runner', 'lean_diff', 'omap.hirsel'),
     ):
         add_source(traces, package, module, HERE / 'diff' / file)
     path = manifest(work / 'diff.json', traces)
     entries = ('runner@1/triggers/diff_main', 'runner@1/lean_diff/lean_diff_omap',
-               'store@1/store/lean_diff_register')
+               'store@1/history/lean_diff_register')
     requests = ''.join(json.dumps(dict(manifest=str(path), entry=entry, instructions=20_000_000_000))
                        + '\n' for entry in entries)
     output = run(evaluator, directory=work, stdin=requests).stdout
@@ -187,8 +187,10 @@ def differential(evaluator, inputs, work, project):
     for entry, observation in zip(entries, observations):
         if observation.get('outcome') != dict(kind='returned', values=[1]):
             errors.append(f'{entry}: {observation.get("outcome", observation)}')
+        if not observation.get('stdout'):
+            errors.append(f'{entry}: missing evaluator stdout')
     bins = project / '.lake/build/bin'
-    if 'stdout' in observations[0]:
+    if observations[0].get('stdout'):
         trigger_text = bytes(observations[0]['stdout']).decode()
         if len(re.findall(r'^trace ', trigger_text, re.M)) != 240:
             errors.append('expected 240 trigger traces')
@@ -200,13 +202,17 @@ def differential(evaluator, inputs, work, project):
                 errors.append(result.stdout.strip())
             else:
                 print(result.stdout.strip(), flush=True)
-    for which, observation, size in zip(('omap', 'register'), observations[1:], (65, 122)):
-        if 'stdout' not in observation:
+    for which, observation, size in zip(('omap', 'register'), observations[1:], (65, 125)):
+        if not observation.get('stdout'):
             continue
         report = bytes(observation['stdout']).decode()
         generated = run(bins / 'diffprojections', which, directory=work).stdout
         if len(report.splitlines()) != size or report != generated:
             errors.append(f'{which}: generated observations disagree with the evaluator')
+        elif which == 'register' and report.splitlines() != (
+            ['false'] * 120 + ['true', 'false', 'true', 'false', 'false']
+        ):
+            errors.append('register: expected only the two unedited observations to match')
         else:
             print(f'{which} {size} observations agree', flush=True)
     for error in errors:
@@ -223,8 +229,7 @@ def main():
     args = parser.parse_args()
     lake = shutil.which('lake')
     if not lake or not shutil.which('lean'):
-        print('Lean proofs skipped. Install Lean and Lake for the version in tools/lean/lean-toolchain.')
-        return
+        parser.error('install Lean and Lake for the version in tools/lean/lean-toolchain')
     scratch = args.scratch.resolve()
     if scratch.is_relative_to(ROOT):
         parser.error('the Lake cache must be outside the repository')

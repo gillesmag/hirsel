@@ -53,8 +53,9 @@ impl Fx<'_, '_> {
                     None => String::new(),
                 };
                 if s.kind(value) == K::Match {
-                    let m = self.match_expr(value, ind + 2)?;
-                    writeln!(out, "{p}{kw} {pat_s}{ty_s} := {m}").unwrap();
+                    let (m, effectful) = self.match_expr(value, ind + 2)?;
+                    let bind = if effectful { "←" } else { ":=" };
+                    writeln!(out, "{p}{kw} {pat_s}{ty_s} {bind} {m}").unwrap();
                     return Ok(());
                 }
                 let v = self.expr(value)?;
@@ -303,20 +304,27 @@ impl Fx<'_, '_> {
     }
 
     /// A `match` value; arms one per line at `arm_ind`.
-    pub(super) fn match_expr(&mut self, n: NodeId, arm_ind: usize) -> R<String> {
+    pub(super) fn match_expr(&mut self, n: NodeId, arm_ind: usize) -> R<(String, bool)> {
         let s = self.s;
         let kids = s.kids(n);
         let sc = self.scrutinee(kids[0])?;
-        let mut out = format!("match {sc} with");
+        let mut arms = Vec::new();
         for &arm in &kids[1..] {
             let pat = self.pattern(s.kid(arm, 0)?)?;
             let v = self.block_value(s.kid(arm, 1)?)?;
-            if v.contains('←') {
-                bail!("{}: an effect inside a `match` value", self.f.name);
-            }
-            write!(out, "\n{}| {pat} => {v}", pad(arm_ind)).unwrap();
+            arms.push((pat, v));
         }
-        Ok(out)
+        let effectful = arms.iter().any(|(_, v)| v.contains('←'));
+        let mut out = format!("match {sc} with");
+        for (pat, v) in arms {
+            let branch = if effectful {
+                format!("do pure {}", atom(v))
+            } else {
+                v
+            };
+            write!(out, "\n{}| {pat} => {branch}", pad(arm_ind)).unwrap();
+        }
+        Ok((out, effectful))
     }
 
     /// `while let P = e { body }`: a fuel-bounded `Hirsel.loop` over the one local it updates.

@@ -42,6 +42,9 @@ theorem start_issues_next (p : Pending) (rev : Bytes) (tx tx' : T) (a : Attempt)
   simp only [start, read, stored, Tables.handle, copy_bytes, run_bind, run_info, run_fetch, run_pure] at h
   rcases hr : tx.data.rows.get p.id with _ | row <;> simp [hr] at h
   refine ⟨row, rfl, ?_⟩
+  by_cases origin : (p.id.store_hi ≠ tx.info.id.store.hi ∨
+      p.id.store_lo ≠ tx.info.id.store.lo) ∨ p.id.branch ≠ tx.info.id.branch <;>
+    simp [origin] at h
   by_cases h1 : tx.info.at < row.due <;> simp [h1] at h
   by_cases h2 : row.cancel = true ∨ parked row.state = true <;> simp [h2] at h
   by_cases h3 : revision_mismatch row rev = true <;> simp [h3] at h
@@ -170,7 +173,9 @@ theorem request_cancel_rewrites (id : Id) (tx tx' : T) r
   run_simp
   rcases hf : tx.data.rows.get id with _ | row <;> simp [hf] at h
   · obtain ⟨rfl, rfl⟩ := h; exact .rfl' _
-  · obtain ⟨rfl, rfl⟩ := h; exact Rewrites.put hf
+  · split_run
+    all_goals (cases h)
+    all_goals first | exact .rfl' _ | exact Rewrites.put hf
 
 /-- The probe loop keeps the proposed version and leaves the store unchanged. -/
 theorem allocate_id_fresh {A : Type} (e : Entries) (tg : Entry A) (tx tx' : T) r

@@ -123,6 +123,13 @@ impl<'a, 'm> Fx<'a, 'm> {
 
     pub(super) fn path(&self, n: NodeId) -> R<String> {
         let text = self.s.text(n);
+        let mut instructions = self.join.at(self.s.span(n));
+        if let Some(Inst::Const { result, bits }) = instructions.next()
+            && instructions.next().is_none()
+            && let Some((false, width)) = self.join.body.values[result.index()].int()
+        {
+            return Ok(format!("({bits} : UInt{width})"));
+        }
         let segs: Vec<&str> = text.split('.').collect();
         let head = segs[0];
         let mut out = if Some(head) == self.state_param() {

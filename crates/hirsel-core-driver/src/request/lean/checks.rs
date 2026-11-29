@@ -77,6 +77,7 @@ fn allowed(inst: &Inst) -> bool {
             | Inst::SetCase { .. }
             | Inst::Drop { .. }
             | Inst::Step { .. }
+            | Inst::LoopIteration
             | Inst::StackCheck { .. }
             | Inst::Share { .. }
             | Inst::BuiltinUse { .. }
@@ -140,7 +141,7 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
                 Callee::Indirect(_) | Callee::PackExport(_) => {
                     stats.refused.push(format!("{name}: indirect call at {at}"))
                 }
-                Callee::Runtime(op) if !pure_runtime(op) => stats
+                Callee::Runtime(op) if !modelled_runtime(op) => stats
                     .refused
                     .push(format!("{name}: runtime operation {op:?} at {at}")),
                 _ => {}

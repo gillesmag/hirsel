@@ -177,9 +177,9 @@ fn balanced_inside(s: &str) -> bool {
     true
 }
 
-/// Runtime operations an extracted body may reach: pure, total, no host effect.
-fn pure_runtime(op: &RtOp) -> bool {
-    matches!(op, RtOp::CompareBytes)
+/// Byte comparison and resource accounting on the successful-run projection.
+fn modelled_runtime(op: &RtOp) -> bool {
+    matches!(op, RtOp::CompareBytes | RtOp::WorkSteps)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -873,7 +873,11 @@ fn emit_fn(fx: &mut Fx, out: &mut String) -> R<()> {
                 let e = s.kid(*e, 0)?;
                 writeln!(out, "{sig} : {t} :=").unwrap();
                 let v = if s.kind(e) == K::Match {
-                    fx.match_expr(e, 2)?
+                    let (value, effectful) = fx.match_expr(e, 2)?;
+                    if effectful {
+                        bail!("{}: effect in a pure match value", f.name);
+                    }
+                    value
                 } else {
                     fx.expr(e)?
                 };
