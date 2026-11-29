@@ -1,4 +1,4 @@
-"""Record a served call on Cranelift and replay its tape on LLVM."""
+"""Record a Runner witness on Cranelift and replay its tape on LLVM."""
 
 import argparse
 import json
@@ -35,7 +35,8 @@ def prepare(work):
 def replay(compiler, package, inputs, tape, work, *, diagnose=False):
     flags = ["--diagnose"] if diagnose else []
     completed = subprocess.run([
-        compiler, "tape", "replay", package, *inputs, "--tape", tape, "--backend", "llvm",
+        compiler, "tape", "replay", *([package] if package else []), *inputs,
+        "--tape", tape, "--backend", "llvm",
         *flags,
     ], cwd=work, capture_output=True, text=True)
     verdicts = [line for line in completed.stderr.splitlines() if line.startswith("replay: ")]
@@ -76,15 +77,74 @@ def check(compiler, runtime, work):
     return result
 
 
+def runner_events(compiler, runtime, work):
+    from store_tests import runner_inputs
+
+    work.mkdir(parents=True, exist_ok=True)
+    source = ROOT / "core/programs/runner/runner-event-publication-law.hirsel"
+    candidate = work / source.name
+    manifest = runner_inputs(ROOT)
+    for package in manifest["packages"]:
+        for entry in package["sources"]:
+            if Path(entry["file"]) == source:
+                entry["file"] = str(candidate)
+    inputs_file = work / "inputs.json"
+    inputs_file.write_text(json.dumps(manifest))
+    inputs = ["--inputs", inputs_file, "--entry", "runner@1/runner/runner_event_witness",
+              "--source-core", "--source-std", "--runtime", runtime,
+              "--cc", ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang",
+              "--store", work / "cas", "--set", "build.root_limit=1073741824"]
+    original = source.read_text()
+    candidate.write_text(original)
+    command = [compiler, "run", *inputs, "--backend", "cranelift", "--grant", "Stdout",
+               "--grant", "Tasks"]
+    tape = work / "events.tape"
+
+    def record(path):
+        run = subprocess.run([*command, "--record", path], cwd=work, capture_output=True)
+        if run.returncode or b"record: truncated" in run.stderr:
+            raise ValueError("recording failed: " + run.stderr.decode(errors="replace"))
+        if run.stdout[:8] != (651).to_bytes(8, "little") or len(run.stdout) <= 8:
+            raise ValueError("missing timed-out disconnect row or Runner transcript")
+        return run.stdout
+
+    transcript = record(tape)
+    if record(work / "repeat.tape") != transcript:
+        raise ValueError("fixed-seed Runner transcripts differ")
+    result = replay(compiler, None, inputs, tape, work)
+    if result["status"] != "clean":
+        result["status"] = "failed"
+        return result
+    result["transcript_bytes"] = len(transcript)
+    hook_write = "stdout.write_bytes(out, encoded_u64(int.widen(timed_row)))"
+    hook_line = original[:original.index(hook_write)].count("\n") + 1
+    for name, old, new in [
+        ("payload", "WITNESS_PAYLOAD: u8 = 65u8", "WITNESS_PAYLOAD: u8 = 66u8"),
+        ("close_reason", "WITNESS_TIMEOUT: CloseCause = TimedOut", "WITNESS_TIMEOUT: CloseCause = PeerLost"),
+    ]:
+        if original.count(old) != 1:
+            raise ValueError(f"missing unique {name} control")
+        candidate.write_text(original.replace(old, new))
+        control = replay(compiler, None, inputs, tape, work, diagnose=True)
+        result[name] = control
+        if control["exit"] != 1 or not any(
+                line.startswith("replay: Diverged(Arg) at ") and f"{candidate.name}:{hook_line}:" in line
+                for line in control["verdicts"]):
+            result["status"] = "failed"
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("work", type=Path)
     parser.add_argument("receipt", type=Path)
+    parser.add_argument("--runner-events", action="store_true")
     args = parser.parse_args()
     try:
-        result = check(args.compiler.resolve(), args.runtime.resolve(), args.work.resolve())
+        law = runner_events if args.runner_events else check
+        result = law(args.compiler.resolve(), args.runtime.resolve(), args.work.resolve())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         result = {"status": "failed", "reason": str(error)}
         print(f"second witness: {error}", file=sys.stderr)

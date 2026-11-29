@@ -129,6 +129,8 @@ if (( ${#law_filter[@]} == 0 )); then
   phase=second-witness
   python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[2]}" \
     "$scratch/second-witness" "$run/second-witness.jsonl" || status=$?
+  python3 core/tools/vopr_second_witness.py "${paths[0]}" "${paths[2]}" \
+    "$scratch/runner-events-witness" "$run/runner-events-witness.jsonl" --runner-events || status=$?
 fi
 
 cd "$scratch"

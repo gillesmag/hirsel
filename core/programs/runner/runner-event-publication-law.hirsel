@@ -274,3 +274,277 @@ fn encoded_u64(value: u64) -> Bytes {
     std.codec.put_u64(value, mut raw)
     take raw
 }
+
+// The disconnect hook records both the last emitted payload and its close cause.
+const WITNESS_PAYLOAD: u8 = 65u8
+
+const WITNESS_TIMEOUT: CloseCause = TimedOut
+
+fn witness_connect(mut tx: store.Tx, h: SseLawTables, who: Caller, id: SessionId) -> Result[(),
+    ConnectRefusal] {
+    result.unwrap(store.put(mut tx, h.option_rows, int.narrow(id.version), Some(0u32)))
+    if who.subject != b"A" {
+        return Error(Denied)
+    }
+    Ok(())
+}
+
+fn witness_disconnect(mut tx: store.Tx, h: SseLawTables, who: Caller, id: SessionId,
+    cause: CloseCause) -> Result[(), store.Error] {
+    let payload = option.unwrap(option.unwrap(store.fetch(tx, h.option_rows, 100u32)?))
+    let tag = match cause {
+        TimedOut => 1u32,
+        Clean => 2u32,
+        Orphaned => 3u32,
+        _ => 4u32
+    }
+    store.put(mut tx, h.option_rows, int.narrow(id.version), Some(payload * 10u32 + tag))
+}
+
+fn witness_admit(tx: store.Tx, h: SseLawTables, who: Caller, take _topic: ()) -> Result[Access[()],
+    Capacity] {
+    if who.subject != b"A" || result.unwrap(store.fetch(tx, h.unit_rows, 0u32)) != Some(()) {
+        return Ok(Deny)
+    }
+    Ok(Allow(table_answer("option", h.option_rows, Included(100u32), Included(100u32))?))
+}
+
+fn witness_feed() -> Feed[SseLawTables, (), (), u8] {
+    feed(code.describe(witness_admit), std.codec.of_u8())
+}
+
+fn witness_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    on_connect(mut r, code.describe(witness_connect), 65536u64, DEFAULT_STEPS)?
+    on_disconnect(mut r, code.describe(witness_disconnect), 65536u64, DEFAULT_STEPS)?
+    let views = sse_law_views()
+    let key = feed_key(witness_feed(), views) ?=> |_| Bounds
+    event(mut r, witness_feed(), take views, 65536u64, DEFAULT_STEPS)?
+    bind(mut r, HttpBinding(op: "occurrences", method: Get, path: "/occurrences", entry: take key,
+        fields: list.new(), mode: Subscribe, ok_status: 200u16, error_status: 422u16,
+        body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
+}
+
+fn witness_emit(mut tx: store.Tx, h: SseLawTables) -> Result[(Bytes, EventTail), Bytes] {
+    let (_, take tail) = event_attempt(mut tx, draft_law_directory(witness_feed()), EventLimits(
+        count: 2u32, byte_count: 8192u64), scoped fn(mut root: EventTx) -> Result[(), ()] {
+        rollback_events_on_error(mut root, scoped fn(mut child: EventTx) -> Result[(), ()] {
+            with_rows(mut child, scoped fn(mut rows: store.Tx) {
+                result.unwrap(store.put(mut rows, h.option_rows, 100u32, Some(int.widen(
+                    WITNESS_PAYLOAD))))
+            })
+            result.unwrap(emit(mut child, witness_feed(), (), WITNESS_PAYLOAD))
+            Ok(())
+        })
+    }) ?=> |_| b"aborted"
+    Ok((b"committed", take tail))
+}
+
+type WitnessRows: codec {
+    ids: List[SessionId],
+    rows: List[(u32, Option[u32])],
+    reply: Bytes,
+    gap: u64,
+    ws: List[Bytes],
+    sse: List[Bytes]
+}
+
+fn witness_network(take job: SseLawProvider) waits {
+    let SseLawProvider(port: take port, clock) = take job
+    let mut plan = std.sim.world.plan(3791u64)
+    let _ = std.sim.net.serve(std.sim.net.new(std.sim.net.defaults()), mut plan, clock, take port)
+}
+
+// Retain the retry directive and any heartbeat bytes preceding this event.
+fn witness_sse(mut client: std.http_client.Connection) -> Bytes waits {
+    let mut raw: Bytes = list.with_capacity(4096u64)
+    let mut offset = 0u64
+    loop {
+        if result.unwrap(std.http_client.read(mut client, mut raw)) == 0u64 {
+            fail("witness SSE ended early")
+        }
+        let end = list.len(raw)
+        if end >= offset + 2u64 && list.slice(raw, end - 2u64, end) == b"\n\n" {
+            if list.slice(raw, offset, end) != b"retry: 1000\n\n" && list.slice(raw, offset, end) !=
+                b":\n\n" {
+                return take raw
+            }
+            offset = end
+        }
+    }
+}
+
+fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
+    let seed = 3791u64
+    let (world, c) = std.sim.world.new(seed, 0u64, 1000u64)
+    let r = provide.random(std.sim.world.initial_seed(world))
+    let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let (n, server_port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take server_port,
+        clock: c), witness_network)
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    let place = code.describe(witness_place)
+    let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
+    let mut d = result.unwrap(store.declare(db, Migrate))
+    let h = result.unwrap(sse_law_schema(mut d))
+    let mut stage = result.unwrap(store.finish_migration(db, take d))
+    result.unwrap(stage_session_table(reg, mut stage, list.new()))
+    result.unwrap(store.install_activation(mut db, take stage))
+    let Committed(_) = result.unwrap(store.run(mut db, None, h.unit_rows, fn(mut tx, t) -> Result[
+        (), store.Error] {
+        store.put(mut tx, t, 0u32, ())
+    })) else {
+        fail("witness ACL")
+    }
+    let handles: Arc[SseLawTables] = arc.new(clone(h))
+    let Some(hooks) = view reg.lifecycle else {
+        fail("witness hooks")
+    }
+    let caller = store.Caller(issuer: 7u8, subject: b"A")
+    let mut ids: List[SessionId] = list.new()
+    for who in[b"denied", b"A", b"A", b"A"] {
+        let body = OpenSessionBody(handles: arc.share(handles), hooks: arc.share(hooks), debt: Some(
+            result.unwrap(session_table(db))), caller: store.Caller(issuer: 7u8, subject: clone(
+            who)))
+        let admission: store.Outcome[SessionId, SessionFailure] = result.unwrap(store.run(mut db,
+            Some(DEFAULT_STEPS), take body, admit_session))
+        match take admission {
+            Aborted(store.Undone(value: Denied, ..)) if who != b"A" => (),
+            Committed(done) if who == b"A" => {
+                result.unwrap(store.durable(mut db, done.ticket))
+                list.push(mut ids, done.value)
+            },
+            _ => fail("witness admission"),
+        }
+    }
+    let Mailbox(to: take pub_in, from: take waiting, rounds: take rounds) = result.unwrap(mailbox(
+        16u64))
+    let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(place,
+        HTTP_LAW_PLACE_BYTES), n_place: HTTP_LAW_PLACE_BYTES, staging: 1048576u64, h: arc.share(
+        handles), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(
+        db)), from: take waiting, rounds: take rounds, ready: take ready), publish)
+    if let Ok(None) = channel.receive(started) {} else {
+        fail("witness publisher startup")
+    }
+    let (addr, take stop, take server) = sse_law_start_place(pub_in, n, c, r, tasks, 65536u64,
+        60000u64, place)
+    let mut sse = sse_law_dial(n, c, addr, "/occurrences", false)
+    result.unwrap(std.http_client.finish_request(mut sse, 65536u64))
+    let mut events: List[Bytes] = list.new()
+    list.push(mut events, witness_sse(mut sse))
+    let (network, port) = provide.net(bytes 4096u64)
+    let (to, writes): (Sender[StagedSocket], Receiver[StagedSocket]) = channel.new(1u64)
+    let (commands, next): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let recorder = task.spawn(tasks, bytes 65536u64, StagedRecorder(port: take port,
+        next: take next, clock: c, writes: take to), staged_record)
+    let mut socket = staged_open_socket(network, commands)
+    let mut packets: List[Bytes] = list.new()
+    let mut peer = option.unwrap(staged_subscribe_to(pub_in, tasks, c, r, SubscriptionInput(
+        grants: None, room: None, key: clone(reg.t.rows[0u64].key), arg: list.new(), caller: clone(
+        caller)), None))
+    let _ = staged_receive(mut peer, mut socket, commands)
+    list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
+    for _ in 0u64 .. 8u64 {
+        result.unwrap(channel.try_send(peer.to, wire_event(CreditWake)))
+    }
+    let stream = store.StreamKey(caller, id: store.StreamId(t: store.keyed_time(db), n: seed))
+    let Admitted(take token) = result.unwrap(store.admit(mut db, stream, 0u64, store.request_digest(
+        b"emit", b""))) else {
+        fail("witness call admission")
+    }
+    let CommittedOutput(saved, Some(take tail)) = result.unwrap(store.serve_with_output(mut db,
+        take token, store.Plan(n_e: 131072u64, s_e: DEFAULT_STEPS, reply_max: 32u64), h,
+        witness_emit)) else {
+        fail("witness event commit")
+    }
+    result.unwrap(store.durable(mut db, saved.ticket))
+    result.unwrap(channel.send(pub_in, PubIn(e: EventReleased(box.new(EventBoundary(
+        image: store.snapshot(db), tail: take tail, answers: list.new()))))))
+    list.push(mut events, witness_sse(mut sse))
+    for _ in 0u64 .. 8u64 {
+        if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
+            fail("witness writer queue")
+        }
+    }
+    result.unwrap(channel.send(pub_in, PubIn(e: Drained)))
+    let Ok(WireEvent(e: FromRunner(take notice))) = channel.receive(peer.inbox) else {
+        fail("witness gap")
+    }
+    result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
+    let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
+    let gap = match frame {
+        Reset(at, _, _) => at,
+        _ => fail("witness writer missed reset")
+    }
+    let outbound = result.unwrap(std.wsock.outbound(Server, wire_defaults(0u64).socket, None))
+    let packet = result.unwrap(encode_published_frame(outbound, frame, peer.work.state.packing))
+    result.unwrap(channel.send(commands, ()))
+    if result.unwrap(host.send_pair(mut socket, packet, b"", Never)) != list.len(packet) {
+        fail("partial reset")
+    }
+    list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
+    wire_sent(mut peer.owner, mut peer.work)
+    let Committed(revoked) = result.unwrap(store.run(mut db, None, h.unit_rows, fn(mut tx, t) ->
+        Result[(), store.Error] {
+        let _ = store.delete(mut tx, t, 0u32)?;
+        Ok(())
+    })) else {
+        fail("witness revoke")
+    }
+    result.unwrap(store.durable(mut db, revoked.ticket))
+    result.unwrap(channel.send(pub_in, PubIn(e: Released(Release(version: Some(
+        store.main_commit_version(db)), snapshot: Some(store.snapshot(db)), answers: list.new())))))
+    list.push(mut events, witness_sse(mut sse))
+    std.http_client.close(take sse)
+    result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take server)))
+    result.unwrap(channel.send(pub_in, PubIn(e: Halt)))
+    result.unwrap(task.join(take publishing))
+    drop(take commands)
+    result.unwrap(task.join(take recorder))
+    let hook: DisconnectHook[SseLawTables] = option.unwrap(clone(hooks.disconnect))
+    let (send, waiting_timeout): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Error(Empty) = channel.receive_until(waiting_timeout, At(c, host.mono_ns(c) +
+        1000000u64)) {} else {
+        fail("witness timeout")
+    }
+    let timed = result.unwrap(run_session_cleanup(mut db, handles, hook, ids[0u64],
+        WITNESS_TIMEOUT))
+    result.unwrap(store.durable(mut db, timed))
+    let clean = result.unwrap(run_session_cleanup(mut db, handles, hook, ids[1u64], Clean))
+    result.unwrap(store.durable(mut db, clean))
+    result.unwrap(recover_sessions(mut db, reg, handles))
+    let reader = result.unwrap(store.reader(db, 0u64))
+    // This first output depends only on the disconnect hook's committed row.
+    // Both negative controls must disagree here, before any wire transcript.
+    let timed_row = option.unwrap(option.unwrap(result.unwrap(store.get(reader, store.snapshot(db),
+        h.option_rows, int.narrow(ids[0u64].version)))))
+    result.unwrap(stdout.write_bytes(out, encoded_u64(int.widen(timed_row))))
+    let mut scan = result.unwrap(store.scan(reader, store.snapshot(db), h.option_rows, Unbounded,
+        Unbounded))
+    let mut rows: List[(u32, Option[u32])] = list.new()
+    while let Some(take row) = result.unwrap(store.next(reader, mut scan)) {
+        list.push(mut rows, take row)
+    }
+    result.unwrap(store.close(take db))
+    drop(take n)
+    result.unwrap(task.join(take serving_net))
+    drop(take c)
+    drop(take send)
+    let mut driver = take driving
+    task.cancel(mut driver)
+    let _ = task.join(take driver)
+    WitnessRows(ids: take ids, rows: take rows, reply: clone(saved.reply), gap, ws: take packets,
+        sse: take events)
+}
+
+pub fn runner_event_witness(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let transcript = witness_trial(tasks, out)
+    let codec: std.codec.Codec[WitnessRows] = std.codec.of()
+    let mut bytes_out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, transcript, mut bytes_out))
+    result.unwrap(stdout.write_bytes(out, bytes_out))
+    Ok(())
+}
