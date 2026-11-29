@@ -629,12 +629,6 @@ impl Scheduler {
         crate::task_heap::idle_wait(timeout, self.stacks.has_warm_kept() || !self.warm.is_null())
     }
 
-    fn release_net_idle(&mut self) {
-        release_idle(self);
-        self.stacks.cool_kept();
-        self.cool_warm();
-    }
-
     /// Record a serial dispatch: until the next network idle, the task's
     /// stack may grow below wherever it parks.
     ///
@@ -702,7 +696,10 @@ impl Scheduler {
     /// stack returns its park deadline instead of parking here: the caller
     /// leaves the dispatcher and [`Scheduler::after_idle_park`] runs when the
     /// Unit is next entered.
-    fn idle(&mut self, vacate: bool) -> Option<Option<u64>> {
+    ///
+    /// # Safety
+    /// The idle dispatcher has exclusive custody of the pinned root and its heap.
+    unsafe fn idle(&mut self, root: *mut Task, vacate: bool) -> Option<Option<u64>> {
         if hirsel_rt_kernel::run_stop::is_ended()
             || self.readies.has_pending()
             || !self.cancels.is_empty()
@@ -742,7 +739,8 @@ impl Scheduler {
                     self.poll_net(timeout);
                     release.is_some_and(HostDeadline::expired)
                 } else {
-                    release_idle(self);
+                    // SAFETY: the serial dispatcher is about to park.
+                    unsafe { release_idle(self, root) };
                     std::thread::park_timeout(HostDeadline(deadline).remaining());
                     false
                 }
@@ -753,7 +751,8 @@ impl Scheduler {
                     self.poll_net(timeout);
                     release.is_some_and(HostDeadline::expired)
                 } else {
-                    release_idle(self);
+                    // SAFETY: the serial dispatcher is about to park.
+                    unsafe { release_idle(self, root) };
                     std::thread::park();
                     false
                 }
@@ -761,7 +760,8 @@ impl Scheduler {
         };
         self.active();
         if release && !self.readies.has_pending() {
-            self.release_net_idle();
+            // SAFETY: no task has resumed since the dispatcher entered idle.
+            unsafe { self.release_net_idle(root) };
         }
         None
     }
@@ -2801,13 +2801,13 @@ impl RunPtr {
                     let task = run.pop();
                     if task.is_null() {
                         if release.is_some_and(HostDeadline::expired) {
-                            run.release_net_idle();
+                            run.release_net_idle(root);
                         }
                         if !wait_for_net {
                             if run.share_heap {
                                 trim_run_heap(root);
                             }
-                            if let Some(deadline) = run.idle(resume.is_some())
+                            if let Some(deadline) = run.idle(root, resume.is_some())
                                 && let Some(resume) = &mut resume
                             {
                                 **resume = Resume::Idle;

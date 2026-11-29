@@ -327,10 +327,28 @@ pub(super) unsafe fn recycle_ended(run: *mut Scheduler, task: *mut Task) {
     }
 }
 
-/// Return what ended tasks left resident: retained task-heap pages and this
-/// run's surplus stacks.
-pub(super) fn release_idle(run: *mut Scheduler) {
+/// Return the root heap's empty size-class spares, detached pages and surplus stacks.
+///
+/// # Safety
+/// The idle dispatcher has exclusive custody of the pinned root and its heap.
+pub(super) unsafe fn release_idle(run: &mut Scheduler, root: *mut Task) {
+    // SAFETY: the root context stays live and no task runs during idle release.
+    unsafe {
+        if let Some(heap) = (*(*root).running.context).existing_heap() {
+            heap.release_spares();
+        }
+    }
     hirsel_rt_kernel::task_heap::purge();
-    // SAFETY: the run pins its stock and only this OS thread uses it.
-    unsafe { (*run).stacks.release() };
+    run.stacks.release();
+}
+
+impl Scheduler {
+    /// # Safety
+    /// The idle dispatcher has exclusive custody of the pinned root and its heap.
+    pub(super) unsafe fn release_net_idle(&mut self, root: *mut Task) {
+        // SAFETY: this is the dispatcher's idle release.
+        unsafe { release_idle(self, root) };
+        self.stacks.cool_kept();
+        self.cool_warm();
+    }
 }

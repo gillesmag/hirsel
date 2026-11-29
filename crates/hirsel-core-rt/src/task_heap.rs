@@ -660,11 +660,34 @@ mod tests {
         assert_eq!(count_resident(&pages), SLABS);
         free(second);
 
-        // SAFETY: the test is the sole custodian. The dispatcher trims the
-        // attached class spare, then the idle worker purges detached slabs.
+        // Also cover a small class that never spread beyond its header page.
+        let small = || {
+            block::admit_storage(payer, Some(8)).unwrap();
+            hirsel_rt_kernel::task_heap::allocation::allocate(
+                &context,
+                payer,
+                8,
+                8,
+                block::PLAIN,
+                false,
+            )
+        };
+        let slot = small();
+        let header = slot.with_addr(NonZeroUsize::new(slot.addr().get() & !(SLAB - 1)).unwrap());
+        // SAFETY: the test owns this admitted slot.
+        unsafe { block::free_in(&context, slot, 8) };
+        assert_eq!(count_resident(&[header]), 1);
+
+        // SAFETY: the test has custody across both idle boundaries.
         unsafe { heap.trim() };
+        assert_eq!(count_resident(&[header]), 1);
+        unsafe { heap.release_spares() };
         purge();
         assert_eq!(count_resident(&pages), 0);
+        assert_eq!(count_resident(&[header]), 0, "idle class spare");
+        let slot = small();
+        // SAFETY: the class can allocate and release again after idle.
+        unsafe { block::free_in(&context, slot, 8) };
     }
 
     fn proc_maps_count() -> usize {

@@ -28,3 +28,33 @@ pub fn purge() {
         }
     }
 }
+
+impl Heap {
+    /// Return attached size-class spares when the worker releases its idle caches.
+    ///
+    /// # Safety
+    /// The caller has exclusive context custody. The heap is open.
+    pub unsafe fn release_spares(&self) {
+        // SAFETY: only this custodian consumes returns or changes the head lists.
+        unsafe { self.collect_returns() };
+        let mut local = Local(self);
+        let Some(state) = local.pages() else {
+            return;
+        };
+        for kind in 0..NATIVE_KINDS {
+            for bin in 0..SLAB_BINS {
+                // SAFETY: an empty head has no outstanding slots, including
+                // foreign returns. Detach it from both lists before disposal.
+                unsafe {
+                    if let Some(page) = state.heads[kind][bin]
+                        && (*page.as_ref().slots.get()).live == 0
+                    {
+                        release::unlist(state, page);
+                        state.unlink(page, Page::class(page));
+                        Page::dispose(page);
+                    }
+                }
+            }
+        }
+    }
+}
