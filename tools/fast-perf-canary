@@ -89,7 +89,8 @@ def launch_prebuild(root, slot, sha, target, deadline):
 
 
 def schedule_followup(deadline, nonce):
-    command(['systemd-run', '--user', '--quiet', f'--unit={SERVICE}-continue-{nonce}',
+    # The timer is ordered after this service, so waiting for its start job would deadlock the run.
+    command(['systemd-run', '--user', '--quiet', '--no-block', f'--unit={SERVICE}-continue-{nonce}',
              '--on-active=2s', f'--timer-property=After={SERVICE}.service',
              'systemctl', '--user', 'start', '--no-block', f'{SERVICE}-pending.service'],
             deadline, check=False)
