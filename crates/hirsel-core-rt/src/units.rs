@@ -205,6 +205,16 @@ pub(crate) struct Unit {
     stackful: Cell<bool>,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
+// PACK-18: the plan charges every Unit this record, parked or not. Test,
+// observation and sanitizer builds add their own fields to it.
+#[cfg(not(any(
+    test,
+    feature = "testing",
+    feature = "charge-observation",
+    feature = "sanitizer-asan",
+    feature = "sanitizer-tsan"
+)))]
+const _: () = assert!(size_of::<Unit>() <= 256);
 impl Unit {
     // Only the worker running this Unit borrows its owner. A pool launch joins
     // its workers before dropping its executions, and retirement clears the slot.

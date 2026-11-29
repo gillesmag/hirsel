@@ -1093,7 +1093,8 @@ back; the Unit then returns the turn's stack to the stock before it is marked pa
 and a wake starts its next turn on whichever stock stack the waking worker takes. A
 Unit keeps its turn's stack across a wait only while one of its tasks still holds a
 stack of its own, while it waits inside a host call, or when it is a root Unit. The
-plan charges a Unit its record and its run's heap state, and no stack.
+plan charges a Unit its record and its run's heap state, and no stack. The record is
+at most 256 bytes, which the runtime asserts when it is compiled.
 
 The stock holds one spare stack per worker and the stacks the pool's retention
 allowance keeps. A stack's guard page is installed when the stack is mapped and
