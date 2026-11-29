@@ -112,12 +112,12 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         crate::cli::Action::Invoke(invocation) => invocation,
     };
     match invocation {
-        Invocation::Version(request) => {
-            conclude(Outcome::Exit(crate::operator_cli::upgrade::version(request)))
-        }
-        Invocation::Upgrade(request) => {
-            conclude(Outcome::Exit(crate::operator_cli::upgrade::upgrade(request)))
-        }
+        Invocation::Version(request) => conclude(Outcome::Exit(
+            crate::operator_cli::upgrade::version(request),
+        )),
+        Invocation::Upgrade(request) => conclude(Outcome::Exit(
+            crate::operator_cli::upgrade::upgrade(request),
+        )),
         Invocation::SettingsDescribe(request) => {
             match request.positional.as_deref() {
                 None => {

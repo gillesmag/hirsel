@@ -1,12 +1,25 @@
 //! The capped module worker receives its host's typed export selection on stdin.
 use super::{CheckRequest, Driver, Meter, NativeOptions, Outcome, conclude, output};
 use hirsel_core_ids::module_build::{ExportSelection, ModuleBuild};
+use hirsel_core_layout::OutputKind;
 use std::io::{self, BufRead};
 
 pub(super) const STORE_RETAIN_WORKER: &str = "--emit-store-retain-objects";
 
 fn store_retain_worker() -> bool {
     std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(STORE_RETAIN_WORKER))
+}
+
+/// The product kind a target must admit for this request. The Store retain
+/// worker takes the module request path, but it emits objects for a linked
+/// host executable rather than a PACK-3 module, so its target admits it as
+/// an executable (PACK-5 leaves standalone executables unchanged).
+pub(super) fn admitted_kind(output: OutputKind) -> OutputKind {
+    if store_retain_worker() {
+        OutputKind::Executable
+    } else {
+        output
+    }
 }
 
 pub(super) fn exports() -> io::Result<Vec<ExportSelection>> {

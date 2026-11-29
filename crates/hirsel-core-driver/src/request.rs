@@ -89,7 +89,7 @@ fn run_compiler_request(
         crate::TestCache::default_root(),
         command,
     )?;
-    output::validate_target_and_flags(command, output_kind, &flags)?;
+    output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
     let CompilerFlags {
         compiler_args,
         libraries,
