@@ -5,6 +5,7 @@ use crate::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{Callee, Identity, Module, RtOp, normal::RetainedSites};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,7 +51,7 @@ fn outside(callee: Callee) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(super) struct Leaf {
     pub identity: Identity,
     pub body: ContentHash,
@@ -292,7 +293,7 @@ pub(super) fn test_key(
 pub(super) struct InstancePlan {
     pub inputs: Option<ContentHash>,
     pub live: Option<String>,
-    pub leaves: Vec<Leaf>,
+    pub leaves: Vec<Arc<Leaf>>,
     pub bindings: ContentHash,
     pub launch: ContentHash,
 }
@@ -318,9 +319,10 @@ impl CheckedLaunch<'_> {
         test: &DefPath,
         runner: &Runner,
         laws: bool,
-        explain: bool,
+        shared: Option<&mut HashSet<Arc<Leaf>>>,
         timeout: Option<Duration>,
     ) -> Result<InstancePlan, NativeStop> {
+        let explain = shared.is_some();
         let (decl, options, reached) = (self.decl, &self.options, &self.reached);
         let mut live =
             live_reason(product, decl, reached, options, runner, laws).map(str::to_owned);
@@ -363,6 +365,21 @@ impl CheckedLaunch<'_> {
         } else {
             None
         };
+        // A snapshot needs each closure in order, but overlapping closures can
+        // share the complete leaf (including its source annex and bindings).
+        let leaves = shared.map_or_else(Vec::new, |shared| {
+            leaves
+                .into_iter()
+                .map(|leaf| {
+                    if let Some(existing) = shared.get(&leaf) {
+                        return Arc::clone(existing);
+                    }
+                    let leaf = Arc::new(leaf);
+                    shared.insert(Arc::clone(&leaf));
+                    leaf
+                })
+                .collect()
+        });
         Ok(InstancePlan {
             inputs,
             live,

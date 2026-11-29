@@ -1,11 +1,12 @@
 //! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
-use hirsel_core_ids::{ContentHash, DefPath, PackageId};
+use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -27,6 +28,7 @@ impl TestPlan {
         product: &CheckProduct,
         options: &NativeOptions,
         prepare: &Prepare,
+        leaves: &mut HashSet<Arc<super::identity::Leaf>>,
     ) -> Self {
         let laws = prepare.laws.then_some(prepare.plain_runtime.as_deref());
         let checked = match product.checked_test_launch(&test, options, laws, true) {
@@ -39,7 +41,7 @@ impl TestPlan {
             &test,
             &prepare.runner,
             prepare.laws,
-            true,
+            Some(leaves),
             prepare.timeout,
         );
         let checked = plan
@@ -68,6 +70,8 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    const DOMAIN: &'static str = "hirsel.test-snapshot.v1";
+
     pub(super) fn new(prepare: &Prepare, tests: BTreeMap<DefPath, TestPlan>) -> Self {
         Self {
             format: 1,
@@ -83,14 +87,8 @@ impl Snapshot {
         }
     }
 
-    fn digest(bytes: &[u8]) -> ContentHash {
-        ContentHash::of_parts("hirsel.test-snapshot.v1", [bytes])
-    }
-
-    pub(super) fn save(&self, cache: &TestCache) {
-        if let Ok(bytes) = crate::encode(self) {
-            cache.save_snapshot(Self::digest(&bytes), &bytes);
-        }
+    pub(super) fn digest(bytes: &[u8]) -> ContentHash {
+        ContentHash::of_parts(Self::DOMAIN, [bytes])
     }
 
     pub fn load(cache: &TestCache, digest: ContentHash) -> Option<Self> {
@@ -114,7 +112,7 @@ impl Snapshot {
                 "comparison snapshot belongs to a different package",
             ));
         }
-        let root = Self::digest(&crate::encode(self)?);
+        let root = encoding::hash_fixed(Self::DOMAIN, self)?;
         let mut rows = Vec::new();
         let mut refused = false;
         for round in 0..self.rounds {
@@ -252,12 +250,12 @@ fn changes(test: &DefPath, before: &TestPlan, after: &TestPlan) -> Vec<Value> {
     let prior: BTreeMap<_, _> = before
         .leaves
         .iter()
-        .map(|leaf| (&leaf.identity, leaf))
+        .map(|leaf| (&leaf.identity, leaf.as_ref()))
         .collect();
     let live: BTreeMap<_, _> = after
         .leaves
         .iter()
-        .map(|leaf| (&leaf.identity, leaf))
+        .map(|leaf| (&leaf.identity, leaf.as_ref()))
         .collect();
     let entry = Identity::plain(test.clone());
     let parents = |leaves: &BTreeMap<&Identity, &super::identity::Leaf>| {

@@ -313,6 +313,7 @@ fn near_the_bounds(law: &PackageLaw, server: &GitServer) {
     }));
     let mut command = law.command(&["check", "app"], "packages");
     server.route(&mut command);
+    command.stdout(std::process::Stdio::null());
     let (status, stderr, peak_kib) = peak_rss(command);
     server.with(|served| served.hook = None);
     assert_eq!(status, Some(0), "{stderr}");
@@ -320,33 +321,6 @@ fn near_the_bounds(law: &PackageLaw, server: &GitServer) {
     assert_eq!(stored(law, "packages"), roots(&[PACKAGE_X, PACKAGE_W]));
     fs::remove_dir_all(law.path("packages")).unwrap();
     fs::create_dir(law.path("packages")).unwrap();
-}
-
-/// Runs `command` to its end and reads the child's own peak RSS from `wait4`.
-fn peak_rss(mut command: Command) -> (Option<i32>, String, i64) {
-    use std::io::Read;
-    let mut child = command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let reader = thread::spawn(move || {
-        let mut text = String::new();
-        stderr.read_to_string(&mut text).unwrap();
-        text
-    });
-    let pid = child.id() as libc::pid_t;
-    let mut status = 0;
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // SAFETY: the pid is this test's own unreaped child; wait4 fills the rusage it is given.
-    let waited = unsafe { libc::wait4(pid, &mut status, 0, usage.as_mut_ptr()) };
-    assert_eq!(waited, pid);
-    std::mem::forget(child);
-    let code = libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
-    // SAFETY: wait4 succeeded, so the rusage is filled.
-    let peak = peak_kib(&unsafe { usage.assume_init() });
-    (code, reader.join().unwrap(), peak)
 }
 
 /// 257 repositories, each commit's package binding the next by `git` and `rev`: the 257th

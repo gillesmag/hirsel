@@ -465,13 +465,16 @@ impl TestSession {
             || *sim && corpus.is_none() && !*replay
         {
             let configured = units.iter().take(tests.len());
+            let mut leaves = Default::default();
             let tests = configured
                 .map(|unit| {
                     let Phase::Start(options) = &unit.phase else {
                         unreachable!()
                     };
                     let row = match options {
-                        Ok(options) => TestPlan::of(unit.test.clone(), product, options, &prepare),
+                        Ok(options) => {
+                            TestPlan::of(unit.test.clone(), product, options, &prepare, &mut leaves)
+                        }
                         Err(stop) => TestPlan::refused(unit.test.clone(), stop.to_string()),
                     };
                     (unit.test.clone(), row)
@@ -485,7 +488,7 @@ impl TestSession {
             && let Some(cache) = &prepare.cache
             && let Some(snapshot) = &snapshot
         {
-            snapshot.save(cache);
+            let _ = cache.save_snapshot(snapshot);
         }
         let serial = tests.len() <= 1
             || *replay

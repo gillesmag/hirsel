@@ -1,5 +1,6 @@
 use super::{
     PACKAGE_W, PACKAGE_X, PACKAGE_Y, PACKAGE_Y_SOURCE, PackageLaw, package_bundle, package_entry,
+    peak_kib, peak_rss,
 };
 use crate::package_add::{Checkpoint, run_at};
 use std::fs;
@@ -459,14 +460,6 @@ fn s6_add_interrupted_child() {
     })
     .unwrap();
     panic!("the test child did not reach the manifest publication point");
-}
-
-/// A resident peak in KiB: `ru_maxrss` is KiB on Linux and bytes on macOS.
-fn peak_kib(usage: &libc::rusage) -> i64 {
-    match hirsel_core_driver::host::HOST_TARGET.os() {
-        hirsel_core_layout::Os::Linux => usage.ru_maxrss,
-        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => usage.ru_maxrss >> 10,
-    }
 }
 
 #[test]

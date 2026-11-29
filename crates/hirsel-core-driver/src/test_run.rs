@@ -371,7 +371,7 @@ impl CheckProduct {
             let key = match plan {
                 Some(plan) => plan.key(seed),
                 None => checked
-                    .plan(self, test, runner, laws.is_some(), false, timeout)?
+                    .plan(self, test, runner, laws.is_some(), None, timeout)?
                     .key(seed),
             };
             key.filter(|key| !cache.disputed(*key))

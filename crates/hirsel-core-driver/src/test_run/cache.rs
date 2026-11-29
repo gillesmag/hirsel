@@ -1,6 +1,6 @@
-use super::{LawReport, RunCoverage};
+use super::{LawReport, RunCoverage, Snapshot};
 use crate::Store;
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{ContentHash, encoding};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, DirBuilder, File},
@@ -117,18 +117,25 @@ impl TestCache {
         self.root.parent().expect("pass store has a parent")
     }
 
-    pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) {
-        if bytes.len() as u64 <= EVIDENCE_LIMIT
-            && self
-                .store
-                .get_bounded(digest, bytes.len() as u64)
-                .ok()
-                .flatten()
-                .as_deref()
-                != Some(bytes)
-        {
-            let _ = self.store.put_keyed(digest, bytes);
+    pub(super) fn save_snapshot(&self, snapshot: &Snapshot) -> io::Result<()> {
+        let size = encoding::fixed_size(snapshot)?;
+        if size > EVIDENCE_LIMIT {
+            return Ok(());
         }
+        let mut bytes = Vec::with_capacity(size as usize);
+        encoding::write_fixed(&mut bytes, snapshot)?;
+        let digest = Snapshot::digest(&bytes);
+        if self
+            .store
+            .get_bounded(digest, size)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some(&bytes)
+        {
+            self.store.put_keyed(digest, &bytes)?;
+        }
+        Ok(())
     }
 
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {

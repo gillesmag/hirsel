@@ -570,20 +570,9 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
         stop.env("XDG_RUNTIME_DIR", &runtime);
         let (stopped, stdout, stderr) = hirsel_native_fixtures::process::tape_request_output(stop);
         assert_eq!(stopped, Some(0), "{stdout}\n{stderr}");
-        let pid = server.id() as libc::pid_t;
-        let (mut status, mut usage) = (0, std::mem::MaybeUninit::<libc::rusage>::uninit());
-        // SAFETY: the pid is this test's own unreaped child; wait4 fills the rusage it is given.
-        assert_eq!(
-            unsafe { libc::wait4(pid, &mut status, 0, usage.as_mut_ptr()) },
-            pid
-        );
-        std::mem::forget(server);
-        assert!(
-            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "the server ended with {status}"
-        );
-        // SAFETY: wait4 succeeded, so the rusage is filled.
-        unsafe { usage.assume_init() }.ru_maxrss
+        let (status, peak) = wait_peak(server);
+        assert_eq!(status, Some(0));
+        peak
     };
     let serve = ["--set", "host.compiler.resident.budget=1"];
     for k in 0..PACKAGES {
@@ -606,5 +595,59 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
     assert!(
         together <= largest + largest / 4,
         "one server peaked at {together} over {PACKAGES} packages; alone each peaked at {fresh:?}"
+    );
+}
+
+/// Each test reaches the same functions. Long definition paths make the cost
+/// of retaining and encoding a separate graph per test visible in a small package.
+#[test]
+fn package_test_plans_share_overlapping_closures() {
+    use std::fmt::Write as _;
+    const FUNCTIONS: usize = 96;
+    const TESTS: usize = 512;
+    let law = PackageLaw::new();
+    law.manifest("app", "local/app", "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),"#);
+    let prefix = "part_".repeat(168);
+    let mut source = String::new();
+    for i in 0..FUNCTIONS {
+        writeln!(source, "fn {prefix}{i}(x: u64) -> u64 {{ x + 1u64 }}").unwrap();
+    }
+    source.push_str("fn common(x0: u64) -> u64 {\n");
+    for i in 0..FUNCTIONS {
+        writeln!(source, "    let x{} = {prefix}{i}(x{i})", i + 1).unwrap();
+    }
+    writeln!(source, "    x{FUNCTIONS}\n}}").unwrap();
+    for i in 0..TESTS {
+        writeln!(source, "@test\nfn law_{i:03}() -> Result[(), ()] {{ if common(0u64) == {FUNCTIONS}u64 {{ Ok(()) }} else {{ Error(()) }} }}").unwrap();
+    }
+    law.write("app/main.hirsel", source);
+    let Link::Driver(cc) = hirsel_core_driver::test_fixtures::test_link() else {
+        unreachable!()
+    };
+    let measure = |exact: bool| {
+        let mut args = vec!["test", "app", "--explain", "--cc", cc.to_str().unwrap()];
+        if exact {
+            args.extend(["--exact", "local/app@1/main/law_000"]);
+        }
+        let report = law.path("plan.txt");
+        let mut command = law.command(&args, "packages");
+        command.stdout(std::fs::File::create(&report).unwrap());
+        let (status, stderr, peak) = peak_rss(command);
+        assert_eq!(status, Some(0), "{stderr}");
+        let plan = std::fs::read_to_string(report).unwrap();
+        assert_eq!(
+            plan.lines()
+                .filter(|l| l.starts_with("execute local/app@1/main/law_"))
+                .count(),
+            if exact { 1 } else { TESTS }
+        );
+        peak
+    };
+    let one = measure(true);
+    let all = measure(false);
+    assert!(
+        all <= one + 96 * 1024,
+        "peak RSS in KiB: one test {one}, full package {all}"
     );
 }
