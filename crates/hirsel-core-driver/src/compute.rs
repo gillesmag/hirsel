@@ -85,6 +85,51 @@ impl Driver {
         profile: ComputeProfile,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
+        self.compile_compute_boundary(
+            request,
+            package,
+            roots,
+            kit,
+            profile,
+            raw::Boundary::Words,
+            meter,
+        )
+    }
+
+    /// Link the checked entry set behind the compute ABI v1 call boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_compute_abi(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        input_bytes: u32,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
+        self.compile_compute_boundary(
+            request,
+            package,
+            roots,
+            kit,
+            profile,
+            raw::Boundary::Frame { input_bytes },
+            meter,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_compute_boundary(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        kit: &ComputeKit,
+        profile: ComputeProfile,
+        boundary: raw::Boundary,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
         let mut units = raw::Units::default();
         let descriptor =
             self.compute_selection(request, package, roots, &[], None, meter, Some(&mut units))?;
@@ -96,7 +141,7 @@ impl Driver {
         let module = units.join(&exports)?;
         Ok((
             descriptor,
-            raw::link_module(&module, &exports, kit, profile)?,
+            raw::link(&module, &exports, kit, profile, boundary)?,
         ))
     }
 

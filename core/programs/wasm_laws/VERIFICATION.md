@@ -115,3 +115,16 @@ The layout cases pass a mixed record, both cases of a callable niche, a captured
 closure and a zero-sized list longer than 2³². The failure cases inspect cause
 order and source offsets, exercise indirect recursion and bulk work under step
 bounds, and allocate and free both within a call and across reused invocations.
+
+## Compute call ABI
+
+The `abi` selector of the `wasm_compute` example freshly links the compute law
+package and calls its six exports from Node. The law checks idle, staged,
+returned, failed and retired transitions. Changing the projected input length
+leaves the guest's internal extent intact. An empty tuple returns an empty
+frame, and one extra byte gives Trailing at zero. The same instance handles
+root OutOfTime, Capacity with requested 32 and available 31, and a Bounds
+failure followed by Division during cleanup. The caller can release with no
+guest steps remaining. A guest allocation that exceeds physical memory
+publishes HostMemory through the fixed control record. The retired instance
+refuses begin and a fresh instance succeeds.

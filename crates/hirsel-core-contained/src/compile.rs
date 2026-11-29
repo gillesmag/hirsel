@@ -1,5 +1,5 @@
 mod compute;
-pub use compute::check_compute;
+pub use compute::{check_compute, check_compute_abi};
 mod admission;
 
 pub use admission::{CheckedModule, Export, admit};

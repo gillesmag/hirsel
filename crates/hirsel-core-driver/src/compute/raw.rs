@@ -74,6 +74,12 @@ pub struct ComputeProfile {
     pub cleanup_bytes: u32,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Boundary {
+    Words,
+    Frame { input_bytes: u32 },
+}
+
 fn execute(program: &Path, command: &mut Command) -> io::Result<()> {
     if !program.is_absolute() {
         return Err(io::Error::other(format!(
@@ -102,6 +108,16 @@ pub fn link_module(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
+    link(module, exports, kit, profile, Boundary::Words)
+}
+
+pub(super) fn link(
+    module: &Module,
+    exports: &[Identity],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+    boundary: Boundary,
+) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;
     if !(1..=65536).contains(&profile.memory_pages)
         || u64::from(profile.stack_bytes) + u64::from(profile.cleanup_bytes) >= bytes
@@ -114,7 +130,7 @@ pub fn link_module(
     let source = dir.path().join("compute.c");
     let bitcode = dir.path().join("compute.bc");
     let binary = dir.path().join("compute.wasm");
-    let text = emit::program(module, exports, profile)?;
+    let text = emit::program(module, exports, profile, boundary)?;
     std::fs::write(&source, text)?;
     execute(
         &kit.clang,
@@ -138,6 +154,10 @@ pub fn link_module(
             .arg(&bitcode),
     )?;
     let linker = kit.directory.join("wasm-ld");
+    let exports: &[&str] = match boundary {
+        Boundary::Words => &["raw_words", "raw_call"],
+        Boundary::Frame { .. } => emit::ABI_FUNCTIONS,
+    };
     execute(
         &linker,
         Command::new(&linker)
@@ -146,9 +166,8 @@ pub fn link_module(
                 "--gc-sections",
                 "--strip-all",
                 "--export-memory",
-                "--export=raw_words",
-                "--export=raw_call",
             ])
+            .args(exports.iter().map(|name| format!("--export={name}")))
             .arg(format!("--initial-memory={bytes}"))
             .arg(format!("--max-memory={bytes}"))
             .arg(bitcode)
@@ -157,7 +176,11 @@ pub fn link_module(
             .arg(&binary),
     )?;
     let wasm = std::fs::read(binary)?;
-    hirsel_core_contained::compile::check_compute(&wasm, profile.memory_pages)
-        .map_err(io::Error::other)?;
+    use hirsel_core_contained::compile::{check_compute, check_compute_abi};
+    match boundary {
+        Boundary::Words => check_compute(&wasm, profile.memory_pages),
+        Boundary::Frame { .. } => check_compute_abi(&wasm, profile.memory_pages),
+    }
+    .map_err(io::Error::other)?;
     Ok(wasm)
 }

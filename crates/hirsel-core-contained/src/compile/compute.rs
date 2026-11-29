@@ -1,7 +1,17 @@
 //! Shape and feature policy on the bytes produced by LTO and section GC.
-use wasmparser::{ExternalKind, Operator, Parser, Payload, RefType, Validator, WasmFeatures};
+use wasmparser::{
+    ExternalKind, Operator, Parser, Payload, RefType, ValType, Validator, WasmFeatures,
+};
 
 pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
+    check(bytes, pages, false)
+}
+
+pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<(), String> {
+    check(bytes, pages, true)
+}
+
+fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
     let features = WasmFeatures::WASM1
         | WasmFeatures::SIGN_EXTENSION
         | WasmFeatures::BULK_MEMORY
@@ -11,8 +21,22 @@ pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut memories = 0;
     let mut exports = Vec::new();
+    let mut types = Vec::new();
+    let mut functions = Vec::new();
     for item in Parser::new(0).parse_all(bytes) {
         match item.map_err(|e| e.to_string())? {
+            Payload::TypeSection(section) if framed => {
+                types = section
+                    .into_iter_err_on_gc_types()
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| e.to_string())?;
+            }
+            Payload::FunctionSection(section) if framed => {
+                functions = section
+                    .into_iter()
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| e.to_string())?;
+            }
             Payload::ImportSection(section) if section.count() != 0 => {
                 return Err("compute module imports a host item".into());
             }
@@ -43,7 +67,7 @@ pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
             Payload::ExportSection(section) => {
                 for export in section {
                     let e = export.map_err(|e| e.to_string())?;
-                    exports.push((e.name, e.kind));
+                    exports.push((e.name, e.kind, e.index));
                 }
             }
             Payload::CodeSectionEntry(body) => {
@@ -56,16 +80,40 @@ pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
             _ => {}
         }
     }
+    use ExternalKind::{Func, Global, Memory};
+    use ValType::{I32, I64};
+    let signatures: &[(&str, ExternalKind, &[ValType])] = if framed {
+        &[
+            ("hc_begin", Func, &[I32, I32, I64, I64, I64, I64]),
+            ("hc_control", Func, &[]),
+            ("hc_detail", Func, &[I32]),
+            ("hc_release", Func, &[]),
+            ("hc_run", Func, &[]),
+            ("memory", Memory, &[]),
+        ]
+    } else {
+        &[
+            ("memory", Memory, &[]),
+            ("raw_call", Func, &[]),
+            ("raw_words", Global, &[]),
+        ]
+    };
     exports.sort_by_key(|e| e.0);
-    if memories != 1
-        || exports
-            != [
-                ("memory", ExternalKind::Memory),
-                ("raw_call", ExternalKind::Func),
-                ("raw_words", ExternalKind::Global),
-            ]
+    if memories != 1 || exports.len() != signatures.len() {
+        return Err("unexpected compute exports or memory count".into());
+    }
+    for ((name, kind, index), &(expected_name, expected_kind, params)) in
+        exports.into_iter().zip(signatures)
     {
-        return Err("unexpected raw compute exports or memory count".into());
+        if name != expected_name || kind != expected_kind {
+            return Err(format!("unexpected compute export {name}"));
+        }
+        if framed && kind == Func {
+            let ty = &types[functions[index as usize] as usize];
+            if ty.params() != params || ty.results() != [I32] {
+                return Err(format!("unexpected compute export signature {name}"));
+            }
+        }
     }
     Ok(())
 }

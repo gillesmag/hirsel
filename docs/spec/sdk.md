@@ -562,3 +562,53 @@ print as the Frame codec decodes them, for example
 `{"tag":"Failed","value":{"tag":"Raised","value":1}}`. The exit status is 0 for
 Returned and 1 for any other outcome. Refusals before sending, and transport
 errors, exit 2 with a message on stderr.
+
+## Compute call ABI v1
+
+An import-free compute module has a fixed memory32 and five function exports.
+Offsets and lengths are unsigned. The ABI reserves offset zero and uses little-endian records.
+
+| Export | Type | Operation |
+| --- | --- | --- |
+| `memory` | memory32 | Fixed linear memory for this instance. |
+| `hc_control` | `() -> i32` | Returns the stable offset of the 32-byte control record. |
+| `hc_begin` | `(i32, i32, i64, i64, i64, i64) -> i32` | Takes entry ID, input length, guest byte budget, step budget and two seed words. It reserves the input span in idle state. Transport staging uses physical memory and does not debit the guest byte budget. |
+| `hc_run` | `() -> i32` | Uses the staged frame under the root budgets and publishes the result span on success. |
+| `hc_detail` | `(i32) -> i32` | Projects a retained diagnostic by zero-based index. The primary cause comes first. |
+| `hc_release` | `() -> i32` | Clears the staged, returned or ordinarily failed invocation. This operation allocates nothing and uses no guest steps. |
+
+The control record holds eight u32 words in order. They are version (1), phase,
+input offset and length, result offset and length, detail kind and site.
+The guest keeps its span lengths and state separately from those bytes.
+Input is available only in the staged phase. Successful results and diagnostic
+projections use the result fields and expire at release. A failed call has no
+result span until a successful detail query. The raw caller owns the instance
+and can invalidate it by writing outside the staged span.
+
+| Status | Value | Phase |
+| --- | --- | --- |
+| OK | 0 | Staged after begin, returned after run, idle after release, or failed after detail. |
+| Bad frame | 1 | Failed. |
+| Guest failure | 2 | Failed. |
+| Run stop | 3 | Retired. |
+| Bad state or argument | 4 | The live invocation keeps its phase. |
+| Wire size limit | 5 | Idle for input refusal, failed for output refusal. |
+| End of details | 6 | Failed, with the detail span cleared. |
+
+Phase codes are idle 0, staged 1, returned 2, failed 3 and retired 4. Retired
+instances accept no new invocation. A run stop publishes its kind in the
+control record even when the guest heap has no room. Site zero means no source
+site. A detail projection holds `kind:u32, site:u32, a:u64, b:u64,
+messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
+
+| Kind | Code | Payload |
+| --- | --- | --- |
+| Overflow, Bounds, Division, Unwrap | 1, 2, 3, 4 | Site. |
+| Fail | 5 | Site and message span. |
+| Cancelled | 6 | Site. |
+| Capacity | 7 | Site, requested bytes in a and available bytes in b. |
+| OutOfTime | 8 | Site and owning step budget in a. |
+| Stack | 9 | Site. |
+| Truncated, Invalid, Utf8, Duplicate, Trailing, Schema, Value | 16 through 22 | SEM-10 byte offset in a. |
+| CountOverflow | 23 | Unrepresentable count in a. |
+| HostMemory | 32 | Run stop in the control record. |

@@ -23,14 +23,17 @@ const PROFILE: ComputeProfile = ComputeProfile {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [checkout, kit] = args.as_slice() else {
-        return Err("expected CHECKOUT COMPUTE_KIT".into());
+    let ([checkout, kit], selector) = args.split_at(args.len().min(2)) else {
+        return Err("expected CHECKOUT COMPUTE_KIT [abi]".into());
     };
     let checkout = Path::new(checkout).canonicalize()?;
     let kit = ComputeKit {
         directory: PathBuf::from(kit).canonicalize()?,
         clang: checkout.join("tools/buck2/toolchains/llvm-files/bin/clang"),
     };
+    if selector == ["abi"] {
+        return abi(&checkout, &kit);
+    }
     let groups: &[(&str, &[&str])] = &[
         ("numeric and layout", ROOTS),
         (
@@ -65,6 +68,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !failures.is_empty() {
         return Err(failures.join("\n").into());
+    }
+    Ok(())
+}
+
+fn abi(checkout: &Path, kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let libraries = checkout.join("core");
+    let corpus = libraries.join("programs/wasm_laws");
+    let mut request = CheckRequest::program(&corpus, &libraries, &temp.path().join("app"))?;
+    request.entry = None;
+    let roots = ["empty", "steps", "capacity", "cleanup", "memory"]
+        .iter()
+        .enumerate()
+        .map(|(id, name)| {
+            DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/abi{id}_{name}")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let (_, bytes) = Driver::default().compile_compute_abi(
+        request,
+        &roots[0].0.package,
+        &roots,
+        kit,
+        PROFILE,
+        128 * 1024,
+        &mut Meter::new(false),
+    )?;
+    let artifact = temp.path().join("compute.wasm");
+    println!("linked compute ABI v1 artifact ({} bytes)", bytes.len());
+    std::fs::write(&artifact, bytes)?;
+    let script = checkout.join("crates/hirsel-core-driver/examples/wasm_compute/abi.mjs");
+    if !std::process::Command::new("node")
+        .arg(script)
+        .arg(artifact)
+        .status()?
+        .success()
+    {
+        return Err("compute ABI v1 Node law failed".into());
     }
     Ok(())
 }

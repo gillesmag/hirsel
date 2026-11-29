@@ -231,3 +231,21 @@ pub fn returned_payer(inner: u64) -> u64 {
         Error(e) => e.available,
     }
 }
+
+pub fn abi0_empty() {}
+
+pub fn abi1_steps() {
+    let _ = spin(true)
+}
+
+pub fn abi2_capacity() {
+    let _ = bounded_bytes(31, 8)
+}
+
+pub fn abi3_cleanup() {
+    let _ = cleanup_failure(2, 0)
+}
+
+pub fn abi4_memory() {
+    let _ = allocate_twice(1048576)
+}

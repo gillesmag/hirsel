@@ -1,12 +1,15 @@
 //! Each function resumes at entry or just after a call. The dispatcher alone
 //! enters a callee, so indirect and mutually recursive calls use guest storage.
-use super::ComputeProfile;
+use super::{Boundary, ComputeProfile};
 use hirsel_core_ir::*;
 use hirsel_core_layout::{Layout, PhysicalLayout, RecipeRow, Repr};
+use std::collections::BTreeMap;
 use std::{fmt::Write, io};
 
 mod address;
 mod arithmetic;
+mod boundary;
+pub(super) use boundary::FUNCTIONS as ABI_FUNCTIONS;
 mod cleanup;
 mod instruction;
 mod runtime;
@@ -31,6 +34,7 @@ struct Code<'a> {
     body: &'a Body,
     out: &'a mut String,
     drop_resumes: Vec<usize>,
+    sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
 
 fn canonical_word(ty: Ty, bits: &str) -> Result<String> {
@@ -56,6 +60,9 @@ impl Code<'_> {
         if let Some(anchor) = anchor
             && !self.module.items[anchor.item.index()].package_is("core", "1")
         {
+            if let Some(sites) = self.sites {
+                return format!("{}u", sites[&(anchor.item.0, anchor.start)]);
+            }
             return format!(
                 "(((word)(addr)(uintptr_t)item{} << 32) | {}u)",
                 anchor.item.0, anchor.start
@@ -247,6 +254,7 @@ pub(super) fn program(
     module: &Module,
     exports: &[Identity],
     profile: ComputeProfile,
+    boundary: Boundary,
 ) -> Result<String> {
     let recipes = PHYSICAL
         .recipes(&module.types)
@@ -277,15 +285,40 @@ pub(super) fn program(
     out.push_str(include_str!("causes.h"));
     out.push_str(include_str!("steps.h"));
     out.push_str(include_str!("resource.h"));
+    let sites = match boundary {
+        Boundary::Words => None,
+        Boundary::Frame { .. } => Some(
+            module
+                .functions
+                .iter()
+                .filter_map(|f| f.body.as_ref())
+                .flat_map(|b| {
+                    b.inst_anchors
+                        .iter()
+                        .copied()
+                        .chain(b.blocks.iter().map(|b| b.anchor))
+                })
+                .flatten()
+                .filter(|anchor| !module.items[anchor.item.index()].package_is("core", "1"))
+                .map(|a| (a.item.0, a.start))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .enumerate()
+                .map(|(i, key)| (key, i + 1))
+                .collect(),
+        ),
+    };
     // A live cause refers directly to its item's NUL-terminated path. LTO
     // and section GC discard strings whose source sites cannot be observed.
-    for (i, item) in module.items.iter().enumerate() {
-        let path = item.to_string();
-        write!(out, "static const char item{i}[] = {{").unwrap();
-        for byte in path.bytes() {
-            write!(out, "{byte},").unwrap();
+    if sites.is_none() {
+        for (i, item) in module.items.iter().enumerate() {
+            let path = item.to_string();
+            write!(out, "static const char item{i}[] = {{").unwrap();
+            for byte in path.bytes() {
+                write!(out, "{byte},").unwrap();
+            }
+            writeln!(out, "0}};").unwrap();
         }
-        writeln!(out, "0}};").unwrap();
     }
     for (i, data) in module.statics.iter().enumerate() {
         if let Static::Bytes { align, bytes } = data {
@@ -326,6 +359,7 @@ pub(super) fn program(
                 function: FuncId(i as u32),
                 body,
                 drop_resumes: Vec::new(),
+                sites: sites.as_ref(),
                 out: &mut out,
             }
             .body()?;
@@ -357,17 +391,29 @@ pub(super) fn program(
             writeln!(out, "_Static_assert(sizeof(Frame{i}) <= STACK_BYTES, \"FAIL-17 frame {i} exceeds the stack allowance\");").unwrap();
         }
     }
-    writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps) {{\nif (stopped()) return invocation.status;\ninvocation = (Invocation){{.stack_limit=STACK_BYTES}}; heap_reset(bytes); reset_steps(steps); reset_causes();\nswitch(id) {{").unwrap();
-    for (id, root) in exports.iter().enumerate() {
-        let (i, func) = module
-            .functions
-            .iter()
-            .enumerate()
-            .find(|(_, f)| module.identity(f.instance) == *root && f.body.is_some())
-            .ok_or_else(|| {
-                io::Error::other(format!("missing compute export {}", root.definition))
-            })?;
-        let sig = &module.signatures[func.signature.index()];
+    let roots = exports
+        .iter()
+        .map(|root| {
+            let (i, func) = module
+                .functions
+                .iter()
+                .enumerate()
+                .find(|(_, f)| module.identity(f.instance) == *root && f.body.is_some())
+                .ok_or_else(|| {
+                    io::Error::other(format!("missing compute export {}", root.definition))
+                })?;
+            Ok((i, &module.signatures[func.signature.index()]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if let Boundary::Frame { input_bytes } = boundary {
+        boundary::emit(&mut out, &roots, input_bytes)?;
+        return Ok(out);
+    }
+    writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps) {{
+if (stopped()) return invocation.status;
+invocation = (Invocation){{.stack_limit=STACK_BYTES}}; heap_reset(bytes); reset_steps(steps); reset_causes();
+switch(id) {{").unwrap();
+    for (id, (i, sig)) in roots.into_iter().enumerate() {
         let args = sig.params.len() + usize::from(sig.dest.is_some());
         writeln!(
             out,
