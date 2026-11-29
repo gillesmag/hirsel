@@ -372,10 +372,14 @@ jobs:
         shell: bash
         run: |
           version=${RELEASE_TAG%%+*}
-          if [[ "$version" == *-* ]]; then
-            release_flags=(--prerelease --latest=false --notes "Hirsel $RELEASE_TAG.")
+          notes="$GITHUB_WORKSPACE/docs/releases/$RELEASE_TAG.md"
+          if [[ -f "$notes" ]]; then
+            release_flags=(--notes-file "$notes")
           else
             release_flags=(--generate-notes)
+          fi
+          if [[ "$version" == *-* ]]; then
+            release_flags+=(--prerelease --latest=false)
           fi
           manifest=$("$GITHUB_WORKSPACE/tools/toolchain-dist/release-assets" "$RELEASE_TAG" "$PROFDATA" "$FDATA")
           mapfile -t assets <<< "$manifest"
