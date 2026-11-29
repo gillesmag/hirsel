@@ -244,7 +244,7 @@ impl Scheduler {
     /// Record writes a turn's inputs in two places: CANCEL before its
     /// cancels, then WAKE and DONE at its readiness. Replay takes each at the
     /// same place: `readiness` false takes only CANCEL, true takes the rest.
-    pub(crate) unsafe fn take_tape_inputs(&mut self, phase: crate::host_input::WakePhase) {
+    pub(super) unsafe fn take_tape_inputs(&mut self, phase: crate::host_input::WakePhase) {
         if self.tape.is_none() {
             return;
         }

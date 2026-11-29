@@ -635,7 +635,8 @@ and the deliveries on its new ordinal.
 The scheduler samples the host clock once per nonempty timer heap at the timer
 phase. Readiness already taken at that turn wins a tie with expiry. At idle, a
 member publishes its quiet state and checks for a posted arrival before the
-last active member can decide quiescence for the run.
+last active member can decide quiescence for the run. The dispatch query then
+checks the FIFO head or selects the recorded runnable task for a scripted run.
 
 **Takes.** A unit **takes** an arrival when it applies it: when the arrival leaves the
 unit's queue of arrivals that have reached it and changes the unit's state. That happens in

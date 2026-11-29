@@ -22,6 +22,8 @@ use std::{
 };
 
 mod frame;
+#[path = "host_input/mod.rs"]
+pub(crate) mod host_input;
 mod quiet;
 mod stop;
 mod storage;
@@ -235,9 +237,10 @@ pub(crate) struct ReadyArm {
 }
 
 #[path = "tasks_ready.rs"]
-pub(crate) mod ready;
+mod ready;
 #[cfg(test)]
 pub(crate) use ready::check_ready_scratch;
+pub(crate) use ready::clear_alone;
 use ready::{ready_scratch_bytes, release_ready_scratch};
 
 struct Arm<T> {
@@ -405,7 +408,7 @@ unsafe fn trim_run_heap(root: *mut Task) {
 
 use stop::{recycle_ended, release_idle, switch_to_idle, switch_to_idle_exit, switch_to_task};
 
-pub(crate) struct Scheduler {
+struct Scheduler {
     #[cfg(feature = "prof")]
     prof_id: u64,
     share_heap: bool,
@@ -573,104 +576,6 @@ impl Scheduler {
             self.tail = task;
         }
     }
-    unsafe fn pop(&mut self) -> *mut Task {
-        // SAFETY: only the idle scheduler manipulates the ready queues.
-        unsafe {
-            // The FIFO identity retains the old ready order, including the
-            // deferred queue for pollers.
-            if self.head.is_null() {
-                self.head = std::mem::replace(&mut self.deferred, ptr::null_mut());
-                self.tail = std::mem::replace(&mut self.deferred_tail, ptr::null_mut());
-            }
-            #[cfg(feature = "record")]
-            if let Some(tape) = self.tape
-                && tape.replaying()
-                && tape.check().is_ok()
-            {
-                use crate::tape::schedule::Turn;
-                if let Turn::Dispatch(id) = tape.turn() {
-                    let selected = if tape.fifo() {
-                        self.head
-                    } else {
-                        self.recorded_task(id)
-                    };
-                    if selected.as_ref().is_some_and(|task| {
-                        task.state == State::Ready
-                            && task.group.is_some_and(|owner| owner.task == id)
-                    }) {
-                        tape.consume_input();
-                        return self.unlink_ready(selected);
-                    }
-                    tape.fail();
-                } else if !self.head.is_null() {
-                    tape.fail();
-                }
-            }
-            if self.head.is_null() {
-                return ptr::null_mut();
-            }
-            #[cfg(feature = "testing")]
-            if crate::units::observe::sample_depth() {
-                let mut depth = 0;
-                for mut next in [self.head, self.deferred] {
-                    while !next.is_null() {
-                        depth += 1;
-                        next = (*next).ready;
-                    }
-                }
-                crate::units::observe::depth(depth);
-            }
-            #[cfg(any(test, feature = "testing"))]
-            if let Some(script) = self.script.clone() {
-                let selected = self.scripted_task(&script);
-                return self.unlink_ready(selected);
-            }
-            self.unlink_ready(self.head)
-        }
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    unsafe fn scripted_task(
-        &mut self,
-        script: &crate::schedule_script::ScheduleScript,
-    ) -> *mut Task {
-        // SAFETY: pop holds the dispatcher and head is ready.
-        unsafe {
-            #[cfg(feature = "record")]
-            if let Some(group) = (*self.head).group {
-                if group.replaying() || group.fifo() {
-                    return self.head;
-                }
-                let live = self.live_recorded_tasks();
-                let runnable: Vec<_> = live
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, &(_, task))| {
-                        ((*task).state == State::Ready).then_some(index)
-                    })
-                    .collect();
-                return live[script.choose_task(0, live.len(), &runnable)].1;
-            }
-
-            let mut runnable = Vec::new();
-            let mut task = self.head;
-            while !task.is_null() {
-                #[cfg(feature = "record")]
-                let untaped = (*task).group.is_none();
-                #[cfg(not(feature = "record"))]
-                let untaped = true;
-                if untaped {
-                    runnable.push(task);
-                }
-                task = (*task).ready;
-            }
-            let indices: Vec<_> = (0..runnable.len()).collect();
-            let selected =
-                script.choose_task(crate::schedule_script::UNTAPED, runnable.len(), &indices);
-            runnable[selected]
-        }
-    }
-
     unsafe fn unlink_ready(&mut self, task: *mut Task) -> *mut Task {
         // SAFETY: Ready is queued in one of these two lists; idle owns both.
         unsafe {
@@ -713,7 +618,7 @@ impl Scheduler {
         }
     }
 
-    pub(crate) unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
+    unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
         self.poll_net(net_timeout);
         if !self.lang.is_null() {
             self.readies.posted.begin_port_drain();
@@ -740,7 +645,7 @@ impl Scheduler {
         }
     }
 
-    pub(crate) fn capture_posted(&mut self, captured: &mut Vec<ReadyArm>) {
+    fn capture_posted(&mut self, captured: &mut Vec<ReadyArm>) {
         if self.readies.posted.capture_into(&mut self.ready_tokens) {
             self.parked.capture(self.ready_tokens.drain(..), captured);
             release_ready_scratch(&mut self.ready_tokens, ready_scratch_bytes() / 2);
@@ -817,24 +722,11 @@ impl Scheduler {
         }
     }
 
-    pub(crate) unsafe fn take_timers(&mut self) {
+    unsafe fn take_timers(&mut self) {
         if !self.timers.root.is_null() {
             // SAFETY: the scheduler owns the timer heap during this turn.
             unsafe { self.take_timers_at(TimerSample::now()) };
         }
-    }
-
-    pub(crate) fn ready_batch(&mut self) -> &mut Vec<ReadyArm> {
-        &mut self.ready_arms
-    }
-
-    pub(crate) unsafe fn deliver_posted(&mut self, ready: ReadyArm) {
-        #[cfg(any(test, feature = "testing"))]
-        if let Some(script) = &self.script {
-            script.pause(crate::schedule_script::PausePoint::ReadinessTaken { token: ready.token });
-        }
-        // SAFETY: the input owner pins the same parked operation until delivery.
-        unsafe { self.apply_ready(ready) };
     }
 
     /// A wait on something outside the run: a sync's ready still to come or a host provider's.
@@ -883,28 +775,6 @@ impl Scheduler {
     ) {
         self.net = sockets;
         *self.readies.net.lock().unwrap_or_else(|e| e.into_inner()) = Some(poller);
-    }
-
-    fn poll_net(&mut self, timeout: i32) {
-        if !self.net.is_null() && crate::units::untied() {
-            let readies = &self.readies;
-            let net = self.net;
-            // SAFETY: the run pins its registry; no task runs during polling.
-            crate::units::take_xready(|id, flags| unsafe {
-                (*net).dispatch(id, flags, |token| readies.posted.enqueue(token))
-            });
-            // The unit pool's poller holds every unit's sockets.
-            return;
-        }
-        if !self.net.is_null() {
-            let readies = &self.readies;
-            // SAFETY: the run pins its shared registry; no task runs during
-            // polling, and the only dispatcher is already awake.
-            if unsafe { (*self.net).poll(timeout, |token| readies.posted.enqueue(token)) }.is_err()
-            {
-                stop::record_static(b"HostPoll");
-            }
-        }
     }
 
     fn net_idle_wait(&self, timeout: i32) -> (i32, Option<u64>) {
@@ -2179,80 +2049,11 @@ unsafe fn alone(
     }
     let _network = AloneNet(readies.clone());
     readies.posted.take(0);
-    // Wait until readiness (true) or the deadline (false).
-    let block = |deadline: Option<u64>| -> bool {
-        crate::code::worker_park();
-        loop {
-            if crate::units::running().is_some() {
-                // mc-units-untied: the unit parks; its worker runs other units.
-                if !unsafe { (*context).host_files }.is_null() {
-                    // SAFETY: the unit's own registry, pinned through this wait.
-                    unsafe {
-                        let sockets = &mut (*(*context).host_files).sockets;
-                        sockets
-                            .poll(0, |token| readies.push(token))
-                            .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
-                        crate::units::take_xready(|id, flags| {
-                            sockets.dispatch(id, flags, |token| readies.push(token))
-                        });
-                    }
-                }
-                if readies.posted.take_if_pending(token) {
-                    return true;
-                }
-                if deadline.is_some_and(HostDeadline::expired) {
-                    return false;
-                }
-                crate::units::park(deadline);
-                continue;
-            }
-            if !unsafe { (*context).host_files }.is_null() {
-                // SAFETY: direct ABI caller pins its registry through this wait.
-                unsafe {
-                    (*(*context).host_files)
-                        .sockets
-                        .poll(0, |token| readies.push(token))
-                }
-                .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
-            }
-            if readies.posted.take_if_pending(token) {
-                return true;
-            }
-            let network = readies
-                .net
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some();
-            if network {
-                if deadline.is_some_and(HostDeadline::expired) {
-                    return false;
-                }
-                unsafe {
-                    (*(*context).host_files)
-                        .sockets
-                        .poll(HostDeadline::poll_timeout(deadline), |token| {
-                            readies.push(token)
-                        })
-                }
-                .unwrap_or_else(|_| stop::stop_static(b"HostPoll"));
-                continue;
-            }
-            match deadline {
-                Some(at) => {
-                    let remaining = HostDeadline(at).remaining();
-                    if remaining.is_zero() {
-                        return false;
-                    }
-                    std::thread::park_timeout(remaining);
-                }
-                None => std::thread::park(),
-            }
-        }
-    };
     let wait = |deadline| {
         #[cfg(feature = "prof")]
         let start = prof::timing_start();
-        let ready = block(deadline);
+        // SAFETY: the registration and context outlive this wait.
+        let ready = unsafe { host_input::wait_alone(context, &readies, token, deadline) };
         #[cfg(feature = "prof")]
         prof::pending(token, start);
         ready

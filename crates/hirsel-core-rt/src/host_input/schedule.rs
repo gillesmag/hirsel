@@ -26,10 +26,10 @@ impl Scheduler {
     /// already woken the operation, and a later request applies at the task's
     /// next cancellation point (CONC-7). Readiness before timers is the network
     /// rule that readiness wins a tie with a deadline (net-proposal-999 D3).
-    pub(crate) unsafe fn take_wakes(&mut self, net_timeout: i32) {
+    pub(in crate::tasks) unsafe fn take_wakes(&mut self, net_timeout: i32) {
         // SAFETY: this scheduler owns its tasks and their parked operation frames for the turn.
         unsafe {
-            let mut captured = std::mem::take(self.ready_batch());
+            let mut captured = std::mem::take(&mut self.ready_arms);
             #[cfg(feature = "record")]
             self.take_tape_inputs(WakePhase::Cancellation);
             self.poll_arrivals_and_cancels(net_timeout);
@@ -37,10 +37,16 @@ impl Scheduler {
             self.take_tape_inputs(WakePhase::Readiness);
             self.capture_posted(&mut captured);
             for ready in captured.drain(..) {
-                self.deliver_posted(ready);
+                #[cfg(any(test, feature = "testing"))]
+                if let Some(script) = &self.script {
+                    script.pause(crate::schedule_script::PausePoint::ReadinessTaken {
+                        token: ready.token,
+                    });
+                }
+                self.apply_ready(ready);
             }
             release_ready_scratch(&mut captured, ready_scratch_bytes());
-            *self.ready_batch() = captured;
+            self.ready_arms = captured;
             self.take_timers();
         }
     }
