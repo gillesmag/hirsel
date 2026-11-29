@@ -719,17 +719,35 @@ impl Supervisor<'_> {
             }
         }
         match answer {
-            Ok(ResultKind::Built(build)) => match describe(&path, self.options.n_place, number) {
-                Ok(mut candidate) => {
-                    candidate.build = build;
-                    self.activate(candidate)
+            Ok(ResultKind::Built(build)) => {
+                use hirsel_core_driver::meter::trace;
+                let tracing = trace::enabled();
+                if tracing {
+                    trace::begin();
                 }
-                Err(error) => {
-                    self.directory.discard(number)?;
-                    self.broken("identity refusal", error);
-                    Ok(false)
+                let result = {
+                    let _phase = trace::span("activate");
+                    match describe(&path, self.options.n_place, number) {
+                        Ok(mut candidate) => {
+                            candidate.build = build;
+                            self.activate(candidate)
+                        }
+                        Err(error) => {
+                            self.directory
+                                .discard(number)
+                                .map_err(Error::from)
+                                .map(|()| {
+                                    self.broken("identity refusal", error);
+                                    false
+                                })
+                        }
+                    }
+                };
+                if tracing {
+                    trace::finish();
                 }
-            },
+                result
+            }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
                 Ok(true)

@@ -81,6 +81,7 @@ impl NativeImage {
     /// damaged, or swapped for another's, is a miss, and the build links
     /// again.
     pub(crate) fn load(store: &crate::Store, key: ContentHash) -> io::Result<Option<Self>> {
+        let _phase = crate::meter::trace::span("executable cache probe");
         let Some([(bytes, image), (debug, detached)]) = store.get_keyed_blobs(key)? else {
             return Ok(None);
         };

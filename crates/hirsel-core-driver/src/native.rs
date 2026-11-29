@@ -1219,7 +1219,6 @@ fn link_objects(
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
     assembly: Option<(ContentHash, ContentHash)>,
 ) -> Result<Linked, NativeStop> {
-    let _phase = crate::meter::trace::span("link objects");
     let revision = hirsel_core_ir::code_revision(address);
     // The executable key includes the mode-specific lld options.
     let link_mode = if options.optimize {
@@ -1290,6 +1289,7 @@ fn link_objects(
     let (binary, linked) = if let Some(binary) = NativeImage::load(&store, link_key)? {
         (binary, false)
     } else {
+        let _phase = crate::meter::trace::span("executable link");
         let (sources, sources_key) = sources()?;
         let temp = store.scratch()?;
         let entry = temp.path().join("entry.o");

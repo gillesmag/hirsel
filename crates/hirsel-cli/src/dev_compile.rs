@@ -114,6 +114,7 @@ pub(crate) fn run_worker() -> i32 {
 }
 
 fn work() -> Result<(), Error> {
+    use hirsel_core_driver::meter::trace;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let null = File::open("/dev/null")?;
     // SAFETY: the worker has no other threads. Its protocol uses the private
@@ -125,10 +126,14 @@ fn work() -> Result<(), Error> {
     let mut line = Vec::new();
     // A dev build can check the whole source closure in one request.
     let mut parse = ParseCache::new(128 << 20);
+    let tracing = trace::enabled();
     while channel.read_until(b'\n', &mut line)? != 0 {
         let (args, active) = serde_json::from_slice(&line)?;
         line.clear();
         let mut build = Build::new(&mut parse, active);
+        if tracing {
+            trace::begin();
+        }
         let answer = match crate::request::build_for_dev(args, &mut build) {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
@@ -138,6 +143,9 @@ fn work() -> Result<(), Error> {
                 ResultKind::Failed
             }
         };
+        if tracing {
+            trace::finish();
+        }
         io::stdout().flush()?;
         io::stderr().flush()?;
         let mut reply = serde_json::to_vec(&answer)?;

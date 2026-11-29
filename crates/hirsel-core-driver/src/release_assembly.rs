@@ -580,6 +580,7 @@ impl Publication {
         let mut release_sites = Vec::new();
         let mut release_debug_sites = Vec::new();
         let mut remarks = Vec::new();
+        let load = crate::meter::trace::span("unit objects");
         let (mut objects, closed_image, launch_digest_unused) = if let Some(std) = std {
             drop(bound);
             let emitted = release::release_objects(
@@ -707,6 +708,7 @@ impl Publication {
         } else {
             None
         };
+        drop(load);
         let is_place = crate::native_entry::reaches_place(
             self.addresses.keys().map(|i| &i.definition),
             |package| self.recipe.toolchain.contains(package),

@@ -23,6 +23,7 @@ struct Attempt {
     elapsed: Duration,
     receipt: Value,
     work: Value,
+    phases: Vec<Value>,
     resources: Option<Value>,
 }
 
@@ -48,6 +49,7 @@ impl Dev {
             .as_mut()
             .map(|resources| resources.sample(self.child.id()));
         let mut work = serde_json::Map::new();
+        let mut phases = Vec::new();
         let mut notes = String::new();
         loop {
             let mut line = String::new();
@@ -59,6 +61,8 @@ impl Dev {
                 for (name, value) in entry {
                     assert!(work.insert(name, value).is_none(), "{line}");
                 }
+            } else if let Some(json) = line.strip_prefix("hirsel-request-phases ") {
+                phases.push(serde_json::from_str(json).unwrap());
             }
             notes.push_str(&line);
         }
@@ -133,6 +137,7 @@ impl Dev {
             elapsed: end - start,
             receipt: receipt.clone(),
             work: Value::Object(work),
+            phases,
             resources,
         }
     }
@@ -188,7 +193,9 @@ fn release(revision: usize) -> String {
 }
 
 fn sample(run: &mut Run, path: &'static str, attempt: Attempt) {
-    let mut details = json!({"receipt": attempt.receipt, "work": attempt.work});
+    let mut details = json!({
+        "receipt": attempt.receipt, "work": attempt.work, "phases": attempt.phases,
+    });
     if let Some(resources) = attempt.resources {
         details["resources"] = resources;
     }
@@ -301,6 +308,15 @@ pub(super) fn measure(run: &mut Run, two_saves: bool) {
         let attempt = dev.save(run, &warmed, "Activated");
         assert_eq!(attempt.work["native"]["linked"], false, "{}", attempt.work);
         sample(run, "dev_cached_activation", attempt);
+
+        // A new source snapshot keeps the same recipe. Switch away first
+        // so this save has to activate the cached executable again.
+        let attempt = dev.save(run, &original, "Activated");
+        assert_eq!(attempt.work["native"]["linked"], false, "{}", attempt.work);
+        let respelled = format!("{warmed}\n// Save {i}\n");
+        let attempt = dev.save(run, &respelled, "Activated");
+        assert_eq!(attempt.work["native"]["linked"], false, "{}", attempt.work);
+        sample(run, "dev_recipe_cached_activation", attempt);
 
         // A distinct entry value makes this a real link miss. Both paths
         // activate a candidate through the same supervisor.
