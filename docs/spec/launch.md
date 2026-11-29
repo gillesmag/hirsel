@@ -2477,6 +2477,16 @@ reaches only the launcher's handler for that child. Serving also gets the group'
 staging directory for the export exchange. Prepare receives the path of the named export
 directory and syncs `PREPARED` there before it exits.
 
+When the serving child can resolve names, descriptor 4 carries its private launcher
+channel. The launcher supplies Runner's lifecycle stream over that channel. Each
+resolver call receives its answer on a separate stream bound to that call. The
+launcher checks the child's instance and its Net or credential grant before lookup.
+
+`hirsel run`, `hirsel dev` and `hirsel test` also supply the resolver for programs
+with these grants. A raw `./image` starts without it. An authorized hostname lookup
+then returns `NeedsHirselLauncher` at the call. Authorized IP literals still work.
+See [NET-11](net.md#net-11-name-resolution).
+
 ### Preparing the pending trigger report
 
 The prepare child scans the triggers in the staged store after `migrate` and after opening

@@ -13,6 +13,7 @@ pub(crate) struct ResolveRequest {
     pub network: NetworkRequest,
     pub raw_name: Buffer,
     pub name: Option<Name>,
+    pub broker: Option<hirsel_core_net::resolver::Client>,
     pub job: Option<crate::os_resolve::Job>,
 }
 
@@ -107,6 +108,7 @@ pub unsafe extern "C" fn hirsel_core_host_resolve(
             },
             raw_name: *name,
             name: None,
+            broker: None,
             job: None,
         };
         let mut request = Request {

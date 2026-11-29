@@ -22,7 +22,7 @@ use rustls::{
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
-    net::{SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs},
+    net::{SocketAddr, SocketAddrV4, TcpStream},
     os::{fd::OwnedFd, unix::fs::OpenOptionsExt},
     ptr,
     sync::{Arc, Mutex},
@@ -116,6 +116,8 @@ const REPLY_MAX: usize = 64 * 1024;
 pub(crate) struct CredRequest {
     pub network: NetworkRequest,
     source: CredSource,
+    binding: hirsel_core_net::resolver::Binding,
+    pub(crate) broker: Option<hirsel_core_net::resolver::Client>,
     imds_ttl_s: u32,
     /// The spare capacities of `key_id` and `token` at issue, for the tape.
     pub(crate) spares: [u64; 2],
@@ -236,6 +238,8 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     };
     let (token, deadline, source) = (submit.token, submit.deadline, submit.source.clone());
     let imds_ttl_s = cred.imds_ttl_s;
+    let broker = cred.broker.clone();
+    let binding = cred.binding;
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,
@@ -246,7 +250,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
         .spawn(move || {
             let answer = match source {
                 CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
-                CredSource::Sts(sts) => assume_role(&sts, deadline),
+                CredSource::Sts(sts) => assume_role(&sts, broker.as_ref(), &binding, deadline),
             };
             let mut result = result.lock().unwrap();
             if let Some(active) = result.active.take() {
@@ -577,7 +581,12 @@ fn form(out: &mut Vec<u8>, value: &[u8]) {
 
 /// STS `AssumeRoleWithWebIdentity`: one `POST /` over TLS verified as the
 /// endpoint's name, with the token file's bytes as `WebIdentityToken`.
-fn assume_role(source: &StsSource, deadline: Option<u64>) -> Answer {
+fn assume_role(
+    source: &StsSource,
+    broker: Option<&hirsel_core_net::resolver::Client>,
+    binding: &hirsel_core_net::resolver::Binding,
+    deadline: Option<u64>,
+) -> Answer {
     let identity = identity_token(&source.token_path)?;
     let roots = match &source.roots {
         None => crate::host::trust::system_roots()
@@ -607,10 +616,22 @@ fn assume_role(source: &StsSource, deadline: Option<u64>) -> Answer {
     config.enable_secret_extraction = true;
     let connection = UnbufferedClientConnection::new(Arc::new(config), name)
         .map_err(|e| tls_net(crate::os_tls::protocol_error(e)))?;
-    let addresses = (source.host.as_str(), source.port)
-        .to_socket_addrs()
-        .map_err(|_| net(NET_UNREACHABLE))?
-        .collect::<Vec<_>>();
+    let addresses = if let Ok(ip) = source.host.parse() {
+        vec![SocketAddr::new(ip, source.port)]
+    } else {
+        use hirsel_core_net::resolver::{Failure, Query};
+        broker
+            .ok_or_else(|| net(14))?
+            .lookup(Query::Sts(binding))
+            .map_err(|error| match error {
+                Failure::Denied => net(1),
+                Failure::Resolver(_) => net(NET_UNREACHABLE),
+                Failure::Transport(code) => io_failure(&std::io::Error::from_raw_os_error(code)),
+            })?
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, source.port))
+            .collect()
+    };
     let tcp = connect(&addresses, deadline)?;
 
     const FIXED: &[u8] =
@@ -904,6 +925,10 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             source: grant.map_or(CredSource::Imds(SocketAddrV4::new(0.into(), 0)), |g| {
                 g.source.clone()
             }),
+            binding: grant.map_or([0; 32], |g| {
+                hirsel_core_net::resolver::cred_binding(&g.record.source)
+            }),
+            broker: None,
             imds_ttl_s: grant.map_or(0, |g| g.imds_ttl_s),
             spares: [spare(key_id) as u64, spare(token) as u64],
             job: None,

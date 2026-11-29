@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 pub(crate) struct Node {
     pub(crate) children: BTreeSet<Identity>,
     operations: BTreeMap<u8, String>,
+    resolver_operations: BTreeSet<String>,
     unresolved: Option<String>,
     provided: u32,
     contained: Option<String>,
@@ -54,6 +55,15 @@ impl Node {
     pub(crate) fn runtime(&mut self, op: RtOp) {
         let kinds: &[GrantKind] = match op {
             RtOp::Host(host) => {
+                match host {
+                    HostOp::Resolve => {
+                        self.resolver_operations.insert("host.resolve".into());
+                    }
+                    HostOp::CredFetch => {
+                        self.resolver_operations.insert("cred.fetch".into());
+                    }
+                    _ => {}
+                }
                 for kind in host.authority() {
                     if matches!(
                         host,
@@ -232,6 +242,9 @@ fn reached(
                 .operations
                 .keys()
                 .fold(0, |mask, kind| mask | (1 << kind));
+            detail
+                .operations
+                .extend(node.resolver_operations.iter().cloned());
             detail.provided |= node.provided;
             detail.contained.extend(node.contained.iter().cloned());
         }

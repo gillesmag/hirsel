@@ -1,4 +1,4 @@
-//! System name lookup on a helper with no access to the caller's list.
+//! NET-11 broker delivery. The launcher owns libc and its resolver context.
 use crate::{
     host_input::{DeadlineSite, Due},
     os_net::{Operations, signal},
@@ -6,13 +6,13 @@ use crate::{
     resolve::{ResolveRequest, append, spare},
     tasks::Outside,
 };
-use hirsel_core_net::Name;
+use hirsel_core_net::{
+    Name,
+    resolver::{Answer, Failure, Query},
+};
 use hirsel_rt_kernel::provider::*;
 use std::{
-    ffi::{CStr, CString},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     os::fd::OwnedFd,
-    ptr,
     sync::{Arc, Mutex},
 };
 
@@ -21,8 +21,6 @@ pub(crate) static OPERATIONS: Operations = Operations {
     abort,
     adopt_listener: |_, _: OwnedFd| unreachable!("resolve cannot adopt a listener"),
 };
-
-type Answer = Result<Vec<IpAddr>, i32>;
 
 pub(crate) struct Job {
     completion: Arc<Mutex<Completion>>,
@@ -66,8 +64,7 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         let name = unsafe { crate::tls::bytes(&resolve.raw_name) };
         let mut submit = Submit {
             token,
-            deadline,
-            name: CString::new(name).unwrap(),
+            name: std::str::from_utf8(name).unwrap().to_owned(),
         };
         // SAFETY: submission is synchronous, does not yield, and the helper
         // receives owned data. Spawn on the host stack, like file sync.
@@ -85,7 +82,9 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
             return done(match answer {
                 // SAFETY: the worker bounded its answer by this request's spare.
                 Ok(addresses) => unsafe { append(&mut request.buffer, &addresses) },
-                Err(code) => resolver_error(code),
+                Err(Failure::Denied) => signal(1),
+                Err(Failure::Transport(code)) => other(code),
+                Err(Failure::Resolver(code)) => resolver_error(code),
             });
         }
     }
@@ -98,8 +97,7 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
 
 struct Submit {
     token: u64,
-    deadline: Option<u64>,
-    name: CString,
+    name: String,
 }
 
 unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> Outcome {
@@ -112,23 +110,18 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     };
     let token = submit.token;
     let name = std::mem::take(&mut submit.name);
+    let Some(broker) = resolve.broker.clone() else {
+        return signal(14);
+    };
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,
     }));
     let result = completion.clone();
-    #[cfg(test)]
-    let lookup = LOOKUP.with(|entry| entry.borrow().clone());
     let helper = std::thread::Builder::new()
-        .name("hirsel-resolve".into())
+        .name("hirsel-resolver-reply".into())
         .spawn(move || {
-            #[cfg(test)]
-            let answer = lookup.map_or_else(
-                || getaddrinfo(&name, capacity),
-                |lookup| lookup(&name, capacity),
-            );
-            #[cfg(not(test))]
-            let answer = getaddrinfo(&name, capacity);
+            let answer = broker.lookup(Query::Net(&name, capacity));
             let mut result = result.lock().unwrap();
             if let Some(active) = result.active.take() {
                 result.answer = Some(answer);
@@ -136,13 +129,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
             }
         });
     match helper {
-        Ok(helper) => {
-            #[cfg(test)]
-            if LOOKUP.with(|entry| entry.borrow().is_some()) {
-                WORKERS.with(|workers| workers.borrow_mut().push(helper));
-            }
-            #[cfg(not(test))]
-            drop(helper);
+        Ok(_) => {
             resolve.job = Some(Job { completion });
             Outcome::default()
         }
@@ -184,66 +171,4 @@ fn resolver_error(code: i32) -> Outcome {
     } else {
         other(code)
     }
-}
-
-fn getaddrinfo(name: &CStr, capacity: usize) -> Answer {
-    struct AddrInfo(*mut libc::addrinfo);
-    impl Drop for AddrInfo {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: this owns the head returned by a successful getaddrinfo.
-                unsafe { libc::freeaddrinfo(self.0) };
-            }
-        }
-    }
-    // SAFETY: zero initializes the unused C hint fields. The C string and
-    // hints stay live for the call, which writes only to the out pointer.
-    let hints = libc::addrinfo {
-        ai_family: libc::AF_UNSPEC,
-        ai_socktype: libc::SOCK_STREAM,
-        ..unsafe { std::mem::zeroed() }
-    };
-    let mut head = ptr::null_mut();
-    let code = unsafe { libc::getaddrinfo(name.as_ptr(), ptr::null(), &hints, &mut head) };
-    match code {
-        0 => {}
-        libc::EAI_NONAME | libc::EAI_NODATA => return Ok(Vec::new()),
-        code => return Err(code),
-    }
-    let list = AddrInfo(head);
-    let mut entry = list.0;
-    let mut addresses = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    while addresses.len() < capacity && !entry.is_null() {
-        // SAFETY: getaddrinfo owns a list of live records, each pointing to
-        // its initialized address structure for the reported family.
-        let item = unsafe { &*entry };
-        let address = match item.ai_family {
-            libc::AF_INET => {
-                let v4 = unsafe { &*item.ai_addr.cast::<libc::sockaddr_in>() };
-                Some(Ipv4Addr::from(u32::from_be(v4.sin_addr.s_addr)).into())
-            }
-            libc::AF_INET6 => {
-                let v6 = unsafe { &*item.ai_addr.cast::<libc::sockaddr_in6>() };
-                Some(Ipv6Addr::from(v6.sin6_addr.s6_addr).into())
-            }
-            _ => None,
-        };
-        if let Some(address) = address
-            && seen.insert(address)
-        {
-            addresses.push(address);
-        }
-        entry = item.ai_next;
-    }
-    Ok(addresses)
-}
-
-#[cfg(test)]
-type Lookup = Arc<dyn Fn(&CStr, usize) -> Answer + Send + Sync>;
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static WORKERS: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>> = const { std::cell::RefCell::new(Vec::new()) };
-    pub(crate) static LOOKUP: std::cell::RefCell<Option<Lookup>> = const { std::cell::RefCell::new(None) };
 }

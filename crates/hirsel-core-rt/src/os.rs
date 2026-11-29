@@ -71,6 +71,7 @@ pub struct OsProvider {
     tables: std::sync::OnceLock<Installed<Mutex<Tables>>>,
     /// Written only while the run starts, before any unit issues.
     pub(crate) unix_roots: UnixRoots,
+    pub(crate) resolver: Option<hirsel_core_net::resolver::Client>,
     next: AtomicU64,
     temporary: AtomicU64,
     pub(crate) inherited_listener: Mutex<Option<OwnedFd>>,
@@ -113,6 +114,7 @@ impl OsProvider {
             epoch,
             tables: Default::default(),
             unix_roots: Default::default(),
+            resolver: None,
             next: AtomicU64::new(1),
             temporary: AtomicU64::new(0),
             inherited_listener: Mutex::new(None),
@@ -701,6 +703,22 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
         // SAFETY: socket adapters pin the request, and state is this run's
         // OS provider. Only the first LISTEN can take its inherited fd.
         let step = unsafe {
+            let broker = &(*state.cast::<OsProvider>()).resolver;
+            match (*request).operation {
+                RESOLVE => (*(*request)
+                    .path
+                    .cast_mut()
+                    .cast::<crate::resolve::ResolveRequest>())
+                .broker
+                .clone_from(broker),
+                CRED_FETCH => (*(*request)
+                    .path
+                    .cast_mut()
+                    .cast::<crate::cred::CredRequest>())
+                .broker
+                .clone_from(broker),
+                _ => {}
+            }
             let operations = socket_operations(request);
             let inherited = if (*request).operation == LISTEN {
                 (*state.cast::<OsProvider>())

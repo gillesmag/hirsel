@@ -47,12 +47,15 @@ impl Images for Stores {
         let recipe =
             hirsel_core_driver::code_admission::read_stored_recipe(&self.code, record.recipe, None)
                 .map_err(|e| format!("recipe: {e}"))?;
+        hirsel_core_driver::foreign_archive::late_load::require_stored_p3(&recipe)
+            .map_err(|error| error.to_string())?;
         let verified = self
             .records
             .open_image(record.digest)
             .map_err(|e| format!("image: {e}"))?;
         Ok(Image {
             path: self.records.image_path(record.digest),
+            resolver: hirsel_core_driver::native_entry::resolver::Ceiling::from_recipe(&recipe),
             executable: ImageFile::Verified(verified),
             digest: record.digest.0,
             n_place: recipe.launch.n_place,

@@ -22,6 +22,7 @@ pub struct LaunchSpec {
     /// Set (Some) or removed (None) over the runner's own environment.
     env: Vec<(OsString, Option<OsString>)>,
     slots: InheritedSlots,
+    image: Option<PathBuf>,
     /// The law sites the run's summary is read against, when it is observed.
     laws: Option<Sites>,
     /// The site map of a coverage build (the inner None: the build has none).
@@ -82,6 +83,7 @@ impl LaunchSpec {
         timeout: Option<Duration>,
     ) -> Self {
         Self {
+            image: None,
             program: command.get_program().to_owned(),
             args: command.get_args().map(ToOwned::to_owned).collect(),
             env: command
@@ -95,6 +97,11 @@ impl LaunchSpec {
             foreign: observe.foreign,
             timeout,
         }
+    }
+
+    pub(super) fn with_image(mut self, image: PathBuf) -> Self {
+        self.image = Some(image);
+        self
     }
 
     pub(super) fn set_env(&mut self, name: &str, value: &str) {
@@ -111,6 +118,12 @@ impl LaunchSpec {
                 Some(value) => command.env(name, value),
                 None => command.env_remove(name),
             };
+        }
+        if let Some(path) = &self.image {
+            hirsel_core_driver::native_entry::launch_config::resolver(path)?
+                .direct(&mut command)?;
+        } else {
+            command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
         }
         self.slots.pass(&mut command)?;
         let directory = private_directory(&mut command)?;

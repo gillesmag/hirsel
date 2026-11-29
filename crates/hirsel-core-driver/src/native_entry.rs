@@ -24,6 +24,7 @@ pub use embed::APPLE_MANIFEST_SECTION;
 mod foreign;
 pub mod launch_config;
 mod report;
+pub mod resolver;
 mod sites;
 mod start;
 use code::{Code, I8, I32, I64};
@@ -473,8 +474,7 @@ impl<'a> Plan<'a> {
                 waits,
             )?;
         } else {
-            let launch =
-                launch_config::emit(&mut object, format, self.place, self.place_allowance)?;
+            let launch = launch_config::emit(&mut object, format, self)?;
             start::emit(
                 &mut object,
                 &mut unwind,

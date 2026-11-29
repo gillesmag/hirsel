@@ -61,6 +61,7 @@ fn spawn_child(
 ) -> io::Result<DevChild> {
     for name in [
         LAUNCH_IMAGE_ENV,
+        hirsel_core_net::resolver::INSTANCE_ENV,
         "HIRSEL_CONTROL_FD",
         "HIRSEL_SCRATCH",
         "HIRSEL_HOST_PID",
@@ -79,10 +80,18 @@ fn spawn_child(
         (above_launch_slots(store_fd)?, 5),
     ];
     let mut front = None;
+    let ceiling = hirsel_core_driver::native_entry::launch_config::resolver(Path::new(
+        command.get_program(),
+    ))?;
     let endpoint = if let Some(listener) = listener {
         let (ours, theirs) = UnixStream::pair()?;
         slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
-        slots.push((above_launch_slots(theirs.as_raw_fd())?, 4));
+        let control = if ceiling.needed() {
+            ceiling.start(&mut command, Some(&theirs))?
+        } else {
+            theirs
+        };
+        slots.push((above_launch_slots(control.as_raw_fd())?, 4));
         command
             .env("LISTEN_FDS", "1")
             .env("HIRSEL_CONTROL_FD", "4")
@@ -91,6 +100,10 @@ fn spawn_child(
         front = Some(spawn::front_session_pair(&mut slots)?);
         Some(Conn::new(&Readiness::new()?, ours)?)
     } else {
+        if ceiling.needed() {
+            let control = ceiling.start(&mut command, None)?;
+            slots.push((above_launch_slots(control.as_raw_fd())?, 4));
+        }
         None
     };
     let process = spawn::start(&command, workdir, &slots, None, listener.is_some())?;

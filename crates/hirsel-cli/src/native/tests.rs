@@ -21,6 +21,7 @@ pub(crate) mod process {
         let Some(args) = std::env::var_os("REQUEST_CHILD_ARGS") else {
             return;
         };
+        hirsel_test_platform::resolver::configure();
         let args: Vec<String> = serde_json::from_str(args.to_str().unwrap()).unwrap();
         use std::io::Write;
         std::io::stdout().write_all(CHILD_MARK.as_bytes()).unwrap();

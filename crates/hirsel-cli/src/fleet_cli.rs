@@ -80,6 +80,7 @@ pub(crate) fn prepare(
             .into());
         }
         return Ok(Some(Launch {
+            image: helper.clone(),
             argv: std::iter::once(helper.into_os_string())
                 .chain(invocation.arguments.drain(..).map(Into::into))
                 .collect(),

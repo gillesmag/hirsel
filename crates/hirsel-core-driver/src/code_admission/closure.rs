@@ -15,6 +15,30 @@ use hirsel_core_layout::{Scalar, Ty};
 use hirsel_pkg::publication_closure::ExactClosure;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{self, Read};
+
+/// The bytes the code store holds for recipe `root`, checked against its name.
+pub fn read_stored_recipe(
+    code: &super::CodeStore,
+    root: ContentHash,
+    max: Option<usize>,
+) -> io::Result<Recipe> {
+    let max = max.map_or(u64::MAX, |max| max as u64);
+    let mut bytes = Vec::new();
+    code.open(ObjectKind::Recipe, root)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 <= max && Recipe::obsolete_root(&bytes, root) {
+        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
+    }
+    if bytes.len() as u64 > max || Recipe::hash(&bytes) != root {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stored recipe hash or length",
+        ));
+    }
+    Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
+}
 
 #[derive(Clone, Copy)]
 struct MemberIndex {

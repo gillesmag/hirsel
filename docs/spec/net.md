@@ -229,17 +229,22 @@ hirsel run app --grant 'Net=Resolve api.example.com,*.internal;Connect 10.0.0.0/
 empty intersection. A resolved address grants nothing. Connecting to it still needs a
 `Connect` rule, so `Resolve` alone reaches no host but the resolver.
 
-The host provider resolves through the system resolver (`getaddrinfo` with a stream
-socket type, so `/etc/hosts` and the configured nameservers apply), as Go's
-`net.LookupIP` with the cgo resolver and Rust's `ToSocketAddrs` do. The `Resolve` rule
-covers the caller's name, which the provider passes to `getaddrinfo` as written, and the
-host's resolver configuration, including search-list expansion of a relative name, is the
-operator's policy. The provider runs the lookup on a
-helper, so the operation waits after issue and is a cancellation point at issue and while
-it waits ([CONC-7](tasks.md#conc-7-cancellation-points)). Cancellation there gives
-`Aborted`, and a passed `until` gives `TimedOut`. A lookup still running when it is aborted
-is discarded. An IP literal `name` is covered by a pattern for that literal, and it
-resolves to itself without a query.
+The Place checks the caller's narrowed `Resolve` rule before issuing a query. An
+authorized IP literal resolves to itself locally. For a DNS name, the Place sends its
+original spelling to its launcher's private resolver channel. The launcher checks the
+launch instance and its grant ceiling, then calls host `getaddrinfo(AF_UNSPEC,
+SOCK_STREAM)` off its control loop. The operator's NSS order and search list apply,
+including to relative names. The package audit identifies the operation as `host.resolve`.
+
+`hirsel run`, `hirsel dev`, `hirsel test` and the serving launcher provide the channel.
+A raw executable starts normally. An authorized hostname lookup without a channel
+returns `NeedsHirselLauncher` at the call. Run the program under a Hirsel launcher to
+resolve the name. An STS credential uses the same channel under the bound `Cred`
+source. The launcher takes the STS endpoint from that source.
+
+A lookup is a cancellation point at issue and while it waits
+([CONC-7](tasks.md#conc-7-cancellation-points)). Cancellation gives `Aborted` and a
+passed `until` gives `TimedOut`. The Place discards any subsequent reply to that call.
 
 `resolve` appends to `out`, at most its spare capacity, the distinct addresses in the
 resolver's order (RFC 6724 when the host sorts), and returns how many it appended.

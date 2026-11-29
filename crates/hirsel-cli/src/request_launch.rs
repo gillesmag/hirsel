@@ -24,6 +24,7 @@ pub enum Outcome {
 pub struct Launch {
     pub argv: Vec<std::ffi::OsString>,
     pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    pub(crate) image: PathBuf,
     pub(crate) mode: crate::tape_cli::outputs::Mode,
     pub(crate) keep: Option<hirsel_core_driver::store::Scratch>,
 }
@@ -34,18 +35,25 @@ impl Launch {
         argv: &[std::ffi::OsString],
         env: &[(std::ffi::OsString, std::ffi::OsString)],
     ) -> Result<i32, Box<dyn std::error::Error>> {
-        Self::execute_mode(argv, env, &crate::tape_cli::outputs::Mode::Run)
+        Self::execute_mode(
+            argv,
+            env,
+            &crate::tape_cli::outputs::Mode::Run,
+            std::path::Path::new(&argv[0]),
+        )
     }
 
     pub(crate) fn execute_mode(
         argv: &[std::ffi::OsString],
         env: &[(std::ffi::OsString, std::ffi::OsString)],
         mode: &crate::tape_cli::outputs::Mode,
+        image: &std::path::Path,
     ) -> Result<i32, Box<dyn std::error::Error>> {
         let mut command = std::process::Command::new(&argv[0]);
         command
             .args(&argv[1..])
             .envs(env.iter().map(|(name, value)| (name, value)));
+        hirsel_core_driver::native_entry::launch_config::resolver(image)?.direct(&mut command)?;
         let status = match mode {
             crate::tape_cli::outputs::Mode::Run => command.status(),
             crate::tape_cli::outputs::Mode::Replay(dir) => {
@@ -156,7 +164,8 @@ pub(super) fn conclude_with_remote(
         }
         Outcome::Launch(launch) => {
             finish_uploads();
-            let code = Launch::execute_mode(&launch.argv, &launch.env, &launch.mode)?;
+            let code =
+                Launch::execute_mode(&launch.argv, &launch.env, &launch.mode, &launch.image)?;
             drop(launch);
             std::process::exit(code)
         }
@@ -380,6 +389,7 @@ pub(super) fn finish(
                     crate::tape_cli::outputs::Mode::Run
                 };
                 launch = Some(Launch {
+                    image: path,
                     argv,
                     env,
                     mode,
@@ -485,6 +495,7 @@ fn structured_run(
         if let Some(path) = record_path {
             program.env("HIRSEL_RECORD", path);
         }
+        hirsel_core_driver::native_entry::launch_config::resolver(&path)?.direct(&mut program)?;
         Ok(program.status()?)
     };
     launch().map(Some)

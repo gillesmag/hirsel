@@ -5,3 +5,6 @@ pub mod imds;
 pub mod loopback;
 #[path = "host/openat2_required.rs"]
 pub mod openat2_required;
+
+#[path = "host/resolver.rs"]
+pub mod resolver;

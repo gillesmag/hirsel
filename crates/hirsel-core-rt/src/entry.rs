@@ -299,7 +299,8 @@ impl OsProcess {
             } else {
                 (None, None)
             };
-            let host_control = launch_options::receive_host_control()?;
+            let broker = launch_options::receive_resolver()?;
+            let host_control = launch_options::receive_host_control(broker.as_ref())?;
             if host_control.is_some() && (describe_mode || isolated_store.is_some() || installing) {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
@@ -347,6 +348,7 @@ impl OsProcess {
             };
             let stderr = duplicate_stream(input.stderr_fd, libc::STDERR_FILENO)?;
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
+            os.resolver = broker;
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;

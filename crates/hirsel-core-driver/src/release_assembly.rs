@@ -582,6 +582,9 @@ impl Publication {
             |package| self.recipe.toolchain.contains(package),
         );
         if is_place {
+            if options.output_kind == OutputKind::Executable {
+                self.link_archives.require_p3()?;
+            }
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;

@@ -431,7 +431,8 @@ impl<'product> TestProduct<'product> {
             pass: pass.map(|(cache, key)| (cache.root().to_owned(), key, seed)),
             foreign,
         };
-        let spec = LaunchSpec::new(&command, slots, observe, timeout);
+        let spec =
+            LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
         Ok(TestLaunch::Run(spec, executable))
     }
 

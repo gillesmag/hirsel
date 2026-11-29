@@ -1,5 +1,5 @@
 hirsel.laws 1
-quic@1/laws/amplification_never_exceeds_three src=c4f19abee1a185e0 sig=7ecc7830ee80bffd run=c7b2a52baff70a63 bug=2e04935f8e53d3bd oracle=2199270f1f5f1fc6 rows=pending
+quic@1/laws/amplification_never_exceeds_three src=c4f19abee1a185e0 sig=d449efb7ec5542da run=c7b2a52baff70a63 bug=2e04935f8e53d3bd oracle=2199270f1f5f1fc6 rows=pending
 quic@1/laws/application_ack_settings src=b4b4ac633b0430c2 sig=76bf91afdc11f363 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 quic@1/laws/application_pto_retransmits_stream_and_confirms_on_1rtt_ack src=dbe1d7ee42ccb95c sig=bcab02a8b9a45469 run=c2c0c6612d4cbb79 bug=6907a70eb405e599 oracle=a3342439f5b62f98 rows=pending
 quic@1/laws/connection_client_pins src=89e4573cea8bc979 sig=8fa3562b8caa2b9b run=c2c0c6612d4cbb79 bug=c5ab912d061d2917 oracle=ebce2c1335795da0 rows=pending
@@ -15,15 +15,15 @@ quic@1/laws/flow_control_bounds_memory src=389d355f52689f87 sig=470765485234a489
 quic@1/laws/frame_refusals src=598b507a1a5f2d41 sig=788c9ab4c631e54c run=c2c0c6612d4cbb79 bug=9511308c029a629a oracle=f5d946c92ab30433 rows=pending
 quic@1/laws/handshake_done_is_retransmitted src=7b4b774f92d6c851 sig=191aec17ee18547a run=c2c0c6612d4cbb79 bug=7230feeac20cb5fe oracle=3c14e07d2cdec75f rows=pending
 quic@1/laws/key_update_both_directions src=149e5caa03137564 sig=ac31019609f0247a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-quic@1/laws/loss_recovery_matches_rfc9002 src=b8c3950f83f7f92e sig=86107e57d6e30fe7 run=c7b2a52baff70a63 bug=565ad72495305f49 oracle=1add46da24f13c55 rows=pending
-quic@1/laws/loss_recovery_under_sim_udp src=b7d2efe3c3d02196 sig=ada341638fb81e90 run=c7b2a52baff70a63 bug=f7e20187e32ca719 oracle=cca41ff3e9c93f31 rows=pending
+quic@1/laws/loss_recovery_matches_rfc9002 src=b8c3950f83f7f92e sig=3032817eb2a9217f run=c7b2a52baff70a63 bug=565ad72495305f49 oracle=1add46da24f13c55 rows=pending
+quic@1/laws/loss_recovery_under_sim_udp src=b7d2efe3c3d02196 sig=c54d4896d5078e25 run=c7b2a52baff70a63 bug=f7e20187e32ca719 oracle=cca41ff3e9c93f31 rows=pending
 quic@1/laws/padded_initial_datagram_credits_full_udp_length src=b02677cc79d8bd50 sig=4ddcb0dde7000bb6 run=c2c0c6612d4cbb79 bug=df56ac72d0d6dff8 oracle=9eb15eba89518aac rows=pending
 quic@1/laws/path_mtu_fills_admitted_size src=c5e78af9a874f80d sig=f30a9fa4024ba4f7 run=c7b2a52baff70a63 bug=8ad61b6ed69c2954 oracle=43841f1218cffb08 rows=pending
 quic@1/laws/path_mtu_reprobes_after_raise_timer src=12ae5e0c7eabb8d7 sig=6decbb79af4189c9 run=c2c0c6612d4cbb79 bug=4551dbc71ee114eb oracle=17874b1299dc006d rows=pending
 quic@1/laws/payload_slices_hold_exact_ranges src=055362f25db33e62 sig=8b764d97c4004bfb run=c2c0c6612d4cbb79 bug=aa05440cc53a48f4 oracle=616978b17714d383 rows=pending
 quic@1/laws/pin_mismatch_refuses src=a465c240604d5cdf sig=a21bd538296413f2 run=c2c0c6612d4cbb79 bug=2b3d7be80422aa87 oracle=3baad9c32a6fe19a rows=pending
 quic@1/laws/quic_header_and_frame_totality_property src=2c3ea196f6ded149 sig=cc84bc2838b56c4b run=c2c0c6612d4cbb79 bug=fe036d73f55fa3b2 oracle=d33932a6aa4ebb1f rows=pending
-quic@1/laws/rebind_validates_new_path src=1e852429f566e721 sig=ff31fabb7fb52de9 run=c7b2a52baff70a63 bug=a9c666b4b57229dd oracle=d647bd5b40d8b85f rows=pending
+quic@1/laws/rebind_validates_new_path src=1e852429f566e721 sig=d9eff6420dcf12cb run=c7b2a52baff70a63 bug=a9c666b4b57229dd oracle=d647bd5b40d8b85f rows=pending
 quic@1/laws/receive_and_cid_settings src=e84ba95ad006c26c sig=5ab4381dde019a25 run=c7b2a52baff70a63 bug=83f3647334534137 oracle=11db2b046df6e35a rows=pending
 quic@1/laws/receive_reservation_precedes_tls src=b518946e711ddef0 sig=b9761e38598d2d3e run=c7b2a52baff70a63 bug=75627b9c6bc748ad oracle=54dfd212104e72fa rows=pending
 quic@1/laws/retired_cids_exhaust_member_space src=9b661e9c07d50341 sig=93002d18cd4281c2 run=c2c0c6612d4cbb79 bug=4927ef59680fdafc oracle=7c8152f70afcd4b9 rows=pending

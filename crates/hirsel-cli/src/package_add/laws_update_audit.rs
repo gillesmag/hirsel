@@ -86,6 +86,9 @@ fn update_refuses_widening_and_audit_reports_effects() {
         [1, 0, 0],
         "",
         r#"
+pub fn addresses(n: Net, name: String, mut out: List[Ip]) -> Result[u64, NetError] waits {
+    host.resolve(n, name, mut out, Never)
+}
 pub fn ping(n: Net, addr: Addr) -> Result[Socket, NetError] waits { host.connect(n, addr, Never) }
 "#,
         None,
@@ -95,6 +98,9 @@ pub fn ping(n: Net, addr: Addr) -> Result[Socket, NetError] waits { host.connect
         [1, 1, 0],
         "",
         r#"
+pub fn addresses(n: Net, name: String, mut out: List[Ip]) -> Result[u64, NetError] waits {
+    host.resolve(n, name, mut out, Never)
+}
 pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     let _ = env.len(e)
     host.connect(n, addr, Never)
@@ -152,6 +158,7 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
 
     let text = PackageLaw::pass(law.run(&["audit", "app"]));
     for expected in [
+        "host.resolve",
         "carried authority",
         "takes [Net], returns [Net]",
         "provides Clock",
@@ -176,6 +183,14 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     assert_eq!(
         card("effects")["reached"]["effects/ping"]["kinds"],
         serde_json::json!(["Net"])
+    );
+    assert_eq!(
+        card("effects")["reached"]["effects/addresses"]["operations"],
+        serde_json::json!(["host.resolve"])
+    );
+    assert_eq!(
+        card("effects")["reached"]["effects/ping"]["operations"],
+        serde_json::json!([])
     );
     assert_eq!(card("effects")["verdict"], serde_json::json!(["Net"]));
     assert_eq!(card("hof")["verdict"], "conditional");

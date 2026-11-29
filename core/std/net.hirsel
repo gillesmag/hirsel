@@ -391,6 +391,7 @@ pub fn error_text(e: NetError, dir: NetDirection, addr: Addr) -> String {
         BoundNotListening(code) => ("BoundNotListening", Some(code)),
         Oversize(max) => ("Oversize", Some(max)),
         Exhausted => ("Exhausted", None),
+        NeedsHirselLauncher => ("NeedsHirselLauncher (run under a Hirsel launcher)", None),
     }
     let mut text = string.from(name)
     if let Some(code) = detail {

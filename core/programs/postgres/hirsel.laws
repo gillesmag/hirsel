@@ -1,10 +1,10 @@
 hirsel.laws 1
-hirsel.ai/postgres@1/sim_tests/comma_host_refused src=05da3b5246f96dfa sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/eof_in_error_response src=d0948c83d165665b sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/exchange_deadline src=7fed7388ca8503ea sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/fatal_error_during_sync src=2f70ae57f7987979 sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/fragmented_startup_error src=3be486ec11ee17e7 sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/fused_flights src=0bf300a40a2b8af6 sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/parameters_and_diagnostics src=a0cae3f7e46d30eb sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/select_answer src=2b065c488f227f92 sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
-hirsel.ai/postgres@1/sim_tests/startup_ready_deadline src=f4646dc0330b6715 sig=5524a215af38f706 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/comma_host_refused src=05da3b5246f96dfa sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/eof_in_error_response src=d0948c83d165665b sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/exchange_deadline src=7fed7388ca8503ea sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/fatal_error_during_sync src=2f70ae57f7987979 sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/fragmented_startup_error src=3be486ec11ee17e7 sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/fused_flights src=0bf300a40a2b8af6 sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/parameters_and_diagnostics src=a0cae3f7e46d30eb sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/select_answer src=2b065c488f227f92 sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending
+hirsel.ai/postgres@1/sim_tests/startup_ready_deadline src=f4646dc0330b6715 sig=4b5d8315f1058635 run=4400fcc0f0345701 bug=- oracle=- rows=pending

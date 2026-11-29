@@ -1018,147 +1018,7 @@ fn simd_versions_preserve_run_tape_and_revision() {
     assert_eq!(std::fs::read(&tape).unwrap(), bytes);
 }
 
-/// NET-11: the host supplies a duplicate IPv6 result followed by IPv4.
-/// Replay must deliver the same list with the resolver disabled.
-#[test]
-fn cli_replays_resolution_without_resolver() {
-    const PROGRAM: &str = r#"fn one_rule(take r: Rule) -> List[Rule] {
-    let mut rules: List[Rule] = list.new()
-    list.push(mut rules, take r)
-    take rules
-}
-pub fn main(n: Net) -> Result[(), Exit] waits {
-    let child = result.unwrap(net.narrow(n, one_rule(Resolve(names: "dup.test"))))
-    let ips = result.unwrap(std.net.lookup(child, "DUP.TEST.", Never))
-    if list.len(ips) != 2 {
-        return Error(Exit(status: 31))
-    }
-    let V6(0, 1) = ips[0] else {
-        return Error(Exit(status: 32))
-    }
-    let V4(3221226001u32) = ips[1] else {
-        return Error(Exit(status: 33))
-    }
-    Ok(())
-}
-"#;
-    const RESOLVER: &str = include_str!("testdata/replay_resolver.c");
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("main.hirsel"), PROGRAM).unwrap();
-
-    let native = native_options(Backend::Cranelift, dir.path());
-    let source = dir.path().join("resolve.c");
-    let object = dir.path().join("resolve.o");
-    std::fs::write(&source, RESOLVER).unwrap();
-    command(
-        Command::new(native.link.driver())
-            .arg("-c")
-            .arg(source)
-            .arg("-o")
-            .arg(&object),
-    )
-    .unwrap();
-    let wrap = match crate::host::HOST_TARGET.object_format() {
-        hirsel_core_layout::ObjectFormat::Elf => " -Wl,--wrap=getaddrinfo,--wrap=freeaddrinfo",
-        hirsel_core_layout::ObjectFormat::MachO => "",
-    };
-    let linker = appending_driver(
-        dir.path(),
-        "clang-observe-resolve",
-        &format!(
-            "'{}'{wrap}",
-            object.display().to_string().replace('\'', "'\\''"),
-        ),
-    );
-    let common = [
-        app.display().to_string(),
-        "--backend".into(),
-        "cranelift".into(),
-        "--runtime".into(),
-        env_record_runtime().display().to_string(),
-        "--cc".into(),
-        linker.display().to_string(),
-        "--libraries".into(),
-        root.join("core").display().to_string(),
-        "--source-core".into(),
-        "--source-std".into(),
-        "--store".into(),
-        dir.path().join("cache").display().to_string(),
-    ];
-    let invoke = |command: &str, args: &[&str]| {
-        let mut call = command
-            .split_ascii_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        call.extend(common.iter().cloned());
-        call.extend(args.iter().map(|&arg| arg.to_owned()));
-        hirsel_native_fixtures::process::tape_request_command(&call, dir.path())
-    };
-    let tape = dir.path().join("resolve.tape");
-    let path = tape.to_str().unwrap();
-    let rule = "Resolve *.test,2001:db8::1";
-    let record = invoke(
-        "run",
-        &["--grant", &format!("Net={rule}"), "--record", path],
-    )
-    .env_remove("HIRSEL_NET11_OFFLINE")
-    .output()
-    .unwrap();
-    let record_log = String::from_utf8_lossy(&record.stderr);
-    assert_eq!(record.status.code(), Some(0), "{record_log}");
-    assert_eq!(record_log.matches("resolver called\n").count(), 1);
-
-    use hirsel_tape_format::{Blocks, Decoder, END, Frame, op::RESOLVE};
-    let recorded = std::fs::read(&tape).unwrap();
-    let mut bytes = recorded.as_slice();
-    let (mut blocks, header) = Blocks::open(|buf| std::io::Read::read(&mut bytes, buf)).unwrap();
-    assert_eq!(
-        header.net_rules,
-        [hirsel_core_net::GrantRule::parse(rule).unwrap()],
-        "resolve_rule_survives_grant_snapshot"
-    );
-    let (mut issues, mut deliveries) = (0, 0);
-    let mut decoder = Decoder::default();
-    while let Some((flags, payload)) = blocks
-        .next(|buf| std::io::Read::read(&mut bytes, buf))
-        .unwrap()
-    {
-        for frame in decoder.block(payload, flags & END != 0).unwrap() {
-            match frame {
-                Frame::Issue { op: RESOLVE, .. } => issues += 1,
-                Frame::Done { .. } => deliveries += 1,
-                _ => {}
-            }
-        }
-    }
-    assert_eq!(
-        (issues, deliveries),
-        (1, 1),
-        "resolve_records_one_issue_and_delivery"
-    );
-
-    let replay = invoke("tape replay", &["--tape", path])
-        .env("HIRSEL_NET11_OFFLINE", "1")
-        .output()
-        .unwrap();
-    let replay_log = String::from_utf8_lossy(&replay.stderr);
-    assert!(
-        !replay_log.contains("offline resolver called"),
-        "resolve_replay_makes_no_query: {replay_log}"
-    );
-    assert_eq!(
-        replay.status.code(),
-        Some(0),
-        "resolve_replays_recorded_order: {replay_log}"
-    );
-}
+include!("recording_build_native/resolver_laws.rs");
 
 /// Step 8.1 (RL1): recording changes nothing. Across release, recording-off,
 /// and recording-on builds on both engines, stdout, exit status, cause sites,
@@ -1858,7 +1718,7 @@ pub fn main(c: Cred, i: Stdin, out: Stdout) -> Result[(), Exit] waits {
             (1 << grant_kind("Stdout").unwrap()) | (1 << grant_kind("Stdin").unwrap());
         options.cred_grants = vec![hirsel_core_net::CredGrant::new("c", &cred, "mac").unwrap()];
         let build = product.build(&entry, &options).unwrap();
-        let mut child = Command::new(build.executable)
+        let mut child = brokered_command(&build.executable)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2193,7 +2053,16 @@ fn round(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     Ok(())
 }
 
-pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
+pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
+    let mut ips: List[Ip] = list.with_capacity(4)
+    if result.unwrap(host.resolve(n, "127.0.0.1", mut ips, Never)) != 1 {
+        return Error(Exit(status: 40))
+    }
+    match host.resolve(n, "localhost", mut ips, Never) {
+        Ok(count) => if count == 0 { return Error(Exit(status: 41)) },
+        Error(NeedsHirselLauncher) => return Error(Exit(status: 42)),
+        Error(_) => return Error(Exit(status: 43)),
+    }
     round(c, out)?
     round(c, out)?
     let mut key_id = string.with_capacity(64)
@@ -2229,7 +2098,10 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
     );
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(Backend::Cranelift, dir.path());
-    options.grant_mask = 1 << grant_kind("Stdout").unwrap();
+    options
+        .net_rules
+        .push(hirsel_core_net::GrantRule::parse("Resolve localhost,127.0.0.1").unwrap());
+    options.grant_mask = (1 << grant_kind("Net").unwrap()) | (1 << grant_kind("Stdout").unwrap());
     options.cred_grants = vec![
         hirsel_core_net::CredGrant::new(
             "c",
@@ -2243,7 +2115,18 @@ pub fn main(c: Cred, out: Stdout) -> Result[(), Exit] waits {
         .unwrap(),
     ];
     let build = product.build(&entry, &options).unwrap();
-    let output = Command::new(build.executable).output().unwrap();
+    assert_no_place_resolver(&build.executable);
+    let raw = Command::new(&build.executable)
+        .env_remove(hirsel_core_net::resolver::INSTANCE_ENV)
+        .output()
+        .unwrap();
+    assert_eq!(
+        raw.status.code(),
+        Some(42),
+        "raw lookup: {}",
+        String::from_utf8_lossy(&raw.stderr)
+    );
+    let output = brokered_command(&build.executable).output().unwrap();
     assert!(
         output.status.success(),
         "{} {}",
@@ -2370,7 +2253,7 @@ pub fn main(
     })
     .into();
     let build = product.build(&entry, &options).unwrap();
-    let output = Command::new(build.executable).output().unwrap();
+    let output = brokered_command(&build.executable).output().unwrap();
     for stream in [&output.stdout, &output.stderr] {
         for marker in [IDENTITY, KEY, TOKEN, b"cr5-invalid-roots-private"] {
             assert!(

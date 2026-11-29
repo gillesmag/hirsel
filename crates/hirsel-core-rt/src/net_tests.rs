@@ -1236,9 +1236,13 @@ fn ip_buffer(storage: &mut [hirsel_core_net::Ip], len: usize) -> Buffer {
     }
 }
 
+#[path = "net_tests/resolver_peer.rs"]
+mod broker;
+use broker::{next_lookup, resolver_peer};
+
 #[test]
 fn resolve_only_checks_names_and_grants_no_connect_authority() {
-    use crate::{os_resolve::LOOKUP, resolve::hirsel_core_host_resolve};
+    use crate::resolve::hirsel_core_host_resolve;
     use std::{
         net::{IpAddr, Ipv4Addr, TcpListener},
         sync::{Arc, atomic::AtomicUsize},
@@ -1248,6 +1252,8 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
         File::create("/dev/null").unwrap().into(),
         File::create("/dev/null").unwrap().into(),
     );
+    let (client, mut host) = resolver_peer();
+    os.resolver = Some(client);
     let provider = os.provider();
     let parent = RulesStorage::new([hirsel_core_net::GrantRule::parse(
         "Resolve localhost,*.a.test,127.0.0.1",
@@ -1260,10 +1266,12 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
     let queries = Arc::new(AtomicUsize::new(0));
     let counter = queries.clone();
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    LOOKUP.set(Some(Arc::new(move |_, _| {
+    let responder = std::thread::spawn(move || {
+        let mut reply = next_lookup(&mut host, "HOST.A.TEST.");
         counter.fetch_add(1, Ordering::Relaxed);
-        Ok(vec![localhost])
-    })));
+        hirsel_core_net::resolver::write_answer(&mut reply, Ok(vec![localhost])).unwrap();
+        host
+    });
     // SAFETY: the fixture pins the provider, grants and both borrowed carriers.
     unsafe {
         let builder = hirsel_core_net_narrow_begin(&mut context, net, 1).value;
@@ -1323,12 +1331,15 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
         );
         files.close_all(&mut context);
     }
-    LOOKUP.set(None);
-    crate::os_resolve::WORKERS.with(|workers| {
-        for helper in workers.take() {
-            helper.join().unwrap();
-        }
-    });
+    let mut host = responder.join().unwrap();
+    host.set_nonblocking(true).unwrap();
+    let mut byte = [0u8];
+    assert_eq!(
+        std::io::Read::read(&mut host, &mut byte)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 #[test]
@@ -1337,15 +1348,8 @@ fn resolve_socket_wait_discards_aborted_helpers() {
 }
 
 unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
-    use crate::{
-        os_resolve::{LOOKUP, WORKERS},
-        resolve::hirsel_core_host_resolve,
-        tasks::*,
-    };
-    use std::{
-        net::{IpAddr, Ipv6Addr},
-        sync::{Arc, Condvar, Mutex},
-    };
+    use crate::{resolve::hirsel_core_host_resolve, tasks::*};
+    use std::net::{IpAddr, Ipv6Addr};
 
     struct Scenario {
         net: u64,
@@ -1394,27 +1398,22 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
         0
     }
 
-    let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let worker_gate = gate.clone();
     let stale = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
     let fresh = "192.0.2.17".parse::<IpAddr>().unwrap();
-    LOOKUP.set(Some(Arc::new(move |name, _| {
-        if name == c"old.test" {
-            let (lock, changed) = &*worker_gate;
-            drop(
-                changed
-                    .wait_while(lock.lock().unwrap(), |released| !*released)
-                    .unwrap(),
-            );
-            Ok(vec![stale])
-        } else {
-            assert_eq!(name, c"new.test");
-            Ok(vec![fresh])
+    let (client, mut host) = resolver_peer();
+    let responses = std::thread::spawn(move || {
+        let mut cancelled = next_lookup(&mut host, "old.test");
+        let mut expired = next_lookup(&mut host, "old.test");
+        let mut next = next_lookup(&mut host, "new.test");
+        for stale_reply in [&mut cancelled, &mut expired] {
+            hirsel_core_net::resolver::write_answer(stale_reply, Ok(vec![stale])).unwrap();
         }
-    })));
-    // SAFETY: the context and borrowed buffers remain live throughout the run.
+        hirsel_core_net::resolver::write_answer(&mut next, Ok(vec![fresh])).unwrap();
+    });
+    // SAFETY: the fixture owns the OS provider before the tasks start.
     unsafe {
         let provider = *hirsel_core_capability_provider(context, parent);
+        (*provider.state.cast::<crate::os::OsProvider>()).resolver = Some(client);
         let rules =
             RulesStorage::new([hirsel_core_net::GrantRule::parse("Resolve *.test").unwrap()]);
         let net = (*crate::host_file::files(context))
@@ -1453,19 +1452,6 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
         );
         let (timed_out_len, timed_out_prefix) = (out.len, IpAddr::from(addresses[0]));
 
-        let old = WORKERS.with(|workers| workers.take());
-        assert_eq!(old.len(), 2, "both expired operations started a helper");
-        let old = Mutex::new(old);
-        LOOKUP.set(Some(Arc::new(move |name, _| {
-            assert_eq!(name, c"new.test");
-            let (lock, changed) = &*gate;
-            *lock.lock().unwrap() = true;
-            changed.notify_all();
-            for helper in std::mem::take(&mut *old.lock().unwrap()) {
-                helper.join().unwrap();
-            }
-            Ok(vec![fresh])
-        })));
         let next =
             hirsel_core_host_resolve(context, net, &name_buffer("new.test"), &mut out, 0, 0, 0, 1);
         assert_eq!(
@@ -1486,10 +1472,5 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
             "discarded_resolver_answers_never_reach_next_list"
         );
     }
-    LOOKUP.set(None);
-    WORKERS.with(|workers| {
-        for worker in workers.take() {
-            worker.join().unwrap();
-        }
-    });
+    responses.join().unwrap();
 }

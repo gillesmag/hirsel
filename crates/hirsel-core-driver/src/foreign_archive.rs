@@ -18,6 +18,7 @@ const THIN: &[u8] = b"!<thin>\n";
 const LLVM_ADDRSIG: elf::SectionType = elf::SectionType(0x6fff_4c03);
 
 pub(crate) mod contained;
+pub mod late_load;
 mod macho;
 
 /// A sealed archive or module as the release recipe names it.
@@ -107,6 +108,7 @@ struct StagedArchive {
     module: DefPath,
     object: ObjectRef,
     path: Option<String>,
+    late_load: late_load::ArchiveAudit,
 }
 
 impl LinkArchives {
@@ -135,12 +137,20 @@ impl LinkArchives {
             std::collections::btree_map::Entry::Occupied(at) => at.into_mut(),
             std::collections::btree_map::Entry::Vacant(at) => at.insert(StagedArchive {
                 archive: SealedArchive::open(bytes()?, object, &leaf.module, target, path, budget)?,
+                late_load: late_load::ArchiveAudit::admitted(target, object.hash),
                 module: leaf.module.clone(),
                 object,
                 path: path.map(str::to_owned),
             }),
         };
         row.archive.check_headers(object, leaf, target, path)
+    }
+
+    pub(crate) fn require_p3(&self) -> Result<(), AdmissionError> {
+        for row in self.0.values() {
+            row.late_load.require_p3()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn pins(&self) -> impl Iterator<Item = ContentHash> + '_ {

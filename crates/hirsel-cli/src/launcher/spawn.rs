@@ -212,6 +212,7 @@ pub(super) fn spawn_child(
     let mut input = None;
     let mut triggers = None;
     let host_pid = std::process::id();
+    command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
     move_envelope(&mut command, launch.mode.move_envelope());
     match &launch.mode {
         Mode::Serving(_, serve) => {
@@ -243,7 +244,12 @@ pub(super) fn spawn_child(
             let (ours, theirs) = UnixStream::pair()?;
             let (read, write) = pipe()?;
             slots.push((above_launch_slots(listener_fd)?, 3));
-            slots.push((above_launch_slots(theirs.as_raw_fd())?, 4));
+            let control = if image.resolver.needed() {
+                image.resolver.start(&mut command, Some(&theirs))?
+            } else {
+                theirs
+            };
+            slots.push((above_launch_slots(control.as_raw_fd())?, 4));
             slots.push((above_launch_slots(write.as_raw_fd())?, 5));
             front = Some(front_session_pair(&mut slots)?);
             endpoint = Some(Conn::new(poll, ours)?);

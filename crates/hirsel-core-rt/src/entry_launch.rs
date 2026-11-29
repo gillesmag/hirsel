@@ -331,7 +331,26 @@ pub(crate) fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
     Ok(out)
 }
 
-pub(super) fn receive_host_control() -> io::Result<Option<(OwnedFd, OwnedFd)>> {
+pub(super) fn receive_resolver() -> io::Result<Option<hirsel_core_net::resolver::Client>> {
+    use hirsel_core_net::resolver::{Client, INSTANCE_ENV, SLOT};
+    let Some(value) = std::env::var_os(INSTANCE_ENV) else {
+        return Ok(None);
+    };
+    let instance = value
+        .to_str()
+        .and_then(hirsel_core_ids::hex::decode)
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(hirsel_core_net::resolver::invalid)?;
+    let fd = super::startup::take_inherited(SLOT)?;
+    Ok(Some(Client::new(
+        std::os::unix::net::UnixStream::from(fd),
+        instance,
+    )))
+}
+
+pub(super) fn receive_host_control(
+    broker: Option<&hirsel_core_net::resolver::Client>,
+) -> io::Result<Option<(OwnedFd, OwnedFd)>> {
     let Some(control) = std::env::var_os("HIRSEL_CONTROL_FD") else {
         return Ok(None);
     };
@@ -339,7 +358,14 @@ pub(super) fn receive_host_control() -> io::Result<Option<(OwnedFd, OwnedFd)>> {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     Ok(Some((
-        connected_stream(4)?,
+        match broker {
+            Some(client) => {
+                let stream = client.lifecycle()?;
+                stream.set_nonblocking(true)?;
+                stream.into()
+            }
+            None => connected_stream(4)?,
+        },
         connected_stream(hirsel_core_ids::launch::FRONT_SESSION_FD)?,
     )))
 }

@@ -5,7 +5,7 @@ hirsel.ai/fleet@1/laws/directory_quarantine_renewal_preserves_exclusion_on_relea
 hirsel.ai/fleet@1/laws/directory_refuses_repeated_renewal src=9a8babea92cf8284 sig=4f45b0b9281ed0fa run=5ffc56bae06a36d7 bug=9cc70bbf9b2d4f5e oracle=e88abae80bf5718d rows=pending
 hirsel.ai/fleet@1/laws/directory_term_does_not_wrap src=2ea9d0acbe4bffc7 sig=3333859cf5ff0397 run=5ffc56bae06a36d7 bug=50ebfb553b5479fa oracle=215ddbecf6e3e741 rows=pending
 hirsel.ai/fleet@1/laws/fleet_drain_moves_every_place src=d1e24b496cf4cdc3 sig=329102dfde39c1bc run=9b627159106c7eb4 bug=fdce81703f532280 oracle=9e6410e8a64794d8 rows=pending
-hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining src=2d1ee611cac70abf sig=5d3145087057e237 run=495db5badf3c80af bug=381598a7b9bd35fe oracle=499397c0499617e5 rows=pending
+hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining src=2d1ee611cac70abf sig=7886d6f105b37d2c run=495db5badf3c80af bug=381598a7b9bd35fe oracle=499397c0499617e5 rows=pending
 hirsel.ai/fleet@1/laws/fleet_live_move_keeps_committed_keys src=7649dce6db12e496 sig=564e38415441415e run=9b627159106c7eb4 bug=42c445a8fc3557d2 oracle=e38d5b056fadf904 rows=pending
 hirsel.ai/fleet@1/laws/fleet_move_digest_reset src=ad98c977667cb2f7 sig=3c93354ab1116604 run=f15c0159d71d23d4 bug=04b75470997783d0 oracle=62d8e22fe6183ad5 rows=pending
 hirsel.ai/fleet@1/laws/fleet_settlement_dead_target src=e7225bedf21cedd6 sig=06ee1f84c50812fd run=f15c0159d71d23d4 bug=587905b6f741fcf8 oracle=4e1919de3222f209 rows=pending

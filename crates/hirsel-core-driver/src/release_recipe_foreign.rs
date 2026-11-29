@@ -206,13 +206,18 @@ impl CheckProduct {
         {
             return Ok(LinkArchives::default());
         }
-        reached.require()?;
+        let instances = reached.require()?;
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
         let (_, sealed) = self.check_foreign_archives(
             &self.reached_foreign_modules(reached)?,
             &options.target,
             Some((&options.runtime, &inputs.recipe, &cache)),
         )?;
+        if options.output_kind == hirsel_core_layout::OutputKind::Executable
+            && self.reaches_runner(instances)
+        {
+            sealed.require_p3()?;
+        }
         Ok(sealed)
     }
 

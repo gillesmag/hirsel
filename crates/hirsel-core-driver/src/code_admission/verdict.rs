@@ -171,6 +171,7 @@ impl AdmissionStore {
             foreign,
             exec,
             attested,
+            crate::foreign_archive::late_load::require_stored_p3,
             |root, recipe_bytes, recipe, reservation, held| {
                 let hit = passes
                     .0
@@ -241,6 +242,7 @@ impl AdmissionStore {
                     *passes.0.lock().unwrap() = Some(pass);
                     release
                 };
+                release.link_archives.require_p3()?;
                 Ok(release)
             },
         )

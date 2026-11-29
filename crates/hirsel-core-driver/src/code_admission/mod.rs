@@ -2,6 +2,7 @@
 
 mod bundle;
 mod closure;
+pub use closure::read_stored_recipe;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
@@ -18,11 +19,11 @@ mod wf_laws;
 
 pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
-pub use bundle::frame_limit as publication_bundle_limit;
-pub use bundle::{AdmittedPublication, admit_publication, send_candidate};
-pub use bundle::{admit_bundle, export_bundle};
-pub use exchange::send_release_until;
-pub use exchange::{ControlConnection, send_release};
+pub use bundle::{
+    AdmittedPublication, admit_bundle, admit_publication, export_bundle,
+    frame_limit as publication_bundle_limit, send_candidate,
+};
+pub use exchange::{ControlConnection, send_release, send_release_until};
 use hirsel_pkg::publication_closure::ExactClosure;
 pub use reservation::AdmissionStore;
 
@@ -446,6 +447,7 @@ impl AdmissionStore {
             None,
             None,
             None,
+            |_| Ok(()),
             |root, bytes, recipe, reservation, held| {
                 verify_release(
                     root,
@@ -470,6 +472,7 @@ impl AdmissionStore {
         approved_foreign: Option<&std::collections::BTreeSet<String>>,
         approved_exec: Option<(&std::collections::BTreeSet<String>, &Path)>,
         attested: Option<ContentHash>,
+        check_recipe: impl FnOnce(&Recipe) -> Result<(), AdmissionError>,
         verify: impl FnOnce(
             ContentHash,
             Vec<u8>,
@@ -500,6 +503,7 @@ impl AdmissionStore {
         {
             return Err(AdmissionError::Refused(reason));
         }
+        check_recipe(&recipe)?;
         let exec_lines = if let Some((approved, workdir)) = approved_exec {
             if let Some(reason) = crate::exec_launch::refuse_missing(&recipe, approved) {
                 return Err(AdmissionError::Refused(reason));
@@ -974,27 +978,4 @@ fn charge_rows<T>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError
         .ok_or(AdmissionError::Limit(Limit::DecodeBytes))?;
     budget.charge_bytes(size)?;
     Ok(())
-}
-
-/// The bytes the code store holds for recipe `root`, checked against its name.
-pub fn read_stored_recipe(
-    code: &CodeStore,
-    root: ContentHash,
-    max: Option<usize>,
-) -> io::Result<Recipe> {
-    let max = max.map_or(u64::MAX, |max| max as u64);
-    let mut bytes = Vec::new();
-    code.open(ObjectKind::Recipe, root)?
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 <= max && Recipe::obsolete_root(&bytes, root) {
-        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
-    }
-    if bytes.len() as u64 > max || Recipe::hash(&bytes) != root {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "stored recipe hash or length",
-        ));
-    }
-    Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
 }

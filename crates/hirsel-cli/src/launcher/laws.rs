@@ -29,6 +29,7 @@ impl Images for Scripts {
             .clone();
         Ok(Image {
             path,
+            resolver: Default::default(),
             executable: super::ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,

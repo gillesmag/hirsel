@@ -10,7 +10,7 @@ use darwin as provider;
 #[cfg(target_os = "linux")]
 use linux as provider;
 
-pub(crate) use provider::udp;
+pub(crate) use provider::{RIGHTS_FLAGS, udp};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::{image, unix as native_unix};
 

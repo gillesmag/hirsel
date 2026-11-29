@@ -32,6 +32,7 @@ const FUNCTION: u32 = 1 << 31;
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Reached {
     pub kinds: u32,
+    pub operations: BTreeSet<String>,
     pub provided: u32,
     pub contained: BTreeSet<String>,
     pub unresolved: Option<String>,
@@ -90,6 +91,9 @@ impl Card {
         for (path, roots) in grouped {
             let mut detail = Reached::default();
             detail.unresolved = reached(graph, closure, &roots, Some(&mut detail)).err();
+            self.reached
+                .operations
+                .extend(detail.operations.iter().cloned());
             self.reached.kinds |= detail.kinds;
             self.reached.provided |= detail.provided;
             self.reached
@@ -131,6 +135,7 @@ impl Card {
 
 impl Reached {
     fn merge(&mut self, other: &Self) {
+        self.operations.extend(other.operations.iter().cloned());
         self.kinds |= other.kinds;
         self.provided |= other.provided;
         self.contained.extend(other.contained.iter().cloned());

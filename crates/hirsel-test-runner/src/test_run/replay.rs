@@ -54,7 +54,8 @@ impl TestProduct<'_> {
             pass: None,
             foreign: false,
         };
-        let spec = LaunchSpec::new(&cmd, slots, observe, timeout);
+        let spec = LaunchSpec::new(&cmd, slots, observe, timeout)
+            .with_image(std::fs::canonicalize(&built.executable)?);
         Ok((
             spec,
             Recording {

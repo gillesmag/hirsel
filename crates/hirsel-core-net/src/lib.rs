@@ -11,6 +11,7 @@ mod env;
 pub mod exec;
 mod host;
 pub mod own_address;
+pub mod resolver;
 pub mod udp;
 pub use env::{EnvPatterns, EnvSnapshot};
 pub use host::unix;

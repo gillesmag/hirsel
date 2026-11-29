@@ -27,6 +27,14 @@ pub fn grant_units(recipe: &Recipe) -> BTreeSet<String> {
                 if let Some(policy) = grant.policy {
                     line.push_str(&format!(" policy=sha256:{}", selection(policy)));
                 }
+                if grant.kind == GrantKind::Cred
+                    && let [source, _] = grant.values.as_slice()
+                    && let Ok(hirsel_core_net::CredSource::Sts(sts)) =
+                        hirsel_core_net::CredSource::parse(source)
+                    && sts.host.parse::<std::net::IpAddr>().is_err()
+                {
+                    line.push_str(&format!(" resolves={}", sts.host));
+                }
                 units.insert(line);
             }
             GrantKind::Dir => units.extend(

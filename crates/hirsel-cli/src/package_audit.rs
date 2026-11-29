@@ -203,6 +203,7 @@ pub(crate) struct CarriedProjection {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct ReachedProjection<'a> {
+    pub(crate) operations: &'a std::collections::BTreeSet<String>,
     pub(crate) kinds: Vec<&'static str>,
     pub(crate) provided: Vec<&'static str>,
     pub(crate) contained: &'a std::collections::BTreeSet<String>,
@@ -243,6 +244,7 @@ pub(crate) fn project_card(card: &Card) -> CardProjection<'_> {
                 export.as_str(),
                 ReachedProjection {
                     kinds: names(info.reached.kinds),
+                    operations: &info.reached.operations,
                     provided: names(info.reached.provided),
                     contained: &info.reached.contained,
                     unresolved: info.reached.unresolved.as_deref(),
@@ -277,6 +279,9 @@ fn print_card(card: &Card) {
     for (name, export) in &card.exports {
         let reached = &export.reached;
         print!("    {name}: [{}]", names(reached.kinds).join(", "));
+        for op in &reached.operations {
+            print!(" ({op})");
+        }
         if reached.provided != 0 {
             print!(" (provides {})", names(reached.provided).join(", "));
         }

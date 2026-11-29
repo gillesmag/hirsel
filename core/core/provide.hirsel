@@ -407,6 +407,7 @@ fn net_words(e: NetError) -> (u64, u64) {
         BoundNotListening(code) => (10, int.widen(code)),
         Oversize(max) => (12, int.widen(max)),
         Exhausted => (13, 0),
+        NeedsHirselLauncher => (14, 0),
     }
 }
 
