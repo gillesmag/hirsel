@@ -152,6 +152,7 @@ fn convert_cover_row(out: Log[Row], bindings: List[BoundSlot], row: CoverRow,
 
 fn cover_rows(access: PublisherReads, read_handle: store.Reader, at: store.Snapshot, spans: List[
     Cover], bindings: List[BoundSlot], out: Log[Row]) -> Result[(), ProjectionIssue] waits {
+    slots_ready(at, spans, bindings) ?=> |problem| ProjectionRead(take problem)
     if has_tail(spans) {
         let image = image_spans(read_handle, at, spans, bindings)?
         return complete_rows(access, read_handle, at, image, bindings, out)
@@ -182,6 +183,7 @@ fn compare_projected(a: CoverRow, b: CoverRow) -> Order {
 fn rerun_rows(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot, old: List[
     Cover], b: store.Snapshot, new: List[Cover], bindings: List[BoundSlot], out: Log[Row]) ->
     Result[(), ProjectionIssue] waits {
+    slots_ready(b, new, bindings) ?=> |problem| ProjectionRead(take problem)
     if has_tail(old) || has_tail(new) {
         let old_image = image_spans(read_handle, a, old, bindings)?
         let new_image = image_spans(read_handle, b, new, bindings)?
@@ -365,6 +367,7 @@ fn covered_window_pages(access: PublisherReads, reader: store.Reader, a: store.S
 fn covered_all_pages(access: PublisherReads, read_handle: store.Reader, a: store.Snapshot,
     b: store.Snapshot, spans: List[Cover], bindings: List[BoundSlot], rows: Log[Row]) -> Result[(),
     Queried] waits {
+    slots_ready(b, spans, bindings) ?=> |e| projection_error(take e, list.new())
     if has_tail(spans) {
         return covered_window_pages(access, read_handle, a, b, spans, bindings, rows)
     }

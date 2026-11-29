@@ -39,6 +39,7 @@ fn same_event_slot(left: SlotKind, right: SlotKind) -> bool {
         (Table(), Table()) => true,
         (Cell(), Cell()) => true,
         (Log(), Log()) => true,
+        (Groups(), Groups()) => true,
         _ => false,
     }
 }

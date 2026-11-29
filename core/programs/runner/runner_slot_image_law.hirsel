@@ -2,7 +2,16 @@ type ImageLawHandles: shareable + send {
     first: store.Log[u64],
     second: store.Log[u64],
     empty: store.Log[u64],
-    setting: store.Cell[u64]
+    setting: store.Cell[u64],
+    rows: store.Table[u64, u64],
+    by_band: store.Aggregate[u64]
+}
+
+// A row (k, v) is in band v / 10 and adds v to it.
+fn image_band(_key: u64, value: u64) -> Result[List[(u64, u64)], Capacity] {
+    let mut parts: List[(u64, u64)] = list.new()
+    list.push(mut parts, (value / 10u64, value))
+    Ok(take parts)
 }
 
 fn image_law_schema(mut d: store.Declare) -> Result[ImageLawHandles, store.Error] {
@@ -10,8 +19,12 @@ fn image_law_schema(mut d: store.Declare) -> Result[ImageLawHandles, store.Error
     let second = store.declare_log(mut d, "second", std.codec.of_u64(), Forever)?
     let empty = store.declare_log(mut d, "empty", std.codec.of_u64(), Forever)?
     let setting = store.declare_cell(mut d, "setting", std.codec.of_u64())?
+    let mut rows_decl = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let by_band = store.aggregate(mut d, mut rows_decl, "by_band", code.describe(image_band),
+        std.codec.key_u64())?
+    let rows = store.finish(mut d, take rows_decl)?
     Ok(ImageLawHandles(first: take first, second: take second, empty: take empty,
-        setting: take setting))
+        setting: take setting, rows: take rows, by_band: take by_band))
 }
 
 fn image_first(h: ImageLawHandles) -> store.Log[u64] {
@@ -30,8 +43,12 @@ fn image_setting(h: ImageLawHandles) -> store.Cell[u64] {
     clone(h.setting)
 }
 
+fn image_bands(h: ImageLawHandles) -> store.Aggregate[u64] {
+    clone(h.by_band)
+}
+
 type ImageLawCase: codec = Mixed | TwoTails | Grow | TailOnly | Move | Bounds | Last | EmptyCover
-    | CellCover | Probe(bool, u64) | FixedTrim
+    | CellCover | Probe(bool, u64) | FixedTrim | BandCover
 
 fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) -> Result[Answer[u64],
     Capacity] {
@@ -96,6 +113,11 @@ fn image_law_query(tx: store.Tx, h: ImageLawHandles, take test: ImageLawCase) ->
             result.unwrap(cover_log(mut selected, "first", h.first, 9995u64, 10005u64))
             0u64
         },
+        BandCover => {
+            result.unwrap(cover_groups(mut selected, "bands", h.by_band, Included(1u64), Excluded(
+                3u64)))
+            0u64
+        },
     }
     Ok(Answer(value: value, covers: take selected))
 }
@@ -106,6 +128,7 @@ fn image_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterE
     slot_log(mut named, "second", code.describe(image_second))?
     slot_log(mut named, "empty", code.describe(image_empty))?
     slot_cell(mut named, "setting", code.describe(image_setting))?
+    slot_groups(mut named, "bands", code.describe(image_bands))?
     query(mut r, code.describe(image_law_query), take named, 131072u64, DEFAULT_STEPS)
 }
 
@@ -141,7 +164,7 @@ fn image_law_sub(mut b: Board[(), ImageLawHandles], key: Bytes, session: u64, te
 }
 
 type ImageLawEdit: shareable + send = Fill(u64, u64) | Trim(u64) | Setting(u64) | Clear
-    | AdvanceEmpty
+    | AdvanceEmpty | Put(u64, u64) | Remove(u64)
 
 fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) waits {
     let committed = store.run(mut db, None, (store.copy_env(h), edit), fn(mut tx, state) -> Result[
@@ -165,6 +188,11 @@ fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) wai
             AdvanceEmpty => {
                 let _ = store.append(mut tx, handles.empty, 99u64)?
                 store.trim_before(mut tx, handles.empty, 1u64)
+            },
+            Put(k, v) => store.put(mut tx, handles.rows, k, v),
+            Remove(k) => {
+                let _ = store.delete(mut tx, handles.rows, k)?
+                Ok(())
             },
         }
     })
@@ -417,7 +445,64 @@ fn image_law_bounds_and_cell(clock: Clock, random: Random) -> Result[(), String]
     Ok(())
 }
 
+// The aggregate is collection 6 and slot 4. A group row is `id ‖ band u64 BE` with the value
+// `count u64 LE ‖ sum u64 LE`, both built here by hand.
+fn image_law_band(band: u64, totals: Option[(u64, u64)]) -> Row {
+    let value = match totals {
+        Some((members, sum)) => {
+            let mut raw = image_law_number(members)
+            list.put_word_le(mut raw, sum)
+            Some(take raw)
+        },
+        None => None,
+    }
+    Row(slot: 4u16, key: image_law_key(6u8, Some(band)), value: take value)
+}
+
+// Rows 1 -> 11, 2 -> 12, 3 -> 25 and 4 -> 37 fold by hand to band 1 (2, 23), band 2 (1, 25)
+// and band 3 (1, 37). The Cover is bands [1, 3). Bugs: a Cover that stops at a group boundary
+// or takes band 3; a group change that reruns the query or resends an unchanged group; an
+// emptied group left as a row; a building aggregate's partial totals sent as rows instead of
+// a Reset.
+fn image_law_groups(clock: Clock, random: Random) -> Result[(), String] waits {
+    let (take opened, take h) = image_law_db(clock, random)
+    let mut db = take opened
+    image_law_write(mut db, h, Put(1u64, 11u64))
+    image_law_write(mut db, h, Put(2u64, 12u64))
+    image_law_write(mut db, h, Put(3u64, 25u64))
+    image_law_write(mut db, h, Put(4u64, 37u64))
+    let (take configured, take key) = image_law_board(db, h)
+    let mut board = take configured
+    let mut want: List[Row] = list.new()
+    list.push(mut want, image_law_band(1u64, Some((2u64, 23u64))))
+    list.push(mut want, image_law_band(2u64, Some((1u64, 25u64))))
+    image_law_expect(image_law_sub(mut board, key, 1u64, BandCover), want, Some(0u64), true,
+        "group range initial image")?
+    image_law_write(mut db, h, Put(5u64, 14u64))
+    want = list.new()
+    list.push(mut want, image_law_band(1u64, Some((3u64, 37u64))))
+    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
+        "one changed group is one Cover row with no rerun")?
+    image_law_write(mut db, h, Put(6u64, 31u64))
+    if list.len(image_law_cover_round(mut board, db)) != 0u64 {
+        return Error("a group outside the Cover sent an update")
+    }
+    image_law_write(mut db, h, Remove(3u64))
+    want = list.new()
+    list.push(mut want, image_law_band(2u64, None))
+    image_law_expect(image_law_one(image_law_cover_round(mut board, db)), want, None, false,
+        "a group's last row removes its Cover row")?
+    result.unwrap(store.rebuild_aggregate(mut db, h.by_band))
+    let owing = image_law_one(image_law_cover_round(mut board, db))
+    let Reset(_) = view owing.body else {
+        return Error("a building aggregate's partial totals were sent as rows")
+    }
+    result.unwrap(store.close(take db))
+    Ok(())
+}
+
 fn image_law_cases(clock: Clock, random: Random) -> Result[(), String] waits {
+    image_law_groups(clock, random)?
     image_law_cover_only(clock, random)?
     image_law_resize(clock, random)?
     image_law_move(clock, random)?

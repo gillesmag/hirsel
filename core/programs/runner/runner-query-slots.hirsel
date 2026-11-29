@@ -1,4 +1,4 @@
-pub type SlotKind: codec + send = Table() | Cell() | Log()
+pub type SlotKind: codec + send = Table() | Cell() | Log() | Groups()
 
 pub type SlotSchema: codec + shareable + send {
     name: String,
@@ -13,7 +13,9 @@ type BoundSlot: send {
     http_key: own[send] fn(Bytes, mut Bytes) -> Result[(), store.Error],
     publish_value: own[send] fn(store.Change) -> Result[Option[Bytes], store.Error],
     tail_window: Option[own[send] fn(store.Reader, store.Snapshot, u64) -> Result[store.LogBounds,
-        store.Error] waits]
+        store.Error] waits],
+    // An aggregate's rows are its totals only while it is Public at the published Snapshot.
+    ready: Option[own[send] fn(store.Snapshot) -> Result[(), store.Error]]
 }
 
 type SlotDeclaration[H: send]: send {
@@ -78,7 +80,7 @@ pub fn slot[H: send, K: codec, V: codec](mut s: Slots[H], take name: String, sel
             canonical_http_key(key_codec, key_value_codec, raw, mut into)
         }
         Ok(BoundSlot(collection: identity, http_key: take key_conversion,
-            publish_value: take publication, tail_window: None))
+            publish_value: take publication, tail_window: None, ready: None))
     }
     declare_slot(mut s, take name, Table(), take key, take key_json, value_codec,
         take bind_selector)
@@ -101,7 +103,7 @@ pub fn slot_cell[H: send, V: codec](mut s: Slots[H], take name: String, select: 
             Ok(())
         }
         Ok(BoundSlot(collection: identity, http_key: take key_conversion,
-            publish_value: take publication, tail_window: None))
+            publish_value: take publication, tail_window: None, ready: None))
     }
     declare_slot(mut s, take name, Cell(), list.new(), take key_json, value_codec,
         take bind_selector)
@@ -129,9 +131,38 @@ pub fn slot_log[H: send, V: codec](mut s: Slots[H], take name: String, select: S
             canonical_http_key(std.codec.key_u64(), std.codec.of_u64(), raw, mut into)
         }
         Ok(BoundSlot(collection: identity, http_key: take key_conversion,
-            publish_value: take publication, tail_window: Some(take window)))
+            publish_value: take publication, tail_window: Some(take window), ready: None))
     }
     declare_slot(mut s, take name, Log(), take key, take key_json, value_codec, take bind_selector)
+}
+
+pub fn slot_groups[H: send, G: codec](mut s: Slots[H], take name: String, select: StaticFn[fn(H) ->
+    store.Aggregate[G]]) -> Result[(), RegisterError] {
+    let key_codec: std.codec.Key[G] = std.codec.key_of()
+    let key = std.codec.key_schema(key_codec) ?=> |_| Bounds
+    let key_value_codec: std.codec.Codec[G] = std.codec.of()
+    let key_json = std.codec.schema(key_value_codec) ?=> |_| Bounds
+    let value_codec: std.codec.Codec[store.Totals] = std.codec.of()
+    let bind_selector = fn(h: H, definition: SlotSchema) -> Result[BoundSlot, RegisterError] {
+        let groups = (code.callable(select))(h)
+        let actual = store.group_schemas(groups) ?=> |_| Bounds
+        check_slot_schema(actual, definition)?
+        let identity = store.aggregate_identity(groups)
+        let checked: store.Aggregate[G] = clone(groups)
+        let publication = fn(change: store.Change) -> Result[Option[Bytes], store.Error] {
+            store.published_group(groups, change)
+        }
+        let key_conversion = fn(raw: Bytes, mut into: Bytes) -> Result[(), store.Error] {
+            canonical_http_key(key_codec, key_value_codec, raw, mut into)
+        }
+        let readiness = fn(at: store.Snapshot) -> Result[(), store.Error] {
+            store.groups_ready(at, checked)
+        }
+        Ok(BoundSlot(collection: identity, http_key: take key_conversion,
+            publish_value: take publication, tail_window: None, ready: Some(take readiness)))
+    }
+    declare_slot(mut s, take name, Groups(), take key, take key_json, value_codec,
+        take bind_selector)
 }
 
 fn canonical_http_key[K](ordered: std.codec.Key[K], value: std.codec.Codec[K], raw: Bytes,
@@ -203,6 +234,19 @@ pub fn cover[K, V](mut c: CoverSet, take name: String, t: store.Table[K, V], lo:
         fail("store.key_span returned a point")
     }
     list.push(mut c.spans, CoverSelection(name: take name, collection: store.table_identity(t),
+        low: take low, high: take high, tail: None))
+    Ok(())
+}
+
+pub fn cover_groups[G](mut c: CoverSet, take name: String, a: store.Aggregate[G], lo: store.Bound[
+    G], hi: store.Bound[G]) -> Result[(), store.Error] {
+    if list.len(c.spans) == COVER_MAX {
+        return Error(Limit(Key))
+    }
+    let Span(take low, take high) = store.group_span(a, lo, hi)? else {
+        fail("store.group_span returned a point")
+    }
+    list.push(mut c.spans, CoverSelection(name: take name, collection: store.aggregate_identity(a),
         low: take low, high: take high, tail: None))
     Ok(())
 }
@@ -305,6 +349,16 @@ fn matched_covers[H: send](c: CoverSet, declared: Slots[H], bindings: List[Bound
         }
     }
     Ok(merge_covers(take ordered))
+}
+
+fn slots_ready(at: store.Snapshot, spans: List[Cover], bindings: List[BoundSlot]) -> Result[(),
+    store.Error] {
+    for span in spans {
+        if let Some(check) = view bindings[int.widen(span.slot)].ready {
+            check(at)?
+        }
+    }
+    Ok(())
 }
 
 fn merge_covers(take collected: List[Cover]) -> List[Cover] {

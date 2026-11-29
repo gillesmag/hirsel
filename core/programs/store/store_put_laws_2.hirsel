@@ -276,6 +276,87 @@ fn test_aggregate_moves_and_empties_groups(c: Clock) -> Result[(), Error] waits 
     Ok(())
 }
 
+fn agg_hand(rows: Inline[(u64, u64, u64), 3]) -> List[(u64, Totals)] {
+    let mut out: List[(u64, Totals)] = list.new()
+    for (g, members, sum) in rows {
+        list.push(mut out, (g, Totals(count: members, sum: sum)))
+    }
+    take out
+}
+
+fn agg_scanned(r: Reader, s: Snapshot, a: Aggregate[u64], lo: Bound[u64], hi: Bound[u64]) -> Result[
+    List[(u64, Totals)], Error] waits {
+    let mut rows = group_scan(r, s, a, lo, hi)?
+    let mut out: List[(u64, Totals)] = list.new()
+    while let Some(found) = next_group_at(r, mut rows)? {
+        list.push(mut out, found)
+    }
+    Ok(take out)
+}
+
+// The read side by hand. Rows 1 -> 2, 3 -> 7, 4 -> 8 and 6 -> 1 give group 1 (2, 10), group 2
+// (2, 12), group 10 (1, 4), group 11 (1, 6), group 12 (1, 1) and group 13 (1, 3). Deleting rows
+// 3 and 6 then empties groups 1, 11 and 13. Bugs: a range read that stops at a group boundary
+// or includes an excluded bound; a Reader read of the head instead of its Snapshot; a
+// building aggregate's partial rows served as totals.
+@test
+fn test_aggregate_range_and_reader_reads(c: Clock) -> Result[(), Error] waits {
+    let (take opened, t, take a) = agg_open(c)?
+    let mut db = take opened
+    agg_write(mut db, t, 1, Some(2))?
+    agg_write(mut db, t, 3, Some(7))?
+    agg_write(mut db, t, 4, Some(8))?
+    agg_write(mut db, t, 6, Some(1))?
+    let r = reader(db, 0)?
+    let before = snapshot(db)
+    let hand: Inline[(u64, u64, u64), 7] =[(0, 0, 0), (1, 2, 10), (2, 2, 12), (10, 1, 4), (11, 1,
+        6), (12, 1, 1), (13, 1, 3)]
+    for (g, members, sum) in hand {
+        if totals_at(r, before, a, g)? != Totals(count: members, sum: sum) {
+            fail("L-AG: a Reader's totals is the fold of the rows at its Snapshot")
+        }
+    }
+    let middle = agg_hand([(2, 2, 12), (10, 1, 4), (11, 1, 6)])
+    if agg_scanned(r, before, a, Included(2), Included(11))? != middle || agg_scanned(r, before, a,
+        Excluded(1), Excluded(12))? != middle {
+        fail("L-AG: a Reader's range read crosses group boundaries between its bounds")
+    }
+    let ran = run(mut db, None, copy_env(a), fn(mut tx, input) -> Result[List[(u64, Totals)],
+        Error] {
+        let mut found = group_range(tx, input, Included(2), Excluded(12))?
+        let mut out: List[(u64, Totals)] = list.new()
+        while let Some(row) = next_group(mut found)? {
+            list.push(mut out, row)
+        }
+        Ok(take out)
+    })?
+    let Committed(Done(value: take in_tx, ..)) = take ran else {
+        fail("L-AG: a Public aggregate serves a range read")
+    }
+    if in_tx != middle {
+        fail("L-AG: a Tx range read crosses group boundaries between its bounds")
+    }
+    agg_write(mut db, t, 3, None)?
+    agg_write(mut db, t, 6, None)?
+    let after = snapshot(db)
+    if agg_scanned(r, after, a, Unbounded, Unbounded)? != agg_hand([(2, 2, 12), (10, 1, 4), (12, 1,
+        1)]) || totals_at(r, after, a, 1)? != Totals(count: 0, sum: 0) {
+        fail("L-AG: a group's last row takes the group out of a Reader's reads")
+    }
+    if totals_at(r, before, a, 1)? != Totals(count: 2, sum: 10) {
+        fail("L-AG: an earlier Snapshot keeps its totals")
+    }
+    rebuild_aggregate(mut db, a)?
+    let building = snapshot(db)
+    let Error(NotReady(_)) = totals_at(r, building, a, 2) else {
+        fail("L-AG: a Reader's totals refuses a building aggregate")
+    }
+    if let Error(NotReady(_)) = group_scan(r, building, a, Unbounded, Unbounded) {} else {
+        fail("L-AG: a Reader's range read refuses a building aggregate")
+    }
+    Ok(())
+}
+
 // A write exactly at the cursor is claimed and one just past it is not;
 // the builder then counts the later row once.
 @test

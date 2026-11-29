@@ -29,7 +29,7 @@ pub opaque type Aggregate[G]: shareable + send {
 }
 
 /// A group's totals: how many rows it holds and the sum of their values.
-pub type Totals: key + shareable + send {
+pub type Totals: key + codec + shareable + send {
     count: u64,
     sum: u64
 }
@@ -96,6 +96,152 @@ pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
         hi: a.groups.store.hi, lo: a.groups.store.lo), a.groups.catalog_key, a.groups.catalog_page,
         a.groups.id, a.groups.public, a.key, g, point_event))?
     Ok(Totals(count: members, sum: sum))
+}
+
+fn stored_totals(encoding: indexes.GroupFormat, raw: Bytes) -> Result[Totals, Error] {
+    let (members, sum) = failure_result_from_rep(indexes.group_totals(encoding, raw))?
+    Ok(Totals(count: members, sum: sum))
+}
+
+fn group_of[G](key: std.codec.Key[G], row: Bytes) -> Result[G, Error] {
+    failure_result_from_rep(catalog.decoded(std.codec.decode_key(key, list.slice(row, 4, list.len(
+        row)))))
+}
+
+pub opaque scoped type GroupEntries[G] {
+    cursor: read.EntryCursor,
+    read: read.TieredReadInput,
+    reads: Option[View[core.Log[Read]]],
+    low: Bytes,
+    high: Bytes,
+    id: u32,
+    encoding: indexes.GroupFormat,
+    key: std.codec.Key[G]
+}
+
+/// The groups from `lo` to `hi` that hold a row, in group key order, with their totals.
+pub fn group_range[G](tx: Tx, a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[GroupEntries[
+    G], Error] in tx {
+    failure_result_from_rep(txn.check_index_read(tx.inner, types.StoreKey(hi: a.groups.store.hi,
+        lo: a.groups.store.lo), a.groups.catalog_key, a.groups.catalog_page, a.groups.id,
+        a.groups.public))?
+    let low = index_bound(a.groups.id, a.key, lo, false)?
+    let high = index_bound(a.groups.id, a.key, hi, true)?
+    let tree = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
+    let input = read.TieredReadInput(attempt: txn.tx_attempt(tx.inner), pins: txn.tx_pins(tx.inner),
+        below: txn.tx_below(tx.inner), ops: txn.tx_ops(tx.inner))
+    Ok(GroupEntries(cursor: read.entry_cursor(take tree), read: take input, reads: txn.tx_reads(
+        tx.inner), low: take low, high: take high, id: a.groups.id, encoding: a.groups.encoding,
+        key: a.key))
+}
+
+/// The next group of a `group_range` read. It records the span up to and including that group,
+/// and the rest of the range once at its end.
+pub fn next_group[G](mut r: GroupEntries[G]) -> Result[Option[(G, Totals)], Error] {
+    step_group(mut r.cursor, r.read, r.reads, mut r.low, r.high, r.id, r.encoding, r.key)
+}
+
+fn step_group[G](mut cursor: read.EntryCursor, input: read.TieredReadInput, reads: Option[View[
+    core.Log[Read]]], mut low: Bytes, high: Bytes, id: u32, encoding: indexes.GroupFormat,
+    key: std.codec.Key[G]) -> Result[Option[(G, Totals)], Error] {
+    let row = failure_result_from_rep(read.step_entry(mut cursor, input, scoped fn(
+        take start: Bytes, take end: Bytes) {
+        if let Some(logged) = reads {
+            log.append(logged, Span(take start, take end))
+        }
+    }, mut low, high, id, scoped fn(row_key: Bytes, raw: Bytes) -> Result[(G, Totals), Error] {
+        Ok((group_of(key, row_key)?, stored_totals(encoding, raw)?))
+    }))?
+    match take row {
+        Some(take result) => Ok(Some((take result)?)),
+        None => Ok(None),
+    }
+}
+
+/// Whether `a` is Public at `s`: `NotReady(name)` while it builds, `Stale` once replaced.
+pub fn groups_ready[G](s: Snapshot, a: Aggregate[G]) -> Result[(), Error] {
+    if !types.same(s.store.hi, s.store.lo, a.groups.store.hi, a.groups.store.lo) {
+        return Error(Foreign)
+    }
+    failure_result_from_rep(catalog.index_readable(s.roots, a.groups.catalog_key,
+        a.groups.catalog_page, a.groups.id, a.groups.public))
+}
+
+/// The totals of group `g` at `s`; a group no row is in has count and sum 0.
+pub fn totals_at[G](r: Reader, s: Snapshot, a: Aggregate[G], g: G) -> Result[Totals, Error] waits {
+    read_access(r, s)?
+    groups_ready(s, a)?
+    let mut key = failure_result_from_rep(catalog.prefix(a.groups.id))?
+    std.codec.encode_key(a.key, g, mut key)
+    let encoding = a.groups.encoding
+    snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Totals, Error] {
+        match stored {
+            Some(raw) => stored_totals(encoding, raw),
+            None => Ok(Totals(count: 0u64, sum: 0u64)),
+        }
+    })
+}
+
+pub opaque type GroupRows[G]: send {
+    rows: SpanRows,
+    encoding: indexes.GroupFormat,
+    key: std.codec.Key[G]
+}
+
+/// The groups from `lo` to `hi` that hold a row at `s`, in group key order.
+pub fn group_scan[G](r: Reader, s: Snapshot, a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[
+    GroupRows[G], Error] waits {
+    groups_ready(s, a)?
+    let low = index_bound(a.groups.id, a.key, lo, false)?
+    let high = index_bound(a.groups.id, a.key, hi, true)?
+    Ok(GroupRows(rows: open_span_changes(r, s, low, high)?, encoding: a.groups.encoding,
+        key: a.key))
+}
+
+pub fn next_group_at[G](r: Reader, mut rows: GroupRows[G]) -> Result[Option[(G, Totals)],
+    Error] waits {
+    let Some(take found) = next_span_change(r, mut rows.rows)? else {
+        return Ok(None)
+    }
+    let Change(tree_key: take row_key, value: take value) = take found
+    let Some(raw) = take value else {
+        fail("store: a span read returned a deletion")
+    }
+    Ok(Some((group_of(rows.key, row_key)?, stored_totals(rows.encoding, raw)?)))
+}
+
+pub fn aggregate_identity[G](a: Aggregate[G]) -> (StoreId, u32) {
+    (a.groups.store, a.groups.id)
+}
+
+/// The group key schema and the `Totals` value schema a publisher describes the groups by.
+pub fn group_schemas[G](a: Aggregate[G]) -> Result[RowSchemas, Error] {
+    let totals_codec: std.codec.Codec[Totals] = std.codec.of()
+    Ok(RowSchemas(key: (std.codec.key_schema(a.key) ?=> |_| Schema(0)), value: (std.codec.schema(
+        totals_codec) ?=> |_| Schema(0))))
+}
+
+/// The data-tree span of the groups from `lo` to `hi`.
+pub fn group_span[G](a: Aggregate[G], lo: Bound[G], hi: Bound[G]) -> Result[Read, Error] {
+    Ok(Span(index_bound(a.groups.id, a.key, lo, false)?, index_bound(a.groups.id, a.key, hi,
+        true)?))
+}
+
+/// The value a publisher sends for a Change of a group row: its `Totals` in the built-in
+/// codec. A key of another collection is `Missing("aggregate")`.
+pub fn published_group[G](a: Aggregate[G], c: Change) -> Result[Option[Bytes], Error] {
+    if list.len(c.tree_key) < 4 || list.slice(c.tree_key, 0, 4) != failure_result_from_rep(
+        catalog.prefix(a.groups.id))? {
+        return Error(Missing("aggregate"))
+    }
+    let Some(raw) = view c.value else {
+        return Ok(None)
+    }
+    let totals_codec: std.codec.Codec[Totals] = std.codec.of()
+    let mut out: Bytes = list.with_capacity(16)
+    std.codec.encode(totals_codec, stored_totals(a.groups.encoding, raw)?, mut out) ?=> |_| Limit(
+        Value)
+    Ok(Some(take out))
 }
 
 /// Demotes the aggregate to an empty build from the table's first row;
