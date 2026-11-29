@@ -44,7 +44,7 @@ fn damaged_disk_bytes_are_a_miss() {
     let image = b"\x7fELF linked image".as_slice();
     let debug = b"\x7fELF detached debug".as_slice();
     let link_key = ContentHash::of_bytes(b"link key");
-    crate::native_debug::NativeImage::new(image.to_vec().into(), debug.to_vec())
+    crate::native_debug::detached::NativeImage::new(image.to_vec().into(), debug.to_vec())
         .publish(&store, link_key)
         .unwrap();
     let swaps = |kind: &str| match kind {
@@ -69,7 +69,7 @@ fn damaged_disk_bytes_are_a_miss() {
             &|| {
                 // Any image at all is a hit: a damaged one that loads would
                 // be run. The whole read's bytes are checked below.
-                crate::native_debug::NativeImage::load(&store, link_key)
+                crate::native_debug::detached::NativeImage::load(&store, link_key)
                     .unwrap()
                     .is_some()
             },
@@ -100,7 +100,7 @@ fn damaged_disk_bytes_are_a_miss() {
     }
     assert_eq!(store.get(key).unwrap().unwrap(), payload);
     assert_eq!(store.get_blob(bare).unwrap().unwrap(), object);
-    let loaded = crate::native_debug::NativeImage::load(&store, link_key)
+    let loaded = crate::native_debug::detached::NativeImage::load(&store, link_key)
         .unwrap()
         .unwrap();
     assert!(*loaded.bytes == image && loaded.debug == debug);

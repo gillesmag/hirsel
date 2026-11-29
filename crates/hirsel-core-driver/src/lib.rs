@@ -53,7 +53,7 @@ mod instances;
 mod law_lock;
 mod lsp;
 mod native;
-pub mod native_debug;
+mod native_debug;
 mod native_entry;
 mod native_facts;
 mod native_object;

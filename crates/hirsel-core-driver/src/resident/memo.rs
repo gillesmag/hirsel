@@ -435,7 +435,7 @@ pub(crate) static DEBUG_POSITIONS: Memo<
     (ContentHash, usize),
     (
         Arc<hirsel_core_ir::source::NativeDebug>,
-        crate::native_debug::Locations,
+        crate::native_debug::positions::Locations,
     ),
 > = Memo::new();
 

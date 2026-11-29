@@ -54,7 +54,7 @@ impl AssemblyRecord {
         bytes: &[u8],
         recording: bool,
     ) -> Self {
-        let digest = crate::native_debug::ImageDigest::Assembly.hash(bytes);
+        let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
         let mut record = Self {
             identity: ContentHash([0; 32]),
             recipe,

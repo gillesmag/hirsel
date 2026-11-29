@@ -19,40 +19,8 @@ pub(super) fn path(image: &Path) -> PathBuf {
         .join(name)
 }
 
-/// Write the bundle at `target` ([`path`]) for `image` from `debug`, the
-/// detached debug object whose `.debug_*` sections it carries.
-pub(super) fn write(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {
-    let bytes = file(image, debug)?;
-    let dwarf = target.parent().unwrap();
-    let contents = dwarf.parent().and_then(Path::parent).unwrap();
-    std::fs::create_dir_all(dwarf)?;
-    let identifier = target.file_name().unwrap_or_default().to_string_lossy();
-    let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n<dict>\n\
-         \t<key>CFBundleDevelopmentRegion</key>\n\t<string>English</string>\n\
-         \t<key>CFBundleIdentifier</key>\n\t<string>com.apple.xcode.dsym.{identifier}</string>\n\
-         \t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\
-         \t<key>CFBundlePackageType</key>\n\t<string>dSYM</string>\n\
-         \t<key>CFBundleSignature</key>\n\t<string>????</string>\n\
-         \t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\
-         \t<key>CFBundleVersion</key>\n\t<string>1</string>\n\
-         </dict>\n</plist>\n"
-    );
-    for (path, bytes) in [
-        (contents.join("Info.plist"), plist.as_bytes()),
-        (target.to_owned(), &bytes[..]),
-    ] {
-        let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-        crate::store::write_bounded(&mut staged, &[bytes])?;
-        staged.persist(path).map_err(|e| e.error)?;
-    }
-    Ok(())
-}
-
 /// The `MH_DSYM` file of `image` carrying `debug`'s DWARF.
-pub(super) fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
+pub fn file(image: &[u8], debug: &[u8]) -> io::Result<Vec<u8>> {
     use object::LittleEndian as LE;
     use object::macho::MachHeader64;
     use object::read::macho::{LoadCommandVariant, MachHeader as _, Segment as _};

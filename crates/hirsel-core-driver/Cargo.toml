@@ -72,7 +72,6 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-pr
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
-gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 sha2 = "0.11"
 tempfile = "3"
 zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
@@ -80,6 +79,8 @@ twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "
 
 [dev-dependencies]
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
+hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
 hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
 # Git sources (packages.md GIT-9): SHA-1 with collision detection, and pack inflate.
 sha1-checked = { version = "=0.11.0-rc.0", default-features = false }

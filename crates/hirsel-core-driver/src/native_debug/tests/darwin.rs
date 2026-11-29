@@ -127,7 +127,7 @@ fn sqlite_darwin_archive_admits_and_links_against_the_kit() {
         .unwrap();
     let bytes = std::fs::read(&image).unwrap();
     super::macho_structure(&bytes);
-    crate::native_debug::macho_structure(&image).unwrap();
+    hirsel_native_link::native_debug::macho_structure(&image).unwrap();
 }
 
 fn rejects_bad_macho_structure() {
@@ -186,7 +186,7 @@ fn rejects_bad_macho_structure() {
         ]);
         bytes.extend(commands);
         std::fs::write(&path, bytes).unwrap();
-        let result = crate::native_debug::macho_structure(&path);
+        let result = hirsel_native_link::native_debug::macho_structure(&path);
         if let Some(want) = want {
             assert!(result.unwrap_err().to_string().contains(want), "{want}");
         } else {

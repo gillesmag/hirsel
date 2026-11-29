@@ -120,7 +120,11 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if from == "hirsel-native-link" => {
             matches!(
                 to,
-                "hirsel-core-ids" | "hirsel-core-ir" | "hirsel-core-layout" | "hirsel-mod"
+                "hirsel-core-ids"
+                    | "hirsel-core-ir"
+                    | "hirsel-core-layout"
+                    | "hirsel-mod"
+                    | "hirsel-observation-format"
             ) && kind == Kind::Production
         }
         _ if to == "hirsel-native-link" => from == "hirsel-core-driver" && kind == Kind::Production,

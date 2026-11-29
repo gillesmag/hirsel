@@ -1,7 +1,10 @@
-//! Constants shared by the runtime observation stream's writer and reader.
+//! Formats shared by Hirsel's observation and profiling producers and readers.
 
 #[cfg(test)]
 hirsel_guard::install!();
+
+/// Build-ID-bound source remarks in Hirsel's ELF debug product.
+pub const CODEGEN_REMARK_SECTION: &str = ".debug_hirsel_remarks";
 
 pub const MAGIC: [u8; 8] = *b"HIRSOBS3";
 pub const HEADER_BYTES: usize = 20;

@@ -15,11 +15,18 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     let source = "fn overflow(x: u64) -> u64 {\n    x + 1\n}\npub fn main(out: Stdout) -> Result[(), Exit] {\n    result.unwrap(stdout.write(out, \"before\\n\"));\n    if overflow(18446744073709551615u64) == 0 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n";
     let check = |source: &str| {
         let mut request = source_request(source, dir.path());
-        request.inputs.packages[1] = PackageManifest::directory(
-            &root.join("core/core"), package("core"), true,
-        ).unwrap();
-        let product = Driver::default().check(request, &mut Meter::new(false)).unwrap();
-        assert!(product.accepted(), "{:?} {:?} {:?}", product.diagnostics, product.incomplete, product.resources);
+        request.inputs.packages[1] =
+            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+        let product = Driver::default()
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(
+            product.accepted(),
+            "{:?} {:?} {:?}",
+            product.diagnostics,
+            product.incomplete,
+            product.resources
+        );
         product
     };
     let mut options = native_options(backend, dir.path());
@@ -31,28 +38,46 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         let output = Command::new(&built.executable).output().unwrap();
         assert_eq!(output.status.code(), Some(101), "{output:?}");
         assert_eq!(output.stdout, b"before\n", "{output:?}");
-        assert_eq!(output.stderr, format!("Overflow at app@1/main.hirsel:{line}:5\n").as_bytes(), "{output:?}");
+        assert_eq!(
+            output.stderr,
+            format!("Overflow at app@1/main.hirsel:{line}:5\n").as_bytes(),
+            "{output:?}"
+        );
         assert_eq!(built.debug_lines, options.debug_lines);
         let bytes = std::fs::read(&built.executable).unwrap();
         use object::{Object as _, ObjectSection as _};
         let file = object::File::parse(bytes.as_slice()).unwrap();
         if macho {
             assert_eq!(file.kind(), object::ObjectKind::Executable);
-            assert!(matches!(file.flags(), object::FileFlags::MachO { flags } if flags.0 & object::macho::MH_PIE.0 != 0),
-                "site constants must survive a PIE load bias");
+            assert!(
+                matches!(file.flags(), object::FileFlags::MachO { flags } if flags.0 & object::macho::MH_PIE.0 != 0),
+                "site constants must survive a PIE load bias"
+            );
         } else {
-            assert_eq!(file.kind(), object::ObjectKind::Dynamic, "site constants must survive a PIE load bias");
+            assert_eq!(
+                file.kind(),
+                object::ObjectKind::Dynamic,
+                "site constants must survive a PIE load bias"
+            );
         }
         if options.debug_lines {
-            let positions = crate::native_debug::source_positions(&bytes).unwrap();
-            assert!(positions.contains(&("app@1/main.hirsel".to_string(), line, 5)),
-                "debug line table lost the raising expression: {positions:?}");
+            let positions = hirsel_native_link::native_debug::source_positions(&bytes).unwrap();
+            assert!(
+                positions.contains(&("app@1/main.hirsel".to_string(), line, 5)),
+                "debug line table lost the raising expression: {positions:?}"
+            );
         } else {
             if macho {
-                assert!(file.sections().all(|s| s.segment_name() != Ok(Some("__DWARF"))));
+                assert!(
+                    file.sections()
+                        .all(|s| s.segment_name() != Ok(Some("__DWARF")))
+                );
             } else {
-                assert!(file.sections().all(|s| !s.name().unwrap().starts_with(".debug")),
-                    "release without line rows must not link a debug object");
+                assert!(
+                    file.sections()
+                        .all(|s| !s.name().unwrap().starts_with(".debug")),
+                    "release without line rows must not link a debug object"
+                );
             }
             assert_detached_site(built, &bytes, line, 5);
         }
@@ -78,7 +103,10 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     let rebuilt = warm.build(&entry, &options);
     crate::reuse::TOOLCHAIN.set(None);
     let rebuilt = rebuilt.unwrap();
-    assert_eq!(rebuilt.compiled, cold.compiled, "another compiler must recompile every object");
+    assert_eq!(
+        rebuilt.compiled, cold.compiled,
+        "another compiler must recompile every object"
+    );
     assert!(rebuilt.linked, "another compiler must relink");
     run(&rebuilt, 2);
 
@@ -88,8 +116,14 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
     assert!(!product.rechecked.contains(&entry));
     assert!(!product.rechecked.contains(&overflow));
     let built = product.build(&entry, &options).unwrap();
-    assert_eq!(built.compiled, 0, "a line move must reuse every reached body object");
-    assert!(built.linked, "current source belongs in the fresh link product");
+    assert_eq!(
+        built.compiled, 0,
+        "a line move must reuse every reached body object"
+    );
+    assert!(
+        built.linked,
+        "current source belongs in the fresh link product"
+    );
     run(&built, 5);
 
     if matches!(backend, Backend::Cranelift) && !optimize {
@@ -98,7 +132,13 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
             let product = check(source);
             let reached = product.reachable(&entry, options.instance_limit).unwrap();
             product
-                .publish_release(&entry, &reached, &options, &code, hirsel_core_ids::launch::DEFAULT_N_PLACE)
+                .publish_release(
+                    &entry,
+                    &reached,
+                    &options,
+                    &code,
+                    hirsel_core_ids::launch::DEFAULT_N_PLACE,
+                )
                 .unwrap()
                 .assemble(&options, reached.counters)
                 .unwrap()
@@ -107,7 +147,10 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         assert!(cold.compiled > 0 && cold.linked);
         run(&cold, 2);
         let relocated = build_recipe(&moved);
-        assert_eq!(relocated.compiled, 0, "moved recipe sites must reuse their objects");
+        assert_eq!(
+            relocated.compiled, 0,
+            "moved recipe sites must reuse their objects"
+        );
         assert!(relocated.linked);
         run(&relocated, 5);
     }
@@ -132,12 +175,12 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
 }
 
 fn assert_detached_site(built: &BuildProduct, bytes: &[u8], line: u32, column: u32) {
-    let crate::native_debug::SymbolSource::DetachedDwarf(rows) =
-        crate::native_debug::resolve_symbols(&built.executable, bytes, None).unwrap()
+    let hirsel_native_link::native_debug::SymbolSource::DetachedDwarf(rows) =
+        hirsel_native_link::native_debug::resolve_symbols(&built.executable, bytes, None).unwrap()
     else {
         panic!("missing detached source locations");
     };
-    let positions = crate::native_debug::source_positions(&rows).unwrap();
+    let positions = hirsel_native_link::native_debug::source_positions(&rows).unwrap();
     assert!(
         positions.contains(&("app@1/main.hirsel".to_string(), line, column)),
         "detached line table lost the raising expression: {positions:?}"
@@ -146,30 +189,46 @@ fn assert_detached_site(built: &BuildProduct, bytes: &[u8], line: u32, column: u
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_cranelift_dev() { failure_sites_rebind(Backend::Cranelift, false, true); }
+fn failure_sites_cranelift_dev() {
+    failure_sites_rebind(Backend::Cranelift, false, true);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_cranelift_release() { failure_sites_rebind(Backend::Cranelift, true, true); }
+fn failure_sites_cranelift_release() {
+    failure_sites_rebind(Backend::Cranelift, true, true);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_llvm_dev() { failure_sites_rebind(Backend::Llvm, false, true); }
+fn failure_sites_llvm_dev() {
+    failure_sites_rebind(Backend::Llvm, false, true);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_llvm_release() { failure_sites_rebind(Backend::Llvm, true, true); }
+fn failure_sites_llvm_release() {
+    failure_sites_rebind(Backend::Llvm, true, true);
+}
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_cranelift_release_default() { failure_sites_rebind(Backend::Cranelift, true, false); }
+fn failure_sites_cranelift_release_default() {
+    failure_sites_rebind(Backend::Cranelift, true, false);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_llvm_release_default() { failure_sites_rebind(Backend::Llvm, true, false); }
+fn failure_sites_llvm_release_default() {
+    failure_sites_rebind(Backend::Llvm, true, false);
+}
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_cranelift_dev_default() { failure_sites_rebind(Backend::Cranelift, false, false); }
+fn failure_sites_cranelift_dev_default() {
+    failure_sites_rebind(Backend::Cranelift, false, false);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_llvm_dev_default() { failure_sites_rebind(Backend::Llvm, false, false); }
+fn failure_sites_llvm_dev_default() {
+    failure_sites_rebind(Backend::Llvm, false, false);
+}
 
 #[test]
 #[ignore = "explicit native integration target"]
@@ -179,19 +238,57 @@ fn failure_sites_dynamic_relocation_is_refused() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let mut object = object::write::Object::new(object::BinaryFormat::Elf, object::Architecture::X86_64, object::Endianness::Little);
+    let mut object = object::write::Object::new(
+        object::BinaryFormat::Elf,
+        object::Architecture::X86_64,
+        object::Endianness::Little,
+    );
     let section = object.add_section(vec![], b".data".to_vec(), object::SectionKind::Data);
-    object.section_mut(section).set_data(vec![0;8],8);
+    object.section_mut(section).set_data(vec![0; 8], 8);
     let name = hirsel_core_ir::source::site_symbol(&DefPath::core("dynamic_site"));
-    let symbol = object.add_symbol(object::write::Symbol { name:name.into_bytes(),value:0,size:0,kind:object::SymbolKind::Unknown,scope:object::SymbolScope::Dynamic,weak:false,section:object::write::SymbolSection::Undefined,flags:object::SymbolFlags::None });
-    object.add_relocation(section,object::write::Relocation { offset:0, symbol,addend:0,flags:object::RelocationFlags::Generic { kind:object::RelocationKind::Absolute,encoding:object::RelocationEncoding::Generic,size:64 } }).unwrap();
-    let input = dir.path().join("site.o"); let output = dir.path().join("site.so");
-    std::fs::write(&input,object.write().unwrap()).unwrap();
-    let options = native_options(Backend::Cranelift,dir.path());
-    let linked = Command::new(options.link.driver()).args(["-shared","-nostdlib"]).arg(input).arg("-o").arg(&output).output().unwrap();
-    assert!(linked.status.success(),"{linked:?}");
-    let error = crate::native_entry::check_linked_sites(&std::fs::read(output).unwrap()).unwrap_err();
-    assert!(error.contains("dynamic relocation against site symbol"),"{error}");
+    let symbol = object.add_symbol(object::write::Symbol {
+        name: name.into_bytes(),
+        value: 0,
+        size: 0,
+        kind: object::SymbolKind::Unknown,
+        scope: object::SymbolScope::Dynamic,
+        weak: false,
+        section: object::write::SymbolSection::Undefined,
+        flags: object::SymbolFlags::None,
+    });
+    object
+        .add_relocation(
+            section,
+            object::write::Relocation {
+                offset: 0,
+                symbol,
+                addend: 0,
+                flags: object::RelocationFlags::Generic {
+                    kind: object::RelocationKind::Absolute,
+                    encoding: object::RelocationEncoding::Generic,
+                    size: 64,
+                },
+            },
+        )
+        .unwrap();
+    let input = dir.path().join("site.o");
+    let output = dir.path().join("site.so");
+    std::fs::write(&input, object.write().unwrap()).unwrap();
+    let options = native_options(Backend::Cranelift, dir.path());
+    let linked = Command::new(options.link.driver())
+        .args(["-shared", "-nostdlib"])
+        .arg(input)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let error =
+        crate::native_entry::check_linked_sites(&std::fs::read(output).unwrap()).unwrap_err();
+    assert!(
+        error.contains("dynamic relocation against site symbol"),
+        "{error}"
+    );
 }
 
 fn failure_sites_chained_rebase() {
@@ -207,7 +304,10 @@ fn failure_sites_chained_rebase() {
         std::fs::write(&input, source).unwrap();
         command(
             Command::new(&clang)
-                .arg(format!("--target={}", hirsel_core_layout::Target::Aarch64Darwin.llvm_triple()))
+                .arg(format!(
+                    "--target={}",
+                    hirsel_core_layout::Target::Aarch64Darwin.llvm_triple()
+                ))
                 .arg("-c")
                 .arg(input)
                 .arg("-o")
@@ -298,8 +398,16 @@ fn failure_sites_relocated(backend: Backend) {
         std::fs::create_dir_all(dir.path().join(cache)).unwrap();
         std::fs::write(project.join("main.hirsel"), source).unwrap();
         let request = CheckRequest::program(&project, &libraries, &project.join("store")).unwrap();
-        let product = Driver::default().check_reachable_with_product(request, &dir.path().join(cache), &mut Meter::new(false)).unwrap();
-        assert!(product.accepted(), "{:?} {:?} {:?}", product.diagnostics, product.incomplete, product.resources);
+        let product = Driver::default()
+            .check_reachable_with_product(request, &dir.path().join(cache), &mut Meter::new(false))
+            .unwrap();
+        assert!(
+            product.accepted(),
+            "{:?} {:?} {:?}",
+            product.diagnostics,
+            product.incomplete,
+            product.resources
+        );
         let mut options = native_options(backend, &project);
         options.optimize = true;
         let built = product.build(&entry, &options).unwrap();
@@ -308,17 +416,28 @@ fn failure_sites_relocated(backend: Backend) {
     };
     let (first, output) = build("project-a", "cache-a/hirsel/core-packages");
     let report = String::from_utf8_lossy(&output.stderr).into_owned();
-    for (project, cache) in [("project-a", "cache-bbbbbbbbbbbb/hirsel/core-packages"), ("project-bbbbbbbbbbbb", "cache-a/hirsel/core-packages")] {
+    for (project, cache) in [
+        ("project-a", "cache-bbbbbbbbbbbb/hirsel/core-packages"),
+        ("project-bbbbbbbbbbbb", "cache-a/hirsel/core-packages"),
+    ] {
         let (other, _) = build(project, cache);
-        assert!(other == first, "{project} under {cache} is another executable; its report: {report}");
+        assert!(
+            other == first,
+            "{project} under {cache} is another executable; its report: {report}"
+        );
     }
     assert_eq!(output.status.code(), Some(101), "{output:?}");
-    assert_eq!(report, format!("Bounds at std@1/list.hirsel:{line}:{column}\n"));
+    assert_eq!(
+        report,
+        format!("Bounds at std@1/list.hirsel:{line}:{column}\n")
+    );
 }
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_relocated_cranelift() { failure_sites_relocated(Backend::Cranelift); }
+fn failure_sites_relocated_cranelift() {
+    failure_sites_relocated(Backend::Cranelift);
+}
 #[test]
 #[ignore = "explicit native integration target"]
 fn failure_sites_relocated_llvm() {
@@ -374,9 +493,19 @@ fn failure_sites_discarded_by_linker() {
     // allocated section. LLD can discard it, even though it shares the live file.
     let macho = site_fixture_is_macho();
     let (format, arch, segment, section_name) = if macho {
-        (object::BinaryFormat::MachO, object::Architecture::Aarch64, "__TEXT", "__dead_site")
+        (
+            object::BinaryFormat::MachO,
+            object::Architecture::Aarch64,
+            "__TEXT",
+            "__dead_site",
+        )
     } else {
-        (object::BinaryFormat::Elf, object::Architecture::X86_64, "", ".rodata.dead_coordinate")
+        (
+            object::BinaryFormat::Elf,
+            object::Architecture::X86_64,
+            "",
+            ".rodata.dead_coordinate",
+        )
     };
     let mut input = object::write::Object::new(format, arch, object::Endianness::Little);
     let section = input.add_section(
@@ -485,20 +614,31 @@ fn failure_sites_discarded_by_linker() {
 
     let bytes = std::fs::read(&built.executable).unwrap();
     let image = object::File::parse(bytes.as_slice()).unwrap();
-    let discarded = if macho { "_dead_coordinate_section" } else { "dead_coordinate_section" };
-    assert!(
-        !image.symbols().any(|symbol| symbol.name() == Ok(discarded))
-    );
+    let discarded = if macho {
+        "_dead_coordinate_section"
+    } else {
+        "dead_coordinate_section"
+    };
+    assert!(!image.symbols().any(|symbol| symbol.name() == Ok(discarded)));
     let data = if macho {
         assert!(image.section_by_name(section_name).is_none());
-        image.section_by_name("__hirsel_sites").unwrap().data().unwrap()
+        image
+            .section_by_name("__hirsel_sites")
+            .unwrap()
+            .data()
+            .unwrap()
     } else {
         let table = image
             .symbols()
             .find(|symbol| symbol.name() == Ok("__hirsel_source_files"))
             .unwrap();
-        let section = image.section_by_index(table.section_index().unwrap()).unwrap();
-        section.data_range(table.address(), table.size()).unwrap().unwrap()
+        let section = image
+            .section_by_index(table.section_index().unwrap())
+            .unwrap();
+        section
+            .data_range(table.address(), table.size())
+            .unwrap()
+            .unwrap()
     };
     let word = |offset| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap()) as usize;
     assert_eq!(word(0), 40, "the only source file is main.hirsel");
@@ -525,14 +665,27 @@ fn failure_sites_discarded_by_linker() {
 // are hand-counted in each source.
 fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
     let macho = site_fixture_is_macho();
-    const APPLY: &str = "fn apply(f: fn(take Option[u64]) -> u64, x: Option[u64]) -> u64 {\n    f(x)\n}\n";
+    const APPLY: &str =
+        "fn apply(f: fn(take Option[u64]) -> u64, x: Option[u64]) -> u64 {\n    f(x)\n}\n";
     let cases = [
         // One maker, a core callee: the call `f(x)`, 2:5.
-        ("pub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(option.unwrap, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n", 2, 5),
+        (
+            "pub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(option.unwrap, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
+            2,
+            5,
+        ),
         // A user callee fails in its own item, 5:5.
-        ("fn mine(take x: Option[u64]) -> u64 {\n    option.unwrap(x)\n}\npub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(mine, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n", 5, 5),
+        (
+            "fn mine(take x: Option[u64]) -> u64 {\n    option.unwrap(x)\n}\npub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if apply(mine, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
+            5,
+            5,
+        ),
         // Two units make one adapter and only `second` runs: still `f(x)`, 2:5.
-        ("fn first() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\nfn second() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\npub fn main(argv: Args) -> Result[(), Exit] {\n    let v = if args.len(argv) > 5u64 { first() } else { second() }\n    if v == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n", 2, 5),
+        (
+            "fn first() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\nfn second() -> u64 {\n    let none: Option[u64] = None\n    apply(option.unwrap, none)\n}\npub fn main(argv: Args) -> Result[(), Exit] {\n    let v = if args.len(argv) > 5u64 { first() } else { second() }\n    if v == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
+            2,
+            5,
+        ),
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -545,8 +698,15 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
             let mut request = source_request(&format!("{APPLY}{main}"), dir.path());
             request.inputs.packages[1] =
                 PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
-            let product = Driver::default().check(request, &mut Meter::new(false)).unwrap();
-            assert!(product.accepted(), "{case}: {:?} {:?}", product.diagnostics, product.incomplete);
+            let product = Driver::default()
+                .check(request, &mut Meter::new(false))
+                .unwrap();
+            assert!(
+                product.accepted(),
+                "{case}: {:?} {:?}",
+                product.diagnostics,
+                product.incomplete
+            );
             let mut options = native_options(backend, dir.path());
             options.optimize = optimize;
             options.debug_lines = debug_lines && !macho;
@@ -571,16 +731,24 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_adapter_cranelift_dev() { failure_sites_adapter(Backend::Cranelift, false, false); }
+fn failure_sites_adapter_cranelift_dev() {
+    failure_sites_adapter(Backend::Cranelift, false, false);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_adapter_cranelift_dev_lines() { failure_sites_adapter(Backend::Cranelift, false, true); }
+fn failure_sites_adapter_cranelift_dev_lines() {
+    failure_sites_adapter(Backend::Cranelift, false, true);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_adapter_llvm_dev() { failure_sites_adapter(Backend::Llvm, false, false); }
+fn failure_sites_adapter_llvm_dev() {
+    failure_sites_adapter(Backend::Llvm, false, false);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_adapter_llvm_release_lines() { failure_sites_adapter(Backend::Llvm, true, true); }
+fn failure_sites_adapter_llvm_release_lines() {
+    failure_sites_adapter(Backend::Llvm, true, true);
+}
 
 /// One module in two files (review 1043 F3). A native site and a diagnostic
 /// name the file their item is in: a failure in the second file reports that
@@ -598,20 +766,27 @@ fn failure_sites_two_files(backend: Backend) {
         request.manifest = manifest.then(|| dir.path().to_owned());
         request.inputs.packages[0].sources = [&a, &b]
             .map(|file| hirsel_core_resolve::ModuleSource {
-                    foreign: None,
-                    captured: None,
+                foreign: None,
+                captured: None,
                 file: file.clone(),
                 modules: vec!["main".into()],
                 signatures: false,
             })
             .to_vec();
-        Driver::default().check(request, &mut Meter::new(false)).unwrap()
+        Driver::default()
+            .check(request, &mut Meter::new(false))
+            .unwrap()
     };
     let check = |first: &str, second: &str| named(first, second, false);
     let options = native_options(backend, dir.path());
     let mut fresh = 0;
     let mut built = |product: &CheckProduct| {
-        assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+        assert!(
+            product.accepted(),
+            "{:?} {:?}",
+            product.diagnostics,
+            product.incomplete
+        );
         let primed = product.build(&entry, &options).unwrap();
         fresh += 1;
         let mut empty = native_options(backend, dir.path());
@@ -619,7 +794,10 @@ fn failure_sites_two_files(backend: Backend) {
         empty.output = dir.path().join(format!("fresh-program-{fresh}"));
         let alone = product.build(&entry, &empty).unwrap();
         let bytes = std::fs::read(&primed.executable).unwrap();
-        assert!(bytes == std::fs::read(&alone.executable).unwrap(), "primed != fresh");
+        assert!(
+            bytes == std::fs::read(&alone.executable).unwrap(),
+            "primed != fresh"
+        );
         Command::new(&primed.executable).output().unwrap()
     };
 
@@ -627,30 +805,53 @@ fn failure_sites_two_files(backend: Backend) {
     // starts two lines lower than it, so the wrong file gives line 4; the
     // first file has as many items, so the wrong one is found, not refused.
     const OVERFLOW: &str = "fn overflow(x: u64) -> u64 {\n    x + 1\n}\npub fn main() -> Result[(), Exit] {\n    if overflow(18446744073709551615u64) == 0 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n";
-    let output = built(&check("\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n", OVERFLOW));
+    let output = built(&check(
+        "\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n",
+        OVERFLOW,
+    ));
     assert_eq!(output.status.code(), Some(101), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "Overflow at app@1/main.hirsel:2:5\n");
-    let output = built(&named("\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n", OVERFLOW, true));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "Overflow at b.hirsel:2:5\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Overflow at app@1/main.hirsel:2:5\n"
+    );
+    let output = built(&named(
+        "\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n",
+        OVERFLOW,
+        true,
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Overflow at b.hirsel:2:5\n"
+    );
 
     // A refusal in item 0 of the second file: its file's name and offset.
     let refused = named("\n\nfn g() -> u64 {\n    0\n}\n", "fn y() -> u64\n", true);
     let diagnostics = refused.machine_diagnostics().unwrap();
-    let sites: Vec<_> = diagnostics.iter().map(|d| (d.rule, d.primary.module.as_str(), d.primary.span.start)).collect();
+    let sites: Vec<_> = diagnostics
+        .iter()
+        .map(|d| (d.rule, d.primary.module.as_str(), d.primary.span.start))
+        .collect();
     assert_eq!(sites, [("LANG-5", "b.hirsel", 13)]);
 
     // The reviewer's move: f leaves the first file for the second, before main.
     const MAIN: &str = "pub fn main() -> Result[(), Exit] { Error(Exit(status: f())) }\n";
     let output = built(&check("fn f() -> u8 { 7u8 }\nfn g() -> u8 { 8u8 }\n", MAIN));
     assert_eq!(output.status.code(), Some(7), "{output:?}");
-    let output = built(&check("fn g() -> u8 { 8u8 }\n", &format!("fn f() -> u8 {{ 7u8 }}\n{MAIN}")));
+    let output = built(&check(
+        "fn g() -> u8 { 8u8 }\n",
+        &format!("fn f() -> u8 {{ 7u8 }}\n{MAIN}"),
+    ));
     assert_eq!(output.status.code(), Some(7), "{output:?}");
 }
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_two_files_cranelift() { failure_sites_two_files(Backend::Cranelift); }
+fn failure_sites_two_files_cranelift() {
+    failure_sites_two_files(Backend::Cranelift);
+}
 
 #[test]
 #[ignore = "explicit native integration target"]
-fn failure_sites_two_files_llvm() { failure_sites_two_files(Backend::Llvm); }
+fn failure_sites_two_files_llvm() {
+    failure_sites_two_files(Backend::Llvm);
+}

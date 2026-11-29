@@ -15,7 +15,7 @@ pub fn macho_structure(path: &Path) -> io::Result<()> {
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
-pub(super) fn executable_uuid(bytes: &[u8]) -> io::Result<[u8; 16]> {
+pub fn executable_uuid(bytes: &[u8]) -> io::Result<[u8; 16]> {
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
     let malformed = |error: object::Error| invalid(error.to_string());
     let header = MachHeader64::<LE>::parse(bytes, 0).map_err(malformed)?;

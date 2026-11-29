@@ -369,7 +369,7 @@ pub(crate) fn source_site(binary: &std::path::Path, site: u64) -> Option<String>
     }
     let file = ReadCache::new(std::fs::File::open(binary).ok()?);
     let image = object::File::parse(&file).ok()?;
-    let data = match crate::native_debug::object_format(image.format()).ok()? {
+    let data = match hirsel_native_link::native_debug::object_format(image.format()).ok()? {
         hirsel_core_layout::ObjectFormat::Elf => {
             let files = image.symbol_by_name(SOURCE_FILES)?;
             image

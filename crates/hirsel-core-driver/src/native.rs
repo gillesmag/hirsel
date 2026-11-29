@@ -1286,7 +1286,7 @@ fn link_objects(
         })
         .transpose()?
         .map(Arc::new);
-    use crate::native_debug::NativeImage;
+    use crate::native_debug::detached::NativeImage;
     let (binary, linked) = if let Some(binary) = NativeImage::load(&store, link_key)? {
         (binary, false)
     } else {
@@ -1447,7 +1447,7 @@ fn link_objects(
             Ok(bytes)
         };
         if options.debug_lines && elf {
-            let debug = crate::native_debug::bind_side_products(
+            let debug = hirsel_native_link::native_debug::bind(
                 debug_rows(),
                 &sources,
                 entry_plan.release_debug_sites,
@@ -1560,7 +1560,7 @@ fn link_objects(
         crate::native_entry::check_linked_sites(&bytes).map_err(NativeStop::Link)?;
         let debug = {
             let _phase = crate::meter::trace::span("detached DWARF");
-            crate::native_debug::bind_detached(
+            crate::native_debug::positions::bind_detached(
                 &rows,
                 &sources,
                 sources_key,

@@ -1,17 +1,14 @@
 mod darwin;
 mod macho_cut;
 
-#[test]
-fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
-    super::side::tests::binding_case();
-}
+mod vectorization;
 
 #[test]
 fn llvm_vectorization_remarks_annotate_the_emitted_loops() {
     use hirsel_core_layout::Target;
 
     match crate::host::HOST_TARGET {
-        Target::X86_64Linux => super::side::tests::llvm_vectorization_case(),
+        Target::X86_64Linux => vectorization::llvm_vectorization_case(),
         Target::Aarch64Linux
         | Target::Aarch64Darwin
         | Target::Aarch64Ios
@@ -120,8 +117,9 @@ ret
 
 #[test]
 fn native_symbol_tiers_follow_the_elf_identity() {
-    use super::{NativeImage, SymbolSource, bind_detached, resolve_symbols, source_positions};
+    use super::{detached::NativeImage, positions::bind_detached};
     use hirsel_core_ir::source::*;
+    use hirsel_native_link::native_debug::{SymbolSource, resolve_symbols, source_positions};
     use object::{Object as _, ObjectSection as _};
     use std::{fs, path::PathBuf, process::Command};
 
@@ -968,8 +966,8 @@ fn link_macho(
 /// The linked image and its dSYM retain the same arm64 CPU and UUID.
 fn macho_structure(bytes: &[u8]) {
     use object::{Object as _, ObjectSection as _};
-    let uuid = super::macho::executable_uuid(bytes).unwrap();
-    let dsym = super::dsym::file(bytes, &elf_debug_object()).unwrap();
+    let uuid = hirsel_native_link::native_debug::executable_uuid(bytes).unwrap();
+    let dsym = hirsel_native_link::native_debug::dsym(bytes, &elf_debug_object()).unwrap();
     let dword = |at: usize| u32::from_le_bytes(dsym[at..at + 4].try_into().unwrap());
     // MH_DSYM of the image's CPU.
     assert_eq!(

@@ -173,7 +173,9 @@ impl Image {
             .and_then(|s| s.data().ok());
         let remarks = debug_file
             .as_ref()
-            .and_then(|file| file.section_by_name(crate::CODEGEN_REMARK_SECTION))
+            .and_then(|file| {
+                file.section_by_name(hirsel_observation_format::CODEGEN_REMARK_SECTION)
+            })
             .map(|section| {
                 Ok::<_, Box<dyn std::error::Error>>(serde_json::from_slice(section.data()?)?)
             })

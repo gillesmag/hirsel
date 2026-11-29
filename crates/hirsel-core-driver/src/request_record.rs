@@ -260,7 +260,7 @@ pub(crate) struct Value {
 pub(crate) struct Hit {
     pub(crate) value: Value,
     names: Vec<String>,
-    pub(crate) executable: Option<crate::native_debug::NativeImage>,
+    pub(crate) executable: Option<crate::native_debug::detached::NativeImage>,
 }
 
 /// The value stored under `key`, when the current limits cover its own and a
@@ -299,7 +299,7 @@ pub(crate) fn lookup(
     let executable = match &value.native {
         None => None,
         Some(native) if request.native => {
-            match crate::native_debug::NativeImage::load(&store, native.identity)? {
+            match crate::native_debug::detached::NativeImage::load(&store, native.identity)? {
                 Some(binary) => Some(binary),
                 None => return Ok(Err(Miss::Executable)),
             }

@@ -19,6 +19,8 @@ SUITES = {
         "tls::tests::platform::system_trust_laws",
     )),
     "hirsel-native-link": ("--lib", (
+        "native_debug::side::tests::indexed_scalar_positions_match_the_source_map",
+        "native_debug::side::tests::link_rebinds_rows_and_inline_calls_without_changing_native_code",
         "module_link::tests::a_link_resolves_each_reference_kind_to_its_laid_out_target",
         "module_link::tests::a_link_resolves_the_aarch64_reference_forms",
         "module_link::tests::a_link_refuses_what_a_module_cannot_hold",

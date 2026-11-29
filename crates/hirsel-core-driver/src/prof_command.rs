@@ -254,8 +254,8 @@ pub(crate) fn symbol_source(
     image: &[u8],
     debug_path: Option<&Path>,
 ) -> io::Result<SymbolSource> {
-    use crate::native_debug::SymbolSource as Resolved;
-    let symbols = crate::native_debug::resolve_symbols(path, image, debug_path)?;
+    use hirsel_native_link::native_debug::SymbolSource as Resolved;
+    let symbols = hirsel_native_link::native_debug::resolve_symbols(path, image, debug_path)?;
     Ok(match symbols {
         Resolved::EmbeddedDwarf => SymbolSource::EmbeddedDwarf,
         Resolved::DetachedDwarf(bytes) => SymbolSource::DetachedDwarf(bytes),

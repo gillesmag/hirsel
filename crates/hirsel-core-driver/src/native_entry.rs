@@ -465,7 +465,7 @@ impl<'a> Plan<'a> {
             }
         }
         unwind.write(&mut product, format).map_err(error)?;
-        crate::native_debug::add_source_note(&mut product.object, source_identity);
+        hirsel_native_link::native_debug::add_source_note(&mut product.object, source_identity);
         sites::define(&mut product.object, sources)?;
         sites::define_release(&mut product.object, sources, self.release_sites)?;
         product.object.write().map_err(error)

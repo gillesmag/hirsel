@@ -171,7 +171,7 @@ def file_class(relative):
         return dict(filetype=MH_DYLIB, dylibs={LIBSYSTEM, LIBCXX, LIBZ}, rpaths=[], init=None, id=LIBLLVM_ID)
     if relative.startswith('libexec/hirsel/') or relative.startswith('witness/'):
         # A program the bundle's compiler links: the link policy of
-        # hirsel-core-driver's native_debug::macho_structure (the kit's system
+        # hirsel-native-link's native_debug::macho_structure (the kit's system
         # libraries only, no search path, no initializers), which the driver's
         # laws hold for the images they link. The bundle's other files have
         # their own rules, so this check reads every class here.

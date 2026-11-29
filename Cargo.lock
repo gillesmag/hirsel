@@ -1414,13 +1414,18 @@ dependencies = [
 name = "hirsel-native-link"
 version = "0.2.0-pre"
 dependencies = [
+ "gimli",
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-layout",
  "hirsel-guard",
  "hirsel-mod",
+ "hirsel-observation-format",
  "iced-x86",
  "object 0.40.0",
+ "rustc-hash",
+ "serde_json",
+ "sha2 0.11.1",
 ]
 
 [[package]]

@@ -8,9 +8,18 @@
 /// Three programs over std, each failing in or through std code or printing
 /// through it: (exit, stdout, stderr).
 const UNIT_PROGRAMS: [(&str, &str); 3] = [
-    ("bounds", "pub fn main() -> Result[(), Exit] {\n    let mut xs: List[u64] = list.new()\n    let _ = list.remove(mut xs, 3)\n    Ok(())\n}\n"),
-    ("adapter", "fn apply(f: fn(take Option[u64]) -> u64, x: Option[u64]) -> u64 {\n    f(x)\n}\npub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if string.starts_with(\"ab\", \"a\") && apply(option.unwrap, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n"),
-    ("strings", "pub fn main(out: Stdout) -> Result[(), Exit] {\n    let s = \"left right\"\n    let Some((a, b)) = string.split_once(s, \" \") else {\n        return Error(Exit(status: 2u8))\n    }\n    if string.starts_with(s, a) && string.ends_with(s, b) && string.find(s, 0, \"right\") == Some(5) {\n        result.unwrap(stdout.write(out, b));\n        Ok(())\n    } else {\n        Error(Exit(status: 1u8))\n    }\n}\n"),
+    (
+        "bounds",
+        "pub fn main() -> Result[(), Exit] {\n    let mut xs: List[u64] = list.new()\n    let _ = list.remove(mut xs, 3)\n    Ok(())\n}\n",
+    ),
+    (
+        "adapter",
+        "fn apply(f: fn(take Option[u64]) -> u64, x: Option[u64]) -> u64 {\n    f(x)\n}\npub fn main() -> Result[(), Exit] {\n    let none: Option[u64] = None\n    if string.starts_with(\"ab\", \"a\") && apply(option.unwrap, none) == 0u64 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
+    ),
+    (
+        "strings",
+        "pub fn main(out: Stdout) -> Result[(), Exit] {\n    let s = \"left right\"\n    let Some((a, b)) = string.split_once(s, \" \") else {\n        return Error(Exit(status: 2u8))\n    }\n    if string.starts_with(s, a) && string.ends_with(s, b) && string.find(s, 0, \"right\") == Some(5) {\n        result.unwrap(stdout.write(out, b));\n        Ok(())\n    } else {\n        Error(Exit(status: 1u8))\n    }\n}\n",
+    ),
 ];
 
 pub(crate) struct ImageUnitRead {
@@ -40,7 +49,12 @@ fn unit_build(
     let product = Driver::default()
         .check_reachable_with_product(request, &dir.join(cache), &mut Meter::new(false))
         .unwrap();
-    assert!(product.accepted(), "{:?} {:?}", product.diagnostics, product.incomplete);
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
     let mut options = native_options(backend, &project);
     options.debug_lines = true;
     if source == UNIT_PROGRAMS[2].1 {
@@ -53,7 +67,11 @@ fn unit_build(
     let built = built.unwrap();
     assert!(built.linked, "{project:?}: linked");
     let output = Command::new(&built.executable).output().unwrap();
-    (std::fs::read(&built.executable).unwrap(), output, UNIT.take())
+    (
+        std::fs::read(&built.executable).unwrap(),
+        output,
+        UNIT.take(),
+    )
 }
 
 /// The defined functions of an executable, by name and size: the symbols a
@@ -75,12 +93,30 @@ fn unit_functions(bytes: &[u8]) -> BTreeSet<(String, u64)> {
 fn image_unit_links_what_its_objects_link(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     for (name, source) in UNIT_PROGRAMS {
-        let (unit, ran, read) = unit_build(dir.path(), backend, &format!("{name}-unit"), source, "unit-cache", false);
-        let (separate, expected, none) =
-            unit_build(dir.path(), backend, &format!("{name}-separate"), source, "separate-cache", true);
+        let (unit, ran, read) = unit_build(
+            dir.path(),
+            backend,
+            &format!("{name}-unit"),
+            source,
+            "unit-cache",
+            false,
+        );
+        let (separate, expected, none) = unit_build(
+            dir.path(),
+            backend,
+            &format!("{name}-separate"),
+            source,
+            "separate-cache",
+            true,
+        );
         match crate::host::HOST_TARGET.object_format() {
-            hirsel_core_layout::ObjectFormat::Elf => assert!(read.is_some_and(|unit| unit.prelinked), "{name}: the link prelinked its unit"),
-            hirsel_core_layout::ObjectFormat::MachO => assert!(read.is_none(), "{name}: ld64 links the objects directly"),
+            hirsel_core_layout::ObjectFormat::Elf => assert!(
+                read.is_some_and(|unit| unit.prelinked),
+                "{name}: the link prelinked its unit"
+            ),
+            hirsel_core_layout::ObjectFormat::MachO => {
+                assert!(read.is_none(), "{name}: ld64 links the objects directly")
+            }
         }
         assert!(none.is_none(), "{name}: the separate link read no unit");
         assert_eq!(
@@ -88,27 +124,49 @@ fn image_unit_links_what_its_objects_link(backend: Backend) {
             (expected.status.code(), &expected.stdout, &expected.stderr),
             "{name}: what the program does and reports"
         );
-        assert_eq!(unit_functions(&unit), unit_functions(&separate), "{name}: functions");
+        assert_eq!(
+            unit_functions(&unit),
+            unit_functions(&separate),
+            "{name}: functions"
+        );
         let rows = |project: &str, image: &[u8]| {
-            use crate::native_debug::{resolve_symbols, source_positions, SymbolSource};
+            use hirsel_native_link::native_debug::{
+                SymbolSource, resolve_symbols, source_positions,
+            };
             let path = dir.path().join(format!("{name}-{project}/program"));
-            let rows = match (crate::host::HOST_TARGET.object_format(), resolve_symbols(&path, image, None).unwrap()) {
-                (hirsel_core_layout::ObjectFormat::Elf, SymbolSource::EmbeddedDwarf) => source_positions(image),
-                (hirsel_core_layout::ObjectFormat::MachO, SymbolSource::DetachedDwarf(dwarf)) => source_positions(&dwarf),
+            let rows = match (
+                crate::host::HOST_TARGET.object_format(),
+                resolve_symbols(&path, image, None).unwrap(),
+            ) {
+                (hirsel_core_layout::ObjectFormat::Elf, SymbolSource::EmbeddedDwarf) => {
+                    source_positions(image)
+                }
+                (hirsel_core_layout::ObjectFormat::MachO, SymbolSource::DetachedDwarf(dwarf)) => {
+                    source_positions(&dwarf)
+                }
                 (_, source) => panic!("{name}: unexpected debug symbols {}", source.tier()),
-            }.unwrap();
+            }
+            .unwrap();
             assert!(!rows.is_empty(), "{name}: missing debug line rows");
             rows
         };
-        assert_eq!(rows("unit", &unit), rows("separate", &separate), "{name}: debug line rows");
+        assert_eq!(
+            rows("unit", &unit),
+            rows("separate", &separate),
+            "{name}: debug line rows"
+        );
     }
 }
 #[test]
 #[ignore = "explicit native integration target"]
-fn image_unit_links_what_its_objects_link_cranelift() { image_unit_links_what_its_objects_link(Backend::Cranelift); }
+fn image_unit_links_what_its_objects_link_cranelift() {
+    image_unit_links_what_its_objects_link(Backend::Cranelift);
+}
 #[test]
 #[ignore = "explicit native integration target"]
-fn image_unit_links_what_its_objects_link_llvm() { image_unit_links_what_its_objects_link(Backend::Llvm); }
+fn image_unit_links_what_its_objects_link_llvm() {
+    image_unit_links_what_its_objects_link(Backend::Llvm);
+}
 
 /// A unit whose bytes fail their check, or a valid unit's frame under another
 /// unit's key, is a miss: the link prelinks the unit again and links the
@@ -119,7 +177,14 @@ fn image_unit_links_what_its_objects_link_llvm() { image_unit_links_what_its_obj
 fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     let dir = tempfile::tempdir().unwrap();
     let build = |project: &str, source: &str| {
-        unit_build(dir.path(), Backend::Cranelift, project, source, "cache", false)
+        unit_build(
+            dir.path(),
+            Backend::Cranelift,
+            project,
+            source,
+            "cache",
+            false,
+        )
     };
     let (bounds, strings) = (UNIT_PROGRAMS[0].1, UNIT_PROGRAMS[2].1);
     let direct_link = match crate::host::HOST_TARGET.object_format() {
@@ -132,24 +197,51 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
         let paths = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let cache = dir.path().join("bounds/cas/sides");
         let seen = paths.clone();
-        AFTER_CHECK.with(|hook| *hook.borrow_mut() = Some(Box::new(move |members| {
-            seen.borrow_mut().extend(members.iter().filter(|path| path.starts_with(&cache)).cloned());
-        })));
+        AFTER_CHECK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |members| {
+                seen.borrow_mut().extend(
+                    members
+                        .iter()
+                        .filter(|path| path.starts_with(&cache))
+                        .cloned(),
+                );
+            }))
+        });
         let (_, _, unit) = build("bounds", bounds);
         AFTER_CHECK.with(|hook| hook.borrow_mut().take());
         assert!(unit.is_none());
         let paths = paths.borrow();
         let target = paths.first().expect("a directly linked image member");
         let original = std::fs::read(target).unwrap();
-        let other = paths.iter().map(|p| std::fs::read(p).unwrap()).find(|b| b != &original).expect("a different member");
-        for (case, replacement) in [("damaged", { let mut b = original.clone(); b[0x50] ^= 1; b }), ("misplaced", other)] {
+        let other = paths
+            .iter()
+            .map(|p| std::fs::read(p).unwrap())
+            .find(|b| b != &original)
+            .expect("a different member");
+        for (case, replacement) in [
+            ("damaged", {
+                let mut b = original.clone();
+                b[0x50] ^= 1;
+                b
+            }),
+            ("misplaced", other),
+        ] {
             std::fs::write(target, replacement).unwrap();
-            let edited = bounds.replace("mut xs, 3", &format!("mut xs, {}", if case == "damaged" { 4 } else { 5 }));
+            let edited = bounds.replace(
+                "mut xs, 3",
+                &format!("mut xs, {}", if case == "damaged" { 4 } else { 5 }),
+            );
             let (again, ran, unit) = build("bounds", &edited);
             let (fresh, _, _) = build(case, &edited);
-            assert!(unit.is_none() && again == fresh, "{case}: direct link restored the executable");
+            assert!(
+                unit.is_none() && again == fresh,
+                "{case}: direct link restored the executable"
+            );
             assert_eq!(ran.status.code(), Some(101));
-            assert!(std::fs::read(target).unwrap() == original, "{case}: image member repaired");
+            assert!(
+                std::fs::read(target).unwrap() == original,
+                "{case}: image member repaired"
+            );
         }
         return;
     }
@@ -157,23 +249,42 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     let first_unit = first_unit.unwrap();
     let (other, _, other_unit) = build("strings", strings);
     let other_unit = other_unit.unwrap();
-    assert_ne!(first_unit.key, other_unit.key, "two image object sets, two units");
+    assert_ne!(
+        first_unit.key, other_unit.key,
+        "two image object sets, two units"
+    );
 
     // One flipped byte inside the unit's text.
     let mut bytes = std::fs::read(&first_unit.blob).unwrap();
     bytes[0x50] ^= 0x01;
     std::fs::write(&first_unit.blob, &bytes).unwrap();
     let (again, ran, unit) = build("bounds-damaged", bounds);
-    assert!(unit.is_some_and(|unit| unit.key == first_unit.key && unit.prelinked), "a damaged unit is prelinked again");
-    assert!(again == first, "the damaged unit's program links its first executable");
+    assert!(
+        unit.is_some_and(|unit| unit.key == first_unit.key && unit.prelinked),
+        "a damaged unit is prelinked again"
+    );
+    assert!(
+        again == first,
+        "the damaged unit's program links its first executable"
+    );
     assert_eq!(ran.status.code(), Some(101), "{ran:?}");
 
     // The first unit's record placed under the second's key.
     std::fs::copy(&first_unit.record, &other_unit.record).unwrap();
     let (again, ran, unit) = build("strings-misplaced", strings);
-    assert!(unit.is_some_and(|unit| unit.key == other_unit.key && unit.prelinked), "a misplaced unit is a miss");
-    assert!(again == other, "the misplaced unit's program links its first executable");
-    assert_eq!((ran.status.code(), ran.stdout.as_slice()), (Some(0), &b"right"[..]), "{ran:?}");
+    assert!(
+        unit.is_some_and(|unit| unit.key == other_unit.key && unit.prelinked),
+        "a misplaced unit is a miss"
+    );
+    assert!(
+        again == other,
+        "the misplaced unit's program links its first executable"
+    );
+    assert_eq!(
+        (ran.status.code(), ran.stdout.as_slice()),
+        (Some(0), &b"right"[..]),
+        "{ran:?}"
+    );
 }
 
 /// One build of the strings program through the C driver `TOOL_ENV_DRIVER`,
@@ -202,7 +313,10 @@ fn tool_environment_child() {
     options.grant_mask = 1 << 4;
     UNIT.set(None);
     let built = product
-        .build(&DefPath::from_full("local/app@1/main/main").unwrap(), &options)
+        .build(
+            &DefPath::from_full("local/app@1/main/main").unwrap(),
+            &options,
+        )
         .unwrap();
     std::fs::copy(&built.executable, dir.join(format!("{step}.exe"))).unwrap();
     // A reused executable reads no unit: an empty file.
@@ -247,12 +361,18 @@ fn a_child_tool_sees_only_its_listed_environment() {
     let (driver, editor) = (bin.join("clang"), bin.join(editor_name));
     let (marker, uses_prelink) = match format {
         hirsel_core_layout::ObjectFormat::Elf => ("--defsym=review_marker=${REVIEW_MARK:-1}", true),
-        hirsel_core_layout::ObjectFormat::MachO => ("-rpath,@loader_path/review-${REVIEW_MARK:-1}", false),
+        hirsel_core_layout::ObjectFormat::MachO => {
+            ("-rpath,@loader_path/review-${REVIEW_MARK:-1}", false)
+        }
     };
     let (driver_log, editor_log) = (dir.join("driver-env"), dir.join("editor-env"));
     let script = |path: &Path, body: String| {
-        crate::executable::write(path, format!("#!/bin/sh\n/usr/bin/env >> '{body}").as_bytes(), 0o755)
-            .unwrap()
+        crate::executable::write(
+            path,
+            format!("#!/bin/sh\n/usr/bin/env >> '{body}").as_bytes(),
+            0o755,
+        )
+        .unwrap()
     };
     script(
         &driver,
@@ -276,7 +396,11 @@ fn a_child_tool_sees_only_its_listed_environment() {
     let path = std::env::var_os("PATH").unwrap();
     let build = |step: &str, mark: &str, path: &std::ffi::OsStr| {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "native::tests::tool_environment_child"])
+            .args([
+                "--ignored",
+                "--exact",
+                "native::tests::tool_environment_child",
+            ])
             .env("TOOL_ENV_DIR", dir)
             .env("TOOL_ENV_STEP", step)
             .env("TOOL_ENV_DRIVER", &driver)
@@ -285,7 +409,11 @@ fn a_child_tool_sees_only_its_listed_environment() {
             .env("PATH", path)
             .output()
             .unwrap();
-        assert!(output.status.success(), "{step}: {}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{step}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
         let read = |suffix| std::fs::read(dir.join(format!("{step}.{suffix}"))).unwrap();
         let mut unit = read("unit");
         let prelinked = unit.pop() == Some(1);
@@ -297,7 +425,13 @@ fn a_child_tool_sees_only_its_listed_environment() {
             .unwrap_or_default()
             .split("\n\n")
             .filter(|block| !block.trim().is_empty())
-            .map(|block| block.lines().filter_map(|l| l.split_once('=')).map(|(n, _)| n.to_owned()).collect())
+            .map(|block| {
+                block
+                    .lines()
+                    .filter_map(|l| l.split_once('='))
+                    .map(|(n, _)| n.to_owned())
+                    .collect()
+            })
             .collect()
     };
     let fresh = || {
@@ -309,25 +443,46 @@ fn a_child_tool_sees_only_its_listed_environment() {
     let (primed, primed_unit, _) = build("primed", "1", &path);
     let driver_runs = blocks(&driver_log).len();
     let (rebuilt, _, _) = build("rebuilt", "2", &path);
-    assert_eq!(blocks(&driver_log).len(), driver_runs, "2: a variable off the list captures nothing again");
+    assert_eq!(
+        blocks(&driver_log).len(),
+        driver_runs,
+        "2: a variable off the list captures nothing again"
+    );
     fresh();
     let (oracle, oracle_unit, prelinked) = build("fresh", "2", &path);
-    assert!(rebuilt == oracle, "1: the rebuilt executable is a fresh build's");
+    assert!(
+        rebuilt == oracle,
+        "1: the rebuilt executable is a fresh build's"
+    );
     assert!(rebuilt == primed, "1: REVIEW_MARK reaches no tool");
     assert_eq!(prelinked, uses_prelink, "3: prelink for this editor");
-    assert!(primed_unit == oracle_unit, "3: the unit prelinked under another variable is the primed one");
-    let empty = Command::new("/bin/sh").args(["-c", "/usr/bin/env; :"]).env_clear().output().unwrap();
+    assert!(
+        primed_unit == oracle_unit,
+        "3: the unit prelinked under another variable is the primed one"
+    );
+    let empty = Command::new("/bin/sh")
+        .args(["-c", "/usr/bin/env; :"])
+        .env_clear()
+        .output()
+        .unwrap();
     assert!(empty.status.success());
-    let shell: BTreeSet<String> = String::from_utf8(empty.stdout).unwrap().lines()
-        .filter_map(|line| line.split_once('=')).map(|(name, _)| name.to_owned()).collect();
+    let shell: BTreeSet<String> = String::from_utf8(empty.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, _)| name.to_owned())
+        .collect();
     let mut listed = shell.clone();
     listed.extend(["PATH".to_owned(), "LD_LIBRARY_PATH".to_owned()]);
     match format {
         hirsel_core_layout::ObjectFormat::MachO => listed.extend(["SDKROOT".to_owned()]),
-        hirsel_core_layout::ObjectFormat::Elf => {},
+        hirsel_core_layout::ObjectFormat::Elf => {}
     }
     let (drivers, editors) = (blocks(&driver_log), blocks(&editor_log));
-    assert!(!drivers.is_empty() && editors.len() >= 2, "every capture, prelink and link logged");
+    assert!(
+        !drivers.is_empty() && editors.len() >= 2,
+        "every capture, prelink and link logged"
+    );
     for names in &drivers {
         assert!(names.is_subset(&listed), "2: a driver saw {names:?}");
     }
@@ -343,9 +498,14 @@ fn a_child_tool_sees_only_its_listed_environment() {
     let (moved, _, _) = build("moved", "2", &other);
     let runs = std::fs::read_to_string(&driver_log).unwrap();
     let last = runs.trim_end().rsplit("\n\n").next().unwrap();
-    assert!(blocks(&driver_log).len() > drivers.len(), "4: another PATH captures again");
     assert!(
-        last.lines().any(|line| line.strip_prefix("PATH=").map(std::ffi::OsStr::new) == Some(other.as_os_str())),
+        blocks(&driver_log).len() > drivers.len(),
+        "4: another PATH captures again"
+    );
+    assert!(
+        last.lines()
+            .any(|line| line.strip_prefix("PATH=").map(std::ffi::OsStr::new)
+                == Some(other.as_os_str())),
         "4: the driver runs under the request's PATH"
     );
     assert!(moved == oracle, "4: the executable is a fresh build's");

@@ -272,7 +272,7 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     let mut spawns_units = false;
     let mut reads_secret = false;
     let object = object::File::parse(input).map_err(std::io::Error::other)?;
-    let format = crate::native_debug::object_format(object.format())?;
+    let format = hirsel_native_link::native_debug::object_format(object.format())?;
     let mut descriptors = BTreeSet::new();
     let mut spawnables = BTreeSet::new();
     let mut entries = BTreeSet::new();
@@ -458,7 +458,7 @@ fn absolute(object: &mut object::write::Object<'_>, name: String, value: u64) {
 
 pub(crate) fn check_linked_sites(bytes: &[u8]) -> Result<()> {
     let file = object::File::parse(bytes).map_err(error)?;
-    let format = crate::native_debug::object_format(file.format()).map_err(error)?;
+    let format = hirsel_native_link::native_debug::object_format(file.format()).map_err(error)?;
     let is_site = |name: &str| link_name(format, name.as_bytes()).starts_with(b"hirsel_core_site_");
     let sites: std::collections::HashMap<_, _> = file
         .dynamic_symbols()

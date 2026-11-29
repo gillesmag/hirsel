@@ -1,6 +1,6 @@
 //! One link-time compilation unit built from source-neutral side products.
 //! No code object is opened or changed here.
-use super::{elf, error};
+use super::elf::{self, error};
 use gimli::write::{self, Address, AttributeValue, FileId, LineProgram, LineString, UnitEntryId};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::source::*;
@@ -57,21 +57,28 @@ struct File<'a> {
 /// Where one location of a product's rows lands: the map's file, when
 /// resolving the location reached one, and the line and column there.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Located {
-    file: Option<u32>,
+pub struct Located {
+    pub file: Option<u32>,
     at: Option<(u64, u64)>,
 }
 
-/// Where each location of a product's rows lands in one source map
-/// (`crate::resident::DEBUG_POSITIONS`). Which locations a link looks up,
-/// and in what order, depends on the image and on the other products, so
-/// this records where they land, not the lookups.
-/// With them, what those lookups read of the map, so a rebase that leaves
-/// it alone keeps them (`crate::source_delta::Transition::keeps`).
-pub(crate) type Locations = std::sync::Arc<(
-    FxHashMap<Option<NativeLocation>, Located>,
-    crate::source_delta::Uses,
-)>;
+/// A caller can reuse a product's resolved locations across debug bindings.
+pub trait ProductLocations {
+    fn resolve(
+        &mut self,
+        location: Option<NativeLocation>,
+        locate: impl FnOnce() -> Located,
+    ) -> Located;
+    fn finish(self);
+}
+
+impl ProductLocations for () {
+    fn resolve(&mut self, _: Option<NativeLocation>, locate: impl FnOnce() -> Located) -> Located {
+        locate()
+    }
+
+    fn finish(self) {}
+}
 
 struct Sources<'a> {
     map: &'a SourceMap,
@@ -285,7 +292,9 @@ fn write_remarks(
     let data = serde_json::to_vec(&records).map_err(error)?;
     let section = object.add_section(
         vec![],
-        hirsel_prof::CODEGEN_REMARK_SECTION.as_bytes().to_vec(),
+        hirsel_observation_format::CODEGEN_REMARK_SECTION
+            .as_bytes()
+            .to_vec(),
         object::SectionKind::Debug,
     );
     object.append_section_data(section, &data, 1);
@@ -337,7 +346,7 @@ fn range(
         .set(gimli::DW_AT_ranges, AttributeValue::RangeListRef(ranges));
 }
 
-pub(crate) fn bind<'a>(
+pub fn bind<'a>(
     products: impl IntoIterator<Item = &'a NativeDebug>,
     sources: &SourceMap,
     release: &[ReleaseSite],
@@ -363,8 +372,8 @@ pub(crate) fn bind<'a>(
     };
     let mut object = debug_object(architecture);
     let mut symbols = Vec::new();
-    let products = products.into_iter().map(|product| (product, None));
-    let mut dwarf = unit(products, sources, None, release, |section| {
+    let products = products.into_iter().map(|product| (product, ()));
+    let mut dwarf = unit(products, sources, release, |section| {
         let index = symbols.len();
         symbols.push(object.add_symbol(object::write::Symbol {
             name: section.symbol.as_bytes().to_vec(),
@@ -402,13 +411,10 @@ fn debug_object(architecture: object::Architecture) -> object::write::Object<'st
     )
 }
 
-/// The detached debug object of a linked image. A resident compiler
-/// remembers where each shared product's locations land in the source map
-/// keyed `sources_key`.
-pub(crate) fn bind_linked<'a>(
-    products: impl IntoIterator<Item = &'a std::sync::Arc<NativeDebug>>,
+/// Bind each product's rows to the linked image using the caller's location lookup.
+pub fn bind_linked<'a, L: ProductLocations>(
+    products: impl IntoIterator<Item = (&'a NativeDebug, L)>,
     sources: &SourceMap,
-    sources_key: Option<hirsel_core_ids::ContentHash>,
     release: &[ReleaseSite],
     remarks: &[CodegenRemark],
     image: &[u8],
@@ -446,10 +452,7 @@ pub(crate) fn bind_linked<'a>(
                 .collect()
         }
     };
-    let products = products
-        .into_iter()
-        .map(|product| (&**product, Some(product)));
-    let mut dwarf = unit(products, sources, sources_key, release, |section| {
+    let mut dwarf = unit(products, sources, release, |section| {
         symbols
             .get(section.symbol.as_str())
             .copied()
@@ -482,10 +485,9 @@ pub(crate) fn bind_linked<'a>(
     object.write().map_err(error)
 }
 
-fn unit<'a>(
-    products: impl IntoIterator<Item = (&'a NativeDebug, Option<&'a std::sync::Arc<NativeDebug>>)>,
+fn unit<'a, L: ProductLocations>(
+    products: impl IntoIterator<Item = (&'a NativeDebug, L)>,
     sources: &SourceMap,
-    sources_key: Option<hirsel_core_ids::ContentHash>,
     release: &[ReleaseSite],
     mut section_address: impl FnMut(&CodeSection) -> Option<Address>,
 ) -> write::DwarfUnit {
@@ -515,10 +517,7 @@ fn unit<'a>(
     let mut sources = Sources::new(sources, release);
     let mut unit_ranges = Vec::new();
     let mut abstracts = FxHashMap::default();
-    // A release binding resolves through the sites the entry plan names,
-    // which the map's key does not cover.
-    let sources_key = sources_key.filter(|_| release.is_empty());
-    for (product, shared) in products {
+    for (product, mut lookups) in products {
         let addresses = product
             .sections
             .iter()
@@ -539,42 +538,13 @@ fn unit<'a>(
                 addend: addend + r.begin as i64,
             }),
         };
-        // The key holds the rows' address; the entry holds the rows, so no
-        // other rows take that address while it is remembered.
-        let key = sources_key
-            .zip(shared)
-            .map(|(map, shared)| (map, std::sync::Arc::as_ptr(shared) as usize));
-        let remembered = key.and_then(|key| {
-            crate::resident::DEBUG_POSITIONS.get(&key).or_else(|| {
-                // Where the map was rebased from one these rows were located
-                // in, the locations it leaves alone carry over.
-                let transition = crate::source_delta::transition(key.0)?;
-                let prior = crate::resident::DEBUG_POSITIONS.get(&(transition.from, key.1))?;
-                transition.keeps(&prior.1.1).then_some(prior)
-            })
-        });
-        let mut located = FxHashMap::default();
-        let mut uses = crate::source_delta::Uses::default();
         let mut owners = vec![None; product.items.len()];
         let mut positions = FxHashMap::default();
         let mut position = |loc: Option<NativeLocation>, lines: &mut LineProgram| {
             if let Some(&p) = positions.get(&loc) {
                 return p;
             }
-            let at = match remembered.as_ref().and_then(|(_, at)| at.0.get(&loc)) {
-                Some(&at) => at,
-                None => {
-                    let at = sources.locate(&product.items, &mut owners, loc);
-                    if let Some(location) = loc {
-                        uses.looked_up(&product.items[location.item as usize]);
-                    }
-                    if let Some(file) = at.file {
-                        uses.landed(file);
-                    }
-                    located.insert(loc, at);
-                    at
-                }
-            };
+            let at = lookups.resolve(loc, || sources.locate(&product.items, &mut owners, loc));
             let p = sources.position(at, lines);
             positions.insert(loc, p);
             p
@@ -652,30 +622,7 @@ fn unit<'a>(
                 );
             }
         }
-        if let (Some(key), Some(shared)) = (key, shared) {
-            match &remembered {
-                Some((_, prior)) if located.is_empty() => {
-                    crate::resident::DEBUG_POSITIONS.insert(
-                        key,
-                        (std::sync::Arc::clone(shared), std::sync::Arc::clone(prior)),
-                    );
-                }
-                _ if located.is_empty() => {}
-                _ => {
-                    if let Some((_, prior)) = &remembered {
-                        located.extend(prior.0.iter().map(|(&loc, &at)| (loc, at)));
-                        uses.extend(&prior.1);
-                    }
-                    crate::resident::DEBUG_POSITIONS.insert(
-                        key,
-                        (
-                            std::sync::Arc::clone(shared),
-                            std::sync::Arc::new((located, uses)),
-                        ),
-                    );
-                }
-            }
-        }
+        lookups.finish();
     }
     if !unit_ranges.is_empty() {
         let ranges = dwarf.unit.ranges.add(write::RangeList(unit_ranges));
@@ -689,4 +636,4 @@ fn unit<'a>(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
