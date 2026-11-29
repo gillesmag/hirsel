@@ -647,9 +647,9 @@ def hirsel_core_image(name, **kwargs):
                 visibility = ["PUBLIC"], **kwargs)
 
 def _program_sources(ctx, name, sources):
-    # Each package keeps its own directory: core/programs/<package>/<file>.
+    # Keep the library root's layout for helpers built from a source workspace.
     return ctx.actions.symlinked_dir(name, {
-        src.short_path.removeprefix("core/programs/"): src
+        src.short_path.removeprefix("core/"): src
         for src in sources
     })
 
@@ -936,7 +936,7 @@ def _toolchain_helpers_impl(ctx):
         ctx.actions.run(
             cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
                      'base="$1"; packages="$2"; root="$scratch/root"; export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
-                     INSTALLED_SH + '; exec python3 "$3" helper "$4" "$root" "$5/platform" "$TMPDIR" "$6" "$7"', "sh",
+                     INSTALLED_SH + '; exec python3 "$3" helper "$4" "$root" "$5/programs/platform" "$TMPDIR" "$6" "$7"', "sh",
                      ctx.attrs.base[DefaultInfo].default_outputs[0],
                      ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                      ctx.attrs._programs, ctx.attrs._product, platform_sources, helper, output.as_output(),
@@ -1410,7 +1410,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                labels = ["local-execution", "requires-openat2"])
     _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included)
 
-def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exec = None, owner = "hirsel-core-driver"):
+def hirsel_driver_archive_test(name, data, selection, ios = False, installed_case = None, host_bundle = False, owner = "hirsel-core-driver"):
     common = dict(
         harness = "//:" + owner + "-unittest-harness",
         cwd = "crates/" + owner,
@@ -1419,7 +1419,7 @@ def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exe
         exec_compatible_with = [budget_constraint("host")],
         request = _request(owner + "-unittest"),
     )
-    if installed_exec:
+    if installed_case:
         _rust_test(name = name + "-inventory", args = ["--list"], **common)
     _rust_test(
         name = name,
@@ -1432,8 +1432,8 @@ def hirsel_driver_archive_test(name, data, selection, ios = False, installed_exe
             "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
             "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu",
         } | ({"HIRSEL_IOS_RUNTIMES": "//:hirsel-core-rt-ios-embed-archives"} if ios else {})
-          | ({"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"} if installed_exec else {}),
-        extra_env = {"HIRSEL_TEST_DEDICATED_CASE": installed_exec} if installed_exec else {},
+          | ({"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-host" if host_bundle else "//:hirsel-toolchain"} if installed_case else {}),
+        extra_env = {"HIRSEL_TEST_DEDICATED_CASE": installed_case} if installed_case else {},
         labels = ["local-execution", "requires-openat2"],
         test_binary = name,
         visibility = ["PUBLIC"],

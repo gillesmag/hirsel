@@ -40,6 +40,100 @@ fn passed(command: &mut Command) -> Vec<u8> {
     out.stdout
 }
 
+#[test]
+#[ignore = "uses an installed toolchain and pinned native tools"]
+fn installed_fleet_sim_matches_source() {
+    use sha2::{Digest, Sha256};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let work = scratch.path().join("empty");
+    fs::create_dir(&work).unwrap();
+    let libraries = scratch.path().join("libraries");
+    let packages = libraries.join("programs");
+    fs::create_dir_all(&packages).unwrap();
+    let names = [
+        "fleet",
+        "compute",
+        "lease_directory",
+        "quic",
+        "store",
+        "runner",
+    ];
+    fs::write(
+        packages.join("hirsel.hcfg"),
+        format!("pkg_v1.Workspace(members: {names:?})\n"),
+    )
+    .unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core")
+        .canonicalize()
+        .unwrap();
+    for library in ["core", "std"] {
+        symlink(source.join(library), libraries.join(library)).unwrap();
+    }
+    for name in names {
+        copy_package(&source.join("programs").join(name), &packages.join(name));
+    }
+    let prefix = Fixture::input("HIRSEL_TOOLCHAIN_BUNDLE");
+    let compiler = prefix.join("hirsel");
+    let run = |program: &Path| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&work)
+            .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+            .env("XDG_RUNTIME_DIR", scratch.path().join("run"))
+            .args(["fleet", "sim"]);
+        command
+    };
+    let options = [
+        "--seed",
+        "6036",
+        "--hosts",
+        "5",
+        "--rounds",
+        "24",
+        "--places",
+        "12",
+        "--partitions",
+        "3",
+        "--json",
+    ];
+    let digest = |output: &[u8]| {
+        let mut report: serde_json::Value = serde_json::from_slice(output).unwrap();
+        assert_eq!(report["seed"], 6036);
+        assert_eq!(report["hosts"], 5);
+        assert_eq!(report["rounds"], 24);
+        assert_eq!(report["places"], 12);
+        assert_eq!(report["partitions"], 3);
+        assert!(report["sm1_rows"].as_u64().unwrap() > 0);
+        // Wall time measures the real clock and is outside the seeded result.
+        assert!(report.as_object_mut().unwrap().remove("wall_ms").is_some());
+        hirsel_core_ids::ContentHash(Sha256::digest(serde_json::to_vec(&report).unwrap()).into())
+    };
+    let installed = digest(&passed(run(&compiler).args(options)));
+    let explicit = digest(&passed(
+        run(&compiler)
+            .arg(packages.join("fleet"))
+            .arg("--libraries")
+            .arg(&libraries)
+            .args(["--set", "build.root_limit=536870912"])
+            .args(options),
+    ));
+    assert_eq!(installed, explicit);
+
+    let bare = Fixture::input("HIRSEL_DEV_TEST_DRIVER");
+    let refused = run(&bare).args(options).output().unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(refused.stderr).unwrap(),
+        "hirsel: fleet sim requires an installed toolchain or an explicit package directory\n"
+    );
+    let simulator_bytes = fs::metadata(prefix.join("libexec/hirsel/fleet_sim"))
+        .unwrap()
+        .len();
+    println!("fleet sim digest {installed}, simulator {simulator_bytes} bytes");
+}
+
 fn path(path: &Path) -> &str {
     path.to_str().unwrap()
 }

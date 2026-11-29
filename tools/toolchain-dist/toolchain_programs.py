@@ -25,6 +25,27 @@ def place(compiler, source, destination, libraries=None):
     return package['name'], package['version'].split('.')[0]
 
 
+def stage_helper(compiler, sources, work, package, members):
+    if members is None:
+        staged = work / package
+        bound, major = place(compiler, sources / package, staged)
+        libraries = []
+    else:
+        root = work / 'source-workspaces' / package
+        workspace = root / 'programs'
+        for member in members:
+            shutil.copytree(sources / member, workspace / member,
+                            ignore=shutil.ignore_patterns('hirsel.lock', 'hirsel.laws', 'corpus'))
+        hcfg.workspace(workspace, members)
+        for library in ('core', 'std'):
+            (root / library).symlink_to((sources.parent / library).resolve(strict=True), target_is_directory=True)
+        staged = workspace / package
+        manifest = hcfg.package(staged, compiler)
+        bound, major = manifest['name'], manifest['version'].split('.')[0]
+        libraries = ['--libraries', root]
+    return staged, f'{bound}@{major}', libraries
+
+
 def helper_args(grants, values):
     args = []
     network = []
@@ -160,15 +181,16 @@ class Helpers:
     def build(self, name, image):
         helper = self.product['helpers'][name]
         package_name = helper.get('package', self.source.name)
-        if package_name not in self.staged:
-            staged = self.work / package_name
-            bound, major = place(self.root / 'hirsel', self.source.parent / package_name, staged)
-            self.staged[package_name] = staged, f'{bound}@{major}'
-        staged, identity = self.staged[package_name]
+        members = helper.get('source_workspace')
+        key = package_name, tuple(members or ())
+        if key not in self.staged:
+            self.staged[key] = stage_helper(self.root / 'hirsel', self.source.parent, self.work, package_name, members)
+        staged, identity, libraries = self.staged[key]
         grants = helper_args(helper['grants'], self.values)
-        limit = self.store_root if name in ('store_tool', 'archive_tool', 'bucket_tool') else 1 << 30
+        default_limit = self.store_root if name in ('store_tool', 'archive_tool', 'bucket_tool') else 1 << 30
+        limit = helper.get('root_limit', default_limit)
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
-                        *grants, '--set', f'build.root_limit={limit}', '-o', image],
+                        *libraries, *grants, '--set', f'build.root_limit={limit}', '-o', image],
                        stdout=subprocess.DEVNULL, check=True)
 
 

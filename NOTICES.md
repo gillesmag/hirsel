@@ -18,6 +18,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `link/kit/aarch64-apple-ios*/*.tbd` | link-only text stubs generated from Hirsel's iOS symbol allowlists | Hirsel |
 | `core-packages/*` | the core and std package images and the Store source archive | Hirsel |
 | `libexec/hirsel/pin_reader` | the Hirsel offline pin reader, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/fleet_sim` | the Hirsel Fleet simulator, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/bucket_tool` | the Hirsel Bucket restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
@@ -2516,6 +2517,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel offline pin reader, linked with the shipped runtime archive",
    "path": "libexec/hirsel/pin_reader"
+  },
+  {
+   "contents": "the Hirsel Fleet simulator, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/fleet_sim"
   },
   {
    "contents": "the Hirsel Bucket restore tool, linked with the shipped runtime archive",

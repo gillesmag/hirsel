@@ -30,8 +30,16 @@ def core_gates(out, call, Raw, fixture_deps):
                    "native::archive::tests::audit_only_exempts_optional_imports_from_the_runtime"],
         data=archive_data))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-exec-laws",
-        installed_exec="test_run::link_only::archive_laws::embedded_exec_laws", selection=["--include-ignored"],
+        installed_case="test_run::link_only::archive_laws::embedded_exec_laws", selection=["--include-ignored"],
         data=archive_data))
+    fleet_paths = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
+    fleet_paths.extend(f"core/programs/{name}/**/{file}" for name in
+                       ("fleet", "compute", "lease_directory", "quic", "store", "runner")
+                       for file in ("*.hirsel", "hirsel.hcfg"))
+    out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-fleet-laws",
+        installed_case="test_run::link_only::archive_laws::installed_fleet_sim_matches_source",
+        host_bundle=True, selection=["--include-ignored"],
+        data=Raw(f'glob({fleet_paths!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])')))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-ios-archive-laws", ios=True,
         selection=["--include-ignored", "--exact", "test_run::link_only::archive_laws::ios::ios_system_archives_carry_the_target_platform_and_floor",
                    "foreign_archive::macho::tests::macho_foreign_archives_check_the_mach_o_rows_and_imports"],

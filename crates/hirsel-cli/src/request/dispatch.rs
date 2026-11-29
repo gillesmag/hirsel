@@ -552,7 +552,14 @@ fn run_compiler(
     let profile = matches!(invocation.command.name, "prof run" | "prof replay")
         .then(|| crate::prof_command::Run::read(&mut invocation))
         .transpose()?;
-    let command = launch::fleet_cli::prepare(&mut invocation)?;
+    let command = if invocation.command.name == "fleet sim" {
+        if let Some(simulator) = launch::fleet_cli::prepare(&mut invocation)? {
+            return conclude(Outcome::Launch(simulator));
+        }
+        "run"
+    } else {
+        invocation.command.name
+    };
     if command == "tape replay"
         && invocation
             .options

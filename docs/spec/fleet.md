@@ -465,7 +465,8 @@ commits.
   Places across simulated hosts (qualified at 50 and 1,000 hosts) with an independent concurrent
   register, message hold/release, node crash/restart, clock pause, controller kill mid-move,
   zone isolation, Sieve stale-controller laws, Acto desired-state edit laws and SM1 trace
-  verification.
+  verification. It runs the simulator in the installed toolchain prefix. An explicit package
+  directory selects a source build and admits build overrides.
 - **T1 (Trace conformance & `SM1`).** Traces from simulation are checked in-process with
   `std.model.conforms` against the independent concurrent register model, and exported in
   `SM1` canonical format (lossless integers `> 2^53`) as NDJSON for TLA+/TLC trace validation

@@ -1,13 +1,12 @@
-//! CLI rewrite for `hirsel fleet sim` onto the standard native `run` pipeline.
+//! Run the installed simulator or build an explicitly selected Fleet package.
+use crate::request::Launch;
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use std::path::PathBuf;
+use hirsel_core_driver::installation::Installed;
+use hirsel_host_tools::compiler_executable;
 
 pub(crate) fn prepare(
     invocation: &mut Request<Opt>,
-) -> Result<&'static str, Box<dyn std::error::Error>> {
-    if invocation.command.name != "fleet sim" {
-        return Ok(invocation.command.name);
-    }
+) -> Result<Option<Launch>, Box<dyn std::error::Error>> {
     let mut forwarded = Vec::new();
     let mut kept = Vec::new();
     let mut has_limit = false;
@@ -65,6 +64,30 @@ pub(crate) fn prepare(
             other => kept.push(other),
         }
     }
+    invocation.arguments.extend(forwarded);
+    if invocation.positional.is_none() {
+        let installed = Installed::discover(&compiler_executable()?)?
+            .ok_or("fleet sim requires an installed toolchain or an explicit package directory")?;
+        if !kept.is_empty() {
+            return Err("fleet sim build options require an explicit package directory".into());
+        }
+        let helper = installed.libexec("fleet_sim");
+        if !helper.is_file() {
+            return Err(format!(
+                "fleet sim: installed simulator is missing at {}",
+                helper.display()
+            )
+            .into());
+        }
+        return Ok(Some(Launch {
+            argv: std::iter::once(helper.into_os_string())
+                .chain(invocation.arguments.drain(..).map(Into::into))
+                .collect(),
+            env: Vec::new(),
+            mode: crate::tape_cli::outputs::Mode::Run,
+            keep: None,
+        }));
+    }
     if !has_limit {
         kept.push(Opt::Setting("build.root_limit=536870912".to_owned()));
     }
@@ -73,17 +96,5 @@ pub(crate) fn prepare(
         kept.push(Opt::Grant(grant.to_owned()));
     }
     invocation.options = kept;
-    invocation.arguments.extend(forwarded);
-    if invocation.positional.is_none() {
-        let default_dir = PathBuf::from("core/programs/fleet");
-        if default_dir.is_dir() {
-            invocation.positional = Some(default_dir.to_string_lossy().into_owned());
-        } else {
-            return Err(
-                "fleet sim: pass the fleet package directory (or run from a repo containing core/programs/fleet)"
-                    .into(),
-            );
-        }
-    }
-    Ok("run")
+    Ok(None)
 }

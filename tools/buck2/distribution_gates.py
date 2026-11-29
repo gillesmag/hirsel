@@ -157,7 +157,13 @@ def distribution_gates(out, call, Raw, reads, slots):
                             extra_env={"HIRSEL_JOBS": "1"}))
     runtimes = {flag: "//:hirsel-core-rt" + slot["buck_suffix"] + "-archives"
                 for flag, slot in slots.items()}
-    platform_sources = Raw('glob(["core/programs/platform/*.hirsel", "core/programs/store-archive-tool/*.hirsel"]) + ["core/programs/platform/hirsel.hcfg", "core/programs/store-archive-tool/hirsel.hcfg"]')
+    helper_packages = {helper.get('package', 'platform') for helper in release_product(reads)['helpers'].values()}
+    helper_packages.update(member for helper in release_product(reads)['helpers'].values()
+                           for member in helper.get('source_workspace', []))
+    helper_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
+    helper_patterns.extend(f"core/programs/{package}/**/{file}" for package in sorted(helper_packages)
+                           for file in ("*.hirsel", "hirsel.hcfg"))
+    platform_sources = Raw(f'glob({helper_patterns!r}, exclude = ["core/core/tests/**", "core/std/tests/**"])')
     retain_patterns = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"] + [
         f"core/programs/{package}/**/*.{ext}"
         for package in ("platform", "runner", "store") for ext in ("hirsel", "hcfg")

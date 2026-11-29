@@ -105,6 +105,7 @@ fn toolchain_packages(programs: &Path, product: &product_v1::Product, generated:
     let directories: std::collections::BTreeSet<_> = product
         .helpers
         .iter()
+        .filter(|(_, helper)| helper.source_workspace.is_none())
         .filter_map(|(_, helper)| helper.package.as_ref())
         .collect();
     for dir in directories {

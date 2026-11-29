@@ -46,4 +46,6 @@ pub type Helper: codec {
     entry: String,
     embedded: bool = false,
     grants: List[Grant],
+    source_workspace: Option[List[String]],
+    root_limit: Option[u64],
 }
