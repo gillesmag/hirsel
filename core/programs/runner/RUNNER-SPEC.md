@@ -538,6 +538,68 @@ Room admission uses the room limits in Settings. A declared maximum that cannot 
 
   The client half is docs/spec/sdk.md "Rooms", checked by `sdk.client:packed_consumer`.
 
+### Commit-bound events
+
+A Feed declares a static admission function, a topic type K, a projected value R and a payload P.
+Register it with `event(registry, feed, slots, n, s)`. The admission function reads a Store
+snapshot with the subscriber's bound Caller and the decoded topic. `Allow(Answer[R])`
+selects its value and row covers. `Deny` ends that instance with `Refused(NotAllowed)`.
+Resolve the descriptor inside the enabled Place. Reject duplicate declarations, incompatible
+payload codecs and invalid entry bounds. Match the Place-local feed and all bytes of the
+canonical topic. Sharing an admission result requires equal feed, topic and Caller.
+
+A recovered, unrecovered or participating emitting transaction receives a scoped `EventTx`.
+`with_rows` loans its Store transaction exclusively for the callback. `emit` encodes
+the topic and payload in attempt order. The child operations `rollback_events_on_error`
+and `rollback_events_on_overrun` apply Store rollback to both the writes and event suffix.
+A successful child spends its parent's remaining allowance. A discarded child returns its
+reservation and drops its fault. A surviving emission observes Store call info at outer
+success, so even an event-only commit obtains its own version.
+
+An entry declares positive count and byte limits. Count is at most 64, retained bytes at most
+65,536 and at most the entry allowance n, and each encoded topic at most 1,024 bytes.
+Charge the entry for list storage, headers, actual buffer capacities and encoder scratch,
+and execute codecs under its step bound. An ignored capacity error prevents commit with
+`Failed(OutOfBytes)`. An ignored encoding error or undeclared feed prevents commit with
+`Failed(Raised)`. A body returning a domain error can retain its error reply alone.
+
+An emitting head reserves the predecessor snapshot and transfer storage before entry. If
+events survive, it seals the preceding group and pairs the exact post-commit snapshot,
+ticket, surviving emissions and call answers for v. The head waits for durability and
+bounded publisher handoff before running another emitting body. An ordinary predecessor
+can share v's physical acknowledgement. A subsequent emitting commit has its own ticket.
+Release the predecessor hold on an empty attempt. The publisher processes each event
+boundary on its own, after earlier rounds. Only durable release can install grants, advance
+fences or offer content. Durability failure ends serving. Recovery reopens durable state
+and retained call replies. It has no event history.
+
+At v, reevaluate affected admission reads against the exact snapshot before choosing the
+matching live instances. Apply §4 fences to event-only content, including failed and
+ended reads. Install all fences before advancing the round register. The writer checks
+the oldest content and instances before starting a frame. Each synchronized owner gets
+one indivisible Batch containing its due outcomes, query deltas and visible events.
+Give each distinct visible emission its zero-based order for that session. Two subscriptions
+receiving the same emission share that number.
+
+Describe kind `Event` has tag 5. Its argument is K and its result description encodes
+`(String, Bytes, List[SlotSchema], Bytes)` with domain `hirsel.event.v1`, the schema of R,
+the slots in declaration order and the schema of P. Include the result fingerprint in
+placement and release identity. A mismatched result cannot resolve by argument alone.
+In a hirsel.5 Group the value bytes encode `(Option[R], List[(u32, P)])`; rows retain
+their ordinary encoding. A complete has `Some(value)` and zero events. A delta may omit
+the value with `None`, even for a zero-width R. An event alone makes a group due.
+
+Reserve the enabled head arena, every publisher inbox arena, the working arena and snapshot
+holds at startup. Index instances by feed and topic, charge recipient work to the
+publisher, and reserve gap control state at join. Each owner pays for queued and
+writer-held content. A full owner inbox, missing prerequisite image, superseding image
+or rejected content fence retires the affected content through one sticky uncounted
+Reset, preserving owed outcomes. Suppress subsequent content until that Reset enters
+the FIFO. An oversized initial image ends the subscription with `Refused(Budget)`.
+A synchronized batch exceeding the session budget or maximum frame causes a counted Reset
+on its first overrun and close 1008 on its second. The fast owner progresses independently.
+An ordinary Place uses its existing transaction, publication and session representation.
+
 ## 5. Exported entries, the generator and non-termination
 
 D1. `hirsel sdk ts <pkg>` launches the built executable in Describe mode. This mode evaluates `place` with the identified launch and `n_place`, before opening a serving Store or listener. It reports digest, target, allowance, entry revision, exported entries, declared collections and HTTP bindings. For each query it reports value and ordered slot schemas. The generator records digest, target and allowance in its bindings. A Welcome mismatch produces a developer diagnostic. An unavailable identity is reported as unknown.

@@ -1,0 +1,61 @@
+{
+  "contract": "hirsel.event.v1",
+  "fixture": {
+    "R": "unit",
+    "P": "u8",
+    "feed": "board",
+    "topic": 1,
+    "sub": 7,
+    "row": "board[1]"
+  },
+  "E1": {
+    "attempt": ["put 1; emit A", "child put 2; emit B; error", "child put 3; emit C; overrun", "child put 4; emit D; ok", "put 5; emit E; ok"],
+    "commit": {"row": 5, "visible": [[0,65],[1,68],[2,69]], "group_value_hex": "0000000003000000000000004101000000440200000045"},
+    "outer_abort": {"row_writes": 0, "events": []},
+    "kept_error": {"row_writes": 0, "retained": "error reply", "events": []},
+    "trap_or_root_limit": {"row_writes": 0, "events": []},
+    "discarded_cold_or_parked_attempt": {"events": []},
+    "successful_resume": {"batches": 1, "visible": [[0,65],[1,68],[2,69]]},
+    "duplicate": {"retained": "prior reply", "events": []},
+    "only_discarded_child_emissions": {"otherwise_empty_version_delta": 0}
+  },
+  "E2": {
+    "schedule": ["ordinary commit", "toggle to 1; emit A,A", "hold physical sync", "ack ordinary and first toggle", "accept first handoff; hold publisher and writer", "toggle to 0; emit B", "ack second ticket", "release publisher", "release writer"],
+    "pre_ack_content_and_outcome_bytes": 0,
+    "while_writer_held_bytes": 0,
+    "batches_after_release": [
+      {"version": "v", "row": 1, "visible": [[0,65],[1,65]], "outcome": "returned true", "group_value_hex": "000000000200000000000000410100000041"},
+      {"version": "v+1", "row": 0, "visible": [[0,66]], "outcome": "returned false", "group_value_hex": "00000000010000000000000042"}
+    ],
+    "otherwise_empty_event_commit_version_delta": 1,
+    "poison_or_crash_before_ack": [],
+    "crash_after_ack_before_send": {"recover": ["row","reply"], "past_events": []}
+  },
+  "E3": {
+    "denied_first_join": ["Ended(7,Refused(NotAllowed))"],
+    "allowed_first_join": {"complete": [7], "group_value_hex": "0100000000000000"},
+    "revoke_and_emit": {"old_instance": "Ended(7,Refused(NotAllowed))", "private_payloads": []},
+    "grant_and_emit_before_new_join": {"past_events_at_join": []},
+    "old_frame_held_across_effective_revocation": {"private_payloads_started": []},
+    "old_instance_held_across_sub_reuse": {"old_payloads_started": []},
+    "same_caller_other_topic": {"payloads": []}
+  },
+  "E4": {
+    "bounced_owner": ["prefix", "uncounted Reset with all owed outcomes", "fresh subscription", "complete with zero events"],
+    "repeated_bounces_before_reset": {"pending_resets": 1, "payloads_in_gap": []},
+    "draining_owner": ["Batch(v)", "Batch(v+1)"],
+    "two_counted_overruns": ["Reset with owed outcomes", "Close 1008"],
+    "writer_charge_after_close": 0
+  },
+  "E5": {
+    "count_max": 64,
+    "bytes_max": 65536,
+    "topic_max": 1024,
+    "exact_fit": "success including zero-width payload",
+    "one_past": {"outcome": "Failed(OutOfBytes)", "row_writes": 0, "events": []},
+    "ignored_encoding_or_undeclared": {"outcome": "Failed(Raised)", "row_writes": 0, "events": []},
+    "discarded_child": {"restores_event_room": true, "restores_child_latch": true},
+    "step_exhausted": {"outcome": "Failed(OutOfTime)", "row_writes": 0, "events": []},
+    "blocked_handoff": {"max_pending_head_boundaries": 1, "additional_emitting_bodies": 0}
+  }
+}

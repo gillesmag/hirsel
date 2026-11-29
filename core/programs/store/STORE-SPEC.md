@@ -551,6 +551,23 @@ It runs `body` under `bound steps steps` (MEM-30) on a working transaction, so a
 
 No program or law may depend on the constant, which differs between engines and optimisation levels (MEM-30, SEM-8): a law checks the threshold by searching for it on one build, then that a bound one step lower is refused without running `body`, and that an overrun leaves the caller nothing.
 
+#### Volatile output of an emitting transaction
+
+An emitting attempt owns its output draft alongside its writes. A successful nested
+draft appends its output at the call site. Rollback on error or overrun discards the
+child suffix and returns its allowance. A Cold retry, parked attempt or failed outer
+attempt drops all of that attempt's output. Resume begins with an empty draft.
+
+The deciding successful commit transfers its surviving output in memory beside its
+ticket. An event-only success observes `info` once at the outer boundary to obtain
+a version. Discarded child output alone does not advance the version. A kept reply,
+reply-only conclude, duplicate or refusal carries no output. Only the recovery reply
+is eligible for the stream record. Event topics, payloads and recipients have no
+Store representation in application page operations, journal frames, checkpoints,
+backup or archive through this mechanism. Runner waits for the commit's durability
+before it releases the associated snapshot and output. A crash can lose that output
+even after the commit becomes durable.
+
 ### 1.4 No key scopes
 
 The store does no authorization. A Tx may read and write every key of its store, and a program decides access itself from the Caller the runner gives it. A `transact` or `granted` body receives the calling session's Caller. A query receives one only when it is registered as caller-dependent (`runner.query_as`, body `fn(Tx, H, Caller, take A)`, RUNNER-SPEC rule 2). The runner then gives the body the subscribing session's bound Caller at its first run, at every rerun and at every repair. A caller-independent query (`runner.query`, body `fn(Tx, H, take A)`) receives no Caller. In both kinds each subscription keeps its own Cover and read set, so no query result passes between subscriptions. Nothing in the store changes: the Tx, `look` and the read set are the same for both kinds. A handle from another store is still `Foreign` (§1.12).

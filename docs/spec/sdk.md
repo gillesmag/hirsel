@@ -103,6 +103,30 @@ value as `Some`. The generated stub uses the appropriate slot's
 for the query at index `i` and slot `s` in that query. Use
 `api.subscribe.<module>.<name>` for numeric slots and raw byte keys.
 
+### Event subscriptions
+
+An Event entry exposes `api.subscribeDecoded.<module>.<feed>(topic, handlers)` and
+`api.subscribe.<module>.<feed>(topic, handlers)`. Each handler is optional. The
+decoded form uses the feed's payload codec. The raw form delivers its encoded bytes.
+Both use the ordinary subscription's value and row image.
+
+For an Event group, decode the projected `Option[R]` and the ordered list of
+`(u32, P)` pairs from its value bytes. A complete requires `Some` and an empty
+event list. Validate the whole batch, including the final payload, before updating
+any handle. Apply all groups and outcomes, notify changes, then invoke
+`onEvent(sub, {version, order, payload})` in visible emission order. Break ties
+by increasing subscription ID. The version is a bigint and the order is a number.
+Finish with `onBatch(version)`. Reentrant operations run after dispatch. Report a
+throwing callback through diagnostics and continue sibling delivery.
+
+On Reset or connection loss, invalidate every established instance first and call
+`onGap(sub, {after})` once per instance. The value of `after` is the last fully
+applied server version or undefined. A gap can cover zero events. A new subscription
+starts with the current image. Optimistic writes cause no event callbacks. The
+client keeps events out of images, pending writes and persistent storage. A Hirsel
+client's bounded synchronous visitor consumes each applied Batch, including batches
+processed while waiting for a call reply.
+
 ### Rooms
 
 `api.room.<module>.<name>(args, handlers?)` joins a room registered with

@@ -1,0 +1,33 @@
+// Wire oracle for R = (), P = u8. Expected bytes come from the declared
+// widths. In particular Some(()) and None each occupy exactly four bytes.
+@test
+fn event_group_contract() -> Result[(), String] {
+    let declared_slots: List[SlotSchema] = list.new()
+    let description_bytes = result.unwrap(encode_event_schema(b"R", take declared_slots, b"P"))
+    if description_bytes != b"\x0f\0\0\0hirsel.event.v1\x01\0\0\0R\0\0\0\0\x01\0\0\0P" {
+        return Error("event result description")
+    }
+    let empty: Bytes = list.new()
+    let none_visible: List[OrderedEvent] = list.new()
+    let complete = result.unwrap(event_group_value(Some(view empty), none_visible))
+    if complete != b"\x01\0\0\0\0\0\0\0" {
+        return Error("complete unit value")
+    }
+    let mut visible: List[OrderedEvent] = list.new()
+    let payload = arc.new(b"A")
+    list.push(mut visible, OrderedEvent(order: 0u32, payload: clone(payload)))
+    list.push(mut visible, OrderedEvent(order: 2u32, payload: take payload))
+    let delta = result.unwrap(event_group_value(None, visible))
+    if delta != b"\0\0\0\0\x02\0\0\0\0\0\0\0A\x02\0\0\0A" {
+        return Error("visible orders or duplicate payload")
+    }
+    let codec: std.codec.Codec[(Option[()], List[(u32, u8)])] = std.codec.of()
+    let (value, events) = result.unwrap(std.codec.decode(codec, delta))
+    if let Some(_) = value {
+        return Error("delta supplied a value")
+    }
+    if list.len(events) != 2u64 || events[0] != (0u32, 65u8) || events[1] != (2u32, 65u8) {
+        return Error("typed payload or visible order")
+    }
+    Ok(())
+}

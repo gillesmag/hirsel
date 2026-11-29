@@ -20,6 +20,7 @@ runner@1/runner/call_window_removed_keys src=6de229ac7a506ecf sig=c82370dd0799d2
 runner@1/runner/call_window_share_falls_with_calls_outstanding src=fc69d6a95c2853b4 sig=1acbb26e9bf21ed4 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/dev_identity_vectors src=322ab5a87e5d561d sig=b82c5489f88a145a run=45ef62becccc2336 bug=- oracle=- rows=pending
 runner@1/runner/direct_destination_survives_full_block src=78b1d3cefb08f2d9 sig=40a48bb4590eb61a run=607dcf6bff52df2b bug=- oracle=- rows=pending
+runner@1/runner/event_group_contract src=610e911cf6aba728 sig=6af7531938c81ec4 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/every_no_double_no_gap src=20b785da04214db7 sig=86a48311177d8b65 run=52846919a3decb1f bug=- oracle=- rows=pending
 runner@1/runner/expiry_sweep_keeps_time_and_limits src=8beb8b07ba0c0af9 sig=6245b06dc5aad6e1 run=0d24389cbe40867e bug=- oracle=- rows=pending
 runner@1/runner/first_admission_installs_adm src=5208267cde3f8fa2 sig=ed5a070d9c682737 run=607dcf6bff52df2b bug=- oracle=- rows=pending
