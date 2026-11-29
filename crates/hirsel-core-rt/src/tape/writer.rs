@@ -27,7 +27,8 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use super::{IoError, TAPE_COUNTS};
+use super::IoError;
+use hirsel_rt_kernel::recording::TAPE_COUNTS;
 
 /// Queued bytes at most: 128 MiB, or `HIRSEL_TAPE_QUEUE_MB` (0 truncates
 /// every recording right after its header block, for testing the policy).
@@ -114,7 +115,7 @@ static CUTS: Mutex<Vec<(Vec<u64>, u64, Cut)>> = Mutex::new(Vec::new());
 
 /// Record that the stream at `path` ends at frame `at`.
 pub(crate) fn cut(path: Vec<u64>, at: u64, why: Cut) {
-    TAPE_COUNTS[super::C_TRUNCATED].fetch_add(1, Relaxed);
+    TAPE_COUNTS[hirsel_rt_kernel::recording::C_TRUNCATED].fetch_add(1, Relaxed);
     lock(&CUTS).push((path, at, why));
 }
 
@@ -209,6 +210,7 @@ pub(crate) fn start() {
     let mut q = lock(&QUEUE);
     if !q.started {
         q.started = true;
+        hirsel_rt_kernel::recording::install_flush(flush);
         // The writer's stack holds only its batch descriptors.
         let spawned = std::thread::Builder::new()
             .name("hirsel-tape".into())
@@ -263,7 +265,8 @@ fn run() {
         while !batch.is_empty() {
             done += write_run(&mut batch);
         }
-        TAPE_COUNTS[super::C_WRITER_NS].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+        TAPE_COUNTS[hirsel_rt_kernel::recording::C_WRITER_NS]
+            .fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
         lock(&QUEUE).bytes -= done;
     }
 }
@@ -287,7 +290,7 @@ fn write_run(batch: &mut VecDeque<Block>) -> usize {
             Ok(()) => run.len(),
             Err((written, error)) => {
                 *failed = Some(error);
-                TAPE_COUNTS[super::C_WRITE_FAILED].fetch_add(1, Relaxed);
+                TAPE_COUNTS[hirsel_rt_kernel::recording::C_WRITE_FAILED].fetch_add(1, Relaxed);
                 written
             }
         },
@@ -303,7 +306,7 @@ fn write_run(batch: &mut VecDeque<Block>) -> usize {
         }
     }
     drop(failed);
-    TAPE_COUNTS[super::C_WRITER_CALLS].fetch_add(1, Relaxed);
+    TAPE_COUNTS[hirsel_rt_kernel::recording::C_WRITER_CALLS].fetch_add(1, Relaxed);
     let mut spares = lock(&SPARES);
     for Block { bytes: mut b, .. } in run {
         if spares.len() < SPARE && b.capacity() <= 4 * super::format::CLOSE_AT {

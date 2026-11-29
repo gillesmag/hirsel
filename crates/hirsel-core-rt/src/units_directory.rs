@@ -195,7 +195,7 @@ pub(crate) fn spawn_language_job(job: Job) {
             physical,
         }) => {
             if !crate::run_stop::is_contained() {
-                crate::os::write_all(
+                hirsel_rt_kernel::process::diagnostic(
                     hirsel_rt_kernel::process::stop_fd(),
                     format!("untied unit limit: live={live} max_units={max_units}\n").as_bytes(),
                 );

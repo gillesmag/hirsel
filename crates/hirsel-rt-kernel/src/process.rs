@@ -61,6 +61,22 @@ pub fn restore_input_now() {
     }
 }
 
+/// Write one diagnostic line to `fd`, retrying interrupted and short writes.
+/// A failed write drops the rest: there is nowhere left to report it.
+pub fn diagnostic(fd: i32, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        // SAFETY: `bytes` is a live slice for the duration of the call.
+        let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if n > 0 {
+            bytes = &bytes[n as usize..];
+        } else if n == 0
+            || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+        {
+            return;
+        }
+    }
+}
+
 /// FAIL-15/PROG-3: `run stop: <Name>\n`, status 102, skipping cleanup.
 /// Only async-signal-safe writes and _exit are used so
 /// the stack overflow handler can take the same path from its alternate stack.

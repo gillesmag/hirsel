@@ -65,15 +65,15 @@ pub(super) fn print(p: &Pool) {
     #[cfg(feature = "record")]
     let tape_stats = format!(
         " tape_writes={} tape_bytes={} tape_payload={} tape_skipped={} tape_worker_ns={} tape_truncated={} tape_writer_ns={} tape_writer_calls={} tape_write_failed={}",
-        crate::tape::TAPE_COUNTS[0].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[1].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[2].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[3].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[4].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[5].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[6].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[7].load(Ordering::Relaxed),
-        crate::tape::TAPE_COUNTS[8].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[0].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[1].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[2].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[3].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[4].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[5].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[6].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[7].load(Ordering::Relaxed),
+        hirsel_rt_kernel::recording::TAPE_COUNTS[8].load(Ordering::Relaxed),
     );
     #[cfg(not(feature = "record"))]
     let tape_stats = "";

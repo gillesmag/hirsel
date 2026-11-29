@@ -2,6 +2,7 @@
 //! closed block goes to the writer (or the provider file) under the stream's
 //! number.
 use super::*;
+use hirsel_rt_kernel::recording::{C_WORKER_NS, TAPE_COUNTS};
 
 impl Recorder {
     /// Keep period-two CHOOSE runs in a REPEAT. Seals fall between frames,

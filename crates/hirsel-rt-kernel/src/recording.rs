@@ -4,7 +4,43 @@ pub mod group;
 
 use crate::limit::LimitRecord;
 use hirsel_tape_format::{SurvivorKind, SurvivorName};
-use std::{collections::HashMap, ptr::NonNull};
+use std::{
+    collections::HashMap,
+    ptr::NonNull,
+    sync::atomic::{AtomicPtr, AtomicU64, Ordering},
+};
+
+/// mc-units-untied counters: block writes, block bytes, payload bytes
+/// recorded, payload bytes skipped by the order-only variant, then the
+/// `C_*` counters below.
+pub static TAPE_COUNTS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+/// Nanoseconds recording tasks spent handing off (or writing) closed blocks.
+pub const C_WORKER_NS: usize = 4;
+/// Recordings truncated because the writer's queue was full.
+pub const C_TRUNCATED: usize = 5;
+/// Nanoseconds the writer thread spent writing.
+pub const C_WRITER_NS: usize = 6;
+/// The writer's write calls (one per batch of one file's blocks).
+pub const C_WRITER_CALLS: usize = 7;
+/// Files whose output stopped at a failed write.
+pub const C_WRITE_FAILED: usize = 8;
+
+static FLUSH: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+
+/// The tape writer registers its drain when its thread starts.
+pub fn install_flush(flush: fn()) {
+    FLUSH.store(flush as *mut (), Ordering::Release);
+}
+
+/// Wait until every queued recording block is in its file. Nothing is
+/// queued before a writer registers.
+pub fn flush() {
+    let flush = FLUSH.load(Ordering::Acquire);
+    if !flush.is_null() {
+        // SAFETY: only `install_flush` publishes non-null values, cast from fn().
+        unsafe { std::mem::transmute::<*mut (), fn()>(flush)() }
+    }
+}
 
 /// A tape cell can be reused once a recording ends. The cell address and
 /// its generation together identify the recording that can accept a refund.

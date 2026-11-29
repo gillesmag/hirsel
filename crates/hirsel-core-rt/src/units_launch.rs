@@ -15,7 +15,10 @@ pub(crate) fn launch(
     match try_launch(k, w, root_limit, run) {
         Ok(status) => status,
         Err(error) => {
-            crate::os::write_all(stderr_fd, format!("not started: {error}\n").as_bytes());
+            hirsel_rt_kernel::process::diagnostic(
+                stderr_fd,
+                format!("not started: {error}\n").as_bytes(),
+            );
             crate::process::NOT_STARTED
         }
     }
@@ -102,7 +105,7 @@ pub(super) fn launch_planned(
     }
     // Every recording block is in its file before the run reports.
     #[cfg(feature = "record")]
-    crate::tape::writer::flush();
+    hirsel_rt_kernel::recording::flush();
     if xstats_enabled() {
         report::print(p);
     }

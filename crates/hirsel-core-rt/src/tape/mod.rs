@@ -1680,19 +1680,3 @@ fn order_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("HIRSEL_TAPE_ORDER_ONLY").is_some())
 }
-
-/// mc-units-untied counters: block writes, block bytes, payload bytes
-/// recorded, payload bytes skipped by the order-only variant, then the
-/// `C_*` counters below.
-pub(crate) static TAPE_COUNTS: [std::sync::atomic::AtomicU64; 9] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 9];
-/// Nanoseconds recording tasks spent handing off (or writing) closed blocks.
-pub(crate) const C_WORKER_NS: usize = 4;
-/// Recordings truncated because the writer's queue was full.
-pub(crate) const C_TRUNCATED: usize = 5;
-/// Nanoseconds the writer thread spent writing.
-pub(crate) const C_WRITER_NS: usize = 6;
-/// The writer's write calls (one per batch of one file's blocks).
-pub(crate) const C_WRITER_CALLS: usize = 7;
-/// Files whose output stopped at a failed write.
-pub(crate) const C_WRITE_FAILED: usize = 8;

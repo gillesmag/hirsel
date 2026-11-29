@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_kernel::recording::TAPE_COUNTS;
 
 /// Normalize a provider outcome and assign newly created object ordinals at
 /// production, before another task can observe the completion.
