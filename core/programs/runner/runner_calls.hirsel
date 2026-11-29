@@ -406,9 +406,8 @@ fn ask(cn: Conn, clock: Clock, s: u64, p: u64, take key: Bytes, take arg: Bytes,
     let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn {
-        Socket(wire, _, birth) => wire_client.send_frame(wire, runner.single_call(store.StreamId(
-            t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key), ms,
-            take arg)),
+        Socket(wire, _, birth) => wire_client.send_call(wire, store.StreamId(t: birth, n: int.widen(
+            stream)), p, wire_client.slot(client_keys(), key), ms, take arg),
         _ => fail("calls: synthetic owner cannot call")
     }
 }
@@ -993,13 +992,9 @@ fn test_granted_budget_refused(c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
     }
 }
 
-// refusals with L2 and L3, one session with q = 0:
-// - V1, C7, L2: 10,000 malformed calls are answered at once at the last version (0) and
-//   record nothing, so the first valid call still commits at 4;
-// - NoEntry and Deadline likewise;
-// - an Error is kept alone in a reply-only commit, and a fault is Failed(Raised(2));
-// - L3: the failed position re-sent 3 times returns the stored reply and runs nothing
-//   (the next position commits at 10).
+// V1 refusals leave the Store at its schema commit. The valid call commits at 2,
+// the application error at 3 and the fault at 4. Replays read that fault, so
+// the next write commits at 5 (STORE-SPEC §7).
 fn drive_refusals(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
     for _ in 0u64 .. 10000u64 {
@@ -1015,19 +1010,19 @@ fn drive_refusals(take d: Drive) -> () waits {
     want(is(frame(s0).outcome, Refused(Deadline)), "refusals: Deadline")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(3u64), LATER)
     let v = frame(s0)
-    want(ok_value(v.outcome) == Some(3u64) && v.version == 3u64,
+    want(ok_value(v.outcome) == Some(2u64) && v.version == 2u64,
         "refusals: nothing recorded before the valid call")
     ask(s0, d.clock, 0u64, 0u64, k_refuse(), u64_arg(4u64), LATER)
     let e = frame(s0)
-    want(err_value(e.outcome) == Some(7u32) && e.version == 5u64, "refusals: Error kept alone at 5")
+    want(err_value(e.outcome) == Some(7u32) && e.version == 3u64, "refusals: Error kept alone at 3")
     for _ in 0u64 .. 4u64 {
         ask(s0, d.clock, 0u64, 1u64, k_crash(), u64_arg(5u64), LATER)
         let f = frame(s0)
-        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 7u64,
-            "refusals: Failed(Raised(2)) at 7")
+        want(is(f.outcome, Failed(Raised(2u32))) && f.version == 4u64,
+            "refusals: Failed(Raised(2)) at 4")
     }
     ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(6u64), LATER)
-    want(ok_value(frame(s0).outcome) == Some(9u64), "refusals: the failed position ran once")
+    want(ok_value(frame(s0).outcome) == Some(5u64), "refusals: the failed position ran once")
     hang(take s0)
 }
 

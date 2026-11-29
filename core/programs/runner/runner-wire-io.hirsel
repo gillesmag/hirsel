@@ -10,6 +10,7 @@ pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
 
 // A session waits on at most two allocation requests at once: its reader's
 // Decode and its owner's Encode or AllocateService, each until its reply.
+// The shared relay occupies one additional slot until the pool returns its batch.
 const WIRE_SESSION_SLOTS: u64 = 2u64
 
 // Freed credit halves arrive in bursts when one sent frame releases many rows at
@@ -343,7 +344,9 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
         commands: take commands, tasks: tasks, config: config, clock: clock,
         service_bytes: service_bytes, backing: backing, session_backing: session_backing, window,
         allocate: take allocate) = take pool
-    let relay = CreditReturnRelay(from: take returns, to: take commands)
+    let (reuse, recycled): (Sender[List[CreditRelease]], Receiver[List[CreditRelease]]) =
+        channel.new(1u64)
+    let relay = CreditReturnRelay(from: take returns, to: take commands, recycled: take recycled)
     let return_task = task.spawn(tasks, bytes credit_return_batch_bytes(), take relay,
         wire_credit_return_loop)
     let initial = CreditAmount(calls: 0u64, byte_count: window.byte_count)
@@ -392,9 +395,10 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                 let _ = credit_publish_raises(mut ledger, owners, true)
                 let _ = channel.try_send(to, Ok(take lease))
             },
-            CreditDone(take batch) => {
-                for take release in take batch {
-                    match take release {
+            CreditDone(take filled) => {
+                let mut batch = take filled
+                for release in batch {
+                    match release {
                         CallReleased(released) => {
                             let item = (released.epoch, released.sequence)
                             if let Some(_) = map.remove(mut settling, item) {
@@ -416,6 +420,8 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                         },
                     }
                 }
+                list.clear(mut batch)
+                let _ = channel.try_send(reuse, take batch)
             },
             CreditObserved(epoch, take to) => {
                 let arrived = match map.get(ledger.peers, epoch) {
@@ -512,11 +518,13 @@ pub fn wire_encode(out: std.wsock.Outbound, f: Frame) -> Result[Bytes, std.wsock
 type CreditReturnRelay[C: send]: send {
     from: Receiver[CreditRelease],
     to: Sender[WireAllocation[C]],
+    recycled: Receiver[List[CreditRelease]],
 }
 
 fn wire_credit_return_loop[C: send](take relay: CreditReturnRelay[C]) -> () waits {
+    // A sent buffer stays charged to this task until the pool finishes with it (MEM-20).
+    let mut batch: List[CreditRelease] = list.with_capacity(CREDIT_RETURN_BATCH)
     while let Ok(released) = channel.receive(relay.from) {
-        let mut batch: List[CreditRelease] = list.with_capacity(CREDIT_RETURN_BATCH)
         list.push(mut batch, take released)
         while list.len(batch) < CREDIT_RETURN_BATCH {
             let next = match channel.try_receive(relay.from) {
@@ -528,6 +536,10 @@ fn wire_credit_return_loop[C: send](take relay: CreditReturnRelay[C]) -> () wait
         if let Error(_) = channel.send(relay.to, CreditDone(take batch)) {
             return
         }
+        let Ok(take empty) = channel.receive(relay.recycled) else {
+            return
+        }
+        batch = take empty
     }
 }
 
@@ -537,12 +549,13 @@ fn wire_return_capacity(c: WireConfig, pool_bytes: u64, sessions: u64, calls: u6
 }
 
 fn credit_return_batch_bytes() -> u64 {
-    1024u64 + option.unwrap(charge.seq(bytes[CreditRelease], CREDIT_RETURN_BATCH))
+    option.unwrap(charge.seq(bytes[CreditRelease], CREDIT_RETURN_BATCH))
 }
 
 fn wire_return_fixed(capacity: u64) -> u64 {
-    option.unwrap(charge.channel(bytes[CreditRelease], capacity)) + option.unwrap(charge.task(
-        bytes[()], credit_return_batch_bytes()))
+    option.unwrap(charge.channel(bytes[CreditRelease], capacity)) + option.unwrap(charge.channel(
+        bytes[List[CreditRelease]], 1u64)) + option.unwrap(charge.task(bytes[()],
+        credit_return_batch_bytes()))
 }
 
 pub type WindowBudget: shareable + cross {
@@ -584,7 +597,7 @@ fn start_wire_pool[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, s
     ServicePlan, u16]) -> Result[(Sender[WireAllocation[C]], Sender[CreditRelease], Task[()]),
     Capacity] {
     let (to, inbox): (Sender[WireAllocation[C]], Receiver[WireAllocation[C]]) = channel.new(
-        slot_capacity)
+        slot_capacity + 1u64)
     // Hello key growth is bounded by the wire payload, rounded identities and the
     // list of Bytes handles; the place's one Registry is in `allocate`, made outside.
     let sessions = slot_capacity / WIRE_SESSION_SLOTS

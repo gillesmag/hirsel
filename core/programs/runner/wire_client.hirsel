@@ -17,7 +17,10 @@ pub type Conn {
     stream: store.StreamId,
     reading: Task[()],
     writing: Task[()],
-    shut: Receiver[u16]
+    shut: Receiver[u16],
+    window: Cell[ClientWindow],
+    read_pending: Cell[bool],
+    deferred: Cell[Deque[Incoming]]
 }
 
 type Read: send {
@@ -112,9 +115,6 @@ fn read_frames(take seed: Read) -> () waits {
                     let f = match std.codec.decode(codec, b) {
                         Ok(take f) => take f,
                         _ => return
-                    }
-                    if let Credit(..) = f {
-                        continue
                     }
                     if let Error(_) = channel.send(to, Got(take f)) {
                         return
@@ -364,7 +364,7 @@ const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound,
     runner.Caller, store.StreamId, ClientWindow), c: Clock, idle_ms: u64) -> Result[Conn,
     std.wsock.Error] {
-    let (take r, take w, take out, take who, minted, _) = take made
+    let (take r, take w, take out, take who, minted, window) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
     let (frames, from): (Sender[Incoming], Receiver[Incoming]) = channel.new(64u64)
     let wake = channel.sender(frames)
@@ -376,7 +376,8 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
     let writing = task.spawn(tasks, bytes 1048576u64, take write_seed, write)
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
-        stream: minted, reading: take reading, writing: take writing, shut: take shut))
+        stream: minted, reading: take reading, writing: take writing, shut: take shut,
+        window: cell.new(window), read_pending: cell.new(false), deferred: cell.new(deque.new())))
 }
 
 // The code of the peer's Close, once the reader has seen it.
@@ -393,10 +394,49 @@ pub fn send_frame(c: Conn, take f: runner.Frame) -> () waits {
     }
 }
 
+// A recovered call on the fixture socket. Waiting for credit may read outcomes
+// from earlier sends. Keep them in wire order for next, try_next or wait.
+pub fn send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
+    () waits {
+    let amount = 36u64 + list.len(arg)
+    let mut before = cell.get(c.window)
+    if !can_send(before, amount) {
+        let maximum: u64 = int.widen(before.frame_max)
+        if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
+            fail("wire client: call exceeds the frame limit")
+        }
+        let head_bytes: u32 = int.narrow(amount)
+        // The new demand is one item. Return the unused credit it cannot spend.
+        before.spent_calls = order.max(before.spent_calls, int.saturating_sub(before.grant.calls,
+            1u64))
+        before.spent_bytes = order.max(before.spent_bytes, int.saturating_sub(
+            before.grant.byte_count, amount))
+        cell.set(c.window, before)
+        send_frame(c, Window(before.epoch, runner.WindowWant(calls: 1u32, byte_count: amount,
+            head_bytes), before.spent_calls, before.spent_bytes))
+        while !can_send(cell.get(c.window), amount) {
+            match accept_wire(c, hear_wire(c)) {
+                Some(Gone) => fail("wire client: closed while waiting for call credit"),
+                Some(Got(WindowRefused(epoch, head, _))) if epoch == before.epoch && head ==
+                    head_bytes => fail("wire client: call exceeds the place window"),
+                Some(take event) => cell.with(c.deferred, take event, fn(mut saved, take item) {
+                    deque.push_back(mut saved, take item)
+                }),
+                None => (),
+            }
+        }
+    }
+    let mut window = cell.get(c.window)
+    window.spent_calls += 1u64
+    window.spent_bytes += amount
+    cell.set(c.window, window)
+    send_frame(c, runner.single_call(name, p, index, ms, take arg))
+}
+
 pub fn close(take cn: Conn) -> bool waits {
     let _ = channel.send(cn.to, Close)
     let Conn(to: _, from: _, wake: _, credit: _, caller: _, stream: _, reading: take reader_task,
-        writing: take writing, shut: _) = take cn
+        writing: take writing, ..) = take cn
     let mut reading = take reader_task
     let wrote = task.join(take writing)
     task.cancel(mut reading)
@@ -538,55 +578,85 @@ pub fn stream(caller: runner.Caller, t: u64, s: u32) -> Bytes {
     result.unwrap(runner.stream_key(caller, store.StreamId(t: t, n: int.widen(s))))
 }
 
-// Reads are demand-driven, so an intentionally unread client holds its bytes
-// in the bounded transport rather than in a second fixture prefetch queue.
+// A wake can arrive while a socket read is outstanding. Keep that read across
+// waits and polls until the reader delivers its frame.
+fn try_wire(c: Conn) -> Result[Incoming, ReceiveError] {
+    if !cell.get(c.read_pending) {
+        if let Error(Closed(_)) = channel.try_send(c.credit, ()) {
+            return match channel.try_receive(c.from) {
+                Ok(take event) => Ok(take event),
+                _ => Error(Closed),
+            }
+        }
+        cell.set(c.read_pending, true)
+    }
+    channel.try_receive(c.from)
+}
+
+fn hear_wire(c: Conn) -> Incoming waits {
+    match try_wire(c) {
+        Ok(take event) => take event,
+        Error(Empty) => match channel.receive(c.from) {
+            Ok(take event) => take event,
+            _ => Gone,
+        },
+        _ => Gone,
+    }
+}
+
+fn accept_wire(c: Conn, take event: Incoming) -> Option[Incoming] {
+    if let Woke(_) = event {} else {
+        cell.set(c.read_pending, false)
+    }
+    match take event {
+        Got(Credit(epoch, g)) => {
+            let mut window = cell.get(c.window)
+            grant(mut window, epoch, g)
+            cell.set(c.window, window)
+            None
+        },
+        take other => Some(take other),
+    }
+}
+
+fn deferred(c: Conn) -> Option[Incoming] {
+    cell.with(c.deferred, (), fn(mut saved, take _unused) -> Option[Incoming] {
+        deque.pop_front(mut saved)
+    })
+}
+
 pub fn next(c: Conn) -> Result[runner.Frame, ReceiveError] waits {
-    if let Error(_) = channel.send(c.credit, ()) {
-        return Error(Closed)
-    }
     loop {
-        match channel.receive(c.from) {
-            Ok(Got(take f)) => return Ok(take f),
-            Ok(Woke(_)) => (),
-            _ => return Error(Closed)
+        match wait(c) {
+            Got(take f) => return Ok(take f),
+            Woke(_) => (),
+            Gone => return Error(Closed),
         }
     }
 }
 
-// The reader drops the credit receiver as it ends, so a closed credit channel with nothing
-// queued means the connection has ended, though `wake` keeps the queue itself open.
 pub fn try_next(c: Conn) -> Result[runner.Frame, ReceiveError] {
-    let ended = match channel.try_send(c.credit, ()) {
-        Error(Closed(_)) => true,
-        _ => false
-    }
     loop {
-        match channel.try_receive(c.from) {
-            Ok(Got(take f)) => return Ok(take f),
-            Ok(Woke(_)) => (),
-            Ok(Gone) => return Error(Closed),
-            Error(Empty) => return if ended {
-                Error(Closed)
-            } else {
-                Error(Empty)
-            },
-            Error(e) => return Error(e),
+        let event = match deferred(c) {
+            Some(take saved) => Some(take saved),
+            None => accept_wire(c, try_wire(c)?),
+        }
+        match take event {
+            Some(Got(take f)) => return Ok(take f),
+            Some(Gone) => return Error(Closed),
+            _ => (),
         }
     }
 }
 
-// The next frame, the reader's end, or a Woke an alarm posted. A credit already
-// outstanding is kept, so a Woke never leaves a second read owed.
 pub fn wait(c: Conn) -> Incoming waits {
-    if let Error(Closed(_)) = channel.try_send(c.credit, ()) {
-        return match channel.try_receive(c.from) {
-            Ok(take i) => take i,
-            Error(_) => Gone
-        }
+    if let Some(take saved) = deferred(c) {
+        return take saved
     }
-    match channel.receive(c.from) {
-        Ok(take i) => take i,
-        Error(_) => Gone
+    loop {
+        if let Some(take event) = accept_wire(c, hear_wire(c)) {
+            return take event
+        }
     }
 }
 

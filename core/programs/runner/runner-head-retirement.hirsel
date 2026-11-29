@@ -159,7 +159,8 @@ pub fn serve_connection[C: send](tasks: Tasks, take upgraded: std.wsock.Upgraded
     let run: fn(take WireOwner[C]) -> Result[(), std.wsock.Error] waits = wire_connection_owner
     let allowance = if wire_configuration(c) {
         let pool = option.unwrap(charge.task(bytes[()], wire_connection_pool_bytes(c, window)))
-        let inbox = option.unwrap(charge.channel(bytes[WireAllocation[C]], WIRE_SESSION_SLOTS))
+        let inbox = option.unwrap(charge.channel(bytes[WireAllocation[C]], WIRE_SESSION_SLOTS +
+            1u64))
         WIRE_OWNER_FLOOR - wire_owner_task_bytes() + c.n_granted + bind_term + pool + inbox
     } else {
         0u64

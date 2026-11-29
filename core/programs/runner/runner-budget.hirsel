@@ -125,7 +125,7 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     let state = add_place_bytes(SERVE_STATE_BYTES, owners * SERVE_OWNER_STATE)?
     let pending = option.unwrap(charge.channel(bytes[()], c.socket.pending_max))
     let requests = option.unwrap(charge.channel(bytes[WireAllocation[()]], owners *
-        WIRE_SESSION_SLOTS))
+        WIRE_SESSION_SLOTS + 1u64))
     let inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(owners)))
     let refusals = if sockets {
         SERVE_REFUSALS * charged_task(SERVE_REFUSAL_BYTES)

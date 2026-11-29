@@ -79,17 +79,15 @@ fn drive(take d: D) -> () waits {
     let bad = string_arg(4096u64, true)
     for _ in 0u64 .. d.flood {
         let a: Bytes = clone(bad)
-        let request: runner.Frame = runner.single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
-            4294967295u32, take a)
-        wire_client.send_frame(cn, take request)
+        wire_client.send_call(cn, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 4294967295u32,
+            take a)
         match answer(cn) {
             Refused(Malformed(_)) => (),
             _ => fail("runner_rss: a malformed call not Refused(Malformed)"),
         }
     }
-    let request: runner.Frame = runner.single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32,
-        4294967295u32, string_arg(4096u64, false))
-    wire_client.send_frame(cn, take request)
+    wire_client.send_call(cn, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 4294967295u32,
+        string_arg(4096u64, false))
     match answer(cn) {
         Returned(_) => (),
         _ => fail("runner_rss: the valid call not Returned"),
