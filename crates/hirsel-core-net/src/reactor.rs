@@ -307,6 +307,8 @@ enum Backend {
 /// never builds a ring links none of its code, though it may still drop a
 /// `Sockets` or a poller handle.
 struct PollOperations {
+    poll_registry:
+        fn(&Poller, &mut [Slot], &mut usize, i32, &mut dyn FnMut(u64)) -> io::Result<usize>,
     poll: for<'a> fn(&'a Poller, Turn<'a>, Option<u64>) -> io::Result<Option<PollEvents<'a>>>,
     wake: fn(&Poller),
     add: fn(&Poller, &Arc<OwnedFd>, u64, bool) -> io::Result<()>,
@@ -369,6 +371,7 @@ impl Poller {
             udp_deferred: ManuallyDrop::default(),
             events: Mutex::new(Vec::with_capacity(event_capacity)),
             operations: &PollOperations {
+                poll_registry: Sockets::poll_registry,
                 poll: Self::poll_uring,
                 wake: Self::wake_ring,
                 add: Self::add_uring,

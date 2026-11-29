@@ -67,7 +67,7 @@ impl Sockets {
     }
     /// Poll only returned registrations while holding the driver token
     /// and exclusive access to the socket registry.
-    pub fn poll(&mut self, timeout_ms: i32, ready: impl FnMut(u64)) -> io::Result<usize> {
+    pub fn poll(&mut self, timeout_ms: i32, mut ready: impl FnMut(u64)) -> io::Result<usize> {
         if self.shared.is_some() {
             return Ok(0);
         }
@@ -77,15 +77,27 @@ impl Sockets {
         if timeout_ms == 0 && self.waiting == 0 && !poller.has_udp_groups() {
             return Ok(0);
         }
+        (poller.operations.poll_registry)(
+            poller,
+            &mut self.slots,
+            &mut self.waiting,
+            timeout_ms,
+            &mut ready,
+        )
+    }
+
+    /// A live backend brings the private registry's turn and socket dispatch.
+    pub(super) fn poll_registry(
+        poller: &Poller,
+        slots: &mut [Slot],
+        waiting: &mut usize,
+        timeout_ms: i32,
+        ready: &mut dyn FnMut(u64),
+    ) -> io::Result<usize> {
         let Some(events) = poller.poll(timeout_ms)? else {
             return Ok(0);
         };
-        Ok(Self::dispatch_batch(
-            &mut self.slots,
-            &mut self.waiting,
-            events,
-            ready,
-        ))
+        Ok(Self::dispatch_batch(slots, waiting, events, ready))
     }
 
     /// Apply a poll from this registry's driver. Closing or reusing a slot

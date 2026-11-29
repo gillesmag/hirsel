@@ -275,6 +275,7 @@ impl Poller {
             udp_deferred: ManuallyDrop::default(),
             events: Mutex::new(Vec::with_capacity(POLL_BATCH as usize)),
             operations: &PollOperations {
+                poll_registry: super::Sockets::poll_registry,
                 poll: Self::poll_kqueue,
                 wake: Self::wake_kqueue,
                 add: Self::add_kqueue,
