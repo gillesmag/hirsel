@@ -58,6 +58,10 @@ pub(crate) fn for_each_successor(b: &Body, bi: usize, mut visit: impl FnMut(Bloc
         .iter()
         .filter_map(|i| i.fail(b))
         .for_each(&mut visit);
+    terminator_successors(b, bi, visit);
+}
+
+pub(super) fn terminator_successors(b: &Body, bi: usize, mut visit: impl FnMut(BlockId)) {
     let edge = |e: &EdgeId| b.edges[e.index()].target;
     match &b.terminators[bi] {
         Terminator::Jump(e) => visit(edge(e)),
@@ -93,23 +97,4 @@ impl Body {
             })
             .collect()
     }
-}
-
-/// The largest frame, in bytes of slots, a body may have and still leave out its
-/// `stack_check` (FAIL-17): a leaf of at most this much fits in the engine reserve.
-pub const STACK_LEAF_SLOT_BYTES: u64 = 4096;
-
-/// A body whose `stack_check` an engine may skip: it makes no call of user code
-/// or a callable value, so its frame is the last one on the stack, and that frame
-/// is small enough for the engine reserve. The answer depends on the body alone,
-/// so every engine and every run of a build agree on it.
-pub fn stack_check_elided(body: &Body, slot_bytes: impl Fn(PlaceTy) -> u64) -> bool {
-    body.calls
-        .iter()
-        .all(|c| matches!(c.callee, Callee::Runtime(_)))
-        && body
-            .slots
-            .iter()
-            .try_fold(0u64, |sum, &s| sum.checked_add(slot_bytes(s)))
-            .is_some_and(|bytes| bytes <= STACK_LEAF_SLOT_BYTES)
 }

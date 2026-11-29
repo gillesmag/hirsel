@@ -10,8 +10,7 @@
 
 mod flow;
 pub use crate::static_data::StaticValue;
-pub(crate) use flow::for_each_successor;
-pub(crate) use flow::successors;
+pub(crate) use flow::{for_each_successor, successors};
 mod allocation;
 mod closed;
 mod closure;
@@ -19,6 +18,8 @@ pub(crate) use closure::ClosureKind;
 pub use closure::{Closure, ClosureHook, ClosureRow};
 mod host_op;
 mod marks;
+mod stack;
+pub use stack::{STACK_LEAF_SLOT_BYTES, frame_slot_bytes, specialize_stack_leaves};
 mod runtime_types;
 mod simd;
 pub use allocation::*;
@@ -733,13 +734,11 @@ pub enum Inst {
     /// stack pointer, its whole frame already made, lies below the task's stack
     /// limit, the entry is refused: a `Stack` cause is recorded at the entry and
     /// control continues at `fail`, the cleanup of a failure before the body ran.
-    /// An engine may emit nothing for it in a body that [`stack_check_elided`].
+    /// [`specialize_stack_leaves`] discharges it for a bounded small leaf.
     StackCheck {
         fail: Option<BlockId>,
     },
 }
-
-pub use flow::{STACK_LEAF_SLOT_BYTES, stack_check_elided};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum LayoutQuery {

@@ -527,7 +527,6 @@ fn coverage_reached(coverage: &crate::test_run::RunCoverage) -> BTreeMap<String,
 fn prog4_independent_runs_limits_and_outcomes_cranelift() {
     prog4_runs(Backend::Cranelift);
     prog4_pass_cache(Backend::Cranelift);
-    fail17_stack_laws(Backend::Cranelift);
     coverage_off_and_known_arms(Backend::Cranelift, false);
 }
 #[test]
@@ -535,7 +534,6 @@ fn prog4_independent_runs_limits_and_outcomes_cranelift() {
 fn prog4_independent_runs_limits_and_outcomes_llvm() {
     prog4_runs(Backend::Llvm);
     prog4_pass_cache(Backend::Llvm);
-    fail17_stack_laws(Backend::Llvm);
     // Engines agree: every site of the program, for one input, is reached or
     // not alike under Cranelift and both LLVM builds.
     let cranelift = coverage_off_and_known_arms(Backend::Cranelift, false);

@@ -5,9 +5,6 @@ impl FunctionEmitter<'_> {
     /// FAIL-17: refuse this activation when the stack pointer, read after
     /// the prologue has reserved the whole frame, is below the run's limit.
     pub(super) fn stack_check(&mut self, fail: Option<BlockId>) {
-        if hirsel_core_ir::stack_check_elided(self.body, |t| self.place_layout(t).0) {
-            return;
-        }
         let at = self.offset(&CONTEXT, memory_layout::CONTEXT_STACK_LIMIT as u64);
         let limit = self.load(&Type::I64, &at, 8);
         let top = self.intrinsic("llvm.stacksave.p0", Type::Ptr, &[]);
@@ -19,7 +16,7 @@ impl FunctionEmitter<'_> {
         self.likely(&room, ready, slow);
         self.block(slow);
         let site = self.site_word();
-        let status = self.runtime_bool(
+        self.runtime_bool(
             "hirsel_core_stack_out",
             &[ptr(CONTEXT), word(site)],
             &CallAttrs {
@@ -27,9 +24,38 @@ impl FunctionEmitter<'_> {
                 ..CallAttrs::default()
             },
         );
-        let failed = self.cmp(Predicate::Ne, &Type::I8, &status, &int(0));
-        self.branch_failure(&failed, fail, None);
-        self.br(ready);
+        self.step_refund();
+        self.propagate_to(fail);
         self.block(ready);
     }
+}
+
+/// Expanded activations share the entry prologue's fixed allocas. After the
+/// outer check succeeds their stack pointer is the same. A cleanup reached
+/// from the failing edge has no such proof. An isolate can restore a limit.
+pub(super) fn share_frame_check(body: &mut Body) {
+    let mut redundant = BTreeSet::new();
+    let entry = body.blocks[0].insts.get(&body.insts).unwrap();
+    if let Some(first) = entry
+        .iter()
+        .position(|i| matches!(i, Inst::StackCheck { .. }))
+        && !body.calls.iter().any(|c| {
+            matches!(
+                c.callee,
+                Callee::Runtime(RtOp::IsolateCatch | RtOp::IsolateLeave)
+            )
+        })
+    {
+        let flow = flow::Flow::new(body);
+        for (b, block) in body.blocks.iter().enumerate() {
+            for (n, inst) in block.insts.get(&body.insts).unwrap().iter().enumerate() {
+                if matches!(inst, Inst::StackCheck { .. }) && flow.available((0, first), (b, n)) {
+                    redundant.insert(block.insts.start as usize + n);
+                }
+            }
+        }
+    }
+    // Expansion leaves old instruction ranges behind. Repack the live ranges
+    // even when every check needs its own slow path.
+    body.remove_stack_checks(|i| redundant.contains(&i), false);
 }

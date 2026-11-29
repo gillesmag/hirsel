@@ -611,7 +611,11 @@ fn literal_calls(body: &Body) -> Vec<bool> {
 /// changed in place; a borrowed one is copied at its first change. Every
 /// exposure reads its callers' and callees' bodies as they were before any
 /// exposure, as each caller is exposed from the module it was given.
-pub(super) fn module(module: Cow<'_, Module>, preserve_step_trees: bool) -> Cow<'_, Module> {
+pub(super) fn module<'m>(
+    module: Cow<'m, Module>,
+    recipes: &[hirsel_core_layout::RecipeRow],
+    preserve_step_trees: bool,
+) -> Cow<'m, Module> {
     // Marks have no runtime meaning. Remove them before eligibility, budgets
     // or block merging can let one change the exposed program.
     let mut module = hirsel_core_ir::without_marks(module);
@@ -648,26 +652,15 @@ pub(super) fn module(module: Cow<'_, Module>, preserve_step_trees: bool) -> Cow<
             })
         })
         .collect::<Vec<_>>();
-    // A caller that keeps an unmetered terminal call's forwarding ABI reads
-    // the failure facts of the unexposed module.
-    let forwarding_facts = module
+    let slot_bytes: Vec<u64> = module
         .functions
         .iter()
-        .enumerate()
-        .any(|(i, f)| {
-            f.body.as_ref().is_some_and(|b| {
-                !b.calls.is_empty()
-                    && !step_entry(i)
-                    && !covered[i]
-                    && !b.insts.iter().any(|i| matches!(i, Inst::Step { .. }))
+        .map(|f| {
+            f.body.as_ref().map_or(0, |b| {
+                hirsel_core_ir::frame_slot_bytes(b, &module.types, recipes)
             })
         })
-        .then(|| {
-            (
-                hirsel_core_layout::compute(&module.types).expect("producer layouts"),
-                failure::Failures::new(&module),
-            )
-        });
+        .collect();
     // The unexposed body of each eligible callee whose own body has been
     // exposed already.
     let mut unexposed: Vec<Option<Body>> = vec![None; module.functions.len()];
@@ -677,7 +670,8 @@ pub(super) fn module(module: Cow<'_, Module>, preserve_step_trees: bool) -> Cow<
             i,
             &eligible,
             &unexposed,
-            forwarding_facts.as_ref(),
+            recipes,
+            &slot_bytes,
             step_entry(i) || covered[i],
         ) else {
             continue;
@@ -698,7 +692,8 @@ fn expose_caller(
     i: usize,
     eligible: &[bool],
     unexposed: &[Option<Body>],
-    forwarding_facts: Option<&(Vec<hirsel_core_layout::RecipeRow>, failure::Failures)>,
+    recipes: &[hirsel_core_layout::RecipeRow],
+    slot_bytes: &[u64],
     kept: bool,
 ) -> Option<Body> {
     let f = &module.functions[i];
@@ -719,15 +714,14 @@ fn expose_caller(
         .iter()
         .any(|i| matches!(i, Inst::Step { .. }))
     {
-        let (recipes, failures) =
-            forwarding_facts.expect("forwarding facts for an unmetered caller");
+        let constants = failure::constants(original);
         let mut plan = forward::Forwarding::new(original);
         for block in 0..original.blocks.len() {
             if let Some(ending) = plan.ending(
                 module,
                 recipes,
                 &module.signatures[f.signature.index()],
-                &failures.constants[i],
+                &constants,
                 block,
             ) {
                 forwarded.insert(ending.call);
@@ -740,6 +734,9 @@ fn expose_caller(
     let mut hot = (0..original.blocks.len()).collect::<BTreeSet<_>>();
     let mut body = original.clone();
     let mut budget = EXPOSE_BUDGET;
+    // All exposed slots are allocated in the caller's prologue. Bound their
+    // combined size, including copies along nested expansions.
+    let mut room = hirsel_core_ir::STACK_LEAF_SLOT_BYTES.saturating_sub(slot_bytes[i]);
     let literal_calls = literal_calls(original);
     // A recursive callee unrolls at most 8 copies deep along one chain of
     // expansions (GCC's max-inline-recursive-depth-auto), as LLVM's loop
@@ -788,6 +785,9 @@ fn expose_caller(
                         return None;
                     };
                     let callee = callee_body(f.index())?;
+                    if slot_bytes[f.index()] > room {
+                        return None;
+                    }
                     if module.functions[f.index()].versioned && !caller_versioned {
                         return None;
                     }
@@ -819,6 +819,7 @@ fn expose_caller(
         let Callee::Direct(f) = body.calls[call.index()].callee else {
             unreachable!()
         };
+        room -= slot_bytes[f.index()];
         if depth(&copies, chain[b], f.index()) != 0 {
             *recursive_growth.entry(f.index()).or_default() += price(callee).max(1);
         }
@@ -835,22 +836,7 @@ fn expose_caller(
     }
     if budget != EXPOSE_BUDGET {
         merge_blocks(&mut body);
-        let len = body
-            .blocks
-            .iter()
-            .map(|block| block.insts.len as usize)
-            .sum();
-        let old = std::mem::replace(&mut body.insts, Vec::with_capacity(len));
-        let anchors = std::mem::replace(&mut body.inst_anchors, Vec::with_capacity(len));
-        for block in &mut body.blocks {
-            let range = block.insts;
-            let start = body.insts.len() as u32;
-            body.insts.extend_from_slice(range.get(&old).unwrap());
-            body.inst_anchors.extend_from_slice(
-                &anchors[range.start as usize..(range.start + range.len) as usize],
-            );
-            block.insts = PoolRange::new(start, range.len);
-        }
+        super::stack::share_frame_check(&mut body);
         Some(body)
     } else {
         None

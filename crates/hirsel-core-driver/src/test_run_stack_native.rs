@@ -6,6 +6,35 @@
 // the run with status 101 and a `Stack at` cause line (PROG-3). The walk laws compare,
 // hash and clone values a million levels deep. Oracle: FAIL-17.
 const FAIL17_TESTS: &str = r#"
+resource type OnRefusal { depth: u64 } drop(r) { let _ = deep(r.depth); }
+
+fn carry(n: u64, take owner: OnRefusal) -> u64 {
+    let mut pad: Inline[u64, 512] = [0u64; 512]
+    pad[n % 512u64] = n
+    if n == 0u64 {
+        pad[0u64]
+    } else {
+        carry(n - 1u64, take owner) + pad[n % 512u64] - n + 1u64
+    }
+}
+
+fn owned_failure() -> u64 { carry(1000000u64, result.unwrap(OnRefusal(depth: 1000000u64))) }
+
+fn caught_twice() -> u64 {
+    match isolate(fn() -> u64 { owned_failure() }) {
+        Ok(Error(causes)) => {
+            let mut stacks = 0u64
+            for cause in causes {
+                match cause.kind { Stack => { stacks += 1u64 }, _ => { return 0u64 } }
+            }
+            if stacks == 2u64 { carry(7u64, result.unwrap(OnRefusal(depth: 3u64))) } else { 0u64 }
+        },
+        _ => 0u64,
+    }
+}
+
+@test
+fn owned_uncaught() -> Result[(), ()] { let _ = owned_failure(); Ok(()) }
 @test
 fn fiber_caught(tasks: Tasks) -> Result[(), Exit] waits {
     let h = task.spawn(tasks, bytes 65536, 0u64, fn(take n: u64) -> u64 { chain_caught() + n })
@@ -46,6 +75,7 @@ fn main_laws() -> Result[(), Exit] {
     if chain_caught() != 1u64 { return Error(Exit(status: 13)) }
     if finalizer_within_margin() != 1u64 { return Error(Exit(status: 14)) }
     if continues() != 1u64 { return Error(Exit(status: 15)) }
+    if answer(isolate(fn() -> u64 { caught_twice() })) != 7u64 { return Error(Exit(status: 16)) }
     Ok(())
 }
 "#;
@@ -55,11 +85,9 @@ fn fail17_stack_laws(backend: Backend) {
     let laws = include_str!("../../../core/front/cases/rules/FAIL-17-stack.hirsel");
     // The corpus's refused frame is the build-time law; these runs exclude it.
     let laws = &laws[..laws.find("// An 8 MiB frame").unwrap()];
+    let source = format!("{laws}{FAIL17_TESTS}");
     let product = Driver::default()
-        .check(
-            prog4_request(&format!("{laws}{FAIL17_TESTS}"), dir.path()),
-            &mut Meter::new(false),
-        )
+        .check(prog4_request(&source, dir.path()), &mut Meter::new(false))
         .unwrap();
     assert!(
         product.accepted(),
@@ -79,6 +107,7 @@ fn fail17_stack_laws(backend: Backend) {
             ("fiber_caught", 0, 1 << 20),
             ("fiber_uncaught", 0, 1 << 20),
             ("main_uncaught", 101, 1 << 20),
+            ("owned_uncaught", 101, 1 << 20),
         ] {
             options.root_limit = limit;
             options.output = dir.path().join(format!("{name}-{optimize}"));
@@ -89,7 +118,24 @@ fn fail17_stack_laws(backend: Backend) {
                 Some(code),
                 "{name} optimize {optimize}: {stderr}"
             );
-            if code == 101 {
+            if name == "owned_uncaught" {
+                // The primary refusal belongs to the callee holding the only
+                // resource. Its drop recurses past the released cleanup margin.
+                let mut sites = stderr.lines();
+                for function in ["fn carry(", "fn deep("] {
+                    let line = source
+                        .lines()
+                        .position(|s| s.starts_with(function))
+                        .unwrap()
+                        + 1;
+                    let site = sites.next().unwrap_or("");
+                    assert!(
+                        site.contains(&format!("Stack at app@1/main.hirsel:{line}:")),
+                        "{name}: {stderr}"
+                    );
+                }
+                assert!(sites.next().is_none(), "{name}: {stderr}");
+            } else if code == 101 {
                 assert_eq!(stderr.lines().count(), 1, "{name}: {stderr}");
                 assert!(
                     stderr.starts_with("Stack at app@1/main.hirsel:"),
@@ -98,4 +144,16 @@ fn fail17_stack_laws(backend: Backend) {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn fail17_stack_cranelift() {
+    fail17_stack_laws(Backend::Cranelift);
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn fail17_stack_llvm() {
+    fail17_stack_laws(Backend::Llvm);
 }
