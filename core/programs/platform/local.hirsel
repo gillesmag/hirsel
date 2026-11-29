@@ -707,7 +707,7 @@ fn end_of(ended: Result[runner.Ended, runner.StartError], readable: bool) -> lau
 // sizing refused the start, as when this launcher refuses it (§14.2, §14.9 "Ends").
 fn start_refused(e: runner.StartError) -> Refused {
     match e {
-        Open(_) => Failed(string.from("open")),
+        Open(_) => Failed(runner.start_text(e)),
         Listen(_) => Failed(string.from("listen")),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),

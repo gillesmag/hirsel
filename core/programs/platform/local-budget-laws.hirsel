@@ -1,25 +1,4 @@
-// A small dialed Place fits a 4 MiB place budget (place-budget-overhead-2890, RUNNER-SPEC
-// §12.1 "What operate_bytes charges", §14.11). The place declares: n_place and n_publisher
-// 128 KiB, two transact entries of n 16 KiB, the unit bind mint, one in-process session
-// with 64 KiB frames, a 64 KiB publication budget, 64 KiB n_service and a 512 KiB
-// pool, and a store of 1 MiB resident (Store's floor), 64 KiB pack and group bytes at
-// the small place limits. Its charge, summed by hand from those limits and the tasks and
-// channels each part makes (records and channel slots rounded up):
-//   head      3 Registries x 128 KiB + publisher staging 128 KiB              =   512 KiB
-//             relays 3 x 64 KiB, claim timer 4 KiB, two 4 KiB alarms, inbox  <=   220 KiB
-//             head state 256 KiB + largest entry 16 KiB + bind mint and grant <=  290 KiB
-//   serving   Registry 128 KiB + owner floor 64 KiB + bind term 68 KiB       =   260 KiB
-//             pool 512 KiB + supervisor (64 KiB state, 1,024 pending tokens,
-//             inboxes, 8 KiB forwarder, 64 KiB n_service)                    <=   660 KiB
-//   operate   256 KiB own + PLACE_KEEP 64 KiB + place task 64 KiB            =   384 KiB
-//   store     the writer's need at these sizes (STORE-SPEC §1.1)           <= 1,800 KiB
-// = at most 4,126 KiB. Before 2890 the same place cost about
-// 8.2 MiB: the head's own 2 MiB, the supervisor's 2 MiB and the 1 MiB keep replaced
-// terms of 0.5 MiB, 0.15 MiB and 64 KiB, so the start was refused Full. The child runs at
-// exactly its charge: its head, serving task and session run at their allowances, so a
-// term cut below what its part spends fails the session's calls or faults the child.
-// Wrong implementation: a charge padded past the budget (Full at route), or a term cut
-// below its part's use (a refused session, a lost write, or a child that does not stop).
+// Runner §3.1 and §14.9: the shard and the wire pool each admit against their own budget.
 const SMALL_PLACE_BUDGET: u64 = 4194304u64
 
 fn small_put(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
@@ -54,6 +33,16 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     Ok(take config)
 }
 
+// Reserve 64 KiB per Registry and for publisher staging, and 1 MiB for the wire pool.
+fn funded_small_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+    Capacity] {
+    let mut config = small_dialed_place(take supplied)?
+    config.n_place = 65536u64
+    config.n_publisher = 65536u64
+    config.session.n_pool = 1048576u64
+    Ok(take config)
+}
+
 fn small_options() -> store.Opening {
     let mut o = store.default_settings()
     o.resident_limit = Some(1048576u64)
@@ -63,18 +52,39 @@ fn small_options() -> store.Opening {
     store.writer_opening(Directory, 2147483648u64, o)
 }
 
-pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
+fn small_run(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
+    Capacity], take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    LocalRun waits {
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let run = start_local_with(dir, take dir_name, small_dialed_place, 60000u64, SMALL_PLACE_BUDGET,
-        small_options(), clock, random, tasks, net)
+    start_local_with(dir, take dir_name, make, 60000u64, SMALL_PLACE_BUDGET, take options, clock,
+        random, tasks, net)
+}
+
+pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), String] waits {
+    let short = small_run(parent, small_dialed_place, small_options(), clock, random, tasks, net)
+    let refusal = match local.route(short.door, A) {
+        Error(Failed(take why)) => take why,
+        _ => return Error("expected the 512 KiB pool to refuse the default call window"),
+    }
+    let _ = end_local(parent, take short)
+    if string.find(refusal, 0u64, "cannot fund one call") == None || string.find(refusal, 0u64,
+        "524288 available") == None {
+        return Error(take refusal)
+    }
+    let mut options = small_options()
+    let frame = runner.wire_socket_frame_floor()
+    options.settings.limits = Some(store.StoreLimits(frame: frame + store.types.LIMIT_FRAME_ROOM,
+        value: frame, meta: 65536u64))
+    let run = small_run(parent, funded_small_place, take options, clock, random, tasks, net)
     let held = match local.route(run.door, A) {
         Ok(take lease) => take lease,
         Error(Full) => {
             let _ = end_local(parent, take run)
             return Error("2890: a small dialed place is refused Full in a 4 MiB budget")
         },
+        Error(Failed(take why)) => return Error(take why),
         Error(_) => fail("2890: route refused"),
     }
     let wanted = small_keys()
