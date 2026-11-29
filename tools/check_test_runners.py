@@ -192,8 +192,13 @@ def ignored_buck_runners(root, rules):
         if rule == 'hirsel_core_llvm_native_test':
             runners[literal(attrs, 'binary', 'hirsel-llvm-unittest')].append(literal(attrs, 'selection') or [])
         if rule == 'hirsel_driver_archive_test':
-            owner = literal(attrs, 'owner', 'hirsel-core-driver')
-            runners[f'{owner}-unittest'].append(literal(attrs, 'selection'))
+            harness = literal(attrs, 'harness')
+            args = literal(attrs, 'selection')
+            if installed := literal(attrs, 'installed_case'):
+                args = [*args, '--exact', installed]
+            runners[harness].append(args)
+            if companion := literal(attrs, 'driver_companion'):
+                runners['hirsel-core-driver-unittest'].append(['--include-ignored', '--exact', companion])
     return runners
 
 

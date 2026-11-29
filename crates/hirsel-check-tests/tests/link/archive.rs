@@ -7,7 +7,6 @@ use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "archive_laws/ios.rs"]
 mod ios;
 
 const HOST: &str = include_str!("archive_host.c");
@@ -408,7 +407,7 @@ fn exports_and_index(fixture: &Fixture, path: &Path) {
         .unwrap();
     let prefix = format!("hirsel_{build}_");
     let symbol = format!("hirsel_embed_v1_anchor_{build}");
-    let spec = include_str!("../../../../../docs/spec/embed.md");
+    let spec = include_str!("../../../../docs/spec/embed.md");
     let fence = spec
         .split("## EMB-4:")
         .nth(1)
@@ -508,7 +507,7 @@ fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
 #[ignore = "uses pinned native tools and QEMU"]
 fn embedded_archive_laws() {
     // This fixture links a GNU ELF host and runs its x86-64 CPU refusal under QEMU.
-    match crate::host::HOST_TARGET {
+    match super::host_target() {
         hirsel_core_layout::Target::X86_64Linux => (),
         hirsel_core_layout::Target::Aarch64Linux
         | hirsel_core_layout::Target::Aarch64Darwin
@@ -553,10 +552,7 @@ fn embedded_archive_laws() {
         binding_projection(&embedded).unwrap()
     );
     let manifest: serde_json::Value = serde_json::from_slice(&embedded).unwrap();
-    assert_eq!(
-        manifest["launch"]["target"],
-        crate::host::HOST_TARGET.triple()
-    );
+    assert_eq!(manifest["launch"]["target"], super::host_target().triple());
     assert_eq!(manifest["launch"]["digest"], serde_json::json!([]));
     assert!(
         manifest["entries"]
@@ -623,7 +619,7 @@ fn embedded_archive_laws() {
 #[ignore = "uses pinned native tools"]
 fn embedded_exec_laws() {
     // The fixture asserts Linux subreaper and dumpable process properties.
-    match crate::host::HOST_TARGET.os() {
+    match super::host_target().os() {
         hirsel_core_layout::Os::Linux => (),
         hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => return,
     }
@@ -634,10 +630,10 @@ fn embedded_exec_laws() {
         .join(std::env::var_os("HIRSEL_TOOLCHAIN_BUNDLE").unwrap())
         .canonicalize()
         .unwrap();
-    let installed = crate::installation::Installed::discover(&prefix.join("hirsel"))
+    let installed = hirsel_core_driver::installation::Installed::discover(&prefix.join("hirsel"))
         .unwrap()
         .unwrap();
-    let target = crate::host::HOST_TARGET.triple();
+    let target = super::host_target().triple();
     let helper = installed.exec_helper(target).unwrap();
     let policy = work.join("exec.hcfg");
     let profile = |name: &str, image: &str, args: &str| {
@@ -673,7 +669,7 @@ fn embedded_exec_laws() {
         ],
     );
     fixture.runtime = installed
-        .runtime(target, crate::installation::Flavour::EMBEDDED)
+        .runtime(target, hirsel_core_driver::installation::Flavour::EMBEDDED)
         .unwrap();
     let archive = work.join("lib/libplace.a");
     fixture.build("staticlib", &archive, &fixture.store, 1 << 30, false);

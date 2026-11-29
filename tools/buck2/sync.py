@@ -487,7 +487,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                          {"HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"} if core_native
                           else {
                               "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic", "HIRSEL_STORE_RETAIN": "//:store-retain",
-                              "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel", "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
+                              "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
                               "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-driver-record-runtime-pic",
                               "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
                               "HIRSEL_CORE_RT_OBSERVED_RECORD_ARCHIVE": "//:hirsel-core-rt-observed-record-archives[x86_64]",

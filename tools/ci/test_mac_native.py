@@ -17,7 +17,9 @@ import os
 import sys
 
 args = sys.argv[1:]
-if args == ["--list"] and os.path.basename(sys.argv[0]) == "native":
+if args == ["--list"] and os.getcwd().endswith("hirsel-check-tests"):
+    print(f"{os.path.basename(sys.argv[0])}_case: test\\n\\n1 test, 0 benchmarks")
+elif args == ["--list"] and os.path.basename(sys.argv[0]) == "native":
     print("native_case: test\\n\\n1 test, 0 benchmarks")
 elif args == ["--list"] and os.path.basename(sys.argv[0]) == "record":
     print("record_case: test\\n\\n1 test, 0 benchmarks")
@@ -29,14 +31,14 @@ elif args == ["--list"] and os.getcwd().endswith("hirsel-cli"):
     print("cli_case: test\\n\\n1 test, 0 benchmarks")
 elif args == ["--list"]:
     print("first: test\\nsecond: test\\nopt_in: test\\n\\n3 tests, 0 benchmarks")
-elif args == ["--list", "--ignored"] and os.getcwd().endswith(("hirsel-driver-tests", "hirsel-cli", "hirsel-cli-args")):
+elif args == ["--list", "--ignored"] and os.getcwd().endswith(("hirsel-driver-tests", "hirsel-cli", "hirsel-cli-args", "hirsel-check-tests")):
     print("0 tests, 0 benchmarks")
 elif args == ["--list", "--ignored"]:
     print("opt_in: test\\n\\n1 test, 0 benchmarks")
 else:
     flag, case, threads = args
     assert flag == "--exact" and threads == "--test-threads=1"
-    assert case in ("first", "second", "cli_case", "grammar_case", "command_case", "record_case", "native_case", "a_link_id_is_not_the_compiler")
+    assert case in ("first", "second", "cli_case", "grammar_case", "command_case", "record_case", "native_case", "check_case", "link_case", "a_link_id_is_not_the_compiler")
     assert os.environ["HIRSEL_JOBS"] == "1"
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"])
     passed = int(case != os.environ.get("SKIP_CASE"))
@@ -53,7 +55,7 @@ class NativeDriverTest(unittest.TestCase):
         self.harness.chmod(0o755)
         self.binaries = work / "binaries"
         self.binaries.mkdir()
-        for name in ("harness", "cli", "grammar", "command", "record", "native", "compiler_identity"):
+        for name in ("harness", "cli", "grammar", "command", "record", "native", "check", "link", "compiler_identity"):
             (self.binaries / name).symlink_to(self.harness)
         for name in ("scripted_record", "store-retain"):
             (self.binaries / name).touch()
@@ -74,7 +76,7 @@ class NativeDriverTest(unittest.TestCase):
         self.assertIn("PASS first\n", summary)
         self.assertIn("PASS second\n", summary)
         self.assertIn("PASS a_link_id_is_not_the_compiler\n", summary)
-        self.assertIn("7/7 default driver tests passed (shard 1/1, inventory 7).", summary)
+        self.assertIn("9/9 default driver tests passed (shard 1/1, inventory 9).", summary)
         self.assertIn("1 explicitly ignored driver tests\nopt_in\n", summary)
         self.assertIn("launcher::laws::cgroup_lifecycle (Linux cgroups)", summary)
 
@@ -82,13 +84,13 @@ class NativeDriverTest(unittest.TestCase):
         with patch.dict(os.environ, SKIP_CASE="first"):
             self.assertTrue(mac_native.run_driver(self.binaries, self.inputs))
         self.assertIn("FAIL first (exit 0)", self.output.getvalue())
-        self.assertIn("6/7 default driver tests passed (shard 1/1, inventory 7).", self.output.getvalue())
+        self.assertIn("8/9 default driver tests passed (shard 1/1, inventory 9).", self.output.getvalue())
 
     def test_shards_run_each_selector_once(self):
         for shard in range(2):
             self.assertFalse(mac_native.run_driver(self.binaries, self.inputs, shard=shard, shards=2))
         summary = self.output.getvalue()
-        for case in ("first", "second", "cli_case", "grammar_case", "command_case", "record_case", "native_case", "a_link_id_is_not_the_compiler"):
+        for case in ("first", "second", "cli_case", "grammar_case", "command_case", "record_case", "native_case", "check_case", "link_case", "a_link_id_is_not_the_compiler"):
             self.assertEqual(summary.count(f"PASS {case}\n"), 1)
 
     def test_absent_scripted_record_runtime_fails_before_running_tests(self):

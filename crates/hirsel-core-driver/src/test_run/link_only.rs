@@ -68,7 +68,3 @@ impl Staged {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "link_only/archive_laws.rs"]
-mod archive_laws;

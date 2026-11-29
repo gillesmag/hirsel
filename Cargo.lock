@@ -1019,6 +1019,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-check-tests"
+version = "0.2.0-pre"
+dependencies = [
+ "gimli",
+ "hirsel-compiler-id",
+ "hirsel-core-driver",
+ "hirsel-core-eval",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
+ "hirsel-core-resolve",
+ "hirsel-core-syntax",
+ "hirsel-driver-fixtures",
+ "hirsel-guard",
+ "hirsel-llvm-lazy",
+ "hirsel-native-link",
+ "hirsel-prof",
+ "hirsel-sdk",
+ "object 0.40.0",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-compiler"
 version = "0.1.0"
 dependencies = [

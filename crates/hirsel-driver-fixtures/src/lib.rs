@@ -595,3 +595,12 @@ pub fn http_reply_bytes(
     bytes.extend(got);
     bytes
 }
+
+pub fn host_triple() -> &'static str {
+    match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+        ("aarch64", "linux") => "aarch64-unknown-linux-gnu",
+        ("aarch64", "macos") => "aarch64-apple-darwin",
+        (arch, os) => panic!("unsupported native test host {arch}-{os}"),
+    }
+}

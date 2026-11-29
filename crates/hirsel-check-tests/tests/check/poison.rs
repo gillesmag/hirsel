@@ -1,4 +1,5 @@
-use super::*;
+use super::request;
+use hirsel_core_driver::{Driver, Meter};
 
 /// A callee whose header is refused has an Error result (PROG-8 poison), which
 /// can supply neither a pattern payload nor a value, so a caller matching on it

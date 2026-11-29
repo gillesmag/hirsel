@@ -8,8 +8,6 @@ mod diagnostic_fixes;
 mod disk_frames;
 #[path = "encoding_laws.rs"]
 mod encoding_laws;
-#[path = "poison_laws.rs"]
-mod poison_laws;
 #[path = "runner_launch_fixture.rs"]
 mod runner_launch_fixture;
 use runner_launch_fixture::{run_runner_launch, runner_launch_fixture};
@@ -130,63 +128,6 @@ fn runner_describe_capture_matches_reply_schema() {
     assert!(wire.is_empty());
 }
 
-/// Separate definition units must preserve generic calls and function values.
-/// The oracle is 20 + 21 + 1. Two definitions claiming the same code variant
-/// while returning different values are a link conflict.
-#[test]
-fn joined_units_preserve_calls_and_refuse_conflicting_variants() {
-    use hirsel_core_ir::{Identity, Inst};
-    use hirsel_core_materialize::{Unit, join};
-    let dir = tempfile::tempdir().unwrap();
-    let source = "type Pair { x: u64, y: u64 }\nfn id[T](take x: T) -> T { x }\nfn later() -> u64 { let p = id(Pair(x: 20, y: 21)); p.x + p.y }\nfn answer() -> u64 { let f = fn() -> u64 { later() }; id(f()) + 1 }\n";
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(
-        product.accepted(),
-        "{:?} {:?}",
-        product.diagnostics,
-        product.incomplete
-    );
-    let identity = Identity::plain(DefPath::from_full("app@1/main/answer").unwrap());
-    let units = product.units([identity.clone()], 65_536).unwrap();
-    let modules = units.modules().unwrap();
-    let (joined, entry) = join(&modules, &identity).unwrap();
-    hirsel_core_ir::wf::module(&joined).unwrap();
-    assert_eq!(
-        eval::run(&joined, entry, &[], 1_000_000).outcome,
-        eval::Outcome::Returned(vec![42])
-    );
-    let root = modules.iter().find(|u| *u.identity == identity).unwrap();
-    let mut a = root.module.clone();
-    a.code_variants.insert(root.function, identity.digest());
-    let mut b = a.clone();
-    let body = b.functions[root.function.index()].body.as_mut().unwrap();
-    let constant = body
-        .insts
-        .iter_mut()
-        .find_map(|i| match i {
-            Inst::Const { bits, .. } if *bits == 1 => Some(bits),
-            _ => None,
-        })
-        .unwrap();
-    *constant = 2;
-    let conflict = [
-        Unit {
-            module: &a,
-            ..*root
-        },
-        Unit {
-            module: &b,
-            ..*root
-        },
-    ];
-    assert!(
-        join(&conflict, &identity)
-            .unwrap_err()
-            .contains("conflicting code identity")
-    );
-}
 /// A body record runs like the checked body, and every product's module hash
 /// is the `hirsel.core-ir.v1` hash of its module's whole serialization: fresh, reopened from
 /// the store, demanded from an image, and the helper for modules no record
@@ -379,43 +320,6 @@ fn refused_body_is_published_and_unreached_demand_is_explicit() {
             .contains("outside reached")
     );
 }
-#[test]
-fn prog8_unrelated_parse_failure_does_not_suppress_other_results() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn answer() -> u64 { 42 }\nfn independently_bad() -> u64 { true }\n";
-    let mut req = request(source, dir.path());
-    let bad = dir.path().join("broken.hirsel");
-    std::fs::write(&bad, "fn broken(\n").unwrap();
-    req.inputs.packages[0]
-        .sources
-        .push(hirsel_core_resolve::ModuleSource {
-            foreign: None,
-            captured: None,
-            file: bad,
-            modules: vec!["broken".into()],
-            signatures: false,
-        });
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(req, &mut Meter::new(false))
-        .unwrap();
-    assert!(!product.accepted());
-    let diagnostics = product.machine_diagnostics().unwrap();
-    assert!(
-        diagnostics.len() >= 2,
-        "{}",
-        serde_json::to_string(&diagnostics).unwrap()
-    );
-    assert!(diagnostics.iter().any(|d| d.rule == "LANG-11"
-        && d.primary.module == "app@1/main"
-        && &source[d.primary.span.start as usize..d.primary.span.end as usize] == "true"));
-    let answer = DefPath::from_full("app@1/main/answer").unwrap();
-    let d = product.demand(&answer).unwrap();
-    assert_eq!(
-        eval::run(d.ir().unwrap(), d.check.function.unwrap(), &[], 1_000_000).outcome,
-        eval::Outcome::Returned(vec![42])
-    );
-}
-
 /// The root a store publishes.
 fn published(store: &Path) -> ContentHash {
     Store::new(store)
@@ -425,75 +329,6 @@ fn published(store: &Path) -> ContentHash {
         .unwrap()
 }
 
-fn names(product: &CheckProduct) -> Vec<&str> {
-    let mut names: Vec<_> = product
-        .rechecked
-        .iter()
-        .map(|p| p.0.name.as_str())
-        .collect();
-    names.sort_unstable();
-    names
-}
-
-#[test]
-fn warm_and_body_edits_reuse_signature_readers_on_disk() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    let a = "fn callee() -> u64 { 1 }\nfn caller() -> u64 { callee() }\nfn independent() -> u64 { 42 }\n";
-    let first = driver
-        .check(request(a, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert_eq!(names(&first), ["callee", "caller", "independent"]);
-    let warm = driver
-        .check(request(a, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(warm.rechecked.is_empty());
-    let b = a.replace("{ 1 }", "{ 2 }");
-    let edit = driver
-        .check(request(&b, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert_eq!(names(&edit), ["callee"]);
-    let callee = edit
-        .definitions
-        .values()
-        .find(|d| d.definition.0.name == "callee")
-        .unwrap();
-    assert_eq!(
-        eval::run(
-            callee.ir().unwrap(),
-            callee.check.function.unwrap(),
-            &[],
-            1_000_000
-        )
-        .outcome,
-        eval::Outcome::Returned(vec![2])
-    );
-    let disk_warm = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(&b, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(disk_warm.rechecked.is_empty());
-    // Back to `a`: its `callee` was checked under this key, so the store
-    // answers by key though the index holds `b`'s row, and the record is `a`'s.
-    let disk_edit = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(a, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(disk_edit.rechecked.is_empty(), "{:?}", disk_edit.rechecked);
-    let callee = disk_edit
-        .definitions
-        .values()
-        .find(|d| d.definition.0.name == "callee")
-        .unwrap();
-    assert_eq!(
-        eval::run(
-            callee.ir().unwrap(),
-            callee.check.function.unwrap(),
-            &[],
-            1_000_000
-        )
-        .outcome,
-        eval::Outcome::Returned(vec![1])
-    );
-}
 #[test]
 fn signature_edits_recheck_readers_and_leave_independent_bodies() {
     let dir = tempfile::tempdir().unwrap();
@@ -579,43 +414,6 @@ fn a_duplicate_definition_over_a_stored_copy_reports_as_fresh() {
     }
 }
 #[test]
-fn negative_and_shadowed_name_reads_invalidate_on_new_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    let a = "fn local() -> u64 { let invented = 42u64; invented }\nfn missing() -> u64 { future() }\nfn bad() -> u64 { let n = 7; 0 }\n";
-    let old = driver
-        .check(request(a, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert_eq!(names(&old), ["bad", "local", "missing"]);
-    let b = format!("{a}fn invented() -> u64 {{ 3 }}\nfn future() -> u64 {{ 9 }}\n");
-    let edited = driver
-        .check(request(&b, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert_eq!(names(&edited), ["future", "invented", "local", "missing"]);
-    assert!(
-        edited
-            .diagnostics
-            .iter()
-            .any(|r| r.rule == "LANG-7" && r.message.contains("invented"))
-    );
-    let local = edited
-        .definitions
-        .values()
-        .find(|d| d.definition.0.name == "local")
-        .unwrap();
-    assert_ne!(
-        old.definitions[&local.definition].key.lookups,
-        local.key.lookups
-    );
-    let missing = edited
-        .definitions
-        .values()
-        .find(|d| d.definition.0.name == "missing")
-        .unwrap();
-    assert!(missing.check.refusals.is_empty());
-    assert!(missing.check.function.is_some());
-}
-#[test]
 fn prog1_prog6_transitive_type_reads_and_discovery_order_have_stable_results() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
@@ -678,52 +476,6 @@ fn damaged_disk_results_recompute() {
         .unwrap();
     assert!(disk.accepted());
     assert_eq!(names(&disk), ["answer"]);
-}
-
-#[test]
-fn adding_a_definition_rebinds_cached_refusal_sites_without_checking_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    let old = "fn first() -> u64 { 1 }\nfn bad() -> u64 { let n = 7; 0 }\n";
-    driver
-        .check(request(old, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let new = old.replace("fn bad()", "fn inserted() -> u64 { 2 }\nfn bad()");
-    let result = driver
-        .check(request(&new, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert_eq!(names(&result), ["inserted"]);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.rule == "LANG-11" && d.primary.item == 2)
-    );
-}
-
-#[test]
-fn failed_archive_write_keeps_previous_root_and_removes_temporary() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path()).unwrap();
-    let old = store.put(b"previous complete result").unwrap();
-    store.select(check_index::SELECTION, old).unwrap();
-    let failure = store.archive(|writer| {
-        use std::io::Write;
-        writer.write_all(b"unfinished next result")?;
-        Err(io::Error::other("injected publication failure"))
-    });
-    assert!(failure.is_err());
-    assert_eq!(store.selection(check_index::SELECTION).unwrap(), Some(old));
-    assert_eq!(
-        store.get(old).unwrap().unwrap(),
-        b"previous complete result"
-    );
-    // The record, the selection and `tmp`, which holds no temporary.
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
-    assert_eq!(
-        std::fs::read_dir(dir.path().join("tmp")).unwrap().count(),
-        0
-    );
 }
 
 #[test]
@@ -967,86 +719,6 @@ fn refused_library_never_publishes_an_image() {
 }
 
 #[test]
-fn prog7_machine_refusal_spans_point_into_current_file_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    // The refused `n` is the found `u16` where the result's `u64` is expected (LANG-11):
-    // the machine form carries both facts, found as declared and expected as required.
-    let source =
-        "// leading comment\nfn good() -> u64 { 42 }\nfn bad() -> u64 { let n: u16 = 7; n }\n";
-    let result = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let diagnostics = result.machine_diagnostics().unwrap();
-    let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-    assert_eq!(refusal.primary.module, "app@1/main");
-    let span = refusal.primary.span;
-    assert_eq!(span.start as usize, source.rfind('n').unwrap());
-    assert_eq!(&source[span.start as usize..span.end as usize], "n");
-    let json = serde_json::to_value(refusal).unwrap();
-    assert_eq!(json["declared"], "u16");
-    assert_eq!(json["required"], "u64");
-    assert_eq!(json["causal"], serde_json::json!([]));
-}
-#[test]
-fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
-    // Bugs: a column that counts bytes, and a CR before LF counted as a column.
-    // Oracle: positions counted by hand below (docs/spec/diagnostics.md,
-    // "Terminal sites"). On line 3, 49 scalars (55 bytes) precede the refused
-    // `n`, so it is column 50; a byte count would say 56.
-    let dir = tempfile::tempdir().unwrap();
-    let source = "// \u{fc}\r\nfn good() -> u64 { 42 }\r\nfn bad() -> u64 { let _ = \"\u{e9}\u{2192}\u{1f600}\"; let n: u16 = 7; n }\r\n";
-    let mut req = request(source, dir.path());
-    req.capture_sources().unwrap();
-    let files = crate::SourceFiles::of(&req);
-    let path = req.inputs.packages[0].sources[0].file.clone();
-    let result = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(req, &mut Meter::new(false))
-        .unwrap();
-    let diagnostics = result.machine_diagnostics().unwrap();
-    let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-    assert_eq!(
-        files.render(&refusal.primary),
-        format!("{}:3:50-51", path.display())
-    );
-    // "// \u{fc}" is four scalars: its CR is the line end, so the LF is column 5.
-    let lf = source.find('\n').unwrap();
-    assert_eq!(crate::line_column(source.as_bytes(), lf), (1, 5));
-    assert_eq!(crate::line_column(source.as_bytes(), lf + 1), (2, 1));
-}
-#[test]
-fn instance_collection_is_finite_deduplicated_and_order_independent() {
-    use hirsel_core_ids::ContentHash;
-    use hirsel_core_ir::Identity;
-    let definition = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
-    let key = |name: &str| Identity::plain(definition(name));
-    let a = key("a");
-    let b = key("b");
-    let leaf = key("leaf");
-    let edges = |k: &Identity| {
-        Ok(if *k == a || *k == b {
-            vec![leaf.clone(), leaf.clone()]
-        } else {
-            vec![]
-        })
-    };
-    assert_eq!(
-        collect_instances([a.clone(), b.clone()], 3, edges).unwrap(),
-        collect_instances([b.clone(), a.clone()], 3, edges).unwrap()
-    );
-    let root = Identity {
-        definition: definition("growing"),
-        dictionaries: vec![],
-        closures: vec![ContentHash([0; 32])],
-    };
-    let stop = collect_instances([root], 8, |key| {
-        let mut next = key.clone();
-        next.closures[0] = ContentHash::of_parts("list", [&key.closures[0].0[..]]);
-        Ok(vec![next])
-    })
-    .unwrap_err();
-    assert!(matches!(stop, InstanceStop::Resource { limit: 8, .. }));
-}
-#[test]
 fn entry_waits_policy_is_an_explicit_cached_request_input() {
     let dir = tempfile::tempdir().unwrap();
     let source = "pub fn main() waits {}\n";
@@ -1146,45 +818,6 @@ fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn directory_source_file_symlinks_are_checked_instead_of_skipped() {
-    let dir = tempfile::tempdir().unwrap();
-    let package_dir = dir.path().join("package");
-    std::fs::create_dir(&package_dir).unwrap();
-    let source = dir.path().join("source.hirsel");
-    std::fs::write(&source, "fn answer() -> u64 { 6 * 7 }\n").unwrap();
-    std::os::unix::fs::symlink(source, package_dir.join("main.hirsel")).unwrap();
-    let inputs = CorpusManifest {
-        core: package("core"),
-        packages: vec![PackageManifest::directory(&package_dir, package("app"), false).unwrap()],
-    };
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(
-            CheckRequest {
-                manifest: None,
-                inputs,
-                store: dir.path().join("store"),
-                library: LibraryInput::Sources,
-                entry: None,
-            },
-            &mut Meter::new(false),
-        )
-        .unwrap();
-    assert_eq!(names(&product), ["answer"]);
-    let body = product.definitions.values().next().unwrap();
-    assert_eq!(
-        eval::run(
-            body.ir().unwrap(),
-            body.check.function.unwrap(),
-            &[],
-            1_000_000
-        )
-        .outcome,
-        eval::Outcome::Returned(vec![42])
-    );
-}
-
 #[test]
 fn installed_image_instances_are_demanded_without_source_rechecks() {
     let lib = tempfile::tempdir().unwrap();
@@ -1210,143 +843,6 @@ fn installed_image_instances_are_demanded_without_source_rechecks() {
     assert_eq!(instances.len(), 2);
     assert_eq!(image.decoded_bodies(), 1);
     assert_eq!(names(&product), ["caller"]);
-}
-
-#[test]
-fn prog7_invalid_utf8_diagnostics_keep_raw_byte_spans() {
-    let dir = tempfile::tempdir().unwrap();
-    let req = request("", dir.path());
-    std::fs::write(dir.path().join("main.hirsel"), [0xf0, 0x28, 0x8c, 0x28]).unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(req, &mut Meter::new(false))
-        .unwrap();
-    let diagnostics = product.machine_diagnostics().unwrap();
-    assert!(!diagnostics.is_empty());
-    assert_eq!(diagnostics[0].primary.module, "app@1/main");
-    assert_eq!(
-        diagnostics[0].primary.span,
-        hirsel_core_syntax::Span { start: 0, end: 1 }
-    );
-}
-
-#[test]
-fn session_id_changes_reuse_and_rebind_cached_refusals() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn bad() -> u64 { let n = 7; 0 }\n";
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    let old = driver
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let earlier = dir.path().join("earlier.hirsel");
-    std::fs::write(&earlier, "fn extra() -> u64 { 42 }\n").unwrap();
-    let configured = || {
-        let mut req = request(source, dir.path());
-        req.inputs.packages[0]
-            .sources
-            .push(hirsel_core_resolve::ModuleSource {
-                foreign: None,
-                captured: None,
-                file: earlier.clone(),
-                modules: vec!["aaa".into()],
-                signatures: false,
-            });
-        req
-    };
-    let edited = driver.check(configured(), &mut Meter::new(false)).unwrap();
-    assert_eq!(names(&edited), ["extra"]);
-    assert_ne!(
-        old.diagnostics[0].primary.module,
-        edited.diagnostics[0].primary.module
-    );
-    let disk = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(configured(), &mut Meter::new(false))
-        .unwrap();
-    assert!(disk.rechecked.is_empty());
-    for product in [&edited, &disk] {
-        let diagnostics = product.machine_diagnostics().unwrap();
-        let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-        assert_eq!(refusal.primary.module, "app@1/main");
-        let span = refusal.primary.span;
-        assert_eq!(&source[span.start as usize..span.end as usize], "7");
-    }
-}
-
-#[test]
-fn incomplete_source_is_not_an_emittable_instance() {
-    let dir = tempfile::tempdir().unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(
-            request("fn root() -> u64 { let _ = b\"bytes\"; 42 }\n", dir.path()),
-            &mut Meter::new(false),
-        )
-        .unwrap();
-    assert!(!product.incomplete.is_empty());
-    let key = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
-    assert!(matches!(
-        product.instances([key], 8),
-        Err(InstanceStop::Incomplete { .. })
-    ));
-}
-
-#[test]
-fn reachable_build_ignores_unreached_bodies_and_declarations_after_disk_reuse() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn helper() -> u8 { 7u8 }\nfn answer() -> u8 { helper() }\nfn unused[T](take x: T) -> T { x }\ntype Broken = Missing\n";
-    let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(
-        !product.accepted(),
-        "whole-package check still rejects the input"
-    );
-    let reachable = product.reachable(&entry, 64).unwrap();
-    assert!(reachable.accepted(), "{:?}", reachable.instances);
-    assert_eq!(reachable.instances.as_ref().unwrap().len(), 2);
-    assert_eq!(reachable.bodies, 2);
-    assert!(reachable.first_stops.is_empty());
-    let cached = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(cached.rechecked.is_empty());
-    assert!(!cached.accepted());
-    assert!(cached.reachable(&entry, 64).unwrap().accepted());
-}
-
-/// Bug: a resource refusal stored with the product, so a build under a larger instance limit
-/// is still refused from the store (or a smaller limit is served an earlier acceptance).
-/// The instance limit belongs to the build, not to the stored product: the same stored
-/// product is refused at limit 1 (at the second instance's definition, with the amount
-/// and the limit) and accepted at 64.
-#[test]
-fn instance_limit_refusal_is_per_build_and_never_served_from_the_store() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn helper() -> u8 { 7u8 }\nfn answer() -> u8 { helper() }\n";
-    let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let first = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(first.resources.is_empty());
-    let tight = first.reachable(&entry, 1).unwrap();
-    assert!(!tight.accepted());
-    assert!(tight.incomplete.is_empty() && tight.first_stops.is_empty());
-    let [resource] = tight.resources.as_slice() else {
-        panic!("{:?}", tight.resources)
-    };
-    let at = resource.primary.span;
-    assert_eq!(&source[at.start as usize..at.end as usize], "helper");
-    assert!(
-        resource
-            .message
-            .contains("needs instance 2 past the limit of 1")
-    );
-    let stored = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(stored.rechecked.is_empty());
-    assert!(stored.resources.is_empty());
-    assert!(stored.reachable(&entry, 64).unwrap().accepted());
-    assert!(!stored.reachable(&entry, 1).unwrap().resources.is_empty());
 }
 
 #[test]
@@ -1425,22 +921,6 @@ fn reachable_build_keeps_the_declaration_refusal(source: &str) {
 }
 
 #[test]
-fn reachable_census_follows_names_beyond_an_incomplete_entry() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "fn answer() -> u8 { let _ = b\"bytes\"; unfinished() }\nfn unfinished() -> u8 { let _ = b\"bytes\"; 7u8 }\n";
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    let reachable = product
-        .reachable(&DefPath::from_full("app@1/main/answer").unwrap(), 64)
-        .unwrap();
-    assert!(!reachable.accepted());
-    assert_eq!(reachable.bodies, 2);
-    assert_eq!(reachable.first_stops.len(), 2);
-    assert_eq!(reachable.census().values().sum::<usize>(), 2);
-}
-
-#[test]
 fn reachable_census_retains_a_named_function_without_a_native_body() {
     let dir = tempfile::tempdir().unwrap();
     let mut req = request("fn answer() -> u8 { external() }\n", dir.path());
@@ -1480,24 +960,6 @@ fn reachable_census_retains_a_named_function_without_a_native_body() {
             .unwrap_err()
             .to_string()
             .contains("external")
-    );
-}
-
-#[test]
-fn indirect_instances_follow_the_values_function_references() {
-    let dir = tempfile::tempdir().unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY).check(request(
-        "fn leaf(x: u64) -> u64 { x + 1 }\nfn apply(cb: fn(u64) -> u64, x: u64) -> u64 { cb(x) }\nfn root() -> u64 { let cb: fn(u64) -> u64 = leaf; apply(cb, 41) }\n",
-        dir.path()), &mut Meter::new(false)).unwrap();
-    assert!(product.accepted());
-    let root = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/root").unwrap());
-    let instances = product.instances([root], 8).unwrap();
-    assert_eq!(
-        instances
-            .iter()
-            .map(|i| i.definition.0.name.as_str())
-            .collect::<Vec<_>>(),
-        ["apply", "leaf", "root"]
     );
 }
 
@@ -1960,54 +1422,6 @@ fn copied_indexed_image_reads_its_live_store() {
     let reopened = open(&copy("copied"));
     std::fs::remove_dir_all(original.store_root()).unwrap();
     assert!(reads(&reopened));
-}
-
-#[test]
-fn parser_nesting_exhaustion_keeps_its_file_site_and_limit() {
-    let dir = tempfile::tempdir().unwrap();
-    let limit = hirsel_core_syntax::PARSER_NESTING_LIMIT;
-    let source = format!(
-        "// header\ntype T = {}u64{}",
-        "List[".repeat(limit),
-        "]".repeat(limit)
-    );
-    let at = source.find("u64").unwrap() as u32;
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(&source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(!product.accepted());
-    assert!(product.diagnostics.is_empty());
-    assert!(product.incomplete.is_empty());
-    let resource = product
-        .resources
-        .iter()
-        .find(|r| r.message.starts_with("parser resource refusal:"))
-        .unwrap();
-    assert_eq!(resource.primary.item, u32::MAX);
-    assert_eq!(
-        resource.primary.span,
-        hirsel_core_syntax::Span {
-            start: at,
-            end: at + 3
-        }
-    );
-    assert!(
-        resource
-            .message
-            .contains(&format!("nesting limit of {limit}"))
-    );
-}
-
-#[test]
-fn store_paths_keep_two_lowercase_hex_digits_per_digest_byte() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = store::Store::new(dir.path()).unwrap();
-    let pattern = [0, 1, 16, 127, 128, 254, 255, 170];
-    let key = ContentHash(std::array::from_fn(|i| pattern[i % pattern.len()]));
-    assert_eq!(
-        store.path(key),
-        dir.path().join("0001107f80feffaa".repeat(4))
-    );
 }
 
 #[test]
@@ -3399,118 +2813,12 @@ fn growth_calls_are_cold_and_len_reads_ranged_in_emitted_ir() {
     assert_eq!(ranges, ["!{i64 0, i64 2049638230412172401}"; 2], "{ir}");
 }
 
-/// LANG-12 at `std.codec.of()`: a closed type without `codec`, and a generic body's
-/// parameter that does not declare it, are refused at the call that fixes T, not
-/// resolved to a maker nor left as a gap; so is a List or Map whose element is not
-/// `codec`, which has a std maker (`of_list`, `of_map`) otherwise. The call is rewritten to T's codec, so a
-/// rewrite placed before the bound check would accept or gap instead.
-#[test]
-fn codec_of_without_the_bound_is_refused_at_the_call() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    let source = "type Plain { n: u64 }\n\
-                  fn closed() -> std.codec.Codec[Plain] { std.codec.of() }\n\
-                  fn open[T]() -> std.codec.Codec[T] { std.codec.of() }\n\
-                  fn listed() -> std.codec.Codec[List[Plain]] { std.codec.of() }\n\
-                  fn mapped() -> std.codec.Codec[Map[u64, Option[Plain]]] { std.codec.of() }\n";
-    std::fs::write(app.join("main.hirsel"), source).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    let mut request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
-    request.entry = None;
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request, &mut Meter::new(false))
-        .unwrap();
-    let mut sites: Vec<_> = product
-        .machine_diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|d| {
-            (
-                d.rule.to_string(),
-                d.primary.span.start as usize,
-                d.primary.span.end as usize,
-            )
-        })
+fn names(product: &CheckProduct) -> Vec<&str> {
+    let mut names: Vec<_> = product
+        .rechecked
+        .iter()
+        .map(|p| p.0.name.as_str())
         .collect();
-    sites.sort();
-    let calls: Vec<_> = source
-        .match_indices("std.codec.of()")
-        .map(|(at, call)| ("LANG-12".to_string(), at, at + call.len()))
-        .collect();
-    assert_eq!(sites, calls);
+    names.sort_unstable();
+    names
 }
-
-// A codec declaration's generated items repeat its refusals at text no one wrote, past the
-// end of the file. The declaration's own refusals stand (a field that is not codec, at the
-// field; a default of another type, at the default) and the generated ones are dropped; a
-// gap only the generated items meet (`of` at a recursive type the frame loop does not take,
-// a member on both sides of a Result) is reported once, at the
-// authored field, with the declaration and operation as causal sites.
-// Spans by hand from the source.
-#[test]
-fn derived_codec_refusals_point_at_the_declaration() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    let source = "type Plain { n: u64 }\n\
-                  type Held: codec { a: u64, f: Plain }\n\
-                  type Sum: codec = A | B(Plain)\n\
-                  type Late: codec { s: i64 = \"x\" }\n\
-                  type Both: codec { r: List[Result[Both, Both]] }\n\
-                  type Pairs: codec { t: Both }\n\
-                  fn nested() -> std.codec.Codec[List[Option[Both]]] { std.codec.of() }\n";
-    std::fs::write(app.join("main.hirsel"), source).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    let mut request = CheckRequest::program(&app, &root, &dir.path().join("store")).unwrap();
-    request.entry = None;
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request, &mut Meter::new(false))
-        .unwrap();
-    let span = |text: &str| {
-        let at = source.find(text).unwrap();
-        (at, at + text.len())
-    };
-    let mut refusals: Vec<_> = product
-        .machine_diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|d| {
-            let s = d.primary.span;
-            (d.rule.to_string(), (s.start as usize, s.end as usize))
-        })
-        .collect();
-    refusals.sort();
-    let b = source.find("B(Plain)").unwrap() + 2;
-    assert_eq!(
-        refusals,
-        vec![
-            ("LANG-11".to_string(), span("\"x\"")),
-            ("OWN-4".to_string(), span("f: Plain")),
-            ("OWN-4".to_string(), (b, b + 5)),
-        ]
-    );
-    let mut gaps: Vec<_> = product
-        .machine_incomplete()
-        .unwrap()
-        .into_iter()
-        .map(|g| {
-            let s = g.primary.span;
-            ((s.start as usize, s.end as usize), g.message.to_string())
-        })
-        .collect();
-    gaps.sort();
-    let gap = "the codec of this type is not built".to_string();
-    assert_eq!(
-        gaps,
-        vec![
-            (
-                span("t: Both"),
-                format!("deriving encode for Pairs, field/variant path t: {gap}")
-            ),
-            (span("std.codec.of()"), gap)
-        ]
-    );
-}
-
-include!("regex_search_tests.rs");

@@ -3,6 +3,7 @@
 REVIEWED_HTTP1 = {"HIRSEL_REVIEWED_HTTP1": "//tools/decoder-fuzz:http1"}
 
 TEST_FILES_ENV = {
+    "hirsel-check-tests-test-link": {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
     "hirsel-driver-tests-test-command": {
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
@@ -28,6 +29,7 @@ TEST_FILES_ENV = {
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
     },
     "hirsel-cli-unittest": {
+        "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
@@ -78,6 +80,8 @@ RUNTIME_DATA = {
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
 TEST_DATA = {
+    "hirsel-check-tests-test-check": ["core/core/**", "core/std/**"],
+    "hirsel-check-tests-test-link": ["core/core/**", "core/std/**"],
     "hirsel-driver-tests-test-native": [
         "core/core/**", "core/std/**", "core/front/runtime/**",
         "core/front/fixtures/numeric-generics/oracle/**",

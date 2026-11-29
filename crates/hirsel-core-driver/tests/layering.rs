@@ -38,6 +38,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-test-platform", Class::TestFixture),
     ("hirsel-native-fixtures", Class::TestFixture),
     ("hirsel-driver-tests", Class::TestFixture),
+    ("hirsel-check-tests", Class::TestFixture),
     ("hirsel-rt-crash-model", Class::TestFixture),
     ("hirsel-build-inputs", Class::Data),
     ("hirsel-bundled", Class::Data),

@@ -1,8 +1,8 @@
-use crate::support::{host_triple, native_options, source_request};
+use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
-use hirsel_driver_fixtures::{assert_not_started, record_runtime, test_cc};
+use hirsel_driver_fixtures::{assert_not_started, host_triple, record_runtime, test_cc};
 use std::path::Path;
 use std::process::Command;
 

@@ -1,3 +1,7 @@
+use hirsel_core_driver::{CheckRequest, Driver, Meter};
+use hirsel_core_ids::DefPath;
+use std::path::Path;
+
 #[test]
 fn regex_rx3_search_reachability_admits_nothing() {
     use hirsel_core_ir::{Callee, Identity, Inst, RtOp};

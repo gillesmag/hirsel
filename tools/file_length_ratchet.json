@@ -103,7 +103,7 @@
     "reason": "h-release-1895"
   },
   "crates/hirsel-core-driver/src/lib.rs": {
-    "lines": 1461,
+    "lines": 1077,
     "raise_revision": 9,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -126,7 +126,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
-    "lines": 4044,
+    "lines": 2678,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },
@@ -151,12 +151,12 @@
     "reason": "elf-debug-alias-key-2870"
   },
   "crates/hirsel-core-driver/src/test_run_native.rs": {
-    "lines": 3401,
+    "lines": 2332,
     "raise_revision": 22,
     "reason": "git-deps-build-2704"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 3946,
+    "lines": 2824,
     "raise_revision": 3,
     "reason": "runner-place-provenance-2819"
   },

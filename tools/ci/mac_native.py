@@ -144,18 +144,15 @@ def build_driver(destination, inputs):
     identity = cargo_executable(
         ["cargo", "test", *cli, "--test", "compiler_identity", "--no-run"], env, test=True,
     )
-    commands = cargo_executable(
-        ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "command", "--no-run"],
-        env, test=True,
-    )
-    record = cargo_executable(
-        ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "record", "--no-run"],
-        env, test=True,
-    )
-    native = cargo_executable(
-        ["cargo", "test", "--locked", "--profile", "checked", "-p", COMMAND, "--test", "native", "--no-run"],
-        env, test=True,
-    )
+    integrations = {
+        suite: cargo_executable(
+            ["cargo", "test", "--locked", "--profile", "checked", "-p", package,
+             "--test", suite, "--no-run"], env, test=True,
+        )
+        for package, suites in ((COMMAND, ("command", "record", "native")),
+                                ("hirsel-check-tests", ("check", "link")))
+        for suite in suites
+    }
     compiler = cargo_executable(["cargo", "build", *cli, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
@@ -167,7 +164,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "cli": cli_harness, "grammar": grammar, "command": commands, "record": record, "native": native, "compiler_identity": identity, "compiler": compiler,
+        "harness": harness, "cli": cli_harness, "grammar": grammar, **integrations, "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a",
     }
     for name, path in files.items():
@@ -274,12 +271,21 @@ def run_driver(source, inputs, shard=0, shards=1):
                HIRSEL_PLACE_TEST_PACKAGES=str((inputs / "place-packages").resolve(strict=True)))
     for variable, name in DRIVER_RUNTIMES.items():
         env[variable] = str((inputs / f"{name}.a").resolve(strict=True))
-    suites = [(source / "harness", DRIVER_DIR), (source / "cli", CLI_DIR),
-              (source / "grammar", ARGS_DIR), (source / "command", COMMAND_DIR), (source / "record", COMMAND_DIR), (source / "native", COMMAND_DIR)]
+    checks = ROOT / "crates/hirsel-check-tests"
+    harnesses = {
+        "harness": DRIVER_DIR,
+        "cli": CLI_DIR,
+        "grammar": ARGS_DIR,
+        "command": COMMAND_DIR,
+        "record": COMMAND_DIR,
+        "native": COMMAND_DIR,
+        "check": checks,
+        "link": checks,
+    }
     all_cases = sorted(
-        (case, executable, cwd)
-        for executable, cwd in suites
-        for case in driver_cases(executable, env, cwd=cwd)
+        (case, source / harness, cwd)
+        for harness, cwd in harnesses.items()
+        for case in driver_cases(source / harness, env, cwd=cwd)
     )
     cases = all_cases[shard::shards]
     if not cases:
