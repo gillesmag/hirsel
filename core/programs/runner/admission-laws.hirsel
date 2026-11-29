@@ -4,7 +4,7 @@ fn wire_call_ready[G: send, H: shareable + inert + send](mut s: WireSession[G], 
     wire_apply_plan(mut s, mut work, take plan)
 }
 
-// WIRE W3c: hand-sized replies and the exact 41,140-byte outcome reserve.
+// WIRE W3c: hand-sized replies and the exact 41,200-byte outcome reserve.
 fn w3c_bytes(take count: u32) -> Result[Bytes, Capacity] {
     let mut b: Bytes = list.new()
     let n: u64 = int.widen(count)
@@ -109,12 +109,25 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 || list.len(work.state.output) != 1u64 {
         return false
     }
+    // Five additional credited Calls fail V1. Attach the real credit parts to their rows.
+    let item = CreditAmount(calls: 1u64, byte_count: CALL_ITEM_HEADER_BYTES)
+    let limit = CreditAmount(calls: 5u64, byte_count: 5u64 * item.byte_count)
+    let mut book = place_credit(limit, 5u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
+    let epoch = credit_join(mut book, b"unread", WindowWant(calls: 5u32,
+        byte_count: limit.byte_count, head_bytes: int.narrow(item.byte_count)))
+    let _ = credit_raises(mut book)
+    let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(10u64)
     for stream in 5u32 .. 10u32 {
+        if !credit_arrived(mut book, epoch, item) {
+            return false
+        }
+        work.state.active_credit = Some(credit_parts(release, epoch, int.widen(stream),
+            item.byte_count))
         result.unwrap(wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: int.widen(stream)),
             0u64, Budget(Room(requested: 9u64, available: 8u64))))
     }
-    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
-        Overloaded) {} else {
+    if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
+        epoch), s.config.socket.max_frame) {} else {
         return false
     }
     let mut retained = 0u64
@@ -133,8 +146,21 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 || s.refusals != 5u64 {
         return false
     }
-    if let Error(1008u16) = wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
-        Overloaded) {} else {
+    if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
+        epoch), s.config.socket.max_frame) {} else {
+        return false
+    }
+    // The unused head halves returned at refusal. The row halves survive Reset until Sent.
+    for seq in 5u64 .. 10u64 {
+        if let Ok(CallReleased(part)) = channel.try_receive(returned) {
+            if part.sequence != seq || part.epoch != epoch || part.byte_count != item.byte_count {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+    if let Error(Empty) = channel.try_receive(returned) {} else {
         return false
     }
     let _ = result.unwrap(wire_step(mut s, mut work, WSent))
@@ -186,6 +212,23 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         _ => false
     }
     let unchanged = s.last == 7u64 && list.len(work.state.output) == 0u64
+    let mut released_rows: Map[u64, ()] = map.new()
+    for _ in 5u64 .. 10u64 {
+        if let Ok(CallReleased(part)) = channel.try_receive(returned) {
+            if part.epoch != epoch || part.byte_count != item.byte_count || part.sequence < 5u64 ||
+                part.sequence >= 10u64 || map.contains(released_rows, part.sequence) {
+                return false
+            }
+            map.insert(mut released_rows, part.sequence, ())
+            credit_finished(mut book, epoch, item)
+        } else {
+            return false
+        }
+    }
+    let _ = credit_raises(mut book)
+    if !credit_arrived(mut book, epoch, item) {
+        return false
+    }
     let readmitted = match wire_refused(mut s, mut work, store.StreamId(t: 0u64, n: 10u64), 0u64,
         Overloaded) {
         Ok(()) => s.refusals == 1u64,
@@ -220,6 +263,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_can_read(s) {
         return false
     }
+    work.state.window = Some(new_credit_update())
     work.state.stream_time = Some(StreamTime(now_ms: host.wall_ms(clock),
         retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64))
     if let Ok(Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _))) = wire_step(mut s, mut work,
@@ -530,20 +574,26 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
     if !wire_post(mut rig.work) {
         return false
     }
-    for stream in 0u32 .. 5u32 {
-        let RunRequest(Req(e: take got)) = result.unwrap(channel.try_receive(rig.requests)) else {
-            return false
-        }
+    let RunRequests(take posted) = result.unwrap(channel.try_receive(rig.requests)) else {
+        return false
+    }
+    if list.len(posted) != 5u64 {
+        return false
+    }
+    let mut stream = 0u64
+    for take req in take posted {
         let named = match rig.owner.handshake {
-            Open(caller: c, ..) => wire_stream(c, store.StreamId(t: 0u64, n: int.widen(stream))),
+            Open(caller: c, ..) => wire_stream(c, store.StreamId(t: 0u64, n: stream)),
             _ => return false
         }
+        let Req(e: take got) = take req
         match take got {
             Requested(take q) => if q.stream != named {
                 return false
             },
             _ => return false,
         }
+        stream += 1u64
     }
     w3c_close(take rig)
     true
