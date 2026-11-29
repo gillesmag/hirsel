@@ -707,7 +707,7 @@ unsafe fn create(
     }
     // SAFETY: types pin the Net, its rule rows and the caller's exclusive context.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let provider = *hirsel_core_capability_provider(context, net);
         let handle = hirsel_core_capability_handle(context, net);

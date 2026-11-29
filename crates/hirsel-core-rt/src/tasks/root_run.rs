@@ -338,7 +338,7 @@ impl crate::HostPool {
         &self,
         execution: Arc<crate::run_stop::Execution>,
         config: hirsel_rt_kernel::process::Config,
-        entry: crate::process::Entry,
+        entry: hirsel_rt_kernel::process::Entry,
         ended: impl FnOnce(
             &mut crate::run_stop::ContainedWorker,
             Result<u8, hirsel_rt_kernel::run_stop::EndReason>,
@@ -381,7 +381,9 @@ impl crate::HostPool {
                     crate::run_stop::current_execution().expect("dispatched Unit execution");
                 let status = match domain.end_reason() {
                     Some(reason) => Err(reason),
-                    None => unsafe { crate::process::run_pinned_root(&root.config, entry) },
+                    None => unsafe {
+                        hirsel_rt_kernel::process::run_pinned_root(&root.config, entry)
+                    },
                 };
                 let _ = root.result.set(status);
             }),

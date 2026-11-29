@@ -109,7 +109,7 @@ unsafe fn mac(
 ) -> Outcome {
     // SAFETY: the entry points pin the Secret and all carriers.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let secret = resolve(context, handle);
         let needed = if tag.is_some() {
             SecretUse::VERIFY

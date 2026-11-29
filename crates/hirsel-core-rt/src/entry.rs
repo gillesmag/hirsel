@@ -710,7 +710,7 @@ unsafe extern "C" fn describe(state: *mut u8, cause: *const cause::Cause) -> Vie
 pub unsafe extern "C" fn hirsel_core_os_run(
     input: *const OsConfig,
     parameter_names: *const View,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
 ) -> u8 {
     // SAFETY: constructor copies all configuration; entry and names are pinned by caller.
     unsafe { run_with_probe(&*input, parameter_names, entry, OsProvider::probe_directory) }
@@ -726,7 +726,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_sources(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
 ) -> u8 {
     // SAFETY: all configuration and source storage is pinned by the caller.
     unsafe {
@@ -751,7 +751,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_units(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     omit_digest: bool,
 ) -> u8 {
     let metadata = if omit_digest {
@@ -782,7 +782,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_sources(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     waits: bool,
 ) -> u8 {
     // SAFETY: the caller pins configuration and sources for the OS entry.
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_units(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     waits: bool,
 ) -> u8 {
     // SAFETY: the caller pins configuration and sources for the OS entry.
@@ -841,7 +841,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_without_digest(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
 ) -> u8 {
     // SAFETY: all configuration and source storage is pinned by the caller.
     unsafe {
@@ -862,9 +862,9 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
     input: *const OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
-    run: impl Fn(&Config, crate::process::Entry) -> u8 + Sync,
+    run: impl Fn(&Config, hirsel_rt_kernel::process::Entry) -> u8 + Sync,
 ) -> u8 {
     #[cfg(feature = "prof")]
     let _profile = crate::prof::Run::start();
@@ -898,9 +898,9 @@ unsafe fn run_sourced(
     input: &OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
-    run: impl FnOnce(&Config, crate::process::Entry) -> u8,
+    run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
 ) -> u8 {
     // SAFETY: the launch pins the operation, name and source tables.
     unsafe {
@@ -920,7 +920,7 @@ unsafe fn run_sourced(
 unsafe fn run_with_probe(
     input: &OsConfig,
     names: *const View,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
 ) -> u8 {
     // SAFETY: original entry supplies no source table.
@@ -941,10 +941,10 @@ unsafe fn run_with_sources_and_probe(
     input: &OsConfig,
     names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
     probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
-    run: impl FnOnce(&Config, crate::process::Entry) -> u8,
+    run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
 ) -> u8 {
     // SAFETY: input tables are borrowed from the OS entry's configuration.
     match unsafe { OsProcess::new(input, probe, launch_metadata) } {
@@ -956,7 +956,7 @@ unsafe fn run_with_sources_and_probe(
         }
         Err(error) => {
             unsafe { report_startup(error, input.stderr_fd, names) };
-            crate::process::NOT_STARTED
+            hirsel_rt_kernel::process::NOT_STARTED
         }
     }
 }

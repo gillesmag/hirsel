@@ -65,7 +65,7 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
 ) -> Outcome {
     // SAFETY: forwarded from the checked call.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let Some(policy) = SecretPolicy::p256_generation(crate::tls::bytes(&*uses)) else {
             return key_error(KEY_INVALID);
         };

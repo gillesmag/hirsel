@@ -918,7 +918,7 @@ pub unsafe extern "C" fn hirsel_core_contained_call(
 ) -> u8 {
     // SAFETY: as above.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         call(context, &*descriptor, arguments, result, site, false)
     }
 }

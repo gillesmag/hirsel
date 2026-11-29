@@ -1,5 +1,6 @@
 //! FAIL-2/PROG-3: report linked sites late, retaining origin through cleanup/join.
-use crate::{abi::*, abi_sites::*, entry::*, process::Entry, tasks::*};
+use crate::{abi::*, abi_sites::*, entry::*, tasks::*};
+use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::{
     Context,
     abi_sites::*,

@@ -64,7 +64,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_wait(
 ) -> u8 {
     // SAFETY: the caller pins the task and its run configuration through delivery.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         tasks::before_provider_entry();
         if tasks::check_cancel(context, site) != 0 {
             return 1;
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_call(
 ) -> u8 {
     // SAFETY: the generated bridge pins the run, descriptor and operands.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let call = &*call;
         let cancellable = call.waits && !call.release;
         if cancellable && tasks::check_cancel(context, site) != 0 {

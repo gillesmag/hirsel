@@ -8,10 +8,7 @@ use hirsel_core_driver::{
 };
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
-use hirsel_core_rt::{
-    process,
-    run_stop::{Execution, run_contained_worker},
-};
+use hirsel_core_rt::run_stop::{Execution, run_contained_worker};
 use hirsel_mod::{Mask, Module};
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::run_stop::EndReason;
@@ -228,7 +225,10 @@ fn configured_worker<F>(
     root_limit: u64,
     grants: &[hirsel_rt_kernel::entry::Grant],
     body: F,
-    run: impl FnOnce(&hirsel_rt_kernel::process::Config, process::Entry) -> Result<u8, EndReason>,
+    run: impl FnOnce(
+        &hirsel_rt_kernel::process::Config,
+        hirsel_rt_kernel::process::Entry,
+    ) -> Result<u8, EndReason>,
 ) -> Result<u8, EndReason>
 where
     F: FnOnce(*mut Context) -> u8,

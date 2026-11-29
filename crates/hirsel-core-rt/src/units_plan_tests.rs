@@ -104,7 +104,7 @@ fn plan_derivation_and_envelope_refusal() {
         .unwrap();
     assert_eq!(
         outcome.status.code(),
-        Some(i32::from(crate::process::NOT_STARTED)),
+        Some(i32::from(hirsel_rt_kernel::process::NOT_STARTED)),
         "{outcome:?}"
     );
     assert!(String::from_utf8_lossy(&outcome.stderr).contains("pids.max/RLIMIT_NPROC"));

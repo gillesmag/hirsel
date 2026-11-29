@@ -25,7 +25,7 @@ pub mod ws;
 #[cfg(test)]
 mod tests;
 
-use crate::process::Entry;
+use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::{abi_sites::SourceTable, entry::Requirement};
 use std::sync::RwLock;
 

@@ -266,7 +266,7 @@ pub unsafe extern "C" fn hirsel_core_stdin_read_secret(
     // SAFETY: forwarded from the checked call; the request lives on this frame
     // until the provider settles it.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let Some(policy) = crate::secret::policy(uses) else {
             return Outcome {
                 error: IoError {

@@ -125,7 +125,7 @@ pub unsafe extern "C" fn hirsel_core_scram_final_len(
     _site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let (binding, _) = match check_tls(host_file::files(context), key, None) {
             Ok(record) => record,
             Err(outcome) => return outcome,
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let served = hirsel_rt_kernel::cell::owns(&net::socket_provider(context, key));
         let secret = crate::secret::resolve(context, secret);
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let (_, handle) = (*files).registry.take_held(scram);
         let state = Box::from_raw(handle as *mut State);

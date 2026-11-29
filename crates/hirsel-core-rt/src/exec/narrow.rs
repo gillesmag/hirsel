@@ -57,7 +57,7 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let name = std::str::from_utf8(crate::tls::bytes(&*name)).unwrap();
         let parse = || Names::parse(std::str::from_utf8(crate::tls::bytes(&*argument)).unwrap());
         let rule = match case {

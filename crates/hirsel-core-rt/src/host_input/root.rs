@@ -1,4 +1,4 @@
-use crate::process::Entry;
+use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::{
     Context,
     process::{Config, MainResult},

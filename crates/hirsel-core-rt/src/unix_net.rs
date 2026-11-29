@@ -136,7 +136,7 @@ unsafe fn call(
 ) -> Outcome {
     // SAFETY: the entry pins all typed carriers and their extents through delivery.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let (Some(root), Some(path)) = (str_operand(root), str_operand(path)) else {
             return DENIED;

@@ -571,7 +571,7 @@ pub unsafe extern "C" fn hirsel_core_secret_narrow(
     _site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let Some(requested) = policy(to) else {
             return INVALID;
         };

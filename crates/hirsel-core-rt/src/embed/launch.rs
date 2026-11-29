@@ -595,11 +595,7 @@ impl LaunchedPlace {
                             &gen_for_worker,
                         )
                     } else {
-                        crate::process::run_config_contained(
-                            &proc_state.config,
-                            entry,
-                            &gen_for_worker,
-                        )
+                        hirsel_rt_kernel::process::run_contained(&proc_state.config, entry)
                     }
                 };
                 drop(proc_state);

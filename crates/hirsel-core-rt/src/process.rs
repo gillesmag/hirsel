@@ -55,10 +55,7 @@ pub unsafe extern "C" fn hirsel_core_main_error(
         (*out).text = Box::into_raw(text).cast();
     }
 }
-pub type Entry = unsafe extern "C" fn(*mut Context, *const Config, *mut MainResult) -> u8;
-use hirsel_rt_kernel::process::Config;
-
-pub const NOT_STARTED: u8 = 103;
+use hirsel_rt_kernel::process::{Config, Entry, NOT_STARTED, deny_describe_capability};
 
 /// Transfer the connected ingress stream into the current run's socket registry.
 /// # Safety
@@ -179,19 +176,6 @@ pub unsafe extern "C" fn hirsel_core_launch_target(
             len: target.len(),
             capacity: 0,
         };
-    }
-}
-
-/// # Safety
-/// Context/config remain pinned for the run.
-#[inline(always)]
-pub(crate) unsafe fn deny_describe_capability(context: *const Context) {
-    // SAFETY: the launch owner pins Config and its immutable metadata.
-    unsafe {
-        let run = (*context).run;
-        if !run.is_null() && !(*run).launch.is_null() && (*(*run).launch).describe() {
-            hirsel_rt_kernel::run_stop::stop_static(b"DescribeCapability");
-        }
     }
 }
 
@@ -443,10 +427,10 @@ unsafe fn run_config(
 
 /// Contained (embedded) entry that never alters process-wide `SIGPIPE` and
 /// returns any run stop or host stop instead of calling `process::stop`.
-pub(crate) unsafe fn run_config_contained(
+#[unsafe(export_name = "hirsel_rt_process_run_contained")]
+unsafe fn run_config_contained(
     config: &Config,
     entry: Entry,
-    _generation: &crate::run_stop::Execution,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe { run_config_inner(config, entry, run_plain) }
@@ -494,7 +478,8 @@ unsafe fn run_config_inner(
 }
 
 /// Host admission keeps this exact configuration alive through helper retirement.
-pub(crate) unsafe fn run_pinned_root(
+#[unsafe(export_name = "hirsel_rt_process_run_pinned_root")]
+unsafe fn run_pinned_root(
     config: &Config,
     entry: Entry,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {

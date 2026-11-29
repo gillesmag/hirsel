@@ -269,7 +269,7 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
         // SAFETY: all configuration storage lives through this refused run.
         assert_eq!(
             unsafe { hirsel_core_run_with_foreign(&config, main, true) },
-            crate::process::NOT_STARTED
+            hirsel_rt_kernel::process::NOT_STARTED
         );
         assert!(String::from_utf8_lossy(&stderr).contains(&format!("host.foreign.{key}")));
         stderr.clear();

@@ -103,7 +103,7 @@ pub(crate) unsafe fn from_handle<'a>(handle: u64) -> &'a Env {
 
 unsafe fn env<'a>(context: *mut Context, grant: u64) -> &'a Env {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         from_handle(entry::hirsel_core_capability_handle(context, grant))
     }
 }

@@ -20,7 +20,7 @@ impl Fixture {
         directories: usize,
         root_limit: u64,
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
-        entry: crate::process::Entry,
+        entry: hirsel_rt_kernel::process::Entry,
     ) -> u8 {
         use std::os::unix::ffi::OsStrExt;
         let root = self.root.path().as_os_str().as_bytes();
@@ -35,7 +35,7 @@ impl Fixture {
         directory_ops: *const DirectoryOperations,
         root_limit: u64,
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
-        entry: crate::process::Entry,
+        entry: hirsel_rt_kernel::process::Entry,
     ) -> u8 {
         use std::os::unix::ffi::OsStrExt;
         let dirs: Vec<_> = directories

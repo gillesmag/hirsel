@@ -183,7 +183,7 @@ unsafe fn connect(
     bad_alpn: bool,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let prepared = {
             prepare(

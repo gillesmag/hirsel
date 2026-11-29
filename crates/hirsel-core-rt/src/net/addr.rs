@@ -176,7 +176,7 @@ pub unsafe extern "C" fn hirsel_core_net_denials(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let provider = &*crate::entry::hirsel_core_capability_provider(context, n);
         let run = (*host_file::files(context)).registry.run_grants();
         let handle = crate::entry::hirsel_core_capability_handle(context, n);
@@ -340,7 +340,7 @@ pub(crate) unsafe fn narrow(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let provider = *hirsel_core_capability_provider(context, n);
         let parent = hirsel_core_capability_handle(context, n);
         if !crate::provide::grant_live(&provider, parent) {

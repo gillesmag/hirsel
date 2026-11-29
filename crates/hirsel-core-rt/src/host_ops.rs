@@ -27,7 +27,7 @@ fn request(operation: u8, mode: u8, site: u64, buffer: Buffer) -> Request {
 pub(crate) unsafe fn refused(context: *mut Context, site: u64, errno: i32) -> Outcome {
     // SAFETY: the caller owns this task's entry and context.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         crate::tasks::before_provider_entry();
         if crate::tasks::check_cancel(context, site) != 0 {
             return Outcome::CANCELLED;
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn hirsel_core_stream_size(
 ) -> Outcome {
     // SAFETY: operands designate a valid entry or run-owned virtual grant.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let terminal = if handle & DYNAMIC_GRANT != 0 {
             let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
             else {
@@ -617,7 +617,7 @@ pub unsafe extern "C" fn hirsel_core_stream_is_terminal(
 ) -> hirsel_rt_kernel::provider::Outcome {
     // SAFETY: operands designate a valid entry or run-owned virtual grant.
     let terminal = unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         if handle & host_file::DYNAMIC_GRANT != 0 {
             let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
             else {

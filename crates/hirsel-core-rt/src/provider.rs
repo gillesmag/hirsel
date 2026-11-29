@@ -82,7 +82,7 @@ pub(crate) unsafe fn clock(
         if !crate::os::owns(&*provider) {
             return drive(context, provider, request, None);
         }
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         crate::tasks::before_provider_entry();
         #[cfg(test)]
         crate::os::probe::note_outside(crate::os::probe::WAIT, request, 0);
@@ -157,7 +157,7 @@ unsafe fn admit<const RETURNABLE: bool>(
 ) -> Option<Outcome> {
     // SAFETY: exclusively borrowed task context/request for this operation.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         crate::tasks::before_provider_entry();
         let site = (*request).site;
         let operation = (*request).operation;

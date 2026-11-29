@@ -153,7 +153,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         if net::served_socket(context, key).is_some_and(|p| !crate::provide::socket_live(&p, key)) {
             net::hirsel_core_socket_drop(context, key);
@@ -327,7 +327,7 @@ unsafe fn accept(
     bad_alpn: bool,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         // The record leaves first, so no path below declines the name.
         let record = (*files).tls_hellos.remove(&key);

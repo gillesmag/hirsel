@@ -106,10 +106,3 @@ pub(crate) unsafe fn format_cause_at(
         }
     }
 }
-
-/// PROG-3 not-started boundary: os_run takes (OsConfig*, parameter-name View*, Entry).
-/// It probes the Linux openat2 confinement once for the first declared Dir, before
-/// main, emits the named one-line refusal to stderr and returns 103 on setup refusal.
-/// No Dir parameter means no probe. Raw os_process_new retains the lower-level owner
-/// API and reports the same refusal as IoError; generated entries use os_run.
-pub use crate::process::NOT_STARTED;

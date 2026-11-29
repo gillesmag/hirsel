@@ -156,7 +156,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_quic_initial(
 ) -> Outcome {
     // SAFETY: forwarded from the checked call.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let dcid = crate::tls::bytes(&*dcid);
         if dcid.len() > 20 {
             return refusal(IssueError::Invalid);

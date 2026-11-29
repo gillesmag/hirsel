@@ -5,10 +5,7 @@ use std::sync::OnceLock;
 
 use hirsel_code::{Code, Loader, Refusal, Signature};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::{
-    process,
-    run_stop::{Execution, run_contained_worker},
-};
+use hirsel_core_rt::run_stop::{Execution, run_contained_worker};
 use hirsel_mod::{Backend, Entry, Fixup, Header, Import, Kind, Mask, NO_DESCRIPTOR, Span};
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::tasks::SchedulerProvider;
@@ -20,7 +17,7 @@ mod row_abi;
 /// A root entry as `run_contained_worker` calls it.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-struct Root(process::Entry);
+struct Root(hirsel_rt_kernel::process::Entry);
 // SAFETY: every law module whose entry has this digest is a root entry.
 unsafe impl Signature for Root {
     const DIGEST: ContentHash = ContentHash([7; 32]);
@@ -185,7 +182,7 @@ fn load<F: Signature>(bytes: &[u8]) -> Result<Code<F>, Refusal> {
 unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
 
 /// Run `entry` as the root of a contained execution on its own worker.
-fn run(execution: &Execution, entry: process::Entry) -> Result<u8, EndReason> {
+fn run(execution: &Execution, entry: hirsel_rt_kernel::process::Entry) -> Result<u8, EndReason> {
     let config = hirsel_rt_kernel::process::Config {
         launch: std::ptr::null(),
         describe_output: None,

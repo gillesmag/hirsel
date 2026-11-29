@@ -278,7 +278,7 @@ impl ContainedWorker {
         &mut self,
         execution: &Execution,
         config: &hirsel_rt_kernel::process::Config,
-        entry: crate::process::Entry,
+        entry: hirsel_rt_kernel::process::Entry,
     ) -> Result<u8, EndReason> {
         if let Some(reason) = execution.end_reason() {
             if let Some(close) = config.close_grants {
@@ -290,7 +290,7 @@ impl ContainedWorker {
         // SAFETY: the execution borrow covers the entire attachment.
         let _scope = unsafe { ExecutionScope::enter(execution) };
         // SAFETY: the caller pins every input and this worker owns the signal stack.
-        unsafe { crate::process::run_config_contained(config, entry, execution) }
+        unsafe { hirsel_rt_kernel::process::run_contained(config, entry) }
     }
 }
 
@@ -302,7 +302,7 @@ impl ContainedWorker {
 pub unsafe fn run_contained_worker(
     generation: &Execution,
     config: &hirsel_rt_kernel::process::Config,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
 ) -> Result<u8, EndReason> {
     struct WorkerConfig<'a>(&'a hirsel_rt_kernel::process::Config);
     // SAFETY: the caller provides a configuration for this dedicated worker.

@@ -198,7 +198,7 @@ pub unsafe extern "C" fn hirsel_core_secret_wrap(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let kek = resolve(context, kek);
         let secret = resolve(context, s);
         // A program that holds the KEK's bytes could open the blob itself,
@@ -234,7 +234,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let kek = resolve(context, kek);
         if !kek.policy.uses().permits(SecretUse::WRAP) {
             return key_error(KEY_DENIED);
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let key = resolve(context, key);
         let Some(alg) = SignAlg::from_case(alg) else {
             hirsel_rt_kernel::run_stop::stop_static(b"SignAlg")
@@ -369,7 +369,7 @@ unsafe fn secret_aead(
 ) -> Outcome {
     // SAFETY: the entry adapters pin the key and all four carriers.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let key = resolve(context, key);
         let Some(alg) = AeadAlg::from_case(alg) else {
             hirsel_rt_kernel::run_stop::stop_static(b"AeadAlg")

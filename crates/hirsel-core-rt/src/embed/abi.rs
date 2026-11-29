@@ -207,7 +207,7 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
     place: u64,
     foreign_waits: u64,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: crate::process::Entry,
+    entry: hirsel_rt_kernel::process::Entry,
 ) -> HirselStatus {
     // SAFETY: the emitter supplies these immutable static tables.
     unsafe {

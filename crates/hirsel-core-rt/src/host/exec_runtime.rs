@@ -296,7 +296,7 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
     site: u64,
 ) -> SpawnOutcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let text = |view: *const Buffer| std::str::from_utf8(crate::tls::bytes(&*view)).unwrap();
         let list = |view: *const Buffer| {
             let view = &*view;
@@ -474,7 +474,7 @@ pub unsafe extern "C" fn hirsel_core_exec_wait(
     unsafe {
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
         if let Some(value) = proc.cached {
-            crate::process::deny_describe_capability(context);
+            hirsel_rt_kernel::process::deny_describe_capability(context);
             crate::tasks::before_provider_entry();
             if crate::tasks::check_cancel(context, site) != 0 {
                 return Outcome::CANCELLED;
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn hirsel_core_exec_signal(
     unsafe {
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
         if proc.cached.is_some() {
-            crate::process::deny_describe_capability(context);
+            hirsel_rt_kernel::process::deny_describe_capability(context);
             crate::tasks::before_provider_entry();
             if crate::tasks::check_cancel(context, site) != 0 {
                 return Outcome::CANCELLED;

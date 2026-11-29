@@ -30,7 +30,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_tls13(
     site: u64,
 ) -> Outcome {
     // SAFETY: the checked caller owns the share and lends both operands.
-    unsafe { crate::process::deny_describe_capability(context) };
+    unsafe { hirsel_rt_kernel::process::deny_describe_capability(context) };
     let (peer, hello_hash) =
         unsafe { (crate::tls::bytes(&*peer), crate::tls::bytes(&*hello_hash)) };
     let Some((format, algorithm)) = traffic_profile(profile, suite) else {
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_dtls12(
     site: u64,
 ) -> Outcome {
     // SAFETY: the checked caller pins the shared byte carriers and owns the share.
-    unsafe { crate::process::deny_describe_capability(context) };
+    unsafe { hirsel_rt_kernel::process::deny_describe_capability(context) };
     let Some(algorithm) = tls_suite(suite) else {
         return before_issue(IssueError::Invalid);
     };

@@ -349,7 +349,7 @@ impl PackedPlace {
                     pool.admit_entry(
                         execution,
                         config,
-                        std::mem::transmute::<usize, hirsel_core_rt::process::Entry>(entry),
+                        std::mem::transmute::<usize, hirsel_rt_kernel::process::Entry>(entry),
                         move |worker, status| {
                             let status = self.instance.close(worker).and_then(|()| {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))

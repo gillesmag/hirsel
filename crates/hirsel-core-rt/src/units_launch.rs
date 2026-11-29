@@ -19,7 +19,7 @@ pub(crate) fn launch(
                 stderr_fd,
                 format!("not started: {error}\n").as_bytes(),
             );
-            crate::process::NOT_STARTED
+            hirsel_rt_kernel::process::NOT_STARTED
         }
     }
 }

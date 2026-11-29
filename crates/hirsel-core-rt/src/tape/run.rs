@@ -12,9 +12,10 @@ const PINNED_REPLAY: u64 = 3;
 use super::*;
 use crate::{
     entry::{self, OsConfig},
-    process::{self, Entry},
+    process,
 };
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_kernel::process::{Entry, NOT_STARTED};
 use hirsel_rt_kernel::{
     Context,
     abi_sites::SourceTable,
@@ -166,11 +167,7 @@ fn refused(run: &mut Run, error: OpenError) -> u8 {
     unsafe {
         crate::os::diagnostic(run.stderr, line.as_ptr(), line.len());
     }
-    run.stop = Some(if run.mode != 0 {
-        2
-    } else {
-        process::NOT_STARTED
-    });
+    run.stop = Some(if run.mode != 0 { 2 } else { NOT_STARTED });
     1
 }
 
@@ -211,11 +208,7 @@ fn stopped(run: &mut Run, message: impl std::fmt::Display) -> u8 {
     unsafe {
         crate::os::diagnostic(run.stderr, line.as_ptr(), line.len());
     }
-    run.stop = Some(if run.mode != 0 {
-        1
-    } else {
-        process::NOT_STARTED
-    });
+    run.stop = Some(if run.mode != 0 { 1 } else { NOT_STARTED });
     1
 }
 #[cfg(feature = "testing")]
@@ -641,7 +634,7 @@ unsafe fn run_recording<const UNITS: bool>(
             None => None,
             Some(id) => match entry::prepare_hex(id.as_os_str().as_bytes()) {
                 Ok(id) => Some(id),
-                Err(_) => return process::NOT_STARTED,
+                Err(_) => return NOT_STARTED,
             },
         };
         #[cfg(feature = "prof")]
@@ -740,7 +733,7 @@ unsafe fn run_taped(
             entry::duplicate_stream(input.stderr_fd, libc::STDERR_FILENO),
         ) {
             (Ok(out), Ok(err)) => Box::new(crate::os::OsProvider::from_streams(out, err)),
-            _ => return process::NOT_STARTED,
+            _ => return NOT_STARTED,
         };
         let stderr = sink.stderr_fd();
         let mut run = Run {
@@ -783,7 +776,7 @@ unsafe fn run_taped(
                 Ok(process) => Some(process),
                 Err(error) => {
                     entry::report_startup(error, run.stderr, names);
-                    return process::NOT_STARTED;
+                    return NOT_STARTED;
                 }
             }
         } else {

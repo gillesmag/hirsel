@@ -147,7 +147,7 @@ unsafe fn derive(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let secret = resolve(context, s);
         let Some(derivation) = derivation else {
             return INVALID;

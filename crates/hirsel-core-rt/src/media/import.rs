@@ -63,7 +63,7 @@ unsafe fn import(
     site: u64,
 ) -> Outcome {
     // SAFETY: the source owns one live holder and passes it exclusively.
-    unsafe { crate::process::deny_describe_capability(context) };
+    unsafe { hirsel_rt_kernel::process::deny_describe_capability(context) };
     let import = unsafe { secret::resolve(context, key) };
     let Some(authority) = import
         .policy

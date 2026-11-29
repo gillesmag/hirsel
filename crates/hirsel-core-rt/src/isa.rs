@@ -33,7 +33,7 @@ pub extern "C" fn hirsel_core_init_isa() {
                 "not started: this program requires an {} CPU",
                 X86_64_BASE.name
             );
-            std::process::exit(crate::process::NOT_STARTED.into());
+            std::process::exit(hirsel_rt_kernel::process::NOT_STARTED.into());
         };
         hirsel_core_isa_level.store(level, Ordering::Relaxed);
     });

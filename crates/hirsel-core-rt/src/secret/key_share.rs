@@ -73,7 +73,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
 ) -> Outcome {
     // SAFETY: forwarded from the checked call.
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let group = Group::from_case(group).expect("a checked Group");
         let spare = (*public).capacity - (*public).len;
         if spare < group.public_len() {

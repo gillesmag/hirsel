@@ -970,7 +970,7 @@ pub unsafe extern "C" fn hirsel_core_host_send_secret(
     site: u64,
 ) -> Outcome {
     unsafe {
-        crate::process::deny_describe_capability(context);
+        hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         let words = |b: &Buffer| -> &[u64] {
             if b.len == 0 {

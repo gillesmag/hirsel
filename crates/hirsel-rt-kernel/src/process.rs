@@ -100,6 +100,52 @@ pub fn uncontained_stop(reason: crate::run_stop::Stop) -> ! {
 }
 
 use crate::{cause::Cause, provider::Provider};
+
+/// A generated entry thunk: it runs main and all its cleanup before returning.
+pub type Entry = unsafe extern "C" fn(*mut crate::Context, *const Config, *mut MainResult) -> u8;
+
+/// PROG-3 not-started boundary: os_run takes (OsConfig*, parameter-name View*, Entry).
+/// It probes the Linux openat2 confinement once for the first declared Dir, before
+/// main, emits the named one-line refusal to stderr and returns 103 on setup refusal.
+/// No Dir parameter means no probe. Raw os_process_new retains the lower-level owner
+/// API and reports the same refusal as IoError; generated entries use os_run.
+pub const NOT_STARTED: u8 = 103;
+
+unsafe extern "Rust" {
+    /// Run a contained (embedded) entry. It never alters process-wide
+    /// `SIGPIPE` and returns any run stop or host stop instead of stopping
+    /// the process.
+    /// # Safety
+    /// The caller pinned `config` and `entry` and entered the execution's scope.
+    #[link_name = "hirsel_rt_process_run_contained"]
+    pub unsafe fn run_contained(
+        config: &Config,
+        entry: Entry,
+    ) -> Result<u8, crate::run_stop::EndReason>;
+    /// Run a unit root whose host admission keeps this exact configuration
+    /// alive through helper retirement.
+    /// # Safety
+    /// As `run_contained`.
+    #[link_name = "hirsel_rt_process_run_pinned_root"]
+    pub unsafe fn run_pinned_root(
+        config: &Config,
+        entry: Entry,
+    ) -> Result<u8, crate::run_stop::EndReason>;
+}
+
+/// # Safety
+/// Context/config remain pinned for the run.
+#[inline(always)]
+pub unsafe fn deny_describe_capability(context: *const crate::Context) {
+    // SAFETY: the launch owner pins Config and its immutable metadata.
+    unsafe {
+        let run = (*context).run;
+        if !run.is_null() && !(*run).launch.is_null() && (*(*run).launch).describe() {
+            crate::run_stop::stop_static(b"DescribeCapability");
+        }
+    }
+}
+
 /// Host configuration and grant operands, all pinned for the run. Missing
 /// required grants are refused by the named OS entry before calling run (CAP-4).
 #[repr(C)]
