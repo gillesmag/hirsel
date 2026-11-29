@@ -92,17 +92,8 @@ impl TlsAcceptRequest {
 
     /// The index of `protocol` in the server's list.
     pub(crate) unsafe fn index_of(&self, protocol: &[u8]) -> Option<u64> {
-        let mut encoded = unsafe { view_bytes(&self.alpn) };
-        let mut index = 0;
-        while let Some((&len, tail)) = encoded.split_first() {
-            let (entry, rest) = tail.split_at(usize::from(len));
-            if entry == protocol {
-                return Some(index);
-            }
-            encoded = rest;
-            index += 1;
-        }
-        None
+        crate::tls::alpn_index(unsafe { view_bytes(&self.alpn) }, protocol)
+            .map(|index| index as u64)
     }
 }
 
@@ -353,7 +344,11 @@ unsafe fn accept(
         if !tls::valid_chain(&entries) {
             return refuse(context, key, tls_failure(7, 0));
         }
-        let Some(protocols) = protocols(view_bytes(&alpn)).filter(|_| !bad_alpn) else {
+        let limit = (*files).registry.run_grants().tls_settings.alpn_count;
+        let Some(protocols) = (!bad_alpn)
+            .then(|| crate::tls::protocols(view_bytes(&alpn), limit))
+            .flatten()
+        else {
             return refuse(context, key, tls_failure(2, 0));
         };
         #[cfg(feature = "record")]
@@ -430,19 +425,6 @@ unsafe fn accept(
     }
 }
 
-fn protocols(mut encoded: &[u8]) -> Option<Vec<Vec<u8>>> {
-    let mut offered = Vec::new();
-    while let Some((&len, tail)) = encoded.split_first() {
-        let (protocol, rest) = tail.split_at_checked(usize::from(len))?;
-        if offered.len() == 16 {
-            return None;
-        }
-        offered.push(protocol.to_vec());
-        encoded = rest;
-    }
-    tls::valid_protocols(&offered).then_some(offered)
-}
-
 /// FORM operand bridge: `chain` is a `List[Bytes]` and `alpn` a
 /// `List[String]`. On success `written` is the chosen index plus one, or 0.
 /// # Safety
@@ -476,21 +458,14 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             packed.extend_from_slice(&len.to_le_bytes());
             packed.extend_from_slice(der);
         }
-        let mut encoded = [0; 16 * 256];
-        let mut len = 0;
-        let mut bad_alpn = (*alpn).len > 16;
-        if !bad_alpn {
-            for i in 0..(*alpn).len {
-                let protocol = entry(alpn, i);
-                if protocol.is_empty() || protocol.len() > 255 {
-                    bad_alpn = true;
-                    break;
-                }
-                encoded[len] = protocol.len() as u8;
-                encoded[len + 1..len + 1 + protocol.len()].copy_from_slice(protocol);
-                len += 1 + protocol.len();
-            }
-        }
+        let limit = (*(*context).host_files)
+            .registry
+            .run_grants()
+            .tls_settings
+            .alpn_count;
+        let encoded = crate::tls::encode_alpn(&*alpn, limit);
+        let bad_alpn = encoded.is_none();
+        let encoded = encoded.as_deref().unwrap_or_default();
         let mut chosen = u64::MAX;
         let mut outcome = accept(
             context,
@@ -502,7 +477,7 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             secret,
             View {
                 data: encoded.as_ptr(),
-                len,
+                len: encoded.len(),
             },
             &mut chosen,
             [until_kind as u64, clock, deadline_ns, site],

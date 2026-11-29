@@ -33,6 +33,7 @@ pub(super) struct NetworkSettings {
     turn: TurnPlan,
     completions: Option<u32>,
     imds_ttl_s: u32,
+    pub(super) tls: crate::tls::Settings,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +85,7 @@ impl NetworkSettings {
         turn: TurnPlan::DEFAULT,
         completions: None,
         imds_ttl_s: IMDS_TTL_S,
+        tls: crate::tls::Settings::DEFAULT,
     };
 
     pub(super) fn read(bytes: &[u8]) -> Result<Self, SettingsRefusal> {
@@ -110,14 +112,21 @@ impl NetworkSettings {
             1,
             IMDS_TTL_S,
         )?;
+        let tls = settings
+            .tls
+            .map(|settings| crate::tls::Settings::bind(settings, check))
+            .transpose()?
+            .unwrap_or_default();
         let Some(net) = settings.net else {
             return Ok(Self {
                 imds_ttl_s,
+                tls,
                 ..Self::DEFAULT
             });
         };
         Ok(Self {
             imds_ttl_s,
+            tls,
             turn: TurnPlan {
                 udp_batch: check(
                     "host.net.udp_batch",

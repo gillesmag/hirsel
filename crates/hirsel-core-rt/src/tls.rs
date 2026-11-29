@@ -28,7 +28,7 @@ pub(crate) struct HandshakeState {
     pin: TlsTrust,
     pub name: Option<Name>,
     pub roots: Option<Arc<rustls::RootCertStore>>,
-    pub cache: *mut crate::os_tls::LazyCache,
+    pub run: *const crate::host_file::RunGrants,
     pub alpn: Vec<Vec<u8>>,
     pub cacheable: bool,
     pub stream: Option<crate::os_tls::Stream>,
@@ -79,17 +79,49 @@ impl TlsRequest {
     }
 }
 
-fn protocols(mut encoded: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub(crate) fn protocols(mut encoded: &[u8], limit: usize) -> Option<Vec<Vec<u8>>> {
     let mut offered = Vec::new();
     while let Some((&len, tail)) = encoded.split_first() {
-        let (protocol, rest) = tail.split_at_checked(usize::from(len))?;
-        if offered.len() == 16 {
+        if offered.len() == limit {
             return None;
         }
+        let (protocol, rest) = tail.split_at_checked(usize::from(len))?;
         offered.push(protocol.to_vec());
         encoded = rest;
     }
-    tls::valid_protocols(&offered).then_some(offered)
+    tls::valid_protocols(&offered, limit).then_some(offered)
+}
+
+/// The FORM bridges pass a length-prefixed view to provider and tape calls.
+/// The consuming entry applies the bound with the rest of its checks.
+pub(crate) unsafe fn encode_alpn(alpn: &Buffer, limit: usize) -> Option<Vec<u8>> {
+    if alpn.len > limit {
+        return None;
+    }
+    let mut encoded = Vec::new();
+    for i in 0..alpn.len {
+        // SAFETY: the bridge caller pins the list and its string carriers.
+        let entry = unsafe { bytes(&*alpn.data.cast::<Buffer>().add(i)) };
+        if !(1..=tls::ALPN_NAME_MAX).contains(&entry.len()) {
+            return None;
+        }
+        encoded.push(entry.len() as u8);
+        encoded.extend_from_slice(entry);
+    }
+    Some(encoded)
+}
+
+pub(crate) fn alpn_index(mut encoded: &[u8], chosen: &[u8]) -> Option<usize> {
+    let mut index = 0;
+    while let Some((&len, tail)) = encoded.split_first() {
+        let (entry, rest) = tail.split_at(usize::from(len));
+        if entry == chosen {
+            return Some(index);
+        }
+        encoded = rest;
+        index += 1;
+    }
+    None
 }
 
 /// # Safety
@@ -184,10 +216,10 @@ unsafe fn connect(
                 net::hirsel_core_socket_drop(context, key);
                 return CANCELLED;
             }
-            let cache = { (*state.cache).get().system.clone() };
+            let cache = crate::os_tls::Cache::run(&*state.run);
             // The first System call can read files. Load them on the caller's
             // stack, outside the scheduler's socket callback and registry lock.
-            match cache.get_or_init(crate::host::trust::system_roots) {
+            match cache.system.get_or_init(crate::host::trust::system_roots) {
                 Ok(roots) => state.roots = Some(roots.clone()),
                 Err(code) => {
                     net::hirsel_core_socket_drop(context, key);
@@ -319,22 +351,19 @@ unsafe fn prepare(
         if bad_alpn {
             return Err(tls_failure(2, 0));
         }
-        let alpn = protocols(view_bytes(&alpn)).ok_or_else(|| tls_failure(2, 0))?;
+        let run = (*files).registry.run_grants();
+        let alpn = protocols(view_bytes(&alpn), run.tls_settings.alpn_count)
+            .ok_or_else(|| tls_failure(2, 0))?;
         let pem = if trust == 1 { bytes(roots) } else { &[] };
-        let cacheable = pem.len() <= crate::os_tls::CACHED_PEM_BYTES;
-        let cache = &raw mut (*files).tls_cache;
-        let cached = if trust == 1 && cacheable {
-            (*cache)
-                .existing()
-                .and_then(|cache| cache.custom_roots(pem))
-        } else {
-            None
-        };
-        let (pin, store, remember) = match cached {
-            Some((pin, store)) => (pin, Some(store), false),
+        let cached = (trust == 1)
+            .then(|| crate::os_tls::Cache::existing(run))
+            .flatten()
+            .and_then(|cache| cache.custom_roots(pem));
+        let (pin, mut store, mut cacheable) = match cached {
+            Some((pin, store)) => (pin, Some(store), true),
             None => {
                 let (pin, store) = tls::trust(trust, pem).ok_or_else(|| tls_failure(3, 0))?;
-                (pin, store.map(Arc::new), cacheable)
+                (pin, store.map(Arc::new), trust == 0)
             }
         };
         #[cfg(feature = "record")]
@@ -354,8 +383,8 @@ unsafe fn prepare(
         ) {
             return Err(DENIED);
         }
-        if remember && let Some(store) = &store {
-            (*cache).get().remember_roots(pem, pin, store.clone());
+        if !cacheable && let Some(store) = &mut store {
+            cacheable = crate::os_tls::Cache::run(run).remember_roots(pem, pin, store);
         }
         Ok((
             address,
@@ -364,7 +393,7 @@ unsafe fn prepare(
                 pin,
                 name: Some(name),
                 roots: store,
-                cache,
+                run,
                 alpn,
                 cacheable,
                 stream: None,
@@ -412,28 +441,15 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
         } else {
             *roots
         };
-        let mut encoded = [0; 16 * 256];
-        let mut len = 0;
-        let mut bad_alpn = (*alpn).len > 16;
-        let mut offered: [&[u8]; 16] = [&[]; 16];
-        if !bad_alpn {
-            for (i, offered) in offered.iter_mut().enumerate().take((*alpn).len) {
-                let entry = bytes(&*(*alpn).data.cast::<Buffer>().add(i));
-                *offered = entry;
-                if entry.is_empty() || entry.len() > 255 {
-                    bad_alpn = true;
-                    break;
-                }
-                encoded[len] = entry.len() as u8;
-                encoded[len + 1..len + 1 + entry.len()].copy_from_slice(entry);
-                len += 1 + entry.len();
-            }
-        }
+        let settings = (*(*context).host_files).registry.run_grants().tls_settings;
+        let encoded = encode_alpn(&*alpn, settings.alpn_count);
+        let bad_alpn = encoded.is_none();
+        let encoded = encoded.as_deref().unwrap_or_default();
         let alpn = View {
             data: encoded.as_ptr(),
-            len,
+            len: encoded.len(),
         };
-        let mut protocol = [0u8; 255];
+        let mut protocol = [0u8; tls::ALPN_NAME_MAX];
         let mut protocol_out = Buffer {
             data: protocol.as_mut_ptr(),
             len: 0,
@@ -461,8 +477,7 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
             peer = tls::peer_words(digest);
             if protocol_out.len != 0 {
                 let chosen = &protocol[..protocol_out.len];
-                outcome.written =
-                    offered.iter().position(|entry| *entry == chosen).unwrap() as u64 + 1;
+                outcome.written = alpn_index(encoded, chosen).unwrap() as u64 + 1;
             }
         }
         ConnectOutcome { outcome, peer }

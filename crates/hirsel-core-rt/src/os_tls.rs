@@ -1,4 +1,5 @@
 //! The OS provider's TLS sessions. Socket reads and writes never block.
+mod cache;
 mod gcm;
 pub(crate) mod packet_cipher;
 pub(crate) mod platform;
@@ -11,136 +12,30 @@ use crate::{
     os_net,
     provider::*,
 };
-use hirsel_core_net::{Name, TlsTrust, scram::Binding};
+use hirsel_core_net::{
+    Name,
+    scram::Binding,
+    tls::{HEADER, MAX_WIRE, RECORD, Settings},
+};
 use hirsel_rt_kernel::provider::*;
-pub(crate) use records::{Opened, OwnedRecords};
 #[cfg(test)]
-pub(crate) use records::{TX_RECORDS, TX_TEST_LIMIT};
+pub(crate) use records::TX_TEST_LIMIT;
+pub(crate) use records::{Opened, OwnedRecords};
 use rustls::{
-    CertificateError, ClientConfig, ProtocolVersion, RootCertStore,
-    client::{Resumption, Tls12Resumption, UnbufferedClientConnection},
+    CertificateError, ClientConfig, ProtocolVersion, client::UnbufferedClientConnection,
     pki_types::ServerName,
 };
 use std::{
-    collections::VecDeque,
     io::{self, Read, Write},
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
-const RECORD: usize = 16 * 1024;
-const HEADER: usize = 5;
-const MAX_PAYLOAD: usize = RECORD + 2048;
-const MAX_WIRE: usize = HEADER + MAX_PAYLOAD;
-/// The shared slot size: one send batch of whole records, or one receive.
-const BULK: usize = records::TX_SLOT;
-/// Released bulk slots each thread keeps for its next sends and receives.
+const MAX_PAYLOAD: usize = MAX_WIRE - HEADER;
+/// The default transmit slot also sizes the stock receive slots.
+const BULK: usize = Settings::DEFAULT.committed_ciphertext;
 const FREE_BULK: usize = 2;
-const CACHED_ROOT_BUNDLES: usize = 16;
-const CACHED_CLIENT_CONFIGS: usize = 16;
-const TICKETS_PER_CONFIG: usize = 64;
-pub(crate) const CACHED_PEM_BYTES: usize = 64 * 1024;
 
-struct TrustedRoots {
-    pem: Box<[u8]>,
-    pin: TlsTrust,
-    store: Arc<RootCertStore>,
-}
-
-/// Only TLS callers install the cache and its destructor. The ordinary
-/// socket and run cleanup paths know only the owner trait.
-#[derive(Default)]
-pub(crate) struct LazyCache(Option<Box<dyn CacheOwner>>);
-
-trait CacheOwner: Send {
-    fn cache(&mut self) -> &mut Cache;
-}
-
-impl CacheOwner for Cache {
-    fn cache(&mut self) -> &mut Cache {
-        self
-    }
-}
-
-impl LazyCache {
-    pub(crate) fn existing(&mut self) -> Option<&mut Cache> {
-        self.0.as_mut().map(|owner| owner.cache())
-    }
-
-    pub(crate) fn get(&mut self) -> &mut Cache {
-        self.0
-            .get_or_insert_with(|| Box::new(Cache::default()))
-            .cache()
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Cache {
-    pub system: Arc<OnceLock<Result<Arc<RootCertStore>, i32>>>,
-    custom_roots: VecDeque<TrustedRoots>,
-    clients: VecDeque<(Arc<RootCertStore>, Arc<ClientConfig>)>,
-}
-
-impl Cache {
-    pub(crate) fn custom_roots(&self, pem: &[u8]) -> Option<(TlsTrust, Arc<RootCertStore>)> {
-        self.custom_roots
-            .iter()
-            .find(|roots| &*roots.pem == pem)
-            .map(|roots| (roots.pin, roots.store.clone()))
-    }
-
-    pub(crate) fn remember_roots(&mut self, pem: &[u8], pin: TlsTrust, store: Arc<RootCertStore>) {
-        if self.custom_roots.len() == CACHED_ROOT_BUNDLES {
-            self.custom_roots.pop_front();
-        }
-        self.custom_roots.push_back(TrustedRoots {
-            pem: pem.into(),
-            pin,
-            store,
-        });
-    }
-
-    pub(crate) fn client_config(
-        &mut self,
-        roots: Arc<RootCertStore>,
-        alpn: Vec<Vec<u8>>,
-        cacheable: bool,
-    ) -> Result<Arc<ClientConfig>, Outcome> {
-        if cacheable
-            && let Some((_, config)) = self
-                .clients
-                .iter()
-                .find(|(store, config)| Arc::ptr_eq(store, &roots) && config.alpn_protocols == alpn)
-        {
-            return Ok(config.clone());
-        }
-        let mut config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(protocol_error)?
-                .with_root_certificates(roots.clone())
-                .with_no_client_auth();
-        #[cfg(all(test, target_vendor = "apple"))]
-        if let Some(now) = platform::test_trust().and_then(|test| test.now) {
-            config.time_provider = Arc::new(platform::ProviderClock { now: Some(now) });
-        }
-        config.resumption = if cacheable {
-            Resumption::in_memory_sessions(TICKETS_PER_CONFIG)
-                .tls12_resumption(Tls12Resumption::Disabled)
-        } else {
-            Resumption::disabled()
-        };
-        config.alpn_protocols = alpn;
-        config.enable_secret_extraction = true;
-        let config = Arc::new(config);
-        if cacheable {
-            if self.clients.len() == CACHED_CLIENT_CONFIGS {
-                self.clients.pop_front();
-            }
-            self.clients.push_back((roots, config.clone()));
-        }
-        Ok(config)
-    }
-}
+pub(crate) use cache::Cache;
 
 pub(crate) enum Handshake {
     Done,
@@ -152,22 +47,32 @@ pub(crate) struct Stream {
     trust: Option<platform::Job>,
     tls: rustls_stream::RustlsStream,
     verifier: Option<Arc<platform::Deferred>>,
+    tx_capacity: usize,
 }
 
 impl Stream {
-    pub(crate) fn new(name: Name, config: Arc<ClientConfig>) -> Result<Self, Outcome> {
-        Self::with_config(name, config, None)
+    pub(crate) fn new(
+        name: Name,
+        config: Arc<ClientConfig>,
+        tx_capacity: usize,
+    ) -> Result<Self, Outcome> {
+        Self::with_config(name, config, None, tx_capacity)
     }
 
-    pub(crate) fn platform(name: Name, alpn: Vec<Vec<u8>>) -> Result<Self, Outcome> {
+    pub(crate) fn platform(
+        name: Name,
+        alpn: Vec<Vec<u8>>,
+        tx_capacity: usize,
+    ) -> Result<Self, Outcome> {
         let (config, verifier) = platform::configure(alpn)?;
-        Self::with_config(name, config, Some(verifier))
+        Self::with_config(name, config, Some(verifier), tx_capacity)
     }
 
     fn with_config(
         name: Name,
         config: Arc<ClientConfig>,
         verifier: Option<Arc<platform::Deferred>>,
+        tx_capacity: usize,
     ) -> Result<Self, Outcome> {
         let server_name = match &name {
             Name::Ip(ip) => ServerName::from(*ip),
@@ -181,6 +86,7 @@ impl Stream {
             tls: rustls_stream::RustlsStream::new(connection),
             verifier,
             trust: None,
+            tx_capacity,
         })
     }
 
@@ -231,7 +137,12 @@ impl Stream {
                     .connection
                     .dangerous_into_kernel_connection()
                     .map_err(protocol_error)?;
-                Box::new(records::Records::new(secrets, kernel, self.tls.rx)?)
+                Box::new(records::Records::new(
+                    secrets,
+                    kernel,
+                    self.tls.rx,
+                    self.tx_capacity,
+                )?)
             } else {
                 Box::new(self.tls)
             };
@@ -270,6 +181,7 @@ pub(crate) fn inspect_test_slot(address: usize, inspect: impl FnOnce(Option<&[u8
 /// an idle connection keeps no slot bytes.
 struct Slot {
     bytes: Box<[u8]>,
+    lazy_capacity: Option<usize>,
     start: usize,
     end: usize,
     /// The furthest a socket read wrote. Compaction and in-place decryption
@@ -281,6 +193,7 @@ impl Slot {
     fn new(capacity: usize) -> Self {
         Self {
             bytes: vec![0; capacity].into_boxed_slice(),
+            lazy_capacity: None,
             start: 0,
             end: 0,
             rx_written: 0,
@@ -288,34 +201,45 @@ impl Slot {
     }
 
     fn bulk() -> Self {
-        Self::new(0)
+        Self::lazy(BULK)
+    }
+
+    fn lazy(capacity: usize) -> Self {
+        let mut slot = Self::new(0);
+        slot.lazy_capacity = Some(capacity);
+        slot
     }
 
     fn acquire(&mut self) {
         if self.bytes.is_empty() {
-            self.bytes = FREE
-                .with_borrow_mut(Vec::pop)
-                .unwrap_or_else(|| vec![0; BULK].into_boxed_slice());
+            let capacity = self.lazy_capacity.unwrap();
+            self.bytes = (capacity == BULK)
+                .then(|| FREE.with_borrow_mut(Vec::pop))
+                .flatten()
+                .unwrap_or_else(|| vec![0; capacity].into_boxed_slice());
         }
     }
 
-    /// Scrubs bytes written on receive before returning an empty bulk slot.
+    /// Scrubs bytes written on receive before returning an empty lazy slot.
     fn release(&mut self) {
-        if self.start == self.end && self.bytes.len() == BULK {
-            if self.rx_written != 0 {
-                zeroize::zeroize_bytes(&mut self.bytes[..self.rx_written]);
-                self.rx_written = 0;
-            }
-            let bytes = std::mem::take(&mut self.bytes);
+        if self.start != self.end || self.lazy_capacity.is_none() || self.bytes.is_empty() {
+            return;
+        }
+        if self.rx_written != 0 {
+            zeroize::zeroize_bytes(&mut self.bytes[..self.rx_written]);
+            self.rx_written = 0;
+        }
+        let bytes = std::mem::take(&mut self.bytes);
+        if bytes.len() == BULK {
             let _ = FREE.try_with(|free| {
                 let mut free = free.borrow_mut();
                 if free.len() < FREE_BULK {
                     free.push(bytes);
                 }
             });
-            self.start = 0;
-            self.end = 0;
         }
+        self.start = 0;
+        self.end = 0;
     }
 
     fn consume(&mut self, n: usize) {

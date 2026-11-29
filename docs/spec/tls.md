@@ -24,7 +24,9 @@ These are the defaults for the profile. TLS-7 gives the endpoint override syntax
 
 | Setting | Default |
 | --- | --- |
-| ALPN entry limit | 16 |
+| [`host.tls.alpn_count`](../operator-settings.md#host-tls-alpn-count) | 16 |
+| [`host.tls.ticket_cache`](../operator-settings.md#host-tls-ticket-cache) | 16 MiB |
+| [`host.tls.committed_ciphertext`](../operator-settings.md#host-tls-committed-ciphertext) | 262,560 bytes |
 | SCRAM iteration floor and ceiling | 4,096 and 1,000,000 |
 | Credential reply and web identity token size limit | 64 KiB |
 | IMDS address and port | `169.254.169.254:80` |
@@ -85,13 +87,22 @@ pub fn connect(n: Net, take s: Socket, name: String, trust: Trust, alpn: List[St
   certificate failure.
 - **ALPN.** `alpn` offers the entries in order of preference under RFC 7301 §3.1.
   Each entry is 1 to 255 bytes (RFC 7301 §3.1), no entry appears twice, and the list
-  holds at most the ALPN entry limit of entries. An empty list offers none.
+  holds at most [`host.tls.alpn_count`](../operator-settings.md#host-tls-alpn-count)
+  entries. The native host binds that limit when the run opens. An empty list offers none.
   `Handshake.protocol` is the selected entry's zero-based index, or `None`.
 - **Peer.** `Handshake.peer` is the observed leaf certificate digest: SHA-256 over
   the DER, split into four big-endian `u64` words. The chain itself is never returned.
 - **Resumption.** The OS provider may resume TLS 1.3 using an in-memory ticket from this
-  run for the same verification name, trust configuration and ordered ALPN offer. It
-  limits the retained configurations and tickets. A resumed server proves possession of
+  run for the same verification name, trust configuration and ordered ALPN offer.
+  A run shares one [`host.tls.ticket_cache`](../operator-settings.md#host-tls-ticket-cache)
+  byte reservation among its units. Retaining a custom trust bundle, client
+  configuration or unused ticket charges the reservation before insertion. Taking a
+  ticket removes it and refunds its charge. If an insertion would exceed the
+  reservation, the provider counts the refusal and discards the new cache entry.
+  With `HIRSEL_XSTATS` enabled, the provider reports `tls_cache_refused` when the
+  run releases its cache.
+  The connection can perform a full handshake using its own configuration. The
+  native system trust snapshot is loaded independently of the cache. A resumed server proves possession of
   the resumption secret. The provider uses the originally verified leaf for the leaf certificate
   digest and channel binding. A server that declines the ticket completes a full
   handshake with the usual certificate checks. TLS 1.2 always uses a full handshake.
@@ -155,8 +166,12 @@ The halves from `tls.connect` are ordinary halves. The rules of
   send, and before `close_notify`. `Ok(n)` means `n` bytes are committed. If the deadline
   passes or cancellation arrives after some bytes were committed, the send returns
   `Ok(n)`. If it committed zero bytes, it returns `TimedOut` or `Aborted`. The session
-  holds at most the connection's slot cap of committed ciphertext beyond what the
-  socket has accepted. A send that commits its entire input waits for its final
+  holds committed ciphertext in at most one backed connection slot, bounded by
+  [`host.tls.committed_ciphertext`](../operator-settings.md#host-tls-committed-ciphertext).
+  The zero-copy path keeps the slot while the kernel can still read it, including
+  after socket acceptance. It can seal into the slot's unused suffix after the
+  preceding send reaches the socket. If the suffix is too small, it waits for the
+  kernel to release the slot before sealing more. A send that commits its entire input waits for its final
   ciphertext to reach the socket, subject to the deadline and cancellation rules
   above. A later send flushes committed ciphertext before processing its own input.
   Drop makes the nonblocking attempt below. The caller advances its plaintext input

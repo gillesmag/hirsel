@@ -1,6 +1,6 @@
 use super::packet_cipher::PacketCipher;
 use super::*;
-use hirsel_core_net::{TxSlot, TxState, secret_aead::AeadAlg};
+use hirsel_core_net::{TxSlot, TxState, secret_aead::AeadAlg, tls::CONTROL_HEADROOM};
 #[cfg(all(test, target_arch = "x86_64"))]
 use ring::aead::{self, Aad, LessSafeKey, UnboundKey};
 use rustls::{
@@ -18,12 +18,11 @@ const APPLICATION: u8 = 23;
 const NEW_SESSION_TICKET: u8 = 4;
 const KEY_UPDATE: u8 = 24;
 const TAG: usize = 16;
-const WIRE: usize = HEADER + RECORD + 1 + TAG;
 const MAX_CIPHERTEXT: usize = RECORD + 256;
-pub(crate) const TX_RECORDS: usize = 16;
-const CONTROL_HEADROOM: usize = 64;
-pub(super) const TX_SLOT: usize = TX_RECORDS * WIRE + CONTROL_HEADROOM;
 const CONTROL_LIMIT: u8 = 32;
+const CONTROL_OVERHEAD: usize = HEADER + 1 + TAG;
+const KEY_UPDATE_WIRE: usize = CONTROL_OVERHEAD + 5;
+const ALERT_WIRE: usize = CONTROL_OVERHEAD + 2;
 const HANDSHAKE_HEADER: usize = 4;
 const MAX_HANDSHAKE: usize = 0xffff;
 
@@ -308,54 +307,51 @@ impl OwnedRecords {
     }
 }
 
-/// Sealed records on their way to the socket. Records seal straight into
-/// the bytes they are sent from: a bulk slot written with `send(2)`, or,
-/// when the socket's io_uring ring sends zero-copy, a ring transmit slot. A
-/// stream picks the zero-copy path while it has nothing queued, and keeps it
-/// until it is drained again, so the two never interleave on the wire.
+/// One transmit slot. A zero-copy slot keeps its sent prefix until the ring
+/// releases it. Only its unused suffix may be sealed while the kernel reads.
 struct Tx {
+    capacity: usize,
     plain: Slot,
     zc: Option<ZcTx>,
 }
 
-/// Zero-copy transmit: one slot in the kernel (`flight`) while the next
-/// batch seals into another (`filling`), so sealing overlaps the send.
 struct ZcTx {
     poller: Arc<hirsel_core_net::Poller>,
     tag: u64,
-    filling: Option<TxSlot>,
-    end: usize,
-    flight: Option<Flight>,
-}
-
-struct Flight {
-    slot: TxSlot,
+    slot: Option<TxSlot>,
     sent: usize,
+    submitted: usize,
     end: usize,
 }
 
 impl Tx {
-    fn idle(&self) -> bool {
-        self.plain.start == self.plain.end
-            && self
-                .zc
-                .as_ref()
-                .is_none_or(|zc| zc.flight.is_none() && zc.end == 0)
-    }
-
-    /// Choose the send path for the next bytes. Only an idle stream changes
-    /// path, so queued bytes always leave before later ones.
-    fn choose(&mut self, zc: ZeroCopy) {
-        if !self.idle() {
+    fn choose(&mut self, target: ZeroCopy) {
+        if self.plain.start != self.plain.end
+            || self.zc.as_ref().is_some_and(|zc| zc.slot.is_some())
+        {
             return;
         }
-        self.zc = zc.map(|(poller, tag)| ZcTx {
+        self.plain.release();
+        self.zc = target.map(|(poller, tag)| ZcTx {
             poller,
             tag,
-            filling: None,
+            slot: None,
+            sent: 0,
+            submitted: 0,
             end: 0,
-            flight: None,
         });
+    }
+
+    fn end(&self) -> usize {
+        self.zc.as_ref().map_or(self.plain.end, |zc| zc.end)
+    }
+
+    fn fits(&self, wire: usize) -> bool {
+        self.end() + wire <= self.capacity - CONTROL_HEADROOM
+    }
+
+    fn fits_update(&self) -> bool {
+        self.end() + KEY_UPDATE_WIRE + ALERT_WIRE <= self.capacity
     }
 
     fn seal(&mut self, key: &mut TrafficKey, kind: u8, input: &[u8]) -> Result<(), Outcome> {
@@ -363,96 +359,99 @@ impl Tx {
         let Some(zc) = &mut self.zc else {
             return key.seal(&mut self.plain, kind, input);
         };
-        if zc.filling.is_none() {
-            zc.filling = Some(
+        if zc.slot.is_none() {
+            zc.slot = Some(
                 zc.poller
-                    .tx_slot(TX_SLOT)
+                    .tx_slot(self.capacity)
                     .ok_or_else(|| transport(io::Error::from_raw_os_error(libc::ENOBUFS)))?,
             );
         }
-        let bytes = zc.filling.as_mut().unwrap().bytes();
-        key.seal_into(&mut bytes[zc.end..zc.end + wire], kind, input)?;
+        let bytes = zc.slot.as_mut().unwrap().unsubmitted(zc.end);
+        key.seal_into(&mut bytes[..wire], kind, input)?;
         zc.end += wire;
         Ok(())
     }
 
-    /// Move queued bytes on. Zero-copy: account the flight's answer, resend
-    /// what it left, and submit the filled slot once the flight is done.
-    fn pump(&mut self, socket: &mut SocketIo) -> io::Result<()> {
+    /// True once all sealed bytes have reached the socket. A returned zero-copy
+    /// flight still occupies its slot until the last notification.
+    fn flush(&mut self, socket: &mut SocketIo) -> io::Result<bool> {
         let Some(zc) = &mut self.zc else {
-            self.plain.flush(socket)?;
-            return Ok(());
+            return self.plain.flush(socket);
         };
+        let Some(slot) = &mut zc.slot else {
+            return Ok(true);
+        };
+        let mut retried = false;
         loop {
-            if let Some(flight) = &mut zc.flight {
-                match flight.slot.state() {
-                    TxState::Sending | TxState::Filling => return Ok(()),
-                    // An abandoned send's cancel (`cancel_send`) leaves the
-                    // rest of its slot for the next send, which resumes it.
+            if zc.sent < zc.submitted {
+                match slot.state() {
+                    TxState::Sending | TxState::Filling => return Ok(false),
                     TxState::Sent(error)
                         if [-libc::ECANCELED, -libc::EINTR, -libc::EAGAIN].contains(&error) =>
                     {
-                        return flight.slot.send(zc.tag, flight.sent..flight.end);
+                        // Cancel leaves the unsent suffix for the next send.
+                        // A synchronous retry that blocks needs a fresh edge.
+                        if retried {
+                            return Ok(false);
+                        }
+                        retried = true;
                     }
                     TxState::Sent(error) if error < 0 => {
                         return Err(io::Error::from_raw_os_error(-error));
                     }
                     TxState::Sent(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-                    TxState::Sent(n) => {
-                        flight.sent += n as usize;
-                        if flight.sent < flight.end {
-                            return flight.slot.send(zc.tag, flight.sent..flight.end);
-                        }
-                        // The ring keeps the bytes until their notification.
-                        zc.flight = None;
-                    }
+                    TxState::Sent(n) => zc.sent += n as usize,
                 }
             }
-            if zc.end == 0 {
-                return Ok(());
+            if zc.sent == zc.end {
+                break;
             }
-            let mut slot = zc.filling.take().unwrap();
-            let end = std::mem::take(&mut zc.end);
-            slot.send(zc.tag, 0..end)?;
-            zc.flight = Some(Flight { slot, sent: 0, end });
+            slot.send(zc.tag, zc.sent..zc.end)?;
+            zc.submitted = zc.end;
         }
-    }
-
-    /// Whether every queued byte has reached the socket.
-    fn flush(&mut self, socket: &mut SocketIo) -> io::Result<bool> {
-        self.pump(socket)?;
-        Ok(self.idle())
-    }
-
-    /// Whether the next batch of records has room: the plain slot drained,
-    /// or no zero-copy slot still waiting behind the flight.
-    fn room(&mut self, socket: &mut SocketIo) -> io::Result<bool> {
-        self.pump(socket)?;
-        Ok(match &self.zc {
-            None => self.plain.start == self.plain.end,
-            Some(zc) => zc.end == 0,
-        })
+        if slot.released() {
+            zc.slot = None;
+            zc.sent = 0;
+            zc.submitted = 0;
+            zc.end = 0;
+        }
+        Ok(true)
     }
 
     fn release(&mut self) {
         self.plain.release();
     }
 
-    /// Ask the kernel to hand back the send in flight, keeping its unsent
-    /// bytes for the next send, so the abandoned socket can close at once.
     fn cancel(&self) {
-        if let Some(flight) = self.zc.as_ref().and_then(|zc| zc.flight.as_ref()) {
-            flight.slot.cancel();
+        if let Some(slot) = self.zc.as_ref().and_then(|zc| zc.slot.as_ref()) {
+            slot.cancel();
+        }
+    }
+
+    fn alert(&mut self, socket: &mut SocketIo, key: &mut TrafficKey, input: &[u8]) {
+        if !matches!(self.flush(socket), Ok(true)) {
+            return;
+        }
+        if let Some(zc) = &mut self.zc
+            && let Some(slot) = &mut zc.slot
+        {
+            // Drop cannot wait for another ring completion. The socket has
+            // accepted the preceding bytes. Write the alert from the reserved
+            // tail of the same slot even if the kernel still reads its prefix.
+            let output = &mut slot.unsubmitted(zc.end)[..ALERT_WIRE];
+            if key.seal_into(output, ALERT, input).is_ok() {
+                let _ = socket.write(output);
+            }
+        } else if key.seal(&mut self.plain, ALERT, input).is_ok() {
+            let _ = self.plain.flush(socket);
         }
     }
 }
 
 impl Drop for ZcTx {
     fn drop(&mut self) {
-        // A closed stream drops its unsent bytes, as a plain slot does; a
-        // send parked in the kernel would otherwise hold the socket open.
-        if let Some(flight) = &self.flight {
-            flight.slot.cancel();
+        if let Some(slot) = &self.slot {
+            slot.cancel();
         }
     }
 }
@@ -479,6 +478,7 @@ impl Records {
         secrets: ExtractedSecrets,
         kernel: KernelConnection<ClientConnectionData>,
         rx: Slot,
+        capacity: usize,
     ) -> Result<Self, Outcome> {
         let limit = kernel
             .negotiated_cipher_suite()
@@ -499,7 +499,8 @@ impl Records {
             tx_limit,
             rx_limit: limit,
             tx: Tx {
-                plain: Slot::bulk(),
+                capacity,
+                plain: Slot::lazy(capacity),
                 zc: None,
             },
             rx,
@@ -533,6 +534,9 @@ impl Records {
             return Ok(false);
         }
         if self.reply_update {
+            if !self.tx.fits_update() {
+                return Ok(false);
+            }
             self.update_tx()?;
             if !self.tx.flush(socket).map_err(transport)? {
                 return Ok(false);
@@ -685,14 +689,8 @@ impl Records {
     }
 
     fn send_alert(&mut self, socket: &mut SocketIo, level: u8, alert: u8) {
-        if self.write_end.is_none()
-            && self.tx_key.seq < self.tx_limit
-            && self
-                .tx
-                .seal(&mut self.tx_key, ALERT, &[level, alert])
-                .is_ok()
-        {
-            let _ = self.tx.flush(socket);
+        if self.write_end.is_none() && self.tx_key.seq < self.tx_limit {
+            self.tx.alert(socket, &mut self.tx_key, &[level, alert]);
         }
     }
 
@@ -771,38 +769,28 @@ impl SecureStream for Records {
     fn send(&mut self, fd: i32, zc: ZeroCopy, prefix: &[u8], tail: &[u8]) -> Option<Outcome> {
         let mut socket = SocketIo(fd);
         let mut committed = 0;
-        self.tx.choose(zc);
         let result = (|| {
-            if let Some(error) = self.write_end {
-                return Err(error);
-            }
-            if self.reply_update && !self.flush(&mut socket)? {
+            if !self.flush(&mut socket)? {
                 return Ok(false);
             }
-            if !self.tx.room(&mut socket).map_err(transport)? {
-                return Ok(false);
-            }
-            let mut queued = 0;
+            self.tx.choose(zc);
             for record in [prefix, tail]
                 .into_iter()
                 .flat_map(|part| part.chunks(RECORD))
             {
-                if self.tx_key.seq >= self.tx_limit - 1 {
-                    if !self.tx.room(&mut socket).map_err(transport)? {
-                        return Ok(false);
-                    }
+                let wire = HEADER + record.len() + 1 + TAG;
+                let update = self.tx_key.seq >= self.tx_limit - 1;
+                let needed = wire + if update { KEY_UPDATE_WIRE } else { 0 };
+                if !self.tx.fits(needed)
+                    && (!self.tx.flush(&mut socket).map_err(transport)? || !self.tx.fits(needed))
+                {
+                    return Ok(false);
+                }
+                if update {
                     self.update_tx()?;
-                    queued = 0;
                 }
                 self.tx.seal(&mut self.tx_key, APPLICATION, record)?;
                 committed += record.len();
-                queued += 1;
-                if queued == TX_RECORDS {
-                    if !self.tx.room(&mut socket).map_err(transport)? {
-                        return Ok(false);
-                    }
-                    queued = 0;
-                }
             }
             self.flush(&mut socket)
         })();

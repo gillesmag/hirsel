@@ -107,14 +107,15 @@ impl Machine<'_> {
         use hirsel_core_net::{GrantRule, tls};
         let name = tls::verification_name(self.carrier_bytes(a[2])).ok_or((9, 1))?;
         let len = self.load(a[5] + 8, 8);
-        if len > 16 {
+        let limit = tls::Settings::DEFAULT.alpn_count;
+        if len > limit as u64 {
             return Err((9, 2));
         }
         let data = self.load(a[5], 8);
         let protocols: Vec<_> = (0..len)
             .map(|i| self.carrier_bytes(data + i * 24))
             .collect();
-        if !tls::valid_protocols(&protocols) {
+        if !tls::valid_protocols(&protocols, limit) {
             return Err((9, 2));
         }
         let pem = if a[3] == 1 {
@@ -221,7 +222,7 @@ impl Machine<'_> {
             return failed(self, 9, 7);
         }
         let protocols = list(self, a[3]);
-        if !tls::valid_protocols(&protocols) {
+        if !tls::valid_protocols(&protocols, tls::Settings::DEFAULT.alpn_count) {
             return failed(self, 9, 2);
         }
         // The chain as natively packed: each entry's u32 length, then its DER.

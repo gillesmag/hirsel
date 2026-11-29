@@ -90,15 +90,15 @@ impl Drop for Table {
     }
 }
 
-/// A claim on one transmit slot. The bytes are writable only before the
-/// slot's first send; after it they belong to the kernel until its last
-/// notification, and dropping the claim hands them back to the ring.
+/// A claim on one transmit slot. Submitted bytes belong to the kernel until
+/// its last notification. Dropping the claim hands it back to the ring.
 pub struct TxSlot {
     poller: Arc<Poller>,
     index: u32,
     data: *mut u8,
     len: usize,
     submitted: bool,
+    exposed_end: usize,
 }
 
 // SAFETY: the claim is the only user-space writer of its bytes, which the
@@ -151,6 +151,7 @@ impl Poller {
             data,
             len,
             submitted: false,
+            exposed_end: 0,
         })
     }
 
@@ -185,9 +186,21 @@ impl TxSlot {
     /// The slot's bytes, before its first send.
     pub fn bytes(&mut self) -> &mut [u8] {
         assert!(!self.submitted, "a sent slot's bytes belong to the kernel");
-        // SAFETY: the ring keeps these bytes alive while the claim exists,
-        // and nothing else writes them before the first send.
-        unsafe { std::slice::from_raw_parts_mut(self.data, self.len) }
+        self.unsubmitted(0)
+    }
+
+    /// A suffix that has never been part of a send. Earlier bytes can still
+    /// be read by the kernel. Only this claim can submit or write the suffix.
+    pub fn unsubmitted(&mut self, from: usize) -> &mut [u8] {
+        assert!((self.exposed_end..=self.len).contains(&from));
+        // SAFETY: the claim pins the allocation, and the slice is disjoint
+        // from all ranges submitted to the kernel.
+        unsafe { std::slice::from_raw_parts_mut(self.data.add(from), self.len - from) }
+    }
+
+    /// Whether the kernel has released all submitted bytes.
+    pub fn released(&self) -> bool {
+        !self.ring().tx().entries[self.index as usize].busy()
     }
 
     /// Send `range` of the slot on the watched socket, readying `tag`'s writer when the
@@ -199,6 +212,7 @@ impl TxSlot {
             u32::try_from(range.len()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
         // SAFETY: in bounds of the slot's live bytes.
         let start = unsafe { self.data.add(range.start) };
+        self.exposed_end = self.exposed_end.max(range.end);
         let ring = self.ring();
         let watched = ring.watches();
         let watch = watched

@@ -1,6 +1,7 @@
 //! TLS-1 input validation shared by both provider call forms.
 
 use crate::{Name, TlsTrust};
+use hirsel_config_schema::host_v1;
 use rustls::{
     RootCertStore,
     pki_types::{CertificateDer, pem::PemObject},
@@ -29,11 +30,85 @@ pub fn hello_name(bytes: &[u8]) -> bool {
             && rustls::pki_types::DnsName::try_from(name).is_ok())
 }
 
-pub fn valid_protocols(protocols: &[impl AsRef<[u8]>]) -> bool {
-    protocols.len() <= 16
+/// The one-byte length of an RFC 7301 ProtocolName.
+pub const ALPN_NAME_MAX: usize = 255;
+pub const RECORD: usize = 16 * 1024;
+/// Leave room for the other ClientHello fields in the two-record handshake slot.
+const ALPN_COUNT_MAX: usize = RECORD / (1 + ALPN_NAME_MAX);
+pub const HEADER: usize = 5;
+pub const MAX_WIRE: usize = HEADER + RECORD + 2048;
+pub const TLS13_WIRE: usize = HEADER + RECORD + 1 + 16;
+pub const CONTROL_HEADROOM: usize = 64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Settings {
+    pub alpn_count: usize,
+    pub ticket_cache: usize,
+    pub committed_ciphertext: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl Settings {
+    pub const DEFAULT: Self = Self {
+        alpn_count: 16,
+        ticket_cache: 16 * 1024 * 1024,
+        committed_ciphertext: 16 * TLS13_WIRE + CONTROL_HEADROOM,
+    };
+
+    pub(crate) fn bind<E>(
+        input: host_v1::TlsSettings,
+        check: impl Fn(&'static str, u32, u32, u32) -> Result<u32, E>,
+    ) -> Result<Self, E> {
+        let field = |name, value: Option<u32>, default: usize, min: usize, max: usize| {
+            check(
+                name,
+                value.unwrap_or(default as u32),
+                min as u32,
+                max as u32,
+            )
+            .map(|value| value as usize)
+        };
+        Ok(Self {
+            alpn_count: field(
+                "host.tls.alpn_count",
+                input.alpn_count,
+                Self::DEFAULT.alpn_count,
+                1,
+                ALPN_COUNT_MAX,
+            )?,
+            ticket_cache: field(
+                "host.tls.ticket_cache",
+                input.ticket_cache,
+                Self::DEFAULT.ticket_cache,
+                0,
+                64 * 1024 * 1024,
+            )?,
+            committed_ciphertext: field(
+                "host.tls.committed_ciphertext",
+                input.committed_ciphertext,
+                Self::DEFAULT.committed_ciphertext,
+                2 * MAX_WIRE,
+                Self::DEFAULT.committed_ciphertext,
+            )?,
+        })
+    }
+
+    /// The native host profile, validated before a run uses it.
+    pub fn configured() -> std::io::Result<Self> {
+        crate::reactor::tls_settings()
+    }
+}
+
+pub fn valid_protocols(protocols: &[impl AsRef<[u8]>], limit: usize) -> bool {
+    protocols.len() <= limit
         && protocols.iter().enumerate().all(|(i, protocol)| {
             let protocol = protocol.as_ref();
-            (1..=255).contains(&protocol.len())
+            (1..=ALPN_NAME_MAX).contains(&protocol.len())
                 && !protocols[..i].iter().any(|p| p.as_ref() == protocol)
         })
 }

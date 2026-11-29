@@ -3,6 +3,7 @@ use super::*;
 use crate::{host, tasks::Outside};
 use rustls::{
     DigitallySignedStruct, SignatureScheme,
+    client::Resumption,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, UnixTime},

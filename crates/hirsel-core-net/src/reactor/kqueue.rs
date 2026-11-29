@@ -404,6 +404,12 @@ impl TxSlot {
     pub fn bytes(&mut self) -> &mut [u8] {
         match *self {}
     }
+    pub fn unsubmitted(&mut self, _from: usize) -> &mut [u8] {
+        match *self {}
+    }
+    pub fn released(&self) -> bool {
+        match *self {}
+    }
     pub fn send(&mut self, _tag: u64, _range: std::ops::Range<usize>) -> io::Result<()> {
         match *self {}
     }

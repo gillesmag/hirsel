@@ -218,6 +218,10 @@ pub fn imds_ttl_s() -> io::Result<u32> {
     NetworkSettings::configured().map(NetworkSettings::imds_ttl_s)
 }
 
+pub(crate) fn tls_settings() -> io::Result<crate::tls::Settings> {
+    NetworkSettings::configured().map(|settings| settings.tls)
+}
+
 fn configured_plan(plan: ReactorPlan) -> io::Result<ReactorPlan> {
     NetworkSettings::configured()?
         .bind(plan)

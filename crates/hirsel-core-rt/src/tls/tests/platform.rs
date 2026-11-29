@@ -203,7 +203,7 @@ fn held_evaluation(reason: u8, expected: u8) {
         pin: TlsTrust::System,
         name: Some(Name::parse("alpha.test").unwrap()),
         roots: None,
-        cache: &raw mut run.files.tls_cache,
+        run: run.files.registry.run_grants(),
         alpn: Vec::new(),
         cacheable: true,
         stream: None,

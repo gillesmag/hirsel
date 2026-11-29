@@ -20,6 +20,16 @@ pub type Host {
 pub type Network {
     net: Option[NetSettings],
     credentials: Option[ImdsSettings],
+    tls: Option[TlsSettings],
+}
+
+pub type TlsSettings {
+    /// Defaults to 16 offers. Accepts 1 through 64 as the maximum number of offers. At 64 offers, even maximum-sized identifiers occupy at most 16 KiB of the ClientHello. An offer list may be empty. Individual identifiers must be distinct and 1 through 255 bytes, in preference order.
+    alpn_count: Option[u32],
+    /// Defaults to 16 MiB per run for retained verified configurations and TLS 1.3 tickets. Accepts 0 through 64 MiB in bytes. Zero disables retention. Full caches count refused insertions and continue with full handshakes when no ticket is available.
+    ticket_cache: Option[u32],
+    /// Defaults to 262,560 bytes. Accepts 36,874 through 262,560 bytes. The minimum fits two maximum TLS 1.2 wire records. The TLS 1.3 transmitter backs one slot at the selected size, including bytes held for zero-copy completion.
+    committed_ciphertext: Option[u32],
 }
 
 pub type ImdsSettings {

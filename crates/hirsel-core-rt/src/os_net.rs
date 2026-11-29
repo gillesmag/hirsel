@@ -778,28 +778,28 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
 unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
     let name = state.name.take().unwrap();
     let alpn = std::mem::take(&mut state.alpn);
+    // SAFETY: the issued handshake pins its run's registry through delivery.
+    let run = unsafe { &*state.run };
+    let tx_capacity = run.tls_settings.committed_ciphertext;
     if state.roots.is_none() && platform_tls() {
-        return off_slot(HostCall::Bounded, || Stream::platform(name, alpn));
+        return off_slot(HostCall::Bounded, || {
+            Stream::platform(name, alpn, tx_capacity)
+        });
     }
-    // SAFETY: the issued handshake pins its run's TLS cache through delivery.
-    let cache = unsafe { (*state.cache).get() };
+    let cache = crate::os_tls::Cache::run(run);
     let roots = match state.roots.take() {
         Some(roots) => roots,
-        None => {
-            if cache.system.get().is_none() {
-                // Loaded off the slot, outside the cell: no unit waits in
-                // get_or_init for another unit's load.
-                let _ = cache.system.set(off_slot(HostCall::Bounded, system_roots));
-            }
-            cache.system.get().unwrap().clone().map_err(error)?
-        }
+        None => off_slot(HostCall::Bounded, || {
+            cache.system.get_or_init(system_roots).clone()
+        })
+        .map_err(error)?,
     };
     // Building a client configuration can take milliseconds of CPU.
     let cacheable = state.cacheable;
     off_slot(HostCall::Bounded, || {
         cache
             .client_config(roots, alpn, cacheable)
-            .and_then(|config| Stream::new(name, config))
+            .and_then(|config| Stream::new(name, config, tx_capacity))
     })
 }
 

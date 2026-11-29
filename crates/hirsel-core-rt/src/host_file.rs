@@ -243,6 +243,8 @@ pub(crate) struct RunGrants {
     /// The UDP rules cache, host allowance and waiters, built by the run's first UDP
     /// socket, so a run without UDP carries none of their code.
     pub(crate) udp: OnceLock<Box<dyn RunPart>>,
+    pub(crate) tls: OnceLock<Box<dyn RunPart>>,
+    pub(crate) tls_settings: hirsel_core_net::tls::Settings,
     pub(crate) exec_grants: Narrowed<crate::exec::NarrowedGrant>,
     pub(crate) env_grants: Narrowed<crate::env::Grant>,
     secrets: OnceLock<Box<dyn RunPart>>,
@@ -318,7 +320,6 @@ pub(crate) struct Files {
     pub(crate) unix_served: LazyMap<Provider>,
     pub(crate) tcp_routes: LazyMap<crate::net::TcpRoute>,
     pub(crate) tls_sessions: TlsSessions,
-    pub(crate) tls_cache: crate::os_tls::LazyCache,
     #[cfg(feature = "record")]
     pub(crate) net_tape: Option<crate::net::SocketTape>,
     #[cfg(feature = "record")]
@@ -541,6 +542,16 @@ impl Default for Files {
 }
 
 impl Files {
+    pub(crate) fn with_tls(settings: hirsel_core_net::tls::Settings) -> Self {
+        Self::with_registry(Registry {
+            run: Arc::new(RunGrants {
+                tls_settings: settings,
+                ..RunGrants::default()
+            }),
+            ..Registry::default()
+        })
+    }
+
     pub(crate) fn with_registry(registry: Registry) -> Self {
         Self {
             sockets: Default::default(),
@@ -550,7 +561,6 @@ impl Files {
             unix_served: LazyMap::default(),
             tcp_routes: Default::default(),
             tls_sessions: Default::default(),
-            tls_cache: Default::default(),
             tls_writes: Default::default(),
             tls_hellos: Default::default(),
             #[cfg(feature = "record")]
