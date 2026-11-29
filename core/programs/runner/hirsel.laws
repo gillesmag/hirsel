@@ -21,6 +21,7 @@ runner@1/runner/call_window_share_falls_with_calls_outstanding src=fc69d6a95c285
 runner@1/runner/dev_identity_vectors src=322ab5a87e5d561d sig=b82c5489f88a145a run=45ef62becccc2336 bug=- oracle=- rows=pending
 runner@1/runner/direct_destination_survives_full_block src=095ce25a36929aa6 sig=4f153dfd678e6dfe run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/event_attempt_rollback src=a2ecc8cd935efe0e sig=d86e3720ea9df86c run=b1818af2b24835d3 bug=- oracle=- rows=pending
+runner@1/runner/event_backup_restore src=47d554a4f013f968 sig=6146711d8762ef4b run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/event_capacity_limits src=8e5021d4d21ab3b6 sig=cf1aa80246a649b8 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/event_group_contract src=610e911cf6aba728 sig=6af7531938c81ec4 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/event_nested_rows src=68ac1c3b5245dc49 sig=c1ebf2eab9d26c24 run=b1818af2b24835d3 bug=- oracle=- rows=pending
