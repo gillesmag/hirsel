@@ -52,6 +52,7 @@ fn installed_fleet_sim_matches_source() {
     fs::create_dir_all(&packages).unwrap();
     let names = [
         "fleet",
+        "fleet_kernel",
         "compute",
         "lease_directory",
         "quic",

@@ -1,9 +1,9 @@
-// Controller shell around `move_kernel.step` for live moves and drains (FLT-8).
+// Controller shell around `fleet_kernel.move_kernel.step` for live moves and drains (FLT-8).
 // The controller's durable `head` column is the head register of each place.
 // A row is durable before any datagram derived from it is sent (K11), and a
 // timeout only repeats a send. It never cancels a permit.
 pub type Pending: codec + key + send {
-    attempt: move_kernel.Id16,
+    attempt: fleet_kernel.move_kernel.Id16,
     node: u64
 }
 
@@ -11,15 +11,15 @@ pub type Release: codec + key + send = NoRelease | Awaiting(Pending) | Confirmed
     Pending)
 
 pub type PlaceRow: codec + key + send {
-    kernel: move_kernel.State,
-    head: move_kernel.HeadView,
+    kernel: fleet_kernel.move_kernel.State,
+    head: fleet_kernel.move_kernel.HeadView,
     source: u64,
     seal: Option[Seal],
     release: Release
 }
 
 pub type Control {
-    policy: move_kernel.Policy,
+    policy: fleet_kernel.move_kernel.Policy,
     me: u64,
     table: store.Table[u64, PlaceRow],
     rows: List[Option[PlaceRow]],
@@ -36,20 +36,21 @@ pub fn control_declare(mut d: store.Declare) -> Result[store.Table[u64, PlaceRow
 // u64 keys. Price the largest fixed row with both permits, both origins, the
 // pending barrier and a release receipt. The stored value starts with its two-byte schema number.
 fn fixed_control_row_bytes() -> u64 {
-    let id = move_kernel.id16_zero()
-    let pair = move_kernel.HeadPair(epoch: 0, holder: id)
-    let head = move_kernel.HeadView(pair, origin: Some(move_kernel.next_origin(None, 1, id,
-        Permit)))
-    let mut kernel = move_kernel.init_state(0, 0, 0, 0, head)
+    let id = fleet_kernel.move_kernel.id16_zero()
+    let pair = fleet_kernel.move_kernel.HeadPair(epoch: 0, holder: id)
+    let head = fleet_kernel.move_kernel.HeadView(pair, origin: Some(
+        fleet_kernel.move_kernel.next_origin(None, 1, id, Permit)))
+    let mut kernel = fleet_kernel.move_kernel.init_state(0, 0, 0, 0, head)
     kernel.barrier = BarrierPending(0, 0)
-    let permit = move_kernel.PermitRow(attempt: id, expect: pair, target_node: 0,
+    let permit = fleet_kernel.move_kernel.PermitRow(attempt: id, expect: pair, target_node: 0,
         target_incarnation: 0, generation: 0, is_recovery: false)
-    list.fill(mut kernel.open_permits, move_kernel.MAX_OPEN_PERMITS, permit)
+    list.fill(mut kernel.open_permits, fleet_kernel.move_kernel.MAX_OPEN_PERMITS, permit)
     let config = lease_directory.DirectoryConfig(partition_id: 0, drift_ppm: 0, default_lease_ns: 0,
         max_lease_cap_ns: 0, first_renew_ns: 0, wait_unit: Nanoseconds)
     let meta = lease_directory.PartitionMeta(config, min_key_bytes: b"00000000",
         max_key_bytes: b"00000000", max_lease_ns: 0, dir_epoch: 0)
-    let seal = Seal(rows: 0, digest: roster.Pin(a: 0, b: 0, c: 0, d: 0), meta: take meta)
+    let seal = Seal(rows: 0, digest: fleet_kernel.roster.Pin(a: 0, b: 0, c: 0, d: 0),
+        meta: take meta)
     let codec: std.codec.Codec[PlaceRow] = std.codec.of()
     let row = PlaceRow(kernel: take kernel, head, source: 0, seal: Some(take seal),
         release: Awaiting(Pending(attempt: id, node: 0)))
@@ -58,10 +59,11 @@ fn fixed_control_row_bytes() -> u64 {
 
 /// Load the committed place rows. A restarted controller resumes from them.
 pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow],
-    settings: move_kernel.Settings) -> Result[Control, MoveError] waits {
+    settings: fleet_kernel.move_kernel.Settings) -> Result[Control, MoveError] waits {
     let value_limit = store.store_limits(db).value
     let room = int.saturating_sub(value_limit, fixed_control_row_bytes())
-    let policy = move_kernel.resolve(settings, room) ?=> |take name| MoveSetting(take name)
+    let policy = fleet_kernel.move_kernel.resolve(settings, room) ?=> |take name| MoveSetting(
+        take name)
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: List[Option[PlaceRow]] = list.new()
@@ -70,10 +72,10 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
         let mut row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
         if let Some(take entry) = take row {
             let mut saved = take entry
-            if list.len(saved.kernel.outbox) > move_kernel.outbox_limit(policy) {
+            if list.len(saved.kernel.outbox) > fleet_kernel.move_kernel.outbox_limit(policy) {
                 return Error(MoveSetting("place.move.max_outbox"))
             }
-            let keep = move_kernel.history_limit(policy)
+            let keep = fleet_kernel.move_kernel.history_limit(policy)
             let count = list.len(saved.kernel.settled_attempts)
             if count > keep {
                 saved.kernel.settled_attempts = clone(list.slice(saved.kernel.settled_attempts,
@@ -118,16 +120,18 @@ pub fn control_bytes(db: store.Db, c: Control) -> Result[Bytes, MoveError] waits
 
 /// Record the genesis holder of a place. The host creates it with the same pair.
 pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnation: u64,
-    holder: move_kernel.Id16) -> Result[move_kernel.HeadPair, MoveError] waits {
+    holder: fleet_kernel.move_kernel.Id16) -> Result[fleet_kernel.move_kernel.HeadPair,
+    MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
     if let Some(_) = c.rows[i] {
         return Error(Busy)
     }
-    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 1, holder), origin: None)
-    let row = PlaceRow(kernel: move_kernel.init_state(place, 1, node, incarnation, head), head,
-        source: node, seal: None, release: NoRelease)
+    let head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch: 1,
+        holder), origin: None)
+    let row = PlaceRow(kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation,
+        head), head, source: node, seal: None, release: NoRelease)
     save(mut c, mut db, i, take row)?
     Ok(head.pair)
 }
@@ -153,18 +157,18 @@ pub fn move_sealed(c: Control, place: u64) -> bool {
 }
 
 /// Authorize a move of `place` to `target`. The permit row is durable on return.
-pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, place: u64,
-    target: u64) -> Result[move_kernel.Id16, MoveError] waits {
+pub fn request_move(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place: u64,
+    target: u64) -> Result[fleet_kernel.move_kernel.Id16, MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
-    let Some(m) = roster.member(hub, target) else {
+    let Some(m) = host_links.member(hub, target) else {
         return Error(TargetNotServing)
     }
     if target == c.me || m.status != Serving {
         return Error(TargetNotServing)
     }
-    if roster.health(hub, target) != Healthy || !roster.connected(hub, target) {
+    if host_links.health(hub, target) != Healthy || !host_links.connected(hub, target) {
         return Error(TargetUnhealthy)
     }
     let current: Option[PlaceRow] = clone(c.rows[i])
@@ -175,8 +179,8 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
         return Error(Busy)
     }
     let source = row.kernel.incumbent_node
-    let (take kernel, _) = move_kernel.step_with(c.policy, row.kernel, RequestMove(target,
-        m.incarnation, row.kernel.desired_generation + 1, 0))
+    let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel, RequestMove(
+        target, m.incarnation, row.kernel.desired_generation + 1, 0))
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
@@ -187,17 +191,17 @@ pub fn request_move(mut c: Control, mut db: store.Db, hub: roster.HostLinks, pla
     Ok(attempt)
 }
 
-fn eligible(hub: roster.HostLinks, node: u64) -> bool {
-    if let Some(m) = roster.member(hub, node) {
-        return m.status == Serving && roster.health(hub, node) == Healthy && roster.connected(hub,
-            node)
+fn eligible(hub: host_links.HostLinks, node: u64) -> bool {
+    if let Some(m) = host_links.member(hub, node) {
+        return m.status == Serving && host_links.health(hub, node) == Healthy &&
+            host_links.connected(hub, node)
     }
     false
 }
 
-fn drain_target(c: Control, hub: roster.HostLinks, leaving: u64) -> Option[u64] {
-    for i in 0u64 .. advisory.MAX_ADVISORY_ENTRIES {
-        if let Some(m) = roster.member_at(hub, i) {
+fn drain_target(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
+    for i in 0u64 .. fleet_kernel.advisory.MAX_ADVISORY_ENTRIES {
+        if let Some(m) = host_links.member_at(hub, i) {
             if m.node != leaving && m.node != c.me && eligible(hub, m.node) {
                 return Some(m.node)
             }
@@ -206,10 +210,10 @@ fn drain_target(c: Control, hub: roster.HostLinks, leaving: u64) -> Option[u64] 
     None
 }
 
-fn recovery_target(c: Control, hub: roster.HostLinks, row: PlaceRow) -> Option[u64] {
+fn recovery_target(c: Control, hub: host_links.HostLinks, row: PlaceRow) -> Option[u64] {
     let primary = row.kernel.open_permits[0]
     if eligible(hub, primary.target_node) {
-        let member = roster.member(hub, primary.target_node)?
+        let member = host_links.member(hub, primary.target_node)?
         if member.incarnation != primary.target_incarnation {
             return Some(member.node)
         }
@@ -266,8 +270,8 @@ pub fn drained(c: Control, node: u64) -> bool {
 
 /// Repeat the pending datagram of every moving place, and start a move for
 /// each place whose holder the roster marks `Draining`.
-pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, clock: Clock) ->
-    Result[(), MoveError] waits {
+pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks,
+    clock: Clock) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     for i in 0u64 .. PLACES {
         let current: Option[PlaceRow] = clone(c.rows[i])
@@ -276,7 +280,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
         }
         let mut row = take stored
         if let Awaiting(p) = row.release {
-            let gone = match roster.member(hub, p.node) {
+            let gone = match host_links.member(hub, p.node) {
                 Some(m) => m.status == Revoked,
                 None => true,
             }
@@ -287,7 +291,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
             }
         }
         if list.len(row.kernel.open_permits) == 0 && !awaiting(row.release) {
-            if let Some(m) = roster.member(hub, row.kernel.incumbent_node) {
+            if let Some(m) = host_links.member(hub, row.kernel.incumbent_node) {
                 if m.status == Draining {
                     if let Some(target) = drain_target(c, hub, m.node) {
                         let _ = request_move(mut c, mut db, hub, i + 1, target)
@@ -314,11 +318,11 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
         }
         if list.len(row.kernel.open_permits) == 1 {
             if let Some(target) = recovery_target(c, hub, row) {
-                let Some(m) = roster.member(hub, target) else {
+                let Some(m) = host_links.member(hub, target) else {
                     continue
                 }
-                let (take next, _) = move_kernel.step_with(c.policy, row.kernel, RequestRecovery(
-                    target, m.incarnation, primary.generation, 0))
+                let (take next, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel,
+                    RequestRecovery(target, m.incarnation, primary.generation, 0))
                 if list.len(next.open_permits) == 2 {
                     row.kernel = take next
                     save(mut c, mut db, i, clone(row))?
@@ -327,7 +331,7 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
         }
         for entry in row.kernel.outbox {
             if let IssueClaim(target, inc, _, auth) = entry.cmd {
-                if let Some(m) = roster.member(hub, target) {
+                if let Some(m) = host_links.member(hub, target) {
                     if m.incarnation == inc && m.status == Serving {
                         send(mut hub, target, 0, MoveClaim(i + 1, auth, inc, row.source, clone(
                             seal)))
@@ -342,9 +346,9 @@ pub fn control_pump(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks,
 // The fence. A claim installs epoch + 1 only for the open permit's own target
 // at the permitted incarnation, on the exact expected pair, after the source
 // sealed. Every refusal returns before the first write.
-fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incarnation: u64,
-    place: u64, auth: move_kernel.ClaimAuth, holder: move_kernel.Id16) -> Result[Option[Wire],
-    MoveError] waits {
+fn cas(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, from: u64, incarnation: u64,
+    place: u64, auth: fleet_kernel.move_kernel.ClaimAuth, holder: fleet_kernel.move_kernel.Id16) ->
+    Result[Option[Wire], MoveError] waits {
     let Some(i) = slot(place) else {
         return Ok(None)
     }
@@ -362,7 +366,7 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
         }
     }
     let refused = Some(MoveSuperseded(place, auth.attempt, actual))
-    let Some(m) = roster.member(hub, from) else {
+    let Some(m) = host_links.member(hub, from) else {
         return Ok(refused)
     }
     if m.status != Serving || m.incarnation != incarnation || auth.class != Permit || auth.expect !=
@@ -380,9 +384,10 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
         return Ok(refused)
     }
     let epoch = actual.epoch + 1
-    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch, holder), origin: Some(
-        move_kernel.next_origin(row.head.origin, epoch, auth.attempt, Permit)))
-    let (take kernel, _) = move_kernel.step_with(c.policy, row.kernel, HeadRead(head))
+    let head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch,
+        holder), origin: Some(fleet_kernel.move_kernel.next_origin(row.head.origin, epoch,
+        auth.attempt, Permit)))
+    let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel, HeadRead(head))
     if kernel.incumbent_node != from || list.len(kernel.open_permits) != 0 {
         return Error(Storage)
     }
@@ -397,7 +402,7 @@ fn cas(mut c: Control, mut db: store.Db, hub: roster.HostLinks, from: u64, incar
 }
 
 /// Apply one authenticated datagram. `from` and `incarnation` are link-pinned.
-pub fn control_message(mut c: Control, mut db: store.Db, mut hub: roster.HostLinks, from: u64,
+pub fn control_message(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks, from: u64,
     incarnation: u64, nonce: u64, data: Bytes) -> Result[(), MoveError] waits {
     let Some(take msg) = decode(data) else {
         return Ok(())

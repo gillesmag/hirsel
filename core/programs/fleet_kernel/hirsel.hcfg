@@ -1,0 +1,23 @@
+pkg_v1.Package(
+    name: "fleet_kernel",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [
+        ("types.hirsel", "move_kernel"),
+        ("origin_wire.hirsel", "move_kernel"),
+        ("move_kernel.hirsel", "move_kernel"),
+        ("advisory.hirsel", "advisory"),
+        ("roster.hirsel", "roster"),
+    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(
+        sources: [
+            ("register_model.hirsel", "register_model"),
+            ("laws.hirsel", "laws"),
+            ("roster_laws.hirsel", "laws"),
+        ],
+        root_limit: Some(134217728),
+        grants: [],
+        runs: [],
+    )),
+)

@@ -34,7 +34,7 @@ def core_gates(out, call, Raw, fixture_deps):
         data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     fleet_paths = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
     fleet_paths.extend(f"core/programs/{name}/**/{file}" for name in
-                       ("fleet", "compute", "lease_directory", "quic", "store", "runner")
+                       ("fleet", "fleet_kernel", "compute", "lease_directory", "quic", "store", "runner")
                        for file in ("*.hirsel", "hirsel.hcfg"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-fleet-laws",
         installed_case="archive::installed_fleet_sim_matches_source",

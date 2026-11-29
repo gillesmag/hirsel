@@ -368,8 +368,9 @@ post-send stall.
 
 ### Membership and peer links
 
-The `fleet@1/roster` library stores operator invitations, joins, drain intent and revocations
-in the control Place's `fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
+The `fleet_kernel@1/roster` module defines operator invitations, joins, drain intent and
+revocations. Fleet's `host_links` module persists those changes in the control Place's
+`fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
 listen address and a SHA-256 SPKI pin. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
 over mutually pinned QUIC with ALPN `hirsel-fleet-2`. The controller compares the NodeId

@@ -32,6 +32,12 @@ source = "member:effect"
 edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "fleet_kernel@1"
+version = "1.0.0"
+source = "member:fleet_kernel"
+edges = ["std@1"]
+
+[[package]]
 id = "hirsel.ai/blob@1"
 version = "1.0.0"
 source = "member:blob"
@@ -65,7 +71,7 @@ edges = []
 id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
-edges = ["hirsel.ai/compute@1", "lease_directory@1", "quic@1", "runner@1", "std@1", "store@1"]
+edges = ["fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "quic@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/postgres@1"

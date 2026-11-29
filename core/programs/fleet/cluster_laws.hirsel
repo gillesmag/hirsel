@@ -1,9 +1,9 @@
 // Three independent Fleet hosts. Each owns its endpoint, key, roster and socket.
 // Each socket's network grant permits binds only on that node's loopback address.
 type TestHost {
-    hub: roster.HostLinks,
+    hub: host_links.HostLinks,
     socket: UdpSocket,
-    incoming: List[roster.Incoming]
+    incoming: List[host_links.Incoming]
 }
 
 fn cluster_key(random: Random) -> quic.handshake.Identity {
@@ -37,15 +37,16 @@ fn bind_host(network: Net, ip: u32) -> (UdpSocket, Addr) waits {
 }
 
 fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64,
-    take key: quic.handshake.Identity, take sock: UdpSocket, take initial: roster.Roster) ->
-    TestHost {
-    let hub = result.unwrap(roster.open_links(clock, random, node, incarnation, 0, take key,
-        take initial, roster.transport_defaults()))
+    take key: quic.handshake.Identity, take sock: UdpSocket,
+    take initial: fleet_kernel.roster.Roster) -> TestHost {
+    let hub = result.unwrap(host_links.open_links(clock, random, node, incarnation, 0, take key,
+        take initial, host_links.transport_defaults()))
     TestHost(hub: take hub, socket: take sock, incoming: list.new())
 }
 
 fn tick(mut h: TestHost, clock: Clock) waits {
-    result.unwrap(roster.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock), mut h.incoming))
+    result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock),
+        mut h.incoming))
 }
 
 type DirectoryFixture {
@@ -85,21 +86,22 @@ fn lease(d: DirectoryFixture) -> lease_directory.LeaseRow waits {
 }
 
 fn admit_round(mut root: TestHost, clock: Clock, mut db: store.Db, cell: store.Cell[
-    roster.Roster]) waits {
+    fleet_kernel.roster.Roster]) waits {
     tick(mut root, clock)
     for event in root.incoming {
         if let Admission(req) = event {
-            let _ = result.unwrap(roster.admit(mut root.hub, mut db, cell, req))
+            let _ = result.unwrap(host_links.admit(mut root.hub, mut db, cell, req))
         }
     }
 }
 
 fn converged(h: TestHost, root: TestHost) -> bool {
     for n in 0u64 .. 3 {
-        let Some(m) = roster.member(h.hub, n) else {
+        let Some(m) = host_links.member(h.hub, n) else {
             return false
         }
-        if m.status != Serving || m.incarnation != 5 + n || Some(m) != roster.member(root.hub, n) {
+        if m.status != Serving || m.incarnation != 5 + n || Some(m) != host_links.member(root.hub,
+            n) {
             return false
         }
     }
@@ -117,7 +119,7 @@ fn check_time(clock: Clock, start: u64, why: String) {
 fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
     d: DirectoryFixture, nonce: u64) -> (lease_directory.LeaseRow, u64) waits {
     let start = host.mono_ns(clock)
-    result.unwrap(roster.rpc(mut caller.hub, 0, nonce, b"lookup:42"))
+    result.unwrap(host_links.rpc(mut caller.hub, 0, nonce, b"lookup:42"))
     while true {
         tick(mut caller, clock)
         for event in caller.incoming {
@@ -141,7 +143,7 @@ fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
                 let co: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                 let mut bytes_out: Bytes = list.new()
                 result.unwrap(std.codec.encode(co, row, mut bytes_out))
-                result.unwrap(roster.rpc(mut root.hub, from, id, take bytes_out))
+                result.unwrap(host_links.rpc(mut root.hub, from, id, take bytes_out))
             }
         }
         check_time(clock, start, "no directory reply")
@@ -196,18 +198,18 @@ fn fleet_expired_udp_polls_keep_draining(network: Net, clock: Clock) -> Result[(
 
 // Model one caller queuing 64 creates in its next IO round. Each RPC uses the full
 // FLT-6 payload allowance, so smaller encoded create requests fit as well.
-fn queue_create_burst(mut hub: roster.HostLinks) {
+fn queue_create_burst(mut hub: host_links.HostLinks) {
     let mut data: Bytes = list.with_capacity(1024)
     list.fill(mut data, 1024, 42u8)
     for i in 0u64 .. 64 {
-        if let Error(_) = roster.rpc(mut hub, 0, i, clone(data)) {
+        if let Error(_) = host_links.rpc(mut hub, 0, i, clone(data)) {
             fail("a 64-create burst exceeded the Fleet link send queue")
         }
     }
 }
 
 fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Identity,
-    members: roster.Roster) -> roster.TransportSettings {
+    members: fleet_kernel.roster.Roster) -> host_links.TransportSettings {
     let budget = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
         decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024)
     for field in[b"max_idle_ms: Some(-1)", b"max_gaps: Some(65536)",
@@ -215,16 +217,16 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
         let mut doc: Bytes = clone(b"host_fleet.TransportSettings(")
         list.append(mut doc, field)
         list.push(mut doc, b')')
-        if let Ok(_) = roster.read_transport_settings(doc, budget) {
+        if let Ok(_) = host_links.read_transport_settings(doc, budget) {
             fail("invalid Fleet transport setting decoded")
         }
     }
-    let idle_time: roster.TransportError = IdleTime
-    let datagram_frame: roster.TransportError = DatagramFrame
-    let connections: roster.TransportError = Connections
-    let unvalidated: roster.TransportError = Unvalidated
-    let datagram_budget: roster.TransportError = DatagramBudget
-    let mtu: roster.TransportError = Mtu
+    let idle_time: host_links.TransportError = IdleTime
+    let datagram_frame: host_links.TransportError = DatagramFrame
+    let connections: host_links.TransportError = Connections
+    let unvalidated: host_links.TransportError = Unvalidated
+    let datagram_budget: host_links.TransportError = DatagramBudget
+    let mtu: host_links.TransportError = Mtu
     let rejected =[(b"host_fleet.TransportSettings(max_idle_ms: Some(0))", idle_time), (
         b"host_fleet.TransportSettings(max_datagram_frame: Some(1066))", datagram_frame), (
         b"host_fleet.TransportSettings(max_datagram_frame: Some(1172))", datagram_frame), (
@@ -235,9 +237,9 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
         b"host_fleet.TransportSettings(max_mtu: Some(1199))", mtu), (
         b"host_fleet.TransportSettings(max_mtu: Some(65528))", mtu)]
     for (document, expected) in rejected {
-        let cfg = result.unwrap(roster.read_transport_settings(document, budget))
-        if let Error(Settings(actual)) = roster.open_links(clock, random, 0, 5, 0, copy_key(key),
-            clone(members), cfg) {
+        let cfg = result.unwrap(host_links.read_transport_settings(document, budget))
+        if let Error(Settings(actual)) = host_links.open_links(clock, random, 0, 5, 0, copy_key(
+            key), clone(members), cfg) {
             if actual != expected {
                 fail("wrong Fleet transport refusal")
             }
@@ -245,28 +247,28 @@ fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Id
             fail("unusable Fleet transport opened")
         }
     }
-    let retry = result.unwrap(roster.read_transport_settings(
+    let retry = result.unwrap(host_links.read_transport_settings(
         b"host_fleet.TransportSettings(unvalidated: Some(4), retry_policy: Some(Above(4)))",
         budget))
-    if let Error(Transport(RetrySetting(RetryThreshold))) = roster.open_links(clock, random, 0, 5,
-        0, copy_key(key), clone(members), retry) {
+    if let Error(Transport(RetrySetting(RetryThreshold))) = host_links.open_links(clock, random, 0,
+        5, 0, copy_key(key), clone(members), retry) {
         ()
     } else {
         fail("unreachable Retry threshold opened")
     }
     let copied = copy_key(key)
-    let roster_copy: roster.Roster = clone(members)
-    let many = result.unwrap(roster.read_transport_settings(
+    let roster_copy: fleet_kernel.roster.Roster = clone(members)
+    let many = result.unwrap(host_links.read_transport_settings(
         b"host_fleet.TransportSettings(connections: Some(65535))", budget))
     let refusal = bound bytes 32768 {
-        roster.open_links(clock, random, 0, 5, 0, take copied, take roster_copy, many)
+        host_links.open_links(clock, random, 0, 5, 0, take copied, take roster_copy, many)
     }
     if let Ok(Error(Transport(Capacity(_)))) = refusal {
         ()
     } else {
         fail("unfunded QUIC route table opened")
     }
-    result.unwrap(roster.read_transport_settings(
+    result.unwrap(host_links.read_transport_settings(
         b"host_fleet.TransportSettings( max_idle_ms: Some(4500), max_datagram_frame: Some(1067), max_gaps: Some(0), congestion_controller: Some(NewReno), connections: Some(16), unvalidated: Some(4), datagram_bytes: Some(2048), retry_policy: Some(Always), max_mtu: Some(1200))",
         budget))
 }
@@ -286,25 +288,25 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
         store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
-    let cell = result.unwrap(roster.declare(mut decl))
+    let cell = result.unwrap(host_links.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
-        roster.identity_pin(k0)), listen: roster.listen_addr(a0))))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
-        roster.identity_pin(k1)), listen: roster.listen_addr(a1))))
-    let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
-        roster.identity_pin(k2)), listen: roster.listen_addr(a2))))
-    let initial_root = result.unwrap(roster.load(db, cell))
+    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
+        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0))))
+    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
+        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1))))
+    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
+        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2))))
+    let initial_root = result.unwrap(host_links.load(db, cell))
     let policy = fleet_transport_settings(clock, random, k0, initial_root)
-    let root_links = result.unwrap(roster.open_links(clock, random, 0, 5, 0, take k0,
+    let root_links = result.unwrap(host_links.open_links(clock, random, 0, 5, 0, take k0,
         take initial_root, policy))
     let mut root = TestHost(hub: take root_links, socket: take s0, incoming: list.new())
-    let own = result.unwrap(roster.bootstrap(root.hub))
-    let seed = result.unwrap(roster.admit(mut root.hub, mut db, cell, own))
-    let mut initial = roster.empty()
-    result.unwrap(roster.apply(mut initial, seed))
-    let before = result.unwrap(roster.load(db, cell))
-    let co: std.codec.Codec[roster.Roster] = std.codec.of()
+    let own = result.unwrap(host_links.bootstrap(root.hub))
+    let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
+    let mut initial = fleet_kernel.roster.empty()
+    result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
+    let before = result.unwrap(host_links.load(db, cell))
+    let co: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
     let mut original: Bytes = list.new()
     result.unwrap(std.codec.encode(co, before, mut original))
     let (take wrong_socket, _) = bind_host(network, 0x7f000004)
@@ -325,7 +327,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, began, "missing server-side TLS pin refusal")
     }
     let mut after: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, result.unwrap(roster.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
     if list.compare_bytes(original, after) != Equal {
         fail("unpinned join changed durable state")
     }
@@ -347,7 +349,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, labeling, "authenticated mismatched NodeId reached the controller")
     }
     list.clear(mut after)
-    result.unwrap(std.codec.encode(co, result.unwrap(roster.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
     if list.compare_bytes(original, after) != Equal {
         fail("mismatched identity must fail after TLS with zero roster mutation")
     }
@@ -355,8 +357,8 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let mut b = test_host(clock, random, 1, 6, take k1, take s1, clone(initial))
     let mut c = test_host(clock, random, 2, 7, take k2, take s2, clone(initial))
     let start = host.mono_ns(clock)
-    while !converged(b, root) || !converged(c, root) || !roster.connected(b.hub, 2) ||
-        !roster.connected(c.hub, 1) {
+    while !converged(b, root) || !converged(c, root) || !host_links.connected(b.hub, 2) ||
+        !host_links.connected(c.hub, 1) {
         admit_round(mut root, clock, mut db, cell)
         tick(mut b, clock)
         tick(mut c, clock)
@@ -364,7 +366,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     let mut full: Bytes = list.with_capacity(1024)
     list.fill(mut full, 1024, b'f')
-    result.unwrap(roster.rpc(mut b.hub, 0, 101, clone(full)))
+    result.unwrap(host_links.rpc(mut b.hub, 0, 101, clone(full)))
     let sent = host.mono_ns(clock)
     let mut received = false
     while !received {
@@ -400,39 +402,40 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     })
     timed_value(out, "rpc_p50_ns", times[49])
     timed_value(out, "rpc_p99_ns", times[98])
-    let draining = result.unwrap(roster.configure(mut root.hub, mut db, cell, SetDrain(1, true)))
+    let draining = result.unwrap(host_links.configure(mut root.hub, mut db, cell, SetDrain(1,
+        true)))
     let changing = host.mono_ns(clock)
-    while roster.member(c.hub, 1) != Some(draining) || roster.health(c.hub, 1) != Healthy {
+    while host_links.member(c.hub, 1) != Some(draining) || host_links.health(c.hub, 1) != Healthy {
         tick(mut root, clock)
         tick(mut b, clock)
         tick(mut c, clock)
         check_time(clock, changing, "survivor did not see healthy draining worker")
     }
-    if draining.status != Draining || !roster.connected(c.hub, 1) {
+    if draining.status != Draining || !host_links.connected(c.hub, 1) {
         fail("drain disconnected a serving peer")
     }
-    let removed = result.unwrap(roster.configure(mut root.hub, mut db, cell, Revoke(1)))
+    let removed = result.unwrap(host_links.configure(mut root.hub, mut db, cell, Revoke(1)))
     let revoking = host.mono_ns(clock)
-    while roster.member(c.hub, 1) != Some(removed) {
+    while host_links.member(c.hub, 1) != Some(removed) {
         tick(mut root, clock)
         tick(mut b, clock)
         tick(mut c, clock)
         check_time(clock, revoking, "survivor did not learn revocation")
     }
-    if roster.connected(root.hub, 1) || roster.connected(c.hub, 1) || !roster.connected(root.hub,
-        2) {
+    if host_links.connected(root.hub, 1) || host_links.connected(c.hub, 1) || !host_links.connected(
+        root.hub, 2) {
         fail("revocation did not isolate exactly the removed node")
     }
-    if let Ok(()) = roster.rpc(mut c.hub, 1, 101, b"x") {
+    if let Ok(()) = host_links.rpc(mut c.hub, 1, 101, b"x") {
         fail("revoked link accepted a send")
     }
-    let durable = result.unwrap(roster.load(db, cell))
+    let durable = result.unwrap(host_links.load(db, cell))
     list.clear(mut original)
     result.unwrap(std.codec.encode(co, durable, mut original))
     queue_create_burst(mut c.hub)
-    result.unwrap(roster.shutdown(mut c.hub, mut c.socket, clock))
+    result.unwrap(host_links.shutdown(mut c.hub, mut c.socket, clock))
     let stopping = host.mono_ns(clock)
-    while roster.connected(root.hub, 2) {
+    while host_links.connected(root.hub, 2) {
         tick(mut root, clock)
         check_time(clock, stopping, "old session stayed connected")
     }
@@ -453,7 +456,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, retry_start, "missing stale admission refusal")
     }
     list.clear(mut after)
-    result.unwrap(std.codec.encode(co, result.unwrap(roster.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
     if list.compare_bytes(original, after) != Equal {
         fail("stale restart mutated durable state")
     }

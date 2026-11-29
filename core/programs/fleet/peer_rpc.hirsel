@@ -15,8 +15,8 @@ const RPC_BODY_MAX: u64 = 1024
 // PlaceFrame has the largest envelope: four u64 fields, the case tag and the byte count.
 const FLEET_PAYLOAD_MAX: u64 = RPC_BODY_MAX + 4 * 8 + 2 * 4
 
-type Body: codec + send = Join | Fetch(u64) | Row(Member, Observation) | Rpc(nonce: u64,
-    data: Bytes) | PlaceFrame(u64, u64, Bytes)
+type Body: codec + send = Join | Fetch(u64) | Row(fleet_kernel.roster.Member, Observation) | Rpc(
+    nonce: u64, data: Bytes) | PlaceFrame(u64, u64, Bytes)
 
 type Envelope: codec + send {
     node: u64,
@@ -24,11 +24,11 @@ type Envelope: codec + send {
     body: Body
 }
 
-pub type Incoming = Admission(JoinRequest) | Refused(RosterError) | Message(node: u64,
-    incarnation: u64, nonce: u64, data: Bytes) | PlaceMessage(node: u64, incarnation: u64,
-    nonce: u64, msg: PlaceWire)
+pub type Incoming = Admission(JoinRequest) | Refused(fleet_kernel.roster.RosterError) | Message(
+    node: u64, incarnation: u64, nonce: u64, data: Bytes) | PlaceMessage(node: u64,
+    incarnation: u64, nonce: u64, msg: PlaceWire)
 
-pub fn bootstrap(h: HostLinks) -> Result[JoinRequest, RosterError] {
+pub fn bootstrap(h: HostLinks) -> Result[JoinRequest, fleet_kernel.roster.RosterError] {
     if h.local != h.controller {
         return Error(NotPinned)
     }
@@ -39,7 +39,7 @@ fn transmit(mut h: HostLinks, dst: u64, take body: Body) -> Result[(), LinkError
     if !self_allowed(h) || !connected(h, dst) {
         return Error(NotConnected)
     }
-    let Some(link) = h.links[advisory.roster_slot(dst)] else {
+    let Some(link) = h.links[fleet_kernel.advisory.roster_slot(dst)] else {
         return Error(NotConnected)
     }
     let co: std.codec.Codec[Envelope] = std.codec.of()
@@ -101,7 +101,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     let Some(m) = authenticated_peer(h, handle) else {
         return
     }
-    let Some(link) = h.links[advisory.roster_slot(m.node)] else {
+    let Some(link) = h.links[fleet_kernel.advisory.roster_slot(m.node)] else {
         return
     }
     if std.clock.boot_ns(h.clock) >= link.expires || !link.ready || link.handle != handle ||
@@ -114,7 +114,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     }
     if msg.node != m.node || msg.incarnation == 0 {
         list.push(mut out, Refused(WrongIdentity))
-        forget(mut h, advisory.roster_slot(m.node))
+        forget(mut h, fleet_kernel.advisory.roster_slot(m.node))
         return
     }
     if let Join = msg.body {
@@ -122,7 +122,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
             if msg.incarnation < m.incarnation {
                 list.push(mut out, Refused(Stale))
                 quic.close(mut h.ep, handle, 3, b"stale incarnation")
-                h.links[advisory.roster_slot(m.node)] = None
+                h.links[fleet_kernel.advisory.roster_slot(m.node)] = None
             } else {
                 list.push(mut out, Admission(JoinRequest(node: m.node, incarnation: msg.incarnation,
                     pin: m.pin)))
@@ -145,7 +145,7 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
     if msg.incarnation != m.incarnation || m.status == Invited {
         return
     }
-    h.last_heard[advisory.roster_slot(m.node)] = std.clock.boot_ns(h.clock)
+    h.last_heard[fleet_kernel.advisory.roster_slot(m.node)] = std.clock.boot_ns(h.clock)
     let Envelope(body: take body, ..) = take msg
     match take body {
         Row(_, _) => (),
@@ -177,10 +177,10 @@ fn receive_frame(mut h: HostLinks, handle: quic.ConnectionHandle, packet: quic.P
 
 /// Commit and install the authenticated join before acknowledging it on the link.
 /// A retry after a lost reply recovers the same row.
-pub fn admit(mut h: HostLinks, mut db: store.Db, cell: store.Cell[Roster], req: JoinRequest) ->
-    Result[Member, RosterError] waits {
+pub fn admit(mut h: HostLinks, mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster],
+    req: JoinRequest) -> Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
     let row = configure(mut h, mut db, cell, Admit(req))?
-    h.last_heard[advisory.roster_slot(row.node)] = std.clock.boot_ns(h.clock)
+    h.last_heard[fleet_kernel.advisory.roster_slot(row.node)] = std.clock.boot_ns(h.clock)
     if row.node != h.local {
         send_row(mut h, row.node, row)
     }
@@ -197,7 +197,7 @@ fn sync_rows(mut h: HostLinks, now: u64) {
             let cursor = h.cursor
             let controller = h.controller
             if let Ok(()) = transmit(mut h, controller, Fetch(cursor)) {
-                h.cursor = (h.cursor + 1) % advisory.MAX_ADVISORY_ENTRIES
+                h.cursor = (h.cursor + 1) % fleet_kernel.advisory.MAX_ADVISORY_ENTRIES
             }
             return
         }
@@ -253,8 +253,8 @@ pub fn drive(mut h: HostLinks, mut socket: UdpSocket, clock: Clock, until: u64, 
 }
 
 /// Apply a control Place edit and update the serving endpoint before returning.
-pub fn configure(mut h: HostLinks, mut db: store.Db, cell: store.Cell[Roster], change: Change) ->
-    Result[Member, RosterError] waits {
+pub fn configure(mut h: HostLinks, mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster],
+    change: Change) -> Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
     if h.local != h.controller {
         return Error(NotPinned)
     }

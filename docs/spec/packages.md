@@ -214,12 +214,12 @@ variant names the package and major. The toolchain alias must equal the bare nam
 
 - `Toolchain(package, major, authority: [])`, under a key that is a toolchain package's bare name, binds that **toolchain
   package**. The
-  installed toolchain supplies `std@1`, `store@1`, `doc@1`, `runner@1`, `media_bits@1`, `sframe@1`,
+  installed toolchain supplies `std@1`, `fleet_kernel@1`, `store@1`, `doc@1`, `runner@1`, `media_bits@1`, `sframe@1`,
   `media_container@1`, `rtp@1`, `srtp@1`, `dtls@1`, `stun_ice@1`, `turn@1`, `quic@1`,
   `webtransport@1`, `moq@1`, `rtp_jitter@1`, `webrtc_sfu@1`, `media_record@1`, `platform@1`,
   `search@1`, `mcp@1` and `cli@1`: `std` and the inventory of
   `core/programs/toolchain-packages.hcfg`, which is the one list. Each binds only toolchain
-  packages: `store@1`, `dtls@1`, `srtp@1`, `rtp@1`, `stun_ice@1`, `media_bits@1`, `quic@1`,
+  packages: `fleet_kernel@1`, `store@1`, `dtls@1`, `srtp@1`, `rtp@1`, `stun_ice@1`, `media_bits@1`, `quic@1`,
   `mcp@1` and `cli@1` bind `std@1`; `doc@1`, `runner@1` and `search@1` bind `std@1` and `store@1`;
   `platform@1` binds `std@1`, `store@1` and `runner@1`; `turn@1` binds `std@1` and
   `stun_ice@1`; `sframe@1` and `media_container@1` bind `std@1` and `media_bits@1`;

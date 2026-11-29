@@ -116,15 +116,15 @@ pub opaque type HostLinks {
     local: u64,
     incarnation: u64,
     controller: u64,
-    members: Roster,
+    members: fleet_kernel.roster.Roster,
     links: List[Option[Link]],
     retry: List[u64],
     cursor: u64,
     sync_after: u64
 }
 
-pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(RosterError)
-    | Settings(TransportError) | NotConnected | BadFrame
+pub type LinkError = Transport(quic.QuicError) | Network(NetError) | Membership(
+    fleet_kernel.roster.RosterError) | Settings(TransportError) | NotConnected | BadFrame
 
 fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     match id {
@@ -133,13 +133,15 @@ fn identity_copy(id: quic.handshake.Identity) -> quic.handshake.Identity {
     }
 }
 
-pub fn identity_pin(id: quic.handshake.Identity) -> Result[Pin, RosterError] {
+pub fn identity_pin(id: quic.handshake.Identity) -> Result[fleet_kernel.roster.Pin,
+    fleet_kernel.roster.RosterError] {
     match id {
         Identity(chain: chain, ..) => chain_pin(chain)
     }
 }
 
-fn chain_pin(chain: List[Bytes]) -> Result[Pin, RosterError] {
+fn chain_pin(chain: List[Bytes]) -> Result[fleet_kernel.roster.Pin,
+    fleet_kernel.roster.RosterError] {
     if list.len(chain) == 0 {
         return Error(NotPinned)
     }
@@ -148,15 +150,15 @@ fn chain_pin(chain: List[Bytes]) -> Result[Pin, RosterError] {
     }
     let mut hash = std.sha256.start()
     std.sha256.add(mut hash, chain[0], range.start, range.end)
-    Ok(spki(std.sha256.finish(hash)))
+    Ok(fleet_kernel.roster.spki(std.sha256.finish(hash)))
 }
 
-fn pins(r: Roster, self_id: u64) -> List[quic.handshake.Pin] {
+fn pins(r: fleet_kernel.roster.Roster, self_id: u64) -> List[quic.handshake.Pin] {
     let mut accepted: List[quic.handshake.Pin] = list.new()
     for row in r.slots {
         if let Some(m) = row {
             if m.status != Revoked && m.node != self_id {
-                list.push(mut accepted, Spki(pin_digest(m.pin)))
+                list.push(mut accepted, Spki(fleet_kernel.roster.pin_digest(m.pin)))
             }
         }
     }
@@ -174,10 +176,10 @@ fn transport(policy: LinkPolicy, take accepted: Option[List[quic.handshake.Pin]]
 }
 
 pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, controller: u64,
-    take id: quic.handshake.Identity, take members: Roster, settings: TransportSettings) -> Result[
-    HostLinks, LinkError] {
+    take id: quic.handshake.Identity, take members: fleet_kernel.roster.Roster,
+    settings: TransportSettings) -> Result[HostLinks, LinkError] {
     let policy = bind_transport(settings)?
-    let Some(seed) = lookup(members, controller) else {
+    let Some(seed) = fleet_kernel.roster.lookup(members, controller) else {
         return Error(Membership(Unknown))
     }
     if incarnation == 0 || seed.status == Revoked {
@@ -193,26 +195,27 @@ pub fn open_links(clock: Clock, random: Random, local: u64, incarnation: u64, co
         token_key: result.unwrap(secret.seal(take token, "kdf")), limits: policy.limits)
     let ep = quic.endpoint(random, take config, Some((identity_copy(id), transport(policy, Some(
         pins(members, local)))))) ?=> |e| Transport(e)
-    let mut links: List[Option[Link]] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
-    let mut retry: List[u64] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut links, advisory.MAX_ADVISORY_ENTRIES, None)
-    list.fill(mut retry, advisory.MAX_ADVISORY_ENTRIES, 0u64)
+    let mut links: List[Option[Link]] = list.with_capacity(
+        fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
+    let mut retry: List[u64] = list.with_capacity(fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
+    list.fill(mut links, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
+    list.fill(mut retry, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, 0u64)
     let fresh_until: List[u64] = clone(retry)
     let last_heard: List[u64] = clone(retry)
     let mut observations: List[Option[Observation]] = list.with_capacity(
-        advisory.MAX_ADVISORY_ENTRIES)
-    list.fill(mut observations, advisory.MAX_ADVISORY_ENTRIES, None)
+        fleet_kernel.advisory.MAX_ADVISORY_ENTRIES)
+    list.fill(mut observations, fleet_kernel.advisory.MAX_ADVISORY_ENTRIES, None)
     Ok(HostLinks(ep: take ep, policy, clock, fresh_until: take fresh_until,
         last_heard: take last_heard, observations: take observations, identity: take id, local,
         incarnation, controller, members: take members, links: take links, retry: take retry,
         cursor: 0, sync_after: 0))
 }
 
-pub fn member(h: HostLinks, node: u64) -> Option[Member] {
-    lookup(h.members, node)
+pub fn member(h: HostLinks, node: u64) -> Option[fleet_kernel.roster.Member] {
+    fleet_kernel.roster.lookup(h.members, node)
 }
 
-pub fn member_at(h: HostLinks, slot: u64) -> Option[Member] {
+pub fn member_at(h: HostLinks, slot: u64) -> Option[fleet_kernel.roster.Member] {
     if slot >= list.len(h.members.slots) {
         return None
     }
@@ -229,7 +232,7 @@ pub fn local_incarnation(h: HostLinks) -> u64 {
 
 pub fn connected(h: HostLinks, node: u64) -> bool {
     if let Some(m) = member(h, node) {
-        if let Some(link) = h.links[advisory.roster_slot(node)] {
+        if let Some(link) = h.links[fleet_kernel.advisory.roster_slot(node)] {
             return link.ready && std.clock.boot_ns(h.clock) < link.expires && m.status != Revoked
         }
     }
@@ -245,14 +248,15 @@ fn forget(mut h: HostLinks, slot: u64) {
 
 /// Install the controller's committed row and invalidate any previous session
 /// before the next application request can observe the changed membership.
-pub fn install(mut h: HostLinks, m: Member) -> Result[(), RosterError] {
+pub fn install(mut h: HostLinks, m: fleet_kernel.roster.Member) -> Result[(),
+    fleet_kernel.roster.RosterError] {
     let before = member(h, m.node)
-    apply(mut h.members, m)?
+    fleet_kernel.roster.apply(mut h.members, m)?
     let after = member(h, m.node)
     if before == after {
         return Ok(())
     }
-    let slot = advisory.roster_slot(m.node)
+    let slot = fleet_kernel.advisory.roster_slot(m.node)
     if let Some(old) = before {
         if old.incarnation != m.incarnation {
             h.last_heard[slot] = 0
@@ -310,20 +314,21 @@ fn maintain(mut h: HostLinks, now: u64) {
         }
         h.retry[i] = int.saturating_add(now, RETRY_NS)
         let mut expected: List[quic.handshake.Pin] = list.new()
-        list.push(mut expected, Spki(pin_digest(m.pin)))
-        if let Ok(handle) = quic.connect(mut h.ep, now, socket_addr(m.listen), "fleet",
-            take expected, Some(identity_copy(h.identity)), transport(h.policy, None)) {
+        list.push(mut expected, Spki(fleet_kernel.roster.pin_digest(m.pin)))
+        if let Ok(handle) = quic.connect(mut h.ep, now, fleet_kernel.roster.socket_addr(m.listen),
+            "fleet", take expected, Some(identity_copy(h.identity)), transport(h.policy, None)) {
             h.links[i] = Some(Link(handle, ready: false, expires: int.saturating_add(
                 std.clock.boot_ns(h.clock), SESSION_NS)))
         }
     }
 }
 
-fn authenticated_peer(h: HostLinks, handle: quic.ConnectionHandle) -> Option[Member] {
+fn authenticated_peer(h: HostLinks, handle: quic.ConnectionHandle) -> Option[
+    fleet_kernel.roster.Member] {
     let Some(Spki(bytes32)) = quic.peer_pin(h.ep, handle) else {
         return None
     }
-    let matched = spki(bytes32)
+    let matched = fleet_kernel.roster.spki(bytes32)
     for row in h.members.slots {
         if let Some(m) = row {
             if m.pin == matched && m.node != h.local && m.status != Revoked {
@@ -341,7 +346,7 @@ fn accept_link(mut h: HostLinks, handle: quic.ConnectionHandle) -> bool {
     if quic.max_datagram_payload(h.ep, handle) < FLEET_PAYLOAD_MAX {
         return false
     }
-    let slot = advisory.roster_slot(m.node)
+    let slot = fleet_kernel.advisory.roster_slot(m.node)
     if let Some(link) = h.links[slot] {
         if link.handle != handle {
             return false

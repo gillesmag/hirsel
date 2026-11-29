@@ -11,6 +11,7 @@ pkg_v1.Workspace(
         "effect",
         "ffi_laws",
         "fleet",
+        "fleet_kernel",
         "inbox",
         "jwtbind",
         "lease_directory",

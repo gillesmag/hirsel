@@ -3,15 +3,10 @@ pkg_v1.Package(
     version: "1.0.0",
     charge: ChargeV1,
     sources: [
-        ("types.hirsel", "move_kernel"),
-        ("origin_wire.hirsel", "move_kernel"),
-        ("move_kernel.hirsel", "move_kernel"),
-        ("advisory.hirsel", "advisory"),
-        ("roster.hirsel", "roster"),
-        ("roster_store.hirsel", "roster"),
-        ("links.hirsel", "roster"),
-        ("health.hirsel", "roster"),
-        ("peer_rpc.hirsel", "roster"),
+        ("roster_store.hirsel", "host_links"),
+        ("links.hirsel", "host_links"),
+        ("health.hirsel", "host_links"),
+        ("peer_rpc.hirsel", "host_links"),
         ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
@@ -20,11 +15,17 @@ pkg_v1.Package(
         ("fleet_sim_main.hirsel", "fleet_sim"),
     ],
     dependencies: [
+        ("fleet_kernel", Path(package: "fleet_kernel", major: 1, path: "../fleet_kernel",
+            authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
-        ("lease_directory", Path(package: "lease_directory", major: 1, path: "../lease_directory", authority: [Dir, Clock, Random])),
-        ("quic", Path(package: "quic", major: 1, path: "../quic", authority: [Net, Clock, Random, Secret])),
-        ("compute", Path(package: "hirsel.ai/compute", major: 1, path: "../compute", authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
+        ("lease_directory", Path(package: "lease_directory", major: 1, path: "../lease_directory",
+            authority: [Dir, Clock, Random])),
+        ("quic", Path(package: "quic", major: 1, path: "../quic", authority: [Net, Clock, Random,
+            Secret])),
+        ("compute", Path(package: "hirsel.ai/compute", major: 1, path: "../compute",
+            authority: [])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
+            Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
@@ -34,12 +35,10 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [
-            ("register_model.hirsel", "register_model"),
-            ("laws.hirsel", "laws"),
+            ("sim_register.hirsel", "laws"),
             ("sim_laws.hirsel", "laws"),
             ("directory_laws.hirsel", "laws"),
             ("directory_place_laws.hirsel", "laws"),
-            ("roster_laws.hirsel", "laws"),
             ("cluster_laws.hirsel", "laws"),
             ("move_laws.hirsel", "laws"),
             ("scale_sim_laws.hirsel", "laws"),
@@ -66,8 +65,10 @@ pkg_v1.Package(
                     Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
-            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(root_limit: Some(536870912))),
-            ("hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf", TestRun(grant_change: Some(ReplaceNonDir([Stdout])))),
+            ("hirsel.ai/fleet@1/laws/sim_fleet_scale_1000_hosts", TestRun(root_limit: Some(
+                536870912))),
+            ("hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf", TestRun(
+                grant_change: Some(ReplaceNonDir([Stdout])))),
             ("hirsel.ai/fleet@1/laws/fleet_expired_udp_polls_keep_draining", TestRun(
                 grant_change: Some(ReplaceNonDir([
                     Clock,

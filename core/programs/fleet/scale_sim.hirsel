@@ -80,21 +80,22 @@ type SimHost {
 }
 
 type SimRegister {
-    head: move_kernel.HeadView,
+    head: fleet_kernel.move_kernel.HeadView,
     next_holder: u64,
-    epoch_holders: Map[u64, move_kernel.Id16],
-    authorized_permits: Map[u64, move_kernel.HeadPair]
+    epoch_holders: Map[u64, fleet_kernel.move_kernel.Id16],
+    authorized_permits: Map[u64, fleet_kernel.move_kernel.HeadPair]
 }
 
 type SimPlace {
     place_id: u64,
     reg: SimRegister,
-    state: move_kernel.State,
-    in_flight_attempt: Option[move_kernel.ClaimAuth]
+    state: fleet_kernel.move_kernel.State,
+    in_flight_attempt: Option[fleet_kernel.move_kernel.ClaimAuth]
 }
 
-type SimWire = WireMoveClaim(u64, move_kernel.ClaimAuth) | WireJanitorContinue(u64,
-    move_kernel.ClaimAuth) | WireClaimReply(u64, move_kernel.Id16, move_kernel.SinkOutcome)
+type SimWire = WireMoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth) | WireJanitorContinue(u64,
+    fleet_kernel.move_kernel.ClaimAuth) | WireClaimReply(u64, fleet_kernel.move_kernel.Id16,
+    fleet_kernel.move_kernel.SinkOutcome)
 
 fn scale_holder(node: u64) -> lease_directory.HolderId {
     lease_directory.HolderId(node: node, incarnation: 1, session_key_digest: (0, 0, 0, 0))
@@ -123,35 +124,37 @@ type ScaleSm1State: codec + key {
 }
 
 fn make_register(place_id: u64, initial_node: u64) -> SimRegister {
-    let h1 = move_kernel.Id16(lo: 1u64, hi: place_id)
-    let orig = move_kernel.OriginFrame(
+    let h1 = fleet_kernel.move_kernel.Id16(lo: 1u64, hi: place_id)
+    let orig = fleet_kernel.move_kernel.OriginFrame(
         epoch: 1u64,
-        attempt: move_kernel.id16_zero(),
+        attempt: fleet_kernel.move_kernel.id16_zero(),
         class: Adopt,
         permit_epoch: 0u64,
-        permit_attempt: move_kernel.id16_zero(),
+        permit_attempt: fleet_kernel.move_kernel.id16_zero(),
     )
-    let head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: 1u64, holder: h1),
-        origin: Some(orig))
-    let mut holders: Map[u64, move_kernel.Id16] = map.new()
+    let head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(
+        epoch: 1u64, holder: h1), origin: Some(orig))
+    let mut holders: Map[u64, fleet_kernel.move_kernel.Id16] = map.new()
     map.insert(mut holders, 1u64, h1)
     let _ = initial_node
     SimRegister(head: head, next_holder: 2u64, epoch_holders: take holders,
         authorized_permits: map.new())
 }
 
-fn exec_register_cas(mut reg: SimRegister, place_id: u64, auth: move_kernel.ClaimAuth) -> Result[
-    move_kernel.HeadView, move_kernel.HeadPair] {
+fn exec_register_cas(mut reg: SimRegister, place_id: u64,
+    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[fleet_kernel.move_kernel.HeadView,
+    fleet_kernel.move_kernel.HeadPair] {
     let Some(expected) = auth.expect else {
         fail("scale_sim: non-genesis ClaimAuth missing expect")
     }
     if expected != reg.head.pair {
         return Error(reg.head.pair)
     }
-    let fresh_holder = move_kernel.Id16(lo: reg.next_holder, hi: place_id)
+    let fresh_holder = fleet_kernel.move_kernel.Id16(lo: reg.next_holder, hi: place_id)
     reg.next_holder += 1u64
     let new_epoch = reg.head.pair.epoch + 1u64
-    let next_orig = move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt, auth.class)
+    let next_orig = fleet_kernel.move_kernel.next_origin(reg.head.origin, new_epoch, auth.attempt,
+        auth.class)
     if let Permit = auth.class {
         let Some(auth_expect) = map.get(reg.authorized_permits, auth.attempt.lo) else {
             fail("scale_sim invariant: unauthorized Permit attempt executed CAS")
@@ -163,15 +166,15 @@ fn exec_register_cas(mut reg: SimRegister, place_id: u64, auth: move_kernel.Clai
     if map.contains(reg.epoch_holders, new_epoch) {
         fail("scale_sim invariant: duplicate holder installed at same epoch")
     }
-    let next_head = move_kernel.HeadView(pair: move_kernel.HeadPair(epoch: new_epoch,
-        holder: fresh_holder), origin: Some(next_orig))
+    let next_head = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(
+        epoch: new_epoch, holder: fresh_holder), origin: Some(next_orig))
     // Check 49-byte ORIGIN wire round-trip and O4 invariant.
-    let wire = move_kernel.encode_origin_wire(next_orig)
-    if list.len(wire) != move_kernel.ORIGIN_WIRE_BYTES {
+    let wire = fleet_kernel.move_kernel.encode_origin_wire(next_orig)
+    if list.len(wire) != fleet_kernel.move_kernel.ORIGIN_WIRE_BYTES {
         fail("scale_sim invariant: ORIGIN wire length != 49")
     }
-    let decoded = result.unwrap(move_kernel.decode_origin_wire(wire, new_epoch))
-    if decoded != next_orig || !move_kernel.valid_head_view(next_head) {
+    let decoded = result.unwrap(fleet_kernel.move_kernel.decode_origin_wire(wire, new_epoch))
+    if decoded != next_orig || !fleet_kernel.move_kernel.valid_head_view(next_head) {
         fail("scale_sim invariant: ORIGIN wire/O4 check failed")
     }
     map.insert(mut reg.epoch_holders, new_epoch, fresh_holder)
@@ -179,7 +182,8 @@ fn exec_register_cas(mut reg: SimRegister, place_id: u64, auth: move_kernel.Clai
     Ok(next_head)
 }
 
-fn find_claim_action(actions: List[move_kernel.Action]) -> Option[move_kernel.ClaimAuth] {
+fn find_claim_action(actions: List[fleet_kernel.move_kernel.Action]) -> Option[
+    fleet_kernel.move_kernel.ClaimAuth] {
     for act in actions {
         if let EmitOutbox(entry) = act {
             if let IssueClaim(_, _, _, auth) = entry.cmd {
@@ -190,7 +194,7 @@ fn find_claim_action(actions: List[move_kernel.Action]) -> Option[move_kernel.Cl
     None
 }
 
-fn has_move_refused(actions: List[move_kernel.Action]) -> bool {
+fn has_move_refused(actions: List[fleet_kernel.move_kernel.Action]) -> bool {
     for act in actions {
         if let Observe(ObsMoveRefused(_)) = act {
             return true
@@ -216,8 +220,8 @@ fn sm1_snap(p: SimPlace) -> ScaleSm1State {
     )
 }
 
-fn record_sm1(mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, move_kernel.Action,
-    ScaleSm1State]], ev: ScaleSm1Event, acts: List[move_kernel.Action], p: SimPlace,
+fn record_sm1(mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action,
+    ScaleSm1State]], ev: ScaleSm1Event, acts: List[fleet_kernel.move_kernel.Action], p: SimPlace,
     mut count: u64) {
     if count >= 256u64 {
         return
@@ -232,16 +236,18 @@ type PlaceChecks {
 }
 
 fn place_violation(p: SimPlace) -> Option[String] {
-    if !move_kernel.valid_head_view(p.reg.head) {
+    if !fleet_kernel.move_kernel.valid_head_view(p.reg.head) {
         return Some("invalid HeadView (O4)")
     }
-    if list.len(p.state.open_permits) > move_kernel.MAX_OPEN_PERMITS {
+    if list.len(p.state.open_permits) > fleet_kernel.move_kernel.MAX_OPEN_PERMITS {
         return Some("open_permits exceeded K3 cap")
     }
-    if list.len(p.state.outbox) > move_kernel.outbox_limit(move_kernel.defaults()) {
+    if list.len(p.state.outbox) > fleet_kernel.move_kernel.outbox_limit(
+        fleet_kernel.move_kernel.defaults()) {
         return Some("outbox exceeded K3 cap")
     }
-    if list.len(p.state.settled_attempts) > move_kernel.history_limit(move_kernel.defaults()) {
+    if list.len(p.state.settled_attempts) > fleet_kernel.move_kernel.history_limit(
+        fleet_kernel.move_kernel.defaults()) {
         return Some("settled_attempts exceeded K3 cap")
     }
     if list.len(p.state.open_permits) == 2 && p.state.open_permits[0].expect !=
@@ -269,16 +275,16 @@ fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
     }
 }
 
-fn step_place(mut p: SimPlace, ev: move_kernel.Event, mut checks: PlaceChecks) -> List[
-    move_kernel.Action] {
-    let (next, actions) = move_kernel.step(p.state, ev)
+fn step_place(mut p: SimPlace, ev: fleet_kernel.move_kernel.Event, mut checks: PlaceChecks) -> List[
+    fleet_kernel.move_kernel.Action] {
+    let (next, actions) = fleet_kernel.move_kernel.step(p.state, ev)
     p.state = take next
     check_place_step(mut checks, p, ev)
     take actions
 }
 
-fn step_cas(mut p: SimPlace, auth: move_kernel.ClaimAuth, mut checks: PlaceChecks) -> Result[
-    move_kernel.HeadView, move_kernel.HeadPair] {
+fn step_cas(mut p: SimPlace, auth: fleet_kernel.move_kernel.ClaimAuth, mut checks: PlaceChecks) ->
+    Result[fleet_kernel.move_kernel.HeadView, fleet_kernel.move_kernel.HeadPair] {
     let applied = exec_register_cas(mut p.reg, p.place_id, auth)
     check_place_step(mut checks, p, auth)
     applied
@@ -370,13 +376,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             heartbeat_seq: 0u64,
         ))
     }
-    // Build M durable Places managed by fleet@1's production move_kernel.
+    // Build M durable Places managed by fleet@1's production fleet_kernel.move_kernel.
     let mut places: List[SimPlace] = list.with_capacity(cfg.places)
     for i in 0u64 .. cfg.places {
         let place_id = i + 1u64
         let init_node = (i % cfg.hosts) + 1u64
         let reg = make_register(place_id, init_node)
-        let st = move_kernel.init_state(place_id, 1u64, init_node, 1u64, reg.head)
+        let st = fleet_kernel.move_kernel.init_state(place_id, 1u64, init_node, 1u64, reg.head)
         list.push(mut places, SimPlace(place_id: place_id, reg: take reg, state: take st,
             in_flight_attempt: None))
     }
@@ -407,11 +413,11 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Wire queue for Fault 1 (std.sim.message holds) and SM1 trace capture.
     let mut msg_q: std.sim.message.Queue[SimWire] = std.sim.message.new()
-    let mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, move_kernel.Action, ScaleSm1State]] =
-        Some(result.unwrap(std.sim.trace.start(cfg.seed)))
+    let mut capture: Option[std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action,
+        ScaleSm1State]] = Some(result.unwrap(std.sim.trace.start(cfg.seed)))
     let mut checks = PlaceChecks(seed: cfg.seed, steps: 0)
     let mut sm1_count: u64 = 0u64
-    let no_acts: List[move_kernel.Action] = list.new()
+    let no_acts: List[fleet_kernel.move_kernel.Action] = list.new()
     // Counters for the report.
     let mut moves_completed: u64 = 0u64
     let mut stale_races_blocked: u64 = 0u64
@@ -489,7 +495,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         let target_b = pick_healthy_target(mut world, hosts, inc, inc)
         let target_c = pick_healthy_target(mut world, hosts, inc, target_b)
         // K12 keys check before stepping.
-        let ks = move_kernel.keys(places[p_idx].place_id, RequestMove(target_b, 1u64, 1u64, 1u64))
+        let ks = fleet_kernel.move_kernel.keys(places[p_idx].place_id, RequestMove(target_b, 1u64,
+            1u64, 1u64))
         if list.len(ks) == 0 || list.len(ks) > 3 {
             fail("scale_sim: K12 keys out of bounds")
         }
@@ -509,8 +516,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         std.sim.message.send(mut msg_q, std.sim.message.Message(from: 0u64, to: target_b,
             name: "move_claim", value: WireMoveClaim(p_idx, auth_b)))
         // In-flight janitor Continue from incumbent A at old head pair.
-        let jan_auth = move_kernel.ClaimAuth(expect: Some(places[p_idx].reg.head.pair),
-            attempt: move_kernel.id16_from_u64(50000u64 + r_i), class: Continue)
+        let jan_auth = fleet_kernel.move_kernel.ClaimAuth(expect: Some(places[p_idx].reg.head.pair),
+            attempt: fleet_kernel.move_kernel.id16_from_u64(50000u64 + r_i), class: Continue)
         std.sim.message.send(mut msg_q, std.sim.message.Message(from: inc, to: inc,
             name: "janitor_claim", value: WireJanitorContinue(p_idx, jan_auth)))
         // Recovery contender C shares exact expect (Rule F1) and wins immediately!
@@ -838,8 +845,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
     }
     // Verify K10 CALM advisory join-semilattice commutativity & idempotence across ALL hosts (>64 at 1,000 hosts!).
-    let mut adv_a = advisory.empty_advisory()
-    let mut adv_b = advisory.empty_advisory()
+    let mut adv_a = fleet_kernel.advisory.empty_advisory()
+    let mut adv_b = fleet_kernel.advisory.empty_advisory()
     adv_a.issuer_epoch = 2u64
     adv_a.seq = 10u64
     adv_b.issuer_epoch = 2u64
@@ -847,17 +854,18 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     for i in 0u64 .. cfg.hosts {
         let nid = hosts[i].node_id
         if i % 2 == 0 {
-            advisory.set_heartbeat(mut adv_a, nid, 100u64 + i)
-            advisory.set_route(mut adv_a, advisory.RouteEntry(range_id: nid, generation: 2u64,
-                owner_node: nid))
+            fleet_kernel.advisory.set_heartbeat(mut adv_a, nid, 100u64 + i)
+            fleet_kernel.advisory.set_route(mut adv_a, fleet_kernel.advisory.RouteEntry(
+                range_id: nid, generation: 2u64, owner_node: nid))
         } else {
-            advisory.set_heartbeat(mut adv_b, nid, 105u64 + i)
-            advisory.set_route(mut adv_b, advisory.RouteEntry(range_id: nid, generation: 3u64,
-                owner_node: nid))
+            fleet_kernel.advisory.set_heartbeat(mut adv_b, nid, 105u64 + i)
+            fleet_kernel.advisory.set_route(mut adv_b, fleet_kernel.advisory.RouteEntry(
+                range_id: nid, generation: 3u64, owner_node: nid))
         }
     }
-    if !advisory.equal(advisory.merge(adv_a, adv_b), advisory.merge(adv_b, adv_a)) ||
-        !advisory.equal(advisory.merge(adv_a, adv_a), adv_a) {
+    if !fleet_kernel.advisory.equal(fleet_kernel.advisory.merge(adv_a, adv_b),
+        fleet_kernel.advisory.merge(adv_b, adv_a)) || !fleet_kernel.advisory.equal(
+        fleet_kernel.advisory.merge(adv_a, adv_a), adv_a) {
         fail("scale_sim invariant: K10 advisory lattice violation")
     }
     // ---- PHASE F: End-of-seed kernel invariants + Directory[K] invariants + SM1 trace verification ----

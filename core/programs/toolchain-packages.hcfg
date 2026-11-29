@@ -2,6 +2,7 @@
 toolchain_v1.Packages(
     packages: [
         "reservation",
+        "fleet_kernel",
         "store",
         "doc",
         "runner",

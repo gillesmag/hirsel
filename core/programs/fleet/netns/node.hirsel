@@ -8,7 +8,7 @@ fn address(node: u64) -> Addr {
     Addr(ip: V4(BASE + int.narrow(node)), port: PORT)
 }
 
-fn read_pin(dir: Dir, n: u64) -> roster.Pin waits {
+fn read_pin(dir: Dir, n: u64) -> fleet_kernel.roster.Pin waits {
     let mut name = string.from("pin")
     string.push_u64(mut name, n)
     let raw = result.unwrap(std.file.read(dir, name))
@@ -19,15 +19,15 @@ fn read_pin(dir: Dir, n: u64) -> roster.Pin waits {
     for i in 0u64 .. 32 {
         key[i] = raw[i]
     }
-    roster.spki(key)
+    fleet_kernel.roster.spki(key)
 }
 
 // Admit the controller's own row and print it as the workers' bootstrap seed.
-fn publish_seed(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.Roster],
+fn publish_seed(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster],
     out: Stdout) waits {
-    let own = result.unwrap(roster.bootstrap(root.hub))
-    let seed = result.unwrap(roster.admit(mut root.hub, mut db, cell, own))
-    let co: std.codec.Codec[roster.Member] = std.codec.of()
+    let own = result.unwrap(host_links.bootstrap(root.hub))
+    let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
+    let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(co, seed, mut raw))
     let mut line = std.hex.encode(raw)
@@ -38,33 +38,33 @@ fn publish_seed(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.Ro
 // True once `node` sees all three rows serving and holds a link to both peers.
 fn joined(h: TestHost, node: u64) -> bool {
     for n in 0u64 .. 3 {
-        if let Some(m) = roster.member(h.hub, n) {
-            if m.status != Serving || m.incarnation != 5 + n || m.listen != roster.listen_addr(
-                address(n)) {
+        if let Some(m) = host_links.member(h.hub, n) {
+            if m.status != Serving || m.incarnation != 5 + n || m.listen !=
+                fleet_kernel.roster.listen_addr(address(n)) {
                 return false
             }
         } else {
             return false
         }
-        if n != node && !roster.connected(h.hub, n) {
+        if n != node && !host_links.connected(h.hub, n) {
             return false
         }
     }
     true
 }
 
-fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.Roster],
-    dir_db: DirectoryFixture, clock: Clock, out: Stdout) waits {
+fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[
+    fleet_kernel.roster.Roster], dir_db: DirectoryFixture, clock: Clock, out: Stdout) waits {
     publish_seed(mut root, mut db, cell, out)
     let mut finished: Inline[bool, 3] =[false; 3]
     let mut revoked = false
     while true {
-        result.unwrap(roster.drive(mut root.hub, mut root.socket, clock, host.mono_ns(clock) +
+        result.unwrap(host_links.drive(mut root.hub, mut root.socket, clock, host.mono_ns(clock) +
             1000000, mut root.incoming))
         for e in root.incoming {
             match e {
                 Admission(req) => {
-                    let _ = result.unwrap(roster.admit(mut root.hub, mut db, cell, req))
+                    let _ = result.unwrap(host_links.admit(mut root.hub, mut db, cell, req))
                 },
                 Message(node: node, incarnation: inc, nonce: nonce, data: data) => {
                     if (node != 1 && node != 2) || inc != 5 + node {
@@ -75,12 +75,12 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.
                         let wire: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                         let mut response: Bytes = list.new()
                         result.unwrap(std.codec.encode(wire, row, mut response))
-                        result.unwrap(roster.rpc(mut root.hub, node, nonce, take response))
+                        result.unwrap(host_links.rpc(mut root.hub, node, nonce, take response))
                     } else if list.compare_bytes(data, b"done") == Equal {
                         finished[node] = true
                     } else if node == 2 && revoked && list.compare_bytes(data, b"revoked") ==
                         Equal {
-                        if roster.connected(root.hub, 1) {
+                        if host_links.connected(root.hub, 1) {
                             fail("revoked worker still connected")
                         }
                         return
@@ -93,7 +93,7 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[roster.
             }
         }
         if finished[1] && finished[2] && !revoked {
-            let _ = result.unwrap(roster.configure(mut root.hub, mut db, cell, Revoke(1)))
+            let _ = result.unwrap(host_links.configure(mut root.hub, mut db, cell, Revoke(1)))
             revoked = true
         }
     }
@@ -105,7 +105,7 @@ fn run_worker(mut h: TestHost, node: u64, clock: Clock, out: Stdout) waits {
     let mut nonce: u64 = 0
     let mut ready = false
     while true {
-        result.unwrap(roster.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) + 100000,
+        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) + 100000,
             mut h.incoming))
         if !ready {
             if !joined(h, node) {
@@ -115,23 +115,23 @@ fn run_worker(mut h: TestHost, node: u64, clock: Clock, out: Stdout) waits {
             timed_value(out, "join_roster_ns", host.mono_ns(clock) - start)
         }
         if nonce == 50 {
-            if node == 1 && !roster.connected(h.hub, 0) {
+            if node == 1 && !host_links.connected(h.hub, 0) {
                 return
             }
             if node == 2 {
-                if let Some(row) = roster.member(h.hub, 1) {
+                if let Some(row) = host_links.member(h.hub, 1) {
                     if row.status == Revoked {
-                        if roster.connected(h.hub, 1) {
+                        if host_links.connected(h.hub, 1) {
                             fail("revoked worker session remained")
                         }
-                        result.unwrap(roster.rpc(mut h.hub, 0, nonce, b"revoked"))
+                        result.unwrap(host_links.rpc(mut h.hub, 0, nonce, b"revoked"))
                         tick(mut h, clock)
                         return
                     }
                 }
             }
             if sent == 0 || host.mono_ns(clock) - sent > 10000000 {
-                result.unwrap(roster.rpc(mut h.hub, 0, nonce, b"done"))
+                result.unwrap(host_links.rpc(mut h.hub, 0, nonce, b"done"))
                 sent = host.mono_ns(clock)
             }
             continue
@@ -154,7 +154,7 @@ fn run_worker(mut h: TestHost, node: u64, clock: Clock, out: Stdout) waits {
         }
         if sent == 0 && nonce < 50 {
             sent = host.mono_ns(clock)
-            result.unwrap(roster.rpc(mut h.hub, 0, nonce, b"lookup:42"))
+            result.unwrap(host_links.rpc(mut h.hub, 0, nonce, b"lookup:42"))
         }
     }
 }
@@ -190,15 +190,15 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
         let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
             16777216u64, store.default_settings())))
         let mut decl = result.unwrap(store.declare(db, Migrate))
-        let cell = result.unwrap(roster.declare(mut decl))
+        let cell = result.unwrap(host_links.declare(mut decl))
         let table = result.unwrap(live.control_declare(mut decl))
         let _ = result.unwrap(store.seal(mut db, take decl))
         for n in 0u64 .. 3 {
-            let _ = result.unwrap(roster.commit(mut db, cell, Invite(node: n, pin: read_pin(dir, n),
-                listen: roster.listen_addr(address(n)))))
+            let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: n, pin: read_pin(dir,
+                n), listen: fleet_kernel.roster.listen_addr(address(n)))))
         }
         let mut root = test_host(clock, random, node, 5, take identity, take sock, result.unwrap(
-            roster.load(db, cell)))
+            host_links.load(db, cell)))
         if scenario == 1 {
             move_controller(take root, take db, take cell, take table, clock, random, out)
         } else if scenario == 2 {
@@ -208,10 +208,10 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
             run_controller(mut root, mut db, cell, dir_db, clock, out)
         }
     } else {
-        let co: std.codec.Codec[roster.Member] = std.codec.of()
+        let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
         let seed = result.unwrap(std.codec.decode(co, result.unwrap(std.file.read(dir, "seed"))))
-        let mut initial = roster.empty()
-        result.unwrap(roster.apply(mut initial, seed))
+        let mut initial = fleet_kernel.roster.empty()
+        result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
         let mut h = test_host(clock, random, node, 5 + node, take identity, take sock, take initial)
         if scenario == 1 {
             move_worker(mut h, node, clock, random, out)

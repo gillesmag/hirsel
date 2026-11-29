@@ -4,7 +4,7 @@
  * ClaimAuth precondition checking, ORIGIN head frame (O1-O4), Rule F1
  * (single predecessor per open permit set), and read-only settlement.
  *
- * Independent of core/programs/fleet/move_kernel.hirsel (docs/spec/fleet.md FLT-2, K8).
+ * Independent of core/programs/fleet_kernel/move_kernel.hirsel (docs/spec/fleet.md FLT-2, K8).
  *)
 EXTENDS Naturals, FiniteSets, Sequences
 

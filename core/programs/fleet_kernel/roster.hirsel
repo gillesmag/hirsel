@@ -17,7 +17,7 @@ pub fn spki(digest: Inline[u8, 32]) -> Pin {
     Pin(a: words[0], b: words[1], c: words[2], d: words[3])
 }
 
-fn pin_digest(pin: Pin) -> Inline[u8, 32] {
+pub fn pin_digest(pin: Pin) -> Inline[u8, 32] {
     let words: Inline[u64, 4] =[pin.a, pin.b, pin.c, pin.d]
     let mut out: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {
@@ -40,7 +40,7 @@ pub fn listen_addr(a: Addr) -> Listen {
     }, port: a.port)
 }
 
-fn socket_addr(a: Listen) -> Addr {
+pub fn socket_addr(a: Listen) -> Addr {
     Addr(ip: match a.ip {
         Ip4(v) => V4(v),
         Ip6(h, l) => V6(h, l)
@@ -139,7 +139,7 @@ pub fn revoke(mut r: Roster, node: u64) -> Result[Member, RosterError] {
     write_row(mut r, mut m)
 }
 
-fn join(mut r: Roster, node: u64, incarnation: u64, pin: Pin) -> Result[Member, RosterError] {
+pub fn join(mut r: Roster, node: u64, incarnation: u64, pin: Pin) -> Result[Member, RosterError] {
     let Some(original) = lookup(r, node) else {
         return Error(Unknown)
     }
@@ -163,7 +163,7 @@ fn join(mut r: Roster, node: u64, incarnation: u64, pin: Pin) -> Result[Member, 
     write_row(mut r, mut m)
 }
 
-fn drain(mut r: Roster, node: u64, draining: bool) -> Result[Member, RosterError] {
+pub fn drain(mut r: Roster, node: u64, draining: bool) -> Result[Member, RosterError] {
     let Some(original) = lookup(r, node) else {
         return Error(Unknown)
     }

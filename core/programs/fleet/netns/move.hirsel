@@ -17,13 +17,13 @@ type IsoReply {
     place: u64,
     nonce: u64,
     epoch: u64,
-    result: roster.OpResult
+    result: host_links.OpResult
 }
 
 type IsoClient {
     root: TestHost,
     db: store.Db,
-    cell: store.Cell[roster.Roster],
+    cell: store.Cell[fleet_kernel.roster.Roster],
     control: live.Control,
     replies: List[IsoReply],
     nonce: u64,
@@ -32,12 +32,12 @@ type IsoClient {
 }
 
 fn iso_step(mut cl: IsoClient, clock: Clock) waits {
-    result.unwrap(roster.drive(mut cl.root.hub, mut cl.root.socket, clock, host.mono_ns(clock) +
+    result.unwrap(host_links.drive(mut cl.root.hub, mut cl.root.socket, clock, host.mono_ns(clock) +
         ISO_WAIT_NS, mut cl.root.incoming))
     for e in cl.root.incoming {
         match e {
             Admission(req) => {
-                let _ = result.unwrap(roster.admit(mut cl.root.hub, mut cl.db, cl.cell, req))
+                let _ = result.unwrap(host_links.admit(mut cl.root.hub, mut cl.db, cl.cell, req))
             },
             Message(node: from, incarnation: inc, nonce: id, data: data) => {
                 if id == ISO_READY {
@@ -51,7 +51,7 @@ fn iso_step(mut cl: IsoClient, clock: Clock) waits {
                         fail("unexpected refusal report")
                     }
                     cl.refused = true
-                    let _ = roster.rpc(mut cl.root.hub, 1, ISO_REFUSED, b"")
+                    let _ = host_links.rpc(mut cl.root.hub, 1, ISO_REFUSED, b"")
                     continue
                 }
                 result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub, from,
@@ -71,8 +71,8 @@ fn iso_step(mut cl: IsoClient, clock: Clock) waits {
 
 // One client operation. With no fixed route it follows the controller's route
 // through `NotHolder`. With a fixed route it returns the first reply.
-fn iso_ask(mut cl: IsoClient, clock: Clock, place: u64, op: roster.ClientOp, fixed: Option[(u64,
-    u64)], mut epochs: List[u64]) -> roster.OpResult waits {
+fn iso_ask(mut cl: IsoClient, clock: Clock, place: u64, op: host_links.ClientOp, fixed: Option[(u64,
+    u64)], mut epochs: List[u64]) -> host_links.OpResult waits {
     let start = host.mono_ns(clock)
     cl.nonce += 1
     let id = cl.nonce
@@ -83,16 +83,16 @@ fn iso_ask(mut cl: IsoClient, clock: Clock, place: u64, op: roster.ClientOp, fix
             Some(route) => route,
             None => option.unwrap(live.route(cl.control, place)),
         }
-        let peer = roster.member(cl.root.hub, node)
+        let peer = host_links.member(cl.root.hub, node)
         if now - sent > 5000000 {
             sent = now
             if let Some(m) = peer {
-                let _ = roster.place_send_to(mut cl.root.hub, node, m.incarnation, id, PlaceOp(
+                let _ = host_links.place_send_to(mut cl.root.hub, node, m.incarnation, id, PlaceOp(
                     place, epoch, clone(op)))
             }
         }
         iso_step(mut cl, clock)
-        let mut answer: Option[roster.OpResult] = None
+        let mut answer: Option[host_links.OpResult] = None
         for r in cl.replies {
             let Some(m) = peer else {
                 continue
@@ -176,14 +176,17 @@ fn iso_ordered(epochs: List[u64]) -> bool {
     true
 }
 
-fn iso_pair(place: u64) -> move_kernel.HeadPair {
-    move_kernel.HeadPair(epoch: 1, holder: move_kernel.id16_from_u64(100 + place))
+fn iso_pair(place: u64) -> fleet_kernel.move_kernel.HeadPair {
+    fleet_kernel.move_kernel.HeadPair(epoch: 1, holder: fleet_kernel.move_kernel.id16_from_u64(100 +
+        place))
 }
 
-fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell[roster.Roster],
-    take table: store.Table[u64, live.PlaceRow], clock: Clock, random: Random, out: Stdout) waits {
-    let control = result.unwrap(live.control_open(db, 0, take table, move_kernel.Settings(
-        max_outbox: None, max_history: None, barrier_window_ms: None)))
+fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell[
+    fleet_kernel.roster.Roster], take table: store.Table[u64, live.PlaceRow], clock: Clock,
+    random: Random, out: Stdout) waits {
+    let control = result.unwrap(live.control_open(db, 0, take table,
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None)))
     let mut cl = IsoClient(root: take root, db: take db, cell: take cell, control: take control,
         replies: list.new(), nonce: 0, refused: false, ready: list.new())
     list.fill(mut cl.ready, 3, false)
@@ -191,14 +194,14 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
     let boot = host.mono_ns(clock)
     // Each worker reports once it holds a link to both peers, so the move below
     // does not time the cluster's first convergence.
-    while !cl.ready[1] || !cl.ready[2] || roster.health(cl.root.hub, 1) != Healthy || roster.health(
-        cl.root.hub, 2) != Healthy {
+    while !cl.ready[1] || !cl.ready[2] || host_links.health(cl.root.hub, 1) != Healthy ||
+        host_links.health(cl.root.hub, 2) != Healthy {
         iso_step(mut cl, clock)
         check_time(clock, boot, "workers did not join")
     }
     for place in 1u64 .. 3 {
         if result.unwrap(live.assign(mut cl.control, mut cl.db, place, 1, 6,
-            move_kernel.id16_from_u64(100 + place))) != iso_pair(place) {
+            fleet_kernel.move_kernel.id16_from_u64(100 + place))) != iso_pair(place) {
             fail("genesis head")
         }
     }
@@ -245,7 +248,7 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
         let now = host.mono_ns(clock)
         if now - asked > 5000000 {
             asked = now
-            let _ = roster.rpc(mut cl.root.hub, 1, ISO_FORGE, b"")
+            let _ = host_links.rpc(mut cl.root.hub, 1, ISO_FORGE, b"")
         }
         iso_step(mut cl, clock)
         check_time(clock, forge, "the deposed holder reported no refusal")
@@ -257,7 +260,8 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
     timed_value(out, "stale_refused", 3)
     // (c) Drain node 1 while the client keeps claiming in the place it holds.
     let drain = host.mono_ns(clock)
-    let _ = result.unwrap(roster.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
+    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
+        true)))
     while !live.drained(cl.control, 1) || key < 20 {
         list.push(mut two, (key, iso_claim(mut cl, clock, 2, key, mut others)))
         key += 1
@@ -279,12 +283,12 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
     // Stop both workers. Each checks its own durable state before it exits.
     let stop = host.mono_ns(clock)
     let mut told: u64 = 0
-    while roster.connected(cl.root.hub, 1) || roster.connected(cl.root.hub, 2) {
+    while host_links.connected(cl.root.hub, 1) || host_links.connected(cl.root.hub, 2) {
         let now = host.mono_ns(clock)
         if now - told > 5000000 {
             told = now
-            let _ = roster.rpc(mut cl.root.hub, 1, ISO_STOP, b"")
-            let _ = roster.rpc(mut cl.root.hub, 2, ISO_STOP, b"")
+            let _ = host_links.rpc(mut cl.root.hub, 1, ISO_STOP, b"")
+            let _ = host_links.rpc(mut cl.root.hub, 2, ISO_STOP, b"")
         }
         iso_step(mut cl, clock)
         check_time(clock, stop, "workers did not stop")
@@ -305,7 +309,7 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
         }
     }
     // The permit this node sealed place 1 under. It replays it once deposed.
-    let mut old: Option[move_kernel.ClaimAuth] = None
+    let mut old: Option[fleet_kernel.move_kernel.ClaimAuth] = None
     let mut forging = false
     let mut refused = false
     let mut reported = false
@@ -313,11 +317,11 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
     let mut greeted = false
     let mut hailed: u64 = 0
     while true {
-        result.unwrap(roster.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
+        result.unwrap(host_links.drive(mut h.hub, mut h.socket, clock, host.mono_ns(clock) +
             ISO_WAIT_NS, mut h.incoming))
         if !greeted && joined(h, node) && host.mono_ns(clock) - hailed > 5000000 {
             hailed = host.mono_ns(clock)
-            let _ = roster.rpc(mut h.hub, 0, ISO_READY, b"")
+            let _ = host_links.rpc(mut h.hub, 0, ISO_READY, b"")
         }
         let mut stop = false
         for e in h.incoming {
@@ -353,18 +357,18 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
         }
         result.unwrap(live.worker_poll(mut w, mut db, mut h.hub, clock))
         if let Sealed(s) = w.tenure[0] {
-            old = Some(move_kernel.ClaimAuth(expect: Some(s.pair), attempt: s.attempt,
+            old = Some(fleet_kernel.move_kernel.ClaimAuth(expect: Some(s.pair), attempt: s.attempt,
                 class: Permit))
         }
         let now = host.mono_ns(clock)
         if forging && !reported && now - sent > 5000000 {
             sent = now
             if refused {
-                let _ = roster.rpc(mut h.hub, 0, ISO_REFUSED, b"")
+                let _ = host_links.rpc(mut h.hub, 0, ISO_REFUSED, b"")
             } else if live.holding(w, 1) == None {
                 if let Some(auth) = old {
                     live.send(mut h.hub, 0, ISO_FORGE + 16, MoveCas(1, auth,
-                        move_kernel.id16_from_u64(666)))
+                        fleet_kernel.move_kernel.id16_from_u64(666)))
                 }
             }
         }
@@ -383,7 +387,7 @@ fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: St
                 fail("the drained node kept rows")
             }
             timed_value(out, "held_rows", rows)
-            result.unwrap(roster.shutdown(mut h.hub, mut h.socket, clock))
+            result.unwrap(host_links.shutdown(mut h.hub, mut h.socket, clock))
             return
         }
     }

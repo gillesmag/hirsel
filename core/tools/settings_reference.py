@@ -187,7 +187,7 @@ def place_references():
     rtp = "core/programs/rtp/profile.hirsel"
     return b"".join(record_reference(*declaration) for declaration in (
         ("core/programs/runner/runner-operate-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
-        ("core/programs/fleet/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
+        ("core/programs/fleet_kernel/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
         ("core/programs/runner/runner-room-relay.hirsel", "RoomRelaySettings", "place", "Runner", "at relay creation"),
         ("core/programs/platform/local-shards.hirsel", "ShardSettings", "host.shards", "Platform", "at in-process host startup"),
         ("core/programs/runner/schedule.hirsel", "Settings", "entry.schedule", "Runner", "at schedule table declaration"),

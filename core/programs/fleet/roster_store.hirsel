@@ -1,45 +1,50 @@
-pub type Change: send = Invite(node: u64, pin: Pin, listen: Listen) | Admit(JoinRequest) | SetDrain(
-    u64, bool) | Revoke(u64)
+pub type Change: send = Invite(node: u64, pin: fleet_kernel.roster.Pin,
+    listen: fleet_kernel.roster.Listen) | Admit(JoinRequest) | SetDrain(u64, bool) | Revoke(u64)
 
 /// The peer pin in this request comes from QUIC CertificateVerify. Its constructor
 /// is private so a decoded application frame cannot supply the pin to Admit.
 pub opaque type JoinRequest: send {
     node: u64,
     incarnation: u64,
-    pin: Pin
+    pin: fleet_kernel.roster.Pin
 }
 
-pub fn declare(mut d: store.Declare) -> Result[store.Cell[Roster], store.Error] {
-    let codec: std.codec.Codec[Roster] = std.codec.of()
+pub fn declare(mut d: store.Declare) -> Result[store.Cell[fleet_kernel.roster.Roster],
+    store.Error] {
+    let codec: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
     store.declare_cell(mut d, "fleet.roster", codec)
 }
 
-pub fn load(db: store.Db, cell: store.Cell[Roster]) -> Result[Roster, store.Error] waits {
+pub fn load(db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) -> Result[
+    fleet_kernel.roster.Roster, store.Error] waits {
     let reader = store.reader(db, 1048576)?
     match store.cell_get(reader, store.snapshot(db), cell)? {
         Some(take r) => Ok(take r),
-        None => Ok(empty()),
+        None => Ok(fleet_kernel.roster.empty()),
     }
 }
 
-fn edit(mut r: Roster, change: Change) -> Result[Member, RosterError] {
+fn edit(mut r: fleet_kernel.roster.Roster, change: Change) -> Result[fleet_kernel.roster.Member,
+    fleet_kernel.roster.RosterError] {
     match change {
-        Invite(node: node, pin: pin, listen: at) => enroll(mut r, node, pin, at),
-        Admit(req) => join(mut r, req.node, req.incarnation, req.pin),
-        SetDrain(node, value) => drain(mut r, node, value),
-        Revoke(node) => revoke(mut r, node),
+        Invite(node: node, pin: pin, listen: at) => fleet_kernel.roster.enroll(mut r, node, pin,
+            at),
+        Admit(req) => fleet_kernel.roster.join(mut r, req.node, req.incarnation, req.pin),
+        SetDrain(node, value) => fleet_kernel.roster.drain(mut r, node, value),
+        Revoke(node) => fleet_kernel.roster.revoke(mut r, node),
     }
 }
 
 /// Publish the row only after Store has committed the admission or operator change.
-pub fn commit(mut db: store.Db, cell: store.Cell[Roster], change: Change) -> Result[Member,
-    RosterError] waits {
+pub fn commit(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], change: Change) ->
+    Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
     let ran = store.run(mut db, None, (store.copy_env(cell), store.copy_env(change)), fn(mut tx,
-        input) -> Result[Result[Member, RosterError], store.Error] {
+        input) -> Result[Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError],
+        store.Error] {
         let old = store.cell_fetch(tx, input.0)?
         let mut r = match take old {
             Some(take present) => take present,
-            None => empty(),
+            None => fleet_kernel.roster.empty(),
         }
         let node = match input.1 {
             Invite(node: n, ..) => n,
@@ -47,7 +52,7 @@ pub fn commit(mut db: store.Db, cell: store.Cell[Roster], change: Change) -> Res
             SetDrain(n, _) => n,
             Revoke(n) => n,
         }
-        let before = lookup(r, node)
+        let before = fleet_kernel.roster.lookup(r, node)
         let result = edit(mut r, input.1)
         if let Ok(m) = result {
             if before != Some(m) {

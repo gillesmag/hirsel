@@ -1,4 +1,4 @@
-// Laws for fleet@1 move_kernel, advisory lattice (K10), and independent concurrent register model (K8).
+// Laws for fleet_kernel@1 move_kernel, advisory lattice (K10), and independent concurrent register model (K8).
 type MockRegister {
     head: move_kernel.HeadView,
     next_holder: u64,
@@ -390,6 +390,100 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
     list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
         epoch: h4.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
         class: register_model.CLASS_PERMIT)))
+    result.unwrap(register_model.check_trace_conforms(4, 3, trace))
+    Ok(())
+}
+
+/// bug: Let mid-move desired-state edits, rollbacks, stale edits, freezes or crashes violate Rule F1 or diverge from the independent register oracle.
+/// oracle: Acto desired-state edit laws plus std.model.conforms_check against register_model.
+@test
+fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
+    let mut reg = mock_register_genesis()
+    let mut st = move_kernel.init_state(200, 1, 1, 1, reg.head)
+    let mut trace: List[std.model.Seen[register_model.RegLabel, register_model.RegObs]] = list.new()
+    // Edit 1: desired_node = 2 (gen 1), authorize move 1 -> 2.
+    let (s1, _) = move_kernel.step(take st, DesiredEdit(2, 1))
+    let (s2, acts2) = move_kernel.step(take s1, RequestMove(2, 1, 1, 1))
+    st = take s2
+    let Some(auth1) = find_issued_claim(acts2) else {
+        fail("Acto edit 1 did not authorize move")
+    }
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 1,
+        attempt: auth1.attempt.lo, permit_attempt: 0, class: register_model.CLASS_PERMIT)))
+    // Acto mid-move desired edit: operator changes desired_node -> 3 (gen 2) while move 1->2 is STILL OPEN!
+    // Must update desired_node/gen WITHOUT dropping open permit 1 or authorizing a conflicting expect.
+    let (s3, _) = move_kernel.step(take st, DesiredEdit(3, 2))
+    let (s4, acts4) = move_kernel.step(take s3, RequestMove(3, 1, 2, 1))
+    st = take s4
+    if st.desired_node != 3 || st.desired_generation != 2 || list.len(st.open_permits) != 1 ||
+        find_issued_claim(acts4) != None {
+        fail("Acto mid-move edit broke Rule F1 or dropped open permit")
+    }
+    // Stale out-of-order edit (gen 1) and duplicate edit (gen 2) must not regress desired state.
+    let (s5, _) = move_kernel.step(take st, DesiredEdit(1, 1))
+    let (s6, _) = move_kernel.step(take s5, DesiredEdit(1, 2))
+    st = take s6
+    if st.desired_node != 3 || st.desired_generation != 2 {
+        fail("Acto stale/duplicate edit regressed desired state")
+    }
+    // Crash + Restart mid-move replays durable outbox for permit 1; permit 1 executes CAS and settles Won.
+    let (s7, _) = move_kernel.step(take st, Crash)
+    let (s8, replay_acts) = move_kernel.step(take s7, Restart)
+    st = take s8
+    if find_issued_claim(replay_acts) != Some(auth1) {
+        fail("K11 Crash+Restart did not replay open permit 1")
+    }
+    let h2 = result.unwrap(mock_cas(mut reg, auth1))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    let (s9, _) = move_kernel.step(take st, HeadRead(h2))
+    st = take s9
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h2.pair.epoch, attempt: auth1.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    // Now that permit 1 is settled, reconcile toward desired_node = 3 (gen 2) -> succeeds cleanly.
+    let target_node = st.desired_node
+    let target_gen = st.desired_generation
+    let (s10, acts10) = move_kernel.step(take st, RequestMove(target_node, 1, target_gen, 1))
+    st = take s10
+    let Some(auth2) = find_issued_claim(acts10) else {
+        fail("Acto reconcile to desired node 3 failed after settlement")
+    }
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 2,
+        attempt: auth2.attempt.lo, permit_attempt: auth1.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    let h3 = result.unwrap(mock_cas(mut reg, auth2))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    let (s11, _) = move_kernel.step(take st, HeadRead(h3))
+    st = take s11
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h3.pair.epoch, attempt: auth2.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    // Rollback edit (desired_node = 1, gen 3) converges back to node 1 cleanly.
+    let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 3))
+    let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 3, 1))
+    st = take s13
+    let Some(auth3) = find_issued_claim(acts13) else {
+        fail("Acto rollback edit failed to authorize")
+    }
+    list.push(mut trace, std.model.Seen(hint: LAuth, seen: register_model.RegObs(epoch: 3,
+        attempt: auth3.attempt.lo, permit_attempt: auth2.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    let h4 = result.unwrap(mock_cas(mut reg, auth3))
+    list.push(mut trace, std.model.Seen(hint: LCasWon, seen: register_model.RegObs(
+        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    let (s14, _) = move_kernel.step(take st, HeadRead(h4))
+    list.push(mut trace, std.model.Seen(hint: LSettleWon, seen: register_model.RegObs(
+        epoch: h4.pair.epoch, attempt: auth3.attempt.lo, permit_attempt: auth3.attempt.lo,
+        class: register_model.CLASS_PERMIT)))
+    if s14.incumbent_node != 1 || s14.desired_node != 1 || list.len(s14.open_permits) != 0 {
+        fail("Acto rollback did not converge to node 1")
+    }
+    // Check full Acto trace against the independent concurrent register model.
     result.unwrap(register_model.check_trace_conforms(4, 3, trace))
     Ok(())
 }

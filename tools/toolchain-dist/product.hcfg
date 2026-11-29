@@ -67,7 +67,8 @@ product_v1.Product(
             package: Some("fleet"),
             entry: "fleet_sim/main",
             grants: [Clock, Tasks, Stdout, Stderr],
-            source_workspace: Some(["fleet", "compute", "lease_directory", "quic", "store", "runner"]),
+            source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
+                "store", "runner"]),
             root_limit: Some(536870912),
         )),
         ("store_tool", Helper(
