@@ -1105,9 +1105,9 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
             arc.new(Vacant)))))
         take state
     }
-    let mut listeners: List[Listener] = list.new()
-    list.push(mut listeners, take listener)
-    result.unwrap(http_serve_connections(take listeners, front.clock, front.tasks,
+    let (take http_front, take _front_owner) = http_law_front(take listener, front.tasks,
+        front.clock, http_law_config())
+    result.unwrap(http_serve_connections(take http_front, front.clock, front.tasks,
         http_law_config(), take routes, 2097152u64, make, Some(take stop)))
     result.unwrap(channel.send(to, ServeRetire))
     result.unwrap(task.join(take owner))
@@ -1256,7 +1256,9 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     String] waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let mut cfg = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
+        operate_http_law_http())
+    let mut cfg = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener_front)
     cfg.place = code.describe(stream_close_place)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take cfg,
@@ -1280,7 +1282,10 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     std.http_client.close(take observer)
     let (take next_listener, next_addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let mut next = operate_http_law_config(c, r, tasks, operate_http_law_http(), take next_listener)
+    let (take next_listener_front, take _next_listener_owner) = http_law_front(take next_listener,
+        tasks, c, operate_http_law_http())
+    let mut next = operate_http_law_config(c, r, tasks, operate_http_law_http(),
+        take next_listener_front)
     next.place = code.describe(stream_close_place)
     next.http.drain_ms = 0u64
     let (force, forced): (Sender[()], Receiver[()]) = channel.new(1u64)

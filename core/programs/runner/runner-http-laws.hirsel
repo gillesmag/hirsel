@@ -268,38 +268,42 @@ fn http_law_raw(req: std.http.Request, _scratch: Region, mut resp: std.http.Resp
     http_law_reply(status, take body, replayed)
 }
 
+type HttpLawIntake: send = Managed(std.http_front.Front) | Raw(Listener)
+
 type HttpLawServer: send {
-    generated: bool,
     relay: Relay,
-    listener: Listener,
+    intake: HttpLawIntake,
     clock: Clock,
     random: Random,
     tasks: Tasks
 }
 
 fn http_law_serve(take job: HttpLawServer) waits {
-    let HttpLawServer(generated: generated, relay: take endpoint, listener: take listener, clock,
-        random, tasks) = take job
+    let HttpLawServer(relay: take endpoint, intake: take intake, clock, random, tasks) = take job
+    let listener = match take intake {
+        Raw(take listener) => take listener,
+        Managed(take http_front) => {
+            let binds = ingress.bind_task(tasks)
+            let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
+            let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] =
+                std.router.builder()
+            let (take router, take prepared_routes) = result.unwrap(http_router(reg, None,
+                take builder))
+            let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() ->
+                HttpConnection[(), HttpLawHandles] {
+                let registry_copy = result.unwrap(placed(code.describe(http_law_place),
+                    HTTP_LAW_PLACE_BYTES))
+                http_connection(take registry_copy, arc.share(prepared_routes), http_law_bind(
+                    binds), relay_endpoint(endpoint), random, clock, tasks, 65536u64)
+            }
+            result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_config(),
+                take router, 2097152u64, connection, None))
+            stop_grants(Some(take binds))
+            return
+        },
+    }
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
-    if generated {
-        let binds = ingress.bind_task(tasks)
-        let reg = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
-        let builder: std.router.Builder[HttpConnection[(), HttpLawHandles]] = std.router.builder()
-        let (take router, take prepared_routes) = result.unwrap(http_router(reg, None,
-            take builder))
-        let connection: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() ->
-            HttpConnection[(), HttpLawHandles] {
-            let registry_copy = result.unwrap(placed(code.describe(http_law_place),
-                HTTP_LAW_PLACE_BYTES))
-            http_connection(take registry_copy, arc.share(prepared_routes), http_law_bind(binds),
-                relay_endpoint(endpoint), random, clock, tasks, 65536u64)
-        }
-        result.unwrap(http_serve_connections(take listeners, clock, tasks, http_law_config(),
-            take router, 2097152u64, connection, None))
-        stop_grants(Some(take binds))
-        return
-    }
     let mut routes: std.router.Builder[HttpLawRoute] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "POST", "/run", std.router.raw(http_law_raw)))
     result.unwrap(std.router.add(mut routes, "POST", "/denied", std.router.raw(http_law_raw)))
@@ -450,8 +454,15 @@ fn http_law_drive(take d: HttpLawDrive) waits {
     let (take listener, addr) = result.unwrap(host.listen(d.net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
     let generated = d.case == GeneratedParity || d.case == BindCodes
-    let job = HttpLawServer(generated: generated, relay: take relay, listener: take listener,
-        clock: d.clock, random: d.random, tasks: d.tasks)
+    let (take intake, take _owner): (HttpLawIntake, Option[LocalHttpFront]) = if generated {
+        let (take http_front, take owner) = http_law_front(take listener, d.tasks, d.clock,
+            http_law_config())
+        (Managed(take http_front), Some(take owner))
+    } else {
+        (Raw(take listener), None)
+    }
+    let job = HttpLawServer(relay: take relay, intake: take intake, clock: d.clock,
+        random: d.random, tasks: d.tasks)
     let server = task.spawn(d.tasks, bytes 4194304u64, take job, http_law_serve)
     let keys = http_law_keys(reg)
     let (take socket, take wire_task) = result.unwrap(http_law_socket(d, keys,

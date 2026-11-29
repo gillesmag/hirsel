@@ -90,7 +90,7 @@ const HTTP_OP_FAULT_STAGE: u8 = 4u8
 
 type HttpOpListener: send {
     relay: Relay,
-    listener: Listener,
+    front: std.http_front.Front,
     publisher: PublisherPost,
     clock: Clock,
     random: Random,
@@ -102,8 +102,14 @@ type HttpOpListener: send {
     stop: Option[Receiver[u64]],
 }
 
+fn http_op_config() -> std.http.Config {
+    let mut cfg = http_law_config()
+    cfg.reads_max = 1u64
+    take cfg
+}
+
 fn http_op_serve(take job: HttpOpListener) waits {
-    let HttpOpListener(relay: take endpoint, listener: take listener, publisher: take pub_to, clock,
+    let HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to, clock,
         random, tasks, place: definition, previous: take previous, retired: take retired, stage,
         stop: take stop) = take job
     let reg = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
@@ -151,11 +157,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
         http_enable_reads(mut client_state, http_read_endpoint(reads))
         take client_state
     }
-    let mut listeners: List[Listener] = list.with_capacity(1u64)
-    list.push(mut listeners, take listener)
-    let mut cfg = http_law_config()
-    cfg.reads_max = 1u64
-    result.unwrap(http_serve_connections(take listeners, clock, tasks, take cfg, take routes,
+    let cfg = http_op_config()
+    result.unwrap(http_serve_connections(take http_front, clock, tasks, take cfg, take routes,
         2097152u64, make, take stop))
     stop_grants(Some(take binds))
 }
@@ -188,7 +191,9 @@ fn http_op_drive(take d: HttpOpDrive) waits {
     let HttpOpDrive(actions: take actions, publisher: take pub_to, net, clock, random, tasks,
         place: definition, previous: take prior, stage, birth) = take d
     let stream = http_law_stream(birth, 0u32)
-    let job = HttpOpListener(relay: take relay, listener: take listener, publisher: take pub_to,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
+        http_op_config())
+    let job = HttpOpListener(relay: take relay, front: take http_front, publisher: take pub_to,
         clock, random, tasks, place: definition, previous: take prior, retired: None, stage,
         stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take job, http_op_serve)

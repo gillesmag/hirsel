@@ -809,7 +809,7 @@ Store checkpoints leave the published version unchanged and preserve the changes
 
 `runner.operate` owns a place from Store open through drain and close.
 
-`runner.operate_http` takes an already bound listener and a raw route builder. It opens the Store, prepares the selected activation and starts the head and publisher before serving. The same router serves raw routes and the Place's generated bindings, including managed SSE. The caller supplies Store, Place, HTTP, relay and request budgets, plus the credential verifier and mints for authenticated routes. A stop signal closes admission, drains HTTP within `http.drain_ms` and then closes the Store.
+`runner.operate_http` takes the Front's exchange receiver and route publication channel, plus a raw route builder. The host owns the bound listener. It opens the Store, prepares the selected activation and starts the head and publisher before serving. The same router serves raw routes and the Place's generated bindings, including managed SSE. The caller supplies Store, Place, HTTP, relay and request budgets, plus the credential verifier and mints for authenticated routes. A stop signal closes admission, drains HTTP within `http.drain_ms` and then closes the Store.
 
 For generated subscriptions, Runner requires the eight-byte-rounded sum of `out_cap` and `state_max` to fit `handler_bytes`. It refuses an incompatible configuration before traffic with `HandoffBudget`, which carries all three configured byte counts.
 

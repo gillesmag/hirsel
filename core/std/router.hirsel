@@ -33,11 +33,15 @@ pub opaque type Builder[S: send]: send {
 
 type MethodRoutes: shareable + send {
     literals: Map[List[String], u64],
-    parameters: List[u64]
+    parameters: List[(u64, Pattern)]
 }
 
 pub opaque type Router[S: send]: shareable + send {
     entries: List[Entry[S]],
+    index: RouteIndex
+}
+
+pub opaque type RouteIndex: shareable + send {
     methods: Map[Bytes, MethodRoutes]
 }
 
@@ -68,6 +72,35 @@ pub fn handover_bounds[S: send](b: Builder[S]) -> (Option[u64], Option[u64]) {
         }
     }
     (upgrade, stream)
+}
+
+/// The method and URI pattern a Place publishes to its Front. The Front can
+/// reconstruct the pattern without loading the Place's handlers.
+pub fn published_routes[S: send](r: Router[S]) -> List[(String, String)] {
+    let mut published: List[(String, String)] = list.with_capacity(list.len(r.entries))
+    for entry in r.entries {
+        let mut pattern = string.new()
+        for part in entry.pattern.pieces {
+            string.push(mut pattern, "/")
+            match part {
+                Literal(text) => uri.encode(mut pattern, string.as_bytes(text), Segment),
+                Capture(name) => {
+                    string.push(mut pattern, "{")
+                    string.push(mut pattern, name)
+                    string.push(mut pattern, "}")
+                },
+            }
+        }
+        if let Some(name) = entry.pattern.tail {
+            string.push(mut pattern, "/{")
+            string.push(mut pattern, name)
+            string.push(mut pattern, "...}")
+        } else if list.len(entry.pattern.pieces) == 0u64 {
+            string.push(mut pattern, "/")
+        }
+        list.push(mut published, (string.from(entry.method), take pattern))
+    }
+    take published
 }
 
 fn name_valid(name: String) -> bool {
@@ -297,21 +330,33 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
             }
         }
     }
-    let mut methods: Map[Bytes, MethodRoutes] = map.new()
+    let mut index = RouteIndex(methods: map.new())
     for i in 0u64 .. list.len(entries) {
-        let entry = view entries[i]
-        let method = string.into_bytes(string.from(entry.method))
-        let first = MethodRoutes(literals: map.new(), parameters: list.new())
-        map.update_or_insert(mut methods, take method, take first, scoped fn(
-            mut routes: MethodRoutes) {
-            if let Some(take path) = literal_path(entry.pattern) {
-                map.insert(mut routes.literals, take path, i)
-            } else {
-                list.push(mut routes.parameters, i)
-            }
-        })
+        index_route(mut index, entries[i].method, entries[i].pattern, i)
     }
-    Ok(Router(entries: take entries, methods: take methods))
+    Ok(Router(entries: take entries, index: take index))
+}
+
+fn index_route(mut index: RouteIndex, method: String, pattern: Pattern, key: u64) {
+    let first = MethodRoutes(literals: map.new(), parameters: list.new())
+    map.update_or_insert(mut index.methods, string.into_bytes(string.from(method)), take first,
+        scoped fn(mut routes: MethodRoutes) {
+        if let Some(take path) = literal_path(pattern) {
+            map.insert(mut routes.literals, take path, key)
+        } else {
+            list.push(mut routes.parameters, (key, clone(pattern)))
+        }
+    })
+}
+
+pub fn published_index(table: List[(String, String)]) -> Result[RouteIndex, AddError] {
+    let mut index = RouteIndex(methods: map.new())
+    for i in 0u64 .. list.len(table) {
+        let (method, text) = view table[i]
+        let pattern = parse(text)?
+        index_route(mut index, method, pattern, i)
+    }
+    Ok(take index)
 }
 
 fn matches(p: Pattern, path: List[String]) -> bool {
@@ -339,33 +384,39 @@ fn matches(p: Pattern, path: List[String]) -> bool {
 
 pub fn select[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
     S]]] in r {
-    if let Some(entry) = select_method(r, method, path) {
-        return Some(entry)
+    let i = route_key(r.index, method, path)?
+    list.get(r.entries, i)
+}
+
+pub fn route_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] {
+    if let Some(key) = method_key(index, method, path) {
+        return Some(key)
     }
     if method == b"HEAD" {
-        return select_method(r, b"GET", path)
+        return method_key(index, b"GET", path)
     }
     None
 }
 
-fn select_method[S: send](r: Router[S], method: Bytes, path: List[String]) -> Option[View[Entry[
-    S]]] in r {
-    let Some(routes) = map.get(r.methods, method) else {
-        return None
+fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u64] {
+    let routes = map.get(index.methods, method)?
+    if let Some(key) = map.get(routes.literals, path) {
+        return Some(key)
     }
-    if let Some(i) = map.get(routes.literals, path) {
-        return list.get(r.entries, i)
-    }
-    let end = list.len(r.entries)
-    let mut selected = end
-    for i in routes.parameters {
-        let p = view r.entries[i].pattern
-        if matches(p, path) && (selected == end || relationship(p, r.entries[selected].pattern) ==
-            LeftSpecific) {
-            selected = i
+    let mut best: Option[u64] = None
+    for i in 0u64 .. list.len(routes.parameters) {
+        let p = view routes.parameters[i].1
+        if matches(p, path) {
+            if let Some(other) = best {
+                if relationship(p, routes.parameters[other].1) != LeftSpecific {
+                    continue
+                }
+            }
+            best = Some(i)
         }
     }
-    list.get(r.entries, selected)
+    let i = best?
+    Some(routes.parameters[i].0)
 }
 
 fn has_method(methods: String, method: String) -> bool {

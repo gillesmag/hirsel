@@ -59,6 +59,8 @@ pkg_v1.Package(
         ("runner-identity.hirsel", "runner"),
         ("runner-binding.hirsel", "runner"),
         ("runner-host-wire.hirsel", "runner"),
+        ("runner-front-session.hirsel", "runner"),
+        ("runner-front-ingress.hirsel", "runner"),
         ("runner-http-relay.hirsel", "runner"),
         ("runner-http-binding.hirsel", "runner"),
         ("runner-keyed-binding.hirsel", "runner"),

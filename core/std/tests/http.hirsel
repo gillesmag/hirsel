@@ -587,6 +587,12 @@ fn http_router_literal_precedence() -> bool {
     result.unwrap(router.add_tagged(mut routes, "GET", "/other/a/b", 5, router.raw(router_noop)))
     result.unwrap(router.add_tagged(mut routes, "GET", "/", 6, router.raw(router_noop)))
     let routing = result.unwrap(router.build(take routes))
+    let table = router.published_routes(routing)
+    if list.len(table) != 6u64 || table[0].method != "GET" || table[0].pattern != "/item/{id}" ||
+        table[2].method != "HEAD" || table[3].pattern != "/other/a%2Fb" || table[4].pattern !=
+        "/other/a/b" || table[5].pattern != "/" {
+        return false
+    }
     route_tag_at(routing, b"GET", b"/item/static") == Some(2u64) && route_tag_at(routing, b"GET",
         b"/item/%73tatic") == Some(2u64) && route_tag_at(routing, b"GET", b"/item/other") == Some(
         1u64) && route_tag_at(routing, b"HEAD", b"/item/static") == Some(3u64) && route_tag_at(

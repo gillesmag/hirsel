@@ -195,7 +195,7 @@ fn github_law_rule() -> KeyedRule[WebhookLawGrant] {
 }
 
 type WebhookLawServer: send {
-    listener: Listener,
+    front: std.http_front.Front,
     relay: Relay,
     clock: Clock,
     random: Random,
@@ -205,7 +205,7 @@ type WebhookLawServer: send {
 }
 
 fn webhook_law_serve(take job: WebhookLawServer) waits {
-    let WebhookLawServer(listener: take listener, relay: take relay, clock, random, tasks,
+    let WebhookLawServer(front: take http_front, relay: take relay, clock, random, tasks,
         seed: take seed, stop: take stop) = take job
     let bind_seed = result.unwrap(webhook_law_mint(seed, (), ()))
     let claim = Mint(seed: take seed, mint: webhook_law_mint, mint_bytes: 8192,
@@ -223,9 +223,7 @@ fn webhook_law_serve(take job: WebhookLawServer) waits {
         HttpConnection[WebhookLawGrant, HttpLawHandles] {
         webhook_law_connection(grants, bind_plan, plan, relay, random, clock, tasks)
     }
-    let mut listeners: List[Listener] = list.new()
-    list.push(mut listeners, take listener)
-    result.unwrap(http_serve_connections(take listeners, clock, tasks, http_law_config(),
+    result.unwrap(http_serve_connections(take http_front, clock, tasks, http_law_config(),
         take routes, 2097152, make, Some(take stop)))
     stop_grants(Some(take grants))
 }
@@ -306,7 +304,9 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     let key = result.unwrap(secret.seal(take raw, "verify"))
     let github_key = result.unwrap(secret.seal(b"It's a Secret to Everybody", "verify"))
     let mode = latest.new(arc.new(WebhookMintMode(refuse: false)))
-    let server = task.spawn(tasks, bytes 4194304, WebhookLawServer(listener: take listener,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
+        http_law_config())
+    let server = task.spawn(tasks, bytes 4194304, WebhookLawServer(front: take http_front,
         relay: take relay, clock: time, random, tasks, seed: WebhookLawGrant(secret: take key,
         github: take github_key, clock: claim_clock, seen: take trace, mode: latest.handle(mode)),
         stop: take stopping), webhook_law_serve)

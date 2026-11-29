@@ -68,7 +68,7 @@ pub type HttpPlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
-    listener: Listener,
+    front: std.http_front.Front,
     raw: std.router.Builder[HttpConnection[G, H]],
     managed: List[HttpHandlerRoute],
     http: std.http.Config,
@@ -89,7 +89,7 @@ pub type HttpPlaceError: send = PlaceStart(StartError) | Route(BindError) | Rela
 type HttpStopInput: send = StopRequest(Receiver[()]) | StopDeadline(Receiver[u64])
 
 type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
-    listener: Listener,
+    front: std.http_front.Front,
     http: std.http.Config,
     routes: std.router.Router[HttpConnection[G, H]],
     plans: Arc[HttpRoutes],
@@ -110,8 +110,8 @@ type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
 }
 
 /// Opens a Place and serves its generated HTTP routes, subscriptions and raw
-/// routes on one listener. A stop message or sender close stops admission
-/// and drains the listener within http.drain_ms before closing the Store.
+/// routes through the group's Front. A stop message or sender close stops admission
+/// and drains accepted exchanges within http.drain_ms before closing the Store.
 pub fn operate_http[G: send, H: shareable + inert + send, S: send](take config: HttpPlaceConfig[G,
     H, S], take stop: Receiver[()]) -> Result[(), HttpPlaceError] waits {
     operate_http_with_settings(take config, take stop, operator.defaults())
@@ -235,7 +235,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: HttpStopInput, settings: operator.BoundPlace,
     take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
-        place, schema, on_migrate, listener: take listener, raw: take raw, managed: take managed,
+        place, schema, on_migrate, front: take front, raw: take raw, managed: take managed,
         http: take http, relay, grants: take grants, triggers: take triggering, clock, tasks,
         random, n_place, allowances) = take config
     let selected_funds = operator.http_allowances(settings, allowances) ?=> PlaceStart
@@ -348,8 +348,6 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         http_session_bytes(session_slots)
     }
     let mut server_need = add_place_bytes(transport, sessions) ?=> |cap| PlaceStart(Full(cap))
-    server_need = add_place_bytes(server_need, option.unwrap(charge.seq(bytes[Listener],
-        1u64))) ?=> |cap| PlaceStart(Full(cap))
     if let StopRequest(_) = stop {
         server_need = add_place_bytes(server_need, charged_task(512u64) + option.unwrap(
             charge.channel(bytes[u64], 1u64))) ?=> |cap| PlaceStart(Full(cap))
@@ -428,7 +426,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         Some(take w) => grant_binds_of(mints, take w),
         None => None,
     }
-    let job = HttpPlaceFront(listener: take listener, http: take http, routes: take routes,
+    let job = HttpPlaceFront(front: take front, http: take http, routes: take routes,
         plans: take plans, reads: take reads, placing: take placing, relay: take endpoint,
         outcome: take outcome, head: take head_to, binding: take binding, claims: grant_claims_of(
         mints), clock, tasks, random, state_bytes, request_bytes, stream_queue, stop: take stop)
@@ -583,10 +581,10 @@ fn run_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlac
 
 fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlaceFront[G, H]) ->
     Result[(), HttpPlaceError] waits {
-    let HttpPlaceFront(listener: take listener, http: take http, routes: take routes,
-        plans: take plans, reads: take reads, placing: take placing, relay: take endpoint,
-        outcome: take outcome, head: take head, binding: take supplied, claims: take claims, clock,
-        tasks, random, state_bytes, request_bytes, stream_queue, stop: take stop) = take job
+    let HttpPlaceFront(front: take front, http: take http, routes: take routes, plans: take plans,
+        reads: take reads, placing: take placing, relay: take endpoint, outcome: take outcome,
+        head: take head, binding: take supplied, claims: take claims, clock, tasks, random,
+        state_bytes, request_bytes, stream_queue, stop: take stop) = take job
     let slot_limit = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
         http.streams_max))
     let sessions = match placing.made {
@@ -624,10 +622,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
                 signal_http_place_stop)))
         },
     }
-    let mut listeners: List[Listener] = list.with_capacity(1u64)
-    list.push(mut listeners, take listener)
-    let served = serve_http_planned(take listeners, clock, tasks, take http, take routes, plans,
-        reads, state_bytes, make, stream_queue, Some(take from), outcome)
+    let served = serve_http_planned(take front, clock, tasks, take http, take routes, plans, reads,
+        state_bytes, make, stream_queue, Some(take from), outcome)
     if let Some(take handle) = take watcher {
         let _ = task.cancel_join(take handle)
     }

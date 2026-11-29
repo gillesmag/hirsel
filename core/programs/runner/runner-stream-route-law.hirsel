@@ -47,7 +47,8 @@ fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net) -> Re
     let mut cfg = operate_http_law_http()
     cfg.body_max = 512u64
     cfg.handler_bytes = 16384u64
-    let mut place = operate_http_law_config(c, r, tasks, cfg, take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c, cfg)
+    let mut place = operate_http_law_config(c, r, tasks, cfg, take listener_front)
     place.allowances.request_bytes = Some(cfg.handler_bytes)
     result.unwrap(std.router.add(mut place.raw, "POST", "/transfer", http_stream_route(
         stream_law_handler, Some(STREAM_LAW_TOTAL), 65536u64)))

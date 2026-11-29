@@ -337,13 +337,13 @@ fn check_http_config(cfg: std.http.Config, has_subscriptions: bool, q: u64) -> R
 const HTTP_STREAM_CONTEXT: u64 = 256
 
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
-pub fn http_serve[G: send, H: shareable + inert + send](take listeners: List[Listener],
+pub fn http_serve[G: send, H: shareable + inert + send](take front: std.http_front.Front,
     clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[
     HttpConnection[G, H]], plans: Arc[HttpRoutes], reads: HttpReadAccess, state_bytes: u64,
     make_state: scoped[view] fn() -> HttpConnection[G, H], q: u64, take stop: Option[Receiver[
     u64]]) -> Result[(), HttpServeError] waits {
-    serve_http_planned(take listeners, clock, tasks, take cfg, take routes, plans, reads,
-        state_bytes, make_state, q, take stop, http_outcome_plan())
+    serve_http_planned(take front, clock, tasks, take cfg, take routes, plans, reads, state_bytes,
+        make_state, q, take stop, http_outcome_plan())
 }
 
 fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
@@ -352,7 +352,7 @@ fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
     arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
-fn serve_http_planned[G: send, H: shareable + inert + send](take listeners: List[Listener],
+fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http_front.Front,
     clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[
     HttpConnection[G, H]], plans: Arc[HttpRoutes], reads: HttpReadAccess, state_bytes: u64,
     make_state: scoped[view] fn() -> HttpConnection[G, H], q: u64, take stop: Option[Receiver[u64]],
@@ -396,7 +396,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take listeners: List
         let _ = try_input(reads.publisher, Drained)
     }
     let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
-    Ok(std.http.serve_with_promotion_context(take listeners, clock, tasks, take cfg, take routes,
+    Ok(std.http.serve_ingress(Sessions(take front), clock, tasks, take cfg, take routes,
         state_bytes, make_connection, request_done, http_needs_retirement, http_retire_connection,
         HTTP_STREAM_CONTEXT, make, http_stream_drive, retire, std.upgrade.no_session,
         take stop) ?=> Transport)

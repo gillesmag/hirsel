@@ -469,7 +469,9 @@ fn l15_native(take job: L15Drive) waits {
         clock, tasks, cfg)
     let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let seed = HttpOpListener(relay: take endpoint, listener: take listener, publisher: take pub_to,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
+        http_op_config())
+    let seed = HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to,
         clock, random, tasks, place: code.describe(l15_place), previous: None, retired: None,
         stage: 0u8, stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take seed, http_op_serve)
@@ -738,7 +740,9 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
     let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
     let (stop, stop_from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let job = HttpOpListener(relay: take endpoint, listener: take listener, publisher: take pub_to,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
+        http_op_config())
+    let job = HttpOpListener(relay: take endpoint, front: take http_front, publisher: take pub_to,
         clock, random, tasks, place: code.describe(l15_place), previous: None, retired: None,
         stage: HTTP_OP_FAULT_STAGE, stop: Some(take stop_from))
     let server = task.spawn(tasks, bytes 4194304u64, take job, http_op_serve)
@@ -885,7 +889,9 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
         RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
     let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let server_job = HttpOpListener(relay: take relay, listener: take listener,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, clock,
+        http_op_config())
+    let server_job = HttpOpListener(relay: take relay, front: take http_front,
         publisher: take pub_to, clock, random, tasks, place: definition, previous: None,
         retired: None, stage: 0u8, stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
@@ -1019,7 +1025,9 @@ fn invisible_retry_drive(take job: KeyedHorizonDrive) waits {
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
     let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let server_job = HttpOpListener(relay: take relay, listener: take listener,
+    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
+        http_op_config())
+    let server_job = HttpOpListener(relay: take relay, front: take http_front,
         publisher: take pub_to, clock: time, random, tasks, place: definition, previous: None,
         retired: None, stage: 0u8, stop: None)
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)

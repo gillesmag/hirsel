@@ -437,8 +437,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     if let Ok(None) = channel.receive(started) {} else {
         fail("witness publisher startup")
     }
-    let (addr, take stop, take server) = sse_law_start_place(pub_in, n, c, r, tasks, 65536u64,
-        60000u64, place)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start_place(pub_in, n, c, r,
+        tasks, 65536u64, 60000u64, place)
     let mut sse = sse_law_dial(n, c, addr, "/occurrences", false)
     result.unwrap(std.http_client.finish_request(mut sse, 65536u64))
     let mut events: List[Bytes] = list.new()

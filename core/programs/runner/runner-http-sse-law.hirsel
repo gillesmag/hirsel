@@ -68,14 +68,14 @@ fn sse_law_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError]
 }
 
 type SseLawServer: send {
-    listener: Listener,
+    front: std.http_front.Front,
     place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[(), RegisterError]],
     publisher: PublisherPost,
     clock: Clock,
     random: Random,
     tasks: Tasks,
     frame_limit: u64,
-    lease_ms: u64,
+    config: std.http.Config,
     stop: Receiver[u64],
 }
 
@@ -216,7 +216,8 @@ fn sse_law_render_rows(to: Sender[WireEvent], at: u64, complete: bool, take rows
 
 fn sse_law_rendered(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     for path in["/render", "/short-initial", "/short-delta"] {
         let mut client = sse_law_dial(n, c, addr, path, false)
         let Join(to: take events, told: take answer, fence: Some(take fence), ..) =
@@ -273,8 +274,8 @@ fn sse_law_rendered(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
 }
 
 fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
-    let SseLawServer(listener: take listener, place, publisher: take pub_to, clock, random, tasks,
-        frame_limit, lease_ms, stop: take stop) = take job
+    let SseLawServer(front: take http_front, place, publisher: take pub_to, clock, random, tasks,
+        frame_limit, config: take cfg, stop: take stop) = take job
     let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
     let binds = ingress.bind_task(tasks)
     let mut builder: std.router.Builder[HttpConnection[(), SseLawTables]] = std.router.builder()
@@ -304,8 +305,30 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
         http_connection(take registry_copy, arc.share(plans), take supplied, relay_endpoint(relay),
             random, clock, tasks, 65536u64)
     }
-    let mut listeners: List[Listener] = list.with_capacity(1u64)
-    list.push(mut listeners, take listener)
+    let served = http_serve(take http_front, clock, tasks, take cfg, take routes, plans, reads,
+        2097152u64, make, 4u64, Some(take stop))
+    stop_grants(Some(take binds))
+    served
+}
+
+fn sse_law_start(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks, frame_limit: u64) ->
+    (Addr, Sender[u64], Task[Result[(), HttpServeError]], LocalHttpFront) waits {
+    sse_law_start_with_lease(to, n, c, r, tasks, frame_limit, 60000u64)
+}
+
+fn sse_law_start_with_lease(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
+    frame_limit: u64, lease_ms: u64) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]],
+    LocalHttpFront) waits {
+    sse_law_start_place(to, n, c, r, tasks, frame_limit, lease_ms, code.describe(sse_law_place))
+}
+
+fn sse_law_start_place(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
+    frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
+    (), RegisterError]]) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]],
+    LocalHttpFront) waits {
+    let addr = Addr(ip: V4(0x7f000001u32), port: 0u16)
+    let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
+    let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let mut cfg = http_law_config()
     cfg.ip_sockets_max = 4u64
     cfg.sockets_max = 4u64
@@ -316,32 +339,11 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
     cfg.handler_ms = 200u64
     cfg.heartbeat_ms = 20u64
     cfg.lease = result.unwrap(std.stream.lease(lease_ms))
-    let served = http_serve(take listeners, clock, tasks, take cfg, take routes, plans, reads,
-        2097152u64, make, 4u64, Some(take stop))
-    stop_grants(Some(take binds))
-    served
-}
-
-fn sse_law_start(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks, frame_limit: u64) ->
-    (Addr, Sender[u64], Task[Result[(), HttpServeError]]) waits {
-    sse_law_start_with_lease(to, n, c, r, tasks, frame_limit, 60000u64)
-}
-
-fn sse_law_start_with_lease(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
-    frame_limit: u64, lease_ms: u64) -> (Addr, Sender[u64], Task[Result[(),
-    HttpServeError]]) waits {
-    sse_law_start_place(to, n, c, r, tasks, frame_limit, lease_ms, code.describe(sse_law_place))
-}
-
-fn sse_law_start_place(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
-    frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
-    (), RegisterError]]) -> (Addr, Sender[u64], Task[Result[(), HttpServeError]]) waits {
-    let addr = Addr(ip: V4(0x7f000001u32), port: 0u16)
-    let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
-    let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let seed = SseLawServer(listener: take listener, place: place, publisher: share_post(to),
-        clock: c, random: r, tasks: tasks, frame_limit: frame_limit, lease_ms, stop: take stopping)
-    (address, take stop, task.spawn(tasks, bytes 4194304u64, take seed, sse_law_serve))
+    let (take http_front, take owner) = http_law_front(take listener, tasks, c, cfg)
+    let seed = SseLawServer(front: take http_front, place: place, publisher: share_post(to),
+        clock: c, random: r, tasks: tasks, frame_limit: frame_limit, config: take cfg,
+        stop: take stopping)
+    (address, take stop, task.spawn(tasks, bytes 4194304u64, take seed, sse_law_serve), take owner)
 }
 
 fn sse_law_dial(n: Net, c: Clock, addr: Addr, path: String, resume: bool) ->
@@ -514,7 +516,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("L16 publisher did not start")
     }
-    let (address, take stop, take server) = sse_law_start(pub_in, n, c, r, tasks, 65536u64)
+    let (address, take stop, take server, take _server_owner) = sse_law_start(pub_in, n, c, r,
+        tasks, 65536u64)
     sse_law_check_overrides(n, c, address)
     let mut first = sse_law_dial(n, c, address, "/events", false)
     result.unwrap(std.http_client.finish_request(mut first, 65536u64))
@@ -555,8 +558,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     }
     sse_law_check_read(n, c, address, sse_law_vector(vectors.empty, removed))
     std.http_client.close(take resumed)
-    let (limited_addr, take limited_stop, take limited_server) = sse_law_start(pub_in, n, c, r,
-        tasks, 40u64)
+    let (limited_addr, take limited_stop, take limited_server, take _limited_server_owner) =
+        sse_law_start(pub_in, n, c, r, tasks, 40u64)
     let mut reset_client = sse_law_dial(n, c, limited_addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut reset_client, 65536u64))
     if std.http_client.status(std.http_client.head(reset_client)) != 200u16 || sse_law_event(
@@ -601,7 +604,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 
 fn sse_law_pre_head(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let join = sse_law_take_join(from)
     result.unwrap(std.http_client.finish_request(mut client, 4096u64))
@@ -730,7 +734,8 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c),
         sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, random, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
+        65536u64)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
@@ -783,7 +788,8 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let net_task = task.spawn(tasks, bytes 4194304u64, SseLawProvider(port: take port, clock: c),
         sse_law_sim_net)
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, random, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, random, tasks,
+        65536u64)
     let mut client = sse_law_dial(n, c, addr, "/stall", false)
     let Join(to: take events, told: take answer, ..) = sse_law_take_join(from)
     let register = latest.new(arc.new(std.http.ReleaseRound(at: 1u64)))
@@ -850,7 +856,8 @@ fn sse_law_reset_prefix(raw: Bytes) -> bool {
 
 fn sse_law_retire_requests(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     // Complete two refused one-shot reads with one slot. The second join can
     // reach PubIn only if the first response gave its read slot back.
     for _ in 0u64 .. 2u64 {
@@ -918,7 +925,8 @@ fn sse_expiry_batch(events: Sender[WireEvent], version: u64, complete: bool) wai
 @test
 fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let events = sse_expiry_complete(from, mut client, B9_EMPTY, 1u64)
     let mut frames: List[Owe] = list.new()
@@ -974,7 +982,8 @@ fn test_sse_expiry_terminal(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     let (c, take manual) = provide.clock(0u64, 1000u64)
     let mut wall_hand = take manual
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(8u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     let mut committed = sse_law_dial_with_token(n, c, addr, "/events", false, b"short")
     let events = sse_expiry_complete(from, mut committed, vectors.empty, 1u64)
     let mut pending = sse_law_dial_with_token(n, c, addr, "/events", false, b"short")
@@ -1026,8 +1035,8 @@ fn test_sse_expiry_terminal(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     result.unwrap(result.unwrap(task.join(take server)))
     let (lease_clock, take lease_manual) = provide.clock(0u64, 1000u64)
     let mut lease_hand = take lease_manual
-    let (lease_addr, take lease_stop, take lease_server) = sse_law_start_with_lease(to, n,
-        lease_clock, r, tasks, 65536u64, 20u64)
+    let (lease_addr, take lease_stop, take lease_server, take _lease_server_owner) =
+        sse_law_start_with_lease(to, n, lease_clock, r, tasks, 65536u64, 20u64)
     let mut leased = sse_law_dial_with_token(n, lease_clock, lease_addr, "/events", false, b"short")
     let _ = sse_expiry_complete(from, mut leased, vectors.empty, 1u64)
     clock.advance_to(mut lease_hand, 20000000u64)
@@ -1042,7 +1051,8 @@ fn test_sse_expiry_terminal(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
 
 fn sse_law_ended_vector(c: Clock, r: Random, tasks: Tasks, n: Net, vectors: SseLawVectors) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(4u64, RowsOnly)
-    let (addr, take stop, take server) = sse_law_start(to, n, c, r, tasks, 65536u64)
+    let (addr, take stop, take server, take _server_owner) = sse_law_start(to, n, c, r, tasks,
+        65536u64)
     let mut client = sse_law_dial(n, c, addr, "/events", false)
     let version = 9007199254740993u64
     let events = sse_expiry_complete(from, mut client, vectors.empty, version)
@@ -1114,8 +1124,8 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("E6 publisher did not start")
     }
-    let (address, take stop, take server) = sse_law_start_place(pub_in, n, c, r, tasks, 65536u64,
-        60000u64, place)
+    let (address, take stop, take server, take _server_owner) = sse_law_start_place(pub_in, n, c, r,
+        tasks, 65536u64, 60000u64, place)
     let mut first = sse_law_dial(n, c, address, "/occurrences", false)
     result.unwrap(std.http_client.finish_request(mut first, 65536u64))
     let initial =

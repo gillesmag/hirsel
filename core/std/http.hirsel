@@ -1445,10 +1445,10 @@ fn handle_reply[S: send](mut b: Body, mut out: Bytes, take result: Result[Respon
 }
 
 type ConnectionSignal: send = ReadSlot(u64, Sender[ReadSignal]) | ReadDone(u64) | FirstResponse(u64)
-    | Source(u64, Ip, Sender[bool]) | EndNotice | Refused(u64) | Accepted(Socket, Ip, u64)
-    | ListenerFailed(NetError) | PromoteUpgrade(UpgradeRequest) | PromoteStream(StreamRequest)
-    | Established(u64, u64) | Phase(u64, bool, Sender[bool]) | StreamReady(u64, u64,
-    stream.StopHandle) | Stop(Arc[Option[u64]]) | StopExpired
+    | Source(u64, Ip, Sender[bool]) | EndNotice | Refused(u64) | Accepted(Socket, Ip, u64, Option[
+    http_front.ExchangeTarget]) | ListenerFailed(NetError) | PromoteUpgrade(UpgradeRequest)
+    | PromoteStream(StreamRequest) | Established(u64, u64) | Phase(u64, bool, Sender[bool])
+    | StreamReady(u64, u64, stream.StopHandle) | Stop(Arc[Option[u64]]) | StopExpired
 
 type ChildSlot: send = HttpChild(u64) | PromotedChild(u64)
 
@@ -1620,7 +1620,7 @@ fn decline_handover(take reader: ReadHalf, take write_half: WriteHalf, c: Clock,
 fn decline_upgrade(take transfer: upgrade.Transfer, cfg: Config, signal: Option[
     DrainSignal]) waits {
     let upgrade.Transfer(reader: take reader, writer: take writer, input: _, tail_at: _, head: _,
-        argument: _, clock, pre_head: _, write_ms: ms) = take transfer
+        argument: _, clock, pre_head: _, write_ms: ms, notify: _) = take transfer
     decline_handover(take reader, take writer, clock, ms, cfg.linger_ms, signal)
 }
 
@@ -1663,6 +1663,7 @@ type ConnectionStart[S: send]: send {
     cfg: Arc[Config],
     peer: Ip,
     at: u64,
+    target: Option[http_front.ExchangeTarget],
     routes: Arc[router.Router[S]],
     inbox: Sender[ConnectionSignal],
     slot: u64,
@@ -1710,13 +1711,13 @@ fn shared_connection[S: shareable + send](take opening: ConnectionStart[S], stat
 
 fn owned_connection[S: send](take opening: ConnectionStart[S], state: S) waits {
     let ConnectionStart(socket: take socket, c, cfg: take cfg, peer, at: accepted,
-        routes: take routes, inbox: take inbox, slot, stop: take signal, completion: take notice,
-        request_done) = take opening
+        target: take exchange_target, routes: take routes, inbox: take inbox, slot,
+        stop: take signal, completion: take notice, request_done) = take opening
     let mut completion = take notice
     completion.armed = true
     let (r, w) = net.split(take socket)
     let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, state, inbox, slot,
-        signal, request_done)
+        signal, request_done, take exchange_target)
 }
 
 type Secured[S: shareable + send]: send {
@@ -1728,20 +1729,21 @@ type Secured[S: shareable + send]: send {
 fn secured_connection[S: shareable + send](take opening: ConnectionStart[S], secured: Secured[
     S]) waits {
     let ConnectionStart(socket: take socket, c, cfg: take cfg, peer, at: accepted,
-        routes: take routes, inbox: take inbox, slot, stop: take signal, completion: take notice,
-        request_done) = take opening
+        target: take exchange_target, routes: take routes, inbox: take inbox, slot,
+        stop: take signal, completion: take notice, request_done) = take opening
     let mut completion = take notice
     completion.armed = true
     if let Ok((take r, take w)) = https.handshake(take socket, secured.tls, At(c,
         clock.deadline_after_ms(accepted, cfg.first_head_ms))) {
         let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, secured.state, inbox,
-            slot, signal, request_done)
+            slot, signal, request_done, take exchange_target)
     }
 }
 
 fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Config, peer: Ip,
     accepted: u64, routes: router.Router[S], state: S, inbox: Sender[ConnectionSignal], slot: u64,
-    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits]) -> u64 waits {
+    signal: Option[DrainSignal], request_done: Option[fn(S, RequestEnd) waits],
+    take exchange_target: Option[http_front.ExchangeTarget]) -> u64 waits {
     let mut reader = take r
     let mut writer = take w
     let mut input: Bytes = list.with_capacity(cfg.head_max + cfg.pipeline_max + cfg.body_inline)
@@ -1768,6 +1770,14 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                 break
             },
             Ready => {},
+        }
+        if let Some(expected) = exchange_target {
+            if part(input, head.target) != expected.target || part(input, head.method) !=
+                expected.method {
+                let _ = http_writer.reply_error_until(mut writer, 400u16, c,
+                    clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)
+                break
+            }
         }
         let completed = host.mono_ns(c)
         if first && list.len(cfg.ingress) != 0 {
@@ -1889,8 +1899,13 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
                     let UpgradeOffer(head: take reply, argument: take argument,
                         bytes_reserved: reserve, run, pre_head: deadline) = take offered
                     discard(take scratch)
-                    let transfer = upgrade.Transfer(reader: take reader, writer: take writer,
-                        input: take input, tail_at: head.end, head: take reply,
+                    let notify = match take exchange_target {
+                        Some(http_front.ExchangeTarget(notice: take notice, ..)) => Some(
+                            take notice),
+                        None => None,
+                    }
+                    let transfer = upgrade.Transfer(notify: take notify, reader: take reader,
+                        writer: take writer, input: take input, tail_at: head.end, head: take reply,
                         argument: take argument, clock: c, pre_head: deadline,
                         write_ms: cfg.write_ms)
                     send_upgrade_promotion(inbox, slot, take transfer, reserve, run, cfg, signal)
@@ -1910,6 +1925,11 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
         }
         if !reuse {
             break
+        }
+        if let Some(reusable_exchange) = exchange_target {
+            // Both the response and the drained request have reached their HTTP boundary.
+            let _ = http_front.front_decided(reusable_exchange.notice, Reuse)
+            return completed_replies
         }
         if let Some(_) = signal {
             if !commit_phase(inbox, slot, false) {
@@ -1933,6 +1953,55 @@ fn run_connection[S: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: C
 
 pub type ServeError: send = Configuration | Capacity(Capacity) | Network(NetError)
 
+/// The Front uses the same head validation, path normalization and body boundaries as
+/// the Place. A route key is the ordinal in the table the Place published.
+pub type FrontRequest {
+    method: Bytes,
+    target: Bytes,
+    route_key: Option[u64],
+    body: Decoder,
+    can_upgrade: bool,
+    close: bool,
+}
+
+pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, body_max: u64,
+    head_max: u64) -> Result[FrontRequest, u16] {
+    let (meta, fields) = request_policy(data, view head)?
+    let wire = frame_fields(data, view head, fields, body_max) ?=> |problem| problem.status
+    let decoded_path = router.request_segments(part(data, meta.path)) ?=> |problem| match problem {
+        BadTarget => 400u16,
+        TargetCapacity => 503u16,
+    }
+    let key: Option[u64] = if part(data, meta.path) == b"*" {
+        None
+    } else {
+        router.route_key(index, part(data, head.method), decoded_path)
+    }
+    Ok(FrontRequest(method: clone(part(data, head.method)), target: clone(part(data, head.target)),
+        route_key: key, body: decoder(wire, head, body_max, head_max),
+        can_upgrade: meta.upgrade_requested, close: meta.close))
+}
+
+pub type Ingress: send = Listeners(List[Listener]) | Sessions(http_front.Front)
+
+type SessionsJob: send {
+    exchanges: Receiver[http_front.Exchange],
+    inbox: Sender[ConnectionSignal],
+}
+
+fn receive_exchanges(take job: SessionsJob) waits {
+    let SessionsJob(exchanges: take exchanges, inbox: take inbox) = take job
+    while let Ok(take exchange) = channel.receive(exchanges) {
+        let http_front.Exchange(peer, target: take exchange_target, stream: take stream,
+            accepted_ns) = take exchange
+        if let Error(_) = channel.send(inbox, Accepted(take stream, peer.ip, accepted_ns, Some(
+            take exchange_target))) {
+            return
+        }
+    }
+    let _ = channel.send(inbox, ListenerFailed(Reset))
+}
+
 type AcceptorJob: send {
     listener: Listener,
     c: Clock,
@@ -1946,7 +2015,7 @@ fn acceptor(take job: AcceptorJob) waits {
         match host.accept(mut l, Never) {
             Ok((take socket, peer)) => {
                 let at = host.mono_ns(c)
-                if let Error(_) = channel.send(inbox, Accepted(take socket, peer.ip, at)) {
+                if let Error(_) = channel.send(inbox, Accepted(take socket, peer.ip, at, None)) {
                     return
                 }
             },
@@ -2439,7 +2508,7 @@ fn serve_without_managed[S: send, E: send](take listeners: List[Listener], c: Cl
         let state = make()?
         Ok(ConnectionPlan(state: take state, retire: None))
     }
-    serve_internal(take listeners, c, tasks, take cfg, take routes, factory, run, hooks,
+    serve_internal(Listeners(take listeners), c, tasks, take cfg, take routes, factory, run, hooks,
         upgrade.no_session, None, no_connection_retirement, ignore_retirement, take incoming)
 }
 
@@ -2455,13 +2524,22 @@ pub fn serve_with_connection_plan[S: send, R: send, U: send](take listeners: Lis
     needs_retirement: fn(R) -> bool, retire: fn(take R) waits, make_session: scoped[view] fn(u64,
     Option[R]) -> Option[upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(),
     ServeError] waits {
+    serve_connection_ingress(Listeners(take listeners), c, tasks, take cfg, take routes,
+        state_bytes, plan, request_done, needs_retirement, retire, make_session, take incoming)
+}
+
+pub fn serve_connection_ingress[S: send, R: send, U: send](take ingress: Ingress, c: Clock,
+    tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
+    plan: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, make_session: scoped[view] fn(u64,
+    Option[R]) -> Option[upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(),
+    ServeError] waits {
     let unused: scoped[view] fn(Option[R]) -> Option[()] = fn(_retirement: Option[R]) -> Option[
         ()] {
         None
     }
-    serve_with_promotion_context(take listeners, c, tasks, take cfg, take routes, state_bytes, plan,
-        request_done, needs_retirement, retire, 0, unused, unused_managed, fn() {}, make_session,
-        take incoming)
+    serve_ingress(take ingress, c, tasks, take cfg, take routes, state_bytes, plan, request_done,
+        needs_retirement, retire, 0, unused, unused_managed, fn() {}, make_session, take incoming)
 }
 
 /// Uses the same HTTP connection loop and starts application subscription
@@ -2490,6 +2568,18 @@ pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take lis
     make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
     retired: scoped[view] fn(), make_session: scoped[view] fn(u64, Option[R]) -> Option[
     upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
+    serve_ingress(Listeners(take listeners), c, tasks, take cfg, take routes, state_bytes,
+        make_state, request_done, needs_retirement, retire, stream_bytes, make_stream, drive,
+        retired, make_session, take incoming)
+}
+
+pub fn serve_ingress[S: send, Q: send, R: send, U: send](take ingress: Ingress, c: Clock,
+    tasks: Tasks, take cfg: Config, take routes: router.Router[S], state_bytes: u64,
+    make_state: scoped[view] fn() -> ConnectionPlan[S, R], request_done: fn(S, RequestEnd) waits,
+    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, stream_bytes: u64,
+    make_stream: scoped[view] fn(Option[R]) -> Option[Q], drive: fn(take stream.Work, take Q) waits,
+    retired: scoped[view] fn(), make_session: scoped[view] fn(u64, Option[R]) -> Option[
+    upgrade.Session[U]], take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
     let make: scoped[view] fn() -> Result[ConnectionPlan[S, R], Capacity] = fn() -> Result[
         ConnectionPlan[S, R], Capacity] {
         bound bytes state_bytes {
@@ -2507,21 +2597,25 @@ pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](take lis
     }
     let hooks = StreamHooks(make: subscription, drive: drive, retired: cleanup)
     let run: fn(take ConnectionStart[S], S) waits = owned_connection
-    serve_internal(take listeners, c, tasks, take cfg, take routes, make, run, hooks, make_session,
+    serve_internal(take ingress, c, tasks, take cfg, take routes, make, run, hooks, make_session,
         Some(request_done), needs_retirement, retire, take incoming)
 }
 
-fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: List[Listener],
-    c: Clock, tasks: Tasks, take cfg: Config, take routes: router.Router[S],
-    make_state: scoped[view] fn() -> Result[ConnectionPlan[E, R], Capacity], run: fn(
-    take ConnectionStart[S], E) waits, hooks: StreamHooks[Q, R], make_session: scoped[view] fn(u64,
-    Option[R]) -> Option[upgrade.Session[U]], request_done: Option[fn(S, RequestEnd) waits],
-    needs_retirement: fn(R) -> bool, retire: fn(take R) waits, take incoming: Option[Receiver[
-    u64]]) -> Result[(), ServeError] waits {
+fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ingress, c: Clock,
+    tasks: Tasks, take cfg: Config, take routes: router.Router[S], make_state: scoped[view] fn() ->
+    Result[ConnectionPlan[E, R], Capacity], run: fn(take ConnectionStart[S], E) waits,
+    hooks: StreamHooks[Q, R], make_session: scoped[view] fn(u64, Option[R]) -> Option[
+    upgrade.Session[U]], request_done: Option[fn(S, RequestEnd) waits], needs_retirement: fn(R) ->
+    bool, retire: fn(take R) waits, take incoming: Option[Receiver[u64]]) -> Result[(),
+    ServeError] waits {
     if !valid_config(cfg) {
         return Error(Configuration)
     }
-    if list.len(listeners) == 0 {
+    let sources = match ingress {
+        Listeners(held) => list.len(held),
+        Sessions(_) => 1u64,
+    }
+    if sources == 0u64 {
         return Ok(())
     }
     let routing = arc.new(take routes)
@@ -2568,7 +2662,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: L
         let _ = list.push(mut promoted, None)
     }
     let refusals: List[RefusalSlot] = list.with_capacity(settings.refuse_max)
-    let acceptors: List[Task[()]] = list.with_capacity(list.len(listeners))
+    let acceptors: List[Task[()]] = list.with_capacity(sources)
     let allocated_group = ServerTasks(connections: take slots, promoted: take promoted,
         refusals: take refusals, acceptors: take acceptors)
     let mut group = match take allocated_group {
@@ -2582,11 +2676,23 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: L
         let child = task.spawn(tasks, bytes 8256, take job, refusal_worker)
         list.push(mut group.refusals, RefusalSlot(child: take child, tx: take job_tx, busy: false))
     }
-    let mut pending = take listeners
-    while let Some(take listener) = list.pop(mut pending) {
-        let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(tx))
-        let child = task.spawn(tasks, bytes 64, take job, acceptor)
-        list.push(mut group.acceptors, take child)
+    match take ingress {
+        Listeners(take listeners) => {
+            for take listener in take listeners {
+                let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(tx))
+                let child = task.spawn(tasks, bytes 64, take job, acceptor)
+                list.push(mut group.acceptors, take child)
+            }
+        },
+        Sessions(take front) => {
+            let http_front.Front(routes: take publication, exchanges: take exchanges) = take front
+            if let Error(_) = channel.send(publication, router.published_routes(routing)) {
+                return Error(Configuration)
+            }
+            let job = SessionsJob(exchanges: take exchanges, inbox: channel.sender(tx))
+            let child = task.spawn(tasks, bytes 64, take job, receive_exchanges)
+            list.push(mut group.acceptors, take child)
+        },
     }
     let child_bytes = bytes_for_connection(settings)
     let mut in_first_phase: u64 = 0
@@ -2594,7 +2700,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: L
     let mut stopping = false
     while let Ok(take event) = channel.receive(rx) {
         match take event {
-            Accepted(take socket, peer, at) => {
+            Accepted(take socket, peer, at, take exchange_target) => {
                 let ip = source_key(peer)
                 let mut from_ip: u64 = 0
                 let mut admitted: u64 = 0
@@ -2648,9 +2754,9 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take listeners: L
                     let ConnectionPlan(state: take connection_state, retire: take retirement) =
                         take owned_state
                     let opening = ConnectionStart(socket: take socket, c, cfg: arc.share(settings),
-                        peer, at, routes: arc.share(routing), inbox: channel.sender(tx),
-                        slot: vacant, stop: share_signal(signal), completion: take completion,
-                        request_done)
+                        peer, at, target: take exchange_target, routes: arc.share(routing),
+                        inbox: channel.sender(tx), slot: vacant, stop: share_signal(signal),
+                        completion: take completion, request_done)
                     let job = ConnectionJob(opening: take opening, state: take connection_state,
                         run)
                     let run_child: fn(take ConnectionJob[S, E]) waits = connection
@@ -2919,108 +3025,6 @@ pub fn response_framing(b: Bytes, h: View[http1.Head], head_request: bool, body_
     message_framing(b, h, collect_framing(b, h), body_max, CloseDelimited)
 }
 
-fn transfer_ows_end(b: Bytes, start: u64, end: u64) -> u64 {
-    let mut at = start
-    while at < end && whitespace(b[at]) {
-        at += 1
-    }
-    at
-}
-
-fn transfer_token_end(b: Bytes, start: u64, end: u64) -> u64 {
-    let mut at = start
-    while at < end && http1.token(b[at]) {
-        at += 1
-    }
-    at
-}
-
-fn transfer_value_end(b: Bytes, start: u64, end: u64) -> Result[u64, BodyError] {
-    if start == end {
-        return Error(failure(400))
-    }
-    if b[start] != b'"' {
-        let next = transfer_token_end(b, start, end)
-        if next == start {
-            return Error(failure(400))
-        }
-        return Ok(next)
-    }
-    let mut at = start + 1
-    while at < end {
-        let c = b[at]
-        at += 1
-        if c == b'"' {
-            return Ok(at)
-        }
-        if c == b'\\' {
-            if at == end || !field_value(b[at]) {
-                break
-            }
-            at += 1
-        } else if !field_value(c) {
-            break
-        }
-    }
-    Error(failure(400))
-}
-
-fn transfer_parameters_end(b: Bytes, start: u64, end: u64) -> Result[u64, BodyError] {
-    let mut at = start
-    while at < end && b[at] == b';' {
-        let name_start = transfer_ows_end(b, at + 1, end)
-        let name_end = transfer_token_end(b, name_start, end)
-        let equals = transfer_ows_end(b, name_end, end)
-        if name_end == name_start || equals == end || b[equals] != b'=' {
-            return Error(failure(400))
-        }
-        let value_end = transfer_value_end(b, transfer_ows_end(b, equals + 1, end), end)?
-        at = transfer_ows_end(b, value_end, end)
-    }
-    Ok(at)
-}
-
-// The field mask preserves order without scanning unrelated fields again.
-// A comma inside a quoted parameter does not separate transfer codings.
-fn transfer_framing(b: Bytes, h: View[http1.Head], fields: u64) -> Result[Framing, BodyError] {
-    let mut remaining = fields
-    let mut chunked = false
-    let mut unknown = false
-    while remaining != 0 {
-        let index: u64 = int.widen(int.trailing_zeros(remaining))
-        let value = h.fields[index].value
-        let mut at = value.start
-        loop {
-            let start = transfer_ows_end(b, at, value.end)
-            let end = transfer_token_end(b, start, value.end)
-            if chunked || start == end {
-                return Error(failure(400))
-            }
-            chunked = http1.equal_ascii(list.slice(b, start, end), string.as_bytes("chunked"))
-            unknown = unknown || !chunked
-            at = transfer_ows_end(b, end, value.end)
-            if at < value.end && b[at] == b';' {
-                if chunked {
-                    return Error(failure(400))
-                }
-                at = transfer_parameters_end(b, at, value.end)?
-            }
-            if at == value.end {
-                break
-            }
-            if b[at] != b',' {
-                return Error(failure(400))
-            }
-            at += 1
-        }
-        remaining &= remaining - 1
-    }
-    if unknown {
-        return Error(failure(501))
-    }
-    Ok(Chunked)
-}
-
 // The connection checks policy first, then interprets the recorded framing spans.
 fn frame_fields(b: Bytes, h: View[http1.Head], fields: FramingFields, body_max: u64) -> Result[
     Framing, BodyError] {
@@ -3041,7 +3045,7 @@ fn message_framing(b: Bytes, h: View[http1.Head], fields: FramingFields, body_ma
         if h.version == 0 {
             return Error(failure(400))
         }
-        return transfer_framing(b, h, encoding_fields)
+        return http_connection_fields.transfer_framing(b, h, encoding_fields)
     }
     if lengths == 0 {
         return Ok(absent)
@@ -3116,20 +3120,12 @@ fn token(c: u8) -> bool {
         96 || c == 124 || c == 126
 }
 
-fn whitespace(c: u8) -> bool {
-    c == b' ' || c == 9
-}
-
-fn field_value(c: u8) -> bool {
-    c == 9 || c >= 32 && c != 127
-}
-
 fn extension_end(c: u8, mut d: Decoder) {
     if c == b';' {
         d.state = ExtStart
     } else if c == 13 {
         d.state = ChunkLf
-    } else if whitespace(c) {
+    } else if http_connection_fields.whitespace(c) {
         d.state = ExtWs
     } else {
         fail(mut d, 400)
@@ -3139,7 +3135,7 @@ fn extension_end(c: u8, mut d: Decoder) {
 fn extension_name_end(c: u8, mut d: Decoder) {
     if c == b'=' {
         d.state = ExtValueStart
-    } else if whitespace(c) {
+    } else if http_connection_fields.whitespace(c) {
         d.state = ExtNameWs
     } else {
         extension_end(c, mut d)
@@ -3162,7 +3158,7 @@ fn chunk_line(c: u8, mut d: Decoder) {
                 None => {
                     if d.digits == 0 {
                         fail(mut d, 400)
-                    } else if whitespace(c) {
+                    } else if http_connection_fields.whitespace(c) {
                         d.state = SizeWs
                     } else {
                         extension_end(c, mut d)
@@ -3173,14 +3169,14 @@ fn chunk_line(c: u8, mut d: Decoder) {
         SizeWs => {
             if c == b';' {
                 d.state = ExtStart
-            } else if !whitespace(c) {
+            } else if !http_connection_fields.whitespace(c) {
                 fail(mut d, 400)
             }
         },
         ExtStart => {
             if token(c) {
                 d.state = ExtName
-            } else if !whitespace(c) {
+            } else if !http_connection_fields.whitespace(c) {
                 fail(mut d, 400)
             }
         },
@@ -3194,7 +3190,7 @@ fn chunk_line(c: u8, mut d: Decoder) {
                 d.state = ExtValueStart
             } else if c == b';' {
                 d.state = ExtStart
-            } else if !whitespace(c) {
+            } else if !http_connection_fields.whitespace(c) {
                 fail(mut d, 400)
             }
         },
@@ -3203,7 +3199,7 @@ fn chunk_line(c: u8, mut d: Decoder) {
                 d.state = ExtQuote
             } else if token(c) {
                 d.state = ExtToken
-            } else if !whitespace(c) {
+            } else if !http_connection_fields.whitespace(c) {
                 fail(mut d, 400)
             }
         },
@@ -3217,12 +3213,12 @@ fn chunk_line(c: u8, mut d: Decoder) {
                 d.state = ExtAfter
             } else if c == b'\\' {
                 d.state = ExtEscape
-            } else if !field_value(c) {
+            } else if !http_connection_fields.field_value(c) {
                 fail(mut d, 400)
             }
         },
         ExtEscape => {
-            if field_value(c) {
+            if http_connection_fields.field_value(c) {
                 d.state = ExtQuote
             } else {
                 fail(mut d, 400)
@@ -3232,7 +3228,7 @@ fn chunk_line(c: u8, mut d: Decoder) {
         ExtWs => {
             if c == b';' {
                 d.state = ExtStart
-            } else if !whitespace(c) {
+            } else if !http_connection_fields.whitespace(c) {
                 fail(mut d, 400)
             }
         },
@@ -3286,7 +3282,7 @@ fn trailer(c: u8, mut d: Decoder) {
         TrailerValue => {
             if c == 13 {
                 d.state = TrailerLf
-            } else if !field_value(c) {
+            } else if !http_connection_fields.field_value(c) {
                 fail(mut d, 400)
             }
         },

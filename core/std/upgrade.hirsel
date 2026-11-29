@@ -45,6 +45,7 @@ pub fn encoded[A: codec + send](req: http.Request, arg: A, run: fn(take Taken) w
 }
 
 pub type Transfer: send {
+    notify: Option[http_front.FrontNotice],
     reader: ReadHalf,
     writer: WriteHalf,
     input: Bytes,
@@ -85,8 +86,8 @@ pub type StartError: send = Decode(codec.DecodeError) | Network(NetError)
 pub fn start[A: codec + send](take h: Taken) -> Result[Started[A], StartError] waits {
     let Taken(transfer: take transfer, notice: take notice) = take h
     let Transfer(reader: take reader, writer: take write_half, input: take input, tail_at: at,
-        head: take head, argument: take wire, clock, pre_head: deadline, write_ms: ms) =
-        take transfer
+        head: take head, argument: take wire, clock, pre_head: deadline, write_ms: ms,
+        notify: take notify) = take transfer
     let value: Result[A, codec.DecodeError] = codec.decode(codec.of(), wire)
     let arg = match take value {
         Ok(take arg) => take arg,
@@ -110,6 +111,11 @@ pub fn start[A: codec + send](take h: Taken) -> Result[Started[A], StartError] w
         Error(e) => return Error(Network(e)),
     }
     discard(take head)
+    if let Some(take front_notice) = take notify {
+        if !http_front.front_decided(front_notice, Switched) {
+            return Error(Network(Reset))
+        }
+    }
     let tail: Option[Bytes] = if at == list.len(input) {
         discard(take input)
         None

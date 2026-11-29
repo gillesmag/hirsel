@@ -94,7 +94,7 @@ fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name
     false
 }
 
-fn whitespace(c: u8) -> bool {
+pub fn whitespace(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
 
@@ -210,4 +210,111 @@ pub fn request_field(name: Bytes) -> RequestField {
         },
         _ => OtherField
     }
+}
+
+pub fn field_value(c: u8) -> bool {
+    c == 9 || c >= 32 && c != 127
+}
+
+fn transfer_ows_end(b: Bytes, start: u64, end: u64) -> u64 {
+    let mut at = start
+    while at < end && whitespace(b[at]) {
+        at += 1
+    }
+    at
+}
+
+fn transfer_token_end(b: Bytes, start: u64, end: u64) -> u64 {
+    let mut at = start
+    while at < end && http1.token(b[at]) {
+        at += 1
+    }
+    at
+}
+
+fn transfer_value_end(b: Bytes, start: u64, end: u64) -> Result[u64, http.BodyError] {
+    if start == end {
+        return Error(http.BodyError(status: 400, close: true))
+    }
+    if b[start] != b'"' {
+        let next = transfer_token_end(b, start, end)
+        if next == start {
+            return Error(http.BodyError(status: 400, close: true))
+        }
+        return Ok(next)
+    }
+    let mut at = start + 1
+    while at < end {
+        let c = b[at]
+        at += 1
+        if c == b'"' {
+            return Ok(at)
+        }
+        if c == b'\\' {
+            if at == end || !field_value(b[at]) {
+                break
+            }
+            at += 1
+        } else if !field_value(c) {
+            break
+        }
+    }
+    Error(http.BodyError(status: 400, close: true))
+}
+
+fn transfer_parameters_end(b: Bytes, start: u64, end: u64) -> Result[u64, http.BodyError] {
+    let mut at = start
+    while at < end && b[at] == b';' {
+        let name_start = transfer_ows_end(b, at + 1, end)
+        let name_end = transfer_token_end(b, name_start, end)
+        let equals = transfer_ows_end(b, name_end, end)
+        if name_end == name_start || equals == end || b[equals] != b'=' {
+            return Error(http.BodyError(status: 400, close: true))
+        }
+        let value_end = transfer_value_end(b, transfer_ows_end(b, equals + 1, end), end)?
+        at = transfer_ows_end(b, value_end, end)
+    }
+    Ok(at)
+}
+
+// The field mask preserves order without scanning unrelated fields again.
+// A comma inside a quoted parameter does not separate transfer codings.
+pub fn transfer_framing(b: Bytes, h: View[http1.Head], fields: u64) -> Result[http.Framing,
+    http.BodyError] {
+    let mut remaining = fields
+    let mut chunked = false
+    let mut unknown = false
+    while remaining != 0 {
+        let index: u64 = int.widen(int.trailing_zeros(remaining))
+        let value = h.fields[index].value
+        let mut at = value.start
+        loop {
+            let start = transfer_ows_end(b, at, value.end)
+            let end = transfer_token_end(b, start, value.end)
+            if chunked || start == end {
+                return Error(http.BodyError(status: 400, close: true))
+            }
+            chunked = http1.equal_ascii(list.slice(b, start, end), string.as_bytes("chunked"))
+            unknown = unknown || !chunked
+            at = transfer_ows_end(b, end, value.end)
+            if at < value.end && b[at] == b';' {
+                if chunked {
+                    return Error(http.BodyError(status: 400, close: true))
+                }
+                at = transfer_parameters_end(b, at, value.end)?
+            }
+            if at == value.end {
+                break
+            }
+            if b[at] != b',' {
+                return Error(http.BodyError(status: 400, close: true))
+            }
+            at += 1
+        }
+        remaining &= remaining - 1
+    }
+    if unknown {
+        return Error(http.BodyError(status: 501, close: true))
+    }
+    Ok(Chunked)
 }

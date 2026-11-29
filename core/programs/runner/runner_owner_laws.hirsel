@@ -1132,3 +1132,327 @@ fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
     }
     Ok(())
 }
+
+fn echo_front_exchange(take stream: Socket) -> Result[Bytes, NetError] waits {
+    let (take source, take sink) = net.split(take stream)
+    let mut input = take source
+    let mut output = take sink
+    let mut data: Bytes = list.with_capacity(8u64)
+    let n = host.recv_bounded(mut input, mut data, 8u64, Never)?
+    let empty: Bytes = list.new()
+    if n != 2u64 || host.send_pair(mut output, data, empty, Never)? != n {
+        return Error(Reset)
+    }
+    Ok(take data)
+}
+
+fn send_law_front_frame(mut input: WriteHalf, take msg: FrontIn) waits {
+    let mut raw_frame: Bytes = list.new()
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[FrontIn]), msg, mut raw_frame))
+    if !deliver_front_frame(mut input, raw_frame) {
+        fail("Front frame refused")
+    }
+}
+
+@test
+fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Result[(),
+    u64] waits {
+    let (network, take port) = provide.net(bytes 131072u64)
+    let (output, events): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
+    let service = task.spawn(tasks, bytes 1048576u64, FrontService(port: take port,
+        output: take output, maximum: 1024u64, slots: 2u64), serve_front)
+    let mut control_input = result.unwrap(front_service_input(network))
+    let peer = Addr(ip: V4(0x7f000001u32), port: 8000u16)
+    let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
+    for id in 1u64 .. 3u64 {
+        send_law_front_frame(mut control_input, Open(id, host_front_peer(peer), b"GET", b"/", None,
+            0u64))
+        let stream = result.unwrap(front_virtual_socket(network))
+        list.push(mut callers, task.spawn(tasks, bytes 65536u64, take stream, echo_front_exchange))
+        let Credit(charged, allowance) = option.unwrap(decode_front_output(result.unwrap(
+            channel.receive(events)))) else {
+            return Error(1u64)
+        }
+        if charged != id || allowance != 8u64 {
+            return Error(2u64)
+        }
+    }
+    let mut spans: List[(u64, u64)] = list.with_capacity(2u64)
+    list.push(mut spans, (2u64, 2u64))
+    list.push(mut spans, (1u64, 2u64))
+    send_law_front_frame(mut control_input, Chunk(take spans, b"bbaa"))
+    let mut seen_writes = 0u64
+    while seen_writes != 6u64 {
+        match decode_front_output(result.unwrap(channel.receive(events))) {
+            Some(Frames(take rows, take payload)) => {
+                if list.len(rows) != 1u64 {
+                    return Error(4u64)
+                }
+                let (id, count) = rows[0u64]
+                if count != 2u64 || (id == 1u64 && payload != b"aa") || (id == 2u64 && payload !=
+                    b"bb") || id < 1u64 || id > 2u64 || (seen_writes & (1u64 << id)) != 0u64 {
+                    return Error(5u64)
+                }
+                seen_writes = seen_writes | (1u64 << id)
+                send_law_front_frame(mut control_input, Written(id, count))
+            },
+            Some(Close(_)) => (),
+            _ => return Error(7u64),
+        }
+    }
+    for take caller_task in take callers {
+        let Ok(Ok(_)) = task.join(take caller_task) else {
+            return Error(8u64)
+        }
+    }
+    let _ = take control_input
+    result.unwrap(task.join(take service))
+    Ok(())
+}
+
+@test
+fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(), u64] waits {
+    let (take held, addr) = result.unwrap(host.listen(n, Addr(ip: V4(2130706433), port: 0), 1u16))
+    let mut listener = take held
+    let downstream = result.unwrap(host.connect(n, addr, Never))
+    let (take client, peer) = result.unwrap(host.accept(mut listener, Never))
+    let (take source, _) = net.split(take client)
+    let (_, take sink) = net.split(take downstream)
+    let mut writer = take sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/other"))
+    list.push(mut table, ("GET", "/wire/{room_id}"))
+    let index = result.unwrap(std.router.published_index(table))
+    let head =
+        b"GET /wire/one?q=1 HTTP/1.1\r\nHost: host.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    let mut buffered: Bytes = clone(head)
+    list.append(mut buffered, b"early")
+    let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
+        peer, index, std.http.defaults(), c, host.mono_ns(c)))
+    let Open(19u64, remote, take method, take uri, Some(1u64), _) = announce_front(take envelope,
+        19u64) else {
+        return Error(1u64)
+    }
+    if front_address(remote) != Some(peer) || method != b"GET" || uri != b"/wire/one?q=1" {
+        return Error(2u64)
+    }
+    let mut session = take owned
+    let Part(take forwarded) = front_client_read(mut session, 4096u64, Never) else {
+        return Error(3u64)
+    }
+    if forwarded != head {
+        return Error(4u64)
+    }
+    let ack = acknowledge_front_decision(19u64, Switched)
+    let Some(Upgraded(19u64)) = decode_front_output(option.unwrap(take ack)) else {
+        return Error(5u64)
+    }
+    let Some((take original, take tail)) = take_front_upgrade(take session) else {
+        return Error(6u64)
+    }
+    if tail != b"early" {
+        return Error(7u64)
+    }
+    let mut input = take original
+    let mut arriving: Bytes = list.with_capacity(8u64)
+    if result.unwrap(host.send_pair(mut writer, b"x", b"", Never)) != 1u64 {
+        return Error(8u64)
+    }
+    if result.unwrap(host.recv_bounded(mut input, mut arriving, 1u64, Never)) != 1u64 || arriving !=
+        b"x" {
+        return Error(9u64)
+    }
+    Ok(())
+}
+
+type GroupLawJob: send {
+    listener: Listener,
+    stream: Socket,
+    tasks: Tasks,
+    clock: Clock,
+}
+
+fn serve_group_law(take job: GroupLawJob) -> Result[(), NetError] waits {
+    let GroupLawJob(listener: take listener, stream: take link, tasks, clock) = take job
+    run_front_group(NetworkListener(take listener), Connected(take link), tasks, clock,
+        std.http.defaults(), GroupLimits(frame: 4096u64, reader_bytes: 262144u64,
+        writer_bytes: 131072u64))
+}
+
+fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
+    let message_bytes = option.unwrap(encode_front_output(value))
+    if !send_frame(mut w, message_bytes, 4096u64, Never) {
+        fail("Place stream closed")
+    }
+}
+
+@test
+fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let loopback = Addr(ip: V4(2130706433u32), port: 0u16)
+    let (take group_listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
+    let (take transport, link_addr) = result.unwrap(host.listen(n, loopback, 1u16))
+    let mut transport_listener = take transport
+    let place = result.unwrap(host.connect(n, link_addr, Never))
+    let (take stream, _) = result.unwrap(host.accept(mut transport_listener, Never))
+    let service = task.spawn(tasks, bytes 4194304u64, GroupLawJob(listener: take group_listener,
+        stream: take stream, tasks, clock: c), serve_group_law)
+    let (take source, take sink) = net.split(take place)
+    let mut input = take source
+    let mut output = take sink
+    let declarations =[("GET", "/hirsel"), ("GET", "/hirsel/status"), ("POST", "/mcp"), ("GET",
+        "/mcp"), ("DELETE", "/mcp")]
+    let mut table: List[(String, String)] = list.new()
+    for (method, pattern) in declarations {
+        list.push(mut table, (string.from(method), string.from(pattern)))
+    }
+    group_law_output(mut output, Routes(take table))
+    let client = result.unwrap(host.connect(n, address, Never))
+    let (take client_input, take client_output) = net.split(take client)
+    let mut downstream = take client_output
+    let mut upstream = take client_input
+    let requests =[
+        b"POST /mcp HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nbody\r\n0\r\n\r\n",
+        b"GET /mcp HTTP/1.1\r\nHost: test\r\n\r\n", b"DELETE /mcp HTTP/1.1\r\nHost: test\r\n\r\n",
+        b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\n\r\n",
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"]
+    let keys =[2u64, 3u64, 4u64, 1u64, 0u64]
+    let mut pipeline: Bytes = list.new()
+    for raw in requests {
+        list.append(mut pipeline, raw)
+    }
+    result.unwrap(std.http_writer.write_until(mut downstream, pipeline, b"early", c,
+        18446744073709551615u64, None))
+    for i in 0u64 .. 5u64 {
+        let opened = front_input(mut input, 4096u64)
+        let (id, peer, take method, take uri, key) = match take opened {
+            Some(Open(session, remote, take verb, take target_bytes, Some(ordinal), _)) => (session,
+                remote, take verb, take target_bytes, ordinal),
+            Some(Open(..)) => return Error(100u64 + i),
+            Some(Closed(_)) => return Error(110u64 + i),
+            Some(_) => return Error(120u64 + i),
+            None => match task.join(take service) {
+                Error(Failed(causes)) => fail(http_law_cause(causes)),
+                Ok(Error(Reset)) => return Error(130u64 + i),
+                Ok(Error(Denied)) => return Error(140u64 + i),
+                _ => return Error(150u64 + i),
+            },
+        }
+        if id != i + 1u64 || key != keys[i] || none(front_address(peer)) || method !=
+            string.as_bytes(declarations[key].0) || uri != string.as_bytes(declarations[key].1) {
+            return Error(2u64)
+        }
+        let expected = view requests[i]
+        let mut collected: Bytes = list.new()
+        while list.len(collected) < list.len(expected) {
+            let grant = order.min(11u64, list.len(expected) - list.len(collected))
+            group_law_output(mut output, Credit(id, grant))
+            let stop_at = list.len(collected) + grant
+            while list.len(collected) < stop_at {
+                let Some(Chunk(take spans, take part)) = front_input(mut input, 4096u64) else {
+                    return Error(3u64)
+                }
+                if list.len(spans) != 1u64 || spans[0u64] != (id, list.len(part)) {
+                    return Error(4u64)
+                }
+                list.append(mut collected, part)
+            }
+        }
+        if collected != expected {
+            return Error(5u64)
+        }
+        let reply = if key == 0u64 {
+            b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+        } else {
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        }
+        let mut spans: List[(u64, u64)] = list.new()
+        list.push(mut spans, (id, list.len(reply)))
+        group_law_output(mut output, Frames(take spans, clone(reply)))
+        let Some(Written(got, count)) = front_input(mut input, 4096u64) else {
+            return Error(6u64)
+        }
+        if got != id || count != list.len(reply) {
+            return Error(7u64)
+        }
+        let mut seen: Bytes = list.with_capacity(count)
+        if !read_exact(mut upstream, mut seen, count, Never) || seen != reply {
+            return Error(8u64)
+        }
+        if key == 0u64 {
+            group_law_output(mut output, Upgraded(id))
+            group_law_output(mut output, Credit(id, 5u64))
+            let Some(Chunk(_, take tail)) = front_input(mut input, 4096u64) else {
+                return Error(9u64)
+            }
+            if tail != b"early" {
+                return Error(10u64)
+            }
+        } else {
+            group_law_output(mut output, Reusable(id))
+        }
+        group_law_output(mut output, Close(id))
+    }
+    let _ = take output
+    let _ = result.unwrap(task.join(take service))
+    Ok(())
+}
+
+@test
+fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Result[(), u64] waits {
+    let cfg = std.wsock.defaults()
+    let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take dials, take host_link, tasks, c), fn(
+        take job) waits {
+        let (take arrivals, take link, workers, clock) = take job
+        let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults()), take link, workers,
+            clock, std.http.defaults(), GroupLimits(frame: 4096u64, reader_bytes: 262144u64,
+            writer_bytes: 131072u64))
+    })
+    let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
+        2u64, 4096u64, 262144u64, 131072u64, 262144u64))
+    let mut routes: List[(String, String)] = list.new()
+    list.push(mut routes, ("GET", "/hirsel/status"))
+    list.push(mut routes, ("GET", "/hirsel"))
+    result.unwrap(channel.send(places.http.routes, take routes))
+    let (back, echoed) = result.unwrap(std.wsock.local_conn(cfg))
+    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let (answer, feedback) = result.unwrap(take made)
+    result.unwrap(conn.send(dialer.to, std.wsock.Dial(back: take back, accept: take answer)))
+    let FrontLocalExchange(stream: take stream, notice: take notice, ..) = result.unwrap(
+        channel.receive(places.dials))
+    if let Ok(_) = conn.try_receive(feedback) {
+        return Error(1u64)
+    }
+    if !std.http_front.front_decided(notice, Switched) {
+        return Error(2u64)
+    }
+    let std.wsock.Accepted(code: code, to: take to) = result.unwrap(conn.receive(feedback))
+    if code != 101u16 {
+        return Error(3u64)
+    }
+    result.unwrap(conn.send(to, b"abcdef"))
+    let (take source, take sink) = net.split(take stream)
+    let mut input = take source
+    let mut output = take sink
+    let mut bytes_in: Bytes = list.with_capacity(6u64)
+    for end in[2u64, 4u64, 6u64] {
+        if !read_exact(mut input, mut bytes_in, end, Never) {
+            return Error(4u64)
+        }
+    }
+    if bytes_in != b"abcdef" {
+        return Error(5u64)
+    }
+    if result.unwrap(host.send_pair(mut output, b"reply", b"", Never)) != 5u64 || result.unwrap(
+        conn.receive(echoed)) != b"reply" {
+        return Error(6u64)
+    }
+    let _ = take input
+    let _ = take output
+    finish_front_sessions(take handles)
+    let _ = task.cancel_join(take group)
+    Ok(())
+}

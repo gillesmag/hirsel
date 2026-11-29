@@ -965,7 +965,11 @@ Its checked image and grants remain pinned through the last helper Unit's retire
 Only then may the host release the registration and report Ended.
 The factory publishes its route table to the Front. The Front owns the group
 listener and uses the table to choose a Place. The Place matches routes and runs
-handlers. The toolchain Runner's private `front_session()` takes the connected
+handlers. A kernel client publishes its socket peer. An in-process Wire dial
+publishes the distinct `Local` peer and its route on the same session stream.
+The Front owns the dial and its bounded connections through close. A socket
+upgrade hands the Front the plain client read half and retained read-ahead.
+The toolchain Runner's private `front_session()` takes the connected
 stream to that Place's Front once. Its PACK-7 import class is Provider. It has
 no operands and returns an empty option when the stream is absent or already taken. The factory receives
 no listener grant. Only the serving endpoint may enter the factory. A request for

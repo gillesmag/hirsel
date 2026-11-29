@@ -804,17 +804,18 @@ fn http_connection_plan[G: send, H: shareable + inert + send](take state: HttpCo
     std.http.ConnectionPlan(state: take state, retire: Some(take cleanup))
 }
 
-pub fn http_serve_connections[G: send, H: shareable + inert + send](take listeners: List[Listener],
-    clock: Clock, tasks: Tasks, take cfg: std.http.Config, take routes: std.router.Router[
-    HttpConnection[G, H]], state_bytes: u64, make_state: scoped[view] fn() -> HttpConnection[G, H],
-    take stop: Option[Receiver[u64]]) -> Result[(), std.http.ServeError] waits {
+pub fn http_serve_connections[G: send, H: shareable + inert + send](
+    take front: std.http_front.Front, clock: Clock, tasks: Tasks, take cfg: std.http.Config,
+    take routes: std.router.Router[HttpConnection[G, H]], state_bytes: u64,
+    make_state: scoped[view] fn() -> HttpConnection[G, H], take stop: Option[Receiver[u64]]) ->
+    Result[(), std.http.ServeError] waits {
     let plan: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
         HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
         HttpConnectionRetirement] {
         http_connection_plan(make_state())
     }
     let request_done: fn(HttpConnection[G, H], std.http.RequestEnd) waits = http_request_finished
-    std.http.serve_with_connection_plan(take listeners, clock, tasks, take cfg, take routes,
+    std.http.serve_connection_ingress(Sessions(take front), clock, tasks, take cfg, take routes,
         state_bytes, plan, request_done, http_needs_retirement, http_retire_connection,
         std.upgrade.no_session, take stop)
 }

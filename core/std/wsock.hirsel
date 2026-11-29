@@ -855,7 +855,7 @@ fn write_half(take writer: Writer) -> Out {
 
 /// One write: a socket send, or one item on the in-process connection. An item is
 /// accepted whole, so the count is the slice's length.
-fn put(mut half: Out, data: Bytes, deadline: Until) -> Result[u64, NetError] waits {
+pub fn put(mut half: Out, data: Bytes, deadline: Until) -> Result[u64, NetError] waits {
     match half {
         Stream(mut w) => host.send_pair(mut w, data, string.as_bytes(""), deadline),
         Local(c) => {

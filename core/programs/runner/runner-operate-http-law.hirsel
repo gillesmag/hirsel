@@ -23,8 +23,15 @@ fn operate_http_law_mint(_seed: (), _h: SseLawTables, _request: ()) -> Result[()
     Ok(())
 }
 
+fn http_law_front(take listener: Listener, tasks: Tasks, clock: Clock, cfg: std.http.Config) -> (
+    std.http_front.Front, LocalHttpFront) {
+    result.unwrap(local_http_front(take listener, tasks, clock, cfg, FrontFunding(
+        frame_limit: 16384u64, group_bytes: 4194304u64, reader_bytes: 262144u64,
+        writer_bytes: 131072u64, service_bytes: 262144u64)))
+}
+
 fn operate_http_law_config(c: Clock, r: Random, tasks: Tasks, cfg: std.http.Config,
-    take listener: Listener) -> HttpPlaceConfig[(), SseLawTables, ()] {
+    take front: std.http_front.Front) -> HttpPlaceConfig[(), SseLawTables, ()] {
     let mut raw: std.router.Builder[HttpConnection[(), SseLawTables]] = std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/", std.router.raw(operate_http_law_asset)))
     let mint = Mint(seed: (), mint: operate_http_law_mint, mint_bytes: 8192u64,
@@ -33,13 +40,13 @@ fn operate_http_law_config(c: Clock, r: Random, tasks: Tasks, cfg: std.http.Conf
         bind: take mint, claim: None)
     HttpPlaceConfig(backing: Memory, options: store.writer_opening(Memory, 16777216u64,
         store.default_settings()), selection: Reopen, place: code.describe(operate_http_law_place),
-        schema: code.describe(sse_law_schema), on_migrate: None, listener: take listener,
-        raw: take raw, managed: list.new(), http: clone(cfg), relay: RelayConfig(http_max: 4u64,
-        sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), grants: Some(take grants),
-        triggers: None, clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
-        allowances: HttpAllowances(publisher_bytes: Some(8388608u64), server_bytes: Some(
-        16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(65536u64),
-        frame_bytes: Some(65536u64), stream_queue: Some(4u64)))
+        schema: code.describe(sse_law_schema), on_migrate: None, front: take front, raw: take raw,
+        managed: list.new(), http: clone(cfg), relay: RelayConfig(http_max: 4u64, sends_max: 4u64,
+        positions_max: 4u64, arg_max: 4096u64), grants: Some(take grants), triggers: None, clock: c,
+        tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES, allowances: HttpAllowances(
+        publisher_bytes: Some(8388608u64), server_bytes: Some(16777216u64), state_bytes: Some(
+        2097152u64), request_bytes: Some(65536u64), frame_bytes: Some(65536u64), stream_queue: Some(
+        4u64)))
 }
 
 type HttpOperateLaw: send {
@@ -71,7 +78,9 @@ fn operate_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Ne
     ()] waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
+        operate_http_law_http())
+    let config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener_front)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take config,
         stop: take stopping), operate_http_law_run)
@@ -222,7 +231,8 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     cfg.out_cap = 8192u64
     cfg.state_max = 2097152u64
     cfg.handler_bytes = 262144u64
-    let config = operate_http_law_config(c, r, tasks, cfg, take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c, cfg)
+    let config = operate_http_law_config(c, r, tasks, cfg, take listener_front)
     let (_stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let Error(Server(HandoffBudget(HttpHandoffBudget(out_cap, state_max, handler_bytes)))) =
         operate_http(take config, take stopping) else {
@@ -233,8 +243,10 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     }
     let (take other_listener, _) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
+    let (take other_listener_front, take _other_listener_owner) = http_law_front(
+        take other_listener, tasks, c, operate_http_law_http())
     let mut over = operate_http_law_config(c, r, tasks, operate_http_law_http(),
-        take other_listener)
+        take other_listener_front)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     over.backing = Disk(dir)
@@ -280,7 +292,10 @@ fn operate_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Ne
     }
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
+        operate_http_law_http())
+    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(),
+        take listener_front)
     config.http.reads_max = 0u64
     let mut grants = option.unwrap(replace(mut config.grants, None))
     grants.check = wire(code.describe(operate_http_law_busy), 8192u64, DEFAULT_STEPS)
@@ -375,7 +390,10 @@ fn operate_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n
     ()] waits {
     let (take listener, addr) = result.unwrap(host.listen(n, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener)
+    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
+        operate_http_law_http())
+    let mut config = operate_http_law_config(c, r, tasks, operate_http_law_http(),
+        take listener_front)
     config.place = code.describe(operate_http_law_managed_place)
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, operate_http_law_call_key())
