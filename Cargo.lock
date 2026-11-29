@@ -1023,6 +1023,7 @@ dependencies = [
  "hirsel-mod",
  "hirsel-pack",
  "hirsel-prof",
+ "hirsel-reviewed-corpus",
  "hirsel-tape-format",
  "iced-x86",
  "libc",
@@ -1134,6 +1135,7 @@ dependencies = [
  "hirsel-config-schema",
  "hirsel-core-ids",
  "hirsel-guard",
+ "hirsel-reviewed-corpus",
  "io-uring",
  "libc",
  "md-5",
@@ -1142,8 +1144,6 @@ dependencies = [
  "rustls",
  "sec1",
  "serde",
- "serde_json",
- "sha2 0.11.1",
  "stringprep",
  "subtle",
  "x25519-dalek",
@@ -1256,10 +1256,10 @@ dependencies = [
 name = "hirsel-data"
 version = "0.1.0"
 dependencies = [
- "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-syntax",
  "hirsel-guard",
+ "hirsel-reviewed-corpus",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1326,9 +1326,8 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-guard",
+ "hirsel-reviewed-corpus",
  "serde",
- "serde_json",
- "sha2 0.11.1",
 ]
 
 [[package]]
@@ -1371,6 +1370,16 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+]
+
+[[package]]
+name = "hirsel-reviewed-corpus"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-ids",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
 ]
 
 [[package]]

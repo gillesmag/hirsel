@@ -5,6 +5,11 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const HCFG: &[u8] = include_bytes!("../fixtures/hcfg.json");
+pub const MODULE: &[u8] = include_bytes!("../fixtures/module.json");
+pub const NET: &[u8] = include_bytes!("../fixtures/net.json");
+pub const REGISTRY: &[u8] = include_bytes!("../fixtures/registry.json");
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bundle<C> {
@@ -15,7 +20,7 @@ struct Bundle<C> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Case<L, S, E, P> {
+pub struct Case<L, S, E, P> {
     pub id: String,
     target: String,
     law: String,
@@ -38,12 +43,7 @@ struct Oracle {
 
 /// Load the exact cohort declared by the owner. The type arguments specify its
 /// limits, setup, expected observations and schedules.
-pub(crate) fn read<
-    L: DeserializeOwned,
-    S: DeserializeOwned,
-    E: DeserializeOwned,
-    P: DeserializeOwned,
->(
+pub fn read<L: DeserializeOwned, S: DeserializeOwned, E: DeserializeOwned, P: DeserializeOwned>(
     json: &[u8],
     target: &str,
     law: &str,

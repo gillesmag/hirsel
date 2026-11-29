@@ -20,6 +20,8 @@ enum Class {
     LeafUtility,
     /// The driver composes implementation crates.
     Wiring,
+    /// Test support crates that production and build edges may never reach.
+    TestFixture,
     /// Tools beside the compiler: never a compiler dependency.
     Tool,
 }
@@ -29,7 +31,10 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-stack", Class::LeafUtility),
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
+    ("hirsel-reviewed-corpus", Class::TestFixture),
     ("hirsel-intern", Class::Data),
+    ("hirsel-data", Class::Data),
+    ("hirsel-config-schema", Class::Data),
     ("hirsel-core-ids", Class::Data),
     ("hirsel-core-diag", Class::Data),
     ("hirsel-core-syntax", Class::Data),
@@ -61,8 +66,11 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-driver", Class::Wiring),
     // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
+    ("hirsel-pack", Class::Wiring),
+    ("hirsel-config-export", Class::Tool),
     ("hirsel-core-contract-eval", Class::Tool),
     ("hirsel-core-program-tests", Class::Tool),
+    ("hirsel-store-retain", Class::Tool),
 ];
 
 /// Shared utilities and data crates that take no external production dependency.
@@ -96,27 +104,38 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
-        _ if from == "hirsel-core-driver" => matches!(
-            to,
-            "hirsel-core-ids"
-                | "hirsel-core-diag"
-                | "hirsel-core-syntax"
-                | "hirsel-core-resolve"
-                | "hirsel-core-front"
-                | "hirsel-core-materialize"
-                | "hirsel-core-ir"
-                | "hirsel-core-layout"
-                | "hirsel-core-net"
-                | "hirsel-core-contained"
-                | "hirsel-core-eval"
-                | "hirsel-tape-format"
-                | "hirsel-mod"
-                | "hirsel-intern"
-                | "hirsel-guard"
-                | "hirsel-cranelift"
-                | "hirsel-llvm-lazy"
-                | "hirsel-prof"
-        ),
+        (_, Class::TestFixture) => false,
+        (Class::TestFixture, _) => to == "hirsel-core-ids" && kind == Kind::Production,
+        _ if from == "hirsel-store-retain" => {
+            matches!(to, "hirsel-core-driver" | "hirsel-core-rt" | "hirsel-guard")
+                && kind == Kind::Production
+        }
+        _ if from == "hirsel-core-driver" => {
+            matches!(
+                to,
+                "hirsel-core-ids"
+                    | "hirsel-core-diag"
+                    | "hirsel-core-syntax"
+                    | "hirsel-core-resolve"
+                    | "hirsel-core-front"
+                    | "hirsel-core-materialize"
+                    | "hirsel-core-ir"
+                    | "hirsel-core-layout"
+                    | "hirsel-core-net"
+                    | "hirsel-core-contained"
+                    | "hirsel-core-eval"
+                    | "hirsel-tape-format"
+                    | "hirsel-mod"
+                    | "hirsel-intern"
+                    | "hirsel-guard"
+                    | "hirsel-cranelift"
+                    | "hirsel-llvm-lazy"
+                    | "hirsel-prof"
+                    | "hirsel-compiler"
+                    | "hirsel-config-schema"
+                    | "hirsel-data"
+            ) || to == "hirsel-core-rt" && kind == Kind::Production
+        }
         _ if from == "hirsel-core-materialize" => matches!(
             to,
             "hirsel-core-front"
@@ -136,12 +155,14 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 | "hirsel-core-layout"
                 | "hirsel-core-syntax"
                 | "hirsel-core-resolve"
+                | "hirsel-data"
                 | "hirsel-guard"
         ),
         _ if from == "hirsel-core-syntax" => {
             matches!(to, "hirsel-core-ids" | "hirsel-guard")
         }
         (Class::LeafUtility, _) => false,
+        _ if from == "hirsel-core-rt" && to == "hirsel-compiler" => kind == Kind::Production,
         (_, Class::LeafUtility) => true,
         (_, Class::Data) => true,
         (Class::Wiring, Class::Implementation) => true,

@@ -1,0 +1,16 @@
+[package]
+name = "hirsel-reviewed-corpus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+test = false
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"

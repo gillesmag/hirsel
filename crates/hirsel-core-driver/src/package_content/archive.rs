@@ -376,7 +376,6 @@ use short_reads::discovered;
 #[cfg(test)]
 mod short_reads {
     use super::*;
-    use crate::property_corpus::reviewed;
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -645,12 +644,12 @@ mod short_reads {
         observation
     }
 
-    type FrameCase = reviewed::Case<Limits, Setup, Expected, Schedule>;
+    type FrameCase = hirsel_reviewed_corpus::Case<Limits, Setup, Expected, Schedule>;
 
     pub(super) fn matrix() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../core/tests/decoder-corpus/archive.json");
-        let cases: Vec<(FrameCase, Vec<u8>)> = reviewed::read(
+            .join("../hirsel-reviewed-corpus/fixtures/archive.json");
+        let cases: Vec<(FrameCase, Vec<u8>)> = hirsel_reviewed_corpus::read(
             &std::fs::read(path).unwrap(),
             "archive",
             "reviewed_short_reads",

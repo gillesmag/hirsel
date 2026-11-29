@@ -1,6 +1,4 @@
 //! Owner-only storage for the test runner's primary minimized property tapes.
-#[cfg(test)]
-pub(crate) mod reviewed;
 
 use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};

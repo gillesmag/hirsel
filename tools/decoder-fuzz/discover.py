@@ -54,7 +54,7 @@ def commit(path, document):
 
 
 def reviewed(bundle, target):
-    document = json.loads((ROOT / "core/tests/decoder-corpus" / bundle).read_text())
+    document = json.loads((ROOT / "crates/hirsel-reviewed-corpus/fixtures" / bundle).read_text())
     return {case["id"]: (bytes.fromhex(document["objects"][case["digest"]]), case)
             for case in document["cases"] if case["target"] == target}
 

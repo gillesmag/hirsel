@@ -212,9 +212,9 @@ fn reviewed_registry() {
     struct Schedule {
         kind: String,
     }
-    type Case = crate::property_corpus::reviewed::Case<Limits, Setup, Expected, Schedule>;
-    let cases: Vec<(Case, Vec<u8>)> = crate::property_corpus::reviewed::read(
-        include_bytes!("../../../../../core/tests/decoder-corpus/registry.json"),
+    type Case = hirsel_reviewed_corpus::Case<Limits, Setup, Expected, Schedule>;
+    let cases: Vec<(Case, Vec<u8>)> = hirsel_reviewed_corpus::read(
+        hirsel_reviewed_corpus::REGISTRY,
         "registry",
         "reviewed_registry",
         "registry-log-object",

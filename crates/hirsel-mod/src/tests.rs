@@ -321,9 +321,6 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
 #[cfg(fuzzing)]
 #[path = "../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
-#[path = "../../hirsel-core-driver/src/property_corpus/reviewed.rs"]
-mod reviewed;
-
 #[derive(Debug, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Facts {
@@ -447,9 +444,9 @@ fn reviewed_module() {
     struct Schedule {
         kind: String,
     }
-    type Case = reviewed::Case<Limits, Setup, Observed, Schedule>;
-    let cases: Vec<(Case, Vec<u8>)> = reviewed::read(
-        include_bytes!("../../../core/tests/decoder-corpus/module.json"),
+    type Case = hirsel_reviewed_corpus::Case<Limits, Setup, Observed, Schedule>;
+    let cases: Vec<(Case, Vec<u8>)> = hirsel_reviewed_corpus::read(
+        hirsel_reviewed_corpus::MODULE,
         "module",
         "reviewed_module",
         "hirsel-mod",

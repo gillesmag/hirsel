@@ -99,10 +99,6 @@ pub fn ip_records(bytes: &[u8]) -> Option<Vec<IpAddr>> {
 #[cfg(all(test, fuzzing))]
 #[path = "../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
-#[cfg(test)]
-#[path = "../../hirsel-core-driver/src/property_corpus/reviewed.rs"]
-mod reviewed;
-
 /// Discovery's entry to the owner predicates. The first byte selects the
 /// surface, so an edited input keeps its parent's. `expect` is a declared
 /// status that the observation must also meet. Returns the observation.
@@ -196,9 +192,9 @@ mod laws {
         struct Schedule {
             kind: String,
         }
-        type Case = reviewed::Case<Limits, Setup, Expected, Schedule>;
-        let cases: Vec<(Case, Vec<u8>)> = reviewed::read(
-            include_bytes!("../../../core/tests/decoder-corpus/net.json"),
+        type Case = hirsel_reviewed_corpus::Case<Limits, Setup, Expected, Schedule>;
+        let cases: Vec<(Case, Vec<u8>)> = hirsel_reviewed_corpus::read(
+            hirsel_reviewed_corpus::NET,
             "net",
             "reviewed_net",
             "socket-free-input",

@@ -104,9 +104,6 @@ fn proposal_host_and_guest_values_and_error_spans_agree() {
 #[cfg(fuzzing)]
 #[path = "../../../tools/decoder-fuzz/host_target.rs"]
 mod host_target;
-#[path = "../../hirsel-core-driver/src/property_corpus/reviewed.rs"]
-mod reviewed;
-
 /// The limits every reviewed and discovered `.hcfg` document is read under.
 const REVIEWED_LIMITS: Limits = Limits {
     input_bytes: 4096,
@@ -189,9 +186,9 @@ fn reviewed_hcfg() {
         comparison_bytes: u64,
         diagnostics: u64,
     }
-    type Case = reviewed::Case<Budget, Setup, Observed, Schedule>;
-    let cases: Vec<(Case, Vec<u8>)> = reviewed::read(
-        include_bytes!("../../../core/tests/decoder-corpus/hcfg.json"),
+    type Case = hirsel_reviewed_corpus::Case<Budget, Setup, Observed, Schedule>;
+    let cases: Vec<(Case, Vec<u8>)> = hirsel_reviewed_corpus::read(
+        hirsel_reviewed_corpus::HCFG,
         "hcfg",
         "reviewed_hcfg",
         "hcfg-document",
