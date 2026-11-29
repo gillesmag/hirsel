@@ -82,7 +82,10 @@ impl CheckRequest {
 
     pub fn directory(dir: &Path, libraries: &Path, store: &Path) -> io::Result<Self> {
         Self::from_app(
-            crate::package_capture::open_directory(dir)?,
+            hirsel_pkg::package_resolve::open_directory(
+                dir,
+                crate::installation::installed_packages,
+            )?,
             Some(libraries),
             store,
         )

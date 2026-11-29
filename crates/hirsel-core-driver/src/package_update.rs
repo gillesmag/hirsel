@@ -3,12 +3,12 @@ use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
 use crate::package_add::{
     acquire_any, current_scope, edit, git, options::Source, paths::lock_scope,
 };
-use crate::package_lock::{Lock, Mode};
-use crate::package_resolve::{Resolution, select};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
+use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
+use hirsel_pkg::package_resolve::{Resolution, select};
 use hirsel_pkg::package_store::Libraries;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Workspace, archive_path};
@@ -409,7 +409,7 @@ pub(crate) fn execute(
         if refresh.choices.is_empty() {
             break (edits, rebound, young);
         }
-        let libs = crate::package_resolve::registry_inputs(
+        let libs = hirsel_pkg::package_resolve::registry_inputs(
             &rebound,
             &store,
             std::mem::take(&mut refresh.libraries),
@@ -482,7 +482,7 @@ pub(crate) fn execute(
     {
         return Err(format!("no dependency binds {name}").into());
     }
-    let mut findings = refresh.registry.graph(trial.inputs(), None)?;
+    let mut findings = refresh.registry.graph(&trial, None)?;
     hirsel_pkg::registry_select::require_active(&findings)?;
     let mut checked = crate::package_audit::check(&trial, None)?;
     if let Some(shared) = Manifest::parse(

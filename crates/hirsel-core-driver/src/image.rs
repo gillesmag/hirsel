@@ -73,8 +73,14 @@ impl CheckRequest {
     }
 
     pub fn with_image(dir: &Path, store: &Path, image: Arc<CoreImage>) -> io::Result<Self> {
-        let mut request =
-            Self::from_app(crate::package_capture::open_directory(dir)?, None, store)?;
+        let mut request = Self::from_app(
+            hirsel_pkg::package_resolve::open_directory(
+                dir,
+                crate::installation::installed_packages,
+            )?,
+            None,
+            store,
+        )?;
         if !request.use_image(image)? {
             return Err(io::Error::other(
                 "the image holds packages outside the request",

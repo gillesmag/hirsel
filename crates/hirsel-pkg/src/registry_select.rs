@@ -1,8 +1,8 @@
 //! Named commands share one accepted pair of checkpoints per trust domain.
 use crate::origin::Origin;
 use crate::package_content::{Binding, Id, Library, Root};
-use crate::package_dir::ResolvedInputs;
 use crate::package_manifest::{SourceLocation, name::Version};
+use crate::package_resolve::Resolution;
 use crate::package_store::Libraries;
 use crate::package_store::{Entry, PackageStore};
 use crate::package_workspace::{Edge, Workspace};
@@ -559,12 +559,13 @@ impl Registry {
         Ok(())
     }
 
-    pub fn resolve_add<T>(
+    pub fn resolve_add(
         &mut self,
         entries: Libraries,
         named_root: Option<Root>,
-        resolve: impl FnOnce(PackageStore, Libraries) -> Result<T, Failure>,
-    ) -> Result<T, Failure> {
+        overlay: Workspace,
+        fetched: &mut BTreeSet<String>,
+    ) -> Result<Resolution, Failure> {
         // A named release must prove its direct floor bindings even when the
         // consumer selects a different effective root. Those claims are known
         // before resolving the rest of the graph.
@@ -599,8 +600,9 @@ impl Registry {
                 .get(key)
                 .is_some_and(|known| required.is_subset(known))
         });
+        let resolve = |store| Resolution::resolve_cached(overlay, store, false, entries, fetched);
         if pins.is_empty() {
-            return resolve(self.store.clone(), entries);
+            return resolve(self.store.clone());
         }
         let workers = self.store.routes()?.policy.workers;
         if workers == 1 {
@@ -608,7 +610,7 @@ impl Registry {
             for (key, checked) in pins {
                 self.proved.entry(key).or_default().extend(checked);
             }
-            return resolve(self.store.clone(), entries);
+            return resolve(self.store.clone());
         }
         let hint_workers = pins.len().min((workers / 3).max(1));
         let store = self.store.with_frame_workers(workers - hint_workers);
@@ -617,7 +619,7 @@ impl Registry {
                 self.verify_pins(&pins, hint_workers)
                     .map_err(|e| e.to_string())
             });
-            let trial = resolve(store, entries);
+            let trial = resolve(store);
             (trial, proof.join().expect("registry floor proof worker"))
         });
         let trial = trial?;
@@ -631,7 +633,7 @@ impl Registry {
     /// Follow the effective roots, retaining the carrier of an unlogged exact child.
     pub fn graph(
         &mut self,
-        res: ResolvedInputs<'_>,
+        res: &Resolution,
         selected: Option<&Id>,
     ) -> Result<BTreeMap<Id, Finding>, Failure> {
         let mut work: Vec<(Id, Option<Origin>, bool)> = res

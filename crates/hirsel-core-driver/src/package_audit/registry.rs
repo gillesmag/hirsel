@@ -1,4 +1,4 @@
-use crate::package_resolve::Resolution;
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::{
     origin::Origin,
     package_content::{Id, Library, Root},
@@ -18,7 +18,7 @@ pub(crate) fn check_add(
     alias: &str,
 ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
     use hirsel_pkg::package_manifest::Dependency;
-    let mut findings = registry.graph(trial.inputs(), None)?;
+    let mut findings = registry.graph(trial, None)?;
     require_active(&findings)?;
     let mut checked = crate::package_audit::check(trial, None)?;
     if let (Some(SourceLocation::Registry(origin)), Some(root)) = (locator, root)
@@ -78,7 +78,7 @@ pub(crate) fn unbound(
         cached,
         &mut BTreeSet::new(),
     )?;
-    let findings = registry.graph(res.inputs(), None)?;
+    let findings = registry.graph(&res, None)?;
     require_active(&findings)?;
     let checked = crate::package_audit::check(&res, None)?;
     Ok((findings, checked.authority))

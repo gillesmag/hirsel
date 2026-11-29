@@ -10,30 +10,31 @@ rust-version.workspace = true
 registry-test-clock = []
 
 [dependencies]
-hirsel-guard = { path = "../hirsel-guard" }
-serde_json = "1"
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
-sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
-rustls-native-certs = "=0.8.5"
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-rustix = { version = "1.1.6", features = ["fs"] }
 bytes = "1"
-ring = "=0.17.14"
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-compiler = { path = "../hirsel-compiler" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
-serde = { version = "1", features = ["derive", "rc"] }
-sha2 = "0.11"
-ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
-zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
-hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 libc = { version = "0.2", default-features = false }
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+ring = "=0.17.14"
+rustix = { version = "1.1.6", features = ["fs"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
+sha2 = "0.11"
 tempfile = "3"
+toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 base64 = "=0.23.1"

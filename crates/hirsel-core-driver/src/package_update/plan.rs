@@ -1,11 +1,11 @@
-use crate::package_lock::{Lock, NAME as LOCK, Row, make_rows, old_rows};
-use crate::package_resolve::Resolution;
 use crate::reachability::authority::{Cards, names};
 use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
 use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};
 use hirsel_pkg::package_files::Captured;
+use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, make_rows, old_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest};
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_workspace::Workspace;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

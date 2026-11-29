@@ -1,9 +1,9 @@
 //! Submit releases and scope rebinds to the registry's authenticated release log.
 
 use crate::cli::{RegistryPublishOption, Request};
-use crate::package_resolve::Resolution;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_manifest::name::scoped;
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use hirsel_pkg::registry_fetch::now;

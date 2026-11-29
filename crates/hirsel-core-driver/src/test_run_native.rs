@@ -1683,13 +1683,15 @@ fn same_site() -> Result[(), ()] {
             .unwrap()
             .unwrap();
         let selected = workspace.selected().unwrap().clone();
-        let resolved = crate::package_resolve::Resolution::resolve(
+        let resolved = hirsel_pkg::package_resolve::Resolution::resolve(
             workspace,
             hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))),
             false,
         )
         .unwrap();
-        let app = resolved.package_dir(&selected, true).unwrap();
+        let app = resolved
+            .package_dir(&selected, true, crate::installation::installed_packages)
+            .unwrap();
         let mut request =
             CheckRequest::from_app(app, Some(&law.libraries), &law.path("address-store")).unwrap();
         request.entry = None;
@@ -1839,57 +1841,6 @@ fn package_pack_output_cannot_alias_an_input() {
     assert_eq!(
         std::fs::read_to_string(law.path("linked.hpkg")).unwrap(),
         PACKAGE_X_SOURCE
-    );
-}
-
-#[test]
-fn package_foreign_stamp_uses_captured_bytes_and_every_target() {
-    let law = PackageLaw::new();
-    let target = "x86_64-unknown-linux-gnu";
-    let write = |symbols: &str, extra: &str| {
-        law.manifest("math", "fixture.test/math", "1.0.0", &format!(r#"
-sources: [("native.hirsel", "native")], dependencies: [],
-
-foreign: Some([("native", Native(symbols: "{symbols}", archives: [
-  ArchiveFile(target: "{target}", file: "native/x86.a", sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
-  {extra}
-]))]),
-"#));
-    };
-    law.write(
-        "math/native.hirsel",
-        "pub fn ping(f: Foreign[Api]) -> u64\n",
-    );
-    law.write("math/native/x86.a", b"abc");
-    write("hm_", "");
-    let checked = || {
-        crate::package_capture::open_directory(&law.path("math"))
-            .unwrap()
-            .package
-            .namespace
-            .unwrap()
-    };
-    let original = checked();
-
-    write("hn_", "");
-    assert_ne!(checked().foreign, original.foreign);
-    law.write("math/native/arm.a", b"");
-    write(
-        "hm_",
-        r#"ArchiveFile(target: "aarch64-unknown-linux-gnu", file: "native/arm.a", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),"#,
-    );
-    assert_ne!(checked().foreign, original.foreign);
-
-    write("hm_", "");
-    law.write("math/native/x86.a", b"abd");
-    assert_ne!(checked().foreign, original.foreign);
-    assert_eq!(
-        original.foreign_inputs[&vec!["native".to_string()]]
-            .archives()
-            .unwrap()[target]
-            .bytes
-            .as_ref(),
-        b"abc"
     );
 }
 

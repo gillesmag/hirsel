@@ -1,6 +1,6 @@
 use super::*;
 use crate::package_add::stage;
-use crate::package_lock::NAME as LOCK;
+use hirsel_pkg::package_lock::NAME as LOCK;
 use std::io;
 use tempfile::NamedTempFile;
 

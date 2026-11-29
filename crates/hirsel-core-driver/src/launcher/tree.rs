@@ -117,7 +117,7 @@ pub(in crate::launcher) fn lock_roots_allowed(
     let Some((_, lock)) = tree.files.iter().find(|(path, _)| path == LOCK_FILE) else {
         return Ok(());
     };
-    let Some(pinned) = crate::package_lock::pinned_roots(lock) else {
+    let Some(pinned) = hirsel_pkg::package_lock::pinned_roots(lock) else {
         return Err(Failure::Invalid(format!("{LOCK_FILE} is not a lock file")));
     };
     match pinned
@@ -127,7 +127,7 @@ pub(in crate::launcher) fn lock_roots_allowed(
         None => Ok(()),
         Some((id, root, source)) => Err(Failure::Invalid(format!(
             "{id} {root} is not one of the group's package roots, and {} does not fetch (source {source})",
-            crate::package_lock::FROZEN_FLAG
+            hirsel_pkg::package_lock::FROZEN_FLAG
         ))),
     }
 }

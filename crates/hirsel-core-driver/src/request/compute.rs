@@ -1,10 +1,10 @@
 //! Parse the freestanding product before opening source, output or toolchain inputs.
 use super::*;
 use crate::compute::{ComputeKit, ComputeProfile};
-use crate::package_lock::{Lock, Mode};
-use crate::package_resolve::Resolution;
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
+use hirsel_pkg::package_lock::{Lock, Mode};
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use sha2::{Digest, Sha256};
@@ -83,7 +83,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             mode == Mode::Frozen,
         )?;
         Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
-        resolution.package_dir(&member, false)?
+        resolution.package_dir(&member, false, crate::installation::installed_packages)?
     } else {
         mode.require_workspace("the directory convention")?;
         PackageDir::convention(dir)?

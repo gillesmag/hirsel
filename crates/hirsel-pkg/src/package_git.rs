@@ -4,17 +4,18 @@
 //! file of the commit is written.
 
 mod hash;
-pub mod pack;
-
+mod pack;
+pub(crate) mod packer;
 mod pkt;
-pub mod snapshot;
+mod snapshot;
 mod transport;
 
 pub use hash::Oid;
-
+pub use packer::pack_listed;
 pub use transport::{Listed, Remote, list_refs};
 
 use crate::package_manifest::GitSource;
+use crate::package_store::PackageStore;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -127,9 +128,8 @@ pub fn quote_text(text: &[u8]) -> String {
     out
 }
 
-use crate::package_store::PackageStore;
 /// The pack of commit `git.rev`, from this command's session or fetched once.
-pub fn commit_pack(
+fn commit_pack(
     store: &PackageStore,
     session: &Session,
     budget: &mut Budget,

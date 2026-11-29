@@ -109,7 +109,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
             .to_owned(),
     ));
     let store = inputs.store.ok_or("comparison requires a source package")?;
-    let mode = crate::package_lock::Mode::Update;
+    let mode = hirsel_pkg::package_lock::Mode::Update;
     let mut snapshot = None;
     let exit = run_compiler_request(
         inputs.request,

@@ -235,7 +235,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             };
             hirsel_pkg::fs::atomic_write(
                 &Path::new(directory).join("hirsel.lock"),
-                crate::package_lock::scaffold(dependencies).as_bytes(),
+                hirsel_pkg::package_lock::scaffold(dependencies).as_bytes(),
             )?;
             crate::cli_tools::print_scaffold_summary(directory, template);
             conclude(Outcome::Exit(0))
@@ -402,7 +402,7 @@ fn structured_execution(args: &[String]) -> Option<&'static str> {
 }
 
 fn check_registry_member(
-    resolution: &crate::package_resolve::Resolution,
+    resolution: &hirsel_pkg::package_resolve::Resolution,
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -420,7 +420,7 @@ fn check_registry_member(
             .collect(),
         arguments: Vec::new(),
     };
-    let app = resolution.package_dir(id, true)?;
+    let app = resolution.package_dir(id, true, crate::installation::installed_packages)?;
     match run_compiler_request(
         invocation,
         check.name,

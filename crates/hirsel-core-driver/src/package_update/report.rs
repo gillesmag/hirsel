@@ -1,6 +1,6 @@
 use super::{Captured, Id, Rebound, Resolution};
-use crate::package_lock::{make_rows, old_rows};
 use crate::reachability::authority::{Card, Cards, Verdict, carried_names, names};
+use hirsel_pkg::package_lock::{make_rows, old_rows};
 use hirsel_pkg::package_manifest::Selections;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

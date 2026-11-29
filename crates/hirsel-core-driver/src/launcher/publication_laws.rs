@@ -107,7 +107,11 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             ),
         )
         .unwrap();
-        let mut package = crate::package_capture::open_directory(&directory).unwrap();
+        let mut package = hirsel_pkg::package_resolve::open_directory(
+            &directory,
+            crate::installation::installed_packages,
+        )
+        .unwrap();
         package
             .package
             .dependencies
@@ -535,10 +539,17 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
 "#,
     )
     .unwrap();
-    let mut store =
-        crate::package_capture::open_directory(&libraries.join("programs/store")).unwrap();
+    let mut store = hirsel_pkg::package_resolve::open_directory(
+        &libraries.join("programs/store"),
+        crate::installation::installed_packages,
+    )
+    .unwrap();
     store.trust_library_root(libraries);
-    let mut app = crate::package_capture::open_directory(&probe).unwrap();
+    let mut app = hirsel_pkg::package_resolve::open_directory(
+        &probe,
+        crate::installation::installed_packages,
+    )
+    .unwrap();
     for name in [crate::package("std"), store.package.package.clone()] {
         app.package.dependencies.push(name.clone());
         app.package

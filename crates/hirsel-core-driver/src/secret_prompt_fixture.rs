@@ -394,9 +394,12 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     let dir = tempfile::tempdir().unwrap();
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = CheckRequest::libraries(&libraries, &dir.path().join("store")).unwrap();
-    let cli = crate::package_capture::open_directory(&libraries.join("programs/cli"))
-        .unwrap()
-        .package;
+    let cli = hirsel_pkg::package_resolve::open_directory(
+        &libraries.join("programs/cli"),
+        crate::installation::installed_packages,
+    )
+    .unwrap()
+    .package;
     let mut app = crate::tests::request(SOURCE, dir.path())
         .inputs
         .packages

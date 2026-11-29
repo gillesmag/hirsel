@@ -12,10 +12,10 @@ fn image_definition_requires_available_source() {
     use super::super::snapshot::EditorSnapshot;
     use super::super::workspace::EditorInputs;
 
-    use crate::package_lock::Mode;
-    use crate::package_resolve::Resolution;
     use crate::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
     use hirsel_core_resolve::{CapturedSource, CorpusManifest, ModuleSource, PackageManifest};
+    use hirsel_pkg::package_lock::Mode;
+    use hirsel_pkg::package_resolve::Resolution;
     use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
     use std::collections::BTreeSet;
@@ -70,7 +70,9 @@ fn image_definition_requires_available_source() {
     let mut cache = Cache::default();
     let mut build = || {
         let mut request = CheckRequest::from_app(
-            resolved.package_dir(member, false).unwrap(),
+            resolved
+                .package_dir(member, false, crate::installation::installed_packages)
+                .unwrap(),
             None,
             &temporary.join("check"),
         )

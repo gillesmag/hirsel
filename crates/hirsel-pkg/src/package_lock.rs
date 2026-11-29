@@ -1,19 +1,19 @@
+use crate::fs::atomic_write;
+use crate::package_content::{Id, Root};
+use crate::package_files::{Captured, FileId, WalkError, open_directory, walk};
 use crate::package_resolve::Resolution;
-use hirsel_pkg::fs::atomic_write;
-use hirsel_pkg::package_content::{Id, Root};
-use hirsel_pkg::package_files::{Captured, FileId, WalkError, open_directory, walk};
-use hirsel_pkg::package_workspace::Workspace;
+use crate::package_workspace::Workspace;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-pub(crate) const NAME: &str = "hirsel.lock";
-pub(crate) const FROZEN_FLAG: &str = "--frozen";
+pub const NAME: &str = "hirsel.lock";
+pub const FROZEN_FLAG: &str = "--frozen";
 const PREFIX: &str = "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n";
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
-pub(crate) enum Mode {
+pub enum Mode {
     #[default]
     Update,
     Locked,
@@ -21,7 +21,7 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) fn flag(self) -> Option<&'static str> {
+    pub fn flag(self) -> Option<&'static str> {
         match self {
             Self::Update => None,
             Self::Locked => Some("--locked"),
@@ -29,15 +29,15 @@ impl Mode {
         }
     }
 
-    pub(crate) fn transport(self) -> hirsel_pkg::package_store::Transport {
-        use hirsel_pkg::package_store::Transport;
+    pub fn transport(self) -> crate::package_store::Transport {
+        use crate::package_store::Transport;
         match self {
             Self::Frozen => Transport::offline(),
             Self::Locked | Self::Update => Transport::online(),
         }
     }
 
-    pub(crate) fn require_workspace(self, input: &str) -> Result<(), String> {
+    pub fn require_workspace(self, input: &str) -> Result<(), String> {
         if let Some(flag) = self.flag() {
             return Err(format!("{flag} needs a workspace lock; {input} has none"));
         }
@@ -46,14 +46,14 @@ impl Mode {
 }
 
 #[derive(Eq, PartialEq)]
-pub(crate) struct Row {
+pub struct Row {
     /// None on a toolchain row.
-    pub(crate) version: Option<String>,
-    pub(crate) root: Option<Root>,
-    pub(crate) source: String,
+    pub version: Option<String>,
+    pub root: Option<Root>,
+    pub source: String,
     edges: Vec<Id>,
     /// `<name@major> <tested root>` for each edge whose recorded root is not the resolved one.
-    pub(crate) tested: Vec<String>,
+    pub tested: Vec<String>,
 }
 
 type Rows = BTreeMap<Id, Row>;
@@ -77,7 +77,7 @@ fn std_row(rows: &mut Rows) {
     }
 }
 
-pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
+pub fn make_rows(resolution: &Resolution) -> Rows {
     let mut rows = BTreeMap::new();
     let exact: BTreeSet<_> = resolution
         .workspace
@@ -85,7 +85,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
         .values()
         .flat_map(|member| {
             member.edges.iter().filter_map(|(id, edge)| {
-                matches!(edge, hirsel_pkg::package_workspace::Edge::Published(_, _)).then_some(id)
+                matches!(edge, crate::package_workspace::Edge::Published(_, _)).then_some(id)
             })
         })
         .chain(resolution.libraries.values().flat_map(|library| {
@@ -94,7 +94,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
                 .bindings
                 .values()
                 .filter_map(|(id, binding)| {
-                    matches!(binding, hirsel_pkg::package_content::Binding::Exact(_)).then_some(id)
+                    matches!(binding, crate::package_content::Binding::Exact(_)).then_some(id)
                 })
         }))
         .collect();
@@ -151,7 +151,7 @@ pub(crate) fn make_rows(resolution: &Resolution) -> Rows {
                 version: None,
                 root: None,
                 source: "toolchain".into(),
-                edges: hirsel_pkg::package_content::toolchain_bindings(id)
+                edges: crate::package_content::toolchain_bindings(id)
                     .expect("a resolved toolchain package is supplied")
                     .into_keys()
                     .collect(),
@@ -207,8 +207,8 @@ fn encode(rows: &Rows) -> String {
     bytes
 }
 
-pub(crate) fn scaffold(dependencies: &[&str]) -> String {
-    use hirsel_pkg::package_content::{toolchain_bindings, toolchain_closure};
+pub fn scaffold(dependencies: &[&str]) -> String {
+    use crate::package_content::{toolchain_bindings, toolchain_closure};
     let edges: Vec<_> = dependencies
         .iter()
         .map(|&name| Id {
@@ -268,7 +268,7 @@ struct OldRow {
 
 fn id(text: &str) -> Option<Id> {
     let (name, major) = text.split_once('@')?;
-    if !hirsel_pkg::package_manifest::name::any(name) || name == "core" {
+    if !crate::package_manifest::name::any(name) || name == "core" {
         return None;
     }
     Some(Id {
@@ -277,7 +277,7 @@ fn id(text: &str) -> Option<Id> {
     })
 }
 
-pub(crate) fn old_rows(bytes: &[u8]) -> Option<Rows> {
+pub fn old_rows(bytes: &[u8]) -> Option<Rows> {
     let old = toml::from_str::<OldLock>(std::str::from_utf8(bytes).ok()?).ok()?;
     if old.version != 2 {
         return None;
@@ -295,12 +295,12 @@ pub(crate) fn old_rows(bytes: &[u8]) -> Option<Rows> {
             .map(|edge| self::id(edge))
             .collect::<Option<Vec<_>>>()?;
         if row.source.strip_prefix("registry:").is_some_and(|origin| {
-            hirsel_pkg::origin::Origin::parse(origin).is_err()
-                || !hirsel_pkg::package_manifest::name::scoped(&id.name)
+            crate::origin::Origin::parse(origin).is_err()
+                || !crate::package_manifest::name::scoped(&id.name)
                 || root.is_none()
         }) || row.tested.as_ref().is_some_and(Vec::is_empty)
             || row.version.as_deref().is_some_and(|version| {
-                hirsel_pkg::package_manifest::name::Version::parse(version).is_none()
+                crate::package_manifest::name::Version::parse(version).is_none()
             })
         {
             return None;
@@ -326,7 +326,7 @@ pub(crate) fn old_rows(bytes: &[u8]) -> Option<Rows> {
 
 /// Each package a lock file pins to a content root, as `(id, root, source)`; `None` when
 /// the bytes are no version 2 lock.
-pub(crate) fn pinned_roots(bytes: &[u8]) -> Option<Vec<(String, Root, String)>> {
+pub fn pinned_roots(bytes: &[u8]) -> Option<Vec<(String, Root, String)>> {
     Some(
         old_rows(bytes)?
             .into_iter()
@@ -391,20 +391,20 @@ fn differences(old: &[u8], now: &Rows) -> Vec<String> {
     out
 }
 
-pub(crate) struct Lock {
+pub struct Lock {
     pending: Option<(String, String)>,
     identity: Option<FileId>,
 }
 
 impl Lock {
-    pub(crate) fn compare(resolution: &Resolution, mode: Mode) -> Result<Self, String> {
+    pub fn compare(resolution: &Resolution, mode: Mode) -> Result<Self, String> {
         let captured = Self::capture(&resolution.workspace)?;
         Self::compare_captured(resolution, mode, captured.as_ref())
     }
 
-    pub(crate) fn capture(workspace: &Workspace) -> Result<Option<Captured>, String> {
+    pub fn capture(workspace: &Workspace) -> Result<Option<Captured>, String> {
         match walk(&workspace.root, Path::new(NAME))
-            .and_then(|object| object.read(hirsel_pkg::package_content::ARCHIVE_LIMIT))
+            .and_then(|object| object.read(crate::package_content::ARCHIVE_LIMIT))
         {
             Ok(captured) => Ok(Some(captured)),
             Err(WalkError::Missing) => Ok(None),
@@ -415,7 +415,7 @@ impl Lock {
         }
     }
 
-    pub(crate) fn compare_captured(
+    pub fn compare_captured(
         resolution: &Resolution,
         mode: Mode,
         captured: Option<&Captured>,
@@ -442,13 +442,13 @@ impl Lock {
         Ok(Self { pending, identity })
     }
 
-    pub(crate) fn pending(&self) -> Option<(&str, &str)> {
+    pub fn pending(&self) -> Option<(&str, &str)> {
         self.pending
             .as_ref()
             .map(|(text, message)| (text.as_str(), message.as_str()))
     }
 
-    pub(crate) fn commit(self, workspace: &Workspace) -> std::io::Result<()> {
+    pub fn commit(self, workspace: &Workspace) -> std::io::Result<()> {
         if let Some((text, message)) = self.pending {
             let directory = hirsel_host_tools::fd_path(&workspace.root)?;
             atomic_write(&directory.join(NAME), text.as_bytes())?;
@@ -473,7 +473,7 @@ impl Lock {
     }
 }
 
-pub(crate) struct PackOutput {
+pub struct PackOutput {
     directory: std::fs::File,
     name: std::ffi::OsString,
 }
@@ -483,13 +483,13 @@ impl PackOutput {
         Ok(hirsel_host_tools::fd_path(&self.directory)?.join(&self.name))
     }
 
-    pub(crate) fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+    pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
         atomic_write(&self.path()?, bytes)
     }
 
-    pub(crate) fn stage(
+    pub fn stage(
         resolution: &Resolution,
-        archive: &hirsel_pkg::package_content::PackageArchive,
+        archive: &crate::package_content::PackageArchive,
         lock: &Lock,
         out: &Path,
     ) -> Result<Self, Box<dyn std::error::Error>> {

@@ -1,10 +1,10 @@
 use crate::cli::{AuditOption, Request};
 use hirsel_pkg::package_content::{Id, Root};
 
-use crate::package_lock::make_rows;
-use crate::package_resolve::Resolution;
 use crate::reachability::authority::{Card, Cards, carried_names, names};
 use crate::{CheckRequest, Driver};
+use hirsel_pkg::package_lock::make_rows;
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,7 @@ pub(crate) fn check_with_libraries(
         .keys()
         .filter(|id| selected.is_none_or(|selected| *id == selected))
     {
-        let app = resolved.package_dir(id, true)?;
+        let app = resolved.package_dir(id, true, crate::installation::installed_packages)?;
         let mut request = CheckRequest::from_app(app, libraries, &store)?;
         request.inputs.normalise(request.manifest.as_deref());
         let key = check_key(&request, &verified)?;
@@ -305,9 +305,9 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
         Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
     let frozen = request.options.contains(&AuditOption::Frozen);
     let mode = if frozen {
-        crate::package_lock::Mode::Frozen
+        hirsel_pkg::package_lock::Mode::Frozen
     } else {
-        crate::package_lock::Mode::Update
+        hirsel_pkg::package_lock::Mode::Update
     };
     let mut settings = crate::cli::launch_settings::Assignments::default();
     for option in &request.options {
@@ -319,7 +319,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, frozen)?;
     let selected = resolution.workspace.member.as_ref();
-    let findings = registry.graph(resolution.inputs(), selected)?;
+    let findings = registry.graph(&resolution, selected)?;
     let affected = findings
         .values()
         .any(|f| f.status != "active" || !f.advisories.is_empty());

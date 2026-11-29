@@ -1,30 +1,31 @@
+use crate::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
+use crate::package_dir::PackageDir;
+use crate::package_manifest::{Selections, SourceLocation, name::Version};
+use crate::package_store::{Entry, Frame, Libraries, PackageStore};
+use crate::package_workspace::{Edge, Member, Workspace};
 use bytes::Bytes;
-use hirsel_pkg::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
-use hirsel_pkg::package_manifest::{Selections, SourceLocation, name::Version};
-use hirsel_pkg::package_store::{Entry, Frame, Libraries, PackageStore};
-use hirsel_pkg::package_workspace::{Edge, Member, Workspace};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 type Failure = Box<dyn std::error::Error>;
 type Declarations = BTreeMap<Root, (Id, SourceLocation)>;
-pub(crate) type Members = BTreeMap<Id, Member>;
+pub type Members = BTreeMap<Id, Member>;
 type Encoded = BTreeMap<Id, (Root, Library)>;
 
-pub(crate) enum FetchRequest<'a> {
+pub enum FetchRequest<'a> {
     Bundle(&'a Id, Root, &'a SourceLocation),
     Frames(&'a [Frame<'a>]),
 }
 
-pub(crate) type Fetch<'a> = dyn FnMut(FetchRequest<'_>) -> Result<Libraries, Failure> + 'a;
+pub type Fetch<'a> = dyn FnMut(FetchRequest<'_>) -> Result<Libraries, Failure> + 'a;
 
-pub(crate) struct Resolution {
-    pub(crate) workspace: Workspace,
-    pub(crate) libraries: Libraries,
+pub struct Resolution {
+    pub workspace: Workspace,
+    pub libraries: Libraries,
     /// The toolchain packages other than std that the workspace's closure binds.
-    pub(crate) toolchain: BTreeSet<Id>,
-    pub(crate) published: BTreeMap<Id, Root>,
-    pub(crate) store: PackageStore,
+    pub toolchain: BTreeSet<Id>,
+    pub published: BTreeMap<Id, Root>,
+    pub store: PackageStore,
     declarations: Declarations,
     encoded: BTreeMap<Id, (Root, Library)>,
 }
@@ -427,7 +428,7 @@ fn settle(
                 .filter_map(|(id, binding)| binding.root().is_none().then(|| id.clone()))
         }))
         .collect();
-    let toolchain = hirsel_pkg::package_content::toolchain_closure(&bound);
+    let toolchain = crate::package_content::toolchain_closure(&bound);
     let incoming = incoming(members, libraries);
     if let Some(id) = toolchain
         .iter()
@@ -518,33 +519,30 @@ fn requirements(
     edges
 }
 
-pub(crate) fn registry_inputs(
+pub fn registry_inputs(
     workspace: &Workspace,
     store: &PackageStore,
     cached: Libraries,
     fetched: &mut BTreeSet<String>,
 ) -> Result<Libraries, Failure> {
-    let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
+    let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
     let graph = Graph {
         manifest: &manifest,
         members: &workspace.members,
         selections: &workspace.selections,
     };
     let mut fetch = |request: FetchRequest<'_>| match request {
-        FetchRequest::Bundle(id, root, source) => {
-            Ok(
-                crate::package_acquire::fetch(store, &workspace.root, id, root, source, fetched)?
-                    .0
-                    .entries,
-            )
-        }
+        FetchRequest::Bundle(id, root, source) => Ok(store
+            .fetch(&workspace.root, id, root, source, fetched)?
+            .0
+            .entries),
         FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
     };
     Ok(acquire(&graph, store, false, cached, &mut fetch)?.0)
 }
 
 mod selection;
-pub(crate) use selection::select;
+pub use selection::select;
 
 struct Requirement {
     path: Vec<Id>,
@@ -731,7 +729,7 @@ fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root
             .map(|(alias, id)| {
                 let binding = match &member.edges[id] {
                     Edge::Toolchain => Binding::Toolchain,
-                    Edge::Member if hirsel_pkg::package_manifest::name::identifier(&id.name) => {
+                    Edge::Member if crate::package_manifest::name::identifier(&id.name) => {
                         Binding::Toolchain
                     }
                     Edge::Member => Binding::Exact(encoded[id].0),
@@ -806,7 +804,7 @@ fn assemble(
     let bytes = Bytes::from(PackageArchive::encode(head, &reached)?);
     // A toolchain package's manifest may carry its bare name (section 2), so its pack
     // decodes as the toolchain's archives do.
-    let toolchain = hirsel_pkg::package_manifest::name::identifier(&id.name);
+    let toolchain = crate::package_manifest::name::identifier(&id.name);
     let decoded = PackageArchive::decode_as(bytes.clone(), toolchain)?;
     Ok((bytes, decoded))
 }
@@ -814,7 +812,7 @@ fn assemble(
 /// Packs member `id` of a member graph read from a commit (GIT-2 steps 5 and 6): acquires
 /// what it reaches through `fetch`, checks the graph as resolution does, and returns the
 /// archive bytes and the decoded bundle, verified by the caller.
-pub(crate) fn pack_members(
+pub fn pack_members(
     members: &Members,
     store: &PackageStore,
     selections: &Selections,
@@ -834,7 +832,7 @@ pub(crate) fn pack_members(
 }
 
 impl Resolution {
-    pub(crate) fn resolve(
+    pub fn resolve(
         workspace: Workspace,
         store: PackageStore,
         frozen: bool,
@@ -848,7 +846,7 @@ impl Resolution {
         )
     }
 
-    pub(crate) fn resolve_cached(
+    pub fn resolve_cached(
         workspace: Workspace,
         store: PackageStore,
         frozen: bool,
@@ -858,7 +856,7 @@ impl Resolution {
         Self::resolve_with(workspace, store, frozen, cached, fetched, None)
     }
 
-    pub(crate) fn resolve_pack(
+    pub fn resolve_pack(
         workspace: Workspace,
         store: PackageStore,
         frozen: bool,
@@ -882,7 +880,7 @@ impl Resolution {
         fetched: &mut BTreeSet<String>,
         packing: Option<&Id>,
     ) -> Result<Self, Failure> {
-        let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
+        let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
         let graph = Graph {
             manifest: &manifest,
             members: &workspace.members,
@@ -893,9 +891,7 @@ impl Resolution {
             let directory = &workspace.root;
             let mut fetch = |request: FetchRequest<'_>| match request {
                 FetchRequest::Bundle(id, root, source) => {
-                    let (archive, identity) = crate::package_acquire::fetch(
-                        &store, directory, id, root, source, fetched,
-                    )?;
+                    let (archive, identity) = store.fetch(directory, id, root, source, fetched)?;
                     inputs.extend(identity);
                     Ok(archive.entries)
                 }
@@ -919,12 +915,12 @@ impl Resolution {
         })
     }
 
-    pub(crate) fn source(&self, root: Root) -> String {
+    pub fn source(&self, root: Root) -> String {
         source(&self.declarations, &self.libraries, root)
     }
 
     /// The selected member first, then each workspace member that reaches it.
-    pub(crate) fn pack_checks<'a>(&'a self, selected: &'a Id) -> Vec<&'a Id> {
+    pub fn pack_checks<'a>(&'a self, selected: &'a Id) -> Vec<&'a Id> {
         let members = &self.workspace.members;
         let mut dependents: BTreeMap<&Id, Vec<&Id>> = BTreeMap::new();
         for (id, member) in members {
@@ -956,11 +952,11 @@ impl Resolution {
     }
 
     #[cfg(test)]
-    pub(crate) fn member_root(&mut self, id: &Id) -> Result<Root, String> {
+    fn member_root(&mut self, id: &Id) -> Result<Root, String> {
         member_root(&self.workspace.members, &mut self.encoded, id)
     }
 
-    pub(crate) fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
+    pub fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
         let (bytes, decoded) = assemble(
             &self.published,
             &self.workspace.members,
@@ -972,3 +968,21 @@ impl Resolution {
         Ok((bytes, decoded))
     }
 }
+
+pub fn open_directory(
+    dir: &Path,
+    installed: impl Fn() -> std::io::Result<Option<crate::installed::InstalledPackages>>,
+) -> std::io::Result<PackageDir> {
+    let workspace =
+        Workspace::discover(dir).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let Some(workspace) = workspace else {
+        return PackageDir::convention(dir);
+    };
+    let selected = workspace.selected().map_err(std::io::Error::other)?.clone();
+    let resolution = Resolution::resolve(workspace, PackageStore::new(None), false)
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    resolution.package_dir(&selected, false, installed)
+}
+
+#[cfg(test)]
+mod tests;

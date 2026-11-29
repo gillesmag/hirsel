@@ -200,12 +200,12 @@ pub(crate) fn stage(
     directory: &std::path::Path,
     libraries: Option<&std::path::Path>,
 ) -> Result<(), Failure> {
-    use crate::package_resolve::Resolution;
     use hirsel_bundled::{HELPER_PACKAGES, TOOLCHAIN};
     use hirsel_pkg::package_content::toolchain_major;
     use hirsel_pkg::package_dir::MANIFEST;
     use hirsel_pkg::package_files::open_directory;
     use hirsel_pkg::package_manifest::{Dependency, Manifest};
+    use hirsel_pkg::package_resolve::Resolution;
     use hirsel_pkg::package_store::{PackageStore, Transport};
     use hirsel_pkg::package_workspace::{Workspace, read_manifest};
 

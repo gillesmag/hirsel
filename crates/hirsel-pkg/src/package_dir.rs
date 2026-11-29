@@ -278,13 +278,6 @@ impl TestRuns {
     }
 }
 
-pub struct ResolvedInputs<'a> {
-    pub workspace: &'a crate::package_workspace::Workspace,
-    pub libraries: &'a BTreeMap<Root, crate::package_content::Library>,
-    pub toolchain: &'a std::collections::BTreeSet<Id>,
-    pub published: &'a BTreeMap<Id, Root>,
-}
-
 pub struct PackageDir {
     pub package: PackageManifest,
     pub dependencies: Vec<PackageManifest>,
@@ -342,135 +335,6 @@ impl PackageDir {
                 }
             }
         }
-    }
-
-    pub fn from_resolution(
-        resolution: ResolvedInputs<'_>,
-        selected: &Id,
-        include_tests: bool,
-        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
-    ) -> io::Result<Self> {
-        use std::collections::BTreeSet;
-
-        let selected_member = resolution.workspace.members.get(selected);
-        let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u16)>>::new();
-        for (consumer, member) in &resolution.workspace.members {
-            for (alias, ceiling) in &member.ceilings {
-                ceilings.entry(&member.aliases[alias]).or_default().push((
-                    consumer.compiler_id(),
-                    format!("{}: dependencies.{alias}", member.manifest_path.display()),
-                    *ceiling,
-                ));
-            }
-        }
-        let mut toolchain_members = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![selected.clone()];
-        let mut dependencies = Vec::new();
-        let mut main = None;
-        while let Some(id) = pending.pop() {
-            if id.name == "std" || !seen.insert(id.clone()) {
-                continue;
-            }
-            let root = resolution.published.get(&id).copied();
-            let toolchain_package;
-            let mut supplied = false;
-            let (content, bindings) = if let Some(member) = resolution.workspace.members.get(&id) {
-                if crate::package_content::toolchain_bindings(&id).is_some() {
-                    toolchain_members.push((
-                        id.compiler_id(),
-                        resolution.workspace.directory.join(&member.directory),
-                    ));
-                }
-                let bindings = member
-                    .aliases
-                    .iter()
-                    .map(|(alias, id)| (alias.as_str(), id, resolution.published.get(id).copied()))
-                    .collect::<Vec<_>>();
-                (&member.content, bindings)
-            } else {
-                let content = if resolution.toolchain.contains(&id) {
-                    toolchain_package = crate::installed::InstalledPackages::read(&id, &installed)?;
-                    supplied = true;
-                    &toolchain_package
-                } else {
-                    &resolution.libraries[&root.unwrap()].content
-                };
-                (
-                    content,
-                    content
-                        .bindings
-                        .iter()
-                        .map(|(alias, (id, _))| {
-                            (alias.as_str(), id, resolution.published.get(id).copied())
-                        })
-                        .collect(),
-                )
-            };
-            pending.extend(bindings.iter().map(|(_, id, _)| (**id).clone()));
-            let tests = if include_tests && &id == selected {
-                selected_member.map(|member| &member.tests)
-            } else {
-                None
-            };
-            let mut package = Self::manifest_from_content(content, selected, root, bindings, tests);
-            package.toolchain = supplied;
-            if let Some(rows) = ceilings.remove(&id) {
-                package.namespace.as_mut().unwrap().authority = rows;
-            }
-            if &id == selected {
-                if let Some(member) = selected_member {
-                    package.namespace.as_mut().unwrap().program_exports =
-                        member.package.exports.clone();
-                }
-                main = Some(package);
-            } else {
-                dependencies.push(package);
-            }
-        }
-        let tests = if include_tests {
-            selected_member
-                .and_then(|member| {
-                    member
-                        .package
-                        .tests
-                        .as_ref()
-                        .map(|tests| TestRuns::from_config(tests, &member.manifest_path))
-                })
-                .transpose()?
-        } else {
-            None
-        };
-        let program = selected_member
-            .and_then(|member| {
-                let run = member.package.program.as_ref()?;
-                Some(
-                    grants::decode(run.grants.iter().flatten().cloned())
-                        .map_err(|e| {
-                            io::Error::other(format!("{}: {e}", member.manifest_path.display()))
-                        })
-                        .map(|grants| ProgramGrants { grants }),
-                )
-            })
-            .transpose()?;
-        Ok(Self {
-            package: main.expect("the selection is a non-toolchain package"),
-            dependencies,
-            entry: selected_member.map_or_else(
-                || Self::archive_entry(selected),
-                |member| member.package.entry.clone(),
-            ),
-            manifest: Some(selected_member.map_or_else(
-                || resolution.workspace.directory.clone(),
-                |member| member.manifest_path.parent().unwrap().to_owned(),
-            )),
-            tests,
-            program,
-            launch: selected_member
-                .map(|member| member.package.launch.clone())
-                .unwrap_or_default(),
-            toolchain_members,
-        })
     }
 
     fn archive_entry(id: &Id) -> DefPath {
@@ -645,5 +509,137 @@ impl PackageDir {
         std::iter::once(&self.package)
             .chain(&self.dependencies)
             .any(|package| package.dependencies.contains(&PackageId::v1("std")))
+    }
+}
+
+impl crate::package_resolve::Resolution {
+    pub fn package_dir(
+        &self,
+        selected: &Id,
+        include_tests: bool,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
+    ) -> io::Result<PackageDir> {
+        use std::collections::BTreeSet;
+
+        let selected_member = self.workspace.members.get(selected);
+        let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u16)>>::new();
+        for (consumer, member) in &self.workspace.members {
+            for (alias, ceiling) in &member.ceilings {
+                ceilings.entry(&member.aliases[alias]).or_default().push((
+                    consumer.compiler_id(),
+                    format!("{}: dependencies.{alias}", member.manifest_path.display()),
+                    *ceiling,
+                ));
+            }
+        }
+        let mut toolchain_members = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![selected.clone()];
+        let mut dependencies = Vec::new();
+        let mut main = None;
+        while let Some(id) = pending.pop() {
+            if id.name == "std" || !seen.insert(id.clone()) {
+                continue;
+            }
+            let root = self.published.get(&id).copied();
+            let toolchain_package;
+            let mut supplied = false;
+            let (content, bindings) = if let Some(member) = self.workspace.members.get(&id) {
+                if crate::package_content::toolchain_bindings(&id).is_some() {
+                    toolchain_members.push((
+                        id.compiler_id(),
+                        self.workspace.directory.join(&member.directory),
+                    ));
+                }
+                let bindings = member
+                    .aliases
+                    .iter()
+                    .map(|(alias, id)| (alias.as_str(), id, self.published.get(id).copied()))
+                    .collect::<Vec<_>>();
+                (&member.content, bindings)
+            } else {
+                let content = if self.toolchain.contains(&id) {
+                    toolchain_package = crate::installed::InstalledPackages::read(&id, &installed)?;
+                    supplied = true;
+                    &toolchain_package
+                } else {
+                    &self.libraries[&root.unwrap()].content
+                };
+                (
+                    content,
+                    content
+                        .bindings
+                        .iter()
+                        .map(|(alias, (id, _))| {
+                            (alias.as_str(), id, self.published.get(id).copied())
+                        })
+                        .collect(),
+                )
+            };
+            pending.extend(bindings.iter().map(|(_, id, _)| (**id).clone()));
+            let tests = if include_tests && &id == selected {
+                selected_member.map(|member| &member.tests)
+            } else {
+                None
+            };
+            let mut package =
+                PackageDir::manifest_from_content(content, selected, root, bindings, tests);
+            package.toolchain = supplied;
+            if let Some(rows) = ceilings.remove(&id) {
+                package.namespace.as_mut().unwrap().authority = rows;
+            }
+            if &id == selected {
+                if let Some(member) = selected_member {
+                    package.namespace.as_mut().unwrap().program_exports =
+                        member.package.exports.clone();
+                }
+                main = Some(package);
+            } else {
+                dependencies.push(package);
+            }
+        }
+        let tests = if include_tests {
+            selected_member
+                .and_then(|member| {
+                    member
+                        .package
+                        .tests
+                        .as_ref()
+                        .map(|tests| TestRuns::from_config(tests, &member.manifest_path))
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        let program = selected_member
+            .and_then(|member| {
+                let run = member.package.program.as_ref()?;
+                Some(
+                    grants::decode(run.grants.iter().flatten().cloned())
+                        .map_err(|e| {
+                            io::Error::other(format!("{}: {e}", member.manifest_path.display()))
+                        })
+                        .map(|grants| ProgramGrants { grants }),
+                )
+            })
+            .transpose()?;
+        Ok(PackageDir {
+            package: main.expect("the selection is a non-toolchain package"),
+            dependencies,
+            entry: selected_member.map_or_else(
+                || PackageDir::archive_entry(selected),
+                |member| member.package.entry.clone(),
+            ),
+            manifest: Some(selected_member.map_or_else(
+                || self.workspace.directory.clone(),
+                |member| member.manifest_path.parent().unwrap().to_owned(),
+            )),
+            tests,
+            program,
+            launch: selected_member
+                .map(|member| member.package.launch.clone())
+                .unwrap_or_default(),
+            toolchain_members,
+        })
     }
 }

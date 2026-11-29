@@ -2,29 +2,29 @@
 //! the members it reaches read from the snapshot, and the bundle `hirsel pack` writes for
 //! it, packed by the resolver's own encoding and closure and verified before anything is kept.
 
-use crate::package_resolve::{FetchRequest, Members, pack_members};
-use hirsel_pkg::package_content::{
+use crate::package_content::{
     ARCHIVE_LIMIT_MIB, ArchiveRow, Content, ForeignCode, ForeignModule, Id, PackageArchive, Root,
     Source,
 };
-use hirsel_pkg::package_dir::MANIFEST;
-use hirsel_pkg::package_git::Remote;
-use hirsel_pkg::package_git::snapshot::{Dir, Missed, Snapshot};
-use hirsel_pkg::package_git::{Budget, Failure, Session, commit_pack};
-use hirsel_pkg::package_manifest::{
+use crate::package_dir::MANIFEST;
+use crate::package_git::Remote;
+use crate::package_git::snapshot::{Dir, Missed, Snapshot};
+use crate::package_git::{Budget, Failure, Session, commit_pack};
+use crate::package_manifest::{
     Dependency, GitSource, Manifest, Package, Selections, SourceLocation,
 };
-use hirsel_pkg::package_store::Libraries;
-use hirsel_pkg::package_store::{PackageStore, decode, fetch_https};
-use hirsel_pkg::package_workspace::{Edge, Member, archive_path, cycles};
+use crate::package_resolve::{FetchRequest, Members, pack_members};
+use crate::package_store::Libraries;
+use crate::package_store::{PackageStore, decode, fetch_https};
+use crate::package_workspace::{Edge, Member, archive_path, cycles};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A verified bundle that nothing has kept yet, and every source contacted for it.
-pub(crate) struct Acquired {
-    pub(crate) archive: PackageArchive,
-    pub(crate) fetched: Vec<String>,
+pub struct Acquired {
+    pub archive: PackageArchive,
+    pub fetched: Vec<String>,
 }
 
 /// Packs `git` for the binding `id` pinned to `pin` and verifies the bundle (GIT-2 to GIT-6).
@@ -44,7 +44,7 @@ pub(crate) fn pack_commit(
 /// `pack_commit` for `hirsel add`: the id is the package's own when `expected` is `None`, the
 /// remote its reference listing opened is reused, and with no pin the head's own root is
 /// taken and returned.
-pub(crate) fn pack_listed(
+pub fn pack_listed(
     store: &PackageStore,
     session: &Session,
     budget: &mut Budget,
@@ -59,8 +59,8 @@ pub(crate) fn pack_listed(
     let pack = commit_pack(store, session, budget, git, remote).map_err(explain)?;
     if let Some(named) = &git.reference
         && let Some((kind, _)) =
-            pack.header(&hirsel_pkg::package_git::Oid::parse(&git.rev).expect("rev is a commit id"))
-        && kind != hirsel_pkg::package_git::pack::Kind::Commit
+            pack.header(&crate::package_git::Oid::parse(&git.rev).expect("rev is a commit id"))
+        && kind != crate::package_git::pack::Kind::Commit
     {
         return Err(format!(
             "{}: {named} names a {}, not a commit",
@@ -538,7 +538,7 @@ impl Graph<'_> {
             let mut foreign = BTreeMap::new();
             for (module, spec) in &draft.package.foreign {
                 let field = format!("foreign.{}", module.join("."));
-                let mut row = |row: &hirsel_pkg::package_manifest::Archive, what: &str| {
+                let row = |row: &crate::package_manifest::Archive, what: &str| {
                     Ok::<_, String>(ArchiveRow {
                         path: row.file.clone(),
                         pin: row.pin,
@@ -546,12 +546,12 @@ impl Graph<'_> {
                     })
                 };
                 let code = match &spec.code {
-                    hirsel_pkg::package_manifest::Code::Native(rows) => ForeignCode::Native(
+                    crate::package_manifest::Code::Native(rows) => ForeignCode::Native(
                         rows.iter()
                             .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
                             .collect::<Result<_, String>>()?,
                     ),
-                    hirsel_pkg::package_manifest::Code::Wasm(module) => {
+                    crate::package_manifest::Code::Wasm(module) => {
                         ForeignCode::Wasm(row(module, "module")?)
                     }
                 };

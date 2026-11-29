@@ -168,49 +168,6 @@ fn inspect_reads_a_package_archive_and_a_named_dependency() {
 }
 
 #[test]
-fn package_member_root_enforces_content_file_limit() {
-    use crate::package_resolve::Resolution;
-    use hirsel_pkg::package_content::{Root, Source};
-    use hirsel_pkg::package_store::PackageStore;
-    use hirsel_pkg::package_workspace::Workspace;
-
-    let law = PackageLaw::new();
-    law.library("demo", "fixture.test/demo", "1.0.0", "", "");
-    let mut workspace = Workspace::discover(&law.path("demo")).unwrap().unwrap();
-    let id = workspace.member.clone().unwrap();
-    let content = &mut workspace.members.get_mut(&id).unwrap().content;
-    content.files.clear();
-    let source = Source {
-        module: vec!["m".into()],
-        bytes: bytes::Bytes::new(),
-    };
-    // C v3, fixture.test/demo 1.0.0, charge-v1, no bindings, and a 65,537-file count.
-    let mut wire =
-        b"\x03\x11fixture.test/demo\x01\x00\x00\x00\x09charge-v1\x00\x81\x80\x04".to_vec();
-    for index in 0..65_537 {
-        let path = format!("{index:05}.hirsel");
-        wire.push(12);
-        wire.extend_from_slice(path.as_bytes());
-        wire.extend_from_slice(b"\x01\x01m\x00");
-        content.files.insert(path, source.clone());
-    }
-    wire.push(0); // No foreign modules.
-    assert_eq!(wire.len(), 1_114_167);
-    let mut resolution = Resolution::resolve(workspace, PackageStore::new(None), false).unwrap();
-    assert_eq!(
-        resolution.member_root(&id).unwrap_err(),
-        "over the limit of 65536 files and archive rows"
-    );
-
-    let content = &mut resolution.workspace.members.get_mut(&id).unwrap().content;
-    content.files.pop_last().unwrap();
-    wire[34] = 0x80; // First byte of the canonical 65,536 count.
-    wire.truncate(wire.len() - 18);
-    wire.push(0);
-    assert_eq!(resolution.member_root(&id).unwrap(), Root::of(&wire));
-}
-
-#[test]
 fn package_foreign_roots_and_decoder_domain() {
     let law = PackageLaw::new();
     law.manifest("demo", "fixture.test/demo", "1.0.0", r#"sources: [("api.hirsel", "api"), ("aa.hirsel", "aa"), ("b.hirsel", "b")], dependencies: [], foreign: Some([
@@ -766,18 +723,24 @@ fn package_foreign_sources_are_marked_in_both_origins() {
         std::fs::read(law.path("shim.hpkg")).unwrap(),
     );
 
-    let member = crate::package_capture::open_directory(&law.path("native")).unwrap();
+    let member = hirsel_pkg::package_resolve::open_directory(
+        &law.path("native"),
+        crate::installation::installed_packages,
+    )
+    .unwrap();
     let workspace = hirsel_pkg::package_workspace::Workspace::discover(&law.path("app"))
         .unwrap()
         .unwrap();
     let selected = workspace.selected().unwrap().clone();
-    let library = crate::package_resolve::Resolution::resolve(
+    let library = hirsel_pkg::package_resolve::Resolution::resolve(
         workspace,
         hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))),
         false,
     )
     .unwrap();
-    let consumer = library.package_dir(&selected, false).unwrap();
+    let consumer = library
+        .package_dir(&selected, false, crate::installation::installed_packages)
+        .unwrap();
     for (package, expected_name) in [
         (&member.package, "c.hirsel"),
         (&consumer.dependencies[0], "fixture.test/shim@1/c.hirsel"),
@@ -790,4 +753,58 @@ fn package_foreign_sources_are_marked_in_both_origins() {
             .collect();
         assert_eq!(names, [expected_name]);
     }
+}
+
+#[test]
+fn package_foreign_stamp_uses_captured_bytes_and_every_target() {
+    let law = PackageLaw::new();
+    let target = "x86_64-unknown-linux-gnu";
+    let write = |symbols: &str, extra: &str| {
+        law.manifest("math", "fixture.test/math", "1.0.0", &format!(r#"
+sources: [("native.hirsel", "native")], dependencies: [],
+
+foreign: Some([("native", Native(symbols: "{symbols}", archives: [
+  ArchiveFile(target: "{target}", file: "native/x86.a", sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+  {extra}
+]))]),
+"#));
+    };
+    law.write(
+        "math/native.hirsel",
+        "pub fn ping(f: Foreign[Api]) -> u64\n",
+    );
+    law.write("math/native/x86.a", b"abc");
+    write("hm_", "");
+    let checked = || {
+        hirsel_pkg::package_resolve::open_directory(
+            &law.path("math"),
+            crate::installation::installed_packages,
+        )
+        .unwrap()
+        .package
+        .namespace
+        .unwrap()
+    };
+    let original = checked();
+
+    write("hn_", "");
+    assert_ne!(checked().foreign, original.foreign);
+    law.write("math/native/arm.a", b"");
+    write(
+        "hm_",
+        r#"ArchiveFile(target: "aarch64-unknown-linux-gnu", file: "native/arm.a", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),"#,
+    );
+    assert_ne!(checked().foreign, original.foreign);
+
+    write("hm_", "");
+    law.write("math/native/x86.a", b"abd");
+    assert_ne!(checked().foreign, original.foreign);
+    assert_eq!(
+        original.foreign_inputs[&vec!["native".to_string()]]
+            .archives()
+            .unwrap()[target]
+            .bytes
+            .as_ref(),
+        b"abc"
+    );
 }

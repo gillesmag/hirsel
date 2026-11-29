@@ -1,15 +1,15 @@
 use crate::cli::{AddOption, Request};
-use crate::git_package::pack_listed;
 use crate::operator_cli::{finite::Failure as EditFailure, package::EditReceipt};
-use crate::package_lock::{Lock, Mode, NAME as LOCK};
-use crate::package_resolve::Resolution;
 use crate::package_update::plan::Plan;
 use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
 use hirsel_pkg::package_git::Budget;
+use hirsel_pkg::package_git::pack_listed;
+use hirsel_pkg::package_lock::{Lock, Mode, NAME as LOCK};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
 use serde::Serialize;
@@ -551,7 +551,7 @@ fn add(
     let (mut fetched_early, mut chose) = (Vec::new(), None);
     let (archive, locator, _len, local) = match &options.source {
         Source::Registry(query) => {
-            let libs = crate::package_resolve::registry_inputs(
+            let libs = hirsel_pkg::package_resolve::registry_inputs(
                 workspace,
                 registry.store(),
                 BTreeMap::new(),
@@ -867,9 +867,7 @@ fn add(
         .ok_or("the workspace changed while hirsel add ran")?;
     let named_root = root.filter(|_| matches!(options.source, Source::Registry(_)));
     let trial = registry
-        .resolve_add(entries, named_root, |store, entries| {
-            Resolution::resolve_cached(overlay, store, false, entries, &mut report.fetched)
-        })
+        .resolve_add(entries, named_root, overlay, &mut report.fetched)
         .map_err(|error| report.with_fetches(error))?;
     let mut checked = None;
     if matches!(options.source, Source::Registry(_)) {

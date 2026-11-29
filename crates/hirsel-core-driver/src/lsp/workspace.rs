@@ -4,8 +4,6 @@ use super::diagnostics::{self, Diagnostic, InputOrigins, Origin};
 use super::documents::{Document, SourceOverlay, Text};
 use super::snapshot::{EditorSnapshot, immutable_path};
 use crate::ContentHash;
-use crate::package_lock::{self, Lock, Mode};
-use crate::package_resolve::Resolution;
 use crate::{CheckRequest, CoreImage, Driver, Meter, PackageProduct};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{CapturedSource, ModuleSource, NameIndex, PackageManifest};
@@ -13,6 +11,8 @@ use hirsel_core_syntax::ParseMode;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, FileId, open_directory};
+use hirsel_pkg::package_lock::{self, Lock, Mode};
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Member, Workspace, identity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -377,7 +377,7 @@ impl EditorSession {
         wanted: &BTreeSet<PathBuf>,
         snapshot: &mut EditorSnapshot,
     ) -> io::Result<()> {
-        let app = resolved.package_dir(member, true)?;
+        let app = resolved.package_dir(member, true, crate::installation::installed_packages)?;
         let workspace = &resolved.workspace;
         let scratch = self.scratch(&snapshot.inputs, &workspace.directory)?;
         let store = scratch

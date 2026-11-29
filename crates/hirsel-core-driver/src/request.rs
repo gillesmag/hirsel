@@ -4,6 +4,7 @@
 //! executable does (request_sequences.rs compares their outputs).
 use crate::cli::{CompilerOption as Opt, ExplainOption, FmtOption, Invocation, NewOption, Request};
 use crate::code_store::CodeStore;
+use crate::installation::installed_packages;
 use crate::native::recipe_build::Publication;
 use crate::product::ProductLibraries;
 use crate::store::remote::Remote;
@@ -13,6 +14,7 @@ use crate::{
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
+use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_manifest::name;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
@@ -221,7 +223,7 @@ fn run_compiler_request(
         }
         workspace_app = Some(hirsel_pkg::package_dir::PackageDir::from_archive(
             &archive,
-            crate::installation::installed_packages,
+            installed_packages,
         )?);
     } else if let Some(package_store) = package_store
         && (static_laws
@@ -249,10 +251,10 @@ fn run_compiler_request(
                 }
                 .clone();
                 let resolved = package_stages.measure("resolution", || {
-                    crate::package_resolve::Resolution::resolve(
+                    hirsel_pkg::package_resolve::Resolution::resolve(
                         workspace,
                         package_store,
-                        historical || package_mode == crate::package_lock::Mode::Frozen,
+                        historical || package_mode == Mode::Frozen,
                     )
                 })?;
                 if let Some((path, _)) = inspect_foreign {
@@ -267,16 +269,12 @@ fn run_compiler_request(
                     )?);
                 }
                 if historical && vector.is_none() {
-                    crate::package_lock::Lock::compare(
-                        &resolved,
-                        crate::package_lock::Mode::Frozen,
-                    )?;
+                    Lock::compare(&resolved, Mode::Frozen)?;
                 } else if vector.is_none()
                     && ((!static_laws && !test_explain) || package_mode.flag().is_some())
                 {
                     package_stages.measure("lock", || {
-                        crate::package_lock::Lock::compare(&resolved, package_mode)?
-                            .commit(&resolved.workspace)?;
+                        Lock::compare(&resolved, package_mode)?.commit(&resolved.workspace)?;
                         Ok::<(), Box<dyn std::error::Error>>(())
                     })?;
                 }
@@ -290,7 +288,8 @@ fn run_compiler_request(
                     source_core = true;
                 } else {
                     workspace_app = Some(package_stages.measure("package inputs", || {
-                        let app = resolved.package_dir(&selected, include_tests);
+                        let app =
+                            resolved.package_dir(&selected, include_tests, installed_packages);
                         drop(resolved);
                         app
                     })?);

@@ -1,6 +1,7 @@
 use crate::package_content::{
     ARCHIVE_LIMIT, CONTENT_LIMIT, Content, Id, Library, PackageArchive, Root,
 };
+use crate::package_manifest::SourceLocation;
 
 use crate::origin::Origin;
 use crate::package_files::{FileId, open_directory, walk};
@@ -615,4 +616,79 @@ pub struct Frame<'a> {
     pub origin: &'a Origin,
     /// The nearest logged floor on the path from the carrier, if any.
     pub floor: Option<&'a Id>,
+}
+
+impl PackageStore {
+    /// Fetches `source`'s bundle for `id` pinned to `pin`, verifies it and admits every entry.
+    /// Each source contacted, nested ones a git snapshot declares included, joins `fetched`.
+    pub(crate) fn fetch(
+        &self,
+        directory: &File,
+        id: &Id,
+        pin: Root,
+        source: &SourceLocation,
+        fetched: &mut BTreeSet<String>,
+    ) -> Result<(PackageArchive, Option<FileId>), Box<dyn std::error::Error>> {
+        if self.transport.is_offline() {
+            return Err("--frozen does not fetch".into());
+        }
+        let spelling = source.to_string();
+        let (archive, identity) = match source {
+            SourceLocation::Archive(path) => {
+                let file = walk(directory, Path::new(path))
+                    .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
+                    .map_err(|error| {
+                        format!(
+                            "{id}: {source} {}",
+                            error.explain("workspace", "a regular file")
+                        )
+                    })?;
+                (decode(id, pin, &spelling, file.0)?, Some(file.1))
+            }
+            SourceLocation::Url(url) => {
+                let (archive, _) =
+                    fetch_https(&self.transport, url, &mut |_| Ok(()), &format!("{id}: "))?;
+                archive.expect_root(id, pin, &spelling)?;
+                (archive, None)
+            }
+            SourceLocation::Registry(origin) => {
+                let client = self.registry(&id.name, Some(origin))?;
+                let replay = self
+                    .status_for(
+                        &client,
+                        crate::registry_fetch::now()
+                            .map_err(|e| -> Box<dyn std::error::Error> { e })?,
+                        None,
+                    )
+                    .map_err(|e| -> Box<dyn std::error::Error> { e })?;
+                let library = client
+                    .frame(&replay, id, pin, |_| Ok(()))
+                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+                (
+                    PackageArchive {
+                        head: pin,
+                        entries: [(pin, library)].into(),
+                    },
+                    None,
+                )
+            }
+            SourceLocation::Git(git) => {
+                let mut budget = crate::package_git::Budget::new(format!("{id}: {spelling}"));
+                let acquired = crate::package_git::packer::pack_commit(
+                    self,
+                    &self.session,
+                    &mut budget,
+                    id,
+                    pin,
+                    git,
+                )?;
+                fetched.extend(acquired.fetched);
+                (acquired.archive, None)
+            }
+        };
+        self.install(&archive)
+            .map_err(|error| format!("{id}: admitting {source}: {error}\n  cache: partial"))?;
+        fetched.insert(spelling);
+        Ok((archive, identity))
+    }
 }

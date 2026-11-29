@@ -1,9 +1,9 @@
 use super::{Opt, Outcome, Remote, Request, launch, run_compiler_request};
 use crate::meter::Stage;
-use crate::package_lock::{Lock, Mode, PackOutput};
-use crate::package_resolve::Resolution;
 use hirsel_core_layout::OutputKind;
 use hirsel_pkg::package_dir::PackageDir;
+use hirsel_pkg::package_lock::{Lock, Mode, PackOutput};
+use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -60,7 +60,11 @@ pub(super) fn run(
         for member in resolution.pack_checks(&selected) {
             let manifest = &resolution.workspace.members[member].manifest_path;
             let checked = (|| {
-                let app = resolution.package_dir(member, true)?;
+                let app = resolution.package_dir(
+                    member,
+                    true,
+                    crate::installation::installed_packages,
+                )?;
                 let invocation = Request {
                     command: check,
                     options: invocation.options.clone(),

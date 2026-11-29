@@ -78,7 +78,7 @@ impl Options {
                     let flag = if option == Opt::Locked {
                         "--locked"
                     } else {
-                        crate::package_lock::FROZEN_FLAG
+                        hirsel_pkg::package_lock::FROZEN_FLAG
                     };
                     return Err(
                         format!("hirsel.hcfg needs to be updated but {flag} was passed").into(),
@@ -117,7 +117,7 @@ impl Options {
             expected,
             store: PackageStore::with_transport(
                 store,
-                crate::package_lock::Mode::Update.transport(),
+                hirsel_pkg::package_lock::Mode::Update.transport(),
             )
             .bind_registry(settings)?,
             alias,

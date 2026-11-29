@@ -583,7 +583,7 @@ fn publish(
         "--emit".into(),
         "recipe".into(),
         tree.package.clone(),
-        crate::package_lock::FROZEN_FLAG.into(),
+        hirsel_pkg::package_lock::FROZEN_FLAG.into(),
         "--store".into(),
         path("compiler"),
         "--package-store".into(),
