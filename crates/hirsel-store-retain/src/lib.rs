@@ -3,7 +3,7 @@
 #![no_main]
 
 use hirsel_core_driver::store_retain::Layout;
-use hirsel_core_rt::Context;
+use hirsel_rt_kernel::Context;
 use std::ffi::{CStr, c_char};
 
 hirsel_guard::install!();

@@ -1,29 +1,29 @@
 //! FFI-12 to FFI-14: a contained foreign function runs in the calling task's
 //! own instance of its module, loaded in place from the image.
-use super::handles::{Kind, Parameter};
+use super::{Kind, Parameter};
 use crate::Context;
 use hirsel_core_layout::abi_layout as abi;
 use std::any::Any;
 
 pub struct Operations {
-    pub(crate) release: unsafe fn(*mut Context, &Call, u64),
-    pub(crate) end_task: fn(Box<dyn Any>, &super::Run),
+    pub release: unsafe fn(*mut Context, &Call, u64),
+    pub end_task: unsafe fn(Box<dyn Any>, *const std::ffi::c_void),
 }
 
 /// A task owns this state only after it enters contained code. Ordinary
 /// context destruction drops it through its erased owner.
-pub(crate) struct TaskInstances {
-    pub(crate) instances: Box<dyn Any>,
-    pub(crate) operations: &'static Operations,
+pub struct TaskInstances {
+    pub instances: Box<dyn Any>,
+    pub operations: &'static Operations,
 }
 
 /// # Safety
 /// The ending task owns `context` and its foreign run is still live.
-pub(crate) unsafe fn end_task(context: *mut Context) {
+pub unsafe fn end_task(context: *mut Context) {
     // SAFETY: a task with instances always belongs to a live foreign run.
     unsafe {
         if let Some(state) = (*context).contained.take() {
-            (state.operations.end_task)(state.instances, &*(*context).foreign);
+            (state.operations.end_task)(state.instances, (*context).foreign);
         }
     }
 }

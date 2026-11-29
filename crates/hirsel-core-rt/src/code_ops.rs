@@ -5,170 +5,8 @@
 //! every pool's text band gives a bit-0 tagged descriptor pointer (`ptr | 1`) with
 //! process-lifetime backing, so it works in standalone binaries without a pack host.
 
-use super::custody::Owner;
+use hirsel_rt_kernel::code::{CodePin, custody::Owner, ops, pin_pc};
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
-
-/// Type-erased owning pin on a loaded image generation (`hirsel_code::CodePin`).
-/// Stored on suspended [`crate::tasks::Task`] continuations and spawned Units so
-/// code generations remain live across suspension, worker migration, and Unit end.
-pub struct CodePin {
-    data: *const (),
-    drop_fn: Option<unsafe fn(*const ())>,
-}
-
-// SAFETY: `hirsel_code::CodePin` wraps `Option<Arc<Image>>`, which is `Send + Sync`.
-unsafe impl Send for CodePin {}
-// SAFETY: as above.
-unsafe impl Sync for CodePin {}
-
-impl CodePin {
-    /// Create a pin from a raw pointer and its destructor callback.
-    ///
-    /// # Safety
-    /// `drop_fn` must be safe to call at most once on `data` from any thread.
-    pub const unsafe fn from_raw(data: *const (), drop_fn: unsafe fn(*const ())) -> Self {
-        Self {
-            data,
-            drop_fn: Some(drop_fn),
-        }
-    }
-
-    pub const fn empty() -> Self {
-        Self {
-            data: ptr::null(),
-            drop_fn: None,
-        }
-    }
-}
-
-impl Drop for CodePin {
-    fn drop(&mut self) {
-        if let Some(drop_fn) = self.drop_fn.take() {
-            // SAFETY: constructor guarantees `drop_fn(data)` is valid once.
-            unsafe { drop_fn(self.data) };
-        }
-    }
-}
-
-/// Host loader operations registered by `hirsel-pack`.
-pub struct CodeOps {
-    pub load_by_key: unsafe fn(
-        loader: u64,
-        key: *const [u8; 32],
-        entry_id: *const [u8; 32],
-        sig: *const [u8; 32],
-        waits: u8,
-        out_code: *mut *mut u8,
-        out_word: *mut u64,
-        out_bytes: *mut u8,
-    ) -> u8,
-    pub code_share: unsafe fn(code: *mut u8) -> *mut u8,
-    pub code_drop: unsafe fn(code: *mut u8),
-    pub slot_new: unsafe fn(loader: u64) -> *mut u8,
-    pub slot_drop: unsafe fn(slot: *mut u8),
-    pub slot_activate:
-        unsafe fn(slot: *mut u8, expected: u64, code: *mut u8, out_version: *mut u64) -> u8,
-    pub dispatch_begin: unsafe fn(slot: *mut u8, task: usize, out_token: *mut u64) -> *mut u8,
-    pub dispatch_end: unsafe fn(token: u64) -> bool,
-    pub promote_borrows: unsafe fn(task: usize, out: &mut Vec<(u64, CodePin)>),
-    pub worker_park: unsafe fn(),
-}
-
-// SAFETY: function pointers in `CodeOps` are immutable and thread-safe.
-unsafe impl Sync for CodeOps {}
-
-static CODE_OPS: AtomicPtr<CodeOps> = AtomicPtr::new(ptr::null_mut());
-
-/// Register the pack host's [`CodeOps`] table once per process.
-pub fn register_ops(ops: &'static CodeOps) {
-    let _ = CODE_OPS.compare_exchange(
-        ptr::null_mut(),
-        ptr::from_ref(ops).cast_mut(),
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    );
-}
-
-#[inline(always)]
-pub(super) fn ops() -> Option<&'static CodeOps> {
-    let p = CODE_OPS.load(Ordering::Acquire);
-    if p.is_null() {
-        None
-    } else {
-        // SAFETY: registered `CodeOps` is `'static`.
-        Some(unsafe { &*p })
-    }
-}
-
-/// Pin the live image owning `pc`. A `pc` outside every pool's text band costs the
-/// band comparisons alone, and one inside a band takes no lock.
-pub(crate) fn pin_pc(pc: usize) -> Option<CodePin> {
-    let band = super::text(pc)?;
-    // SAFETY: `pin` takes the loader it was registered with.
-    unsafe { (band.pin)(band.loader, pc) }
-}
-
-/// Execution-scoped custody handle for a [`CodePin`] (PACK-16 / FAIL-15).
-///
-/// Normal drop releases the underlying pin immediately from any task in the
-/// execution (including after cross-task `Held[send]` transfer). When the
-/// execution stops abnormally (skipping Hirsel cleanup per FAIL-15),
-/// the execution owns the remaining slots until generation teardown.
-pub(crate) struct ExecutionPin {
-    table: *const std::sync::Mutex<crate::run_stop::PinTable>,
-    slot: u32,
-    fallback: Option<CodePin>,
-}
-
-// SAFETY: `Execution` outlives every task and unit of its execution (PACK-13)
-// and synchronizes pin slots under its mutex; `CodePin` is `Send + Sync`.
-unsafe impl Send for ExecutionPin {}
-// SAFETY: as above.
-unsafe impl Sync for ExecutionPin {}
-
-impl ExecutionPin {
-    pub(crate) fn recipe(
-        ctx: &crate::Context,
-        recipe: Option<crate::counted::Recipe>,
-    ) -> Option<Self> {
-        recipe.and_then(|f| Self::pin_pc(Some(ctx), f as usize))
-    }
-
-    pub(crate) fn pin_pc(ctx: Option<&crate::Context>, pc: usize) -> Option<Self> {
-        let pin = pin_pc(pc)?;
-        let execution = ctx
-            .map(|c| c.execution)
-            .filter(|p| !p.is_null())
-            .or_else(|| crate::run_stop::current_execution().map(ptr::from_ref));
-        if let Some(execution) = execution {
-            // SAFETY: `Execution` outlives every task running under it.
-            let (table, slot) = unsafe { (*execution).register_pin(pin) };
-            Some(Self {
-                table,
-                slot,
-                fallback: None,
-            })
-        } else {
-            Some(Self {
-                table: ptr::null(),
-                slot: 0,
-                fallback: Some(pin),
-            })
-        }
-    }
-}
-
-impl Drop for ExecutionPin {
-    fn drop(&mut self) {
-        if !self.table.is_null() {
-            // SAFETY: the boxed table remains at a fixed address through teardown.
-            unsafe { crate::run_stop::Execution::unregister_pin(&*self.table, self.slot) };
-        } else {
-            drop(self.fallback.take());
-        }
-    }
-}
 
 /// Promote all active worker borrows belonging to `task` into owning [`CodePin`]s
 /// on `task` before the task leaves worker custody (suspension or migration).
@@ -216,8 +54,8 @@ pub unsafe extern "C" fn hirsel_core_code_bind(descriptor: *const u8) -> *mut u8
     }
     // SAFETY: every PROG-9 descriptor has a code address at word zero.
     let entry = unsafe { descriptor.cast::<usize>().read() };
-    let Some(band) = super::text(entry) else {
-        for (_, band) in super::pools() {
+    let Some(band) = hirsel_rt_kernel::code::text(entry) else {
+        for (_, band) in hirsel_rt_kernel::code::pools() {
             if (band.data_low..band.data_high).contains(&descriptor.addr()) {
                 return ptr::null_mut();
             }
@@ -240,7 +78,7 @@ pub unsafe extern "C" fn hirsel_core_code_bind(descriptor: *const u8) -> *mut u8
         }
         return ptr::null_mut();
     }
-    Owner::Code.acquire(handle);
+    unsafe { Owner::Code.acquire(handle) };
     handle
 }
 

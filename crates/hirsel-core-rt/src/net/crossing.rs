@@ -1,4 +1,5 @@
 use super::TcpRoute;
+use crate::host_file;
 
 /// Owns a socket or listener while it is in transit.
 pub(crate) struct CrossedSocket {
@@ -18,7 +19,7 @@ pub(crate) struct CrossedSocket {
 unsafe impl Send for CrossedSocket {}
 
 impl CrossedSocket {
-    pub(crate) fn check(files: &crate::host_file::Files, key: u64) {
+    pub(crate) fn check(files: &host_file::Files, key: u64) {
         if crate::udp_net::is_socket(key) {
             return;
         }
@@ -36,7 +37,7 @@ impl CrossedSocket {
         }
     }
 
-    pub(crate) fn detach(files: &mut crate::host_file::Files, key: u64) -> Self {
+    pub(crate) fn detach(files: &mut host_file::Files, key: u64) -> Self {
         if crate::udp_net::is_socket(key) {
             return Self {
                 carrier: None,
@@ -93,7 +94,7 @@ impl CrossedSocket {
         }
     }
 
-    pub(crate) fn attach(mut self, files: &mut crate::host_file::Files) -> u64 {
+    pub(crate) fn attach(mut self, files: &mut host_file::Files) -> u64 {
         if let Some(udp) = self.udp.take() {
             return udp.attach(files);
         }
@@ -133,7 +134,7 @@ impl CrossedSocket {
     /// recording unit, the object its take named or its own on its way back,
     /// whose route then goes through the unit's tape; elsewhere the reactor
     /// key, routed to the socket's source.
-    fn carrier_in(&mut self, files: &crate::host_file::Files, reactor: u64) -> u64 {
+    fn carrier_in(&mut self, files: &host_file::Files, reactor: u64) -> u64 {
         let source = self
             .taped
             .as_ref()
@@ -176,7 +177,7 @@ pub(crate) enum SocketCrossing {
 }
 
 impl SocketCrossing {
-    pub(crate) fn take(&mut self, files: &mut crate::host_file::Files) {
+    pub(crate) fn take(&mut self, files: &mut host_file::Files) {
         if let Self::InTransit(sockets) = self {
             let keys = sockets
                 .drain(..)
@@ -186,7 +187,7 @@ impl SocketCrossing {
         }
     }
 
-    pub(crate) fn keys(&mut self, files: &mut crate::host_file::Files) -> Vec<u64> {
+    pub(crate) fn keys(&mut self, files: &mut host_file::Files) -> Vec<u64> {
         self.take(files);
         let Self::Taken(keys) = self else {
             unreachable!()

@@ -1,6 +1,7 @@
 //! The frame record that a returnable task keeps between parks.
 
-use super::{Context, Operation, transfer::ZeroBlock, zero_block};
+use super::{Operation, transfer::ZeroBlock, zero_block};
+use hirsel_rt_kernel::Context;
 
 /// A task's frame record for the returnable form (DESIGN "Eager records"):
 /// one block of the task's unit heap, funded by the task's payer at zero

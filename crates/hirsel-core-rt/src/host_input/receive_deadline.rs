@@ -1,4 +1,5 @@
-use crate::{Context, tasks};
+use crate::tasks;
+use hirsel_rt_kernel::Context;
 use std::ptr;
 
 /// One timed receive, shared by channels and inboxes. A provider outside the

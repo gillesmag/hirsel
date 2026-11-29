@@ -1,5 +1,5 @@
-use super::{Body, Context, Task};
-use crate::code::ExecutionPin;
+use super::{Body, Task};
+use hirsel_rt_kernel::{Context, code::ExecutionPin};
 use std::{
     alloc::{Layout, alloc, dealloc},
     ptr::NonNull,
@@ -12,9 +12,9 @@ pub struct ValueLayout {
     pub align: usize,
     pub logical: u64,
     /// The compiler's resumable cleanup of one value in place, run on the
-    /// active drain (counted::Recipe). None for a task input, which the child
+    /// active drain (hirsel_rt_kernel::counted::Recipe). None for a task input, which the child
     /// body always cleans itself.
-    pub clean: Option<crate::counted::Recipe>,
+    pub clean: Option<hirsel_rt_kernel::counted::Recipe>,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

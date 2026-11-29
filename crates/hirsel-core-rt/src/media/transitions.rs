@@ -3,10 +3,10 @@ use super::{
     loan, loan_mut,
     schedule::{Schedule, refusal},
 };
-use crate::Context;
 use hirsel_core_net::{
     packet_epoch::IssueError, packet_schedule::Space, packet_sframe::Sframe, tls_kdf::Side,
 };
+use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
 use hirsel_rt_kernel::provider::IoError;
 use hirsel_rt_kernel::provider::{Buffer, Outcome};

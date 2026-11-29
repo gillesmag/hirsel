@@ -1,4 +1,6 @@
 //! Network operand adapters check authority before issue. Callers own their buffers.
+use crate::host_file;
+use hirsel_rt_kernel::cause;
 mod addr;
 pub(crate) use addr::{Denials, authorize, permits_address};
 #[cfg(feature = "record")]
@@ -9,12 +11,11 @@ pub use addr::{
 };
 
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     provider::*,
 };
 use hirsel_core_net::{GrantRule, ResolveRule, RuleView, TlsRule, TlsTrust};
-use hirsel_rt_kernel::{installed::Installed, provider::*};
+use hirsel_rt_kernel::{Context, installed::Installed, provider::*};
 use std::ptr;
 
 #[repr(C)]
@@ -177,7 +178,7 @@ pub(crate) struct NetworkRequest {
     pub public: bool,
     pub direction: u8,
     pub os: &'static crate::os_net::Operations,
-    pub tls: *mut crate::host_file::TlsSessions,
+    pub tls: *mut host_file::TlsSessions,
     /// TLS SEND_PAIR already committed its entire input and is draining ciphertext.
     pub tls_send_pending: bool,
     /// RECV_BOUNDED's bound, which a served Net's call reports.
@@ -221,7 +222,7 @@ impl SocketTape {
         }
         // SAFETY: cleanup owns this half/whole object and pins Files through CLOSE.
         unsafe {
-            let sockets = &raw mut (*(*context).host_files).sockets;
+            let sockets = (*context).host_files;
             let mut request = Request {
                 operation: CLOSE,
                 mode: SOCKET_CLOSE | (key as u8 & 3),
@@ -372,7 +373,7 @@ unsafe fn address_op(
             lo,
             port,
         };
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let mut network = NetworkRequest {
             send_tail: ptr::null(),
             address,
@@ -476,7 +477,7 @@ impl OwnedNet {
         site: u64,
     ) -> Result<Routing, AddressOutcome> {
         unsafe {
-            let files = (*context).host_files;
+            let files = host_file::files(context);
             let served = served_socket(context, key);
             if served
                 .as_ref()
@@ -567,7 +568,7 @@ impl OwnedNet {
     ) -> AddressOutcome {
         unsafe {
             let op = (*this).request.operation;
-            let files = (*context).host_files;
+            let files = host_file::files(context);
             #[cfg(feature = "record")]
             let outcome = match (*files).net_tape {
                 Some(tape) if op == ACCEPT && _routing.taped => tape.carrier(outcome),
@@ -901,7 +902,7 @@ pub(crate) const RESET: Outcome = Outcome {
     kind: 0,
 };
 
-unsafe fn write_spent(files: *mut crate::host_file::Files, key: u64) -> bool {
+unsafe fn write_spent(files: *mut host_file::Files, key: u64) -> bool {
     unsafe {
         (*files)
             .tls_writes
@@ -913,7 +914,7 @@ unsafe fn write_spent(files: *mut crate::host_file::Files, key: u64) -> bool {
 /// Whether `key` is part of a TLS stream.
 unsafe fn tls_stream(context: *mut Context, key: u64) -> bool {
     unsafe {
-        (*(*context).host_files)
+        (*host_file::files(context))
             .tls_writes
             .contains_key(&(key & !3))
     }
@@ -922,12 +923,12 @@ unsafe fn tls_stream(context: *mut Context, key: u64) -> bool {
 /// A served Net's socket, half or listener: its port's provider.
 pub(crate) unsafe fn served_socket(context: *mut Context, key: u64) -> Option<Provider> {
     unsafe {
-        (*(*context).host_files)
+        (*host_file::files(context))
             .unix_served
             .get(&(key & !3))
             .copied()
             .or_else(|| {
-                (*(*context).host_files)
+                (*host_file::files(context))
                     .tcp_routes
                     .get(&(key & !3))
                     .map(|route| route.provider)
@@ -938,12 +939,12 @@ pub(crate) unsafe fn served_socket(context: *mut Context, key: u64) -> Option<Pr
 
 pub(crate) unsafe fn socket_provider(context: *mut Context, key: u64) -> Provider {
     unsafe {
-        (*(*context).host_files)
+        (*host_file::files(context))
             .tcp_routes
             .get(&(key & !3))
             .map(|route| route.provider)
             .or_else(|| {
-                (*(*context).host_files)
+                (*host_file::files(context))
                     .unix_served
                     .get(&(key & !3))
                     .copied()
@@ -970,7 +971,7 @@ pub unsafe extern "C" fn hirsel_core_host_send_secret(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let words = |b: &Buffer| -> &[u64] {
             if b.len == 0 {
                 &[]
@@ -981,10 +982,7 @@ pub unsafe extern "C" fn hirsel_core_host_send_secret(
         let (handles, mark_words) = (words(&*secrets), words(&*marks));
         if !hirsel_core_net::marks::well_formed(mark_words, (*wire).len, handles.len()) {
             // A fault of the program, as an out-of-bounds index (TLS-5).
-            crate::causes::record(
-                &mut *context,
-                crate::causes::Cause::new(crate::causes::BOUNDS, site),
-            );
+            hirsel_rt_kernel::causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
             return CANCELLED;
         }
         // A served Net's stream was verified by its server, so it never
@@ -1105,7 +1103,7 @@ pub unsafe extern "C" fn hirsel_core_host_send_secret(
 /// SEND_SECRET and SCRAM borrow this extension's shared prefix.
 pub(crate) unsafe fn send_sink(context: *mut Context, mut request: Request) -> Outcome {
     unsafe {
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let key = request.handle;
         let provider = socket_provider(context, key);
         // A served stream's results are the run's own: never taped (CAP-8).
@@ -1130,7 +1128,7 @@ pub(crate) unsafe fn send_sink(context: *mut Context, mut request: Request) -> O
     }
 }
 
-pub(crate) unsafe fn spend_write(files: *mut crate::host_file::Files, key: u64) {
+pub(crate) unsafe fn spend_write(files: *mut host_file::Files, key: u64) {
     unsafe { (*files).tls_writes.get_mut(&(key & !3)).unwrap().spent = true };
 }
 
@@ -1153,7 +1151,7 @@ pub unsafe extern "C" fn hirsel_core_socket_drop(context: *mut Context, key: u64
             crate::exec_runtime::drop_proc(context, key);
             return;
         }
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         crate::tls_server::decline(context, key);
         let served = served_socket(context, key);
         #[cfg(feature = "record")]

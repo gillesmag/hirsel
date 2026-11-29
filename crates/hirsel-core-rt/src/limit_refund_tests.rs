@@ -1,16 +1,13 @@
-use crate::{Context, block::Block};
-use hirsel_rt_kernel::funding::Funding;
-use hirsel_rt_kernel::limit::Capacity;
-use std::cell::Cell;
-use std::ptr::NonNull;
-use std::sync::atomic::Ordering;
+use crate::context;
+use hirsel_rt_kernel::{Context, block::Block, funding::Funding, limit::Capacity, object_abi};
+use std::{cell::Cell, ptr::NonNull, sync::atomic::Ordering};
 
 #[test]
 fn flow_charges_follow_their_record_through_bound_exit() {
     use crate::flow::{Reference, StageCharge, WireError};
 
     for finish in [false, true] {
-        let mut context = Context::new(16_000_064);
+        let mut context = context::new(16_000_064);
         let start = context.available();
         let mut flow = Reference::<u64>::default();
         let sink = flow.sink().unwrap();
@@ -40,7 +37,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
         assert_eq!(context.available(), start);
     }
 
-    let context = Context::new(16_000_063);
+    let context = context::new(16_000_063);
     let mut flow = Reference::<()>::default();
     let sink = flow.sink().unwrap();
     assert!(matches!(
@@ -56,7 +53,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
         state: 1024,
         item_steps: 1000,
     };
-    let too_small = Context::new(1423);
+    let too_small = context::new(1423);
     assert!(matches!(
         flow.stage(&too_small, sink, 1, large, |_, _, _| Ok(None)),
         Err(WireError::Refused(hirsel_rt_kernel::limit::Capacity {
@@ -84,7 +81,7 @@ fn flow_charges_follow_their_record_through_bound_exit() {
 fn flow_charges_key_slots_and_large_stage_state_at_the_exact_limit() {
     use crate::flow::{Reference, StageCharge};
 
-    let context = Context::new(16_000_064);
+    let context = context::new(16_000_064);
     let mut flow = Reference::<()>::default();
     let sink = flow.sink().unwrap();
     flow.port(&context, sink, 1_000_000, 0).unwrap();
@@ -92,7 +89,7 @@ fn flow_charges_key_slots_and_large_stage_state_at_the_exact_limit() {
     drop(flow);
     assert_eq!(context.available(), 16_000_064);
 
-    let context = Context::new(1424);
+    let context = context::new(1424);
     let mut flow = Reference::<()>::default();
     let sink = flow.sink().unwrap();
     let state = [0u64; 128];
@@ -126,7 +123,7 @@ impl Foreign {
 
 #[test]
 fn nested_limits_keep_their_charges_through_growth_and_exit() {
-    let mut context = Context::new(4096);
+    let mut context = context::new(4096);
     let mut blocks = Vec::new();
     for _ in 0..100 {
         context.limit_enter(context.available() - 1).unwrap();
@@ -156,7 +153,7 @@ fn nested_limits_keep_their_charges_through_growth_and_exit() {
 
 #[test]
 fn dirty_inbox_aggregates_bytes_and_zero_pins_among_many_clean_records() {
-    let context = Context::new(64);
+    let context = context::new(64);
     let clean: Vec<_> = (0..512)
         .map(|_| context.current.reserve(0).unwrap())
         .collect();
@@ -186,7 +183,7 @@ fn many_handed_over_limits_refund_only_at_the_recipient_event() {
     for owner in 1..=CHILDREN {
         let child = root.reserve(32).unwrap();
         child.task_owner(owner);
-        let context = Context::with_funding(child);
+        let context = context::with_funding(child, context::default_keys());
         early.push(Block::new(&context, Some(8), 8, 8).unwrap());
         late.push(Block::new(&context, Some(4), 4, 4).unwrap());
         children.push(context);
@@ -216,7 +213,7 @@ fn owner_inboxes_and_handover_preserve_the_next_owner_event() {
     let root = crate::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
-    let mut context = Context::with_funding(child);
+    let mut context = context::with_funding(child, context::default_keys());
     let pending = |owner| root.pending_for(owner);
     drop(Block::new(&context, Some(8), 8, 8).unwrap());
     assert!(!pending(0));
@@ -237,7 +234,7 @@ fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
     let root = crate::limit::Scheduler::root(64);
     let child = root.reserve(32).unwrap();
     child.task_owner(1);
-    let context = Context::with_funding(child);
+    let context = context::with_funding(child, context::default_keys());
     let pending = |owner| root.pending_for(owner);
     let foreign = Foreign(vec![Block::new(&context, Some(8), 8, 8).unwrap()]);
     std::thread::spawn(move || foreign.release())
@@ -300,11 +297,11 @@ fn returned_grant_storage_grows_from_the_finalizers_task_after_hand_back() {
         unsafe {
             let input = input.cast::<Input>().read();
             let q = hirsel_core_channel_new(context, 1, value::<NonNull<u8>>(8), 0);
-            hirsel_core_finalizer_begin(context, input.resource);
+            object_abi::hirsel_core_finalizer_begin(context, input.resource);
             let mut data = Block::new(&*context, Some(32), 32, 8).unwrap().into_raw();
             data.cast::<[u64; 4]>().write([0, 1, 2, 3]);
             assert!(hirsel_core_send(context, q.sender, (&raw mut data).cast(), 1).transferred);
-            hirsel_core_finalizer_end(context, input.resource);
+            object_abi::hirsel_core_finalizer_end(context, input.resource);
             let mut data = MaybeUninit::<NonNull<u8>>::uninit();
             assert!(
                 hirsel_core_receive(context, q.receiver, data.as_mut_ptr().cast(), 2).transferred
@@ -328,7 +325,7 @@ fn returned_grant_storage_grows_from_the_finalizers_task_after_hand_back() {
                 checkpoint();
             }
             drop(grown);
-            hirsel_core_resource_free(input.resource, 0);
+            object_abi::hirsel_core_resource_free(input.resource, 0);
             hirsel_core_sender_drop(q.sender);
             assert_eq!(hirsel_core_receiver_drop(context, q.receiver), 0);
             out.cast::<u64>().write(u64::from(paid));
@@ -340,7 +337,8 @@ fn returned_grant_storage_grows_from_the_finalizers_task_after_hand_back() {
         // SAFETY: P moves the sole resource into A, then joins A's plain result.
         unsafe {
             let resource =
-                NonNull::new(hirsel_core_resource_alloc(context, 1, 8, 0, 32).pointer).unwrap();
+                NonNull::new(object_abi::hirsel_core_resource_alloc(context, 1, 8, 0, 32).pointer)
+                    .unwrap();
             let mut input = Input {
                 resource,
                 parent_spends_first: input.cast::<bool>().read(),
@@ -411,7 +409,7 @@ fn handover_order(order: HandoverOrder) -> (u64, Vec<hirsel_rt_kernel::tasks::Ev
                     Some(8),
                     8,
                     8,
-                    crate::block::PLAIN,
+                    hirsel_rt_kernel::block::PLAIN,
                 )
                 .unwrap()
                 .into_raw();
@@ -625,8 +623,8 @@ fn reassignment_and_handover_move_exactly_the_moved_roots_queued_slots() {
     a.task_owner(1);
     let b = root.reserve(32).unwrap();
     b.task_owner(1);
-    let mut ca = Context::with_funding(a);
-    let mut cb = Context::with_funding(b);
+    let mut ca = context::with_funding(a, context::default_keys());
+    let mut cb = context::with_funding(b, context::default_keys());
     let id = |f: &Funding| f.slot_id();
     let (r0, ra, rb) = (id(&root), id(&ca.current), id(&cb.current));
     // c is queued before it joins a; d joins a before it is queued.
@@ -682,7 +680,7 @@ fn moving_a_middle_root_keeps_the_roots_queued_before_it() {
         .map(|_| {
             let f = root.reserve(32).unwrap();
             f.task_owner(1);
-            Context::with_funding(f)
+            context::with_funding(f, context::default_keys())
         })
         .collect();
     let id = |c: &Context| c.current.slot_id();
@@ -741,7 +739,7 @@ fn concurrent_foreign_posts_leave_exactly_the_kept_charges_outstanding() {
             settles.for_each(Block::refund_at_unit);
         }
     }
-    let mut context = Context::new(CAPACITY);
+    let mut context = context::new(CAPACITY);
     let mut kept = Vec::new();
     let mut kept_bytes = 0u64;
     let mut posts: Vec<Posts> = (0..POSTERS)

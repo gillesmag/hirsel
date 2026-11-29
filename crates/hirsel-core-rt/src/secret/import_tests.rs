@@ -1,4 +1,5 @@
 use super::*;
+use crate::{context, host_file};
 use hirsel_core_net::{ImportRefusal, ImportUse};
 
 #[test]
@@ -23,9 +24,9 @@ fn media_import_marks_follow_secret_aliases() {
         let first = slots.register(secret);
         let narrowed = slots.entry(first).secret.clone();
         let second = slots.push(narrowed, None);
-        let mut files = crate::host_file::Files::default();
-        let mut context = Context::new(u64::MAX);
-        context.host_files = &raw mut files;
+        let mut files = host_file::Files::default();
+        let mut context = context::new(u64::MAX);
+        context.host_files = files.handle();
         for (slot, spent) in [(second, false), (first, true)] {
             let query = crate::host_input::SecretImport {
                 secret: &slots.entry(slot).secret,

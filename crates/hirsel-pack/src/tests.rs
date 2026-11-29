@@ -184,7 +184,7 @@ unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
 
 /// Run `entry` as the root of a contained execution on its own worker.
 fn run(execution: &Execution, entry: process::Entry) -> Result<u8, EndReason> {
-    let config = process::Config {
+    let config = hirsel_rt_kernel::process::Config {
         launch: std::ptr::null(),
         describe_output: None,
         root_limit: 256 << 10,
@@ -310,7 +310,7 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
     let outside = a_sampled_stack_resolves_its_loaded_code_frames as *const () as u64;
     let pcs = [outside, code.text() as u64 + 2, 0, code.text() as u64];
     let mut out = Vec::new();
-    assert_eq!(code::frames(&pcs, &mut out), 2);
+    assert_eq!(hirsel_rt_kernel::code::frames(&pcs, &mut out), 2);
     let low = u64::from_le_bytes(digest[..8].try_into().unwrap());
     let high = u64::from_le_bytes(digest[8..16].try_into().unwrap());
     assert_eq!(out, [1, 2, low, high, 3, 0, low, high]);
@@ -329,7 +329,10 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
     other.admit(module.header.key(), hirsel_mod::digest(&bytes));
     let twin: Code<Root> = other.load(&bytes, &IDENTITY, true).unwrap();
     let mut out = Vec::new();
-    assert_eq!(code::frames(&[twin.text() as u64 + 2], &mut out), 1);
+    assert_eq!(
+        hirsel_rt_kernel::code::frames(&[twin.text() as u64 + 2], &mut out),
+        1
+    );
     assert_eq!(out, [0, 2, low, high]);
     let handles = (loader_handle(loader()), loader_handle(other));
     assert_eq!(
@@ -344,7 +347,7 @@ fn a_sampled_stack_resolves_its_loaded_code_frames() {
 /// `fn(ctx, site_ordinal, foreign_lit_ptr_or_null, foreign_lit_len)`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-struct RaiseEntry(unsafe extern "C" fn(*mut hirsel_core_rt::Context, u64, *const u8, u64));
+struct RaiseEntry(unsafe extern "C" fn(*mut hirsel_rt_kernel::Context, u64, *const u8, u64));
 // SAFETY: every L2 law module with this signature implements the C ABI above.
 unsafe impl Signature for RaiseEntry {
     const DIGEST: ContentHash = ContentHash([0x2b; 32]);
@@ -534,7 +537,7 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
 /// Even if an unrelated active slot changes before it raises, it must restore the
 /// captured `caller_site_owner` and never infer from the active slot or ordinal.
 unsafe fn shared_core_inheriting_helper(
-    ctx: *mut hirsel_core_rt::Context,
+    ctx: *mut hirsel_rt_kernel::Context,
     caller_site: u64,
     between: impl FnOnce(),
 ) {
@@ -543,9 +546,9 @@ unsafe fn shared_core_inheriting_helper(
         let saved_owner = (*ctx).site_owner;
         between();
         (*ctx).site_owner = saved_owner;
-        hirsel_core_rt::abi::hirsel_core_raise(
+        hirsel_rt_kernel::object_abi::hirsel_core_raise(
             ctx,
-            hirsel_core_rt::causes::Cause::new(hirsel_core_rt::causes::BOUNDS, caller_site),
+            hirsel_rt_kernel::cause::Cause::new(hirsel_rt_kernel::cause::BOUNDS, caller_site),
         );
     }
 }
@@ -559,12 +562,14 @@ unsafe fn shared_core_inheriting_helper(
 #[test]
 fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     use hirsel_core_layout::source_positions;
-    use hirsel_core_rt::{
-        Context,
-        abi::*,
-        abi_sites,
-        block::Block,
-        causes::{self, Cause, Causes},
+    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::Context;
+    use hirsel_rt_kernel::block::Block;
+    use hirsel_rt_kernel::cause::Cause;
+    use hirsel_rt_kernel::causes;
+    use hirsel_rt_kernel::causes::Causes;
+    use hirsel_rt_kernel::object_abi::{
+        hirsel_core_causes_take, hirsel_core_raise, hirsel_core_raise_string,
     };
 
     let _alone = alone();
@@ -603,8 +608,10 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     let code_b = load::<RaiseEntry>(&mod_b).unwrap();
     let text_a = code_a.text();
     let data_a_lit_ptr = (code_a.data() + 24) as *const u8;
-    let owner_a_ptr = code_a.cause_owner().unwrap() as *const causes::CauseData;
-    let owner_b_ptr = code_b.cause_owner().unwrap() as *const causes::CauseData;
+    let owner_a_ptr =
+        code_a.cause_owner().unwrap() as *const hirsel_rt_kernel::cause_data::CauseData;
+    let owner_b_ptr =
+        code_b.cause_owner().unwrap() as *const hirsel_rt_kernel::cause_data::CauseData;
     assert_ne!(owner_a_ptr, owner_b_ptr);
     assert!(loader.installed() > 0);
 
@@ -615,7 +622,7 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
 
     // Set up a task context with 5 prepaid cells (1 primary + 4 resources whose
     // finalizer cells let us build one multi-cause chain cleanly under zero payer room).
-    let mut ctx = Context::new(8192);
+    let mut ctx = hirsel_core_rt::context::new(8192);
     causes::task_start(&mut ctx).unwrap();
     let after_task_start = ctx.available();
 
@@ -691,7 +698,10 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     unsafe {
         causes::finalizer_begin(&mut ctx, resources[3]);
         ctx.site_owner = owner_b_ptr;
-        hirsel_core_raise(&mut ctx, Cause::new(causes::DIVISION, fin_site));
+        hirsel_core_raise(
+            &mut ctx,
+            Cause::new(hirsel_rt_kernel::cause::DIVISION, fin_site),
+        );
         causes::finalizer_end(&mut ctx, resources[3]);
         causes::resource_free(resources[3], 8);
     }
@@ -803,10 +813,10 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
 #[test]
 fn l2_cause_surviving_reuse_churn_100k() {
     use hirsel_core_layout::source_positions;
-    use hirsel_core_rt::{
+    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::object_abi::hirsel_core_causes_take;
+    use hirsel_rt_kernel::{
         Context,
-        abi::hirsel_core_causes_take,
-        abi_sites,
         causes::{self, Causes},
     };
 
@@ -832,7 +842,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
         })
         .collect();
 
-    let mut ctx = Context::new(4096);
+    let mut ctx = hirsel_core_rt::context::new(4096);
     causes::task_start(&mut ctx).unwrap();
     let baseline_avail = ctx.available();
 
@@ -858,7 +868,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
             reused_count += 1;
         }
         // Record a cause using `isolate` so the task keeps its primary cell across all 10^5 rounds.
-        let entered = unsafe { hirsel_core_rt::isolate::hirsel_core_isolate_enter(&mut ctx) };
+        let entered = unsafe { hirsel_rt_kernel::isolate::hirsel_core_isolate_enter(&mut ctx) };
         assert!(entered.entered);
         place
             .dispatch(&mut worker, 0, |f: RaiseEntry, _, _| {
@@ -867,7 +877,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
             })
             .unwrap()
             .unwrap();
-        let caught = unsafe { hirsel_core_rt::isolate::hirsel_core_isolate_catch(&mut ctx) };
+        let caught = unsafe { hirsel_rt_kernel::isolate::hirsel_core_isolate_catch(&mut ctx) };
         assert_eq!(caught.status, 0);
 
         drop((place, slot, code, image));

@@ -20,16 +20,20 @@
 //! returns its stack), EOF, and a cancellation after issue.
 
 use super::{FLAG, now, served, sleep_producer};
-use crate::Context;
-use crate::tasks::*;
-use hirsel_rt_kernel::provider::{
-    Buffer, IoError, Outcome, Provider, Request, STEP_DONE, STEP_PENDING, Step, WAIT_READY, Wait,
+use crate::{context, host_file, tasks::*};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{
+        Buffer, IoError, Outcome, Provider, Request, STEP_DONE, STEP_PENDING, Step, WAIT_READY,
+        Wait,
+    },
+    readiness::hirsel_core_ready,
+    tasks::*,
 };
-use hirsel_rt_kernel::readiness::hirsel_core_ready;
-use hirsel_rt_kernel::tasks::*;
-use std::ptr;
-use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use std::{
+    ptr,
+    sync::{Mutex, atomic::Ordering},
+};
 
 /// The client's socket key: its read half; `| 1` is the write half.
 const KEY: u64 = 0x40;
@@ -415,7 +419,7 @@ unsafe fn join(context: *mut Context, task: *mut Task, logged: bool) {
             log(format!("joined kind={}", joined.kind));
         }
         if joined.kind != 0 {
-            drop(crate::causes::Causes::from_raw(joined.causes));
+            drop(hirsel_rt_kernel::causes::Causes::from_raw(joined.causes));
         }
     }
 }
@@ -498,8 +502,8 @@ fn run_form(returnable: bool) -> (Vec<String>, Vec<usize>, Vec<usize>, u64) {
         0
     }
     let mut out = (Vec::new(), Vec::new(), 0u64);
-    let mut context = Context::new(1 << 20);
-    let mut files = crate::host_file::Files::default();
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
     files.tcp_routes.insert(
         KEY,
         crate::net::TcpRoute {
@@ -507,8 +511,8 @@ fn run_form(returnable: bool) -> (Vec<String>, Vec<usize>, Vec<usize>, u64) {
             origin: crate::net::TcpOrigin::Accepted,
         },
     );
-    context.host_files = &mut files;
-    crate::causes::task_start(&mut context).unwrap();
+    context.host_files = files.handle();
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let mut input = Root {
         returnable,
         out: &mut out,
@@ -675,7 +679,7 @@ mod receiving {
                 "the scribbler did not reuse the freed setup record"
             );
             std::ptr::write_bytes(block.as_ptr(), 0xEE, bytes);
-            crate::block::free_with(block, 0, Some(&*context));
+            hirsel_rt_kernel::block::free_with(block, 0, Some(&*context));
         }
     }
 
@@ -809,8 +813,8 @@ mod receiving {
         }
         LOG.lock().unwrap().clear();
         let mut parks = 0u64;
-        let mut context = Context::new(1 << 20);
-        crate::causes::task_start(&mut context).unwrap();
+        let mut context = context::new(1 << 20);
+        hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
         let mut input = Root {
             returnable,
             transfer,

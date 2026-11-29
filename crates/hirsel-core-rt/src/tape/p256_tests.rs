@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    host_file,
     host_ops::hirsel_core_host_io,
     provide::{hirsel_core_provide_random, random::hirsel_core_provide_random_tape},
     secret::{
@@ -58,7 +59,7 @@ fn dark_key_sign_replays() {
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 crate::tasks::attach_tape(tape.group());
-                let files = &mut *(*context).host_files;
+                let files = &mut *host_file::files(context);
                 files.secret_mac_tape = Some(tape.secret_mac());
                 let host = files.registry.grant(secret::MAC_PROVIDER, 0);
                 let mut point = [0; 65];

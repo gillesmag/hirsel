@@ -1,5 +1,7 @@
 //! The owner-driven CONC-14 reference. A merge sees FIFO positions, including
 //! the marks between items. Taking an item is the only operation that frees a slot.
+use crate::context;
+use hirsel_rt_kernel::cause;
 #[doc(hidden)]
 pub mod bench;
 mod native;
@@ -321,7 +323,7 @@ pub(crate) struct Reference<T, Q = VecDeque<Slot<T>>> {
     writers: Vec<usize>,
     stages: Vec<Stage<T>>,
     sealed: bool,
-    charges: Vec<crate::block::Block>,
+    charges: Vec<hirsel_rt_kernel::block::Block>,
 }
 
 impl<T, Q> Default for Reference<T, Q> {
@@ -350,8 +352,13 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         self.endpoints.get(&endpoint.0).copied().ok_or(Foreign)
     }
 
-    fn admit(&mut self, context: &crate::Context, charge: Option<u64>) -> Result<(), WireError> {
-        let debit = crate::block::Block::new(context, charge, 1, 8).map_err(WireError::Refused)?;
+    fn admit(
+        &mut self,
+        context: &hirsel_rt_kernel::Context,
+        charge: Option<u64>,
+    ) -> Result<(), WireError> {
+        let debit = hirsel_rt_kernel::block::Block::new(context, charge, 1, 8)
+            .map_err(WireError::Refused)?;
         self.charges.push(debit);
         Ok(())
     }
@@ -375,7 +382,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         to: Endpoint,
         cap: u32,
         size: usize,
-        context: &crate::Context,
+        context: &hirsel_rt_kernel::Context,
         charge: Option<u64>,
     ) -> Result<usize, WireError> {
         if self.sealed {
@@ -395,7 +402,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
     #[cfg(test)]
     pub fn port(
         &mut self,
-        context: &crate::Context,
+        context: &hirsel_rt_kernel::Context,
         to: Endpoint,
         cap: u32,
         item_size: u64,
@@ -405,7 +412,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
 
     pub fn port_with_size(
         &mut self,
-        context: &crate::Context,
+        context: &hirsel_rt_kernel::Context,
         to: Endpoint,
         cap: u32,
         item_size: u64,
@@ -420,18 +427,18 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
     #[cfg(test)]
     pub fn stage(
         &mut self,
-        context: &crate::Context,
+        context: &hirsel_rt_kernel::Context,
         to: Endpoint,
         cap: u32,
         charge: StageCharge,
-        body: impl FnMut(&mut crate::Context, u64, &T) -> Result<Option<T>, Halt> + 'static,
+        body: impl FnMut(&mut hirsel_rt_kernel::Context, u64, &T) -> Result<Option<T>, Halt> + 'static,
     ) -> Result<Endpoint, WireError> {
         self.stage_with_size(context, to, cap, charge, 0, || body)
     }
 
     pub fn stage_with_size<F>(
         &mut self,
-        context: &crate::Context,
+        context: &hirsel_rt_kernel::Context,
         to: Endpoint,
         cap: u32,
         charge: StageCharge,
@@ -439,7 +446,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         make: impl FnOnce() -> F,
     ) -> Result<Endpoint, WireError>
     where
-        F: FnMut(&mut crate::Context, u64, &T) -> Result<Option<T>, Halt> + 'static,
+        F: FnMut(&mut hirsel_rt_kernel::Context, u64, &T) -> Result<Option<T>, Halt> + 'static,
     {
         let total =
             hirsel_core_layout::charge::port(u64::from(cap), charge.output).and_then(|port| {
@@ -454,8 +461,10 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
             .item_steps
             .checked_sub(BESIDE_MIN_STEPS)
             .filter(|_| self.beside());
-        let mut stage = crate::tasks::private_flow_step(|| crate::Context::new(charge.working));
-        stage.primary = Some(crate::causes::Cell::startup(stage.payer()));
+        let mut stage = crate::tasks::private_flow_step(|| context::new(charge.working));
+        stage.primary = Some(hirsel_rt_kernel::causes::Cell::startup(unsafe {
+            stage.current.payer()
+        }));
         stage.run = context.run;
         crate::steps::copy(&mut stage, context);
         self.stages.push(Stage {
@@ -475,7 +484,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
                             .is_some_and(|at| crate::steps::remaining(&stage).unwrap() <= at);
                         crate::steps::hirsel_core_step_leave(&mut stage);
                         let result = match stage.causes.iter().next() {
-                            Some(cause) if cause.kind() == crate::causes::OUT_OF_TIME => {
+                            Some(cause) if cause.kind() == cause::OUT_OF_TIME => {
                                 Err(Halt::OutOfTime)
                             }
                             Some(_) => Err(Halt::Failed),

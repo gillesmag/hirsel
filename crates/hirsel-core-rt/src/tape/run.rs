@@ -1,5 +1,7 @@
 //! Run tapes are owned by process startup. Main receives only substitutes;
 //! Replay constructs its grants from the entry signature, with no host provider.
+use crate::host_file;
+use hirsel_rt_kernel::cause;
 pub(crate) mod identities;
 mod start;
 use hirsel_tape_format::launch::{read_launch, write_launch};
@@ -9,16 +11,17 @@ const PINNED_REPLAY: u64 = 3;
 
 use super::*;
 use crate::{
-    Context,
-    causes::{self, Cause},
     entry::{self, OsConfig},
-    process::{self, Config, Entry},
+    process::{self, Entry},
 };
 use hirsel_core_ids::launch::Metadata;
 use hirsel_rt_kernel::{
+    Context,
     abi_sites::SourceTable,
+    cause::Cause,
+    causes,
     entry::Grant,
-    process::{MainResult, View},
+    process::{Config, MainResult, View},
 };
 #[cfg(feature = "testing")]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -284,7 +287,7 @@ unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> En
                 (cause.kind(), text)
             })
             .collect::<Vec<_>>();
-        let kind = if items.first().is_some_and(|c| c.0 == causes::CANCELLED) {
+        let kind = if items.first().is_some_and(|c| c.0 == cause::CANCELLED) {
             END_CANCELLED
         } else {
             END_FAILED
@@ -379,7 +382,7 @@ unsafe extern "C" fn invoke(
         let replay_net_rules = (!startup.net_rules.is_empty())
             .then(|| crate::net::RulesStorage::new(startup.net_rules));
         let replay_env = startup.env.map(crate::env::Env::new);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         (*files).secret_mac_tape = Some(tape.secret_mac());
         let mut secret_grants = startup.secret_grants.into_iter();
         let mut cred_grants = startup.cred_grants.into_iter();
@@ -511,7 +514,7 @@ unsafe extern "C" fn invoke(
                             (*files).registry.grant_with_terminal(
                                 p,
                                 h,
-                                crate::host_file::Terminal::of(terminal),
+                                host_file::Terminal::of(terminal),
                             )
                         }
                     }

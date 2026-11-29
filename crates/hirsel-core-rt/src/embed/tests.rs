@@ -12,15 +12,17 @@ use super::{
     ws,
 };
 use crate::{
-    Context,
     entry::{DIR, FOREIGN, PROCESS},
-    process::Config,
     units::ledger::{Took, UnitCtx, conn::Client},
     units_lang::{ClientH, CrossSend},
 };
 use hirsel_core_ids::embed::{ABI_VERSION, manifest_fingerprint};
 use hirsel_core_layout::cross::{CLIENT, SEQ};
-use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
+use hirsel_rt_kernel::{
+    Context,
+    entry::Requirement,
+    process::{Config, MainResult},
+};
 use std::{
     ffi::c_void,
     mem::size_of,

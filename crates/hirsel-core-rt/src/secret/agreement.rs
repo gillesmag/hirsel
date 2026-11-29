@@ -1,11 +1,11 @@
 //! Registry verdicts are host inputs even if the agreement uses virtual keys.
 use super::MAC_PROVIDER;
-use crate::{Context, provider::*};
+use crate::provider::*;
 use hirsel_core_net::{
     agreement_registry::{RegistryVerdict, ShareTicket},
     tls_kdf::Side,
 };
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use zeroize::Zeroizing;
 
 pub(crate) const INVALID: u64 = 0;

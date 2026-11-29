@@ -1,4 +1,5 @@
 use super::*;
+use crate::context;
 
 #[test]
 fn equal_keys_take_lower_port_first_and_do_not_overtake_an_empty_lower_port() {
@@ -63,7 +64,7 @@ fn both_modes(mut law: impl FnMut()) {
 #[test]
 fn reference_closure_preserves_failure_key_and_credit() {
     both_modes(|| {
-        let ctx = crate::Context::new(64_000);
+        let ctx = context::new(64_000);
         let mut flow = Reference::<u64>::default();
         let sink = flow.sink().unwrap();
         let first = flow
@@ -144,7 +145,7 @@ fn coalescing_marks_preserves_the_failure_key_in_every_order() {
                     }),
             );
             script.install(|| {
-                let context = crate::Context::new(9000);
+                let context = context::new(9000);
                 let mut flow = Reference::<u64>::default();
                 let sink = flow.sink().unwrap();
                 let f = flow
@@ -213,7 +214,7 @@ fn four_items_through_three_stages_agree_in_every_order() {
                     .with_flow_prefix(UNTAPED, prefix.clone()),
             );
             script.install(|| {
-                let context = crate::Context::new(9000);
+                let context = context::new(9000);
                 let mut flow = Reference::<u64>::default();
                 let sink = flow.sink().unwrap();
                 let mut into = sink;
@@ -258,7 +259,7 @@ fn finish_reports_the_same_failure_before_or_after_advance_has_run_the_item() {
     for (mode, before_finish) in [(FlowMode::Eager, 1), (FlowMode::Lazy, 0)] {
         let script = Arc::new(ScheduleScript::new(0).with_flow_mode(mode));
         script.install(|| {
-            let context = crate::Context::new(900);
+            let context = context::new(900);
             let calls = Arc::new(AtomicUsize::new(0));
             let observed = Arc::clone(&calls);
             let mut flow = Reference::<u64>::default();

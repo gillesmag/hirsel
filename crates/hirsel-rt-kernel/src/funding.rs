@@ -28,24 +28,8 @@ mod drain;
 #[cfg(feature = "unit-check")]
 mod inspection;
 
-/// The scheduler and diagnostic owners that observe this funding domain.
-pub trait Operations: Sync {
-    fn refused(&self, requested: u64, available: u64) -> Capacity;
-    fn record_refund(&self, owner: u64, amount: u64);
-    fn poll_after_refund(&self);
-    #[cfg(feature = "record")]
-    fn before_commit(&self) {}
-    #[cfg(feature = "prof")]
-    fn slot(&self, _slot: usize, _available: u64) {}
-    #[cfg(feature = "prof")]
-    fn forward(&self, _original: usize, _winner: usize) {}
-    #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
-    fn sample(&self) {}
-    #[cfg(feature = "testing")]
-    fn bound_depth(&self) -> usize {
-        0
-    }
-}
+mod operations;
+pub use operations::Operations;
 
 #[derive(Clone, Copy)]
 struct Live {
@@ -424,6 +408,11 @@ pub struct Funding {
     payer: Cell<Payer>,
 }
 impl Funding {
+    pub fn new_root(&self, capacity: u64) -> Self {
+        // SAFETY: the new table uses the active scheduler of this funding domain.
+        unsafe { Self::root(capacity, self.payer.get().domain().operations) }
+    }
+
     /// # Safety
     /// The caller keeps the slot pinned by a live handle or charge through
     /// every use of this copy, including after any handover.

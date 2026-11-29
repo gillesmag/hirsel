@@ -7,9 +7,10 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{FuncId, address::Group, release_recipe::Role};
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_core_rt::{
-    Context, process,
+    process,
     run_stop::{Execution, run_contained_worker},
 };
+use hirsel_rt_kernel::Context;
 use std::{
     collections::BTreeMap,
     fs,
@@ -601,7 +602,7 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
 fn run_u64<F: FnOnce(*mut Context) -> u8>(body: F) -> u8 {
     unsafe extern "C" fn call<F: FnOnce(*mut Context) -> u8>(
         ctx: *mut Context,
-        config: *const process::Config,
+        config: *const hirsel_rt_kernel::process::Config,
         _: *mut hirsel_rt_kernel::process::MainResult,
     ) -> u8 {
         // SAFETY: config is the live config below and state points to its closure.
@@ -609,7 +610,7 @@ fn run_u64<F: FnOnce(*mut Context) -> u8>(body: F) -> u8 {
     }
     unsafe extern "C" fn silent(_: *mut u8, _: *const u8, _: usize) {}
     let mut body = Some(body);
-    let config = process::Config {
+    let config = hirsel_rt_kernel::process::Config {
         launch: std::ptr::null(),
         describe_output: None,
         root_limit: 1 << 20,

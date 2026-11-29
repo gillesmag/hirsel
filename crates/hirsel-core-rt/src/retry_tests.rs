@@ -1,11 +1,15 @@
 //! The M1 ready/gate handshake: Full offers a peer turn but never cancellation.
-use crate::schedule_script::{ScheduleScript, UNTAPED};
-use crate::{Context, causes, channel::*, tasks::*};
-use hirsel_rt_kernel::tasks::*;
-use std::sync::Arc;
+use crate::{
+    channel::*,
+    context,
+    schedule_script::{ScheduleScript, UNTAPED},
+    tasks::*,
+};
+use hirsel_rt_kernel::{Context, cause, causes, object_abi, tasks::*};
 use std::{
     process::Stdio,
     ptr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -96,12 +100,13 @@ unsafe extern "C" fn child(ctx: *mut Context, _: *mut u8, input: *mut u8) -> u8 
     unsafe {
         let input = input.cast::<Input>().read();
         if (*input.trace).kind == 4 {
-            let block = crate::block::Block::new(&*ctx, Some(800), 800, 8).unwrap();
+            let block = hirsel_rt_kernel::block::Block::new(&*ctx, Some(800), 800, 8).unwrap();
             (*input.trace).allocation = block.into_raw().as_ptr();
         }
         if (*input.trace).kind == 5 {
             for (slot, bytes) in (*input.trace).boxes.iter_mut().zip(BOX_BYTES) {
-                let block = crate::block::Block::new(&*ctx, Some(bytes), bytes as usize, 8);
+                let block =
+                    hirsel_rt_kernel::block::Block::new(&*ctx, Some(bytes), bytes as usize, 8);
                 *slot = block.unwrap().into_raw().as_ptr();
             }
         }
@@ -111,7 +116,7 @@ unsafe extern "C" fn child(ctx: *mut Context, _: *mut u8, input: *mut u8) -> u8 
         (*input.trace).child_started = true;
         if (*input.trace).kind == 4 {
             loop {
-                match crate::block::Block::new(&*ctx, Some(800), 800, 8) {
+                match hirsel_rt_kernel::block::Block::new(&*ctx, Some(800), 800, 8) {
                     Ok(block) => {
                         drop(block);
                         break;
@@ -235,14 +240,14 @@ unsafe extern "C" fn root(ctx: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
         if (*trace).kind == 4 {
             // Foreign drop queues the refund to the child; it is not visible
             // until a later semantic event owned by the child.
-            crate::abi::hirsel_core_free(ptr::NonNull::new((*trace).allocation).unwrap(), 800);
+            object_abi::hirsel_core_free(ptr::NonNull::new((*trace).allocation).unwrap(), 800);
         } else if (*trace).kind == 5 {
             // The parent drops a Job the child built: the glue frees its boxes
             // in the recipe's field order, each refund an event (MEM-20).
             for field in job_cleanup() {
                 let i = field as usize;
                 let block = ptr::NonNull::new((*trace).boxes[i]).unwrap();
-                crate::abi::hirsel_core_free(block, BOX_BYTES[i]);
+                object_abi::hirsel_core_free(block, BOX_BYTES[i]);
             }
             (*trace).freed = true;
         } else {
@@ -266,7 +271,7 @@ unsafe extern "C" fn root(ctx: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
             if (*trace).kind >= 4 {
                 vec![]
             } else {
-                vec![(causes::CANCELLED, 77)]
+                vec![(cause::CANCELLED, 77)]
             }
         );
         drop(causes);
@@ -288,7 +293,7 @@ fn execute(kind: u8, replay: Option<Vec<(usize, usize)>>, recording: bool) -> Tr
             script.with_schedule_prefix(UNTAPED, prefix.iter().map(|&(_, index)| index).collect());
     }
     let script = Arc::new(script);
-    let mut context = Context::new(8192);
+    let mut context = context::new(8192);
     causes::task_start(&mut context).unwrap();
     let mut pointer = &mut trace as *mut Trace;
     // SAFETY: trace is pinned outside fiber storage through completion and replay.

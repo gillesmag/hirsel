@@ -1,11 +1,7 @@
 //! Process entry. The generated entry thunk runs main and all its cleanup before
 //! returning a MainResult. Only this boundary turns an outcome into an exit code.
-use crate::{
-    Context,
-    causes::{self, Cause},
-};
-use hirsel_rt_kernel::process::stop;
-use hirsel_rt_kernel::provider::Provider;
+use crate::{context, host_file};
+use hirsel_rt_kernel::{Context, cause::Cause, causes, process::stop, provider::Provider};
 
 use hirsel_rt_kernel::process::{MainResult, View};
 
@@ -60,31 +56,7 @@ pub unsafe extern "C" fn hirsel_core_main_error(
     }
 }
 pub type Entry = unsafe extern "C" fn(*mut Context, *const Config, *mut MainResult) -> u8;
-/// Host configuration and grant operands, all pinned for the run. Missing
-/// required grants are refused by the named OS entry before calling run (CAP-4).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Config {
-    pub root_limit: u64,
-    pub args: *const hirsel_rt_kernel::provider::Buffer,
-    pub args_len: usize,
-    pub grants: *const u64,
-    pub grants_len: usize,
-    pub provider: *const Provider,
-    pub state: *mut u8,
-    pub diagnostic: unsafe extern "C" fn(*mut u8, *const u8, usize),
-    /// Source binder formats the cause and rebound site as one line, without a
-    /// newline. Its immutable view lives through diagnostic. Null uses tag/site.
-    pub describe: Option<unsafe extern "C" fn(*mut u8, *const Cause) -> View>,
-    pub scheduler: hirsel_rt_kernel::tasks::SchedulerProvider,
-    pub stop_fd: i32,
-    pub capabilities: *const hirsel_rt_kernel::entry::Grant,
-    pub capabilities_len: usize,
-    pub close_grants: Option<unsafe extern "C" fn(*mut u8)>,
-    /// Immutable metadata pinned by the launch owner, never a per-session lookup.
-    pub launch: *const hirsel_core_ids::launch::Metadata,
-    pub describe_output: Option<unsafe extern "C" fn(*mut u8, *const u8, usize) -> bool>,
-}
+use hirsel_rt_kernel::process::Config;
 
 pub const NOT_STARTED: u8 = 103;
 
@@ -96,7 +68,7 @@ pub unsafe extern "C" fn hirsel_core_launch_handle(context: *mut Context, field:
     #[cfg(feature = "record")]
     {
         // SAFETY: the run pins Files, and its one worker serializes handle transfers.
-        let managed = unsafe { &mut (*(*context).host_files).managed_control };
+        let managed = unsafe { &mut (*host_file::files(context)).managed_control };
         if managed.1 != 0 {
             return match field {
                 0 => std::mem::take(&mut managed.0),
@@ -113,7 +85,7 @@ pub unsafe extern "C" fn hirsel_core_launch_handle(context: *mut Context, field:
             let control = host.control.lock().unwrap().take();
             control
                 .and_then(|fd| unsafe {
-                    crate::os_net::adopt_socket(&raw mut (*(*context).host_files).sockets, fd).ok()
+                    crate::os_net::adopt_socket((*context).host_files, fd).ok()
                 })
                 .unwrap_or(0)
         }
@@ -353,12 +325,12 @@ unsafe fn with_foreign(
     .map(|launch| launch.foreign)
     .unwrap_or_default();
     let state = crate::foreign::Run::new(waits, settings)?;
-    context.foreign = &raw const state;
+    context.foreign = std::ptr::from_ref(&state).cast();
     let result = main(context);
     if result.is_ok() {
         // SAFETY: the main runner has joined the tasks and delivered their calls.
         unsafe {
-            crate::foreign::contained::end_task(context);
+            hirsel_rt_kernel::foreign::contained::end_task(context);
             state.finish(context);
         }
     }
@@ -498,22 +470,22 @@ unsafe fn run_config_inner(
         let _pipe_policy = (!crate::run_stop::is_contained()).then(PipePolicy::enter);
         #[cfg(feature = "prof")]
         let _worker_profile = crate::prof::Worker::enter();
-        let mut context = Context::with_unit_heap(config.root_limit);
+        let mut context =
+            context::with_unit_heap(config.root_limit, hirsel_rt_kernel::map_keys(&key));
         #[cfg(feature = "testing")]
         if meter_output.is_some() {
             let inject = std::env::var("HIRSEL_TEST_METER_LIMIT")
                 .ok()
                 .map(|limit| limit.parse().expect("a test step limit"));
-            context.step_observation = Some(crate::steps::Observation::new(inject));
+            context.step_observation = Some(hirsel_rt_kernel::steps::Observation::new(inject));
         }
         #[cfg(feature = "prof")]
         crate::mem_prof::root(context.limit_record().addr(), context.available());
         context.run = config;
-        context.set_map_keys(crate::map_keys(&key));
         #[cfg(feature = "charge-observation")]
         let _observation = crate::peak::Run::start(&context);
-        let mut files = crate::host_file::Files::default();
-        context.host_files = &mut files;
+        let mut files = host_file::Files::default();
+        context.host_files = files.handle();
         if let Err(capacity) = causes::task_start(&mut context) {
             diagnostic(
                 config,
@@ -623,7 +595,11 @@ unsafe fn run_config_inner(
             meter_output
                 .zip(context.step_observation.as_ref())
                 .map(|(path, observation)| {
-                    (path, observation.report(&context), context.current.clone())
+                    (
+                        path,
+                        observation.report(context.steps),
+                        context.current.clone(),
+                    )
                 });
         drop(context);
         if let Some(close) = config.close_grants {
@@ -663,7 +639,7 @@ pub unsafe extern "C" fn hirsel_core_root_limit(context: *const Context) -> u64 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_args_len(context: *const Context, args: u64) -> u64 {
     // SAFETY: the run owns immutable argument descriptors.
-    unsafe { crate::host_file::args(context, args).len() as u64 }
+    unsafe { host_file::args(context, args).len() as u64 }
 }
 /// # Safety
 /// Same as args_len. Index is user input and is checked before address arithmetic.
@@ -675,7 +651,7 @@ pub unsafe extern "C" fn hirsel_core_args_get(
 ) -> *const hirsel_rt_kernel::provider::Buffer {
     // SAFETY: the run pins the vector; only a checked index reads it.
     unsafe {
-        crate::host_file::args(context, args)
+        host_file::args(context, args)
             .get(index as usize)
             .map_or(std::ptr::null(), |b| b as *const _)
     }

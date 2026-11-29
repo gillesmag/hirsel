@@ -1,7 +1,10 @@
 use super::*;
-use crate::schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary};
-use crate::tasks::{self, hirsel_core_check_cancel, run_root};
-use hirsel_rt_kernel::tasks::SchedulerProvider;
+use crate::{
+    context,
+    schedule_script::{FlowStep, PausePoint, ScheduleScript, StepBoundary},
+    tasks::{self, hirsel_core_check_cancel, run_root},
+};
+use hirsel_rt_kernel::{cause, tasks::SchedulerProvider};
 use std::{
     ptr,
     sync::{Arc, Condvar, Mutex},
@@ -241,7 +244,7 @@ fn owner_cuts_keep_the_flow_laws_and_refund_on_cancel() {
                 assert_eq!(unsafe { hirsel_core_check_cancel(context, 2) }, 1);
                 assert_eq!(
                     unsafe { (*context).causes.iter().next().unwrap().kind() },
-                    causes::CANCELLED
+                    cause::CANCELLED
                 );
                 return 0;
             }
@@ -257,7 +260,7 @@ fn owner_cuts_keep_the_flow_laws_and_refund_on_cancel() {
         Law::CancelFinish,
         Law::CancelDrop,
     ] {
-        let mut context = Context::new(1 << 20);
+        let mut context = context::new(1 << 20);
         causes::task_start(&mut context).unwrap();
         let mut law = law;
         Arc::new(ScheduleScript::new(0)).install(|| unsafe {

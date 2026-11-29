@@ -2,7 +2,10 @@
 //! unit, the helper on its own scheduler, exchanging items with clients.
 //! A round trip is a request from the root and the helper's answer.
 use super::*;
-use crate::tasks::{Join, ValueLayout, run_root};
+use crate::{
+    context,
+    tasks::{Join, ValueLayout, run_root},
+};
 use hirsel_rt_kernel::tasks::SchedulerProvider;
 
 /// `{ v: u64, back: Client[Item] }`, the back client possibly null.
@@ -148,7 +151,7 @@ unsafe extern "C" fn root(c: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
 /// timed nanoseconds. Every byte the run admitted must be back at its end.
 pub fn run(rounds: u64) -> [u64; 2] {
     ROUNDS.store(rounds, std::sync::atomic::Ordering::Relaxed);
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut out = [0u64; 2];

@@ -1,10 +1,14 @@
 //! A KeyShare carries its registry ticket until drop or the constructor's verdict.
 use super::*;
-use crate::provider::{CANCELLED, MEDIA_KEY_SHARE};
+use crate::{
+    host_file,
+    provider::{CANCELLED, MEDIA_KEY_SHARE},
+};
 use hirsel_core_net::{
     agreement_registry::ShareTicket,
     key_agreement::{Group, KeyShare},
 };
+use hirsel_rt_kernel::cause;
 
 pub(crate) struct Share {
     pub(crate) key: Option<KeyShare>,
@@ -78,12 +82,12 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
         if spare < group.public_len() {
             return key::key_capacity(group.public_len(), spare);
         }
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         const BYTES: u64 = 64;
         if let Err(refused) = payer.admit(Some(BYTES)) {
             return key::key_capacity(BYTES as usize, refused.available as usize);
         }
-        let grants = (*(*context).host_files).registry.run_grants();
+        let grants = (*host_file::files(context)).registry.run_grants();
         let charge = crate::media::run_state(grants)
             .charges
             .track(Charge(payer, BYTES), crate::media::KEY_OBJECT);
@@ -115,8 +119,9 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
                 Ok(key) => Some(key),
                 Err(()) => {
                     drop(charge);
-                    use crate::causes::{self, Cause};
-                    causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+                    use hirsel_rt_kernel::cause::Cause;
+                    use hirsel_rt_kernel::causes;
+                    causes::record(&mut *context, Cause::new(cause::BOUNDS, site));
                     return CANCELLED;
                 }
             };

@@ -1,6 +1,4 @@
-use crate::Context;
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::limit::Capacity;
+use hirsel_rt_kernel::{Context, funding::Payer, limit::Capacity};
 
 /// Bytes admitted from `payer` and held for the unit runtime; the limit
 /// record stays live while they are outstanding. Dropping a part refunds it
@@ -12,7 +10,7 @@ pub(super) struct Held {
 
 impl Held {
     pub(super) fn admit(context: &Context, bytes: u64) -> Result<Self, Capacity> {
-        let payer = context.payer();
+        let payer = unsafe { context.current.payer() };
         payer.admit(Some(bytes))?;
         Ok(Held { payer, bytes })
     }

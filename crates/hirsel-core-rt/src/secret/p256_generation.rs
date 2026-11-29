@@ -3,6 +3,7 @@
 use super::{key::*, *};
 use crate::provider::{CANCELLED, MEDIA_P256_KEY};
 use hirsel_core_net::p256_key::{self, DOCUMENT_LEN, PUBLIC_LEN};
+use hirsel_rt_kernel::cause;
 
 pub(crate) struct Generation {
     pub(crate) random: u64,
@@ -72,7 +73,7 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
         if spare < PUBLIC_LEN {
             return key_capacity(PUBLIC_LEN, spare);
         }
-        let charge = match admit((*context).payer(), &[], DOCUMENT_LEN as u64) {
+        let charge = match admit((*context).current.payer(), &[], DOCUMENT_LEN as u64) {
             Ok(value) => value,
             Err(error) => return key_capacity(error.value as usize, error.written as usize),
         };
@@ -88,8 +89,9 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
             );
             let Ok(document) = document else {
                 drop(charge);
-                use crate::causes::{self, Cause};
-                causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+                use hirsel_rt_kernel::cause::Cause;
+                use hirsel_rt_kernel::causes;
+                causes::record(&mut *context, Cause::new(cause::BOUNDS, site));
                 return CANCELLED;
             };
             let result = store_sealed(context, policy, Some(secret_bytes(document)), charge, None);

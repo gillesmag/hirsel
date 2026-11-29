@@ -3,7 +3,7 @@ use super::{
     Head, Operand, Origin, Payment, Resource, Slot, hold,
     schedule::{Mask, Opener, Schedule, Sealer},
 };
-use crate::secret::key_share::Share;
+use crate::{context, secret::key_share::Share};
 use hirsel_core_net::{
     SframeDirection,
     packet_nonce::{NonceFormat, ReceiverNonce, SenderCounter},
@@ -242,10 +242,7 @@ impl Resource for Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Context,
-        media::{Charges, KEY_OBJECT, schedule::admit},
-    };
+    use crate::media::{Charges, KEY_OBJECT, schedule::admit};
     use hirsel_core_net::{
         ImportUse,
         packet_epoch::{CIPHER_CHARGE, DOMAIN_CHARGE, SCHEDULE_CHARGE},
@@ -255,13 +252,14 @@ mod tests {
         srtp_cipher::SrtpProfile,
         tls_kdf::Side,
     };
+    use hirsel_rt_kernel::Context;
     use hirsel_tape_format::Value;
     use std::sync::Arc;
 
     // docs/recording.md fixes the Schedule layout and the packet space case order.
     #[test]
     fn schedule_snapshot_preserves_space_tags_and_retirement_bits() {
-        let context = Context::new(4096);
+        let context = context::new(4096);
         let charges = Arc::new(Charges::default());
         let pay = |bytes| charges.track(admit(&context, bytes).unwrap(), KEY_OBJECT);
         let check = |state, profile, side, tail: &[u8]| {

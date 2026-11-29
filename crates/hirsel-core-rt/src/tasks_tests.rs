@@ -1,20 +1,16 @@
-use crate::{Context, abi::*, block::Block, causes, channel::*, tasks::*};
+use crate::{abi::*, channel::*, context, tasks::*};
 use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
+use hirsel_rt_kernel::{
+    Context,
+    block::Block,
+    cause::{self, CANCELLED},
+    causes,
+    object_abi::*,
+};
 use std::ptr;
-pub(crate) fn value<T>(logical: u64) -> ValueLayout {
-    ValueLayout {
-        bytes: size_of::<T>(),
-        align: align_of::<T>(),
-        logical,
-        clean: None,
-    }
-}
-pub(crate) fn layout<X, R>(result: u64) -> TaskLayout {
-    TaskLayout {
-        input: value::<X>(0),
-        result: value::<R>(result),
-    }
-}
+#[path = "task_test_layout.rs"]
+mod task_layout;
+pub(crate) use task_layout::{layout, value};
 unsafe extern "C" fn collect_event(state: *mut u8, event: Event) {
     // SAFETY: the run pins this vector and serializes every event callback.
     unsafe { (&mut *state.cast::<Vec<Event>>()).push(event) };
@@ -22,7 +18,7 @@ unsafe extern "C" fn collect_event(state: *mut u8, event: Event) {
 
 pub(crate) fn run<X: Copy>(body: Body, mut input: X) -> (u64, Vec<Event>) {
     let mut events = Vec::<Event>::new();
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let available = context.available();
     let mut result = 0u64;
@@ -141,14 +137,14 @@ fn vacant_slot_hits_and_misses_preserve_charges_events_and_refusal_site() {
             assert_eq!((*context).available(), before);
             causes::record(
                 &mut *context,
-                causes::Cause::new(causes::CAPACITY, REFUSAL_SITE),
+                cause::Cause::new(cause::CAPACITY, REFUSAL_SITE),
             );
         }
         1
     }
 
     fn execute(mut warm: bool) -> (u64, Vec<Event>) {
-        let mut context = Context::new(1024);
+        let mut context = context::new(1024);
         causes::task_start(&mut context).unwrap();
         let available = context.available();
         let mut events = Vec::new();
@@ -171,7 +167,7 @@ fn vacant_slot_hits_and_misses_preserve_charges_events_and_refusal_site() {
         assert_eq!(failed, 1);
         assert_eq!(context.available(), available);
         let cause = context.causes.iter().next().unwrap();
-        assert_eq!(cause.kind(), causes::CAPACITY);
+        assert_eq!(cause.kind(), cause::CAPACITY);
         (cause.site, events)
     }
 
@@ -355,7 +351,7 @@ unsafe extern "C" fn cancelled(context: *mut Context, _: *mut u8, input: *mut u8
             1
         );
         hirsel_core_finalizer_begin(context, ptr::NonNull::new(resource).unwrap());
-        hirsel_core_raise(context, causes::Cause::new(causes::OVERFLOW, 32));
+        hirsel_core_raise(context, cause::Cause::new(cause::OVERFLOW, 32));
         hirsel_core_finalizer_end(context, ptr::NonNull::new(resource).unwrap());
         hirsel_core_resource_free(ptr::NonNull::new(resource).unwrap(), 0);
         hirsel_core_receiver_drop(context, rx);
@@ -387,7 +383,7 @@ unsafe extern "C" fn cancelled_join(context: *mut Context, destination: *mut u8,
         assert_eq!((join.kind, join.status), (2, 0));
         let chain = causes::Causes::from_raw(join.causes);
         let seen: Vec<_> = chain.iter().map(|c| (c.kind(), c.site)).collect();
-        assert_eq!(seen, [(causes::CANCELLED, 31), (causes::OVERFLOW, 32)]);
+        assert_eq!(seen, [(cause::CANCELLED, 31), (cause::OVERFLOW, 32)]);
         drop(chain);
         assert_eq!((*context).current.attempts(), 0);
         hirsel_core_sender_drop(c.sender);
@@ -439,7 +435,7 @@ unsafe extern "C" fn clean_resource(
     context: *mut Context,
     value: *mut u8,
     _: *mut u64,
-    list: *mut crate::counted::Worklist,
+    list: *mut hirsel_rt_kernel::counted::Worklist,
 ) -> bool {
     // SAFETY: the drain transfers the value as `drop_resource` expects.
     unsafe {
@@ -455,7 +451,7 @@ unsafe extern "C" fn drop_resource(context: *mut Context, value: *mut u8) -> u8 
         let value = value.cast::<Resource>().read();
         let resource = ptr::NonNull::new(value.pointer).unwrap();
         hirsel_core_finalizer_begin(context, resource);
-        hirsel_core_raise(context, causes::Cause::fail(Default::default(), value.site));
+        hirsel_core_raise(context, cause::Cause::fail(Default::default(), value.site));
         hirsel_core_finalizer_end(context, resource);
         hirsel_core_resource_free(resource, 0);
     }
@@ -463,7 +459,7 @@ unsafe extern "C" fn drop_resource(context: *mut Context, value: *mut u8) -> u8 
 }
 #[test]
 fn try_send_returns_owner_and_receiver_cleans_reverse_fifo_despite_failures() {
-    let mut context = Context::new(1024);
+    let mut context = context::new(1024);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     // SAFETY: this fixture owns all resource/queue handles; drops consume each once.
@@ -518,7 +514,7 @@ fn try_send_returns_owner_and_receiver_cleans_reverse_fifo_despite_failures() {
 #[test]
 fn zero_channel_capacity_is_bounds_and_huge_charge_refuses_before_publication() {
     for capacity in [0, u64::MAX] {
-        let mut context = Context::new(1024);
+        let mut context = context::new(1024);
         causes::task_start(&mut context).unwrap();
         let before = context.available();
         // SAFETY: live fixture context and compiler-produced scalar layout.
@@ -526,7 +522,7 @@ fn zero_channel_capacity_is_bounds_and_huge_charge_refuses_before_publication() 
         assert!(c.sender.is_null() && c.receiver.is_null());
         assert_eq!(c.status, u8::from(capacity == 0));
         if capacity == 0 {
-            assert_eq!(context.causes.iter().next().unwrap().kind(), causes::BOUNDS);
+            assert_eq!(context.causes.iter().next().unwrap().kind(), cause::BOUNDS);
         } else {
             assert_eq!(c.available, before);
             assert_eq!(context.available(), before);
@@ -695,12 +691,12 @@ fn cancelled_joiner_retains_handle_for_shielded_abandonment() {
                     .iter()
                     .map(|c| (c.kind(), c.site))
                     .collect::<Vec<_>>(),
-                [(causes::CANCELLED, 51)]
+                [(CANCELLED, 51)]
             );
         }
         1
     }
-    let mut context = Context::new(1024);
+    let mut context = context::new(1024);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut unit = 0u8;
@@ -721,7 +717,7 @@ fn cancelled_joiner_retains_handle_for_shielded_abandonment() {
         let chain = causes::Causes::from_raw(hirsel_core_causes_take(&mut context));
         assert_eq!(
             chain.iter().map(|c| (c.kind(), c.site)).collect::<Vec<_>>(),
-            [(causes::CANCELLED, 51)]
+            [(cause::CANCELLED, 51)]
         );
         drop(chain);
     }
@@ -758,7 +754,7 @@ fn abandoning_successful_resource_result_propagates_its_finalizer_failure() {
             hirsel_core_task_drop(context, child.task)
         }
     }
-    let mut context = Context::new(2048);
+    let mut context = context::new(2048);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut unit = 0u8;
@@ -779,7 +775,7 @@ fn abandoning_successful_resource_result_propagates_its_finalizer_failure() {
         let chain = causes::Causes::from_raw(hirsel_core_causes_take(&mut context));
         assert_eq!(
             chain.iter().map(|c| (c.kind(), c.site)).collect::<Vec<_>>(),
-            [(causes::FAIL, 61)]
+            [(cause::FAIL, 61)]
         );
         drop(chain);
     }
@@ -890,7 +886,7 @@ fn inline_arc_count_operations_publish_the_same_events_as_runtime_entries() {
             if (*context).events != 0 {
                 hirsel_core_arc_released(context, last);
             }
-            crate::block::free(node, 16);
+            hirsel_rt_kernel::block::free(node, 16);
             out.cast::<u64>().write(u64::from(unique && last));
         }
         0
@@ -930,7 +926,7 @@ fn a_quiet_arc_event_delivers_a_refund_published_while_its_task_runs() {
             let node = Node(node);
             std::thread::spawn(move || {
                 let node = node;
-                let mut foreign = Context::new(0);
+                let mut foreign = context::new(0);
                 crate::counted_tests::release_leaf(&mut foreign, node.0, true);
             })
             .join()
@@ -947,7 +943,7 @@ fn a_quiet_arc_event_delivers_a_refund_published_while_its_task_runs() {
         }
         0
     }
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let mut result = 0u64;
     // SAFETY: root has unit input and an exclusive initialized u64 destination.
@@ -1014,7 +1010,7 @@ fn scheduled_arc_hooks_also_run_without_a_sink_and_in_children() {
         0
     }
     ARC_HOOK_CALLS.set(0);
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let mut result = 0u64;
     // SAFETY: root has unit input and an exclusive initialized u64 destination.

@@ -1,6 +1,9 @@
 //! CONC-8/10/11 and FAIL-3 at the scheduler/custody boundary.
 use super::*;
-use crate::schedule_script::{ScheduleScript, UNTAPED};
+use crate::{
+    context,
+    schedule_script::{ScheduleScript, UNTAPED},
+};
 use std::sync::Arc;
 #[derive(Default)]
 struct Trace {
@@ -21,7 +24,7 @@ fn recorded(body: Body, replay: Option<Vec<(usize, usize)>>) -> (u64, Trace) {
             script.with_schedule_prefix(UNTAPED, prefix.iter().map(|&(_, index)| index).collect());
     }
     let script = Arc::new(script);
-    let mut context = Context::new(4096);
+    let mut context = context::new(4096);
     causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut output = 0u64;
@@ -72,7 +75,7 @@ unsafe extern "C" fn clean_result(
     context: *mut Context,
     value: *mut u8,
     _: *mut u64,
-    list: *mut crate::counted::Worklist,
+    list: *mut hirsel_rt_kernel::counted::Worklist,
 ) -> bool {
     // SAFETY: the drain transfers the value as `result_drop` expects.
     unsafe {
@@ -227,7 +230,7 @@ fn conc8_aligned_result_survives_another_spawn_during_cleanup() {
         context: *mut Context,
         result: *mut u8,
         _: *mut u64,
-        _: *mut crate::counted::Worklist,
+        _: *mut hirsel_rt_kernel::counted::Worklist,
     ) -> bool {
         spawn_join(context, 73);
         // SAFETY: the abandoning task owns this result until cleanup completes.

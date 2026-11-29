@@ -1,7 +1,8 @@
 //! A transfer's moved task input (`hirsel_core_transfer`): where a task's
 //! body reads its job once a transfer has handed the task to a new root.
 
-use super::{Body, Context, returnable_waits, zero_block};
+use super::{Body, returnable_waits, zero_block};
+use hirsel_rt_kernel::Context;
 use std::ptr::{self, NonNull};
 
 /// The input a task's body reads, by where its job is.
@@ -33,7 +34,7 @@ impl ZeroBlock {
         let base = self.base;
         std::mem::forget(self);
         // SAFETY: a zero-charge block of this context's heap.
-        unsafe { crate::block::free_dead_in(context, base, 0) }
+        unsafe { hirsel_rt_kernel::block::free_dead_in(context, base, 0) }
     }
 }
 impl Drop for ZeroBlock {
@@ -41,7 +42,7 @@ impl Drop for ZeroBlock {
     /// context, as its frame record does.
     fn drop(&mut self) {
         // SAFETY: a zero-charge block; nothing reads it now.
-        unsafe { crate::block::free(self.base, 0) }
+        unsafe { hirsel_rt_kernel::block::free(self.base, 0) }
     }
 }
 /// Move the running task's job, `bytes` packed as a task input (the code word,

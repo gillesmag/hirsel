@@ -1,6 +1,9 @@
 use super::{Fault, Tape};
-use crate::entry::{self, HostLaunch};
-use crate::{Context, process::Config};
+use crate::{
+    entry::{self, HostLaunch},
+    host_file,
+};
+use hirsel_rt_kernel::{Context, process::Config};
 
 /// Install the logical host control socket and export directory before the
 /// generated entry runs. They occupy ordinary tape objects in both modes.
@@ -12,7 +15,7 @@ pub(super) unsafe fn install(
 ) -> Result<(), Fault> {
     // SAFETY: the caller pins the run's context, provider and launch handles.
     unsafe {
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let provider = *(*config).provider;
         let scratch = match host {
             Some(host) => (

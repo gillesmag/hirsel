@@ -2,12 +2,14 @@
 //! holder of a designation slot; the last holder's drop releases the slot and its
 //! charge, and the last designation of sealed bytes refunds the seal.
 use crate::{
-    Context,
     entry::{SecretOperations, hirsel_core_capability_handle},
-    host_file::DYNAMIC_GRANT,
+    host_file::{self, DYNAMIC_GRANT},
 };
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step};
+use hirsel_rt_kernel::{
+    Context,
+    funding::Payer,
+    provider::{Buffer, IoError, Outcome, Provider, Request, STEP_DONE, Step},
+};
 #[doc(hidden)]
 pub mod agreement;
 mod import_state;
@@ -447,7 +449,7 @@ pub(crate) struct Secrets {
     free: Vec<usize>,
 }
 
-impl crate::host_file::RunPart for Mutex<Secrets> {
+impl host_file::RunPart for Mutex<Secrets> {
     fn hand_over(&self, payer: Payer) -> HandedOver {
         let (charges, refunds) = self.lock().unwrap().hand_over(payer);
         drop(refunds);
@@ -591,7 +593,7 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
     }
     // SAFETY: the run's grants outlive its units.
     let result = unsafe {
-        (*(*context).host_files)
+        (*host_file::files(context))
             .registry
             .run_grants()
             .secrets()
@@ -613,7 +615,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
     if handle & DYNAMIC_GRANT != 0 {
         // SAFETY: the run's grants outlive its units.
         let mut secrets = unsafe {
-            (*(*context).host_files)
+            (*host_file::files(context))
                 .registry
                 .run_grants()
                 .secrets()
@@ -638,7 +640,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
 pub(crate) unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
     unsafe {
         if handle & DYNAMIC_GRANT != 0 {
-            let mut secrets = (*(*context).host_files)
+            let mut secrets = (*host_file::files(context))
                 .registry
                 .run_grants()
                 .secrets()
@@ -662,11 +664,11 @@ pub(crate) unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
 /// current limit; a refusal answers error tag 2 (`provide.secret`).
 pub(crate) unsafe fn designate(context: *mut Context, secret: Secret) -> Outcome {
     unsafe {
-        let charge = match admit((*context).payer(), secret.policy.send(), 0) {
+        let charge = match admit((*context).current.payer(), secret.policy.send(), 0) {
             Ok(charge) => charge,
             Err(error) => return error,
         };
-        let value = (*(*context).host_files)
+        let value = (*host_file::files(context))
             .registry
             .run_grants()
             .secrets()
@@ -725,7 +727,7 @@ pub(crate) unsafe fn store_sealed(
         }
     });
     let mut secrets = unsafe {
-        (*(*context).host_files)
+        (*host_file::files(context))
             .registry
             .run_grants()
             .secrets()
@@ -760,7 +762,11 @@ pub unsafe extern "C" fn hirsel_core_secret_seal(
             return INVALID;
         };
         let bytes = crate::tls::bytes(&*source);
-        let charge = match admit((*context).payer(), policy.send(), bytes.len() as u64) {
+        let charge = match admit(
+            (*context).current.payer(),
+            policy.send(),
+            bytes.len() as u64,
+        ) {
             Ok(charge) => charge,
             Err(error) => return error,
         };
@@ -790,12 +796,12 @@ pub unsafe extern "C" fn hirsel_core_secret_narrow(
         let Some(policy) = secret.policy.intersect(&requested) else {
             return INVALID;
         };
-        let charge = match admit((*context).payer(), policy.send(), 0) {
+        let charge = match admit((*context).current.payer(), policy.send(), 0) {
             Ok(charge) => charge,
             Err(error) => return error,
         };
         secret.policy = policy;
-        let value = (*(*context).host_files)
+        let value = (*host_file::files(context))
             .registry
             .run_grants()
             .secrets()

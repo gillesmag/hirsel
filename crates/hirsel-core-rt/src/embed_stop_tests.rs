@@ -2,14 +2,18 @@
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
 use crate::{
-    Context, fiber,
-    process::Config,
+    fiber,
     run_stop::{Execution, run_contained_worker},
-    steps::{self, EMBED_QUANTUM},
+    steps,
 };
-use hirsel_rt_kernel::run_stop::EndReason;
-use hirsel_rt_kernel::worker_fault::{RUNTIME_ROOM, room};
-use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
+use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
+
+use hirsel_rt_kernel::{
+    process::MainResult,
+    run_stop::EndReason,
+    tasks::SchedulerProvider,
+    worker_fault::{RUNTIME_ROOM, room},
+};
 use std::{
     os::unix::{io::AsRawFd, process::ExitStatusExt},
     ptr,
@@ -403,40 +407,39 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
         // SAFETY: seed a counted node to u64::MAX and trigger CountOverflow.
         unsafe {
             // The first caught failure installs the isolate's reserved cell.
-            assert!(crate::isolate::hirsel_core_isolate_enter(context).entered);
-            crate::causes::record(
-                &mut *context,
-                crate::causes::Cause::new(crate::causes::BOUNDS, 0),
-            );
-            let caught = crate::isolate::hirsel_core_isolate_catch(context);
-            crate::abi::hirsel_core_causes_drop(caught.causes);
-            let text = crate::abi::hirsel_core_alloc(
+            assert!(isolate::hirsel_core_isolate_enter(context).entered);
+            hirsel_rt_kernel::causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, 0));
+            let caught = isolate::hirsel_core_isolate_catch(context);
+            object_abi::hirsel_core_causes_drop(caught.causes);
+            let text = object_abi::hirsel_core_alloc(
                 context,
                 ptr::null_mut(),
                 8,
                 8,
                 8,
                 false,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
             .pointer;
             ptr::copy_nonoverlapping(b"retained".as_ptr(), text, 8);
-            crate::abi::hirsel_core_raise_string(context, 0, text, 8, 8);
-            let out = (*config).state.cast::<*mut crate::causes::Cell>();
-            out.write(crate::abi::hirsel_core_causes_take(context));
+            object_abi::hirsel_core_raise_string(context, 0, text, 8, 8);
+            let out = (*config)
+                .state
+                .cast::<*mut hirsel_rt_kernel::causes::Cell>();
+            out.write(object_abi::hirsel_core_causes_take(context));
 
             // Physical size differs from logical charge on emitted allocations.
-            let other = crate::abi::hirsel_core_alloc(
+            let other = object_abi::hirsel_core_alloc(
                 context,
                 ptr::null_mut(),
                 96,
                 8,
                 37,
                 false,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             );
             assert!(!other.pointer.is_null());
-            let node = crate::block::Block::graph(&*context, Some(16), 16, 8)
+            let node = hirsel_rt_kernel::block::Block::graph(&*context, Some(16), 16, 8)
                 .unwrap()
                 .into_raw();
             crate::counted::initialize(node, false);
@@ -447,7 +450,7 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
     }
 
     let gen1 = Execution::contained();
-    let mut retained: *mut crate::causes::Cell = ptr::null_mut();
+    let mut retained: *mut hirsel_rt_kernel::causes::Cell = ptr::null_mut();
     let cfg = test_config((&raw mut retained).cast());
     match unsafe { worker.run(&gen1, &cfg, count_overflow_entry) } {
         Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "CountOverflow"),
@@ -460,12 +463,12 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
     unsafe {
         assert!(!retained.is_null());
         let cell = &*retained;
-        assert!(cell.reserved);
+        assert!(cell.is_reserved());
         assert_eq!(
             cell.detached_message_bytes().as_deref(),
             Some(b"retained".as_slice())
         );
-        crate::abi::hirsel_core_causes_drop(retained);
+        object_abi::hirsel_core_causes_drop(retained);
     }
 
     // Lock-held HostMemory: fallible allocation fails inside lock, drops guard
@@ -480,7 +483,7 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
         // 1 EiB layout is valid for Layout::from_size_align on 64-bit, but
         // guaranteed refused by malloc/allocator -> Err(Stop("HostMemory")).
         let huge = std::alloc::Layout::from_size_align(1usize << 60, 8).unwrap();
-        let res = crate::allocator::try_allocate_raw(huge);
+        let res = hirsel_rt_kernel::allocator::try_allocate_raw(huge);
         drop(guard);
         if let Err(stop) = res {
             hirsel_rt_kernel::run_stop::raise(stop);
@@ -502,14 +505,14 @@ fn run_restarts(worker: &mut crate::run_stop::ContainedWorker) {
         // The small logical charge fits. Adding the native prefix to the
         // requested extent then overflows before the allocator publishes a slot.
         unsafe {
-            crate::abi::hirsel_core_alloc(
+            object_abi::hirsel_core_alloc(
                 context,
                 ptr::null_mut(),
                 usize::MAX,
                 8,
                 11,
                 false,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
         };
         unreachable!()
@@ -671,13 +674,13 @@ fn busy_pure_code_peer_worker_exits_on_run_stop_and_host_stop() {
         unsafe {
             let st = &*(*cfg).state.cast::<LoopState>();
             assert!((*context).step_bounds.is_empty());
-            assert_eq!((*context).steps, EMBED_QUANTUM);
+            assert_eq!((*context).steps, hirsel_rt_kernel::steps::EMBED_QUANTUM);
             loop {
                 // Emulate emitted `Inst::Step` decrementing to 0 and hitting cold check.
                 (*context).steps = 0;
                 let failed = steps::hirsel_core_step_out(context, 0);
                 assert_eq!(failed, 0);
-                assert_eq!((*context).steps, EMBED_QUANTUM);
+                assert_eq!((*context).steps, hirsel_rt_kernel::steps::EMBED_QUANTUM);
                 let n = st.reloads.fetch_add(1, Ordering::AcqRel) + 1;
                 if n == 3 {
                     st.running.store(true, Ordering::Release);
@@ -762,8 +765,10 @@ fn stopped_worker_leaves_peer_pin_with_generation() {
     let observed = Arc::new(());
     let generation = Execution::contained();
     let scope = unsafe { crate::run_stop::ExecutionScope::enter(&generation) };
-    let pin = unsafe { crate::code::CodePin::from_raw(Arc::into_raw(observed.clone()), release) };
-    generation.register_pin(pin);
+    let pin = unsafe {
+        hirsel_rt_kernel::code::CodePin::from_raw(Arc::into_raw(observed.clone()), release)
+    };
+    generation.generation.register_pin(pin);
     let cfg = test_config(ptr::null_mut());
     let end = unsafe { run_contained_worker(&generation, &cfg, stop) };
     assert!(matches!(end, Err(EndReason::RunStop(_))));

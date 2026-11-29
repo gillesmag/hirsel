@@ -4,10 +4,14 @@
 //! code is the link's spawn-table row for the entry's identity and its input
 //! is the entry's value. Its takes come only from its own `TAKE` frames, and
 //! its `END` is checked against the outcome it reaches.
-use super::units::replay::{Receiver, Unpacked, arrived, packed};
-use super::units::verdicts;
-use super::*;
-use crate::units_lang::SpawnEntry;
+use super::{
+    units::{
+        replay::{Receiver, Unpacked, arrived, packed},
+        verdicts,
+    },
+    *,
+};
+use crate::{host_file, units_lang::SpawnEntry};
 use hirsel_core_layout::cross::FUNCTION;
 use hirsel_rt_kernel::recording::group::Group;
 
@@ -57,7 +61,7 @@ pub(crate) struct Ready {
 /// # Safety
 /// `context` is the root's, live for the run, with its host files.
 pub(super) unsafe fn start(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     streams: Vec<Stream>,
     run: &Run,
     abort: ReplayAbort,
@@ -120,7 +124,7 @@ fn fresh(tape_id: [u8; 16], chooser: u8, mode: Mode) -> Live {
 /// Open one helper stream: its entry, its code and its input, and its own
 /// cell replaying the frames after its entry.
 unsafe fn open(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     stream: Stream,
     run: &Run,
     abort: ReplayAbort,
@@ -165,7 +169,7 @@ unsafe fn open(
     flat[..8].copy_from_slice(&spawned.adapter.to_le_bytes());
     flat[f as usize..f as usize + 8].copy_from_slice(&code.to_le_bytes());
     // SAFETY: the root's host files are live for the run.
-    let registry = unsafe { &(*(*context).host_files).registry };
+    let registry = unsafe { &(*host_file::files(context)).registry };
     let at = Receiver {
         registry: Some(registry),
         provider: cell.provider,

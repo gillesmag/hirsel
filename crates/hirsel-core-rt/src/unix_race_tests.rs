@@ -1,5 +1,5 @@
 //! NET-13: a racing writer cannot redirect a Unix connect.
-use crate::provider_tests::Fixture;
+use crate::{host_file, provider_tests::Fixture};
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::fs::File;
 
@@ -19,10 +19,10 @@ fn unix_connect_cannot_be_redirected_by_a_racing_rename() {
     };
 
     crate::openat2_required::require();
-    let mut files = Box::new(crate::host_file::Files::default());
+    let mut files = Box::new(host_file::Files::default());
     let mut f = Fixture::new();
     // SAFETY: both allocations are pinned until the fixture is dropped.
-    unsafe { (*f.context).host_files = &raw mut *files };
+    unsafe { (*f.context).host_files = files.handle() };
     // The executor's TMPDIR can exceed the kernel's Unix socket path limit.
     let sockets = tempfile::tempdir_in("/tmp").unwrap();
     let dir = sockets.path().join("confined");

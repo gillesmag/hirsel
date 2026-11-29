@@ -1,14 +1,17 @@
-use crate::{
-    Context,
-    abi::*,
-    block::{Block, PLAIN},
-};
+use crate::{abi::*, context};
 use hirsel_core_layout::{abi_layout::*, charge};
-use hirsel_rt_kernel::limit::Capacity;
+use hirsel_rt_kernel::{
+    Context,
+    block::{self, Block, PLAIN},
+    cause,
+    limit::Capacity,
+    object_abi::*,
+    task_heap::{allocation, release},
+};
 
 #[test]
 fn limits_reserve_then_handover_survivors_and_reclaim_records() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     let root = ctx.current.clone();
     ctx.limit_enter(96).unwrap();
     let owner = Block::new(&ctx, Some(24), 24, 8).unwrap();
@@ -28,7 +31,7 @@ fn limits_reserve_then_handover_survivors_and_reclaim_records() {
 
 #[test]
 fn one_survivor_misses_the_empty_scope_fast_path_and_keeps_the_refund() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     ctx.limit_enter(64).unwrap();
     let survivor = Block::new(&ctx, Some(8), 8, 8).unwrap();
     assert_eq!(ctx.available(), 56);
@@ -41,7 +44,7 @@ fn one_survivor_misses_the_empty_scope_fast_path_and_keeps_the_refund() {
 
 #[test]
 fn empty_scope_fast_path_refunds_unused_bytes() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     for _ in 0..64 {
         ctx.limit_enter(64).unwrap();
         assert_eq!(ctx.available(), 64);
@@ -79,7 +82,7 @@ fn ended_parent_with_live_child_forwards_reservations_and_compresses() {
 
 #[test]
 fn growth_uses_current_room_and_keeps_old_storage_on_refusal() {
-    let mut ctx = Context::new(64);
+    let mut ctx = context::new(64);
     let block = Block::new(&ctx, Some(8), 8, 8).unwrap();
     let other = Block::new(&ctx, Some(24), 24, 8).unwrap();
     ctx.limit_enter(8).unwrap();
@@ -101,7 +104,7 @@ fn growth_uses_current_room_and_keeps_old_storage_on_refusal() {
 
 #[test]
 fn exact_charge_overflow_refuses_even_an_empty_maximum_limit() {
-    let ctx = Context::new(u64::MAX);
+    let ctx = context::new(u64::MAX);
     assert_eq!(
         Block::new(&ctx, charge::seq(u64::MAX, 8), 1, 8).err(),
         Some(Capacity {
@@ -122,7 +125,7 @@ fn own_clone_prefixes_fail_at_each_and_all_later_admissions() {
     let mut runs = 0;
     for later in [false, true] {
         for k in 1..=6 {
-            let ctx = Context::new(256);
+            let ctx = context::new(256);
             ctx.current.inject(k, later);
             let mut prefix = Vec::new();
             for n in [8, 16, 24, 32, 40] {
@@ -162,7 +165,7 @@ fn c_abi_admission_growth_copy_free_and_handover() {
 
 #[test]
 fn zero_charge_storage_pins_its_payer_after_the_context_ends() {
-    let mut ctx = Context::new(0);
+    let mut ctx = context::new(0);
     ctx.limit_enter(0).unwrap();
     let block = Block::new(&ctx, Some(0), 8, 64).unwrap();
     ctx.limit_exit();
@@ -209,7 +212,7 @@ fn native_task_context_moves_workers_with_exclusive_execution_custody() {
 
 #[test]
 fn frozen_prefixes_match_the_emitter_contract() {
-    use crate::region::Region;
+    use hirsel_rt_kernel::region::Region;
     assert_eq!(
         std::mem::offset_of!(Context, current),
         CONTEXT_CURRENT_LIMIT
@@ -227,13 +230,10 @@ fn frozen_prefixes_match_the_emitter_contract() {
         std::mem::offset_of!(hirsel_rt_kernel::limit::LimitRecord, outstanding),
         LIMIT_OUTSTANDING
     );
-    assert_eq!(std::mem::offset_of!(Region, cursor), REGION_CURSOR);
-    assert_eq!(std::mem::offset_of!(Region, end), REGION_END);
-    assert_eq!(std::mem::offset_of!(Region, entry), REGION_ENTRY);
-    assert_eq!(std::mem::offset_of!(Region, payer), REGION_PAYER);
-    assert_eq!(std::mem::offset_of!(Region, charge), REGION_CHARGE);
-    assert_eq!(crate::block::GRAPH_PREFIX_BYTES, GRAPH_PREFIX_BYTES);
-    use crate::causes::{Cause, Cell, StringMessage};
+    Region::assert_prefix_layout();
+    assert_eq!(block::GRAPH_PREFIX_BYTES, GRAPH_PREFIX_BYTES);
+    use cause::{Cause, StringMessage};
+    use hirsel_rt_kernel::causes::Cell;
     assert_eq!(size_of::<Cause>(), CAUSE_BYTES);
     assert_eq!(CAUSE_KIND, CAUSE_MESSAGE_CAPACITY);
     assert_eq!(std::mem::offset_of!(Cause, message), CAUSE_MESSAGE);
@@ -250,9 +250,8 @@ fn frozen_prefixes_match_the_emitter_contract() {
         CAUSE_MESSAGE_CAPACITY
     );
     assert_eq!(std::mem::offset_of!(Cause, site), CAUSE_SITE);
-    assert_eq!(std::mem::offset_of!(Cell, cause), CAUSE_CELL_VALUE);
-    assert_eq!(std::mem::offset_of!(Cell, next), CAUSE_CELL_NEXT);
-    let ctx = Context::new(256);
+    Cell::assert_prefix_layout();
+    let ctx = context::new(256);
     for alignment in [8, 16, 64, 512, 1024, 4096] {
         for graph in [false, true] {
             let block = if graph {
@@ -283,7 +282,7 @@ fn frozen_prefixes_match_the_emitter_contract() {
 
 #[test]
 fn emitted_own_sequence_refunds_current_foreign_and_handed_over_payers() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     // SAFETY: fixture owns every returned byte block and passes its exact operands.
     unsafe {
         let outer = inline_own_alloc(&ctx, Some(16), 16, 64).unwrap();
@@ -308,7 +307,7 @@ fn emitted_own_sequence_refunds_current_foreign_and_handed_over_payers() {
     ctx.limit_enter(32).unwrap();
     // SAFETY: same live block; the new scope cannot reuse a byte-retained slot.
     unsafe {
-        let payer = crate::block::funding(survivor);
+        let payer = block::funding(survivor);
         assert_ne!(payer.record_pointer(), ctx.limit_record());
         inline_own_free(&ctx, survivor, 24, 24, 8);
     }
@@ -323,7 +322,7 @@ fn owned_failure_string_outlives_its_frame_and_context_without_admission() {
         // SAFETY: this fixture transfers each buffer/cell once and inspects the
         // carrier only while its delivered cause chain owns it.
         unsafe {
-            let mut ctx = Context::new(1000);
+            let mut ctx = context::new(1000);
             assert!(!hirsel_core_task_start(&mut ctx).pointer.is_null());
             let root = ctx.current.clone();
             ctx.limit_enter(capacity).unwrap();
@@ -349,7 +348,7 @@ fn owned_failure_string_outlives_its_frame_and_context_without_admission() {
             let chain = hirsel_core_causes_take(&mut ctx);
             drop(ctx);
             let cause = &*hirsel_core_cause_value(chain);
-            assert_eq!((cause.kind(), cause.site), (crate::causes::FAIL, 77));
+            assert_eq!((cause.kind(), cause.site), (cause::FAIL, 77));
             let message = cause.message().unwrap();
             assert_eq!((message.len, message.capacity), (len as u64, capacity));
             if len != 0 {
@@ -366,10 +365,10 @@ fn owned_failure_string_outlives_its_frame_and_context_without_admission() {
 
 #[test]
 fn growth_refunds_a_retired_payer_and_keeps_the_receiver_live() {
-    let source = Context::new(48);
+    let source = context::new(48);
     let old = Block::new(&source, Some(8), 8, 8).unwrap();
     drop(source);
-    let receiver = Context::new(40);
+    let receiver = context::new(40);
     let next = old.replacement(&receiver, Some(16), 16, 8).unwrap();
     assert_eq!(receiver.available(), 24);
     drop(old);
@@ -382,7 +381,7 @@ fn growth_refunds_a_retired_payer_and_keeps_the_receiver_live() {
 
 #[test]
 fn current_payer_free_refunds_without_a_header_lookup() {
-    let ctx = Context::new(64);
+    let ctx = context::new(64);
     for align in [8, 16, 64] {
         // SAFETY: no limit transition or handover occurs between this pair.
         unsafe {
@@ -402,11 +401,11 @@ fn current_payer_free_refunds_without_a_header_lookup() {
 #[test]
 fn static_capacity_zero_carriers_drop_and_grow_through_runtime_cleanup() {
     static LITERAL: [u8; 5] = *b"hello";
-    let mut ctx = Context::new(1000);
+    let mut ctx = context::new(1000);
     // SAFETY: static bytes are read only. The emitted growth sequence tests
     // capacity, selects current rather than Like, and never frees static data.
     unsafe {
-        let mut message = crate::causes::StringMessage {
+        let mut message = cause::StringMessage {
             data: LITERAL.as_ptr().cast_mut(),
             len: 5,
             capacity: 0,
@@ -430,7 +429,7 @@ fn static_capacity_zero_carriers_drop_and_grow_through_runtime_cleanup() {
         assert!(!next.pointer.is_null());
         std::ptr::copy_nonoverlapping(message.data, next.pointer, message.len as usize);
         next.pointer.add(message.len as usize).write(b'X');
-        message = crate::causes::StringMessage {
+        message = cause::StringMessage {
             data: next.pointer,
             len: needed,
             capacity: needed,
@@ -454,8 +453,8 @@ fn static_capacity_zero_carriers_drop_and_grow_through_runtime_cleanup() {
 
 #[test]
 fn page_funding_and_balances_match_the_inline_contract() {
-    let ctx = Context::new(4096);
-    for kind in [crate::block::PLAIN, crate::block::GRAPH] {
+    let ctx = context::new(4096);
+    for kind in [block::PLAIN, block::GRAPH] {
         for bytes in [0, 1, 128, 512] {
             let charge = hirsel_core_layout::charge::seq(bytes, 1).unwrap();
             // SAFETY: exact native layout and charge, exclusive cleaned payload.
@@ -471,7 +470,7 @@ fn page_funding_and_balances_match_the_inline_contract() {
                 );
                 let pointer = std::ptr::NonNull::new(allocation.pointer).unwrap();
                 assert_eq!(hirsel_core_block_payer(pointer), ctx.limit_record());
-                assert_eq!(hirsel_rt_kernel::task_heap::release::kind(pointer), kind);
+                assert_eq!(release::kind(pointer), kind);
                 assert_eq!(ctx.available(), 4096 - charge);
                 hirsel_core_free_value(&ctx, pointer, charge);
                 assert_eq!(ctx.available(), 4096);
@@ -482,8 +481,8 @@ fn page_funding_and_balances_match_the_inline_contract() {
 
 #[test]
 fn leaf_buffer_growth_preserves_plain_kind_and_installs_current_payer() {
-    let mut context = Context::new(128);
-    let original = crate::block::Block::new(&context, Some(8), 8, 8).unwrap();
+    let mut context = context::new(128);
+    let original = block::Block::new(&context, Some(8), 8, 8).unwrap();
     // SAFETY: fixture owns eight fresh writable payload bytes.
     unsafe { original.pointer().as_ptr().write_bytes(17, 8) };
     context.limit_enter(24).unwrap();
@@ -494,14 +493,8 @@ fn leaf_buffer_growth_preserves_plain_kind_and_installs_current_payer() {
             hirsel_core_block_payer(grown.pointer()),
             context.limit_record()
         );
-        assert_eq!(
-            hirsel_rt_kernel::task_heap::release::kind(grown.pointer()),
-            crate::block::PLAIN
-        );
-        assert_eq!(
-            hirsel_rt_kernel::task_heap::release::kind(original.pointer()),
-            crate::block::PLAIN
-        );
+        assert_eq!(release::kind(grown.pointer()), block::PLAIN);
+        assert_eq!(release::kind(original.pointer()), block::PLAIN);
         std::ptr::copy_nonoverlapping(original.pointer().as_ptr(), grown.pointer().as_ptr(), 8);
         assert_eq!(grown.pointer().as_ptr().read(), 17);
     }
@@ -552,16 +545,16 @@ fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
     use hirsel_rt_kernel::task_heap::purge;
     let native_page = |block: &Block| block.pointer().addr().get() / page_bytes();
     let heap = crate::task_heap::new_heap();
-    let mut first = Context::new(LIMIT);
-    first.share_heap(heap.clone());
-    let mut second = Context::new(LIMIT);
-    second.share_heap(heap.clone());
+    let mut first = context::new(LIMIT);
+    unsafe { first.share_heap(heap.clone()) };
+    let mut second = context::new(LIMIT);
+    unsafe { second.share_heap(heap.clone()) };
     let returned = Block::new(&first, Some(LIMIT), 24, 8).unwrap();
     let survivor = Block::new(&second, Some(LIMIT), 24, 8).unwrap();
     let page = native_page(&survivor) * page_bytes();
     assert_eq!(native_page(&returned), native_page(&survivor));
-    assert!(survivor.payer() == second.payer());
-    assert!(returned.payer() == first.payer());
+    assert!(unsafe { survivor.payer() } == unsafe { second.current.payer() });
+    assert!(unsafe { returned.payer() } == unsafe { first.current.payer() });
     // SAFETY: the survivor owns 24 writable bytes.
     unsafe { survivor.pointer().cast::<u64>().write(17) };
     let address = returned.pointer().as_ptr().expose_provenance();
@@ -597,7 +590,7 @@ fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
     assert_eq!(second.available(), LIMIT);
     let next = Block::new(&second, Some(LIMIT), 24, 8).unwrap();
     // SAFETY: the same unit can still allocate and release after its peer ended.
-    unsafe { crate::block::free_in(&second, next.into_raw(), LIMIT) };
+    unsafe { block::free_in(&second, next.into_raw(), LIMIT) };
     drop(second);
     // SAFETY: both contexts have stopped using this heap and this thread owns it.
     unsafe { heap.close() };
@@ -694,7 +687,7 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
         return;
     }
     const LIMIT: u64 = 64;
-    let context = Context::new(LIMIT);
+    let context = context::new(LIMIT);
     let block = Block::new(&context, Some(LIMIT), 128 * 1024, 8).unwrap();
     let address = block.pointer().addr().get();
     let mapped = || {
@@ -738,7 +731,7 @@ fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
         return;
     }
     use hirsel_rt_kernel::extent::MAP_REQUESTS;
-    let mut context = Context::new(1_000_000);
+    let mut context = context::new(1_000_000);
     let before = MAP_REQUESTS.with(std::cell::Cell::get);
     let mut requests_after_first = 0;
     for iteration in 0..3 {
@@ -788,7 +781,7 @@ fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
 #[test]
 fn cross_task_slots_return_to_the_allocating_heap_and_survive_its_exit() {
     use hirsel_rt_kernel::extent::MAP_REQUESTS;
-    let context = Context::new(4096);
+    let context = context::new(4096);
     let block = Block::new(&context, Some(24), 24, 8).unwrap();
     let original = block.pointer().as_ptr().expose_provenance();
     let mut requests = MAP_REQUESTS.with(std::cell::Cell::get);
@@ -805,7 +798,7 @@ fn cross_task_slots_return_to_the_allocating_heap_and_survive_its_exit() {
     context.current.drain();
     assert_eq!(context.available(), 4096);
     // SAFETY: the custodian collects the completed physical return.
-    unsafe { context.heap.get().unwrap().trim() };
+    unsafe { context.existing_heap().unwrap().trim() };
     let block = Block::new(&context, Some(24), 24, 8).unwrap();
     assert_eq!(block.pointer().addr().get(), original);
     assert_eq!(MAP_REQUESTS.with(std::cell::Cell::get), requests);
@@ -829,7 +822,7 @@ fn cross_task_slots_return_to_the_allocating_heap_and_survive_its_exit() {
 #[test]
 fn trimmed_slab_pages_keep_survivors_and_hand_each_slot_out_once() {
     const WORDS: usize = 5;
-    let context = Context::new(10_000_000);
+    let context = context::new(10_000_000);
     let page = hirsel_rt_kernel::extent::page_bytes();
     let write = |block: &Block, value: u64| {
         for word in 0..WORDS {
@@ -906,7 +899,7 @@ fn closed_task_heaps_unmap_their_emptied_pages() {
     use hirsel_rt_kernel::extent::MAP_REQUESTS;
     {
         let before = MAP_REQUESTS.with(std::cell::Cell::get);
-        let context = Context::new(4096);
+        let context = context::new(4096);
         let mut blocks: Vec<_> = (0..65)
             .map(|_| Block::new(&context, Some(24), 31 * 1024, 8).unwrap())
             .collect();
@@ -940,7 +933,7 @@ fn closed_task_heaps_unmap_their_emptied_pages() {
             .unwrap()
     };
     let task = || {
-        let context = Context::new(64);
+        let context = context::new(64);
         drop(Block::new(&context, Some(24), 24, 8).unwrap());
         drop(Block::new(&context, Some(24), 200, 8).unwrap());
         assert_eq!(context.available(), 64);
@@ -998,12 +991,12 @@ fn repeated_sequence_growth_keeps_peak_rss_bounded() {
 
     const START: usize = 16 * 1024;
     const END: usize = 128 * 1024;
-    let context = Context::new((START + END) as u64);
+    let context = context::new((START + END) as u64);
     let document = || {
-        let payer = context.payer();
-        crate::block::admit_storage(payer, Some(START as u64)).unwrap();
-        let heap = context.heap.get_or_init(crate::task_heap::new_heap);
-        let initial = crate::task_heap::allocate(&context, payer, START, 8, PLAIN, true);
+        let payer = unsafe { context.current.payer() };
+        block::admit_storage(payer, Some(START as u64)).unwrap();
+        let heap = context.heap();
+        let initial = allocation::allocate(&context, payer, START, 8, PLAIN, true);
         let mut carrier = Carrier {
             data: initial.as_ptr(),
             len: 0,
@@ -1012,7 +1005,7 @@ fn repeated_sequence_growth_keeps_peak_rss_bounded() {
         // SAFETY: the fixture owns the sequence backing and passes its exact
         // charge and layout. The initialized prefix is empty.
         unsafe {
-            let grown = crate::growth::replace(
+            let grown = hirsel_rt_kernel::growth::replace(
                 &context,
                 (&raw mut carrier).cast(),
                 END,
@@ -1028,7 +1021,7 @@ fn repeated_sequence_growth_keeps_peak_rss_bounded() {
             .unwrap();
             grown.as_ptr().write_bytes(0x5a, END);
             std::hint::black_box(grown);
-            crate::block::free(grown, END as u64);
+            block::free(grown, END as u64);
         }
         assert_eq!(context.available(), (START + END) as u64);
     };

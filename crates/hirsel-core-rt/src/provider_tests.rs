@@ -1,11 +1,12 @@
-use crate::{abi::*, causes, os::OsProvider, process::*, provider::*};
-use hirsel_rt_kernel::{process::MainResult, provider::*};
+use crate::{abi::*, host_file, os::OsProvider, process::*, provider::*};
+use hirsel_rt_kernel::process::{Config, MainResult};
+use hirsel_rt_kernel::{Context, cause, causes, object_abi::*, provider::*};
 use std::{fs::File, os::fd::OwnedFd};
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
     pub(super) os: OsProvider,
     pub(super) dir: u64,
-    pub(super) context: *mut crate::Context,
+    pub(super) context: *mut Context,
 }
 impl Fixture {
     pub(super) fn new() -> Self {
@@ -66,9 +67,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         // SAFETY: no operation or transferred value remains live in this fixture.
-        unsafe {
-            hirsel_core_context_free(self.context);
-        }
+        unsafe { hirsel_core_context_free(self.context) };
     }
 }
 #[test]
@@ -623,7 +622,7 @@ pub(super) fn config(args: *const Buffer, args_len: usize, stderr: &mut Vec<u8>)
     }
 }
 unsafe extern "C" fn main_result(
-    _: *mut crate::Context,
+    _: *mut Context,
     config: *const Config,
     out: *mut MainResult,
 ) -> u8 {
@@ -664,16 +663,16 @@ fn process_reports_only_main_result_after_cleanup() {
     }
 }
 unsafe extern "C" fn failing_main(
-    context: *mut crate::Context,
+    context: *mut Context,
     config: *const Config,
     _: *mut MainResult,
 ) -> u8 {
     // SAFETY: prepaid task primary and resource cell, each recorded exactly once.
     unsafe {
         let resource = hirsel_core_resource_alloc(context, 8, 8, 0, 0).pointer;
-        hirsel_core_raise(context, causes::Cause::fail(Default::default(), 41));
+        hirsel_core_raise(context, cause::Cause::fail(Default::default(), 41));
         hirsel_core_finalizer_begin(context, std::ptr::NonNull::new(resource).unwrap());
-        hirsel_core_raise(context, causes::Cause::new(causes::OVERFLOW, 42));
+        hirsel_core_raise(context, cause::Cause::new(cause::OVERFLOW, 42));
         diagnostic((*config).state, b"cleaned\n".as_ptr(), 8);
         hirsel_core_finalizer_end(context, std::ptr::NonNull::new(resource).unwrap());
         hirsel_core_resource_free(std::ptr::NonNull::new(resource).unwrap(), 0);
@@ -739,9 +738,9 @@ fn mkdtemp_bounds_and_pending_cancellation_happen_before_issue() {
             assert_eq!(
                 (*hirsel_core_cause_value(chain)).kind(),
                 if cancel {
-                    causes::CANCELLED
+                    cause::CANCELLED
                 } else {
-                    causes::BOUNDS
+                    cause::BOUNDS
                 }
             );
             hirsel_core_causes_drop(chain);
@@ -753,7 +752,7 @@ fn mkdtemp_bounds_and_pending_cancellation_happen_before_issue() {
 #[test]
 fn issued_operations_deliver_even_when_cancellation_arrives_at_delivery() {
     struct Script {
-        context: *mut crate::Context,
+        context: *mut Context,
         points: Vec<u8>,
         effect: Vec<u8>,
     }
@@ -919,7 +918,7 @@ fn scripted_host_errors_preserve_the_named_partial_effect_contracts() {
 fn guarded_root_routes_real_os_calls_through_the_separate_host_stack() {
     crate::openat2_required::require();
     unsafe extern "C" fn main(
-        context: *mut crate::Context,
+        context: *mut Context,
         config: *const Config,
         result: *mut MainResult,
     ) -> u8 {
@@ -971,11 +970,7 @@ mod foreign_provider_tests;
 
 #[test]
 fn literal_failure_messages_keep_static_backing_and_render_one_line_with_their_site() {
-    unsafe extern "C" fn main(
-        context: *mut crate::Context,
-        _: *const Config,
-        _: *mut MainResult,
-    ) -> u8 {
+    unsafe extern "C" fn main(context: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
         let message = b"static\nmessage";
         // SAFETY: static String carrier has capacity zero and stays live forever.
         unsafe {
@@ -1343,10 +1338,10 @@ fn operator_listener_is_private() {
     let uid = unsafe { libc::geteuid() };
     let root = carrier(b"test");
     for (named, admitted) in [("decoy", false), ("operator.sock", true)] {
-        let mut files = Box::new(crate::host_file::Files::default());
+        let mut files = Box::new(host_file::Files::default());
         let mut f = Fixture::new();
         // SAFETY: both allocations are pinned until the fixture is dropped.
-        unsafe { (*f.context).host_files = &raw mut *files };
+        unsafe { (*f.context).host_files = files.handle() };
         let dir = f.root.path().to_owned();
         let bound = dir.join("operator.sock");
         let _decoy = UnixListener::bind(dir.join("decoy")).unwrap();

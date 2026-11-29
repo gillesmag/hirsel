@@ -164,7 +164,7 @@ unsafe fn derive(
             return crate::provider::CANCELLED;
         }
         let child_size = SecretGrant::logical_size(child.send(), len).unwrap();
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         let mut charge = match admit_size(payer, child_size.checked_add(working)) {
             Ok(charge) => charge,
             Err(error) => return error,

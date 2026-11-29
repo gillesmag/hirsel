@@ -1,4 +1,5 @@
-use crate::{Context, net::*, net_tests::carrier};
+use crate::{net::*, net_tests::carrier};
+use hirsel_rt_kernel::Context;
 use std::{ptr, time::Duration};
 
 /// An idle wait releases a waiting task's stack only once it has run
@@ -95,10 +96,7 @@ unsafe fn short_wake_law(context: *mut Context) {
             crate::loopback::accept_from_address(&listener, socket.local_addr().unwrap()).unwrap();
         socket.set_nonblocking(true).unwrap();
         peer.set_nodelay(true).unwrap();
-        let key = (*(*context).host_files)
-            .sockets
-            .insert(socket.into())
-            .unwrap();
+        let key = (*(*context).host_files).insert(socket.into()).unwrap();
         let halves = hirsel_core_net_split(context, key, 1);
         let mut scenario = ShortWakeScenario {
             key: halves.value,
@@ -121,7 +119,7 @@ unsafe fn short_wake_law(context: *mut Context) {
             peer
         });
         let mut input = &raw mut scenario;
-        crate::causes::task_start(&mut *context).unwrap();
+        hirsel_rt_kernel::causes::task_start(&mut *context).unwrap();
         let failed = crate::tasks::run_root(
             context,
             short_wake_root,

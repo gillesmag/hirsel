@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::CLOSE;
+use crate::{context, provider::CLOSE};
 
 struct Case {
     early: bool,
@@ -212,7 +212,7 @@ fn run_senders(
     };
     let mut input = &raw mut case;
     case.source.state = input.cast();
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     // SAFETY: all state stays pinned and tasks have no result storage.
     unsafe {

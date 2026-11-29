@@ -108,7 +108,7 @@ fn prelinked_pools_keep_distinct_held_domains() {
         clean: None,
     };
     let _producer = unsafe { ExecutionScope::enter(&producer) };
-    let mut ctx = Context::new(4096);
+    let mut ctx = hirsel_core_rt::context::new(4096);
     let held = unsafe {
         hirsel_core_held_new(&raw mut ctx, (&raw const value).cast(), &hash, 40, &layout).handle
     };
@@ -126,7 +126,8 @@ fn prelinked_pools_keep_distinct_held_domains() {
 
 #[test]
 fn stop_returns_loaded_code_slot_and_literal_owners() {
-    use hirsel_core_rt::{causes::CauseDataRef, code, run_stop};
+    use hirsel_core_rt::{code, run_stop};
+    use hirsel_rt_kernel::cause_data::CauseDataRef;
     use hirsel_rt_kernel::run_stop::Stop;
 
     let _alone = alone();

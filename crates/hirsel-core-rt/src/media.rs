@@ -1,7 +1,7 @@
 //! Owned media state is pinned independently of the one-word resource carrier.
+use crate::host_file;
 mod agreement;
-use crate::Context;
-use hirsel_rt_kernel::funding::Payer;
+use hirsel_rt_kernel::{Context, funding::Payer};
 #[cfg(feature = "record")]
 use hirsel_tape_format::media::Operand;
 
@@ -36,7 +36,7 @@ pub(crate) struct RunState {
     pub(crate) send_keys: hirsel_core_net::packet_sframe::SendKeys<Payment>,
 }
 
-impl crate::host_file::RunPart for RunState {
+impl host_file::RunPart for RunState {
     fn hand_over(&self, payer: Payer) -> HandedOver {
         let (handed, refunds) = self.charges.hand_over(payer);
         drop(refunds);
@@ -44,8 +44,8 @@ impl crate::host_file::RunPart for RunState {
     }
 }
 
-pub(crate) fn run_state(grants: &crate::host_file::RunGrants) -> &RunState {
-    crate::host_file::run_part(&grants.media)
+pub(crate) fn run_state(grants: &host_file::RunGrants) -> &RunState {
+    host_file::run_part(&grants.media)
 }
 
 /// Tracks the charges that still belong to live media resources when a unit ends.

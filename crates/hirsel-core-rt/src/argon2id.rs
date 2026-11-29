@@ -1,6 +1,5 @@
-use crate::Context;
 use hirsel_core_net::argon2id::{self, Error, Plan};
-use hirsel_rt_kernel::provider::Buffer;
+use hirsel_rt_kernel::{Context, provider::Buffer};
 
 #[repr(C)]
 #[derive(Default)]
@@ -75,7 +74,7 @@ pub unsafe extern "C" fn hirsel_core_argon2id(
         };
     }
     // SAFETY: the current task still owns context after the step checkpoint.
-    let payer = unsafe { (*context).payer() };
+    let payer = unsafe { (*context).current.payer() };
     let charge = plan.memory_bytes();
     if let Err(c) = payer.admit(Some(charge)) {
         return Argon2Outcome::capacity(c.requested, c.available);

@@ -6,17 +6,16 @@ mod fifo;
 mod ports;
 mod precedence;
 mod timeline_laws;
-use crate::{Context, causes, channel::*, schedule_script::ScheduleScript, tasks::*};
+use crate::{channel::*, context, host_file, schedule_script::ScheduleScript, tasks::*};
 use channel_deadline::{layout, value};
+use hirsel_rt_kernel::{Context, block::Block, cause, causes, object_abi};
 use hirsel_rt_kernel::{
     readiness::hirsel_core_ready,
     recording::group::Turn,
     tasks::{Event, SchedulerProvider},
 };
 use std::{collections::BTreeSet, ptr::NonNull, sync::Arc};
-use timeline_laws::{
-    arc_switch, clean_arc, closed_sites, latest_pair, live_index_ignores_parks, positioned_wait,
-};
+use timeline_laws::{arc_switch, clean_arc, closed_sites, latest_pair, positioned_wait};
 
 struct Script {
     waited: BTreeSet<u64>,
@@ -241,9 +240,9 @@ fn run_case(bytes: Option<&[u8]>, chooser: u8, pending: bool, fault_case: bool) 
     if let Some(bytes) = bytes {
         run.store.files.insert(b"t".to_vec(), bytes.to_vec());
     }
-    let mut context = Context::new(1 << 20);
-    let mut files = crate::host_file::Files::default();
-    context.host_files = &mut files;
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle();
     causes::task_start(&mut context).unwrap();
     let mut input: *mut Run = &mut run;
     // SAFETY: all borrowed case state is pinned for the cooperative run.
@@ -277,7 +276,7 @@ pub(super) fn run() {
     grant_gap_vector();
     positioned_wait();
     latest_pair();
-    live_index_ignores_parks();
+    timeline_laws::live_index_ignores_parks();
     arc_switch();
     aliased_pipe();
     closed_sites(false);
@@ -671,7 +670,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 }
             }
             Scenario::Arc => {
-                let block = crate::block::Block::new(&*context, Some(8), 8, 8).unwrap();
+                let block = Block::new(&*context, Some(8), 8, 8).unwrap();
                 let node = block.into_raw();
                 crate::counted::initialize(node, true);
                 crate::counted::share(node, true);
@@ -718,7 +717,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
             }
         };
         let parent_block = matches!((*timeline).scenario, Scenario::CancelWait)
-            .then(|| crate::block::Block::new(&*context, Some(16), 16, 8).unwrap());
+            .then(|| Block::new(&*context, Some(16), 16, 8).unwrap());
         let task = hirsel_core_spawn(
             context,
             0,
@@ -796,11 +795,11 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
         }
         let joined = hirsel_core_join(context, task, ptr::null_mut(), 0);
         if !joined.causes.is_null() {
-            drop(crate::causes::Causes::from_raw(joined.causes));
+            drop(causes::Causes::from_raw(joined.causes));
         }
         if let Some(node) = arc_block {
             let before = (*context).current.available();
-            drop(crate::block::Block::from_raw(node, 8));
+            drop(Block::from_raw(node, 8));
             (*timeline).arc_refund = (*context).current.available() - before;
         }
         if !latest.is_null() {
@@ -860,9 +859,9 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
         // SAFETY: run_root pins the fixture state and calls one committer at a time.
         unsafe { (*state.cast::<Timeline>()).events.push(event) };
     }
-    let mut context = Context::new(1 << 20);
-    let mut files = crate::host_file::Files::default();
-    context.host_files = &mut files;
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle();
     causes::task_start(&mut context).unwrap();
     let tape = if matches!(scenario, Scenario::CancelWait) {
         let mut h = header(REVISION);
@@ -1090,7 +1089,7 @@ fn quiescence_child() {
         mode,
     };
     let mut input = &raw const args;
-    let mut context = Context::new(1 << 20);
+    let mut context = context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     // SAFETY: the complete child execution has unit output and pins the input.
     unsafe {
@@ -1254,7 +1253,7 @@ unsafe extern "C" fn pool_replay_child(context: *mut Context, out: *mut u8, inpu
                 .pointer
                 .is_null()
         );
-        let block = crate::block::Block::new(&*context, Some(24), 24, 8).unwrap();
+        let block = Block::new(&*context, Some(24), 24, 8).unwrap();
         assert_eq!((*context).available(), 8);
         let failed = job.index % 2 == 1;
         if failed {
@@ -1266,12 +1265,12 @@ unsafe extern "C" fn pool_replay_child(context: *mut Context, out: *mut u8, inpu
             );
         }
         drop(block);
-        crate::abi::hirsel_core_limit_exit(context);
+        object_abi::hirsel_core_limit_exit(context);
         assert_eq!((*context).available(), 64);
         if failed {
             causes::record(
                 &mut *context,
-                causes::Cause::new(causes::CAPACITY, 101 + job.index),
+                cause::Cause::new(cause::CAPACITY, 101 + job.index),
             );
             return 1;
         }
@@ -1329,7 +1328,7 @@ unsafe extern "C" fn pool_replay_root(context: *mut Context, _: *mut u8, input: 
             let chain = causes::Causes::from_raw(joined.causes);
             let refusal = if let Some(cause) = chain.iter().next() {
                 assert_eq!(joined.kind, 1);
-                assert_eq!(cause.kind(), causes::CAPACITY);
+                assert_eq!(cause.kind(), cause::CAPACITY);
                 cause.site
             } else {
                 assert_eq!(joined.kind, 0);

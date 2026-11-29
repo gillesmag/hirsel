@@ -1,5 +1,6 @@
 //! Native UDP carriers and provider requests.
 
+use crate::host_file;
 mod abi;
 mod native;
 #[cfg(feature = "record")]
@@ -7,7 +8,6 @@ pub(crate) mod record;
 pub(crate) mod served;
 
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file::{Files, RunGrants, RunPart},
     host_input::{DeadlineSite, Due},
@@ -16,10 +16,11 @@ use crate::{
     provider::*,
     secret::{Charge, ChargeCell, HandedCharge, HandedOver},
 };
-use hirsel_core_net::UdpMember;
-use hirsel_core_net::udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window};
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::provider::*;
+use hirsel_core_net::{
+    UdpMember,
+    udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window},
+};
+use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
 use native::{KernelCharge, Received};
 use std::{
     collections::BTreeMap,
@@ -62,7 +63,7 @@ impl RunPart for RunState {
 }
 
 pub(crate) fn run_state(grants: &RunGrants) -> &RunState {
-    crate::host_file::run_part(&grants.udp)
+    host_file::run_part(&grants.udp)
 }
 
 impl SocketLedger {
@@ -206,7 +207,7 @@ impl Resource {
 
 pub(crate) unsafe fn drop_socket(context: *mut Context, key: u64) {
     // SAFETY: the destructor owns this key and its context.
-    let files = unsafe { (*context).host_files };
+    let files = unsafe { host_file::files(context) };
     #[cfg(feature = "record")]
     {
         let resource = unsafe { (*files).udp_sockets.get(&key) }.unwrap();
@@ -707,7 +708,7 @@ unsafe fn create(
     // SAFETY: types pin the Net, its rule rows and the caller's exclusive context.
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let provider = *hirsel_core_capability_provider(context, net);
         let handle = hirsel_core_capability_handle(context, net);
         if !crate::provide::grant_live(&provider, handle) {
@@ -761,7 +762,7 @@ unsafe fn create(
         }
         let members = group.map(|(members, _)| members);
         let bytes = options.charge(members) + 8 * members.map_or(1, |n| u64::from(n.get()));
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit(Some(bytes)) {
             crate::abi::hirsel_core_raise_capacity(
                 context,
@@ -831,7 +832,7 @@ unsafe fn existing(
     let fail = |outcome| AddressOutcome::new(outcome, Address::default());
     // SAFETY: the running task owns its socket and pins any carrier through delivery.
     unsafe {
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let resource = (*files).udp_sockets.get(&key).unwrap();
         if let Carrier::Served(socket) = &resource.carrier
             && !crate::provide::socket_live(&resource.provider, socket.key())

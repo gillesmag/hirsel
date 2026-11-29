@@ -5,8 +5,8 @@
 //! guest layout. A stopped execution does not return here: its worker run reports
 //! the end.
 use hirsel_code::Bindings;
-use hirsel_core_rt::Context;
 use hirsel_mod::BindingCandidate;
+use hirsel_rt_kernel::Context;
 use std::alloc::Layout;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;

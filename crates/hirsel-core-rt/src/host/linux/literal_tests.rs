@@ -1,5 +1,3 @@
-use crate::causes;
-
 #[test]
 fn small_release_owners_share_read_only_pages_until_last_release() {
     const CHILD: &str = "HIRSEL_TEST_LITERAL_ARENA";
@@ -16,7 +14,7 @@ fn small_release_owners_share_read_only_pages_until_last_release() {
         return;
     }
     let owners: Vec<_> = (0..128u8)
-        .map(|i| causes::CauseData::new(&[i; 16], &[]).unwrap())
+        .map(|i| hirsel_rt_kernel::cause_data::CauseData::new(&[i; 16], &[]).unwrap())
         .collect();
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     let mut mappings = std::collections::BTreeSet::new();

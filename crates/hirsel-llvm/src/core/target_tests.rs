@@ -233,7 +233,7 @@ fn linux_c_results_execute_with_mixed_fields_padding_and_hfas() -> std::result::
         std::fs::write(dir.join("probe.c"), c).unwrap();
         for speed in [false, true] {
             let machine = TargetMachine::core(target, speed).unwrap();
-            let context = Context::new();
+            let context = hirsel_core_rt::context::new();
             let llvm = LlvmModule::parse(&context, "hirsel-core", &ir).unwrap();
             llvm.set_target(&machine);
             llvm.verify().unwrap();

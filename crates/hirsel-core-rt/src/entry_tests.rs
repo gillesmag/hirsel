@@ -1,5 +1,5 @@
-use crate::{Context, entry::*, process::*, provider::*};
-use hirsel_rt_kernel::{entry::*, process::*, provider::*};
+use crate::{context, entry::*, process::*, provider::*};
+use hirsel_rt_kernel::{Context, cause, entry::*, isolate, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
 #[test]
@@ -60,7 +60,7 @@ fn identity_stable() {
     if executable.file_name().unwrap() == "launch-child" {
         let launch = hirsel_core_ids::launch::Metadata::native("test-target", 419, false);
         let config = launch_config(&launch);
-        let mut context = Context::new(4096);
+        let mut context = context::new(4096);
         context.run = &config;
         let digest = || {
             // SAFETY: Config, context and launch remain pinned in this child.
@@ -151,7 +151,7 @@ fn identity_of_an_image_replaced_before_launch_is_never_the_replacement() {
         std::io::stdin().read_exact(&mut [0]).unwrap();
         let launch = hirsel_core_ids::launch::Metadata::native("test-target", 419, false);
         let config = launch_config(&launch);
-        let mut context = Context::new(4096);
+        let mut context = context::new(4096);
         context.run = &config;
         // SAFETY: Config, context and launch remain pinned in this child.
         let digest: String = unsafe {
@@ -212,7 +212,7 @@ fn identity_unavailable() {
     let missing = std::env::temp_dir().join(format!("hirsel-missing-exe-{}", std::process::id()));
     let launch = hirsel_core_ids::launch::Metadata::artifact(&missing, "test", 73, false);
     let config = launch_config(&launch);
-    let mut context = Context::new(4096);
+    let mut context = context::new(4096);
     context.run = &config;
     // SAFETY: the immutable launch and its owner remain live through both reads.
     unsafe {
@@ -297,7 +297,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         assert_eq!(fds(), before + 3); // stderr/stdout transport duplicates only.
         {
             let config = hirsel_core_os_process_config(owner.process);
-            let mut context = Context::new(4096);
+            let mut context = context::new(4096);
             context.run = config;
             assert_eq!(hirsel_core_launch_word(&context, 5, 0), 1);
             assert_eq!(hirsel_core_launch_word(&context, 0, 0), 1);
@@ -420,7 +420,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         assert_ne!(first, 0);
         assert_ne!(second, 0);
         assert_ne!(first, second);
-        let mut context = Context::new(0);
+        let mut context = context::new(0);
         context.run = process;
         assert_ne!(
             hirsel_core_capability_handle(&context, first),
@@ -498,7 +498,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         for kind in DIR..=TASKS {
             assert_eq!(hirsel_core_entry_grant(process, kind, 0), 0);
         }
-        let mut context = Context::new(0);
+        let mut context = context::new(0);
         context.run = process;
         assert_eq!(
             hirsel_core_args_len(&context, hirsel_core_entry_grant(process, ARGS, 0)),
@@ -681,20 +681,14 @@ fn product_start_double_isolate_catch_refunds_the_first_cause_cell() {
         // SAFETY: the product entry owns its task context and each caught chain.
         unsafe {
             let before = (*context).available();
-            assert!(crate::isolate::hirsel_core_isolate_enter(context).entered);
-            crate::causes::record(
-                &mut *context,
-                crate::causes::Cause::new(crate::causes::UNWRAP, 1),
-            );
-            let first = crate::isolate::hirsel_core_isolate_catch(context);
-            drop(crate::causes::Causes::from_raw(first.causes));
-            assert!(crate::isolate::hirsel_core_isolate_enter(context).entered);
-            crate::causes::record(
-                &mut *context,
-                crate::causes::Cause::new(crate::causes::UNWRAP, 2),
-            );
-            let second = crate::isolate::hirsel_core_isolate_catch(context);
-            drop(crate::causes::Causes::from_raw(second.causes));
+            assert!(isolate::hirsel_core_isolate_enter(context).entered);
+            hirsel_rt_kernel::causes::record(&mut *context, cause::Cause::new(cause::UNWRAP, 1));
+            let first = isolate::hirsel_core_isolate_catch(context);
+            drop(hirsel_rt_kernel::causes::Causes::from_raw(first.causes));
+            assert!(isolate::hirsel_core_isolate_enter(context).entered);
+            hirsel_rt_kernel::causes::record(&mut *context, cause::Cause::new(cause::UNWRAP, 2));
+            let second = isolate::hirsel_core_isolate_catch(context);
+            drop(hirsel_rt_kernel::causes::Causes::from_raw(second.causes));
             assert_eq!((*context).available(), before);
         }
         0

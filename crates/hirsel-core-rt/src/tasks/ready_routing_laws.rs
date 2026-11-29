@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::*;
+use crate::{context, provider::*};
 use hirsel_rt_kernel::provider::*;
 use std::{io::Write, os::unix::net::UnixStream};
 unsafe extern "C" fn no_body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
@@ -89,7 +89,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             lang: ptr::null_mut(),
             lang_owned: false,
         };
-        let mut context = Context::new(1 << 20);
+        let mut context = context::new(1 << 20);
         let layout = ValueLayout {
             bytes: 0,
             align: 1,
@@ -111,7 +111,6 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         let mut tasks: Vec<_> = (0..n)
             .map(|i| {
                 Box::new(Task {
-                    context: &mut context,
                     owned_context: None,
                     run: &mut run,
                     ready: ptr::null_mut(),
@@ -129,10 +128,13 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                     #[cfg(feature = "record")]
                     channel_tape: ChannelTape::None,
                     state: State::Provider,
-                    running: hirsel_rt_kernel::tasks::running::RunningTask::new(
-                        i as u64,
-                        POLLS_PER_TURN,
-                    ),
+                    running: hirsel_rt_kernel::tasks::running::RunningTask {
+                        context: &mut context,
+                        ..hirsel_rt_kernel::tasks::running::RunningTask::new(
+                            i as u64,
+                            POLLS_PER_TURN,
+                        )
+                    },
                     stack: Some(Stack::new()),
                     sp: ptr::null_mut(),
                     body: no_body,

@@ -1,8 +1,6 @@
-use crate::{Context, block::Block};
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::limit::Capacity;
-use std::cell::Cell;
-use std::ptr::NonNull;
+use crate::context;
+use hirsel_rt_kernel::{Context, block::Block, funding::Payer, limit::Capacity, object_abi};
+use std::{cell::Cell, ptr::NonNull};
 
 fn snapshot(context: &Context) -> Vec<String> {
     context.current.snapshot(context.bound_depth)
@@ -20,7 +18,7 @@ fn exit(context: &mut Context, general: bool) {
 #[test]
 fn rank_zero_exit_matches_every_general_record_pin_rank_and_inbox() {
     fn run(general: bool, n: usize, zero: bool, nested: bool, foreign: bool) -> Vec<Vec<String>> {
-        let mut ctx = Context::new(8192);
+        let mut ctx = context::new(8192);
         let outer = Block::new(&ctx, Some(16), 16, 8).unwrap();
         ctx.limit_enter(4096).unwrap();
         let mut blocks: Vec<_> = (0..n)
@@ -72,7 +70,7 @@ fn rank_zero_exit_matches_every_general_record_pin_rank_and_inbox() {
 
 #[test]
 fn charged_parent_boundary_and_outward_growth_keep_exact_room() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     let outer = Block::new(&ctx, Some(16), 16, 8).unwrap();
     ctx.limit_enter(64).unwrap();
     let survivor = Block::new(&ctx, Some(8), 8, 8).unwrap();
@@ -97,14 +95,14 @@ impl Foreign {
 #[test]
 fn settlement_resolves_again_after_owner_event_and_outer_rank_handover() {
     fn run(general: bool, publish_before_exit: bool) -> Vec<Vec<String>> {
-        let mut ctx = Context::new(1024);
+        let mut ctx = context::new(1024);
         ctx.limit_enter(768).unwrap();
         ctx.limit_enter(512).unwrap();
         ctx.limit_enter(256).unwrap();
         let kept = Block::new(&ctx, Some(8), 8, 8).unwrap();
         let sent = Foreign(Block::new(&ctx, Some(16), 16, 8).unwrap());
         // First lookup resolves to the inner scope. It cannot be retained across the next events.
-        let _ = kept.payer().canonical();
+        let _ = unsafe { kept.payer() }.canonical();
         if publish_before_exit {
             std::thread::spawn(move || sent.release()).join().unwrap();
         } else {
@@ -141,7 +139,7 @@ fn forwarded_lexical_parent_uses_the_unchanged_general_union() {
         let child = outer.reserve(256).unwrap();
         // SAFETY: this owner is closing its live reservation.
         unsafe { outer.end() };
-        let mut ctx = Context::with_funding(child);
+        let mut ctx = context::with_funding(child, context::default_keys());
         ctx.bound_depth = 1;
         let kept = Block::new(&ctx, Some(8), 8, 8).unwrap();
         let mut states = vec![snapshot(&ctx)];
@@ -251,7 +249,7 @@ fn a_join_result_grows_from_the_joiners_bound_while_its_funder_is_live() {
             let mut list = joined.assume_init();
             let old = list.data;
             assert!(!hirsel_core_limit_enter(context, bytes).pointer.is_null());
-            let grew = crate::growth::replace(
+            let grew = hirsel_rt_kernel::growth::replace(
                 &*context,
                 (&raw mut list).cast(),
                 64,
@@ -261,7 +259,7 @@ fn a_join_result_grows_from_the_joiners_bound_while_its_funder_is_live() {
                 32,
                 32,
                 false,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
                 true,
             );
             let paid = match grew {
@@ -282,7 +280,7 @@ fn a_join_result_grows_from_the_joiners_bound_while_its_funder_is_live() {
                         && old.cast::<[u64; 4]>().read() == [0, 1, 2, 3]
                 }
             };
-            hirsel_core_limit_exit(context);
+            object_abi::hirsel_core_limit_exit(context);
             checked.set(true);
             let mut balance = (0u64, 0u64);
             assert_eq!(
@@ -311,7 +309,7 @@ fn a_join_result_grows_from_the_joiners_bound_while_its_funder_is_live() {
 fn flow_stage_refuses_an_item_that_cannot_enter_the_copied_bound() {
     use crate::flow::{Failure, Halt, Pull, Reference, StageCharge};
 
-    let mut context = crate::Context::new(10_000);
+    let mut context = context::new(10_000);
     let mut flow = Reference::<u64>::default();
     let sink = flow.sink().unwrap();
     // SAFETY: the fixture owns the context and closes the bound after wiring.
@@ -360,12 +358,12 @@ fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() 
     // record lead the body's limit (MEM-20, union by rank). Frame bytes have no block naming a
     // record, so the refund goes to that limit and no record keeps or owes
     // any of them: each record holds exactly what its live blocks hold.
-    let mut ctx = Context::new(8192);
+    let mut ctx = context::new(8192);
     let full = ctx.available();
     let body = unsafe { ctx.current.payer() };
     let held = unsafe { (*body.record_pointer()).outstanding };
     // SAFETY: the fixture owns its live context.
-    let admitted = unsafe { crate::abi::hirsel_core_frame_admit(&ctx, 48, false) };
+    let admitted = unsafe { object_abi::hirsel_core_frame_admit(&ctx, 48, false) };
     assert!(!admitted.pointer.is_null());
     ctx.limit_enter(4096).unwrap();
     let scope = unsafe { ctx.current.payer() };
@@ -377,7 +375,7 @@ fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() 
         "the scope's record leads"
     );
     // SAFETY: the same body returns the 48 bytes it admitted.
-    unsafe { crate::abi::hirsel_core_frame_refund(&ctx, 48) };
+    unsafe { object_abi::hirsel_core_frame_refund(&ctx, 48) };
     drop(result);
     assert_eq!(ctx.available(), full);
     for (is_body, outstanding) in body.outstanding_by_slot() {
@@ -388,8 +386,8 @@ fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() 
 
 #[test]
 fn payer_record_pointer_preserves_full_slot_provenance() {
-    let ctx = Context::new(4096);
-    let payer = ctx.payer();
+    let ctx = context::new(4096);
+    let payer = unsafe { ctx.current.payer() };
     // Round-trip through `record_pointer` -> `from_current` (the path used by
     // `Region::refund` and C-ABI limit record callers) and dereference fields
     // beyond `LimitRecord` (`slot.domain`, `slot.links`) under Stacked Borrows.

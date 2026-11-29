@@ -3,9 +3,11 @@
 //! and how many scheduler events have been emitted. The oracle is section 3's
 //! state table: wait, resume and abort run at the wake outside any task; issue
 //! and deliver run in the task; deliver runs once per operation.
-use crate::schedule_script::ScheduleScript;
-use crate::{Context, causes, provider::hirsel_core_host, tasks::*};
+use crate::{
+    context, host_file, provider::hirsel_core_host, schedule_script::ScheduleScript, tasks::*,
+};
 use hirsel_rt_kernel::{
+    Context, cause, causes,
     provider::{
         ABORT_CANCEL, ABORT_DEADLINE, Buffer, Outcome, Provider, Request, STEP_DONE, STEP_PENDING,
         Step, WAIT_PARK, WAIT_UNTIL, Wait,
@@ -26,7 +28,7 @@ fn flow_step_bounds_a_private_cancel_loop_and_preserves_the_owner_request() {
     use crate::flow::{Failure, Halt, Pull, Reference, StageCharge};
 
     for finish in [false, true] {
-        let mut owner = Context::new(4096);
+        let mut owner = context::new(4096);
         causes::task_start(&mut owner).unwrap();
         let start = owner.available();
         let counted = Arc::new(AtomicU64::new(0));
@@ -79,10 +81,7 @@ fn flow_step_bounds_a_private_cancel_loop_and_preserves_the_owner_request() {
         assert_eq!(owner.available(), start);
         // SAFETY: the fixture owns the owner's context and its prepaid primary.
         assert_eq!(unsafe { hirsel_core_check_cancel(&mut owner, 1) }, 1);
-        assert_eq!(
-            owner.causes.iter().next().unwrap().kind(),
-            causes::CANCELLED
-        );
+        assert_eq!(owner.causes.iter().next().unwrap().kind(), cause::CANCELLED);
     }
 }
 
@@ -354,9 +353,9 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
 }
 /// Run `body` as the root task with `rec` as provider and event sink.
 fn run(rec: &mut Rec, lifo_choice: bool, body: unsafe fn(*mut Context, *mut Rec)) {
-    let mut context = Context::new(1 << 20);
-    let mut files = crate::host_file::Files::default();
-    context.host_files = &mut files;
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle();
     causes::task_start(&mut context).unwrap();
     let state: *mut Rec = rec;
     let mut input = Root { rec: state, body };
@@ -1195,7 +1194,7 @@ unsafe extern "C" fn file_job(context: *mut Context, _: *mut u8, input: *mut u8)
         let job = input.cast::<FileJob>().read();
         let provider = (*job.rec).provider();
         let mut open = request(crate::provider::OPEN, 1);
-        let opened = crate::host_file::hirsel_core_host_file_open(context, &provider, &mut open);
+        let opened = host_file::hirsel_core_host_file_open(context, &provider, &mut open);
         assert_eq!(opened.status, 0);
         let mut op = request(job.operation, FILE_SITE);
         let mut byte = 0u8;
@@ -1203,7 +1202,7 @@ unsafe extern "C" fn file_job(context: *mut Context, _: *mut u8, input: *mut u8)
             op.buffer.data = &raw mut byte;
             op.buffer.capacity = 1;
         }
-        let outcome = crate::host_file::hirsel_core_host_file(context, opened.value, &mut op);
+        let outcome = host_file::hirsel_core_host_file(context, opened.value, &mut op);
         (*job.rec).results.push((FILE_SITE, outcome, 0));
         1
     }
@@ -1217,8 +1216,7 @@ fn s0_children_keep_distinct_host_file_slots() {
             let job = input.cast::<Job>().read();
             let provider = (*job.rec).provider();
             let mut open = request(job.operation, job.site);
-            let outcome =
-                crate::host_file::hirsel_core_host_file_open(context, &provider, &mut open);
+            let outcome = host_file::hirsel_core_host_file_open(context, &provider, &mut open);
             result.cast::<u64>().write(outcome.value);
             outcome.status
         }

@@ -32,7 +32,7 @@ pub unsafe extern "C" fn hirsel_core_glue_push(
     // SAFETY: the engine supplies the exclusively running task's context.
     let glue = unsafe { &mut (*context).glue };
     if glue.len() == glue.capacity() && glue.try_reserve(glue.len().max(64)).is_err() {
-        hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
+        crate::run_stop::stop_static(b"HostMemory");
     }
     glue.push([a as u64, b as u64, resume, index]);
 }

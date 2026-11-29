@@ -1,5 +1,8 @@
 use super::*;
-use crate::secret::{Granted, Made, Origin, Secret, key::*};
+use crate::{
+    host_file,
+    secret::{Granted, Made, Origin, Secret, key::*},
+};
 use hirsel_core_net::{SecretGrant, SecretPolicy};
 
 // RFC 8439 section 2.8.2.
@@ -49,7 +52,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                 let (_, handle) = tape
                     .on_tape(crate::entry::SECRET, (crate::secret::MAC_PROVIDER, 0))
                     .unwrap();
-                let files = &mut *(*context).host_files;
+                let files = &mut *host_file::files(context);
                 files.secret_mac_tape = Some(tape.secret_mac());
                 let mut key = if mode == Mode::Record {
                     Granted::read(grant.clone(), 0).unwrap().secret

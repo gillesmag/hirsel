@@ -1,4 +1,5 @@
 use super::*;
+use crate::{context, host_file};
 
 /// The code revision the tests open tapes as.
 pub(crate) const REVISION: [u8; 32] = {
@@ -27,17 +28,21 @@ pub(super) fn tape_frames(mut bytes: &[u8]) -> Vec<Frame> {
 
 /// Runs `body` as the root task of a scheduler run; Record under the
 /// recording schedule script, as the S2 cases do.
-pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut crate::Context)) {
-    type Body<'a> = &'a mut dyn FnMut(*mut crate::Context);
-    unsafe extern "C" fn root(context: *mut crate::Context, _: *mut u8, input: *mut u8) -> u8 {
+pub(in crate::tape) fn in_task(record: bool, body: &mut dyn FnMut(*mut hirsel_rt_kernel::Context)) {
+    type Body<'a> = &'a mut dyn FnMut(*mut hirsel_rt_kernel::Context);
+    unsafe extern "C" fn root(
+        context: *mut hirsel_rt_kernel::Context,
+        _: *mut u8,
+        input: *mut u8,
+    ) -> u8 {
         // SAFETY: `in_task` pins the body until the run returns.
         unsafe { (**input.cast::<*mut Body<'_>>())(context) };
         0
     }
-    let mut context = crate::Context::new(1 << 20);
-    let mut files = crate::host_file::Files::default();
-    context.host_files = &mut files;
-    crate::causes::task_start(&mut context).unwrap();
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle();
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let mut body: Body<'_> = body;
     let mut input: *mut Body<'_> = &mut body;
     // SAFETY: the body and its borrows are pinned for the cooperative run.

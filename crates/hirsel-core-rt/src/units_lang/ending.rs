@@ -1,9 +1,12 @@
 //! A helper's end, as its owner takes it.
 #[cfg(feature = "record")]
 use super::takes;
-use super::{Context, Ended, HelperH, LangUnit, charge, consume, helper_of, pump, tasks, unit};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use super::{Ended, HelperH, LangUnit, charge, consume, helper_of, pump, tasks, unit};
+use hirsel_rt_kernel::Context;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 /// Each ended helper's outcome, by its port, until its owner joins.
 pub(super) static RESULTS: Mutex<Option<HashMap<usize, Ended>>> = Mutex::new(None);

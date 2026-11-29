@@ -1,11 +1,14 @@
-use super::isolate::*;
-use crate::{
+use crate::context;
+use hirsel_rt_kernel::{
     Context,
-    causes::{self, Cause, Causes},
+    cause::{self, Cause},
+    causes::{self, Causes},
+    isolate::*,
+    object_abi,
 };
 
 fn started(limit: u64) -> Context {
-    let mut context = Context::new(limit);
+    let mut context = context::new(limit);
     causes::task_start(&mut context).unwrap();
     context
 }
@@ -46,16 +49,16 @@ fn repeated_returned_isolates_reuse_the_reservation_record() {
 
 #[test]
 fn refusal_returns_room_and_changes_nothing() {
-    let mut context = Context::new(31);
+    let mut context = context::new(31);
     let entered = unsafe { hirsel_core_isolate_enter(&mut context) };
     assert_eq!((entered.entered, entered.available), (false, 31));
     assert_eq!(context.available(), 31);
-    assert!(context.isolates.is_empty());
+    assert!(!context.has_isolates());
 }
 
 #[test]
 fn held_reservation_leaves_thirty_nine_bytes_at_limit_seventy_one() {
-    let mut context = Context::new(71);
+    let mut context = context::new(71);
     let entered = unsafe { hirsel_core_isolate_enter(&mut context) };
     assert_eq!((entered.entered, entered.available), (true, 0));
     assert_eq!(context.available(), 39);
@@ -76,7 +79,7 @@ fn caught_primary_keeps_exactly_one_reserved_cell() {
     assert_eq!(context.available(), before);
 
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
-    unsafe { causes::record(&mut context, Cause::new(causes::UNWRAP, 7)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::UNWRAP, 7)) };
     let caught = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(caught.status, 0);
     assert!(!caught.causes.is_null());
@@ -98,18 +101,18 @@ fn injected_capacity_refusal_uses_the_primary_and_keeps_the_reserved_cell() {
     let before = context.available();
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
     let allocation = unsafe {
-        crate::abi::hirsel_core_alloc(
+        object_abi::hirsel_core_alloc(
             &context,
             std::ptr::null_mut(),
             8,
             8,
             40,
             false,
-            crate::block::PLAIN,
+            hirsel_rt_kernel::block::PLAIN,
         )
     };
     assert!(allocation.pointer.is_null());
-    unsafe { causes::record(&mut context, Cause::new(causes::UNWRAP, 13)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::UNWRAP, 13)) };
     let caught = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(caught.status, 0);
     assert_eq!(context.available(), before - 32);
@@ -123,11 +126,11 @@ fn nested_isolates_replace_the_current_primary_in_lifo_order() {
     let mut context = started(2048);
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
-    unsafe { causes::record(&mut context, Cause::new(causes::BOUNDS, 9)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::BOUNDS, 9)) };
     let inner = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(inner.status, 0);
     drop_caught(inner.causes);
-    unsafe { causes::record(&mut context, Cause::new(causes::UNWRAP, 10)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::UNWRAP, 10)) };
     let outer = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(outer.status, 0);
     assert!(
@@ -135,7 +138,12 @@ fn nested_isolates_replace_the_current_primary_in_lifo_order() {
         "outer reservation must replace the used primary"
     );
     drop_caught(outer.causes);
-    assert!(context.primary.as_ref().is_some_and(|cell| cell.reserved));
+    assert!(
+        context
+            .primary
+            .as_ref()
+            .is_some_and(|cell| cell.is_reserved())
+    );
     drop(context.primary.take());
 }
 
@@ -143,12 +151,12 @@ fn nested_isolates_replace_the_current_primary_in_lifo_order() {
 fn cancelled_primary_is_refunded_and_rejoined_with_saved_chain() {
     let mut context = started(1024);
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
-    unsafe { causes::record(&mut context, Cause::new(causes::CANCELLED, 11)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::CANCELLED, 11)) };
     let caught = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!((caught.causes.is_null(), caught.status), (true, 1));
     assert_eq!(
         context.causes.iter().next().unwrap().kind(),
-        causes::CANCELLED
+        cause::CANCELLED
     );
 }
 
@@ -160,7 +168,7 @@ fn finalizer_uses_the_grant_for_the_reservation_and_transfers_its_cell() {
         causes::finalizer_begin(&mut context, resource);
         let before = context.available();
         assert!(hirsel_core_isolate_enter(&mut context).entered);
-        causes::record(&mut context, Cause::new(causes::UNWRAP, 12));
+        causes::record(&mut context, Cause::new(cause::UNWRAP, 12));
         let caught = hirsel_core_isolate_catch(&mut context);
         assert_eq!(caught.status, 0);
         drop_caught(caught.causes);
@@ -197,7 +205,7 @@ fn out_of_time_primary_bypasses_only_isolates_in_its_bound() {
         context.steps -= 1;
         assert_eq!(crate::steps::hirsel_core_step_out(&mut context, 41), 1);
         causes::finalizer_begin(&mut context, resource);
-        causes::record(&mut context, Cause::new(causes::DIVISION, 42));
+        causes::record(&mut context, Cause::new(cause::DIVISION, 42));
         causes::finalizer_end(&mut context, resource);
         causes::resource_free(resource, 8);
         let inner = hirsel_core_isolate_catch(&mut context);
@@ -208,20 +216,20 @@ fn out_of_time_primary_bypasses_only_isolates_in_its_bound() {
         let chain = Causes::from_raw(outer.causes);
         assert_eq!(
             chain.iter().map(|c| c.kind()).collect::<Vec<_>>(),
-            [causes::OUT_OF_TIME, causes::DIVISION]
+            [cause::OUT_OF_TIME, cause::DIVISION]
         );
     }
 }
 
 #[test]
 fn secondary_cancellation_or_out_of_time_does_not_bypass_isolate() {
-    for secondary in [causes::CANCELLED, causes::OUT_OF_TIME] {
+    for secondary in [cause::CANCELLED, cause::OUT_OF_TIME] {
         let mut context = started(4096);
         // SAFETY: each obligation is used once, and the caught chain owns both cells.
         unsafe {
             let resource = causes::resource_new(&context, 8, 72, 8, 8).unwrap();
             assert!(hirsel_core_isolate_enter(&mut context).entered);
-            causes::record(&mut context, Cause::new(causes::DIVISION, 51));
+            causes::record(&mut context, Cause::new(cause::DIVISION, 51));
             causes::finalizer_begin(&mut context, resource);
             causes::record(&mut context, Cause::new(secondary, 52));
             causes::finalizer_end(&mut context, resource);
@@ -231,7 +239,7 @@ fn secondary_cancellation_or_out_of_time_does_not_bypass_isolate() {
             let chain = Causes::from_raw(caught.causes);
             assert_eq!(
                 chain.iter().map(|c| c.kind()).collect::<Vec<_>>(),
-                [causes::DIVISION, secondary]
+                [cause::DIVISION, secondary]
             );
         }
     }
@@ -241,7 +249,7 @@ fn secondary_cancellation_or_out_of_time_does_not_bypass_isolate() {
 fn caught_reserved_cell_outliving_context_retires_domain_cleanly() {
     let mut context = started(1024);
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
-    unsafe { causes::record(&mut context, Cause::new(causes::UNWRAP, 61)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::UNWRAP, 61)) };
     let caught = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(caught.status, 0);
     drop_caught(caught.causes);
@@ -249,7 +257,7 @@ fn caught_reserved_cell_outliving_context_retires_domain_cleanly() {
         .primary
         .take()
         .expect("caught isolate reserves primary");
-    assert!(reserved.reserved);
+    assert!(reserved.is_reserved());
     // Drop the owning context first so its Funding domain retires while the
     // reserved cell still holds its 32-byte charge.
     drop(context);
@@ -265,7 +273,7 @@ fn caught_reserved_cell_dropped_on_foreign_thread_returns_bytes_to_parent() {
     let mut context = started(1024);
     let before = context.available();
     assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
-    unsafe { causes::record(&mut context, Cause::new(causes::UNWRAP, 62)) };
+    unsafe { causes::record(&mut context, Cause::new(cause::UNWRAP, 62)) };
     let caught = unsafe { hirsel_core_isolate_catch(&mut context) };
     assert_eq!(caught.status, 0);
     assert_eq!(context.available(), before - 32);
@@ -291,12 +299,11 @@ fn caught_reserved_cell_dropped_on_foreign_thread_returns_bytes_to_parent() {
 
 #[test]
 fn context_drop_after_task_start_releases_heap_without_orphaning() {
-    let mut context = Context::new(4096);
+    let mut context = context::new(4096);
     causes::task_start(&mut context).unwrap();
     let heap = std::sync::Arc::downgrade(
         context
-            .heap
-            .get()
+            .existing_heap()
             .expect("task_start allocates the task record on the context heap"),
     );
     drop(context);

@@ -1,16 +1,17 @@
 use super::*;
+use crate::{context, host_file};
 
 #[test]
 fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
-    let mut files = crate::host_file::Files::default();
-    let mut context = Context::new(16 << 20);
-    context.host_files = &raw mut files;
+    let mut files = host_file::Files::default();
+    let mut context = context::new(16 << 20);
+    context.host_files = files.handle();
     context.limit_enter(1 << 20).unwrap();
     let registry = &files.registry;
     let mut previous = Vec::new();
     for _ in 0..128 {
         context.limit_enter(65536).unwrap();
-        let payer = context.payer().address();
+        let payer = unsafe { context.current.payer() }.address();
         let mut current = Vec::new();
         for _ in 0..4 {
             // SAFETY: the test owns the context, registry and current limit.

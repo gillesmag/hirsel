@@ -1,5 +1,7 @@
 //! Provider-rule oracles: confinement of a derived Dir and effect-free delivery replay.
 use super::*;
+use crate::context;
+use hirsel_rt_kernel::cause;
 
 #[test]
 fn cap7_temporary_dir_never_widens_its_parent_authority() {
@@ -57,7 +59,7 @@ impl From<Outcome> for Recorded {
     }
 }
 struct Tape {
-    context: *mut crate::Context,
+    context: *mut hirsel_rt_kernel::Context,
     replay: bool,
     at: usize,
     values: Vec<Recorded>,
@@ -120,7 +122,7 @@ unsafe extern "C" fn delivery(state: *mut u8, request: *mut Request, result: Out
     result
 }
 fn recorded_run(replay: Option<Vec<Recorded>>) -> (Tape, Vec<Recorded>, Vec<(u8, u64)>) {
-    let mut context = crate::Context::new(4096);
+    let mut context = context::new(4096);
     causes::task_start(&mut context).unwrap();
     let mut tape = Tape {
         context: &mut context,
@@ -196,7 +198,7 @@ fn cap8_conc7_replay_preserves_issue_delivery_and_cancellation_without_repeating
     );
     assert_eq!(results[1].status, 1);
     assert_eq!((results[2].value, results[2].status), (887, 0));
-    assert_eq!(chain, [(causes::CANCELLED, 11)]);
+    assert_eq!(chain, [(cause::CANCELLED, 11)]);
     let (replayed, replay_results, replay_chain) = recorded_run(Some(recorded.values));
     assert!(replayed.effects.is_empty());
     assert_eq!(replayed.at, 2);

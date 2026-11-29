@@ -2,11 +2,13 @@
 //! message is copied out of the helper's limit and admitted again at the join,
 //! while loaded-release R/NX data owners transfer their counts cleanly (PACK-9.7).
 use super::Held;
-use crate::{
-    Context, block,
-    causes::{self, Cause, CauseDataRef, Cell, StringMessage},
-};
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::{
+    Context, block,
+    cause::{self, Cause, StringMessage},
+    cause_data::CauseDataRef,
+    causes::{self, Cell},
+};
 use std::ptr;
 
 pub(super) struct CrossedCause {
@@ -34,7 +36,7 @@ impl CrossedCause {
             len,
             capacity,
         } = cause.message;
-        let (data, owned_message, message_charge) = if cause.kind() == causes::FAIL && capacity != 0
+        let (data, owned_message, message_charge) = if cause.kind() == cause::FAIL && capacity != 0
         {
             let content = if len == 0 {
                 Vec::new()
@@ -72,7 +74,7 @@ impl CrossedCause {
     #[cfg(feature = "record")]
     pub(super) fn replayed(c: crate::tape::units::replay::DueCause) -> Self {
         let cause = match c.kind {
-            causes::FAIL => {
+            cause::FAIL => {
                 let len = c.message.len() as u64;
                 let data = if c.capacity == 0 {
                     c.message.clone().leak().as_mut_ptr()
@@ -88,7 +90,7 @@ impl CrossedCause {
                     c.site,
                 )
             }
-            causes::CAPACITY => Cause::capacity(
+            cause::CAPACITY => Cause::capacity(
                 hirsel_rt_kernel::limit::Capacity {
                     requested: c.bytes.0,
                     available: c.bytes.1,
@@ -97,7 +99,7 @@ impl CrossedCause {
             ),
             kind => Cause::new(kind, c.site),
         };
-        let (owned_message, message_charge) = if c.kind == causes::FAIL && c.capacity != 0 {
+        let (owned_message, message_charge) = if c.kind == cause::FAIL && c.capacity != 0 {
             (c.message, charge::seq(c.capacity, 1).unwrap())
         } else {
             (Vec::new(), 0)
@@ -138,7 +140,7 @@ impl CrossedCause {
             .map_or(ptr::null(), CauseDataRef::into_raw);
         // SAFETY: `cell` is fresh and exclusively owned; ownership of both counts transfers.
         unsafe {
-            (*cell).cause = cause;
+            (*cell).set_cause(cause);
             Cell::install_owners(cell, site_owner, literal_owner, true, true);
         }
     }

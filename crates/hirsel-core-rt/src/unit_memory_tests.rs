@@ -1,8 +1,11 @@
 use super::*;
-use crate::units::{
-    here,
-    launch::launch_planned,
-    plan::{HostEnvelope, ReactorChoice, UntiedPlan},
+use crate::{
+    context,
+    units::{
+        here,
+        launch::launch_planned,
+        plan::{HostEnvelope, ReactorChoice, UntiedPlan},
+    },
 };
 use hirsel_rt_kernel::extent::HeapStock;
 
@@ -89,12 +92,19 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
         assert_eq!(memory.retention.lock().unwrap().peak, 4 * MIB);
 
         // An emptied dedicated extent is shared stock as well.
-        use crate::{Context, block};
-        let context = Context::with_unit_heap(MIB as u64);
+        use hirsel_rt_kernel::{Context, block};
+        let context = context::with_unit_heap(MIB as u64, context::default_keys());
         let bytes = 128 * 1024;
-        let payer = context.payer();
+        let payer = unsafe { context.current.payer() };
         block::admit_storage(payer, Some(bytes as u64)).unwrap();
-        let ptr = crate::task_heap::allocate(&context, payer, bytes, 8, block::PLAIN, true);
+        let ptr = hirsel_rt_kernel::task_heap::allocation::allocate(
+            &context,
+            payer,
+            bytes,
+            8,
+            block::PLAIN,
+            true,
+        );
         // SAFETY: this context owns the live allocation.
         unsafe { block::free_in(&context, ptr, bytes as u64) };
         assert!(memory.has_retained());
@@ -314,7 +324,8 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
         pollers,
         &config,
         &|_| {
-            use crate::{Context, tasks::run_root};
+            use crate::tasks::run_root;
+            use hirsel_rt_kernel::Context;
             use hirsel_rt_kernel::tasks::SchedulerProvider;
             const SENTINEL: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
@@ -356,8 +367,8 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
                 let done1 = done1.clone();
                 assert!(
                     super::super::spawn_job(Box::new(move || {
-                        let mut ctx = Context::with_unit_heap(MIB as u64);
-                        crate::causes::task_start(&mut ctx).unwrap();
+                        let mut ctx = context::with_unit_heap(MIB as u64, context::default_keys());
+                        hirsel_rt_kernel::causes::task_start(&mut ctx).unwrap();
                         let mut mode = 0u8;
                         let mut seen = u64::MAX;
                         // SAFETY: pinned local operands.
@@ -406,8 +417,8 @@ fn batched_refill_coalescing_and_cross_unit_stack_scrub() {
                 let done2 = done2.clone();
                 assert!(
                     super::super::spawn_job(Box::new(move || {
-                        let mut ctx = Context::with_unit_heap(MIB as u64);
-                        crate::causes::task_start(&mut ctx).unwrap();
+                        let mut ctx = context::with_unit_heap(MIB as u64, context::default_keys());
+                        hirsel_rt_kernel::causes::task_start(&mut ctx).unwrap();
                         let mut mode = 1u8;
                         let mut seen = u64::MAX;
                         // SAFETY: pinned local operands.

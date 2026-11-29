@@ -56,7 +56,7 @@ fn configured_settings_refuse_first_tls_open() {
 
 pub(super) fn configured_alpn() {
     for count in [2, 64] {
-        let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
             alpn_count: count,
             ..Default::default()
         }));
@@ -82,7 +82,7 @@ pub(super) fn configured_alpn() {
         peer.join().unwrap();
     }
 
-    let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
+    let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
         alpn_count: 2,
         ..Default::default()
     }));
@@ -109,7 +109,7 @@ pub(super) fn cache_budget() {
         (1536 * 1024, HandshakeKind::Resumed, 2),
         (8 * 1024, HandshakeKind::Full, 3),
     ] {
-        let mut run = Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
             ticket_cache: bytes,
             ..Default::default()
         }));
@@ -247,7 +247,7 @@ pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
         };
         let mut input = &raw mut case;
         unsafe {
-            crate::causes::task_start(&mut run.context).unwrap();
+            hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
             let status = run_root(
                 &raw mut *run.context,
                 drain_slot,

@@ -1,11 +1,15 @@
 //! Executed failure-model-884 families at native ABI boundaries. The scheduler
 //! records runnable choices, then replays them. The oracle is unique custody,
 //! the spec's reverse cleanup and complete causes, not runtime implementation state.
-use crate::schedule_script::{ScheduleScript, UNTAPED};
-use crate::{Context, abi::*, causes, channel::*, tasks::*};
-use hirsel_rt_kernel::tasks::*;
-use std::ptr;
-use std::sync::Arc;
+use crate::{
+    abi::*,
+    channel::*,
+    context,
+    schedule_script::{ScheduleScript, UNTAPED},
+    tasks::*,
+};
+use hirsel_rt_kernel::{Context, cause, causes, object_abi, tasks::*};
+use std::{ptr, sync::Arc};
 #[derive(Clone, Copy, Debug)]
 struct Plan {
     mask: u8,
@@ -80,7 +84,7 @@ unsafe extern "C" fn clean_message(
     context: *mut Context,
     value: *mut u8,
     _: *mut u64,
-    list: *mut crate::counted::Worklist,
+    list: *mut hirsel_rt_kernel::counted::Worklist,
 ) -> bool {
     // SAFETY: the drain transfers the value as `drop_message` expects.
     unsafe {
@@ -103,15 +107,15 @@ unsafe extern "C" fn drop_message(context: *mut Context, value: *mut u8) -> u8 {
         assert_eq!((*s).dropped[m.index as usize], 1, "double drop");
         let fail = (*s).plan.mask & (1 << m.index) != 0;
         let cell = std::ptr::NonNull::new(m.cell).unwrap();
-        hirsel_core_finalizer_begin(context, cell);
+        object_abi::hirsel_core_finalizer_begin(context, cell);
         if fail {
-            hirsel_core_raise(
+            object_abi::hirsel_core_raise(
                 context,
-                causes::Cause::fail(Default::default(), 100 + m.index),
+                cause::Cause::fail(Default::default(), 100 + m.index),
             );
         }
-        hirsel_core_finalizer_end(context, cell);
-        hirsel_core_resource_free(cell, 0);
+        object_abi::hirsel_core_finalizer_end(context, cell);
+        object_abi::hirsel_core_resource_free(cell, 0);
         u8::from(fail)
     }
 }
@@ -138,7 +142,7 @@ unsafe extern "C" fn produce(context: *mut Context, _: *mut u8, input: *mut u8) 
         let mut pending: [Option<Message>; 2] = [None, None];
         let mut failed = 0;
         for index in 0..2 {
-            let cell = hirsel_core_resource_alloc(context, 1, 8, 0, 0).pointer;
+            let cell = object_abi::hirsel_core_resource_alloc(context, 1, 8, 0, 0).pointer;
             if cell.is_null() {
                 break;
             }
@@ -352,7 +356,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     }
 }
 fn execute(mut session: Session) -> Session {
-    let mut context = Context::new(8192);
+    let mut context = context::new(8192);
     causes::task_start(&mut context).unwrap();
     let mut pointer = &mut session as *mut Session;
     let mut unit = 0u8;
@@ -381,7 +385,7 @@ fn execute(mut session: Session) -> Session {
     session.choices = script.schedule_decisions(UNTAPED);
     // SAFETY: the completed run leaves its causes with this context.
     unsafe {
-        let chain = causes::Causes::from_raw(hirsel_core_causes_take(&mut context));
+        let chain = causes::Causes::from_raw(object_abi::hirsel_core_causes_take(&mut context));
         let values = chain.iter().map(|c| (c.kind(), c.site)).collect::<Vec<_>>();
         drop(chain);
         assert_eq!(status != 0, !values.is_empty());
@@ -392,7 +396,7 @@ fn execute(mut session: Session) -> Session {
             .events
             .iter()
             .filter(|e| e.kind == CANCELLED && e.task == *task)
-            .map(|e| (causes::CANCELLED, e.value))
+            .map(|e| (cause::CANCELLED, e.value))
             .collect();
         expected.extend(
             session
@@ -401,7 +405,7 @@ fn execute(mut session: Session) -> Session {
                 .filter(|(owner, site)| {
                     owner == task && session.plan.mask & (1 << (site - 100)) != 0
                 })
-                .map(|(_, site)| (causes::FAIL, *site)),
+                .map(|(_, site)| (cause::FAIL, *site)),
         );
         assert_eq!(
             *actual, expected,
@@ -589,7 +593,7 @@ fn scripted_providers_suspend_at_issue_and_delivery_without_losing_issued_result
                     .iter()
                     .map(|c| (c.kind(), c.site))
                     .collect::<Vec<_>>(),
-                [(causes::CANCELLED, if (*s).hold == 0 { 88 } else { 99 })]
+                [(cause::CANCELLED, if (*s).hold == 0 { 88 } else { 99 })]
             );
             drop(causes);
         }
@@ -603,7 +607,7 @@ fn scripted_providers_suspend_at_issue_and_delivery_without_losing_issued_result
             delivered: 0,
         };
         let mut pointer = &mut s as *mut Script;
-        let mut context = Context::new(1024);
+        let mut context = context::new(1024);
         causes::task_start(&mut context).unwrap();
         let before = context.available();
         let mut unit = 0u8;

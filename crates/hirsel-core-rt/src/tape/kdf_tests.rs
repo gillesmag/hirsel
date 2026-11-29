@@ -1,15 +1,18 @@
 use super::*;
-use crate::host_input::MacTape;
-use crate::secret::{
-    Granted, MAC_PROVIDER, Made, Origin, Secret, hirsel_core_secret_drop,
-    hirsel_core_secret_hmac_sha256, hirsel_core_secret_seal,
-    kdf::{
-        hirsel_core_secret_derive_argon2id, hirsel_core_secret_derive_hkdf_sha256,
-        hirsel_core_secret_derive_hmac_sha256,
+use crate::{
+    host_file,
+    host_input::MacTape,
+    secret::{
+        Granted, MAC_PROVIDER, Made, Origin, Secret, hirsel_core_secret_drop,
+        hirsel_core_secret_hmac_sha256, hirsel_core_secret_seal,
+        kdf::{
+            hirsel_core_secret_derive_argon2id, hirsel_core_secret_derive_hkdf_sha256,
+            hirsel_core_secret_derive_hmac_sha256,
+        },
+        key::hirsel_core_secret_wrap,
     },
-    key::hirsel_core_secret_wrap,
+    steps::{hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave},
 };
-use crate::steps::{hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave};
 use hirsel_core_net::{SecretGrant, SecretPolicy};
 
 const IKM: &[u8] = &[0x0b; 22];
@@ -100,7 +103,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                             None,
                         )
                     };
-                    (*(*context).host_files)
+                    (*host_file::files(context))
                         .registry
                         .run_grants()
                         .secrets()
@@ -156,7 +159,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 };
 
                 let counted = Counted::new(None);
-                (*(*context).host_files).secret_mac_tape =
+                (*host_file::files(context)).secret_mac_tape =
                     Some(MacTape::new(counted.provider(), 0));
                 for uses in [
                     b"tls_send(alpha.test)".as_slice(),
@@ -194,7 +197,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 (*context).limit_exit();
                 assert_eq!(counted.calls.get(), 0);
 
-                (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+                (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let hkdf_child = hkdf(ikm, 42, b"mac");
                 assert_eq!(hkdf_child.error.tag, 0);
                 mac(hkdf_child.value, HKDF_MAC);
@@ -333,7 +336,7 @@ fn no_key_in_recording() {
                     let policy = SecretPolicy::parse(&startup.secret_grants[0].policy).unwrap();
                     Secret::new(origin, policy, None, None)
                 };
-                let master = (*(*context).host_files)
+                let master = (*host_file::files(context))
                     .registry
                     .run_grants()
                     .secrets()
@@ -354,7 +357,7 @@ fn no_key_in_recording() {
                     )
                 };
                 let counted = Counted::new(None);
-                (*(*context).host_files).secret_mac_tape =
+                (*host_file::files(context)).secret_mac_tape =
                     Some(MacTape::new(counted.provider(), 0));
                 assert_eq!(digest(master, 1, b"", 0, b"mac").error.tag, 1);
                 assert_eq!(digest(master, 1, b"prefix", 0, b"mac").error.tag, 1);
@@ -380,7 +383,7 @@ fn no_key_in_recording() {
                 hirsel_core_secret_drop(context, parent.value);
                 assert_eq!(counted.calls.get(), 0);
 
-                (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+                (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let username = b"1700000000:alice";
                 let prefix = b"1700000000:alice:example.org:";
                 let password = hirsel_core_secret_derive_hmac_sha256(
@@ -398,7 +401,7 @@ fn no_key_in_recording() {
                         48,
                         crate::secret::hirsel_core_secret_verify_hmac_sha1
                             as unsafe extern "C" fn(
-                                *mut crate::Context,
+                                *mut hirsel_rt_kernel::Context,
                                 u64,
                                 *const Buffer,
                                 *const Buffer,

@@ -21,8 +21,8 @@ prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof"]
 testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
 memcheck = ["hirsel-rt-kernel/memcheck"]
 charge-observation = ["hirsel-rt-kernel/charge-observation"]
-allocation-count = []
-mimalloc = ["dep:libmimalloc-sys"]
+allocation-count = ["hirsel-rt-kernel/allocation-count"]
+mimalloc = ["hirsel-rt-kernel/mimalloc"]
 sanitizer-asan = ["hirsel-stack/sanitizer-asan"]
 sanitizer-tsan = ["hirsel-stack/sanitizer-tsan"]
 
@@ -38,7 +38,6 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-stack = { path = "../hirsel-stack" }
 libc = { version = "0.2", default-features = false }
-libmimalloc-sys = { version = "=0.1.49", optional = true }
 ring = "=0.17.14"
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 zeroize = "=1.9.2"

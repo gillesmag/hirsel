@@ -1,12 +1,11 @@
 //! NET-11 adapter. Only the provider holding a checked request can issue DNS.
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::{Address, NetworkRequest, Rules, deadline},
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Ip, Name};
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use std::{net::IpAddr, ptr};
 
 #[repr(C)]

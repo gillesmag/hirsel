@@ -14,6 +14,7 @@ pub struct RunningTask {
     pub id: u64,
     #[cfg(feature = "record")]
     pub group: Option<crate::recording::group::Group>,
+    pub context: *mut crate::Context,
 }
 
 impl RunningTask {
@@ -29,6 +30,7 @@ impl RunningTask {
             latest_pair: false,
             #[cfg(feature = "record")]
             group: None,
+            context: ptr::null_mut(),
         }
     }
 }

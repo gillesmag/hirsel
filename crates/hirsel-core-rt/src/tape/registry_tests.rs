@@ -1,5 +1,8 @@
 use super::*;
-use crate::tasks::{TaskLayout, ValueLayout, hirsel_core_join, hirsel_core_spawn};
+use crate::{
+    host_file,
+    tasks::{TaskLayout, ValueLayout, hirsel_core_join, hirsel_core_spawn},
+};
 use hirsel_core_net::{
     agreement_registry::{AgreementRegistry, ShareTicket},
     key_agreement::{Group, KeyShare},
@@ -33,7 +36,11 @@ struct Constructor {
     payer: Arc<AtomicUsize>,
 }
 
-unsafe extern "C" fn construct(context: *mut crate::Context, _: *mut u8, input: *mut u8) -> u8 {
+unsafe extern "C" fn construct(
+    context: *mut hirsel_rt_kernel::Context,
+    _: *mut u8,
+    input: *mut u8,
+) -> u8 {
     // SAFETY: the parent loans this constructor exclusively through its join.
     let job = unsafe { &mut **input.cast::<*mut Constructor>() };
     let peer = job.peer;
@@ -119,7 +126,7 @@ fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 crate::tasks::attach_tape(tape.group());
-                (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+                (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let registry = Arc::new(AgreementRegistry::default());
                 let mut first = prepare(&registry, 0, 0x31, b);
                 let mut second = prepare(&registry, 1, 0x42, a);

@@ -1,9 +1,11 @@
 //! Fault handler installation, per-worker alternate signal stacks, signal
 //! chaining with flags, and async-signal-safe `ucontext` redirection (EMB-3).
 use super::{GROW, HEADER, Stack, commit_for_page, try_page};
-use hirsel_rt_kernel::run_stop::Stop;
-use hirsel_rt_kernel::stack_guard::{StackKind, low_word, retired_word};
-use hirsel_rt_kernel::worker_fault::find_current_slot_signal_safe;
+use hirsel_rt_kernel::{
+    run_stop::Stop,
+    stack_guard::{StackKind, low_word, retired_word},
+    worker_fault::find_current_slot_signal_safe,
+};
 use std::{
     cell::UnsafeCell,
     ptr,
@@ -121,7 +123,7 @@ pub fn arm_embedded() -> Result<(), ArmError> {
 
 /// As [`arm_embedded`], and also for the signals a fault or a trap in loaded code
 /// raises (PACK-9). A process arms these when it registers a code band.
-pub(crate) fn arm_code() -> Result<(), ArmError> {
+pub fn arm_code() -> Result<(), ArmError> {
     arm_through(FAULT_COUNT)
 }
 
@@ -473,14 +475,14 @@ pub(super) unsafe extern "C" fn fault(
             && let Some(pc) = unsafe { crate::host::sys::fault_pc(signal, context) }
         {
             let generation = slot.generation();
-            if let Some(hit) = crate::code::locate(pc)
+            if let Some(hit) = hirsel_rt_kernel::code::locate(pc)
                 && !generation.is_null()
             {
                 // SAFETY: ExecutionScope pins `generation` while its slot names it.
                 unsafe {
                     (*generation.cast::<crate::run_stop::Execution>())
                         .code_fault
-                        .set(crate::code::Fault { pc, hit });
+                        .set(hirsel_rt_kernel::code::Fault { pc, hit });
                     redirect_recoverable_stop(slot, context, b"Code");
                 }
                 return;

@@ -111,7 +111,7 @@ impl Cells {
         charge: u64,
     ) -> Result<(&Self, (Provider, u64)), Outcome> {
         // SAFETY: a running context has a current payer.
-        let payer = unsafe { (*context).payer() };
+        let payer = unsafe { (*context).current.payer() };
         if let Err(capacity) = payer.admit_run_owned(Some(charge)) {
             return Err(Outcome {
                 written: capacity.available,

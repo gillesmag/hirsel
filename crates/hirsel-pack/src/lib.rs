@@ -7,13 +7,9 @@
 
 use hirsel_code::{CauseDataHandle, CauseDataOps, Config, Loader, Refusal};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::{
-    causes::{CauseData, CauseDataRef},
-    code,
-    fiber::ArmError,
-    run_stop::Execution,
-};
+use hirsel_core_rt::{code, fiber::ArmError, run_stop::Execution};
 use hirsel_mod::Mask;
+use hirsel_rt_kernel::cause_data::{CauseData, CauseDataRef};
 
 mod binding;
 mod place;
@@ -96,14 +92,14 @@ pub enum Refused {
 /// # Safety
 /// `band` is one [`start`] registered. The runtime has no others: this crate is the
 /// join, and a host that links it registers bands through `start` alone.
-unsafe fn loader_of(band: &code::Band) -> &'static Loader {
+unsafe fn loader_of(band: &hirsel_rt_kernel::code::Band) -> &'static Loader {
     // SAFETY: `start` leaked the loader it registered.
     unsafe { &*band.loader.cast::<Loader>() }
 }
 
 /// The pool a `Loader` capability handle names.
 fn pool(handle: u64) -> Option<&'static Loader> {
-    code::pools()
+    hirsel_rt_kernel::code::pools()
         .find(|(issued, _)| *issued == handle)
         // SAFETY: a registered band is one of `start`'s.
         .map(|(_, band)| unsafe { loader_of(band) })
@@ -113,7 +109,7 @@ fn pool(handle: u64) -> Option<&'static Loader> {
 /// same handle however often it is asked, and `None` for a loader [`start`] did not
 /// make.
 pub fn loader_handle(loader: &Loader) -> Option<u64> {
-    code::pools()
+    hirsel_rt_kernel::code::pools()
         // SAFETY: a registered band is one of `start`'s.
         .find(|(_, band)| unsafe { loader_of(band) }.same_pool(loader))
         .map(|(handle, _)| handle)
@@ -128,18 +124,21 @@ pub fn start(config: Config) -> Result<&'static Loader, Refused> {
     let (low, high) = loader.text_band();
     let (data_low, data_high) = loader.data_band();
     runtime::install_ops();
-    code::register(Box::leak(Box::new(code::Band {
-        low,
-        high,
-        data_low,
-        data_high,
-        loader: std::ptr::from_ref(loader).cast(),
-        resolve,
-        resolve_literal,
-        pin: runtime::pin,
-        bind: runtime::bind,
-        prelinked_bind: runtime::prelinked_bind,
-    })))
+    hirsel_rt_kernel::code::register(
+        Box::leak(Box::new(hirsel_rt_kernel::code::Band {
+            low,
+            high,
+            data_low,
+            data_high,
+            loader: std::ptr::from_ref(loader).cast(),
+            resolve,
+            resolve_literal,
+            pin: runtime::pin,
+            bind: runtime::bind,
+            prelinked_bind: runtime::prelinked_bind,
+        })),
+        hirsel_core_rt::fiber::arm_code,
+    )
     .map_err(Refused::Signals)?;
     Ok(loader)
 }
@@ -148,10 +147,10 @@ pub fn start(config: Config) -> Result<&'static Loader, Refused> {
 ///
 /// # Safety
 /// `loader` is the loader of the band this was registered with.
-unsafe fn resolve(loader: *const (), pc: usize) -> Option<code::Hit> {
+unsafe fn resolve(loader: *const (), pc: usize) -> Option<hirsel_rt_kernel::code::Hit> {
     // SAFETY: the caller passes the loader `start` registered, which is never dropped.
     let hit = unsafe { &*loader.cast::<Loader>() }.resolve(pc)?;
-    Some(code::Hit {
+    Some(hirsel_rt_kernel::code::Hit {
         digest: hit.digest,
         offset: hit.offset,
     })
@@ -161,10 +160,14 @@ unsafe fn resolve(loader: *const (), pc: usize) -> Option<code::Hit> {
 ///
 /// # Safety
 /// `loader` is the loader of the band this was registered with.
-unsafe fn resolve_literal(loader: *const (), ptr: usize, len: usize) -> Option<code::LiteralOwner> {
+unsafe fn resolve_literal(
+    loader: *const (),
+    ptr: usize,
+    len: usize,
+) -> Option<hirsel_rt_kernel::code::LiteralOwner> {
     // SAFETY: the caller passes the loader `start` registered, which is never dropped.
     let (owner, relocated) = unsafe { &*loader.cast::<Loader>() }.resolve_literal(ptr, len)?;
-    Some(code::LiteralOwner {
+    Some(hirsel_rt_kernel::code::LiteralOwner {
         owner: std::ptr::with_exposed_provenance(owner),
         relocated: std::ptr::with_exposed_provenance(relocated),
     })
@@ -199,8 +202,8 @@ pub fn report(execution: &Execution) -> Option<Report> {
     let fault = execution.code_fault()?;
     // By the image the handler recorded: the address may be another image's by now.
     let quarantined = fault.hit.and_then(|hit| {
-        let (_, band) =
-            code::pools().find(|(_, band)| (band.low..band.high).contains(&fault.pc))?;
+        let (_, band) = hirsel_rt_kernel::code::pools()
+            .find(|(_, band)| (band.low..band.high).contains(&fault.pc))?;
         // SAFETY: a registered band is one of `start`'s.
         unsafe { loader_of(band) }.fault(hirsel_code::Hit {
             digest: hit.digest,

@@ -1,13 +1,16 @@
-use crate::{
+use crate::context;
+use hirsel_rt_kernel::{
     Context,
     block::Block,
-    causes::{self, Cause, Causes},
+    cause::{self, Cause},
+    causes::{self, Causes},
+    limit::Capacity,
+    object_abi,
 };
-use hirsel_rt_kernel::limit::Capacity;
 use std::ptr::{self, NonNull};
 
 fn cause(site: u64, kind: u8) -> Cause {
-    if kind == causes::FAIL {
+    if kind == cause::FAIL {
         Cause::fail(Default::default(), site)
     } else {
         Cause::new(kind, site)
@@ -38,7 +41,7 @@ fn drop_one(ctx: &mut Context, p: NonNull<u8>, id: u8, fails: bool, trace: &mut 
         causes::finalizer_begin(ctx, p);
         trace.push(id);
         if fails {
-            causes::record(ctx, cause(id as u64, causes::FAIL));
+            causes::record(ctx, cause(id as u64, cause::FAIL));
         }
         causes::finalizer_end(ctx, p);
         causes::resource_free(p, 8);
@@ -52,7 +55,7 @@ fn all_exit_kinds_pending_results_masks_and_constructor_prefixes() {
         for mask in 0..16u8 {
             for later in [false, true] {
                 for k in 1..=6 {
-                    let mut ctx = Context::new(4096);
+                    let mut ctx = context::new(4096);
                     let root = ctx.current.clone();
                     root.inject(k, later);
                     if causes::task_start(&mut ctx).is_ok() {
@@ -74,9 +77,9 @@ fn all_exit_kinds_pending_results_masks_and_constructor_prefixes() {
                                     cause(
                                         0,
                                         if exit_kind == 6 {
-                                            causes::CANCELLED
+                                            cause::CANCELLED
                                         } else {
-                                            causes::OVERFLOW
+                                            cause::OVERFLOW
                                         },
                                     ),
                                 );
@@ -150,7 +153,7 @@ fn replacement_installs_before_old_drop_and_refusal_keeps_old_owner() {
     for old_fails in [false, true] {
         for later in [false, true] {
             for k in 1..=5 {
-                let mut ctx = Context::new(2048);
+                let mut ctx = context::new(2048);
                 let root = ctx.current.clone();
                 root.inject(k, later);
                 if causes::task_start(&mut ctx).is_ok() {
@@ -192,7 +195,7 @@ fn replacement_installs_before_old_drop_and_refusal_keeps_old_owner() {
 
 #[test]
 fn whole_destructure_refunds_container_cell_and_unused_grant_only() {
-    let ctx = Context::new(1024);
+    let ctx = context::new(1024);
     let field = Block::new(&ctx, Some(24), 24, 8).unwrap();
     // SAFETY: transfer the field out, then wholly destructure its resource container.
     unsafe {
@@ -222,7 +225,7 @@ fn nested(ctx: &mut Context, depth: u8, grant: u64, trace: &mut Trace) -> bool {
                     }
                 }
                 Err(_) => {
-                    causes::record(ctx, cause(depth as u64, causes::CAPACITY));
+                    causes::record(ctx, cause(depth as u64, cause::CAPACITY));
                     return true;
                 }
             }
@@ -239,7 +242,7 @@ fn nested_finalizers_subdivide_only_prepaid_grants_under_every_refusal() {
         for grant in [0, 40, 80, 160, 320] {
             for later in [false, true] {
                 for k in 1..=12 {
-                    let mut ctx = Context::new(8192);
+                    let mut ctx = context::new(8192);
                     let root = ctx.current.clone();
                     root.inject(k, later);
                     if causes::task_start(&mut ctx).is_ok() {
@@ -257,7 +260,7 @@ fn nested_finalizers_subdivide_only_prepaid_grants_under_every_refusal() {
                                 causes::finalizer_end(&mut ctx, resource);
                                 causes::resource_free(resource, 8);
                             }
-                            assert!(ctx.causes.iter().all(|c| c.kind() == causes::CAPACITY));
+                            assert!(ctx.causes.iter().all(|c| c.kind() == cause::CAPACITY));
                             assert!(ctx.causes.iter().count() <= 1);
                             if failed {
                                 assert!(
@@ -279,7 +282,7 @@ fn nested_finalizers_subdivide_only_prepaid_grants_under_every_refusal() {
 
 #[test]
 fn fail_message_and_joined_cells_outlive_the_task_and_keep_funding() {
-    let mut child = Context::new(1024);
+    let mut child = context::new(1024);
     let payer = child.current.clone();
     causes::task_start(&mut child).unwrap();
     let message = Block::new(&child, Some(24), 24, 8).unwrap().into_raw();
@@ -288,7 +291,7 @@ fn fail_message_and_joined_cells_outlive_the_task_and_keep_funding() {
         causes::record(
             &mut child,
             Cause::fail(
-                causes::StringMessage {
+                cause::StringMessage {
                     data: message.as_ptr(),
                     len: 24,
                     capacity: 24,
@@ -300,11 +303,11 @@ fn fail_message_and_joined_cells_outlive_the_task_and_keep_funding() {
     let joined = std::mem::take(&mut child.causes).into_raw();
     drop(child);
     assert_eq!(payer.available(), 968);
-    let mut parent = Context::new(1024);
+    let mut parent = context::new(1024);
     causes::task_start(&mut parent).unwrap();
     // SAFETY: join delivers the child's existing cells; parent's primary is independent.
     unsafe {
-        causes::record(&mut parent, cause(9, causes::OVERFLOW));
+        causes::record(&mut parent, cause(9, cause::OVERFLOW));
     }
     // SAFETY: the join result transfers its complete owned chain to this owner.
     let joined = unsafe { Causes::from_raw(joined) };
@@ -319,7 +322,7 @@ fn fail_message_and_joined_cells_outlive_the_task_and_keep_funding() {
 
 #[test]
 fn grant_growth_overrides_original_payer_and_hands_survivors_back() {
-    let mut ctx = Context::new(1024);
+    let mut ctx = context::new(1024);
     let original = Block::new(&ctx, Some(16), 16, 8).unwrap();
     // SAFETY: finalized once; the replacement is moved outward before grant settlement.
     unsafe {
@@ -339,12 +342,13 @@ fn grant_growth_overrides_original_payer_and_hands_survivors_back() {
 
 #[test]
 fn bound_handover_keeps_cells_own_counted_and_region_bytes_within_parent() {
-    use crate::{counted, region::Region};
+    use crate::counted;
+    use hirsel_rt_kernel::region::Region;
     let mut runs = 0;
     for warm in [false, true] {
         for later in [false, true] {
             for k in 1..=9 {
-                let mut ctx = Context::new(2048);
+                let mut ctx = context::new(2048);
                 let root = ctx.current.clone();
                 if warm {
                     let mut previous = Region::open(&ctx);
@@ -400,19 +404,19 @@ fn causes_and_resources_c_abi_preserve_complete_chain_and_container_refunds() {
     unsafe {
         let ctx = hirsel_core_context_new(1024);
         let payer = (*ctx).current.clone();
-        assert!(!hirsel_core_task_start(ctx).pointer.is_null());
-        let resource = hirsel_core_resource_alloc(ctx, 8, 8, 8, 64);
+        assert!(!object_abi::hirsel_core_task_start(ctx).pointer.is_null());
+        let resource = object_abi::hirsel_core_resource_alloc(ctx, 8, 8, 8, 64);
         let pointer = NonNull::new(resource.pointer).unwrap();
-        hirsel_core_raise(ctx, cause(1, causes::OVERFLOW));
-        hirsel_core_finalizer_begin(ctx, pointer);
-        let refusal = hirsel_core_alloc(
+        object_abi::hirsel_core_raise(ctx, cause(1, cause::OVERFLOW));
+        object_abi::hirsel_core_finalizer_begin(ctx, pointer);
+        let refusal = object_abi::hirsel_core_alloc(
             ctx,
             ptr::null_mut(),
             128,
             8,
             128,
             false,
-            crate::block::PLAIN,
+            hirsel_rt_kernel::block::PLAIN,
         );
         assert!(refusal.pointer.is_null());
         assert_eq!(
@@ -422,17 +426,17 @@ fn causes_and_resources_c_abi_preserve_complete_chain_and_container_refunds() {
                 available: 64
             }
         );
-        hirsel_core_raise(ctx, cause(2, causes::CAPACITY));
-        hirsel_core_finalizer_end(ctx, pointer);
-        hirsel_core_resource_free(pointer, 8);
-        let chain = hirsel_core_causes_take(ctx);
-        assert_eq!((*hirsel_core_cause_value(chain)).site, 1);
-        let next = hirsel_core_cause_next(chain);
-        assert_eq!((*hirsel_core_cause_value(next)).site, 2);
-        assert!(hirsel_core_cause_next(next).is_null());
-        hirsel_core_context_free(ctx);
+        object_abi::hirsel_core_raise(ctx, cause(2, cause::CAPACITY));
+        object_abi::hirsel_core_finalizer_end(ctx, pointer);
+        object_abi::hirsel_core_resource_free(pointer, 8);
+        let chain = object_abi::hirsel_core_causes_take(ctx);
+        assert_eq!((*object_abi::hirsel_core_cause_value(chain)).site, 1);
+        let next = object_abi::hirsel_core_cause_next(chain);
+        assert_eq!((*object_abi::hirsel_core_cause_value(next)).site, 2);
+        assert!(object_abi::hirsel_core_cause_next(next).is_null());
+        object_abi::hirsel_core_context_free(ctx);
         assert_eq!(payer.available(), 960);
-        hirsel_core_causes_drop(chain);
+        object_abi::hirsel_core_causes_drop(chain);
         assert_eq!(payer.available(), 1024);
     }
 }
@@ -443,9 +447,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
     use hirsel_core_layout::source_positions;
 
     // PACK-9.7 exact cell prefix offsets and fixed 32-byte logical charge.
-    assert_eq!(std::mem::offset_of!(causes::Cell, cause), 0);
-    assert_eq!(std::mem::offset_of!(causes::Cell, next), 32);
-    assert_eq!(std::mem::offset_of!(causes::Cell, owner), 40);
+    causes::Cell::assert_owner_layout();
     assert_eq!(hirsel_core_layout::charge::CAUSE_CELL, 32);
 
     let enc_a = source_positions::encode("alpha_header\nalpha_fail_here");
@@ -455,8 +457,8 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
     let lit_a = b"literal-from-release-a";
     let lit_b = b"literal-from-release-b";
 
-    let owner_a = causes::CauseData::new(lit_a, &sites_a).unwrap();
-    let owner_b = causes::CauseData::new(lit_b, &sites_b).unwrap();
+    let owner_a = hirsel_rt_kernel::cause_data::CauseData::new(lit_a, &sites_a).unwrap();
+    let owner_b = hirsel_rt_kernel::cause_data::CauseData::new(lit_b, &sites_b).unwrap();
     assert_eq!((owner_a.ref_count(), owner_b.ref_count()), (1, 1));
 
     // Verify the data mapping is hardware R/NX (`r--p`) on hosts exposing mapping permissions.
@@ -468,7 +470,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
 
     // Reserve a primary cell and a resource cell, then exhaust the payer to 0 bytes
     // before recording a mixed two-origin cause (must admit and allocate nothing).
-    let mut ctx = Context::new(512);
+    let mut ctx = context::new(512);
     let root = ctx.current.clone();
     causes::task_start(&mut ctx).unwrap();
     // SAFETY: resource is finalized and freed below.
@@ -486,7 +488,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
         causes::record_with_owners(
             &mut ctx,
             Cause::fail(
-                causes::StringMessage {
+                cause::StringMessage {
                     data: lit_a_ptr.cast_mut(),
                     len: lit_a_len as u64,
                     capacity: 0,
@@ -510,7 +512,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
         causes::record_with_owners(
             &mut ctx,
             Cause::fail(
-                causes::StringMessage {
+                cause::StringMessage {
                     data: lit_b_ptr.cast_mut(),
                     len: lit_b_len as u64,
                     capacity: 0,
@@ -527,14 +529,14 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
     assert_eq!((owner_a.ref_count(), owner_b.ref_count()), (2, 3));
 
     // Also test host site + unloadable literal (owner_a): site_owner must stay null!
-    let mut host_ctx = Context::new(512);
+    let mut host_ctx = context::new(512);
     causes::task_start(&mut host_ctx).unwrap();
     // SAFETY: fresh primary cell, owner_a is live.
     unsafe {
         causes::record_with_owners(
             &mut host_ctx,
             Cause::fail(
-                causes::StringMessage {
+                cause::StringMessage {
                     data: lit_a_ptr.cast_mut(),
                     len: lit_a_len as u64,
                     capacity: 0,
@@ -554,8 +556,8 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
     drop(owner_b);
     // SAFETY: surviving cause cells still hold counts on both owners.
     unsafe {
-        assert_eq!(causes::CauseData::ref_count(raw_a), 2);
-        assert_eq!(causes::CauseData::ref_count(raw_b), 2);
+        assert_eq!(hirsel_rt_kernel::cause_data::CauseData::ref_count(raw_a), 2);
+        assert_eq!(hirsel_rt_kernel::cause_data::CauseData::ref_count(raw_b), 2);
     }
 
     let cells: Vec<&causes::Cell> = ctx.causes.iter_cells().collect();
@@ -604,7 +606,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
 
 #[test]
 fn extracted_resource_runs_host_construction_recipe() {
-    use crate::counted::Worklist;
+    use hirsel_rt_kernel::counted::Worklist;
 
     unsafe extern "C" fn record<const VERSION: u8>(
         _: *mut Context,
@@ -617,13 +619,13 @@ fn extracted_resource_runs_host_construction_recipe() {
         true
     }
 
-    let mut context = Context::new(4096);
+    let mut context = context::new(4096);
     let mut version = 0u8;
     let resource = new(&context).unwrap();
     unsafe {
         resource.as_ptr().cast::<*mut u8>().write(&raw mut version);
         causes::hirsel_core_resource_origin(resource, record::<1>);
-        crate::abi::hirsel_core_resource_release(&raw mut context, resource, record::<2>, 8, 0);
+        object_abi::hirsel_core_resource_release(&raw mut context, resource, record::<2>, 8, 0);
     }
     assert_eq!(version, 1);
 }

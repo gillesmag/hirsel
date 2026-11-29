@@ -442,7 +442,7 @@ pub fn raise_direct() -> u64 {
             let mut out = 0u64;
             let failed = unsafe { raise_fn(ctx, &mut out) };
             assert_eq!(failed, 1, "{backend:?}: raise_direct must fail");
-            let chain = unsafe { hirsel_core_rt::abi::hirsel_core_causes_take(ctx) };
+            let chain = unsafe { hirsel_rt_kernel::object_abi::hirsel_core_causes_take(ctx) };
             raw_chain = chain.addr();
             0
         });

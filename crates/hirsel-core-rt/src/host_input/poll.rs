@@ -1,8 +1,6 @@
 use super::HostDeadline;
-use crate::{
-    Context,
-    tasks::{Readies, Scheduler, stop},
-};
+use crate::tasks::{Readies, Scheduler, stop};
+use hirsel_rt_kernel::Context;
 
 impl Scheduler {
     pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {
@@ -44,7 +42,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
             if !unsafe { (*context).host_files }.is_null() {
                 // SAFETY: the unit's own registry, pinned through this wait.
                 unsafe {
-                    let sockets = &mut (*(*context).host_files).sockets;
+                    let sockets = &mut (*(*context).host_files);
                     sockets
                         .poll(0, |token| readies.push(token))
                         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
@@ -64,12 +62,8 @@ pub(in crate::tasks) unsafe fn wait_alone(
         }
         if !unsafe { (*context).host_files }.is_null() {
             // SAFETY: direct ABI caller pins its registry through this wait.
-            unsafe {
-                (*(*context).host_files)
-                    .sockets
-                    .poll(0, |token| readies.push(token))
-            }
-            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
+            unsafe { (*(*context).host_files).poll(0, |token| readies.push(token)) }
+                .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
         if readies.posted.take_if_pending(token) {
             return true;
@@ -84,11 +78,9 @@ pub(in crate::tasks) unsafe fn wait_alone(
                 return false;
             }
             unsafe {
-                (*(*context).host_files)
-                    .sockets
-                    .poll(HostDeadline::poll_timeout(deadline), |token| {
-                        readies.push(token)
-                    })
+                (*(*context).host_files).poll(HostDeadline::poll_timeout(deadline), |token| {
+                    readies.push(token)
+                })
             }
             .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
             continue;

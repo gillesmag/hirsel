@@ -14,7 +14,7 @@ fn required(pointer: *mut u8) -> *mut u8 {
         hirsel_rt_kernel::process::stop(b"HostMemory");
     }
     #[cfg(feature = "allocation-count")]
-    crate::allocation_count::allocated();
+    hirsel_rt_kernel::allocation_count::allocated();
     pointer
 }
 

@@ -33,7 +33,7 @@ unsafe extern "C" fn child_body(context: *mut Context, _: *mut u8, input: *mut u
         match input.cast::<Stop>().read() {
             Stop::Rc | Stop::Arc => {
                 let atomic = matches!(input.cast::<Stop>().read(), Stop::Arc);
-                let node = crate::block::Block::graph(&*context, Some(16), 16, 8)
+                let node = hirsel_rt_kernel::block::Block::graph(&*context, Some(16), 16, 8)
                     .unwrap()
                     .into_raw();
                 crate::counted::initialize(node, atomic);

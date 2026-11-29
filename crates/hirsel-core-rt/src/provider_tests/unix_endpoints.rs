@@ -1,4 +1,5 @@
 use super::Fixture;
+use crate::host_file;
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 
 pub(super) fn check(swapped: IoError, replaced: IoError) {
@@ -14,11 +15,11 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
         path::Path,
     };
 
-    fn unix_fixture() -> (Box<crate::host_file::Files>, Fixture) {
-        let mut files = Box::new(crate::host_file::Files::default());
+    fn unix_fixture() -> (Box<host_file::Files>, Fixture) {
+        let mut files = Box::new(host_file::Files::default());
         let fixture = Fixture::new();
         // SAFETY: both allocations are pinned until the fixture is dropped.
-        unsafe { (*fixture.context).host_files = &raw mut *files };
+        unsafe { (*fixture.context).host_files = files.handle() };
         (files, fixture)
     }
 

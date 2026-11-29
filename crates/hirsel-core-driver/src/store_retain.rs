@@ -5,18 +5,23 @@ pub(crate) mod layout;
 pub(crate) mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
 use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
-use hirsel_core_rt::{
-    Context,
-    abi::{hirsel_core_alloc, hirsel_core_free},
-    entry::{CLOCK, DIR, OsConfig, RANDOM, TASKS, hirsel_core_entry_grant, hirsel_core_os_run},
-    process::Config,
-};
+use hirsel_core_rt::entry::CLOCK;
+use hirsel_core_rt::entry::DIR;
+use hirsel_core_rt::entry::OsConfig;
+use hirsel_core_rt::entry::RANDOM;
+use hirsel_core_rt::entry::TASKS;
+use hirsel_core_rt::entry::hirsel_core_entry_grant;
+use hirsel_core_rt::entry::hirsel_core_os_run;
+use hirsel_pkg::publication_closure::Key;
+use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::object_abi::hirsel_core_alloc;
+use hirsel_rt_kernel::object_abi::hirsel_core_free;
+use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::{
     entry::Requirement,
     process::{MainResult, View},
     provider::Buffer,
 };
-use hirsel_pkg::publication_closure::Key;
 use protocol::Request;
 use std::io::{self, Write};
 use std::ptr::{self, NonNull};

@@ -1,16 +1,20 @@
 //! Synchronous packet operations over already expanded keys.
-use crate::{Context, media, provider::CANCELLED};
+use crate::{media, provider::CANCELLED};
 use hirsel_core_net::{
     packet_aead::{self, PacketError, PacketLengths},
     packet_protection::{Aad, Algorithm},
 };
-use hirsel_rt_kernel::provider::{Buffer, Outcome};
+use hirsel_rt_kernel::{
+    Context, cause,
+    provider::{Buffer, Outcome},
+};
 use std::{mem::MaybeUninit, slice};
 
 unsafe fn fault(context: &mut Context, site: u64) -> Outcome {
-    use crate::causes::{self, Cause};
+    use hirsel_rt_kernel::cause::Cause;
+    use hirsel_rt_kernel::causes;
     // SAFETY: the adapter supplies the running context and its call site.
-    unsafe { causes::record(context, Cause::new(causes::BOUNDS, site)) };
+    unsafe { causes::record(context, Cause::new(cause::BOUNDS, site)) };
     CANCELLED
 }
 

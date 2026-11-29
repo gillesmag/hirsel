@@ -4,15 +4,15 @@
 use crate::host::exec::{Signal, SpawnInput, Termination};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::host::exec_helper::Child as Process;
+use crate::host_file;
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     exec::Grant,
     provider::*,
 };
 use hirsel_core_layout::charge::EXEC_HANDLE;
 pub(crate) use hirsel_core_net::exec::LogicalLaunch;
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{
     ffi::CString,
@@ -62,7 +62,7 @@ impl Drop for HandleCharge {
 
 pub(crate) struct SpawnCall<'a> {
     pub launch: LogicalLaunch<'a>,
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
     process: Option<Process>,
     pub pipes: [u64; 3],
     pub served_payloads: [Vec<u8>; 2],
@@ -334,14 +334,14 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
             ops: &OPERATIONS,
             data: SpawnCall {
                 launch,
-                files: (*context).host_files,
+                files: host_file::files(context),
                 process: None,
                 pipes: [0; 3],
                 served_payloads: Default::default(),
             },
         };
         let mut r = request(EXEC_SPAWN, 0, handle, &raw mut call, site);
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         let mut charged = 0;
         let mut refusal = None;
         let mut outcome = drive_with(context, &provider, &mut r, None, |provider, r| {
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
         }
         if outcome.error == IoError::OK && outcome.status == 0 {
             {
-                let files = (*context).host_files;
+                let files = host_file::files(context);
                 let served = hirsel_rt_kernel::cell::owns(&provider);
                 for key in call.data.pipes.into_iter().filter(|&key| key != 0) {
                     (*files).exec_pipes.insert(key, HandleCharge(payer));

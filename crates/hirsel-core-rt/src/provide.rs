@@ -6,23 +6,24 @@
 //! Ending that limit withdraws its cells.
 mod cells;
 mod clock;
-use hirsel_rt_kernel::cell::owns;
 mod net;
 mod payload;
 mod quiet;
-use cells::Cells;
+use cells::{Cells, WITHDRAWN, cell, live};
 pub(crate) use cells::{RETIRED, pinned};
-use cells::{WITHDRAWN, cell, live};
 use quiet::{IDLE, SERVERS, register};
 pub(crate) mod random;
 mod replies;
 mod udp;
-use crate::exec_runtime::{Call, ProcCall, SpawnCall};
 use crate::unix_net::{
     SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
     UnixRequest,
 };
-use crate::{Context, causes, provider::*};
+use crate::{
+    exec_runtime::{Call, ProcCall, SpawnCall},
+    host_file,
+    provider::*,
+};
 #[cfg(test)]
 pub(crate) use clock::hirsel_core_clock_advance_to;
 #[cfg(all(test, feature = "record"))]
@@ -35,7 +36,7 @@ use hirsel_core_net::{
     exec::{ExecRules, served as exec},
     random_stream::RandomStream,
 };
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, cause, causes, cell::owns, provider::*};
 use net::net_port;
 pub(crate) use net::{
     exec_port, grant_child, grant_live, join_socket, port_denials, release_socket, served_rules,
@@ -69,7 +70,7 @@ struct Port {
     root: u64,
     grants: std::collections::BTreeSet<u64>,
     first_call: u64,
-    derived_words: Vec<crate::host_file::CellWords>,
+    derived_words: Vec<host_file::CellWords>,
     denials: [u64; 2],
     /// Cleaning the `Served` end seals the port: every unsettled and later
     /// call completes as `sealed` answers.
@@ -1093,9 +1094,9 @@ unsafe extern "C" fn deliver(_: *mut u8, request: *mut Request, outcome: Outcome
     outcome
 }
 
-unsafe fn files<'a>(context: *mut Context) -> &'a crate::host_file::Files {
+unsafe fn files<'a>(context: *mut Context) -> &'a host_file::Files {
     // SAFETY: a running context pins its run's files.
-    unsafe { &*(*context).host_files }
+    unsafe { &*host_file::files(context) }
 }
 
 /// The cell a live hand designates, its state and the hand's generation.
@@ -1112,7 +1113,7 @@ unsafe fn held<'a>(context: *mut Context, key: u64) -> Option<(&'a Cell, *mut u8
 /// A hand's operation on a withdrawn cell fails with `Bounds` (MEM-24).
 pub(crate) unsafe fn withdrawn(context: *mut Context, site: u64) -> Outcome {
     // SAFETY: a running context records the cause.
-    unsafe { causes::record(&mut *context, causes::Cause::new(causes::BOUNDS, site)) };
+    unsafe { causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site)) };
     CANCELLED
 }
 
@@ -1291,7 +1292,7 @@ pub unsafe extern "C" fn hirsel_core_provide_dir(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { provide_port(context, n, Vocab::Dir, crate::host_file::Terminal::No) }
+    unsafe { provide_port(context, n, Vocab::Dir, host_file::Terminal::No) }
 }
 
 /// # Safety
@@ -1303,7 +1304,7 @@ pub unsafe extern "C" fn hirsel_core_provide_net(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { provide_port(context, n, Vocab::Net, crate::host_file::Terminal::No) }
+    unsafe { provide_port(context, n, Vocab::Net, host_file::Terminal::No) }
 }
 
 /// # Safety
@@ -1315,17 +1316,7 @@ pub unsafe extern "C" fn hirsel_core_provide_exec(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { provide_port(context, n, Vocab::Exec, crate::host_file::Terminal::No) }
-}
-
-/// A virtual stream's terminal from its word (`provide.size_word`): zero is
-/// not a terminal; otherwise bit 32 is set over `cols | rows << 16`.
-fn fixed(size: u64) -> crate::host_file::Terminal {
-    if size == 0 {
-        crate::host_file::Terminal::No
-    } else {
-        crate::host_file::Terminal::Fixed(size)
-    }
+    unsafe { provide_port(context, n, Vocab::Exec, host_file::Terminal::No) }
 }
 
 /// # Safety
@@ -1338,7 +1329,7 @@ pub unsafe extern "C" fn hirsel_core_provide_stdout(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { provide_port(context, n, Vocab::Stream, fixed(size)) }
+    unsafe { provide_port(context, n, Vocab::Stream, host_file::Terminal::fixed(size)) }
 }
 
 /// # Safety
@@ -1351,7 +1342,7 @@ pub unsafe extern "C" fn hirsel_core_provide_stderr(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    unsafe { provide_port(context, n, Vocab::Stream, fixed(size)) }
+    unsafe { provide_port(context, n, Vocab::Stream, host_file::Terminal::fixed(size)) }
 }
 
 /// `provide.next(mut s) -> Option[Call[Op]] waits`: `written` 1 and `value`
@@ -1432,7 +1423,7 @@ pub unsafe extern "C" fn hirsel_core_call_secret(
             .as_ref()
             .and_then(|secrets| secrets.get(i as usize).cloned());
         let Some(secret) = secret else {
-            causes::record(&mut *context, causes::Cause::fail(Default::default(), site));
+            causes::record(&mut *context, cause::Cause::fail(Default::default(), site));
             return CANCELLED;
         };
         crate::secret::designate(context, secret)
@@ -1562,7 +1553,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         }
         drop(p);
         // SAFETY: the server's running context records its failure.
-        unsafe { causes::record(&mut *context, causes::Cause::fail(Default::default(), site)) };
+        unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
         return CANCELLED;
     }
     let live = p
@@ -1589,7 +1580,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         drop(p);
         ready_all(token.into_iter().collect());
         // SAFETY: the server's running context records its failure.
-        unsafe { causes::record(&mut *context, causes::Cause::fail(Default::default(), site)) };
+        unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
         return CANCELLED;
     };
     let mut outcome = outcome;

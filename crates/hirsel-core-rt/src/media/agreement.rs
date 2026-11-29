@@ -3,16 +3,16 @@ use super::{
     schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as},
     take,
 };
-use crate::{
-    Context,
-    secret::{agreement, key_share::Share},
-};
+use crate::secret::{agreement, key_share::Share};
 use hirsel_core_net::{
     packet_epoch::{IssueError, SCHEDULE_CHARGE, tls_suite, tls13_labels, traffic_profile},
     packet_schedule,
     tls_kdf::{Side, Tls13Handshake, TlsHash, dtls12::Dtls12Keys},
 };
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome},
+};
 
 const REGISTRY_CHARGE: u64 = 48;
 

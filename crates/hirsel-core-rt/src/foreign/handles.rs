@@ -2,50 +2,21 @@
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
 use super::Thunk;
 use crate::{
-    Context, provider,
+    provider,
     tasks::{self, Outside},
 };
 use hirsel_core_layout::abi_layout;
-use hirsel_rt_kernel::provider::{Outcome, Provider, Request, Step, Wait};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Outcome, Provider, Request, Step, Wait},
+};
 use std::{
     collections::{HashMap, HashSet},
     ptr,
     sync::Mutex,
 };
 
-/// A nominal kind owns its release thunk. Each linked image has one
-/// descriptor per (interface, kind).
-#[repr(C)]
-pub struct Kind {
-    pub release: Thunk,
-    pub waits: bool,
-    /// A contained kind's release call (FFI-12). Its `release` thunk is
-    /// never entered, and the run's end releases none of its handles.
-    pub contained: *const super::contained::Call,
-}
-
-// SAFETY: a kind is an immutable link-time descriptor, and its contained
-// call descriptor is too.
-unsafe impl Sync for Kind {}
-
-impl Kind {
-    pub(crate) fn is_contained(&self) -> bool {
-        !self.contained.is_null()
-    }
-}
-
-/// A slot in the checked foreign signature. A Dir is independent of handle kinds.
-#[repr(C)]
-pub struct Parameter {
-    pub kind: *const Kind,
-    pub dir: bool,
-}
-
-const _: () = {
-    assert!(std::mem::size_of::<Parameter>() == abi_layout::FOREIGN_PARAMETER_BYTES);
-    assert!(std::mem::offset_of!(Parameter, dir) == abi_layout::FOREIGN_PARAMETER_DIR);
-};
-
+use hirsel_rt_kernel::foreign::{Kind, Parameter};
 /// A thunk takes a pair of words per argument. Scalars use the first,
 /// loans use both, and handles start with the ordinal in the first word and
 /// are passed to C using the pointer resolved into the second.

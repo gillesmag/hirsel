@@ -3,7 +3,7 @@
 //! Secret input). The line crosses from the stdin helper into run-owned secret
 //! storage; a tape records the outcome and the designation's position only.
 use crate::{
-    Context, entry,
+    entry,
     host_input::Due,
     os_net::signal,
     provider::*,
@@ -11,7 +11,7 @@ use crate::{
     stdin::{Stream, Until, other},
 };
 use hirsel_core_net::secret_aead::SecretBytes;
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use std::{ptr, sync::Arc};
 use zeroize::Zeroizing;
 
@@ -275,8 +275,11 @@ pub unsafe extern "C" fn hirsel_core_stdin_read_secret(
                 ..Outcome::default()
             };
         };
-        let charge = match crate::secret::admit((*context).payer(), policy.send(), LINE_MAX as u64)
-        {
+        let charge = match crate::secret::admit(
+            (*context).current.payer(),
+            policy.send(),
+            LINE_MAX as u64,
+        ) {
             Ok(charge) => charge,
             Err(refused) => {
                 return Outcome {

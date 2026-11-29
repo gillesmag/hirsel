@@ -1,5 +1,5 @@
-use crate::{Context, abi_host::*, entry::*, process::*, provider::*};
-use hirsel_rt_kernel::{entry::*, process::*, provider::*};
+use crate::{abi_host::*, entry::*, process::*, provider::*};
+use hirsel_rt_kernel::{Context, cause, entry::*, object_abi, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
 struct Track {
@@ -92,14 +92,14 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
         };
         if mode == "refusal" {
             (*ctx).current.inject(1, true);
-            let refused = crate::abi::hirsel_core_alloc(
+            let refused = object_abi::hirsel_core_alloc(
                 ctx,
                 ptr::null_mut(),
                 8,
                 8,
                 8,
                 false,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             );
             assert!(refused.pointer.is_null());
             assert_eq!((*ctx).current.attempts(), 1);
@@ -125,10 +125,7 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
             hirsel_rt_kernel::process::stop(b"HostFileFixture");
         }
         if mode == "failure" {
-            crate::causes::record(
-                &mut *ctx,
-                crate::causes::Cause::new(crate::causes::UNWRAP, 31),
-            );
+            hirsel_rt_kernel::causes::record(&mut *ctx, cause::Cause::new(cause::UNWRAP, 31));
         }
         if mode == "explicit" {
             assert_eq!(
@@ -331,11 +328,10 @@ fn slot_file_fixture<T: Send>(
     directory: File,
     run: impl Fn(&mut crate::provider_tests::Fixture) -> T + Sync,
 ) -> T {
-    use crate::{
-        abi::{hirsel_core_context_new, hirsel_core_task_start},
-        os::OsProvider,
-        provider_tests::Fixture,
-    };
+    use crate::abi::hirsel_core_context_new;
+    use crate::os::OsProvider;
+    use crate::provider_tests::Fixture;
+    use hirsel_rt_kernel::object_abi::hirsel_core_task_start;
 
     let result = std::sync::Mutex::new(None);
     // SAFETY: the launcher reads no fields of this fixture's configuration.
@@ -345,7 +341,11 @@ fn slot_file_fixture<T: Send>(
         let dir = os.adopt_directory(directory.try_clone().unwrap().into());
         let context = hirsel_core_context_new(1 << 20);
         // SAFETY: fixture exclusively owns this fresh context.
-        assert!(!unsafe { hirsel_core_task_start(context) }.pointer.is_null());
+        assert!(
+            !unsafe { object_abi::hirsel_core_task_start(context) }
+                .pointer
+                .is_null()
+        );
         let mut fixture = Fixture {
             root: tempfile::tempdir().unwrap(),
             os,
@@ -526,10 +526,10 @@ fn descriptors_on(path: &std::path::Path) -> usize {
 /// exactly the descriptor that OPEN made, so every descriptor is gone at the end.
 #[test]
 fn units_on_every_slot_share_one_provider_handle_table() {
-    use crate::{
-        abi::{hirsel_core_context_free, hirsel_core_context_new, hirsel_core_task_start},
-        os::OsProvider,
-    };
+    use crate::abi::hirsel_core_context_new;
+    use crate::os::OsProvider;
+    use hirsel_rt_kernel::object_abi::hirsel_core_context_free;
+    use hirsel_rt_kernel::object_abi::hirsel_core_task_start;
     const UNITS: usize = 4;
     const HELD: usize = 64;
     const ROUNDS: usize = 64;
@@ -553,7 +553,11 @@ fn units_on_every_slot_share_one_provider_handle_table() {
         let provider = &shared.0;
         let context = hirsel_core_context_new(1 << 20);
         // SAFETY: this unit exclusively owns its fresh context.
-        assert!(!unsafe { hirsel_core_task_start(context) }.pointer.is_null());
+        assert!(
+            !unsafe { object_abi::hirsel_core_task_start(context) }
+                .pointer
+                .is_null()
+        );
         let mut issue = |operation, handle, path: &[u8]| {
             let mut r = request(operation);
             r.handle = handle;
@@ -579,7 +583,7 @@ fn units_on_every_slot_share_one_provider_handle_table() {
             mine.extend(opened);
         }
         // SAFETY: no operation remains live on this context.
-        unsafe { hirsel_core_context_free(context) };
+        unsafe { object_abi::hirsel_core_context_free(context) };
         handles.lock().unwrap().extend(mine);
         0
     });

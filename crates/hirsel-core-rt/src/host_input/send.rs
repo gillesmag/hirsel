@@ -1,5 +1,5 @@
 use crate::{
-    Context,
+    host_file,
     net::CrossingSockets,
     tasks,
     units::ledger::{
@@ -8,6 +8,7 @@ use crate::{
     },
     units_lang::{ClientH, CrossSend, LangUnit},
 };
+use hirsel_rt_kernel::Context;
 #[cfg(feature = "record")]
 use {
     crate::tape::units::{self as tape, replay::ReplayedSend},
@@ -125,7 +126,7 @@ impl SendNote {
     /// `value` is the item, laid out as its connection's items are.
     /// `context` is the sending unit's own.
     unsafe fn new(
-        context: *const crate::Context,
+        context: *const hirsel_rt_kernel::Context,
         client: *mut ClientH,
         value: *const u8,
         wait: bool,
@@ -139,7 +140,7 @@ impl SendNote {
             let words = tape::item_words(conn, value, None);
             // A context without host files (a model unit) resolves none, and
             // a capability word left unresolved cuts the send.
-            let files = (*context).host_files;
+            let files = host_file::files(context);
             let grants = if words.is_empty() || files.is_null() {
                 Vec::new()
             } else {

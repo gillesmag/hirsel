@@ -1,20 +1,32 @@
 //! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
 //! the calling task's instances.
-use crate::foreign::contained::{Call, Module, Operations, TaskInstances};
-use crate::foreign::handles::{Argument, Operands};
-use crate::{Context, causes, steps, tasks};
-use hirsel_core_contained::load::{ImageEngine, is_host_memory};
-use hirsel_core_contained::wasmtime::{
-    Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap, Val,
+use crate::{
+    foreign::handles::{Argument, Operands},
+    steps, tasks,
+};
+use hirsel_core_contained::{
+    load::{ImageEngine, is_host_memory},
+    wasmtime::{
+        Caller, Error, Extern, Instance, InstancePre, Linker, Memory, ResourceLimiter, Store, Trap,
+        Val,
+    },
 };
 use hirsel_core_layout::abi_layout as abi;
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::limit::Capacity;
-use std::any::Any;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::task::Poll;
+use hirsel_rt_kernel::{
+    Context, causes,
+    foreign::contained::{Call, Module, Operations, TaskInstances},
+    funding::Payer,
+    limit::Capacity,
+};
+use std::{
+    any::Any,
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::Poll,
+};
 
 mod slots;
 
@@ -267,7 +279,7 @@ enum Stop {
 /// The current task owns `context`.
 unsafe fn arm(context: *mut Context, store: &mut Store<State>) -> u64 {
     // SAFETY: as above.
-    let (left, payer) = unsafe { (steps::remaining(&*context), (*context).payer()) };
+    let (left, payer) = unsafe { (steps::remaining(&*context), (*context).current.payer()) };
     let fuel = match left {
         Some(left) => left.saturating_mul(FUEL_PER_STEP).min(u64::MAX - 2) + 1,
         None => u64::MAX,
@@ -394,7 +406,7 @@ unsafe fn instantiate(
     // SAFETY: as above; a task's `run` is the process's configuration,
     // live for the run, and its root limit is the program's, where the
     // context's own is the first calling task's grant.
-    let run = unsafe { &*(*context).foreign };
+    let run = unsafe { &*(*context).foreign.cast::<crate::foreign::Run>() };
     let runtime = run
         .engine
         .get_or_init(|| {
@@ -781,7 +793,7 @@ unsafe fn call(
 ) -> u8 {
     // SAFETY: the generated slot pins the run, descriptor and operands.
     unsafe {
-        let run = &*(*context).foreign;
+        let run = &*(*context).foreign.cast::<crate::foreign::Run>();
         let module = &*call.module;
         let key = call.module as usize;
         let types = types(call);
@@ -877,7 +889,8 @@ unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
 
 /// FFI-13: when its task ends, after its finalizers, the task's instances
 /// are dropped and their handles consumed with no release.
-fn end_task(instances: Box<dyn Any>, run: &crate::foreign::Run) {
+unsafe fn end_task(instances: Box<dyn Any>, run: *const std::ffi::c_void) {
+    let run = unsafe { &*run.cast::<crate::foreign::Run>() };
     let instances = instances.downcast::<Instances>().unwrap();
     for (_, live) in instances.0 {
         run.handles.consume(live.id);

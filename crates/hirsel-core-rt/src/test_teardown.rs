@@ -1,7 +1,7 @@
 //! Test-only store `Db` teardown hook (`DESIGN.md` / store-trust-teardown-3021).
 //! Active only in `@test` binaries that register `store@1/store/verify_teardown`.
 
-use crate::Context;
+use hirsel_rt_kernel::Context;
 use std::{
     cell::Cell,
     sync::atomic::{AtomicPtr, Ordering},

@@ -5,7 +5,7 @@ use std::{
 };
 
 pub(crate) fn allocate_buffer(
-    _: &crate::Context,
+    _: &hirsel_rt_kernel::Context,
     _: Option<usize>,
     _: usize,
 ) -> Option<std::ptr::NonNull<u8>> {

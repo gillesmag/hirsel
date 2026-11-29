@@ -4,8 +4,7 @@
 //! publishes the recorded result to the unit's port, where the take, the
 //! join and the charges run as they do for a helper that ran.
 use super::*;
-use crate::tape::units::replay as tape;
-use crate::units::ledger::Body as LBody;
+use crate::{host_file, tape::units::replay as tape, units::ledger::Body as LBody};
 use hirsel_rt_kernel::recording::group::Turn;
 
 /// A replayed spawn's `UNIT_SPAWN` arguments, or why it is not replayed;
@@ -60,7 +59,7 @@ impl LangUnit {
 /// arrived replay socket routes.
 pub(super) unsafe fn bind_helper_files(
     tape: &Option<crate::tape::helper::Helper>,
-    files: &mut crate::host_file::Files,
+    files: &mut host_file::Files,
 ) {
     if let Some(t) = tape {
         t.designate(&mut files.registry);
@@ -76,7 +75,7 @@ pub(super) unsafe fn bind_helper_files(
 /// `files` is null or points to the unit's live host files.
 pub(super) unsafe fn install_arrived_sockets(
     group: Option<hirsel_rt_kernel::recording::group::Group>,
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
 ) {
     if files.is_null() {
         return;
@@ -317,10 +316,9 @@ pub(crate) unsafe fn start_helper(
             (*context).run,
             (*context).foreign,
             (*context).map_keys(),
-            (*context)
-                .host_files
+            host_file::files(context)
                 .as_ref()
-                .map_or_else(crate::host_file::Registry::default, |files| {
+                .map_or_else(host_file::Registry::default, |files| {
                     files.registry.for_unit()
                 }),
         )

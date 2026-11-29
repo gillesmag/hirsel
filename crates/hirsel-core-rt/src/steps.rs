@@ -19,57 +19,16 @@
 //!
 //! The first refused step latches the account exhausted. Late credit still
 //! accumulates for settlement at close, but cannot fund another step.
-use crate::{Context, causes};
+use crate::context;
 use hirsel_core_ids::work_steps::Work;
-use hirsel_core_layout::abi_layout;
+use hirsel_rt_kernel::cause;
+#[cfg(feature = "testing")]
+use hirsel_rt_kernel::steps::Observation;
+use hirsel_rt_kernel::{
+    Context, causes,
+    steps::{Account, Balance, Bound, Bounds, EMBED_QUANTUM, SLICE, UNBOUNDED, promote, release},
+};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-mod account;
-pub(crate) use account::{Account, Bound, Bounds};
-use account::{Balance, promote, release};
-
-pub const UNBOUNDED: i64 = 1 << 62;
-/// EMB-3: in contained/embed mode, tasks without an explicit `bound steps`
-/// initialize their countdown to 65,536 so pure loops observe generation end
-/// without emitting any scheduling event or ending a slice.
-pub const EMBED_QUANTUM: i64 = 65_536;
-pub const SLICE: u64 = abi_layout::STEP_SLICE as u64;
-/// The first id no task has taken. Ids are nonzero and never reused in a
-/// process: a caught `OutOfTime` names its account by id (`is_active`).
-static NEXT: AtomicU64 = AtomicU64::new(1);
-/// The ids one task takes from [`NEXT`] at a time.
-const ID_RANGE: u64 = 64;
-
-/// A task's unspent account ids: `next..end`. A new task holds none and takes
-/// its first range at its first `bound steps`, so opening an account writes no
-/// line another worker reads.
-#[derive(Default)]
-pub(crate) struct Ids {
-    next: u64,
-    end: u64,
-}
-
-impl Ids {
-    fn take(&mut self) -> u64 {
-        if self.next == self.end {
-            self.refill();
-        }
-        let id = self.next;
-        self.next += 1;
-        id
-    }
-
-    #[cold]
-    fn refill(&mut self) {
-        self.next = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-                id.checked_add(ID_RANGE)
-            })
-            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"StepIds"));
-        self.end = self.next + ID_RANGE;
-    }
-}
 
 #[inline(always)]
 pub(crate) fn initial_unbounded_steps() -> i64 {
@@ -77,39 +36,6 @@ pub(crate) fn initial_unbounded_steps() -> i64 {
         EMBED_QUANTUM
     } else {
         UNBOUNDED
-    }
-}
-
-/// A native fixture's view of the steps its context spends and its first
-/// refusal site.
-#[cfg(feature = "testing")]
-pub(crate) struct Observation {
-    pub(crate) inject: Option<u64>,
-    /// `Context::steps` when the current window was drawn.
-    window: Option<i64>,
-    steps: u64,
-    refusal: Option<u64>,
-}
-
-#[cfg(feature = "testing")]
-impl Observation {
-    pub(crate) fn new(inject: Option<u64>) -> Self {
-        Self {
-            inject,
-            window: None,
-            steps: 0,
-            refusal: None,
-        }
-    }
-
-    pub(crate) fn report(&self, context: &Context) -> (u64, Option<u64>) {
-        (self.spent(context.steps), self.refusal)
-    }
-
-    /// A step that outran its window and was paid by the next draw counts.
-    fn spent(&self, steps: i64) -> u64 {
-        let open = self.window.map_or(0, |start| (start - steps).max(0) as u64);
-        self.steps.saturating_add(open)
     }
 }
 
@@ -138,7 +64,11 @@ pub unsafe extern "C" fn hirsel_core_test_step_report(
     refusal: *mut u64,
 ) -> u64 {
     let context = unsafe { &*context };
-    let (steps, first) = context.step_observation.as_ref().unwrap().report(context);
+    let (steps, first) = context
+        .step_observation
+        .as_ref()
+        .unwrap()
+        .report(context.steps);
     unsafe { refusal.write(first.unwrap_or(0)) };
     steps
 }
@@ -285,10 +215,6 @@ pub(crate) fn shares(a: &Context, b: &Context) -> bool {
         .any(|x| b.step_bounds.iter().any(|y| x.id() == y.id()))
 }
 
-pub(crate) fn is_active(context: &Context, id: u64) -> bool {
-    context.step_bounds.iter().any(|bound| bound.id() == id)
-}
-
 pub(crate) fn leave(context: &mut Context) {
     #[cfg(feature = "prof")]
     if let Some(left) = remaining(context) {
@@ -409,7 +335,7 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
         && context
             .causes
             .iter()
-            .all(|c| c.kind() == causes::OUT_OF_TIME && c.message.data.addr() as u64 == id);
+            .all(|c| c.kind() == cause::OUT_OF_TIME && c.message.data.addr() as u64 == id);
     if caught {
         let mut chain = std::mem::take(&mut context.causes);
         let obligation = if context.active_resource.is_null() {
@@ -421,8 +347,10 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
         if obligation.is_none() {
             let mut cell = chain.take_first().expect("a caught chain's primary cell");
             // SAFETY: cell is exclusively owned and being recycled into an empty obligation.
-            unsafe { cell.release_owner() };
-            cell.cause = causes::Cause::default();
+            unsafe {
+                cell.release_owner();
+                cell.set_cause(cause::Cause::default());
+            }
             *obligation = Some(cell);
         }
         drop(chain);
@@ -532,7 +460,7 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
         #[cfg(feature = "prof")]
         crate::mem_prof::step_refused();
         ctx.steps = 0;
-        let mut cause = causes::Cause::new(causes::OUT_OF_TIME, site);
+        let mut cause = cause::Cause::new(cause::OUT_OF_TIME, site);
         cause.message.data = std::ptr::without_provenance_mut(id as usize);
         // SAFETY: the failed step owns the active obligation's primary cell.
         unsafe { causes::record(ctx, cause) };
@@ -547,8 +475,8 @@ mod tests {
 
     #[test]
     fn nested_spawn_refunds_only_after_the_last_participant() {
-        let mut parent = Context::new(4096);
-        let mut child = Context::new(4096);
+        let mut parent = context::new(4096);
+        let mut child = context::new(4096);
         // SAFETY: each charged step runs with exclusive access to its task.
         unsafe {
             assert!(hirsel_core_step_enter(&mut parent, 100));
@@ -557,7 +485,7 @@ mod tests {
             assert!(take_many(&mut parent, 9, 2));
             let id = parent.step_bounds.last().unwrap().id();
             share(&mut child, &mut parent);
-            assert!(is_active(&child, id));
+            assert!(hirsel_rt_kernel::steps::is_active(&child, id));
             suspend(&mut parent);
             assert!(take_many(&mut child, 11, 3));
             suspend(&mut child);
@@ -577,11 +505,11 @@ mod tests {
     /// however many ranges those tasks went through.
     #[test]
     fn accounts_opened_by_concurrent_tasks_have_distinct_ids() {
-        let per_task = 2 * ID_RANGE as usize + 3;
+        let per_task = 2 * hirsel_rt_kernel::steps::ID_RANGE as usize + 3;
         let tasks: Vec<_> = (0..4)
             .map(|_| {
                 std::thread::spawn(move || {
-                    let mut context = Context::new(1 << 16);
+                    let mut context = context::new(1 << 16);
                     (0..per_task)
                         .map(|_| {
                             // SAFETY: this thread owns the context.

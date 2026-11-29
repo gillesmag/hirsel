@@ -1,7 +1,8 @@
 //! Frame charge settlement and promotion to task-heap storage.
-use crate::Context;
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::{frame_list::Charges, limit::LimitRecord};
+use crate::context;
+use hirsel_rt_kernel::{
+    Context, frame_list::Charges, funding::Payer, limit::LimitRecord, object_abi,
+};
 use std::{cell::RefCell, collections::HashMap, ptr::NonNull};
 
 #[derive(Default)]
@@ -53,22 +54,26 @@ pub unsafe extern "C" fn hirsel_core_promote_frame_list(
     let payer = unsafe { Payer::from_current(payer.as_ptr()) };
     // A matching record proves both sizes fit the frame slot.
     let allocate = || {
-        crate::task_heap::allocate(
+        hirsel_rt_kernel::task_heap::allocation::allocate(
             task,
             payer,
             capacity as usize * stride,
             8,
-            crate::block::PLAIN,
+            hirsel_rt_kernel::block::PLAIN,
             true,
         )
     };
     let replacement = match charge {
-        Some(charge) => task.admitted(payer, charge, allocate),
+        Some(charge) => unsafe { task.admitted(payer, charge, allocate) },
         None => allocate(),
     };
     if let Some(charge) = charge {
         unsafe {
-            hirsel_rt_kernel::task_heap::Page::own_raw(replacement, charge, crate::block::free)
+            hirsel_rt_kernel::task_heap::Page::own_raw(
+                replacement,
+                charge,
+                hirsel_rt_kernel::block::free,
+            )
         };
     }
     unsafe { std::ptr::copy_nonoverlapping(data, replacement.as_ptr(), len as usize * stride) };
@@ -78,7 +83,8 @@ pub unsafe extern "C" fn hirsel_core_promote_frame_list(
 #[cfg(test)]
 #[test]
 fn contained_frames_settle_promoted_and_abandoned_charges_after_handover() {
-    use crate::abi::{hirsel_core_admit_lent_frame, hirsel_core_free_value};
+    use hirsel_rt_kernel::object_abi::hirsel_core_admit_lent_frame;
+    use hirsel_rt_kernel::object_abi::hirsel_core_free_value;
     // SAFETY: both aligned slots have space for the payload and its allocation
     // link. The generation outlives the task, its slots and its execution scope.
     unsafe {
@@ -86,13 +92,13 @@ fn contained_frames_settle_promoted_and_abandoned_charges_after_handover() {
         let execution = crate::run_stop::Execution::contained();
         let _scope = crate::run_stop::ExecutionScope::enter(&execution);
         let mut frames = [[0u64; 8]; 2];
-        let mut task = Context::new(128);
+        let mut task = context::new(128);
         let root = task.current.clone();
         task.limit_enter(64).unwrap();
         for frame in &mut frames {
             let slot = std::ptr::NonNull::from(&mut frame[0]).cast();
             assert_eq!(
-                hirsel_core_admit_lent_frame(&task, slot, 8, 8, false).pointer,
+                object_abi::hirsel_core_admit_lent_frame(&task, slot, 8, 8, false).pointer,
                 slot.as_ptr()
             );
         }
@@ -105,7 +111,7 @@ fn contained_frames_settle_promoted_and_abandoned_charges_after_handover() {
             1,
             8,
         );
-        hirsel_core_free_value(&task, std::ptr::NonNull::new(promoted).unwrap(), 8);
+        object_abi::hirsel_core_free_value(&task, std::ptr::NonNull::new(promoted).unwrap(), 8);
         assert_eq!(root.available(), 120);
         drop(task);
         assert_eq!(root.available(), 128);

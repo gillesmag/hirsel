@@ -82,3 +82,30 @@ pub fn stop(name: &[u8]) -> ! {
 pub fn uncontained_stop(reason: crate::run_stop::Stop) -> ! {
     stop(reason.as_bytes())
 }
+
+use crate::{cause::Cause, provider::Provider};
+/// Host configuration and grant operands, all pinned for the run. Missing
+/// required grants are refused by the named OS entry before calling run (CAP-4).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Config {
+    pub root_limit: u64,
+    pub args: *const crate::provider::Buffer,
+    pub args_len: usize,
+    pub grants: *const u64,
+    pub grants_len: usize,
+    pub provider: *const Provider,
+    pub state: *mut u8,
+    pub diagnostic: unsafe extern "C" fn(*mut u8, *const u8, usize),
+    /// Source binder formats the cause and rebound site as one line, without a
+    /// newline. Its immutable view lives through diagnostic. Null uses tag/site.
+    pub describe: Option<unsafe extern "C" fn(*mut u8, *const Cause) -> View>,
+    pub scheduler: crate::tasks::SchedulerProvider,
+    pub stop_fd: i32,
+    pub capabilities: *const crate::entry::Grant,
+    pub capabilities_len: usize,
+    pub close_grants: Option<unsafe extern "C" fn(*mut u8)>,
+    /// Immutable metadata pinned by the launch owner, never a per-session lookup.
+    pub launch: *const hirsel_core_ids::launch::Metadata,
+    pub describe_output: Option<unsafe extern "C" fn(*mut u8, *const u8, usize) -> bool>,
+}

@@ -1,12 +1,12 @@
 //! ABI fixtures for FORM v1b's ordinary producer code. Writers and compact
 //! checks are emitted code; this runtime owns identity, storage and refunds.
 
-use crate::{Context, abi::*};
+use crate::{abi::*, context};
 use hirsel_core_layout::charge;
-use hirsel_rt_kernel::limit::Capacity;
+use hirsel_rt_kernel::{Context, limit::Capacity, object_abi, region};
 use std::ptr::NonNull;
 
-struct OpenRegion(*mut crate::region::Region);
+struct OpenRegion(*mut region::Region);
 impl OpenRegion {
     fn new(context: &Context) -> Self {
         // SAFETY: the current context is live through open.
@@ -21,7 +21,7 @@ impl OpenRegion {
         // SAFETY: the fixture owns its region and borrows a live context; sizes
         // describe raw region storage, including any uncharged engine header.
         let result = unsafe {
-            hirsel_core_region_alloc(
+            object_abi::hirsel_core_region_alloc(
                 ctx,
                 self.0,
                 bytes,
@@ -45,7 +45,7 @@ impl Drop for OpenRegion {
 #[test]
 fn destination_identity_needs_no_context_status_or_admission() {
     let operation: extern "C" fn() -> u64 = hirsel_core_dest_id;
-    let ctx = Context::new(0);
+    let ctx = context::new(0);
     ctx.current.inject(1, true);
     let mut previous = operation();
     for _ in 0..1000 {
@@ -70,7 +70,7 @@ fn destination_identity_is_unique_across_workers_and_released_storage() {
         .collect();
     assert_eq!(ids.len(), 4000);
     for _ in 0..16 {
-        let ctx = Context::new(8);
+        let ctx = context::new(8);
         let mut region = OpenRegion::new(&ctx);
         let _allocation = region.allocate(&ctx, 24, Some(8)).unwrap();
         assert!(ids.insert(hirsel_core_dest_id()));
@@ -82,7 +82,7 @@ fn destination_identity_is_unique_across_workers_and_released_storage() {
 #[test]
 fn blob_header_is_uncharged_trim_keeps_payer_and_closed_copy_keeps_actual_width() {
     for warm in [false, true] {
-        let mut ctx = Context::new(128);
+        let mut ctx = context::new(128);
         if warm {
             let mut previous = OpenRegion::new(&ctx);
             previous.allocate(&ctx, 80, Some(0)).unwrap();
@@ -117,9 +117,9 @@ fn blob_header_is_uncharged_trim_keeps_payer_and_closed_copy_keeps_actual_width(
         ctx.limit_enter(16).unwrap();
         // SAFETY: finish_trim retains round8(12), preserving every completed byte.
         unsafe {
-            hirsel_core_region_lower_charge(
+            object_abi::hirsel_core_region_lower_charge(
                 source.0,
-                (*source.0).entry,
+                (*source.0).entry(),
                 64,
                 charge::region(12).unwrap(),
             );
@@ -159,7 +159,7 @@ fn blob_header_is_uncharged_trim_keeps_payer_and_closed_copy_keeps_actual_width(
 #[test]
 fn failed_stream_keeps_its_full_reservation_and_completed_bytes_do_not_move() {
     for warm in [false, true] {
-        let ctx = Context::new(128);
+        let ctx = context::new(128);
         if warm {
             let mut previous = OpenRegion::new(&ctx);
             previous.allocate(&ctx, 26, Some(0)).unwrap();
@@ -204,7 +204,7 @@ fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_adm
     for warm in [false, true] {
         for later in [false, true] {
             for k in 1..=4 {
-                let ctx = Context::new(128);
+                let ctx = context::new(128);
                 if warm {
                     let mut previous = OpenRegion::new(&ctx);
                     previous.allocate(&ctx, 80, Some(0)).unwrap();
@@ -215,9 +215,9 @@ fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_adm
                 if let Ok(_blob) = region.allocate(&ctx, 16 + 64, charge::region(64)) {
                     // SAFETY: this fixture's completed source uses twelve bytes.
                     unsafe {
-                        hirsel_core_region_lower_charge(
+                        object_abi::hirsel_core_region_lower_charge(
                             region.0,
-                            (*region.0).entry,
+                            (*region.0).entry(),
                             64,
                             charge::region(12).unwrap(),
                         );
@@ -244,7 +244,7 @@ fn compact_reservations_closed_copies_and_indexes_fail_at_each_and_all_later_adm
 
 #[test]
 fn index_charge_overflow_is_a_capacity_value_before_any_storage_is_written() {
-    let ctx = Context::new(128);
+    let ctx = context::new(128);
     let mut region = OpenRegion::new(&ctx);
     assert_eq!(charge::seq_index(3), Some(48));
     assert_eq!(
@@ -283,7 +283,7 @@ fn byte_order_is_unsigned_with_a_proper_prefix_first() {
 /// Offsets exercise unaligned words and the full tail range without an overread.
 #[test]
 fn map_hash_uses_the_siphash_13_vectors() {
-    let mut ctx = Context::new(0);
+    let mut ctx = context::new(0);
     let bytes = |ctx: &Context, b: &[u8]| {
         // SAFETY: the context and byte range are live.
         unsafe { hirsel_core_map_hash_bytes(ctx, b.as_ptr(), b.len() as u64) }

@@ -1,12 +1,12 @@
 //! TLS-1 and TLS-3 checks at the consuming provider entry.
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
+    host_file,
     net::{self, DENIED, NetworkRequest, Rules, TcpOrigin, TcpRoute, tls_failure},
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Name, TlsTrust, tls};
-use hirsel_rt_kernel::{process::View, provider::*};
+use hirsel_rt_kernel::{Context, process::View, provider::*};
 use std::{ptr, sync::Arc};
 
 #[repr(C)]
@@ -28,7 +28,7 @@ pub(crate) struct HandshakeState {
     pin: TlsTrust,
     pub name: Option<Name>,
     pub roots: Option<Arc<rustls::RootCertStore>>,
-    pub run: *const crate::host_file::RunGrants,
+    pub run: *const host_file::RunGrants,
     pub alpn: Vec<Vec<u8>>,
     pub cacheable: bool,
     pub stream: Option<crate::os_tls::Stream>,
@@ -184,7 +184,7 @@ unsafe fn connect(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let prepared = {
             prepare(
                 context, files, n, key, name, trust, &roots, alpn, bad_alpn, site,
@@ -315,7 +315,7 @@ unsafe fn connect(
 #[allow(clippy::too_many_arguments)]
 unsafe fn prepare(
     context: *mut Context,
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
     n: u64,
     key: u64,
     name: View,
@@ -442,7 +442,7 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
         } else {
             *roots
         };
-        let run = (*(*context).host_files).registry.run_grants();
+        let run = (*host_file::files(context)).registry.run_grants();
         let settings = crate::os_tls::Cache::run(run).settings();
         let encoded = settings
             .ok()

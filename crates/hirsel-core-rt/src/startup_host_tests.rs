@@ -121,7 +121,7 @@ impl Fixture {
     }
 }
 unsafe extern "C" fn entered(
-    _: *mut crate::Context,
+    _: *mut hirsel_rt_kernel::Context,
     config: *const Config,
     _: *mut hirsel_rt_kernel::process::MainResult,
 ) -> u8 {
@@ -351,7 +351,7 @@ fn insufficient_root_refuses_with_the_shared_startup_charge_before_main() {
 #[test]
 fn exit_cannot_select_the_not_started_status() {
     unsafe extern "C" fn entry(
-        _: *mut crate::Context,
+        _: *mut hirsel_rt_kernel::Context,
         _: *const Config,
         out: *mut hirsel_rt_kernel::process::MainResult,
     ) -> u8 {

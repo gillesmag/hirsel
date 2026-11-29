@@ -1,11 +1,13 @@
 //! Recording-build verdicts, owned and written by the host outside program accounting.
 
 use hirsel_core_layout::{case_of, law::*};
-use std::collections::BTreeMap;
-use std::io::{BufWriter, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::{
+    collections::BTreeMap,
+    io::{BufWriter, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    sync::Mutex,
+};
 
 mod model;
 
@@ -183,7 +185,7 @@ fn failure(read: &impl Fn(u64, u64) -> u64, base: u64, fields: &[u64]) -> (u64, 
 /// `value`. Both borrows end on return. The context pointer is an identity only.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_law_observe(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     operation: u64,
     callee: u64,
     site: u64,

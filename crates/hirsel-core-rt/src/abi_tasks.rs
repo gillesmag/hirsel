@@ -1,12 +1,13 @@
 //! Native task/channel ABI and the shared memory lane's custody hooks.
 //! Typed FORM rows bind the concrete layouts/drop callbacks declared here.
-use crate::Context;
+use crate::context;
+use hirsel_rt_kernel::Context;
 
 /// The one cross-task memory path. Spawn has admitted record + cell + result +
 /// reservation as one charge. Neither attaching nor hand-over admits again.
 pub(crate) fn task_child(
     parent: *mut Context,
-    record: &mut crate::block::Block,
+    record: &mut hirsel_rt_kernel::block::Block,
     bytes: u64,
     task: u64,
     share_heap: bool,
@@ -14,25 +15,25 @@ pub(crate) fn task_child(
     #[cfg(feature = "testing")]
     // SAFETY: the active spawner holds its payer under the scheduler commit.
     unsafe {
-        (*parent).payer().sweep_inherit(task)
+        (*parent).current.payer().sweep_inherit(task)
     };
-    let reservation = record.partition(bytes).prepaid(bytes);
+    let reservation = unsafe { record.partition(bytes) }.prepaid(bytes);
     reservation.task_owner(task);
-    let primary = record.partition(hirsel_core_layout::charge::CAUSE_CELL);
-    let mut context = Context::with_funding(reservation);
+    let primary = unsafe { record.partition(hirsel_core_layout::charge::CAUSE_CELL) };
+    // SAFETY: the immutable key was set before the parent started.
+    let keys = unsafe { (*parent).map_keys() };
+    let mut context = context::with_funding(reservation, keys);
     if share_heap {
         // SAFETY: the serial dispatcher runs both tasks, and the spawn
         // record has already initialized their heap in the parent.
-        let heap = unsafe { (*parent).heap.get().unwrap() };
-        context.share_heap(heap.clone());
+        let heap = unsafe { (*parent).existing_heap().unwrap() };
+        unsafe { context.share_heap(heap.clone()) };
     }
-    context.primary = Some(crate::causes::Cell::prepaid(primary));
+    context.primary = Some(hirsel_rt_kernel::causes::Cell::prepaid(primary));
     // SAFETY: the running parent owns its step accounts (MEM-30: shared).
     crate::steps::share(&mut context, unsafe { &mut *parent });
     // SAFETY: spawner and child share the same run-owned provider configuration.
     context.run = unsafe { (*parent).run };
-    // SAFETY: the immutable key was set before the parent started.
-    context.set_map_keys(unsafe { (*parent).map_keys() });
     // SAFETY: child inherits recording; spawn replaces the pointer before publication.
     context.events = unsafe { (*parent).events };
     // SAFETY: every task borrows the root run's provider-file registry.

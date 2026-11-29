@@ -1,5 +1,8 @@
 use super::*;
-use crate::host_input::capture::{Delivery, arguments, issue};
+use crate::{
+    host_file,
+    host_input::capture::{Delivery, arguments, issue},
+};
 use hirsel_core_net::{
     secret_aead::AeadAlg,
     srtp_cipher::{SrtpProfile, SrtpSpace},
@@ -74,7 +77,7 @@ fn recorded_srtp_child_supplies_packet_on_replay() {
                 };
                 let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 crate::tasks::attach_tape(tape.group());
-                (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+                (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
 
                 let mut live_child = None;
                 let mut no_output = Buffer {
@@ -150,7 +153,7 @@ fn recorded_srtp_child_supplies_packet_on_replay() {
                 assert_eq!(carrier.len, output.len());
                 assert_eq!(output, expected);
                 tape.end(&ending()).unwrap();
-                (*(*context).host_files).secret_mac_tape = None;
+                (*host_file::files(context)).secret_mac_tape = None;
             }
         });
     }

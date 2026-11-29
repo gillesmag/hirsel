@@ -1,8 +1,9 @@
 //! Native entry for the erased owner graph. The compiler supplies each plain
 //! value's layout and adapts the stage's callable to the fixed transform ABI.
 use super::*;
-use crate::{Context, causes, tasks::Storage};
+use crate::{context, tasks::Storage};
 use hirsel_core_layout::flow::Op;
+use hirsel_rt_kernel::{Context, cause, causes};
 
 #[cfg(test)]
 #[path = "fixtures.rs"]
@@ -215,7 +216,7 @@ pub unsafe extern "C" fn hirsel_core_flow(
         let word = |i| args.add(i).read();
         let endpoint = || Endpoint(word(0));
         let foreign = |ctx: &mut Context| {
-            causes::record(ctx, causes::Cause::new(causes::BOUNDS, site));
+            causes::record(ctx, cause::Cause::new(cause::BOUNDS, site));
             1
         };
         let response = match command {
@@ -352,7 +353,7 @@ unsafe fn run_flow_cases(bytes: u64, state: *mut u8, body: FlowCases) {
         }
         0
     }
-    let mut context = Context::new(bytes);
+    let mut context = context::new(bytes);
     causes::task_start(&mut context).unwrap();
     let mut call = Call { state, body };
     // SAFETY: the root and callback state are pinned until the run ends.

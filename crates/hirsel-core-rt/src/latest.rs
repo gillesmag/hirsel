@@ -5,13 +5,13 @@
 //! The last handle's cleanup releases the root through the compiler's
 //! resumable cleanup of the `Arc[T]` place, stored at creation as a channel
 //! stores its item's, on the active drain; the record's refund follows.
-use crate::{
+use crate::{counted, tasks};
+use hirsel_core_layout::charge;
+use hirsel_rt_kernel::{
     Context,
     block::Block,
-    counted::{self, Holder, Recipe, Worklist},
-    tasks,
+    counted::{Holder, Recipe, Worklist},
 };
-use hirsel_core_layout::charge;
 use std::ptr::{self, NonNull};
 
 #[repr(C)]
@@ -24,7 +24,7 @@ pub struct Latest {
     id: u64,
     /// The compiler's cleanup of an `Arc[T]` place; it cannot fail (T is shareable).
     clean: Recipe,
-    _pin: Option<crate::code::ExecutionPin>,
+    _pin: Option<hirsel_rt_kernel::code::ExecutionPin>,
 }
 // The guest pays for the four root words. The native recipe pin follows them.
 const _: () = assert!(std::mem::offset_of!(Latest, _pin) as u64 == charge::LATEST_ROOT);
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn hirsel_core_latest_new(
             handles: 1,
             id,
             clean,
-            _pin: crate::code::ExecutionPin::pin_pc(Some(&*context), clean as usize),
+            _pin: hirsel_rt_kernel::code::ExecutionPin::pin_pc(Some(&*context), clean as usize),
         });
         tasks::event(tasks::SENDERS, id, 1);
         New {
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn hirsel_core_latest_publish(
         tasks::before_commit();
         let mut old = std::mem::replace(&mut (*latest).root, node);
         tasks::event(tasks::LATEST_PUBLISH, (*latest).id, 0);
-        counted::drain_place(context, (&raw mut old).cast(), (*latest).clean);
+        hirsel_rt_kernel::counted::drain_place(context, (&raw mut old).cast(), (*latest).clean);
     }
 }
 /// Return an owned share of the current root's node (CONC-13).
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn hirsel_core_latest_drop(context: *mut Context, latest: 
     // SAFETY: as latest_begin; a shareable root's release cannot fail.
     unsafe {
         if let Some(holder) = latest_begin(latest) {
-            counted::drain_holder(context, holder, latest_step, 0);
+            hirsel_rt_kernel::counted::drain_holder(context, holder, latest_step, 0);
         }
     }
 }

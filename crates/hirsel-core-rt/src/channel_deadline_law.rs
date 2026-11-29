@@ -1,12 +1,19 @@
 use super::*;
-use crate::entry::{CLOCK, hirsel_core_capability_provider};
-use crate::process::{Config, hirsel_core_run};
-use crate::provide::{
-    ChannelClock, hirsel_core_clock_advance_to, hirsel_core_clock_idle, hirsel_core_provide_clock,
+use crate::{
+    entry::{CLOCK, hirsel_core_capability_provider},
+    host_file,
+    process::hirsel_core_run,
+    provide::{
+        ChannelClock, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
+        hirsel_core_provide_clock,
+    },
+    tasks_tests::{layout, value},
 };
-use crate::tasks_tests::{layout, value};
-use hirsel_rt_kernel::entry::Grant;
-use hirsel_rt_kernel::process::MainResult;
+use hirsel_rt_kernel::{
+    entry::Grant,
+    object_abi,
+    process::{Config, MainResult},
+};
 
 #[derive(Clone, Copy)]
 struct Advance {
@@ -167,7 +174,7 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         send(q.sender, 100);
         let joined = hirsel_core_join(context, child.task, ptr::null_mut(), 0);
         assert_eq!((joined.kind, joined.status), (2, 0));
-        crate::abi::hirsel_core_causes_drop(joined.causes);
+        object_abi::hirsel_core_causes_drop(joined.causes);
         assert!((*q.receiver).receive_waiters.is_empty());
         let clock_cell = ChannelClock::of(
             &*hirsel_core_capability_provider(context, clock.value),
@@ -207,7 +214,7 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         let joined = hirsel_core_join(context, child.task, ptr::null_mut(), 0);
         assert_eq!((joined.kind, joined.status), (0, 0));
         hirsel_core_receiver_drop(context, q.receiver);
-        crate::host_file::hirsel_core_hostfile_drop(context, clock.written);
+        host_file::hirsel_core_hostfile_drop(context, clock.written);
 
         let q = hirsel_core_channel_new(context, 1, crate::tasks_tests::value::<u64>(8), 0);
         let host = crate::entry::hirsel_core_entry_grant(config, CLOCK, 0);

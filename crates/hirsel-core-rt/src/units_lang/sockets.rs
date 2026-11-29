@@ -1,6 +1,7 @@
 //! Sockets that cross units in a value: detached from the sending unit's
 //! registry with the value, attached in the receiving unit's at its take.
 use super::*;
+use crate::host_file;
 
 pub(super) fn socket_offsets(owners: &[[u64; 4]]) -> impl Iterator<Item = u64> + Clone {
     owners.iter().filter(|o| o[1] == SOCKET).map(|o| o[0])
@@ -15,7 +16,7 @@ pub(super) unsafe fn detach_sockets(
         // SAFETY: the initialized item pins each socket word during the preflight.
         unsafe {
             let key = word(value.add(offset as usize));
-            CrossedSocket::check(&*(*context).host_files, key);
+            CrossedSocket::check(&*host_file::files(context), key);
         }
     }
     let sockets: Vec<_> = offsets
@@ -23,7 +24,7 @@ pub(super) unsafe fn detach_sockets(
             // SAFETY: the item exclusively owns each socket in this unit.
             unsafe {
                 let key = word(value.add(offset as usize));
-                CrossedSocket::detach(&mut *(*context).host_files, key)
+                CrossedSocket::detach(&mut *host_file::files(context), key)
             }
         })
         .collect();
@@ -53,7 +54,7 @@ unsafe fn attach_crossing(
 ) {
     // SAFETY: the caller owns the destination and runs in its registry's unit.
     unsafe {
-        let files = &mut *(*context).host_files;
+        let files = &mut *host_file::files(context);
         let keys = sockets.lock().unwrap().keys(files);
         for (offset, key) in offsets.zip(keys) {
             set_word(value.add(offset as usize), key);

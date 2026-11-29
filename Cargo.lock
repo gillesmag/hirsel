@@ -1241,7 +1241,6 @@ dependencies = [
  "hirsel-tape-format",
  "io-uring",
  "libc",
- "libmimalloc-sys",
  "mimalloc",
  "ring",
  "rustls",
@@ -1340,6 +1339,7 @@ dependencies = [
  "hirsel-guard",
  "hirsel-intern",
  "hirsel-llvm-lazy",
+ "hirsel-rt-kernel",
  "llvm-sys",
  "object 0.40.0",
  "tempfile",
@@ -1469,11 +1469,15 @@ name = "hirsel-rt-kernel"
 version = "0.1.0"
 dependencies = [
  "foldhash",
+ "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-net",
+ "hirsel-data",
+ "hirsel-guard",
  "hirsel-stack",
  "hirsel-tape-format",
  "libc",
+ "libmimalloc-sys",
 ]
 
 [[package]]
@@ -1503,6 +1507,7 @@ dependencies = [
  "hirsel-core-driver",
  "hirsel-core-rt",
  "hirsel-guard",
+ "hirsel-rt-kernel",
  "libc",
 ]
 

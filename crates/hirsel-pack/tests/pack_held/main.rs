@@ -84,7 +84,8 @@ pub type Bundle {{ guard: Guard, tag: u64 }}
 }
 
 fn resource(backend: Backend) {
-    use hirsel_core_rt::{abi_sites, causes::Causes};
+    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::causes::Causes;
     let _alone = alone();
     let (loader, _) = primary_loader();
     let a = compile_pack_module(
@@ -185,7 +186,7 @@ pub fn retry(take h: Held) -> Held {
             if s != 1 {
                 return 2;
             }
-            let raw = hirsel_core_rt::abi::hirsel_core_causes_take(ctx);
+            let raw = hirsel_rt_kernel::object_abi::hirsel_core_causes_take(ctx);
             let causes = Causes::from_raw(raw);
             for cell in causes.iter_cells() {
                 trace.push(abi_sites::format_cell(cell, std::ptr::null()));
@@ -220,7 +221,8 @@ fn resource_llvm() {
 }
 
 fn literal(backend: Backend) {
-    use hirsel_core_rt::{abi_sites, causes::Causes};
+    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::causes::Causes;
     let _alone = alone();
     let (loader, _) = primary_loader();
     let a = compile_pack_module(
@@ -373,7 +375,7 @@ pub fn consume_frozen(take f: FrozenBytes) -> u64 {
         if st != 1 {
             return 2;
         }
-        let raw = hirsel_core_rt::abi::hirsel_core_causes_take(ctx);
+        let raw = hirsel_rt_kernel::object_abi::hirsel_core_causes_take(ctx);
         let causes = Causes::from_raw(raw);
         for cell in causes.iter_cells() {
             fail_msg = abi_sites::format_cell(cell, std::ptr::null());
@@ -601,7 +603,8 @@ fn transfers_llvm() {
 
 #[test]
 fn empty_dispatch_finishes_taken_arguments_in_reverse_order() {
-    use hirsel_core_rt::{abi_sites, causes::Causes};
+    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_kernel::causes::Causes;
 
     let _alone = alone();
     let (loader, pool) = primary_loader();
@@ -630,7 +633,7 @@ pub fn run(l: Loader) -> u64 {
             let entry: unsafe extern "C" fn(*mut Context, *mut u64, u64) -> u8 =
                 std::mem::transmute(code.entry());
             let status = entry(context, &mut 0, pool);
-            let raw = hirsel_core_rt::abi::hirsel_core_causes_take(context);
+            let raw = hirsel_rt_kernel::object_abi::hirsel_core_causes_take(context);
             let causes = Causes::from_raw(raw);
             for cell in causes.iter_cells() {
                 messages.push(abi_sites::format_cell(cell, std::ptr::null()));

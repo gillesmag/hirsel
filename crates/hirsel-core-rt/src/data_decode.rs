@@ -1,23 +1,15 @@
 //! FORM data_decode. A task owns its uncommitted decode image across step
 //! checkpoints and task-heap allocations, either of which can abandon a fiber.
-use crate::{Context, block, causes, steps};
+use crate::steps;
 use hirsel_data::{DataError, ErrorKind, Limits, guest::Plan, image::Image};
+use hirsel_rt_kernel::{Context, block, causes};
 use std::{mem::ManuallyDrop, ptr::NonNull};
 
-/// The decoder installs the reclamation callback before its first allocation.
-/// Context teardown can then discard a suspended decode through this journal.
-pub(super) struct Pending {
-    reclaim: fn(Pending, &Context),
-    scratch: u64,
-    image: Image,
-}
-
-pub(super) fn discard(cx: &mut Context) {
-    let Some(pending) = cx.decode.take() else {
-        return;
-    };
-    let pending = ManuallyDrop::into_inner(pending);
-    (pending.reclaim)(pending, cx);
+use hirsel_rt_kernel::data_decode::{Pending, discard};
+fn journal(cx: &mut Context) -> &mut Option<ManuallyDrop<Pending>> {
+    // SAFETY: the decoder installs the journal before allocation, records each
+    // unpublished block once and takes it only on refusal or publication.
+    unsafe { cx.decode_journal() }
 }
 
 fn reclaim(pending: Pending, cx: &Context) {
@@ -31,7 +23,7 @@ fn reclaim(pending: Pending, cx: &Context) {
         }
     }
     if pending.scratch != 0 {
-        cx.payer().refund(pending.scratch);
+        unsafe { cx.current.payer() }.refund(pending.scratch);
     }
 }
 
@@ -82,12 +74,12 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     }
     // SAFETY: FORM gives the task exclusive context access through this operation.
     let context = unsafe { &mut *cx };
-    context.decode = Some(ManuallyDrop::new(Pending {
+    *journal(context) = Some(ManuallyDrop::new(Pending {
         scratch: 0,
         image: Image::default(),
         reclaim,
     }));
-    let payer = context.payer();
+    let payer = unsafe { context.current.payer() };
     let key = context.map_strong_key;
     // SAFETY: preparation borrows the inputs synchronously. It admits scratch
     // without scheduling. The only data returned on the stack is a status.
@@ -104,13 +96,13 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
                             available: c.available,
                         })
                     })?;
-                    context.decode.as_mut().unwrap().scratch += n;
+                    journal(context).as_mut().unwrap().scratch += n;
                     Ok(())
                 };
                 pay(hirsel_data::guest::witness_charge(witness.len()))?;
                 let (schema, plan) = Plan::from_compiler(witness)?;
                 let image = Image::prepare(&schema, &plan, bytes, limits, key, &mut pay)?;
-                context.decode.as_mut().unwrap().image = image;
+                journal(context).as_mut().unwrap().image = image;
                 Ok::<_, DataError>(())
             },
         )
@@ -119,9 +111,9 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
         discard(context);
         return refusal(context, error.kind, site);
     }
-    let count = context.decode.as_ref().unwrap().image.blocks.len();
+    let count = journal(context).as_ref().unwrap().image.blocks.len();
     for i in 1..count {
-        let block_image = &context.decode.as_ref().unwrap().image.blocks[i];
+        let block_image = &journal(context).as_ref().unwrap().image.blocks[i];
         let charge = block_image.charge;
         let (size, align, graph) = (
             block_image.bytes.len(),
@@ -141,7 +133,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
         }
         // Scratch keeps the admission refundable if the heap parks this task
         // for an extent and its generation ends before it receives the block.
-        context.decode.as_mut().unwrap().scratch += charge;
+        journal(context).as_mut().unwrap().scratch += charge;
         let p = block::allocate_guest(
             context,
             payer,
@@ -150,13 +142,13 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
             align,
             if graph { block::GRAPH } else { block::PLAIN },
         );
-        context.decode.as_mut().unwrap().scratch -= charge;
-        let blocks = &mut context.decode.as_mut().unwrap().image.blocks;
+        journal(context).as_mut().unwrap().scratch -= charge;
+        let blocks = &mut journal(context).as_mut().unwrap().image.blocks;
         blocks[i].address = p.as_ptr() as u64;
         let (parent, off) = blocks[i].parent.unwrap();
         blocks[parent].bytes[off..off + 8].copy_from_slice(&(p.as_ptr() as u64).to_le_bytes());
     }
-    let pending = ManuallyDrop::into_inner(context.decode.take().unwrap());
+    let pending = ManuallyDrop::into_inner(journal(context).take().unwrap());
     let image = pending.image;
     for (i, b) in image.blocks.into_iter().enumerate().rev() {
         let dest = if i == 0 { output } else { b.address as *mut u8 };

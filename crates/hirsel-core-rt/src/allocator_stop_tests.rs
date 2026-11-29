@@ -1,4 +1,5 @@
 //! Isolated checks for allocator stops and checked diagnostics.
+use crate::context;
 #[test]
 #[ignore = "isolated native refusal, invoked by the named parent"]
 fn native_refusal_child() {
@@ -13,7 +14,7 @@ fn native_refusal_child() {
     }
     let _cleanup = Cleanup;
     let ordinary = std::env::var_os("HIRSEL_TEST_ORDINARY_NATIVE_ALLOC").is_some();
-    let context = ordinary.then(|| crate::Context::new(8));
+    let context = ordinary.then(|| context::new(8));
     let denied = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -33,9 +34,14 @@ fn native_refusal_child() {
     if let Some(context) = context {
         // The language limit admits eight logical bytes. The physical mapping
         // then stops the run without returning a pointer or running cleanup.
-        std::hint::black_box(crate::block::Block::new(&context, Some(8), bytes, 8));
+        std::hint::black_box(hirsel_rt_kernel::block::Block::new(
+            &context,
+            Some(8),
+            bytes,
+            8,
+        ));
     } else {
-        std::hint::black_box(super::allocate_raw(
+        std::hint::black_box(hirsel_rt_kernel::allocator::allocate_raw(
             std::alloc::Layout::from_size_align(bytes, 8).unwrap(),
         ));
     }
@@ -71,15 +77,15 @@ fn fail15_native_allocator_refusal_is_a_reported_run_stop_without_cleanup() {
 #[test]
 #[ignore = "isolated checked allocator diagnostic, invoked by the named parent"]
 fn checked_allocator_child() {
-    let pointer = super::allocate_raw(std::alloc::Layout::new::<u64>());
+    let pointer = hirsel_rt_kernel::allocator::allocate_raw(std::alloc::Layout::new::<u64>());
     if std::env::var_os("HIRSEL_TEST_CHECKED_LEAK").is_some() {
         return;
     }
     // SAFETY: the second call deliberately exercises checked mode's non-live
     // address diagnostic. The first call transferred the live allocation.
     unsafe {
-        super::deallocate_raw(pointer);
-        super::deallocate_raw(pointer);
+        hirsel_rt_kernel::allocator::deallocate_raw(pointer);
+        hirsel_rt_kernel::allocator::deallocate_raw(pointer);
     }
     panic!("checked free of a non-live address returned");
 }

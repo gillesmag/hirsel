@@ -1,8 +1,8 @@
 //! Two independently charged byte ranges in one short task-heap slot.
+use crate::funding::Payer;
+use crate::limit::Capacity;
 use crate::{Context, block, task_heap};
 use hirsel_core_layout::abi_layout;
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::limit::Capacity;
 use std::{
     cell::UnsafeCell,
     mem::MaybeUninit,
@@ -28,16 +28,12 @@ const _: () = assert!(size_of::<Header>() == abi_layout::SPLIT_BYTES_PREFIX);
 const _: () =
     assert!(std::mem::offset_of!(Header, back) + size_of::<usize>() == size_of::<Header>());
 
-pub(crate) fn key(
-    context: &Context,
-    bytes: usize,
-    charge: Option<u64>,
-) -> Result<NonNull<u8>, Capacity> {
+pub fn key(context: &Context, bytes: usize, charge: Option<u64>) -> Result<NonNull<u8>, Capacity> {
     let payer = context.payer();
     // Checked allocations quarantine each owner independently.
-    #[cfg(any(test, feature = "memcheck"))]
-    let split = !hirsel_rt_kernel::checked_heap::enabled();
-    #[cfg(not(any(test, feature = "memcheck")))]
+    #[cfg(any(feature = "unit-check", feature = "memcheck"))]
+    let split = !crate::checked_heap::enabled();
+    #[cfg(not(any(feature = "unit-check", feature = "memcheck")))]
     let split = true;
     if bytes > KEY_BYTES || !split {
         return block::allocate(context, payer, charge, bytes, 8, block::PLAIN);
@@ -65,7 +61,7 @@ pub(crate) fn key(
 /// # Safety
 /// A nonnull key comes from a live, exclusively lent Bytes carrier with
 /// nonzero capacity. It owns heap storage or registered lent frame storage.
-pub(crate) unsafe fn tail(
+pub unsafe fn tail(
     context: &Context,
     key: Option<NonNull<u8>>,
     bytes: usize,
@@ -77,7 +73,7 @@ pub(crate) unsafe fn tail(
         && let Some(key) = key
         && !context.frame_lists.contains(key)
         // SAFETY: the exclusive loan pins the backing. The frame case was excluded.
-        && unsafe { hirsel_rt_kernel::task_heap::release::kind(key) } == block::SPLIT_BYTES
+        && unsafe { crate::task_heap::release::kind(key) } == block::SPLIT_BYTES
         // SAFETY: both ranges in a split slot carry their displacement.
         && unsafe { back(key) } == 0
     {
@@ -90,9 +86,7 @@ pub(crate) unsafe fn tail(
             head.owners.store(KEY | TAIL | CLAIMED, Ordering::Release);
             // SAFETY: the tail begins after the padded key and displacement word.
             let tail = unsafe { key.add(TAIL_OFFSET) };
-            unsafe {
-                hirsel_rt_kernel::task_heap::Page::own_raw(tail, charge.unwrap(), block::free)
-            };
+            unsafe { crate::task_heap::Page::own_raw(tail, charge.unwrap(), block::free) };
             return Ok(tail);
         }
     }
@@ -120,8 +114,8 @@ unsafe fn back(range: NonNull<u8>) -> usize {
 /// The caller owns a live split range and its exact logical charge. The slot
 /// belongs to `page`. If supplied, `context` belongs to the dropping task.
 #[inline(never)]
-pub(crate) unsafe fn free(
-    page: NonNull<hirsel_rt_kernel::task_heap::Page>,
+pub unsafe fn free(
+    page: NonNull<crate::task_heap::Page>,
     range: NonNull<u8>,
     charge: u64,
     context: Option<&Context>,
@@ -146,8 +140,8 @@ pub(crate) unsafe fn free(
     if live == owner {
         // SAFETY: the last owner has exclusive custody after both settlements.
         unsafe {
-            hirsel_rt_kernel::task_heap::release::release_page(page, base, |heap| {
-                crate::task_heap::owns_heap(context, heap)
+            crate::task_heap::release::release_page(page, base, |heap| {
+                crate::task_heap::allocation::owns_heap(context, heap)
             })
         };
     }
@@ -156,15 +150,12 @@ pub(crate) unsafe fn free(
 /// # Safety
 /// The range belongs to this split slot's page. Its outstanding charge pins
 /// the original payer.
-pub(crate) unsafe fn payer(
-    page: NonNull<hirsel_rt_kernel::task_heap::Page>,
-    range: NonNull<u8>,
-) -> Payer {
+pub unsafe fn payer(page: NonNull<crate::task_heap::Page>, range: NonNull<u8>) -> Payer {
     // SAFETY: the range pins its displacement and the complete slot.
     let offset = unsafe { back(range) };
     if offset == 0 {
         // SAFETY: the key is the task-heap payload that carries the slot's payer.
-        unsafe { hirsel_rt_kernel::task_heap::Page::funding(page, range) }
+        unsafe { crate::task_heap::Page::funding(page, range) }
     } else {
         // SAFETY: the live tail was initialized before being transferred.
         let head = unsafe { &*header(range.sub(offset)) };

@@ -2,13 +2,13 @@
 //! the ClientHello on an accepted socket, and `tls.accept` completes it with a
 //! chain and a `tls_serve` key that only the provider reads.
 use crate::{
-    Context,
+    host_file,
     net::{self, DENIED, NetworkRequest, TcpOrigin, TcpRoute, tls_failure},
     provider::*,
     tls::{bytes, view_bytes},
 };
 use hirsel_core_net::{SecretUse, tls};
-use hirsel_rt_kernel::{process::View, provider::*};
+use hirsel_rt_kernel::{Context, process::View, provider::*};
 use rustls::pki_types::CertificateDer;
 use std::ptr;
 
@@ -113,7 +113,7 @@ pub(crate) fn chain_entries(mut run: &[u8]) -> Option<Vec<&[u8]>> {
 /// provider holds it: none for a replayed or a provider-made socket.
 unsafe fn os_fd(context: *mut Context, key: u64) -> Option<i32> {
     unsafe {
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let provider = (*files).tcp_routes.get(&key)?.provider;
         #[cfg(feature = "record")]
         let (provider, source) = match (*files).net_tape {
@@ -130,7 +130,10 @@ unsafe fn os_fd(context: *mut Context, key: u64) -> Option<i32> {
 /// send `unrecognized_name`, before the socket's own drop closes it.
 pub(crate) unsafe fn decline(context: *mut Context, key: u64) {
     unsafe {
-        if (*(*context).host_files).tls_hellos.remove(&key).is_some()
+        if (*host_file::files(context))
+            .tls_hellos
+            .remove(&key)
+            .is_some()
             && let Some(fd) = os_fd(context, key)
         {
             crate::os_tls::server::send_alert(fd, &crate::os_tls::server::UNRECOGNIZED_NAME);
@@ -151,7 +154,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         if net::served_socket(context, key).is_some_and(|p| !crate::provide::socket_live(&p, key)) {
             net::hirsel_core_socket_drop(context, key);
             return crate::provide::withdrawn(context, site);
@@ -223,7 +226,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
 
 unsafe fn request_network(
     context: *mut Context,
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
@@ -262,7 +265,7 @@ pub unsafe extern "C" fn hirsel_core_tls_server_name(
     {
         return unsafe { crate::provide::withdrawn(context, site) };
     }
-    let view = unsafe { (*(*context).host_files).tls_hellos.get(&hello) }
+    let view = unsafe { (*host_file::files(context)).tls_hellos.get(&hello) }
         .map_or(&EMPTY_NAME.0, |record| &record.view);
     Outcome {
         value: ptr::from_ref(view) as u64,
@@ -325,7 +328,7 @@ unsafe fn accept(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         // The record leaves first, so no path below declines the name.
         let record = (*files).tls_hellos.remove(&key);
         let Some(&TcpRoute { provider, .. }) = (*files).tcp_routes.get(&key) else {
@@ -465,7 +468,7 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             packed.extend_from_slice(&len.to_le_bytes());
             packed.extend_from_slice(der);
         }
-        let run = (*(*context).host_files).registry.run_grants();
+        let run = (*host_file::files(context)).registry.run_grants();
         let settings = crate::os_tls::Cache::run(run).settings();
         let encoded = settings
             .ok()

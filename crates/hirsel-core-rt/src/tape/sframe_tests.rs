@@ -1,11 +1,14 @@
 //! TLS-8 PC9's SFrame case: a send import of granted bytes, a frame sealed one ratchet
 //! step on, and the same bytes imported again, recorded and replayed without the key.
 use super::*;
-use crate::media::{
-    hirsel_core_media_drop, hirsel_core_packet_seal_into, hirsel_core_schedule_import_sframe,
-    hirsel_core_schedule_sframe_sealer,
+use crate::{
+    host_file,
+    media::{
+        hirsel_core_media_drop, hirsel_core_packet_seal_into, hirsel_core_schedule_import_sframe,
+        hirsel_core_schedule_sframe_sealer,
+    },
+    secret::{Granted, MAC_PROVIDER, Made, Origin, Secret},
 };
-use crate::secret::{Granted, MAC_PROVIDER, Made, Origin, Secret};
 use hirsel_core_net::{SecretGrant, SecretPolicy};
 
 const BASE: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -64,7 +67,7 @@ fn sframe_send_import_replays_without_its_key() {
                 };
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 crate::tasks::attach_tape(tape.group());
-                (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+                (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let [first, again] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
                         .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
@@ -87,7 +90,7 @@ fn sframe_send_import_replays_without_its_key() {
                             None,
                         )
                     };
-                    (*(*context).host_files)
+                    (*host_file::files(context))
                         .registry
                         .run_grants()
                         .secrets()
@@ -133,7 +136,7 @@ fn sframe_send_import_replays_without_its_key() {
                 hirsel_core_media_drop(context, sealer.value);
                 hirsel_core_media_drop(context, schedule.value);
                 tape.end(&Ending::returned(&[])).unwrap();
-                (*(*context).host_files).secret_mac_tape = None;
+                (*host_file::files(context)).secret_mac_tape = None;
             }
         });
         outcomes.push(seen);
@@ -170,7 +173,7 @@ fn import_alias(
         unsafe {
             let (tape, _) =
                 Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
-            (*(*context).host_files).secret_mac_tape = Some(tape.secret_mac());
+            (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
             let key = crate::secret::designate(context, secret.clone());
             assert_eq!(key.error, IoError::OK);
             if let Some(race) = race {
@@ -190,7 +193,7 @@ fn import_alias(
             }
             result = Some(answer.error);
             tape.end(&ending()).unwrap();
-            (*(*context).host_files).secret_mac_tape = None;
+            (*host_file::files(context)).secret_mac_tape = None;
         }
     });
     result.unwrap()

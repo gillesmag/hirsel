@@ -100,3 +100,30 @@ pub unsafe fn discard(start: usize, bytes: usize) -> Result<bool, HostMemory> {
     }
     Ok(true)
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn literal_file() -> std::io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: memfd_create returns a fresh descriptor on success.
+    let fd = unsafe { libc::memfd_create(c"hirsel-literals".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+#[cfg(target_vendor = "apple")]
+pub(crate) fn literal_file() -> std::io::Result<std::fs::File> {
+    use std::os::fd::BorrowedFd;
+    // SAFETY: tmpfile creates an anonymous file. Duplicate its descriptor with
+    // close-on-exec before fclose releases the stream's ownership.
+    unsafe {
+        let stream = libc::tmpfile();
+        if stream.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let file = BorrowedFd::borrow_raw(libc::fileno(stream)).try_clone_to_owned();
+        libc::fclose(stream);
+        file.map(std::fs::File::from)
+    }
+}

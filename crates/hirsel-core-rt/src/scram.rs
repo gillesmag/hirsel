@@ -1,15 +1,13 @@
 //! TLS-6. A SCRAM proof is only a host send buffer.
 use crate::{
-    Context,
-    host_file::Files,
+    host_file::{self, Files},
     net::{self, NetworkRequest},
     provider::*,
     secret::{Secret, SendRequest},
     tls::bytes,
 };
 use hirsel_core_net::scram::{self, Binding, Transcript};
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
 
 pub(crate) const CLOSE_SCRAM: u8 = u8::MAX;
 pub(crate) const SIGNATURE_BYTES: u64 = 32;
@@ -128,7 +126,7 @@ pub unsafe extern "C" fn hirsel_core_scram_final_len(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let (binding, _) = match check_tls((*context).host_files, key, None) {
+        let (binding, _) = match check_tls(host_file::files(context), key, None) {
             Ok(record) => record,
             Err(outcome) => return outcome,
         };
@@ -161,7 +159,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let served = hirsel_rt_kernel::cell::owns(&net::socket_provider(context, key));
         let secret = crate::secret::resolve(context, secret);
         // A served stream never satisfies a granted Secret (TLS-6).
@@ -181,7 +179,7 @@ pub unsafe extern "C" fn hirsel_core_scram_sha256(
         if !crate::steps::take_many(context, transcript.iterations().into(), site) {
             return CANCELLED;
         }
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit(Some(SIGNATURE_BYTES)) {
             return Outcome {
                 value: capacity.requested,
@@ -321,7 +319,7 @@ unsafe fn served_proof(
             )
             .outcome();
             if outcome.status != 0 || outcome.error != IoError::OK {
-                net::spend_write((*context).host_files, key);
+                net::spend_write(host_file::files(context), key);
                 return Err(outcome);
             }
             at += (outcome.value as usize).min(left);
@@ -361,7 +359,7 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
 ) -> Outcome {
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let (_, handle) = (*files).registry.take_held(scram);
         let state = Box::from_raw(handle as *mut State);
         #[cfg(feature = "record")]

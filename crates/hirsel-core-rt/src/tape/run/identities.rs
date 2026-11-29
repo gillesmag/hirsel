@@ -114,7 +114,7 @@ mod tests {
     use crate::tasks::{TaskLayout, ValueLayout};
     use crate::units_lang::Cross;
 
-    unsafe extern "C" fn bridge(_: *mut crate::Context, _: *mut u8, _: *mut u8) -> u8 {
+    unsafe extern "C" fn bridge(_: *mut hirsel_rt_kernel::Context, _: *mut u8, _: *mut u8) -> u8 {
         0
     }
 

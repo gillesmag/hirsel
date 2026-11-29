@@ -970,3 +970,5 @@ pub(crate) unsafe fn dedicated_buffer(
     };
     finish_allocation(heap, start, class)
 }
+
+pub mod allocation;

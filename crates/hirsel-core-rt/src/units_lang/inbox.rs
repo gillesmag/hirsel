@@ -251,7 +251,7 @@ unsafe fn conn_receive<const REC: bool>(
                         ptr::copy_nonoverlapping(flat, dest, c.stride);
                     }
                 } else {
-                    let payer = (*context).payer();
+                    let payer = (*context).current.payer();
                     if bytes != 0 {
                         block::admit_storage(payer, Some(bytes))?;
                     }

@@ -435,7 +435,7 @@ impl OsProvider {
 /// the provider commit token. The OS provider retains directory descriptions
 /// until the run ends, after the foreign call has returned.
 pub(crate) unsafe fn foreign_root(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     grant: u64,
 ) -> Option<(i32, bool)> {
     use crate::entry::{hirsel_core_capability_handle, hirsel_core_capability_provider};

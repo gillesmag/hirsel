@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_kernel::cause;
 
 /// `provide.payload(c, field, mut out)`: append the field's bytes while the
 /// call is unsettled (a settled call's caller storage is gone: nothing); a
@@ -45,7 +46,7 @@ pub unsafe extern "C" fn hirsel_core_call_payload_prefix(
         let count = (from.len() as u64).min(max) as usize;
         let out = &mut *out;
         if out.capacity.saturating_sub(out.len) < count {
-            causes::record(&mut *context, causes::Cause::new(causes::BOUNDS, site));
+            causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
             return CANCELLED;
         }
         if count != 0 {

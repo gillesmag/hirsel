@@ -1,7 +1,10 @@
 //! Run-owned environment data and CAP-7 attenuation.
-use crate::{Context, entry};
+use crate::{entry, host_file};
 use hirsel_core_net::{EnvPatterns, EnvSnapshot};
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome},
+};
 use std::{os::unix::ffi::OsStringExt, ptr, sync::Arc};
 
 struct Entry {
@@ -186,7 +189,7 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
         };
         let patterns = env.patterns.intersect(&filter);
         let charge = patterns.charge();
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit_run_owned(charge) {
             return Outcome {
                 value: capacity.requested,
@@ -201,7 +204,7 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
         });
         let handle = narrowed.handle();
         let provider = *entry::hirsel_core_capability_provider(context, grant);
-        let files = &*(*context).host_files;
+        let files = &*host_file::files(context);
         files.registry.run_grants().env_grants.push(Grant {
             _env: narrowed,
             payer,

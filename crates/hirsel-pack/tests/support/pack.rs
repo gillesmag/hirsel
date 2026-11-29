@@ -9,10 +9,11 @@ use hirsel_core_driver::{
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 use hirsel_core_rt::{
-    Context, process,
+    process,
     run_stop::{Execution, run_contained_worker},
 };
 use hirsel_mod::{Mask, Module};
+use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::{process::MainResult, tasks::SchedulerProvider};
 
@@ -212,7 +213,7 @@ where
 {
     unsafe extern "C" fn trampoline<F: FnOnce(*mut Context) -> u8>(
         ctx: *mut Context,
-        config: *const process::Config,
+        config: *const hirsel_rt_kernel::process::Config,
         _: *mut MainResult,
     ) -> u8 {
         // SAFETY: `state` points to `Option<F>` live for the worker call.
@@ -222,7 +223,7 @@ where
     }
 
     let mut cell = Some(body);
-    let config = process::Config {
+    let config = hirsel_rt_kernel::process::Config {
         launch: std::ptr::null(),
         describe_output: None,
         root_limit,

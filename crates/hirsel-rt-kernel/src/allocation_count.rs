@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-pub(crate) fn allocated() {
+pub fn allocated() {
     ALLOCATIONS.fetch_add(1, Relaxed);
 }
 

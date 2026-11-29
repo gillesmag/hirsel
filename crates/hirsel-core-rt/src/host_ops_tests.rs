@@ -1,11 +1,11 @@
 use crate::{
-    Context,
     abi_host::*,
     abi_tasks::{hirsel_core_cancel, hirsel_core_join, hirsel_core_spawn},
+    context,
     process::*,
     provider::*,
 };
-use hirsel_rt_kernel::{entry::Grant, process::*, provider::*};
+use hirsel_rt_kernel::{Context, cause, entry::Grant, object_abi, process::*, provider::*};
 use std::{
     fs::File,
     ptr,
@@ -258,22 +258,19 @@ unsafe fn files(ctx: *mut Context, state: *mut State, small: bool) -> u8 {
             (&mut *ctx).limit_enter(4).unwrap();
         }
         let before = (*ctx).available();
-        let block = crate::abi::hirsel_core_alloc(
+        let block = object_abi::hirsel_core_alloc(
             ctx,
             ptr::null_mut(),
             8,
             1,
             8,
             false,
-            crate::block::PLAIN,
+            hirsel_rt_kernel::block::PLAIN,
         );
         if small {
             assert!(block.pointer.is_null());
             assert_eq!((*ctx).available(), before);
-            crate::abi::hirsel_core_raise(
-                ctx,
-                crate::causes::Cause::new(crate::causes::UNWRAP, 123),
-            );
+            object_abi::hirsel_core_raise(ctx, cause::Cause::new(cause::UNWRAP, 123));
             (&mut *ctx).limit_exit();
             return 1;
         }
@@ -287,7 +284,7 @@ unsafe fn files(ctx: *mut Context, state: *mut State, small: bool) -> u8 {
         assert_eq!((read.error, read.value, buf.len), (IoError::OK, 2, 2));
         let byte = *buf.data.add(1);
         assert_eq!(call(ctx, CLOSE, g.value, None, 0).error, IoError::OK);
-        crate::abi::hirsel_core_free(ptr::NonNull::new(buf.data).unwrap(), 8);
+        object_abi::hirsel_core_free(ptr::NonNull::new(buf.data).unwrap(), 8);
         assert_eq!((*ctx).available(), before);
         (*state).observed.extend_from_slice(&[
             exists.error.tag as u64,
@@ -303,14 +300,14 @@ unsafe fn temp(ctx: *mut Context, state: *mut State, capacity: usize) -> u8 {
     unsafe {
         let charge = (capacity as u64 + 7) & !7;
         let before = (*ctx).available();
-        let block = crate::abi::hirsel_core_alloc(
+        let block = object_abi::hirsel_core_alloc(
             ctx,
             ptr::null_mut(),
             capacity,
             1,
             charge,
             false,
-            crate::block::PLAIN,
+            hirsel_rt_kernel::block::PLAIN,
         );
         assert!(!block.pointer.is_null());
         let mut name = Buffer {
@@ -321,7 +318,7 @@ unsafe fn temp(ctx: *mut Context, state: *mut State, capacity: usize) -> u8 {
         let dir = call(ctx, MKDTEMP, 1, Some(&mut name), 0);
         if capacity < 32 {
             assert_eq!(dir.status, 1);
-            crate::abi::hirsel_core_free(ptr::NonNull::new(name.data).unwrap(), charge);
+            object_abi::hirsel_core_free(ptr::NonNull::new(name.data).unwrap(), charge);
             assert_eq!((*ctx).available(), before);
             return 1;
         }
@@ -344,7 +341,7 @@ unsafe fn temp(ctx: *mut Context, state: *mut State, capacity: usize) -> u8 {
             call(ctx, REMOVE_TREE, 1, Some(&mut name), 0).error,
             IoError::OK
         );
-        crate::abi::hirsel_core_free(ptr::NonNull::new(name.data).unwrap(), charge);
+        object_abi::hirsel_core_free(ptr::NonNull::new(name.data).unwrap(), charge);
         assert_eq!((*ctx).available(), before);
         0
     }
@@ -814,7 +811,7 @@ unsafe extern "C" fn cancel_timer_root(context: *mut Context, _: *mut u8, input:
         hirsel_core_cancel(context, spawned.task);
         let joined = hirsel_core_join(context, spawned.task, ptr::null_mut(), 123);
         assert_eq!((joined.kind, joined.status), (2, 0));
-        drop(crate::causes::Causes::from_raw(joined.causes));
+        drop(hirsel_rt_kernel::causes::Causes::from_raw(joined.causes));
         0
     }
 }
@@ -877,8 +874,8 @@ fn os_sleep_parks_worker_runs_peer_and_orders_deadlines() {
         second: &second,
         order: &order,
     };
-    let mut context = Context::new(1 << 20);
-    crate::causes::task_start(&mut context).unwrap();
+    let mut context = context::new(1 << 20);
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let started = Instant::now();
     let status = unsafe {
         crate::tasks::run_root(
@@ -915,8 +912,8 @@ fn os_sleep_cancelled_while_blocked_returns_cancelled_promptly() {
         second: &finished,
         order: &order,
     };
-    let mut context = Context::new(1 << 20);
-    crate::causes::task_start(&mut context).unwrap();
+    let mut context = context::new(1 << 20);
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let began = Instant::now();
     let status = unsafe {
         crate::tasks::run_root(
@@ -964,8 +961,8 @@ fn replayed_sleep_does_not_wait() {
         abort: crate::provider::immediate::abort,
         deliver: scripted_deliver,
     };
-    let mut context = Context::new(1 << 20);
-    crate::causes::task_start(&mut context).unwrap();
+    let mut context = context::new(1 << 20);
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let mut bytes = 1_000_000_000u64.to_ne_bytes();
     let mut request = Request {
         operation: SLEEP_UNTIL,

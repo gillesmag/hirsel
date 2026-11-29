@@ -1,7 +1,11 @@
 //! FORM #50's closed provider rows. No operation allocates program storage.
-use crate::{Context, entry::*, host_file::*, provider::*};
+use crate::{
+    entry::*,
+    host_file::{self, *},
+    provider::*,
+};
 use hirsel_core_ids::host_op::{DIR_READ_ONLY, needs_writable_dir};
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use std::ptr;
 
 fn request(operation: u8, mode: u8, site: u64, buffer: Buffer) -> Request {
@@ -105,7 +109,8 @@ pub unsafe extern "C" fn hirsel_core_stream_size(
     unsafe {
         crate::process::deny_describe_capability(context);
         let terminal = if handle & DYNAMIC_GRANT != 0 {
-            let Some(terminal) = (*(*context).host_files).registry.grant_terminal(handle) else {
+            let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
+            else {
                 return crate::provide::withdrawn(context, site);
             };
             terminal
@@ -216,7 +221,7 @@ pub unsafe extern "C" fn hirsel_core_host_op(
                         && result.status == 0
                         && result.error == IoError::OK
                     {
-                        result.value = (*(*context).host_files)
+                        result.value = (*host_file::files(context))
                             .registry
                             .grant(*provider, result.value)
                             | rights;
@@ -512,7 +517,14 @@ unsafe fn compiler_call(
         let len = reply.len();
         let ctx = &*context;
         let charge = hirsel_core_layout::charge::seq(len as u64, 1);
-        match crate::block::allocate(ctx, ctx.payer(), charge, len, 8, crate::block::PLAIN) {
+        match hirsel_rt_kernel::block::allocate(
+            ctx,
+            unsafe { ctx.current.payer() },
+            charge,
+            len,
+            8,
+            hirsel_rt_kernel::block::PLAIN,
+        ) {
             Ok(data) => {
                 std::ptr::copy_nonoverlapping(reply.as_ptr(), data.as_ptr(), len);
                 *output = Buffer {
@@ -545,11 +557,12 @@ pub unsafe extern "C" fn hirsel_core_stream_is_terminal(
     // SAFETY: operands designate a valid entry or run-owned virtual grant.
     let terminal = unsafe {
         crate::process::deny_describe_capability(context);
-        if handle & crate::host_file::DYNAMIC_GRANT != 0 {
-            let Some(terminal) = (*(*context).host_files).registry.grant_terminal(handle) else {
+        if handle & host_file::DYNAMIC_GRANT != 0 {
+            let Some(terminal) = (*host_file::files(context)).registry.grant_terminal(handle)
+            else {
                 return crate::provide::withdrawn(context, site);
             };
-            terminal != crate::host_file::Terminal::No
+            terminal != host_file::Terminal::No
         } else {
             (*(*(*context).run).capabilities.add((handle - 1) as usize)).terminal
         }

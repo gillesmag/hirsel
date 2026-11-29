@@ -10,15 +10,22 @@
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
 use super::*;
-use crate::causes::{CANCELLED, CAPACITY, Cause, FAIL};
-use crate::net::CrossingSockets;
-use crate::units_lang::packing::{append, copy_elements, copy_flat};
-use crate::units_lang::{Cross, SpawnEntry};
+use crate::{
+    host_file,
+    net::CrossingSockets,
+    units_lang::{
+        Cross, SpawnEntry,
+        packing::{append, copy_elements, copy_flat},
+    },
+};
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,
 };
-use hirsel_rt_kernel::recording::group::Group;
+use hirsel_rt_kernel::{
+    cause::{CANCELLED, CAPACITY, Cause, FAIL},
+    recording::group::Group,
+};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Stream numbers: unique in the process, so in each recording's file.
@@ -79,7 +86,7 @@ impl Helper {
 
     /// Designate the entry's capabilities in the helper's registry: on its
     /// cell, or on their sources when its stream is cut.
-    pub(crate) fn designate(&self, registry: &mut crate::host_file::Registry) {
+    pub(crate) fn designate(&self, registry: &mut host_file::Registry) {
         if let Some(group) = self.group {
             for d in &self.grants {
                 d.apply(&group.cell().provider, registry);
@@ -106,7 +113,7 @@ impl Helper {
         result: *const u8,
         bytes: u64,
         owners: &[[u64; 4]],
-        context: *const crate::Context,
+        context: *const hirsel_rt_kernel::Context,
         sockets: Option<&CrossingSockets>,
         residual: u64,
     ) -> Result<EndTake, &'static str> {
@@ -127,7 +134,11 @@ impl Helper {
             if !words.is_empty() {
                 // SAFETY: by the contract.
                 grants = unsafe {
-                    units::item_grants::resolve(context, &(*(*context).host_files).registry, &words)
+                    units::item_grants::resolve(
+                        context,
+                        &(*host_file::files(context)).registry,
+                        &words,
+                    )
                 };
             }
             // The END leaves out the ordinals. The owner's take gives each
@@ -286,7 +297,7 @@ impl Recorder {
 /// # Safety
 /// `context` is the spawner's, and `input` holds its initialized input.
 pub(crate) unsafe fn spawn(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     n: u64,
     steps: Option<u64>,
     input: *const u8,
@@ -320,7 +331,7 @@ pub(crate) unsafe fn spawn(
         })
         .collect();
     // SAFETY: the spawner's context and its host files are live.
-    let files = unsafe { (*context).host_files };
+    let files = unsafe { host_file::files(context) };
     let granted = if words.is_empty() || files.is_null() {
         Vec::new()
     } else {
@@ -463,7 +474,7 @@ fn unit_spawn_args(entry: &Entry) -> Vec<u8> {
 /// # Safety
 /// As for `spawn`.
 pub(crate) unsafe fn replay_args(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     n: u64,
     steps: Option<u64>,
     input: *const u8,
@@ -479,7 +490,7 @@ pub(crate) unsafe fn replay_args(
     // SAFETY: the input is initialized as `x` describes it.
     let words = unsafe { capability_words(input, &held, None) };
     // SAFETY: the spawner's context and its host files are live.
-    let files = unsafe { (*context).host_files };
+    let files = unsafe { host_file::files(context) };
     let granted = if words.is_empty() || files.is_null() {
         Vec::new()
     } else {
@@ -536,7 +547,7 @@ fn cut(cell: &'static Cell, resolved: &[(u64, *const Provider, u64)]) -> Helper 
 
 /// The joined entry: `f`'s identity, `n`, the bound and `x` as a value.
 unsafe fn entry(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     n: u64,
     steps: Option<u64>,
     input: *const u8,

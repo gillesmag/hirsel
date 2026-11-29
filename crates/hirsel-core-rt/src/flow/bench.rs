@@ -2,6 +2,7 @@
 //! through a chain of `stages` stages, each mixing its item `rounds` times,
 //! and pulls them from the sink. Prints the wall time and a checksum.
 use super::*;
+use crate::context;
 
 fn mix(mut x: u64, rounds: u64) -> u64 {
     for _ in 0..rounds {
@@ -13,7 +14,7 @@ fn mix(mut x: u64, rounds: u64) -> u64 {
 }
 
 fn pipeline(stages: usize, items: u64, rounds: u64) -> u64 {
-    let context = crate::Context::new(1 << 30);
+    let context = context::new(1 << 30);
     let charge = || StageCharge {
         output: 8,
         working: 0,
@@ -26,7 +27,7 @@ fn pipeline(stages: usize, items: u64, rounds: u64) -> u64 {
     for _ in 0..stages {
         to = flow
             .stage_with_size(&context, to, 64, charge(), 0, || {
-                move |stage: &mut crate::Context, _, x: &u64| {
+                move |stage: &mut hirsel_rt_kernel::Context, _, x: &u64| {
                     // Native loops charge a step per round. Debit the same
                     // steps while keeping the Rust mixing loop unchanged.
                     if !unsafe { crate::steps::take_many(stage, rounds, 0) } {

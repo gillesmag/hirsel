@@ -3,20 +3,20 @@
 /// Context is live and borrowed for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_available(
-    context: *const hirsel_core_rt::Context,
+    context: *const hirsel_rt_kernel::Context,
 ) -> u64 {
     // SAFETY: native fixture passes its live task context.
     unsafe { (&*context).available() }
 }
 // Keep the actual native runtime entry points in this staticlib.
 #[used]
-static CONTEXT: extern "C" fn(u64) -> *mut hirsel_core_rt::Context =
+static CONTEXT: extern "C" fn(u64) -> *mut hirsel_rt_kernel::Context =
     hirsel_core_rt::abi::hirsel_core_context_new;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_test_context_new(bytes: u64) -> *mut hirsel_core_rt::Context {
-    let mut context = hirsel_core_rt::Context::new(288);
-    hirsel_core_rt::causes::task_start(&mut context).expect("fixture startup allowance");
+pub extern "C" fn hirsel_core_test_context_new(bytes: u64) -> *mut hirsel_rt_kernel::Context {
+    let mut context = hirsel_core_rt::context::new(288);
+    hirsel_rt_kernel::causes::task_start(&mut context).expect("fixture startup allowance");
     // Keep the payer domain registered by task_start while exposing the
     // requested fixture allowance, including u64::MAX rows.
     context.set_test_available(bytes);
@@ -26,7 +26,7 @@ pub extern "C" fn hirsel_core_test_context_new(bytes: u64) -> *mut hirsel_core_r
 #[unsafe(no_mangle)]
 pub extern "C" fn hirsel_core_test_context_new_map_vectors(
     bytes: u64,
-) -> *mut hirsel_core_rt::Context {
+) -> *mut hirsel_rt_kernel::Context {
     let context = hirsel_core_test_context_new(bytes);
     // SAFETY: the new context belongs to this test caller until it is returned.
     unsafe { hirsel_core_test_set_map_vectors_key(context) };
@@ -37,7 +37,7 @@ pub extern "C" fn hirsel_core_test_context_new_map_vectors(
 /// Context is live and exclusively borrowed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_set_map_vectors_key(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
 ) {
     // SAFETY: fixture passes its exclusive context.
     unsafe { (*context).set_test_map_key(&std::array::from_fn(|i| i as u8)) };
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn hirsel_core_test_set_map_vectors_key(
 /// Context is live and exclusively borrowed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_inject(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     n: usize,
     later: bool,
 ) {
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn hirsel_core_test_inject(
 /// Context is live and borrowed for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_attempts(
-    context: *const hirsel_core_rt::Context,
+    context: *const hirsel_rt_kernel::Context,
 ) -> usize {
     // SAFETY: fixture exclusively owns its live context.
     unsafe { (&*context).admission_attempts() }
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn hirsel_core_test_attempts(
 /// The fixture exclusively borrows its live context.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_probe_admission(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     charge: u64,
 ) -> bool {
     // SAFETY: fixture owns this live context for the duration of the call.
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn hirsel_core_test_probe_admission(
 /// The context, body, argument and result storage stay pinned through completion.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_run(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     body: hirsel_core_rt::tasks::Body,
     input: *mut u8,
     output: *mut u8,
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn hirsel_core_test_run(
 /// callbacks neither suspend nor re-enter the runtime.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_run_events(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     body: hirsel_core_rt::tasks::Body,
     input: *mut u8,
     output: *mut u8,
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn hirsel_core_test_run_events(
 /// Context is live and exclusively owned by the fixture entry.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_reset_limit(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     bytes: u64,
 ) {
     // SAFETY: the process entry exclusively borrows this live context.
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn hirsel_core_test_reset_limit(
 /// Context is this fixture's empty root, exclusively owned by the worker.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_observe_begin(
-    context: *const hirsel_core_rt::Context,
+    context: *const hirsel_rt_kernel::Context,
 ) -> *mut hirsel_core_rt::peak::Run {
     // SAFETY: fixture pins its root for the whole observation.
     Box::into_raw(Box::new(hirsel_core_rt::peak::Run::start_test_interval(
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn hirsel_core_test_observe_end(
 /// A fixture transfers a fresh owned fd while executing inside the run.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_socket_adopt(
-    context: *mut hirsel_core_rt::Context,
+    context: *mut hirsel_rt_kernel::Context,
     fd: i32,
 ) -> u64 {
     use std::os::fd::FromRawFd;

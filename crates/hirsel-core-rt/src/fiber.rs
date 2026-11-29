@@ -11,19 +11,22 @@
 //! The top 16 bytes hold two words: the low-water address (`top - 8`) and the
 //! async-signal-safe retired flag (`top - 16`).
 use crate::retention::{Budget, RETENTION, Retained};
-use hirsel_rt_kernel::run_stop::Stop;
-use hirsel_rt_kernel::stack_guard::{StackKind, low_word, retired_word};
-use hirsel_rt_kernel::worker_fault::{
-    current_slot, current_slot_here, current_slot_or_acquire, maybe_release_slot,
+use hirsel_rt_kernel::{
+    run_stop::Stop,
+    stack_guard::{StackKind, low_word, retired_word},
+    worker_fault::{current_slot, current_slot_here, current_slot_or_acquire, maybe_release_slot},
 };
 use std::{
     ptr::NonNull,
-    sync::atomic::{AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release},
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    },
 };
 
 #[path = "fiber_fault.rs"]
 mod fault;
-pub(crate) use fault::arm_code;
+pub use fault::arm_code;
 #[cfg(test)]
 pub(self) use fault::fault;
 pub use fault::{

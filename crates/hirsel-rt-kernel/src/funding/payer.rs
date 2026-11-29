@@ -1,5 +1,9 @@
 use super::*;
 impl Payer {
+    pub fn operations(self) -> &'static dyn super::Operations {
+        self.domain().operations
+    }
+
     #[inline(always)]
     pub(super) fn slot(self) -> &'static Slot {
         // SAFETY: a local handle, structural edge or outstanding bytes pin this slot.

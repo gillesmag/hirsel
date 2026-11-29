@@ -1,7 +1,9 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
 use super::{Body, Scheduler, SchedulerProvider, State, Task};
-use crate::Context;
-use hirsel_rt_kernel::run_stop::{EndReason, Stop};
+use hirsel_rt_kernel::{
+    Context,
+    run_stop::{EndReason, Stop},
+};
 
 /// Execute a root on the same guarded stack discipline as its children.
 /// # Safety
@@ -284,7 +286,7 @@ pub(super) unsafe fn switch_to_idle(task: *mut Task) {
     unsafe {
         // MEM-30: a fiber off the CPU holds no step credit; it draws again at
         // its next charged step.
-        crate::steps::suspend(&mut *(*task).context);
+        crate::steps::suspend(&mut *(*task).running.context);
         let (asan, tsan) = (*task)
             .sanitizer
             .switch_out(&raw mut (*task).sp, (*(*task).run).idle);
@@ -295,7 +297,7 @@ pub(super) unsafe fn switch_to_idle(task: *mut Task) {
 pub(super) unsafe fn switch_to_idle_exit(task: *mut Task) {
     // SAFETY: terminal exit from this task stack; it will not be resumed.
     unsafe {
-        crate::steps::suspend(&mut *(*task).context);
+        crate::steps::suspend(&mut *(*task).running.context);
         (*task)
             .sanitizer
             .switch_exit(&raw mut (*task).sp, (*(*task).run).idle);

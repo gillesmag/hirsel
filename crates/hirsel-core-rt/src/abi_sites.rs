@@ -1,8 +1,9 @@
 //! FORM #91: late source binding for the existing Cause.site word at offset24.
 //! A linked site is its file's first site word plus a byte offset or an annex
 //! position ordinal. Failure reporting borrows the tables supplied by the driver.
-use crate::{causes::Cause, entry::OsProcess};
+use crate::entry::OsProcess;
 use hirsel_core_layout::source_positions;
+use hirsel_rt_kernel::cause::Cause;
 
 #[unsafe(export_name = "hirsel_core_relative_source_table_v3")]
 pub static RELATIVE_SOURCE_TABLE_V1: u8 = source_positions::TAG;
@@ -91,7 +92,7 @@ pub(crate) unsafe fn format_cause(cause: &Cause, sources: *const SourceTable) ->
     }
 }
 
-/// Format a recorded [`crate::causes::Cell`] using its own recorded site data
+/// Format a recorded [`hirsel_rt_kernel::causes::Cell`] using its own recorded site data
 /// owner when present, falling back to `host_sources` for host/immortal sites
 /// (PACK-9.7). Never looks up live code or active slots.
 ///
@@ -99,7 +100,10 @@ pub(crate) unsafe fn format_cause(cause: &Cause, sources: *const SourceTable) ->
 /// `cell` is live and pins its message and any recorded `CauseData` owner.
 /// If `cell.site_owner()` is null, `host_sources` follows `set_sources`.
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-pub unsafe fn format_cell(cell: &crate::causes::Cell, host_sources: *const SourceTable) -> String {
+pub unsafe fn format_cell(
+    cell: &hirsel_rt_kernel::causes::Cell,
+    host_sources: *const SourceTable,
+) -> String {
     let site_owner = cell.site_owner();
     // SAFETY: when non-null, `cell` pins `site_owner` and its immutable `SourceTable`.
     let sources = if !site_owner.is_null() {
@@ -108,5 +112,5 @@ pub unsafe fn format_cell(cell: &crate::causes::Cell, host_sources: *const Sourc
         host_sources
     };
     // SAFETY: `cell` pins its message and `sources` is live for this call.
-    unsafe { format_cause(&cell.cause, sources) }
+    unsafe { format_cause(cell.cause(), sources) }
 }

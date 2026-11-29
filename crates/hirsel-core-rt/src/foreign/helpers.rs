@@ -2,10 +2,13 @@
 //! the helper itself checks cancellation at issue and delivers before freeing it.
 use super::{Invocation, handles::RELEASE_WAIT_OP};
 use crate::{
-    Context, provider,
+    provider,
     tasks::{self, Outside},
 };
-use hirsel_rt_kernel::provider::{Outcome, Provider, Request, Step, Wait};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Outcome, Provider, Request, Step, Wait},
+};
 use std::{
     io, ptr,
     sync::{

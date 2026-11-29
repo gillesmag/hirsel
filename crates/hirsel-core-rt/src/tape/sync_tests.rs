@@ -1,4 +1,5 @@
 use super::*;
+use crate::{context, host_file};
 
 /// A task that takes one tape frame of its own: a clock read.
 #[derive(Clone, Copy)]
@@ -6,7 +7,11 @@ struct Other {
     clock: (Provider, u64),
     seen: *mut Option<Ob>,
 }
-unsafe extern "C" fn other(context: *mut crate::Context, _: *mut u8, input: *mut u8) -> u8 {
+unsafe extern "C" fn other(
+    context: *mut hirsel_rt_kernel::Context,
+    _: *mut u8,
+    input: *mut u8,
+) -> u8 {
     // SAFETY: the spawner pins `seen` until it joins this task.
     unsafe {
         let job = input.cast::<Other>().read();
@@ -120,7 +125,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     h.kind = KIND_RUN;
     let (store, real) = (os.provider(), os.provider());
 
-    let ops = |context: *mut crate::Context, tape: &Tape, h: Provider, wd: u64| {
+    let ops = |context: *mut hirsel_rt_kernel::Context, tape: &Tape, h: Provider, wd: u64| {
         let dir = tape.on_tape(crate::entry::DIR, (h, wd)).unwrap();
         let clock = tape.on_tape(crate::entry::CLOCK, (h, 0)).unwrap();
         let out = tape.on_tape(crate::entry::STDOUT, (h, 0)).unwrap();
@@ -288,10 +293,10 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     // With no task (no scheduler) nothing but the tape can ready a replayed
     // parked SYNC: Replay must still finish, from the tape alone.
     let bare = |mode: Mode, host: Provider, wd: u64| -> Vec<Ob> {
-        let mut context = crate::Context::new(1 << 20);
-        let mut files = crate::host_file::Files::default();
-        context.host_files = &mut files;
-        crate::causes::task_start(&mut context).unwrap();
+        let mut context = context::new(1 << 20);
+        let mut files = host_file::Files::default();
+        context.host_files = files.handle();
+        hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
         TASK.set(&mut context);
         // SAFETY: the tape's store is the OS provider's store grant.
         let (tape, _) =

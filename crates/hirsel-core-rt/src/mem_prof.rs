@@ -1,11 +1,18 @@
 //! Bounded observations of the serial replay runtime, and per-worker sampled
 //! backing lifetimes for a live run.
-use crate::mem_sampler::Sampler;
-use crate::prof::{self, Kind};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use crate::{
+    mem_sampler::Sampler,
+    prof::{self, Kind},
+};
+use hirsel_rt_kernel::region;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
+};
 
 const TOP_SCOPES: usize = 20;
 const DEFAULT_ENTRIES: usize = 65_536;
@@ -47,7 +54,7 @@ struct Allocation {
 }
 
 struct LiveRegion {
-    pointer: *const crate::region::Region,
+    pointer: *const region::Region,
     /// A region can suspend with an exclusive Rust borrow during admission or
     /// refund. Its tail cannot change until the borrow is handed back.
     suspended_tail: Option<u64>,
@@ -393,7 +400,7 @@ pub(crate) fn free(pointer: *const u8, bytes: usize) {
 }
 
 /// The pinned ABI handle remains valid until matching close.
-pub(crate) fn region_open(region: *const crate::region::Region) {
+pub(crate) fn region_open(region: *const region::Region) {
     with_run(|run| {
         if run.regions.len() == run.capacity {
             run.loss();
@@ -409,29 +416,24 @@ pub(crate) fn region_open(region: *const crate::region::Region) {
     });
 }
 
-pub(crate) struct BorrowedRegion(usize);
-
-pub(crate) fn region_borrow(region: &crate::region::Region) -> BorrowedRegion {
+pub(crate) fn region_suspend(region: &region::Region) {
     let address = std::ptr::from_ref(region).addr();
     with_run(|run| {
         if let Some(state) = run.regions.get_mut(&address) {
-            state.suspended_tail = Some((region.physical_bytes() - region.occupied) as u64);
+            state.suspended_tail = Some(region.slack() as u64);
         }
     });
-    BorrowedRegion(address)
 }
 
-impl Drop for BorrowedRegion {
-    fn drop(&mut self) {
-        with_run(|run| {
-            if let Some(state) = run.regions.get_mut(&self.0) {
-                state.suspended_tail = None;
-            }
-        });
-    }
+pub(crate) fn region_resume(address: usize) {
+    with_run(|run| {
+        if let Some(state) = run.regions.get_mut(&address) {
+            state.suspended_tail = None;
+        }
+    });
 }
 
-pub(crate) fn region_refill(region: &crate::region::Region, pointer: *const u8, bytes: usize) {
+pub(crate) fn region_refill(region: &region::Region, pointer: *const u8, bytes: usize) {
     if let Some(live) = LIVE.get() {
         return live.allocate(pointer.addr(), bytes as u64, Backing::Region);
     }
@@ -441,7 +443,7 @@ pub(crate) fn region_refill(region: &crate::region::Region, pointer: *const u8, 
     });
 }
 
-fn observe_slack(run: &mut Run, active: Option<&crate::region::Region>) {
+fn observe_slack(run: &mut Run, active: Option<&region::Region>) {
     if run.sampler.is_some() {
         return;
     }
@@ -456,7 +458,7 @@ fn observe_slack(run: &mut Run, active: Option<&crate::region::Region>) {
             // serially, and any active exclusive borrow is supplied above.
             _ => unsafe { &*state.pointer },
         };
-        (region.physical_bytes() - region.occupied) as u64
+        region.slack() as u64
     };
     let total = run.regions.values().map(tail).sum();
     if run.physical_peak(2, total) {
@@ -477,7 +479,7 @@ fn observe_slack(run: &mut Run, active: Option<&crate::region::Region>) {
     }
 }
 
-pub(crate) fn region_close(region: *const crate::region::Region) {
+pub(crate) fn region_close(region: *const region::Region) {
     with_run(|run| {
         run.regions.remove(&region.addr());
     });

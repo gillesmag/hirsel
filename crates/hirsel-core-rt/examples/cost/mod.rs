@@ -1,5 +1,6 @@
 use hirsel_core_layout::charge;
-use hirsel_core_rt::{Context, block::Block, counted, region::Region};
+use hirsel_core_rt::counted;
+use hirsel_rt_kernel::{Context, block::Block, region::Region};
 use std::{hint::black_box, ptr, rc::Rc};
 
 const COUNT: u64 = 1_000_000;
@@ -8,20 +9,20 @@ unsafe fn release(node: ptr::NonNull<u8>) {
     // SAFETY: the caller transfers one live holder of a terminal 16-byte node.
     unsafe {
         if counted::decrement(node, false) {
-            hirsel_core_rt::abi::hirsel_core_free(node, 16);
+            hirsel_rt_kernel::object_abi::hirsel_core_free(node, 16);
         }
     }
 }
 
 fn allocation<const N: usize>(runtime: bool) -> u64 {
-    let ctx = Context::new(u64::MAX);
+    let ctx = hirsel_core_rt::context::new(u64::MAX);
     let mut sum = 0;
     for i in 0..COUNT {
         if runtime {
             // SAFETY: this is the emitter's inline instruction sequence. The
             // native size/alignment are constants, not fields in a Rust owner.
             let block = unsafe {
-                hirsel_core_rt::abi::inline_own_alloc(&ctx, Some(N as u64), N, 1).unwrap()
+                hirsel_rt_kernel::object_abi::inline_own_alloc(&ctx, Some(N as u64), N, 1).unwrap()
             };
             // SAFETY: this fresh block has N bytes, all initialized before reading.
             unsafe {
@@ -31,7 +32,13 @@ fn allocation<const N: usize>(runtime: bool) -> u64 {
             }
             // SAFETY: all bytes are plain; pass the same original native operands.
             unsafe {
-                hirsel_core_rt::abi::inline_own_free(&ctx, black_box(block), N as u64, N, 1);
+                hirsel_rt_kernel::object_abi::inline_own_free(
+                    &ctx,
+                    black_box(block),
+                    N as u64,
+                    N,
+                    1,
+                );
             }
         } else {
             let mut block = Box::new([0u8; N]);
@@ -52,15 +59,15 @@ fn matched_allocation<
     const CURRENT: bool,
     const DIFFERENT: bool,
 >() -> u64 {
-    let ctx = Context::new(u64::MAX);
-    let origin = Context::new(u64::MAX);
+    let ctx = hirsel_core_rt::context::new(u64::MAX);
+    let origin = hirsel_core_rt::context::new(u64::MAX);
     let paid = if DIFFERENT { &origin } else { &ctx };
     let mut sum = 0;
     for i in 0..COUNT {
         // SAFETY: each branch owns the same N+8 native bytes, payload at offset8.
         unsafe {
             let block = if RUNTIME {
-                hirsel_core_rt::abi::inline_own_alloc(paid, Some(N as u64), N, 8)
+                hirsel_rt_kernel::object_abi::inline_own_alloc(paid, Some(N as u64), N, 8)
                     .unwrap()
                     .as_ptr()
             } else {
@@ -77,7 +84,7 @@ fn matched_allocation<
             sum += black_box(block).read() as u64;
             let block = black_box(block);
             if RUNTIME && CURRENT {
-                hirsel_core_rt::abi::inline_own_free_current(
+                hirsel_rt_kernel::object_abi::inline_own_free_current(
                     &ctx,
                     std::ptr::NonNull::new_unchecked(block),
                     N as u64,
@@ -85,7 +92,7 @@ fn matched_allocation<
                     8,
                 );
             } else if RUNTIME {
-                hirsel_core_rt::abi::inline_own_free(
+                hirsel_rt_kernel::object_abi::inline_own_free(
                     &ctx,
                     std::ptr::NonNull::new_unchecked(block),
                     N as u64,
@@ -110,7 +117,7 @@ unsafe fn field<T>(base: *mut u8, offset: usize) -> *mut T {
 #[inline(never)]
 fn emitted_region() -> u64 {
     use hirsel_core_layout::abi_layout::*;
-    let ctx = Context::new(u64::MAX);
+    let ctx = hirsel_core_rt::context::new(u64::MAX);
     let mut region = Region::open(&ctx);
     let mut sum = 0;
     for i in 0..COUNT {
@@ -126,7 +133,7 @@ fn emitted_region() -> u64 {
             let p = if field::<*mut u8>(raw, REGION_PAYER).read() != limit
                 || field::<u64>(raw, REGION_CHARGE).read() == 0
             {
-                let result = hirsel_core_rt::abi::hirsel_core_region_alloc(
+                let result = hirsel_rt_kernel::object_abi::hirsel_core_region_alloc(
                     &ctx,
                     &mut *region,
                     8,
@@ -153,7 +160,7 @@ fn emitted_region() -> u64 {
                     occupied.write(occupied.read() + 8);
                     p
                 } else {
-                    hirsel_core_rt::abi::hirsel_core_region_refill(&mut *region, 8, 8)
+                    hirsel_rt_kernel::object_abi::hirsel_core_region_refill(&mut *region, 8, 8)
                 }
             };
             p.cast::<u64>().write(i);
@@ -181,7 +188,7 @@ fn allocation_mode<const N: usize>(mode: &str) -> u64 {
 
 #[inline(never)]
 fn emitted_growth() -> u64 {
-    let ctx = Context::new(u64::MAX);
+    let ctx = hirsel_core_rt::context::new(u64::MAX);
     let mut data: *mut u64 = ptr::null_mut();
     let mut len = 0usize;
     let mut capacity = 0usize;
@@ -192,7 +199,7 @@ fn emitted_growth() -> u64 {
             // SAFETY: this is the emitted slow grow path. Each old carrier owns
             // its prefix; admission precedes copy and the old block's refund.
             unsafe {
-                let next = hirsel_core_rt::abi::hirsel_core_alloc(
+                let next = hirsel_rt_kernel::object_abi::hirsel_core_alloc(
                     &ctx,
                     if capacity == 0 {
                         ptr::null_mut()
@@ -203,14 +210,14 @@ fn emitted_growth() -> u64 {
                     8,
                     charge::seq(next_capacity as u64, 8).unwrap(),
                     false,
-                    hirsel_core_rt::block::PLAIN,
+                    hirsel_rt_kernel::block::PLAIN,
                 )
                 .pointer
                 .cast::<u64>();
                 assert!(!next.is_null());
                 if capacity != 0 {
                     ptr::copy_nonoverlapping(data, next, len);
-                    hirsel_core_rt::abi::hirsel_core_free(
+                    hirsel_rt_kernel::object_abi::hirsel_core_free(
                         std::ptr::NonNull::new_unchecked(data.cast()),
                         charge::seq(capacity as u64, 8).unwrap(),
                     );
@@ -230,7 +237,7 @@ fn emitted_growth() -> u64 {
         let sum = black_box(std::slice::from_raw_parts(data, len))
             .iter()
             .sum();
-        hirsel_core_rt::abi::hirsel_core_free(
+        hirsel_rt_kernel::object_abi::hirsel_core_free(
             std::ptr::NonNull::new_unchecked(data.cast()),
             charge::seq(capacity as u64, 8).unwrap(),
         );
@@ -274,7 +281,7 @@ fn matched_growth() -> u64 {
 
 #[inline(never)]
 fn wrapped_growth() -> u64 {
-    let ctx = Context::new(u64::MAX);
+    let ctx = hirsel_core_rt::context::new(u64::MAX);
     let mut storage: Option<Block> = None;
     let mut capacity = 0;
     for i in 0..COUNT {
@@ -326,7 +333,7 @@ fn wrapped_growth() -> u64 {
 fn region(runtime: bool) -> u64 {
     let mut sum = 0;
     if runtime {
-        let ctx = Context::new(u64::MAX);
+        let ctx = hirsel_core_rt::context::new(u64::MAX);
         let mut region = Region::open(&ctx);
         for i in 0..COUNT {
             let p = region.allocate(&ctx, 8, 8, Some(8)).unwrap();
@@ -357,7 +364,7 @@ fn region(runtime: bool) -> u64 {
 
 fn counted(runtime: bool) -> u64 {
     if runtime {
-        let ctx = Context::new(64);
+        let ctx = hirsel_core_rt::context::new(64);
         let node = Block::new(&ctx, Some(16), 16, 8).unwrap().into_raw();
         // SAFETY: the fixture owns an initialized immutable u64 and exact holders.
         unsafe {
@@ -402,16 +409,16 @@ fn empty_bound(available: &mut u64, reservation: u64) -> u64 {
 fn scoped_allocation(ctx: &mut Context) {
     // SAFETY: this callback owns its exact plain allocation and frees it once.
     unsafe {
-        let p = hirsel_core_rt::abi::inline_own_alloc(ctx, Some(8), 8, 8).unwrap();
+        let p = hirsel_rt_kernel::object_abi::inline_own_alloc(ctx, Some(8), 8, 8).unwrap();
         p.as_ptr().write(7);
         black_box(p).as_ptr().read();
-        hirsel_core_rt::abi::inline_own_free(ctx, p, 8, 8, 8);
+        hirsel_rt_kernel::object_abi::inline_own_free(ctx, p, 8, 8, 8);
     }
 }
 
 #[inline(never)]
 fn material_scope<const BOUND: bool, const ALLOCATE: bool, const C_ABI: bool>() -> u64 {
-    let mut ctx = Context::new(if BOUND { 1024 } else { 64 });
+    let mut ctx = hirsel_core_rt::context::new(if BOUND { 1024 } else { 64 });
     let mut sum = 0;
     for _ in 0..COUNT {
         let bytes = black_box(64);
@@ -433,7 +440,7 @@ fn material_scope<const BOUND: bool, const ALLOCATE: bool, const C_ABI: bool>() 
             if C_ABI {
                 // SAFETY: exactly the successful entry above, with no surviving owners.
                 unsafe {
-                    hirsel_core_rt::abi::hirsel_core_limit_exit(&mut ctx);
+                    hirsel_rt_kernel::object_abi::hirsel_core_limit_exit(&mut ctx);
                 }
             } else {
                 ctx.limit_exit();
@@ -457,7 +464,7 @@ fn limits(mode: &str) -> u64 {
     } else if mode == "full" {
         material_scope::<true, false, false>()
     } else if mode == "runtime" {
-        let ctx = Context::new(1024);
+        let ctx = hirsel_core_rt::context::new(1024);
         let mut sum = 0;
         for _ in 0..COUNT {
             // SAFETY: no operation in this statically empty body can retain a

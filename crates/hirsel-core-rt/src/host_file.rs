@@ -1,7 +1,7 @@
 //! Provider-aware ownership of mechanical files and listings. The carrier is a u64
 //! run-local key; provider metadata is private and never read inline by emitters.
-use crate::{Context, provide::RETIRED, provider::*};
-use hirsel_rt_kernel::{installed::Installed, provider::*};
+use crate::{provide::RETIRED, provider::*};
+use hirsel_rt_kernel::{Context, installed::Installed, provider::*};
 use std::{
     collections::BTreeMap,
     ptr,
@@ -45,6 +45,15 @@ pub(crate) enum Terminal {
 }
 
 impl Terminal {
+    /// A virtual stream's terminal from its word (`provide.size_word`): zero is
+    /// not a terminal; otherwise bit 32 is set over `cols | rows << 16`.
+    pub(crate) fn fixed(size: u64) -> Self {
+        if size == 0 {
+            Self::No
+        } else {
+            Self::Fixed(size)
+        }
+    }
     pub(crate) fn of(live: bool) -> Self {
         if live { Self::Live } else { Self::No }
     }
@@ -316,6 +325,7 @@ unsafe impl Sync for RunGrants {}
 
 pub(crate) type TlsSessions = LazyMap<Box<dyn crate::net::SecureStream>>;
 
+#[repr(C)]
 pub(crate) struct Files {
     pub(crate) sockets: hirsel_core_net::Sockets,
     pub(crate) udp_sockets: LazyMap<crate::udp_net::Resource>,
@@ -545,13 +555,30 @@ impl Registry {
         (file.provider, file.handle)
     }
 }
+const _: () = assert!(std::mem::offset_of!(Files, sockets) == 0);
+
 impl Default for Files {
     fn default() -> Self {
         Self::with_registry(Registry::default())
     }
 }
 
+/// The task borrows this unit's pinned registry and typed provider maps.
+/// # Safety
+/// The task is live and has an installed file registry.
+pub(crate) unsafe fn files(context: *const Context) -> *mut Files {
+    Files::from_handle(unsafe { (*context).host_files })
+}
+
 impl Files {
+    pub(crate) fn handle(&mut self) -> *mut hirsel_core_net::Sockets {
+        std::ptr::from_mut(self).cast()
+    }
+
+    pub(crate) fn from_handle(handle: *mut hirsel_core_net::Sockets) -> *mut Self {
+        handle.cast()
+    }
+
     #[cfg(test)]
     pub(crate) fn with_tls(settings: hirsel_core_net::tls::Settings) -> Self {
         let run = RunGrants::default();
@@ -694,7 +721,7 @@ pub(crate) unsafe fn open_file(
         };
         let provider = *provider;
         if result.status == 0 && result.error == IoError::OK {
-            result.value = (*(*context).host_files).registry.insert(File {
+            result.value = (*crate::host_file::files(context)).registry.insert(File {
                 provider,
                 handle: result.value,
                 mode,
@@ -736,7 +763,7 @@ pub unsafe extern "C" fn hirsel_core_host_file(
 ) -> Outcome {
     // SAFETY: handles are compiler-owned; remove before callbacks can suspend.
     unsafe {
-        let registry = (*context).host_files;
+        let registry = crate::host_file::files(context);
         let owned = if (*request).operation == CLOSE {
             (*registry).registry.take_file(file)
         } else {
@@ -783,7 +810,7 @@ pub unsafe extern "C" fn hirsel_core_host_file(
 pub unsafe extern "C" fn hirsel_core_hostfile_drop(context: *mut Context, file: u64) {
     // SAFETY: removing the sole ownership prevents teardown from closing twice.
     unsafe {
-        let owned = (*(*context).host_files).registry.take_file(file);
+        let owned = (*crate::host_file::files(context)).registry.take_file(file);
         close(context, owned);
     }
 }
@@ -798,7 +825,7 @@ pub(crate) unsafe fn args<'a>(context: *const Context, args: u64) -> &'a [Buffer
     unsafe {
         #[cfg(feature = "record")]
         if args & DYNAMIC_GRANT != 0 {
-            return (*(*context).host_files).registry.views(args);
+            return (*crate::host_file::files(context)).registry.views(args);
         }
         let run = &*(*context).run;
         if run.args_len == 0 {

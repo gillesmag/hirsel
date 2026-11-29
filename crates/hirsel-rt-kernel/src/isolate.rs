@@ -1,12 +1,10 @@
-//! FORM #101 / FAIL-16 isolate reservation and cause-cell transfer.
 use crate::{
     Context,
     causes::{self, Causes, Cell},
 };
-
-pub struct Reservation {
-    payer: hirsel_rt_kernel::funding::ReservedPayer,
-    storage: causes::ReservedStorage,
+pub(crate) struct Reservation {
+    pub(crate) payer: crate::funding::ReservedPayer,
+    pub(crate) storage: causes::ReservedStorage,
     pub(crate) saved: Causes,
     pub(crate) obligation: *mut causes::Resource,
     pub(crate) used: bool,
@@ -31,7 +29,7 @@ pub struct IsolateCatch {
 
 fn release_unused(
     context: &mut Context,
-    payer: hirsel_rt_kernel::funding::ReservedPayer,
+    payer: crate::funding::ReservedPayer,
     storage: causes::ReservedStorage,
 ) {
     payer.refund(&context.current);
@@ -99,8 +97,8 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
         crate::stack::restore(context, reservation.stack_limit);
         let caught = std::mem::take(&mut context.causes);
         let cancelled = caught.iter().next().is_some_and(|cause| {
-            cause.kind() == causes::CANCELLED
-                || (cause.kind() == causes::OUT_OF_TIME
+            cause.kind() == crate::cause::CANCELLED
+                || (cause.kind() == crate::cause::OUT_OF_TIME
                     && crate::steps::is_active(context, cause.message.data.addr() as u64))
         });
         if cancelled {

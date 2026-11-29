@@ -1,6 +1,7 @@
 //! FORM decision 44: capabilities and Args are plain u64 provider handles.
 //! Config.grants is in main parameter order; the run closes its grants after
 //! main's cleanup. Grant closure cannot allocate, admit or fail.
+use crate::host_file;
 #[path = "entry_config.rs"]
 mod config;
 pub use config::OsConfig;
@@ -15,15 +16,14 @@ mod describe;
 use describe::describe_output;
 
 use crate::{
-    Context,
     os::OsProvider,
-    process::Config,
     stop_signals::StopSignals,
     units::{HostCall, off_slot},
 };
 use hirsel_core_ids::launch::Metadata;
 use hirsel_rt_kernel::{
-    process::View,
+    Context, cause,
+    process::{Config, View},
     provider::{Buffer, IoError, Outcome, Provider, Request},
 };
 use std::{
@@ -104,8 +104,8 @@ pub unsafe extern "C" fn hirsel_core_capability_provider(
 ) -> *const Provider {
     // SAFETY: trusted emitted operands designate the run's indexed grant metadata.
     unsafe {
-        if handle & crate::host_file::DYNAMIC_GRANT != 0 {
-            (*(*context).host_files).registry.grant_provider(handle)
+        if handle & host_file::DYNAMIC_GRANT != 0 {
+            (*host_file::files(context)).registry.grant_provider(handle)
         } else {
             (*(*(*context).run).capabilities.add((handle - 1) as usize)).provider
         }
@@ -121,8 +121,8 @@ pub unsafe extern "C" fn hirsel_core_capability_handle(
 ) -> u64 {
     // SAFETY: the run owns this immutable capability's provider-local designation.
     unsafe {
-        if handle & crate::host_file::DYNAMIC_GRANT != 0 {
-            (*(*context).host_files).registry.grant_handle(handle)
+        if handle & host_file::DYNAMIC_GRANT != 0 {
+            (*host_file::files(context)).registry.grant_handle(handle)
         } else {
             (*(*(*context).run).capabilities.add((handle - 1) as usize)).handle
         }
@@ -736,7 +736,7 @@ unsafe extern "C" fn diagnostic(state: *mut u8, data: *const u8, len: usize) {
         crate::os::diagnostic(process.os.as_ref().unwrap().stderr_fd(), data, len);
     }
 }
-unsafe extern "C" fn describe(state: *mut u8, cause: *const crate::causes::Cause) -> View {
+unsafe extern "C" fn describe(state: *mut u8, cause: *const cause::Cause) -> View {
     // SAFETY: run pins its cause and diagnostic buffer until the next describe.
     unsafe {
         let process = &mut *state.cast::<OsProcess>();

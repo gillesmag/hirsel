@@ -1,5 +1,10 @@
 //! Process entry, grants and host provider ABI. FORM decision 44.
 
+pub use crate::entry::{
+    hirsel_core_capability_handle, hirsel_core_capability_provider, hirsel_core_entry_grant,
+    hirsel_core_entry_grants_present, hirsel_core_os_process_config, hirsel_core_os_process_free,
+    hirsel_core_os_process_new, hirsel_core_os_run,
+};
 /// Process/entry ABI (CAP-4, PROG-3), FORM decision 44 (e68de117).
 /// Every capability and Args is a plain u64 provider handle. Main receives one
 /// u64 per parameter directly from Config.grants[i], in declaration order.
@@ -26,11 +31,7 @@
 /// follows run and all borrowed views, freeing host argv/metadata. MainResult
 /// starts Ok; the generated entry writes Error/Exit only after its cleanup.
 /// C declarations: include/hirsel_core_rt_host.h.
-pub use crate::entry::{
-    hirsel_core_capability_handle, hirsel_core_capability_provider, hirsel_core_entry_grant,
-    hirsel_core_entry_grants_present, hirsel_core_os_process_config, hirsel_core_os_process_free,
-    hirsel_core_os_process_new, hirsel_core_os_run,
-};
+use hirsel_rt_kernel::cause;
 
 /// FORM #50: closed provider rows resolve the capability or resource provider.
 /// Read, read_at, next_entries and mkdtemp can change carrier length.
@@ -59,7 +60,7 @@ pub use crate::host_file::{
 /// # Safety
 /// The live cause owns/pins its message; a nonnull Fail message uses the FORM
 /// StringMessage carrier. String bytes are already UTF-8 by source typing.
-pub(crate) unsafe fn format_cause(cause: &crate::causes::Cause) -> String {
+pub(crate) unsafe fn format_cause(cause: &cause::Cause) -> String {
     // SAFETY: same pinned Cause contract; numeric fallback needs no source.
     unsafe { format_cause_at(cause, format_args!("{}", cause.site)) }
 }
@@ -69,7 +70,7 @@ pub(crate) unsafe fn format_cause(cause: &crate::causes::Cause) -> String {
 #[cold]
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(crate) unsafe fn format_cause_at(
-    cause: &crate::causes::Cause,
+    cause: &cause::Cause,
     site: std::fmt::Arguments<'_>,
 ) -> String {
     let name = [
@@ -96,7 +97,7 @@ pub(crate) unsafe fn format_cause_at(
                 std::str::from_utf8_unchecked(data),
                 site
             )
-        } else if cause.kind() == crate::causes::CAPACITY {
+        } else if cause.kind() == cause::CAPACITY {
             // `Cause::capacity` keeps `c`'s words in the carrier's data and length.
             let (requested, available) = (cause.message.data.addr(), cause.message.len);
             format!("{name}(requested: {requested}, available: {available}) at {site}")

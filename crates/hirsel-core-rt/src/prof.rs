@@ -1,14 +1,18 @@
 //! Bounded per-thread chunks for passive runtime observation.
 use crate::tasks::State;
 use hirsel_observation_format::{END, HEADER_BYTES, LOSS, MAGIC, RECORD_BYTES, payload_bytes};
-use std::cell::{RefCell, UnsafeCell};
-use std::fs::File;
-use std::io::{self, BufWriter, Write};
-use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::{
+    cell::{RefCell, UnsafeCell},
+    fs::File,
+    io::{self, BufWriter, Write},
+    mem::MaybeUninit,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
 
 const DEFAULT_CHUNK_BYTES: usize = RECORD_BYTES;
 const LIVE_MEMORY_CHUNK_BYTES: usize = 512 * 1024;
@@ -327,7 +331,7 @@ fn sample_cpu(hz: u64, stop: &AtomicBool) {
             // profile is read.
             frames.clear();
             frames.push(words[0]);
-            if crate::code::frames(&stack.pcs[..stack.len], &mut frames) > 0 {
+            if hirsel_rt_kernel::code::frames(&stack.pcs[..stack.len], &mut frames) > 0 {
                 append(Kind::CodeFrames, &frames, &[]);
             }
         });

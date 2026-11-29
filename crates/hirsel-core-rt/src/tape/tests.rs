@@ -1,6 +1,6 @@
 //! REPLAY-SPEC 4, 5 and 8. The vectors use an independent encoder and system libxxhash.
 use super::*;
-use crate::os::OsProvider;
+use crate::{context, host_file, os::OsProvider};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::{cell::Cell as Shared, collections::VecDeque, io::Read};
 #[path = "aead_tests.rs"]
@@ -339,7 +339,7 @@ fn call(
 thread_local! {
     /// The running task's context: `call` then issues through the scheduler
     /// (`hirsel_core_host`), else it calls the provider directly.
-    static TASK: Shared<*mut crate::Context> = const { Shared::new(ptr::null_mut()) };
+    static TASK: Shared<*mut hirsel_rt_kernel::Context> = const { Shared::new(ptr::null_mut()) };
 }
 fn input(sub: (Provider, u64), op: u8, bytes: &[u8]) -> Ob {
     call(sub, op, 0, &[], &mut bytes.to_vec(), true)
@@ -1726,13 +1726,13 @@ fn a_repeat_the_format_forbids_is_corrupt() {
 #[test]
 fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
     use crate::{
-        Context,
         exec_runtime::{hirsel_core_exec_spawn, hirsel_core_exec_wait},
         net::{
             SocketTape, hirsel_core_host_recv_bounded, hirsel_core_host_send_pair,
             hirsel_core_socket_drop,
         },
     };
+    use hirsel_rt_kernel::Context;
 
     fn row(op: u8, object: u64, args: &[u8], value: u64, payload: &[u8]) -> Frame {
         Frame::Op {
@@ -1832,11 +1832,11 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
             let (tape, _) =
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             let (provider, key) = tape.on_tape_exec((no_host.provider(), 0)).unwrap();
-            let mut files = crate::host_file::Files::default();
-            let mut context = Context::new(1 << 20);
+            let mut files = host_file::Files::default();
+            let mut context = context::new(1 << 20);
             files.net_tape = Some(SocketTape::new(provider, key));
             let grant = files.registry.grant(provider, key);
-            context.host_files = &mut files;
+            context.host_files = files.handle();
             let spawned = hirsel_core_exec_spawn(
                 &mut context,
                 grant,
@@ -1964,7 +1964,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     .concat();
     let mut store = Store::with(&tape_bytes);
     let no_host = Counted::new(None);
-    let mut context = crate::Context::new(1000);
+    let mut context = context::new(1000);
     let mut local = hirsel_core_net::Sockets::default();
     let mut unix = crate::unix_net::UnixRequest {
         os: &crate::os_unix::OPERATIONS,
@@ -2110,7 +2110,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
             let (provider, net) = tape
                 .on_tape(crate::entry::NET, (no_host.provider(), 0))
                 .unwrap();
-            let mut context = crate::Context::new(1000);
+            let mut context = context::new(1000);
             let mut local = hirsel_core_net::Sockets::default();
             let mut unix = crate::unix_net::UnixRequest {
                 os: &crate::os_unix::OPERATIONS,

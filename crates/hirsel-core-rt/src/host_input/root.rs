@@ -1,9 +1,9 @@
-use crate::{
+use crate::process::Entry;
+use hirsel_rt_kernel::{
     Context,
-    process::{Config, Entry},
+    process::{Config, MainResult},
+    run_stop::EndReason,
 };
-use hirsel_rt_kernel::process::MainResult;
-use hirsel_rt_kernel::run_stop::EndReason;
 
 struct RootCall {
     entry: Entry,

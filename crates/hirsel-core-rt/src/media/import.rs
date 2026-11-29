@@ -1,6 +1,6 @@
 //! Import a traffic direction, an SRTP master or an SFrame base key from Secret storage.
 use super::schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as};
-use crate::{Context, secret};
+use crate::{host_file, secret};
 use hirsel_core_net::{
     ImportKind, ImportRefusal, ImportUse, SframeDirection,
     packet_epoch::{IssueError, SCHEDULE_CHARGE},
@@ -8,7 +8,10 @@ use hirsel_core_net::{
     packet_sframe::REGISTRY_CHARGE,
     srtp_cipher::SrtpProfile,
 };
-use hirsel_rt_kernel::provider::{IoError, Outcome};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{IoError, Outcome},
+};
 
 /// # Safety
 /// The context is running and the Secret designation moves to this call.
@@ -112,7 +115,7 @@ unsafe fn import(
                 // SAFETY: the context is running; the entry lasts for the run.
                 let paid = track_as(unsafe { &*context }, entry, super::REGISTRY_ENTRY);
                 let registry = unsafe {
-                    &super::run_state((*(*context).host_files).registry.run_grants()).send_keys
+                    &super::run_state((*host_file::files(context)).registry.run_grants()).send_keys
                 };
                 if registry.register(bytes, paid).is_err() {
                     return refusal(IssueError::Spent);
@@ -149,7 +152,7 @@ unsafe fn import(
         unsafe { secret::hirsel_core_secret_drop(context, key) };
         if let Some(entry) = entry {
             let paid = track_as(unsafe { &*context }, entry, super::REGISTRY_ENTRY);
-            unsafe { super::run_state((*(*context).host_files).registry.run_grants()) }
+            unsafe { super::run_state((*host_file::files(context)).registry.run_grants()) }
                 .send_keys
                 .replayed(paid);
         }

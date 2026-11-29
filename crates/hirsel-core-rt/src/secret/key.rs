@@ -1,9 +1,12 @@
 //! Synchronous Secret key operations.
 
 use super::*;
+use crate::host_file;
 use hirsel_core_ids::work_steps::table;
-use hirsel_core_net::key_wrap::{SignAlg, SigningRandom};
-use hirsel_core_net::secret_aead::{self, AeadAlg, AeadInput, AeadMode, AeadRefusal};
+use hirsel_core_net::{
+    key_wrap::{SignAlg, SigningRandom},
+    secret_aead::{self, AeadAlg, AeadInput, AeadMode, AeadRefusal},
+};
 
 /// Tape modes of SECRET_MAC for the key operations (recording.md).
 pub(crate) const KEY_WRAP: u8 = 2;
@@ -244,7 +247,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             return crate::provider::CANCELLED;
         }
         let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
-        let charge = match admit((*context).payer(), requested.send(), len as u64) {
+        let charge = match admit((*context).current.payer(), requested.send(), len as u64) {
             Ok(charge) => charge,
             Err(mut error) => {
                 error.error.tag = KEY_CAPACITY;
@@ -274,7 +277,7 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             },
             stream,
         };
-        let mut secrets = (*(*context).host_files)
+        let mut secrets = (*host_file::files(context))
             .registry
             .run_grants()
             .secrets()

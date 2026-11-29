@@ -10,16 +10,16 @@ use crate::{
         STDOUT, TASKS,
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
-    process::Config,
     provider::{CANCELLED, deliver},
     run_stop::{Execution, ExecutionScope},
 };
 use hirsel_core_ids::launch::Metadata;
-use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::{
+    cause,
     entry::Grant,
-    process::View,
+    process::{Config, View},
     provider::{Outcome, Provider, Request, STEP_PENDING, Step, Wait},
+    run_stop::EndReason,
 };
 use std::{
     collections::BTreeSet,
@@ -291,7 +291,7 @@ unsafe extern "C" fn embed_diagnostic(state: *mut u8, data: *const u8, len: usiz
     }
 }
 
-unsafe extern "C" fn embed_describe(state: *mut u8, cause: *const crate::causes::Cause) -> View {
+unsafe extern "C" fn embed_describe(state: *mut u8, cause: *const cause::Cause) -> View {
     // SAFETY: `EmbedProcessState` pins `diagnostic_buf` until the next call.
     unsafe {
         let proc = &mut *state.cast::<EmbedProcessState>();

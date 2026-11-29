@@ -9,7 +9,7 @@ use crate::{Context, causes};
 use hirsel_core_layout::stack::{ALLOWANCE, MARGIN};
 
 /// Install the build's allowance before a task runs on a newly mounted stack.
-pub(crate) fn commit(context: &mut Context, top: usize) {
+pub fn commit(context: &mut Context, top: usize) {
     let limit = top - ALLOWANCE as usize;
     context.stack_limit = limit;
     context.stack_floor = limit;
@@ -44,13 +44,13 @@ pub fn restore(context: &mut Context, saved: usize) {
 pub unsafe extern "C" fn hirsel_core_stack_out(context: *mut Context, site: u64) -> u8 {
     // SAFETY: the engine supplies the exclusively running task's context.
     let ctx = unsafe { &mut *context };
-    if hirsel_rt_kernel::run_stop::is_ended() {
-        hirsel_rt_kernel::run_stop::leave_on_ended();
+    if crate::run_stop::is_ended() {
+        crate::run_stop::leave_on_ended();
     }
     if ctx.stack_limit != 0 && ctx.stack_limit >= ctx.stack_floor {
         ctx.stack_limit = ctx.stack_floor - MARGIN as usize;
     }
     // SAFETY: the refused entry owns the active obligation's primary cell.
-    unsafe { causes::record(ctx, causes::Cause::new(causes::STACK, site)) };
+    unsafe { causes::record(ctx, crate::cause::Cause::new(crate::cause::STACK, site)) };
     1
 }

@@ -1,11 +1,11 @@
 //! PACK-16 erased storage. The owner keeps the producer's resumable cleanup
 //! until it has finished every staged child.
-use super::ops::ExecutionPin;
-use crate::{
+use crate::{counted, tasks::ValueLayout};
+use hirsel_rt_kernel::{
     Context,
     block::Block,
-    counted::{self, Holder, Worklist},
-    tasks::ValueLayout,
+    code::ExecutionPin,
+    counted::{Holder, Worklist},
 };
 use std::{
     alloc::Layout,
@@ -62,10 +62,7 @@ unsafe extern "C" fn hirsel_core_held_new(
             frame: MaybeUninit::uninit(),
             cursor: 0,
             witness: *witness,
-            pool: ctx
-                .execution
-                .as_ref()
-                .map_or(0, crate::run_stop::Execution::pool),
+            pool: ctx.pool(),
             layout: *layout,
             payload,
             charge,
@@ -126,7 +123,7 @@ unsafe fn step(ctx: *mut Context, frame: *mut Holder, list: *mut Worklist) -> bo
 /// The caller transfers one live Held owner for ordinary cleanup.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn hirsel_core_held_drop(ctx: *mut Context, handle: *mut Held) -> u8 {
-    unsafe { counted::drain_holder(ctx, handle.cast(), step, 0) as u8 }
+    unsafe { hirsel_rt_kernel::counted::drain_holder(ctx, handle.cast(), step, 0) as u8 }
 }
 
 /// # Safety

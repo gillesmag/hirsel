@@ -14,7 +14,7 @@ unsafe fn seal(context: *mut Context) -> Origin {
     // SAFETY: the fixture pins its context and registry for this seal and drop.
     unsafe {
         let policy = hirsel_core_net::SecretPolicy::parse("sframe_import(send,4,2)").unwrap();
-        let charge = Charge::new((*context).payer(), 0);
+        let charge = Charge::new((*context).current.payer(), 0);
         let sealed = secret::store_sealed(context, policy, None, charge, None);
         let origin = secret::resolve(context, sealed.value).origin;
         secret::hirsel_core_secret_drop(context, sealed.value);

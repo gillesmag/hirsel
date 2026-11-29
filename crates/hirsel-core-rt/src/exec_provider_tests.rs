@@ -1,5 +1,6 @@
 //! EXEC-4: the provider verifies and runs the pinned image in place.
 use super::*;
+use crate::{context, host_file};
 
 fn exec_bytes(prefix: &[u8]) -> Buffer {
     Buffer {
@@ -18,7 +19,7 @@ fn sha256_hex(path: &std::path::Path) -> String {
     hirsel_core_ids::hex::encode(&hash)
 }
 
-unsafe fn drain_pipe(context: &mut crate::Context, pipe: u64, site: u64) -> Vec<u8> {
+unsafe fn drain_pipe(context: &mut hirsel_rt_kernel::Context, pipe: u64, site: u64) -> Vec<u8> {
     let mut out = Vec::new();
     let mut chunk = [0u8; 512];
     loop {
@@ -51,7 +52,7 @@ unsafe fn drain_pipe(context: &mut crate::Context, pipe: u64, site: u64) -> Vec<
 
 fn with_exec_context(
     grant: &crate::exec::Grant,
-    body: impl FnOnce(&mut crate::Context, &crate::host_file::Files),
+    body: impl FnOnce(&mut hirsel_rt_kernel::Context, &host_file::Files),
 ) {
     use crate::entry;
     use hirsel_rt_kernel::entry::Grant as EntryGrant;
@@ -90,9 +91,9 @@ fn with_exec_context(
         launch: std::ptr::null(),
         describe_output: None,
     };
-    let mut files = crate::host_file::Files::default();
-    let mut context = crate::Context::new(1 << 20);
-    context.host_files = &mut files;
+    let mut files = host_file::Files::default();
+    let mut context = context::new(1 << 20);
+    context.host_files = files.handle();
     context.run = &config;
     body(&mut context, &files);
 }
@@ -477,7 +478,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
     };
 
     with_exec_context(&grant, |context, files| unsafe {
-        let spawn = |context: &mut crate::Context, site| {
+        let spawn = |context: &mut hirsel_rt_kernel::Context, site| {
             hirsel_core_exec_spawn(
                 context,
                 1,

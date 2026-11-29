@@ -1,17 +1,20 @@
 //! The common native boundary for the C thunks emitted by the linker.
 use crate::tasks;
+use hirsel_rt_kernel::cause;
 
-pub mod contained;
 pub(crate) mod handles;
 pub(crate) mod helpers;
 
-use crate::Context;
-pub use handles::{Argument, Kind, Parameter};
-use hirsel_rt_kernel::provider::Outcome;
+pub use handles::Argument;
+use hirsel_rt_kernel::{
+    Context,
+    foreign::{Kind, Parameter},
+    provider::Outcome,
+};
 
 /// A C thunk takes an initialized array of argument words and returns the
 /// result bits. Its caller retains custody of the words and every loan.
-pub type Thunk = unsafe extern "C" fn(*mut u64) -> u64;
+use hirsel_rt_kernel::foreign::Thunk;
 
 /// A zero-byte loan still passes a stable nonnull address.
 #[unsafe(no_mangle)]
@@ -52,7 +55,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_stack(
 /// writable on success. For the thunk and arguments, see hirsel_core_foreign_stack.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_foreign_wait(
-    context: *mut crate::Context,
+    context: *mut hirsel_rt_kernel::Context,
     thunk: Thunk,
     args: *mut u64,
     result_tag: u8,
@@ -66,7 +69,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_wait(
         if tasks::check_cancel(context, site) != 0 {
             return 1;
         }
-        let run = &*(*context).foreign;
+        let run = &*(*context).foreign.cast::<crate::foreign::Run>();
         let outcome = run.helpers.as_ref().unwrap().call(
             context,
             Invocation {
@@ -232,7 +235,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_cleanup(
     len: usize,
 ) {
     // SAFETY: the current task pins the table or the run has no foreign owners.
-    let Some(run) = (unsafe { (*context).foreign.as_ref() }) else {
+    let Some(run) = (unsafe { (*context).foreign.cast::<crate::foreign::Run>().as_ref() }) else {
         return;
     };
     // SAFETY: this is the emitted immutable cleanup descriptor.
@@ -323,7 +326,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_call(
         if cancellable && tasks::check_cancel(context, site) != 0 {
             return 1;
         }
-        let run = &*(*context).foreign;
+        let run = &*(*context).foreign.cast::<crate::foreign::Run>();
         let handles = handles::Operands {
             table: &raw const run.handles,
             arguments,
@@ -377,10 +380,10 @@ pub(crate) unsafe fn refuse(context: *mut Context, site: u64, status: u8) -> u8 
 pub(crate) unsafe fn fail(context: *mut Context, site: u64, text: &'static [u8]) {
     // SAFETY: the literal lends a permanent String carrier to the cause.
     unsafe {
-        crate::causes::record(
+        hirsel_rt_kernel::causes::record(
             &mut *context,
-            crate::causes::Cause::fail(
-                crate::causes::StringMessage {
+            cause::Cause::fail(
+                cause::StringMessage {
                     data: text.as_ptr().cast_mut(),
                     len: text.len() as u64,
                     capacity: 0,

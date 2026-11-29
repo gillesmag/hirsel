@@ -1,5 +1,5 @@
 //! CAP-8 issue/delivery seam. Host adapters and scripted adapters use the same ABI.
-use crate::{Context, causes};
+use hirsel_rt_kernel::{Context, cause, causes};
 
 pub use hirsel_core_ids::host_op::*;
 
@@ -207,7 +207,7 @@ unsafe fn admit<const RETURNABLE: bool>(
                         .checked_add(request.buffer.len as u64)
                         .is_none())
             {
-                causes::record(&mut *context, causes::Cause::new(causes::BOUNDS, site));
+                causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
                 return Some(CANCELLED);
             }
         }
@@ -297,7 +297,7 @@ unsafe fn admit<const RETURNABLE: bool>(
         // with Bounds; a replay sees the recorded answer and fails alike.
         outcome.map(|o| {
             if o.error.tag == crate::provide::random::TAPE_BOUNDS {
-                causes::record(&mut *context, causes::Cause::new(causes::BOUNDS, site));
+                causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site));
                 CANCELLED
             } else {
                 o

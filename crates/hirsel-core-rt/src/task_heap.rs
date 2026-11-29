@@ -1,8 +1,9 @@
 //! Heap access through the executing task's custody and allocation observers.
+use crate::context;
 pub(crate) mod custody;
 mod idle;
-use crate::Context;
 use hirsel_rt_kernel::{
+    Context,
     funding::Payer,
     task_heap::{Heap, Observation},
 };
@@ -16,7 +17,7 @@ impl Observation for HeapObservation {
             feature = "allocation-count",
             any(test, feature = "charge-observation", feature = "prof")
         ))]
-        crate::allocation_count::allocated();
+        hirsel_rt_kernel::allocation_count::allocated();
         crate::backing_observation::observe!(allocate, _pointer.as_ptr(), _bytes, TaskHeap);
     }
     fn resized(&self, _pointer: NonNull<u8>, _old: usize, _bytes: usize) {
@@ -31,40 +32,6 @@ pub(crate) fn new_heap() -> Arc<Heap> {
     Arc::new(Heap::new(custody::current(), &HeapObservation))
 }
 
-#[inline(always)]
-pub(crate) fn allocate(
-    context: &Context,
-    payer: Payer,
-    bytes: usize,
-    align: usize,
-    kind: u8,
-    growable: bool,
-) -> NonNull<u8> {
-    let heap = context.heap.get_or_init(new_heap);
-    // SAFETY: the executing context holds exclusive heap custody and the caller admitted this slot.
-    let payload = unsafe { Heap::allocate(heap, payer, bytes, align, kind, growable) };
-    #[cfg(all(
-        feature = "allocation-count",
-        not(any(test, feature = "charge-observation", feature = "prof"))
-    ))]
-    crate::allocation_count::allocated();
-    #[cfg(any(test, feature = "memcheck"))]
-    unsafe {
-        hirsel_rt_kernel::checked_heap::allocated(payload, bytes.max(1))
-    };
-    payload
-}
-#[inline]
-pub(crate) fn owns_heap(context: Option<&Context>, heap: &Arc<Heap>) -> bool {
-    match context {
-        Some(context) => context
-            .heap
-            .get()
-            .is_some_and(|owner| Arc::ptr_eq(owner, heap)),
-        None => crate::tasks::owns_current_heap(heap),
-    }
-}
-
 #[cfg(target_os = "linux")]
 pub(crate) fn allocate_buffer(
     context: &Context,
@@ -74,7 +41,7 @@ pub(crate) fn allocate_buffer(
     // SAFETY: the issuer owns this context and admitted its file buffer before publication.
     let payload = unsafe {
         hirsel_rt_kernel::host::file_buffers::allocate(
-            || (context.heap.get_or_init(new_heap), context.payer()),
+            || (context.heap(), unsafe { context.current.payer() }),
             head,
             size,
         )
@@ -83,13 +50,13 @@ pub(crate) fn allocate_buffer(
         feature = "allocation-count",
         not(any(test, feature = "charge-observation", feature = "prof"))
     ))]
-    crate::allocation_count::allocated();
+    hirsel_rt_kernel::allocation_count::allocated();
     Some(payload)
 }
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod tests {
     use super::*;
-    use crate::{Context, block};
+    use hirsel_rt_kernel::{Context, block};
     use hirsel_rt_kernel::{
         block::own_prefix,
         extent::page_bytes,
@@ -113,7 +80,7 @@ mod tests {
         const CHARGE: u64 = 17;
         const LIMIT: u64 = 1 << 20;
         const MARKER: u64 = 0x517a_83ce_c301_a991;
-        let context = Context::new(LIMIT);
+        let context = context::new(LIMIT);
         let mut blocks: Vec<_> = (0..64)
             .map(|_| block::Block::new(&context, Some(CHARGE), BYTES, 8).unwrap())
             .collect();
@@ -145,7 +112,7 @@ mod tests {
             paused.wait();
             context.current.drain();
             let refunded = context.available();
-            let heap = context.heap.get().unwrap();
+            let heap = context.existing_heap().unwrap();
             // SAFETY: the custodian trims while the foreign return owns
             // its unpublished slot. No other thread writes the marker.
             let marker = unsafe {
@@ -176,11 +143,18 @@ mod tests {
         const COUNT: usize = 8;
         const CHARGE: u64 = 5;
         for seed in 0..32 {
-            let context = Context::new(LIMIT);
-            let payer = context.payer();
+            let context = context::new(LIMIT);
+            let payer = unsafe { context.current.payer() };
             let allocate = || {
                 block::admit_storage(payer, Some(CHARGE)).unwrap();
-                crate::task_heap::allocate(&context, payer, 16, 8, block::PLAIN, true)
+                hirsel_rt_kernel::task_heap::allocation::allocate(
+                    &context,
+                    payer,
+                    16,
+                    8,
+                    block::PLAIN,
+                    true,
+                )
             };
             let mut slots = [0; COUNT];
             for address in &mut slots {
@@ -211,7 +185,7 @@ mod tests {
             });
             context.current.drain();
             assert_eq!(context.available(), LIMIT, "seed {seed}");
-            let heap = context.heap.get().unwrap();
+            let heap = context.existing_heap().unwrap();
             // SAFETY: this thread is the open context's sole custodian.
             unsafe { heap.collect_returns() };
             let reused: [_; COUNT] = std::array::from_fn(|_| allocate());
@@ -260,7 +234,7 @@ mod tests {
             let charge = block.charge();
             let address = block.into_raw().as_ptr().expose_provenance();
             std::thread::spawn(move || {
-                let foreign = Context::new(64);
+                let foreign = context::new(64);
                 let anchor = block::Block::new(&foreign, Some(1), 24, 8).unwrap();
                 let returned = NonNull::new(ptr::with_exposed_provenance_mut(address)).unwrap();
                 // SAFETY: the foreign custodian owns both live slots, one
@@ -277,17 +251,17 @@ mod tests {
 
         // A deliberately misrouted refund can corrupt the retired-domain sum.
         // Keep cleanup from aborting over the original arithmetic assertion.
-        let mut context = std::mem::ManuallyDrop::new(Context::new(128));
-        let root = context.payer();
+        let mut context = std::mem::ManuallyDrop::new(context::new(128));
+        let root = unsafe { context.current.payer() };
         context.limit_enter(64).unwrap();
-        let a = context.payer();
+        let a = unsafe { context.current.payer() };
         balance(root, 64, 0);
         balance(a, 64, 0);
         let a1 = block::Block::new(&context, Some(7), 24, 8).unwrap();
         balance(a, 57, 7);
 
         context.limit_enter(24).unwrap();
-        let b = context.payer();
+        let b = unsafe { context.current.payer() };
         balance(a, 33, 7);
         balance(b, 24, 0);
         let b1 = block::Block::new(&context, Some(11), 24, 8).unwrap();
@@ -319,7 +293,7 @@ mod tests {
         balance(a, 35, 13);
 
         context.limit_enter(10).unwrap();
-        let c = context.payer();
+        let c = unsafe { context.current.payer() };
         assert_ne!(
             c.record_pointer(),
             b_address,
@@ -347,7 +321,7 @@ mod tests {
         balance(a, 58, 6);
 
         context.limit_enter(9).unwrap();
-        let d = context.payer();
+        let d = unsafe { context.current.payer() };
         assert_eq!(
             d.record_pointer(),
             b_address,
@@ -361,7 +335,7 @@ mod tests {
         // Collect A's and B's already settled slots while D occupies B's
         // old record. Their stale tag words cannot settle anything again.
         // SAFETY: the fixture has sole physical custody of its open heap.
-        unsafe { context.heap.get().unwrap().trim() };
+        unsafe { context.existing_heap().unwrap().trim() };
         balance(a, 49, 6);
         balance(d, 5, 4);
 
@@ -388,12 +362,19 @@ mod tests {
     fn a_full_head_leaves_the_lists_before_another_page_goes_first() {
         const LIMIT: u64 = 1 << 24;
         const BYTES: usize = 40;
-        let context = Context::new(LIMIT);
-        let heap = context.heap.get_or_init(crate::task_heap::new_heap);
-        let payer = context.payer();
+        let context = context::new(LIMIT);
+        let heap = context.heap();
+        let payer = unsafe { context.current.payer() };
         let allocate = || {
             block::admit_storage(payer, Some(BYTES as u64)).unwrap();
-            crate::task_heap::allocate(&context, payer, BYTES, 8, block::PLAIN, false)
+            hirsel_rt_kernel::task_heap::allocation::allocate(
+                &context,
+                payer,
+                BYTES,
+                8,
+                block::PLAIN,
+                false,
+            )
         };
         // SAFETY: each block is live and freed once with its full charge.
         let free =
@@ -472,12 +453,12 @@ mod tests {
         const SMALL: usize = 64 * 1024;
         const LARGE: usize = 1024 * 1024;
         const OVERSIZED: usize = 8 * LARGE;
-        let context = Context::new(OVERSIZED as u64);
-        let payer = context.payer();
-        let heap = context.heap.get_or_init(crate::task_heap::new_heap);
+        let context = context::new(OVERSIZED as u64);
+        let payer = unsafe { context.current.payer() };
+        let heap = context.heap();
         let allocate_unwritten = |bytes, kind| {
             block::admit_storage(payer, Some(bytes as u64)).unwrap();
-            crate::task_heap::allocate(&context, payer, bytes, 8, kind, true)
+            hirsel_rt_kernel::task_heap::allocation::allocate(&context, payer, bytes, 8, kind, true)
         };
         let allocate = |bytes, kind| {
             let pointer = allocate_unwritten(bytes, kind);
@@ -612,14 +593,21 @@ mod tests {
         // slots fit per 64 KiB slab, leaving eleven detached slabs and one
         // class spare when all 24 blocks are freed.
         const LIMIT: u64 = (SLABS * 2 * BYTES) as u64;
-        let context = Context::new(LIMIT);
-        let payer = context.payer();
-        let heap = context.heap.get_or_init(crate::task_heap::new_heap);
+        let context = context::new(LIMIT);
+        let payer = unsafe { context.current.payer() };
+        let heap = context.heap();
         let burst = || -> Vec<_> {
             (0..SLABS * 2)
                 .map(|_| {
                     block::admit_storage(payer, Some(BYTES as u64)).unwrap();
-                    crate::task_heap::allocate(&context, payer, BYTES, 8, block::PLAIN, false)
+                    hirsel_rt_kernel::task_heap::allocation::allocate(
+                        &context,
+                        payer,
+                        BYTES,
+                        8,
+                        block::PLAIN,
+                        false,
+                    )
                 })
                 .collect()
         };
@@ -717,11 +705,18 @@ mod tests {
         let mut live_4k = Vec::with_capacity(N_4K);
         let mut live_128k = Vec::with_capacity(N_128K);
         let before = proc_maps_count();
-        let context = Context::new(LIMIT);
-        let payer = context.payer();
+        let context = context::new(LIMIT);
+        let payer = unsafe { context.current.payer() };
         let alloc = |bytes: usize, growable: bool, mark: u8| {
             block::admit_storage(payer, Some(bytes as u64)).unwrap();
-            let ptr = crate::task_heap::allocate(&context, payer, bytes, 8, block::PLAIN, growable);
+            let ptr = hirsel_rt_kernel::task_heap::allocation::allocate(
+                &context,
+                payer,
+                bytes,
+                8,
+                block::PLAIN,
+                growable,
+            );
             // SAFETY: the newly allocated block owns `bytes` writable bytes.
             unsafe { ptr.as_ptr().write(mark) };
             ptr
@@ -751,7 +746,7 @@ mod tests {
             let next = cap * 2;
             // SAFETY: the fixture owns `carrier` and supplies exact charges.
             let grown = unsafe {
-                crate::growth::replace(
+                hirsel_rt_kernel::growth::replace(
                     &context,
                     (&raw mut carrier).cast(),
                     next,
@@ -835,9 +830,16 @@ mod tests {
         let config: crate::entry::OsConfig = unsafe { std::mem::zeroed() };
         #[inline(never)]
         fn alloc_one(context: &Context, bytes: usize) -> NonNull<u8> {
-            let payer = context.payer();
+            let payer = unsafe { context.current.payer() };
             block::admit_storage(payer, Some(bytes as u64)).unwrap();
-            let ptr = crate::task_heap::allocate(context, payer, bytes, 8, block::PLAIN, true);
+            let ptr = hirsel_rt_kernel::task_heap::allocation::allocate(
+                context,
+                payer,
+                bytes,
+                8,
+                block::PLAIN,
+                true,
+            );
             // SAFETY: the block owns `bytes` writable bytes.
             unsafe { ptr.as_ptr().write(0x77) };
             ptr
@@ -848,7 +850,7 @@ mod tests {
             unsafe { block::free_in(context, ptr, bytes as u64) };
         }
         let status = crate::units::launch(UNITS, WORKERS, &config, &|_| {
-            let context = Context::with_unit_heap(UNIT_BYTES);
+            let context = context::with_unit_heap(UNIT_BYTES, context::default_keys());
             let mut blocks = Vec::with_capacity(PER_UNIT);
             for _ in 0..PER_UNIT {
                 blocks.push(alloc_one(&context, EIGHT_KIB));

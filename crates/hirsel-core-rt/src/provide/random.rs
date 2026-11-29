@@ -1,7 +1,10 @@
-use super::{Cell, Context, cell, files, live, lock};
+use super::{Cell, cell, files, live, lock};
 use hirsel_core_layout::charge::PROVIDE_CELL;
 use hirsel_core_net::random_stream::RandomStream;
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome, Provider};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome, Provider},
+};
 use std::{slice, sync::Mutex};
 
 pub(crate) const TAPE_BOUNDS: u8 = 255;

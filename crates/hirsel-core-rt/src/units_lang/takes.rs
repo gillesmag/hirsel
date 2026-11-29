@@ -3,6 +3,7 @@
 //! a build without the recorder.
 #[cfg(feature = "record")]
 use super::{ClientH, Ended, LangUnit, Took, tasks};
+use crate::host_file;
 #[cfg(feature = "record")]
 use crate::tape::units::{self as tape, Arrival};
 #[cfg(feature = "record")]
@@ -26,7 +27,7 @@ impl LangUnit {
         let context = tasks::current_context();
         if self.files.is_null() && !context.is_null() {
             // SAFETY: the running task pins its context.
-            self.files = unsafe { (*context).host_files };
+            self.files = unsafe { host_file::files(context) };
         }
         if group.is_some_and(|group| group.replaying()) {
             self.ctx.park();
@@ -198,7 +199,7 @@ pub(super) unsafe fn end_take(
     key: usize,
     ended: &Ended,
     taken: &[usize],
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
 ) {
     let Some(outcome) = &ended.tape_end else {
         return;

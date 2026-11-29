@@ -1,6 +1,7 @@
+use crate::host_file;
 use hirsel_rt_kernel::funding::AdmissionSite;
 #[cfg(feature = "testing")]
-fn running_context() -> &'static crate::Context {
+fn running_context() -> &'static hirsel_rt_kernel::Context {
     let context = crate::tasks::current_context();
     // SAFETY: the fixture calls each entry synchronously on the active task.
     unsafe { context.as_ref() }.expect("admission sweep requires a running task")
@@ -10,14 +11,14 @@ fn running_context() -> &'static crate::Context {
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_begin(ordinal: u64, persistent: u64) -> u64 {
     let context = running_context();
-    context.payer().sweep_begin(ordinal, persistent != 0);
+    unsafe { context.current.payer() }.sweep_begin(ordinal, persistent != 0);
     context.available()
 }
 
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_end() -> u64 {
-    running_context().payer().sweep_end()
+    unsafe { running_context().current.payer() }.sweep_end()
 }
 
 #[cfg(feature = "testing")]
@@ -29,7 +30,7 @@ extern "C" fn hirsel_core_test_sweep_room() -> u64 {
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
-    let registry = running_context().host_files;
+    let registry = host_file::Files::from_handle(running_context().host_files);
     // SAFETY: the run pins its shared file registry across every live task.
     unsafe { (*registry).registry.owned_count() as u64 }
 }
@@ -41,7 +42,7 @@ extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_inline_admission(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     charge: u64,
     site: u64,
     emit_refusal: bool,
@@ -49,9 +50,11 @@ pub unsafe extern "C" fn hirsel_core_test_inline_admission(
     // SAFETY: the test object runs under the same task/payer discipline as alloc.
     let context = unsafe { &*context };
     let available = context.available();
-    let injected = context
-        .payer()
-        .injected(AdmissionSite::Inline(site), Some(charge), available);
+    let injected = unsafe { context.current.payer() }.injected(
+        AdmissionSite::Inline(site),
+        Some(charge),
+        available,
+    );
     if injected && emit_refusal {
         let _ = crate::tasks::capacity_refused(charge, available);
     }

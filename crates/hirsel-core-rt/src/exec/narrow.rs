@@ -1,10 +1,13 @@
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
+    host_file,
     net::DENIED,
 };
 use hirsel_core_net::exec::{ArgToken, ExecRule, Form, Names};
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome},
+};
 
 pub(crate) struct NarrowedGrant {
     _grant: Option<Box<super::Grant>>,
@@ -91,7 +94,7 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
         };
         let Some(rules) = rules else { return DENIED };
         let charge = rules.charge();
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit_run_owned(charge) {
             return Outcome {
                 value: capacity.requested,
@@ -113,7 +116,7 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
         };
         #[cfg(not(feature = "record"))]
         let handle = handle.unwrap();
-        let registry = &(*(*context).host_files).registry;
+        let registry = &(*host_file::files(context)).registry;
         registry.run_grants().exec_grants.push(NarrowedGrant {
             _grant: grant,
             payer,

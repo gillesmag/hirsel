@@ -1,4 +1,5 @@
 use super::*;
+use crate::{context, host_file};
 
 pub(super) fn value<T>(logical: u64) -> ValueLayout {
     ValueLayout {
@@ -161,7 +162,7 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
             deliver: crate::provider::deliver,
         };
         let (p, handle) = tape.on_tape(crate::entry::CLOCK, (clock, 0)).unwrap();
-        let clock = (*(*context).host_files).registry.grant(p, handle);
+        let clock = (*host_file::files(context)).registry.grant(p, handle);
         let mut q = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
         let mut result = u64::MAX;
         let empty = hirsel_core_receive_until(
@@ -219,9 +220,9 @@ pub(crate) fn check() {
         for mode in [Mode::Record, Mode::Replay] {
             case.mode = mode;
             case.clock = Clock::default();
-            let mut context = Context::new(1 << 20);
-            let mut files = crate::host_file::Files::default();
-            context.host_files = &mut files;
+            let mut context = context::new(1 << 20);
+            let mut files = host_file::Files::default();
+            context.host_files = files.handle();
             causes::task_start(&mut context).unwrap();
             let mut input = &raw mut case;
             // SAFETY: pinned cooperative fixture and copy of its address.

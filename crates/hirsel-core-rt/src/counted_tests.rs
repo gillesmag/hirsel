@@ -1,13 +1,13 @@
-use crate::{
-    Context,
-    abi::hirsel_core_release_buffer_enqueue,
-    block::{self, Block, Descriptor},
-    counted::{self, Worklist},
-};
+use crate::{context, counted};
 use hirsel_core_layout::abi_layout::{
     FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, NODE_PAYLOAD, fixed_point,
 };
-use hirsel_rt_kernel::block::Point;
+use hirsel_rt_kernel::{
+    Context,
+    block::{self, Block, Descriptor, Point},
+    counted::Worklist,
+    object_abi::{self, hirsel_core_release_buffer_enqueue},
+};
 use std::ptr::{self, NonNull};
 
 /// A descriptor with its points inline, as the emitters lay it out.
@@ -57,7 +57,7 @@ pub(crate) unsafe fn release_leaf(context: *mut Context, node: NonNull<u8>, atom
     // SAFETY: the caller transfers a live holder; the last one owns the node.
     unsafe {
         if counted::decrement(node, atomic) {
-            crate::abi::hirsel_core_release(context, node, LEAF.as_ptr(), 0);
+            object_abi::hirsel_core_release(context, node, LEAF.as_ptr(), 0);
         }
     }
 }
@@ -94,12 +94,20 @@ unsafe extern "C" fn chain(
 
 #[test]
 fn counted_chain_releases_with_constant_stack_and_no_admission() {
-    let mut ctx = Context::new(2_000_000);
+    let mut ctx = context::new(2_000_000);
     let mut head = ptr::null_mut();
     let count = if cfg!(miri) { 256 } else { 100_000 };
     for _ in 0..count {
         // Count, one child word and the spare: 24 native bytes, 16 charged.
-        let node = block::allocate(&ctx, ctx.payer(), Some(16), 24, 8, block::PLAIN).unwrap();
+        let node = block::allocate(
+            &ctx,
+            unsafe { ctx.current.payer() },
+            Some(16),
+            24,
+            8,
+            block::PLAIN,
+        )
+        .unwrap();
         // SAFETY: a freshly allocated count/payload pair receives its sole child.
         unsafe {
             counted::initialize(node, false);
@@ -112,7 +120,7 @@ fn counted_chain_releases_with_constant_stack_and_no_admission() {
     unsafe {
         let node = NonNull::new(head).unwrap();
         assert!(counted::decrement(node, false));
-        crate::abi::hirsel_core_release(&mut ctx, node, CHAIN.as_ptr(), 0);
+        object_abi::hirsel_core_release(&mut ctx, node, CHAIN.as_ptr(), 0);
     }
     assert_eq!(ctx.available(), 2_000_000);
     assert_eq!(ctx.current.attempts(), 0);
@@ -123,7 +131,7 @@ fn exact_rc_and_arc_share_release_and_both_unwrap_event_orders() {
     let mut runs = 0;
     for atomic in [false, true] {
         for release_first in [false, true] {
-            let mut ctx = Context::new(64);
+            let mut ctx = context::new(64);
             let node = Block::new(&ctx, Some(16), 16, 8).unwrap().into_raw();
             // SAFETY: the two explicit holders follow each prescribed event order.
             unsafe {
@@ -151,7 +159,7 @@ fn counted_creation_refusals_preserve_source_and_descendant_charges() {
     let mut runs = 0;
     for later in [false, true] {
         for k in 1..=4 {
-            let mut ctx = Context::new(128);
+            let mut ctx = context::new(128);
             ctx.current.inject(k, later);
             if let Ok(source) = Block::new(&ctx, Some(24), 24, 8) {
                 let before = ctx.available();
@@ -183,12 +191,12 @@ fn arc_last_release_on_another_task_refunds_the_original_domain() {
     unsafe impl Send for Holder {}
     impl Holder {
         fn release(self) {
-            let mut child = Context::new(0);
+            let mut child = context::new(0);
             // SAFETY: the moved holder is live; its payload has no descendants.
             unsafe { release_leaf(&mut child, self.0, true) };
         }
     }
-    let mut ctx = Context::new(64);
+    let mut ctx = context::new(64);
     let payer = ctx.current.clone();
     ctx.limit_enter(32).unwrap();
     let node = Block::new(&ctx, Some(16), 16, 8).unwrap().into_raw();
@@ -254,9 +262,17 @@ fn resumed_drop_glue_cleans_descendants_before_siblings_and_parent_refunds() {
         }
     }
     TRACE.with(|t| *t.borrow_mut() = Vec::with_capacity(4));
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     let make = |id, left, right| {
-        let node = block::allocate(&ctx, ctx.payer(), Some(32), 40, 8, block::PLAIN).unwrap();
+        let node = block::allocate(
+            &ctx,
+            unsafe { ctx.current.payer() },
+            Some(32),
+            40,
+            8,
+            block::PLAIN,
+        )
+        .unwrap();
         // SAFETY: fresh node receives its count and completely initialized payload.
         unsafe {
             counted::initialize(node, false);
@@ -277,7 +293,7 @@ fn resumed_drop_glue_cleans_descendants_before_siblings_and_parent_refunds() {
     unsafe {
         let one = NonNull::new(one).unwrap();
         assert!(counted::decrement(one, false));
-        crate::abi::hirsel_core_release(&mut ctx, one, TREE.as_ptr(), 0);
+        object_abi::hirsel_core_release(&mut ctx, one, TREE.as_ptr(), 0);
     }
     TRACE.with(|t| assert_eq!(*t.borrow(), [3, 4, 2, 1]));
     assert_eq!(ctx.available(), 128);
@@ -286,7 +302,7 @@ fn resumed_drop_glue_cleans_descendants_before_siblings_and_parent_refunds() {
 #[test]
 fn full_u64_count_is_representable_without_immortalizing_the_node() {
     for atomic in [false, true] {
-        let ctx = Context::new(16);
+        let ctx = context::new(16);
         let node = Block::new(&ctx, Some(16), 16, 8).unwrap().into_raw();
         // SAFETY: symbolic boundary fixture supplies a live count, then returns
         // its synthetic holders before freeing the otherwise empty node.
@@ -310,14 +326,14 @@ fn remote_refunds_wait_for_the_ordered_handoff_while_local_admission_runs() {
     unsafe impl Send for Nodes {}
     impl Nodes {
         fn release(self) {
-            let mut remote = Context::new(0);
+            let mut remote = context::new(0);
             for node in self.0 {
                 // SAFETY: one transferred Arc holder, with no descendants.
                 unsafe { release_leaf(&mut remote, node, true) };
             }
         }
     }
-    let mut ctx = Context::new(4096);
+    let mut ctx = context::new(4096);
     ctx.limit_enter(3200).unwrap();
     let mut nodes = Nodes(Vec::new());
     for _ in 0..200 {
@@ -366,7 +382,14 @@ unsafe extern "C" fn holder(
             let capacity = payload.add(16).cast::<u64>().read();
             if capacity != 0 {
                 let data = NonNull::new_unchecked(payload.cast::<*mut u8>().read());
-                hirsel_core_release_buffer_enqueue(work, data, capacity * 8, payload, kids, 1);
+                object_abi::hirsel_core_release_buffer_enqueue(
+                    work,
+                    data,
+                    capacity * 8,
+                    payload,
+                    kids,
+                    1,
+                );
                 return false;
             }
         }
@@ -397,18 +420,34 @@ unsafe extern "C" fn kids(
 
 #[test]
 fn fixed_frames_and_buffer_frames_share_one_nonrecursive_worklist() {
-    let mut ctx = Context::new(8_000_000);
+    let mut ctx = context::new(8_000_000);
     let mut head: Option<NonNull<u8>> = None;
     let depth = if cfg!(miri) { 256 } else { 100_000 };
     for _ in 0..depth {
-        let node = block::allocate(&ctx, ctx.payer(), Some(24), 40, 8, block::PLAIN).unwrap();
+        let node = block::allocate(
+            &ctx,
+            unsafe { ctx.current.payer() },
+            Some(24),
+            40,
+            8,
+            block::PLAIN,
+        )
+        .unwrap();
         // SAFETY: a fresh counted holder receives a one-element GRAPH buffer
         // holding the previous node, or an empty static carrier.
         unsafe {
             counted::initialize(node, false);
             let carrier = node.as_ptr().add(NODE_PAYLOAD).cast::<u64>();
             if let Some(child) = head {
-                let data = block::allocate(&ctx, ctx.payer(), Some(8), 8, 8, block::GRAPH).unwrap();
+                let data = block::allocate(
+                    &ctx,
+                    unsafe { ctx.current.payer() },
+                    Some(8),
+                    8,
+                    8,
+                    block::GRAPH,
+                )
+                .unwrap();
                 data.as_ptr().cast::<*mut u8>().write(child.as_ptr());
                 carrier.cast::<*mut u8>().write(data.as_ptr());
                 carrier.add(1).write(1);
@@ -428,7 +467,7 @@ fn fixed_frames_and_buffer_frames_share_one_nonrecursive_worklist() {
     unsafe {
         let node = head.unwrap();
         assert!(counted::decrement(node, false));
-        crate::abi::hirsel_core_release(&mut ctx, node, HOLDER.as_ptr(), 0);
+        object_abi::hirsel_core_release(&mut ctx, node, HOLDER.as_ptr(), 0);
     }
     assert_eq!(ctx.available(), 8_000_000);
     assert_eq!(ctx.current.attempts(), 0);
@@ -471,10 +510,18 @@ unsafe extern "C" fn last(
 #[test]
 fn finished_points_free_without_resuming_and_deep_failures_reach_the_root() {
     // Deeper than any native bound a drain may use, short of a stack overflow.
-    let mut ctx = Context::new(1_600);
+    let mut ctx = context::new(1_600);
     let mut head = ptr::null_mut::<u8>();
     for id in 0..100u64 {
-        let node = block::allocate(&ctx, ctx.payer(), Some(16), 24, 8, block::PLAIN).unwrap();
+        let node = block::allocate(
+            &ctx,
+            unsafe { ctx.current.payer() },
+            Some(16),
+            24,
+            8,
+            block::PLAIN,
+        )
+        .unwrap();
         // SAFETY: a fresh node receives its count, child and id.
         unsafe {
             counted::initialize(node, false);
@@ -487,7 +534,7 @@ fn finished_points_free_without_resuming_and_deep_failures_reach_the_root() {
     let failed = unsafe {
         let node = NonNull::new(head).unwrap();
         assert!(counted::decrement(node, false));
-        counted::drain(&mut ctx, node, LAST.as_ptr(), 0)
+        hirsel_rt_kernel::counted::drain(&mut ctx, node, LAST.as_ptr(), 0)
     };
     assert!(failed);
     assert_eq!(ctx.available(), 1_600);

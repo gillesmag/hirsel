@@ -15,8 +15,9 @@ use hirsel_code::{
     BorrowToken, CodePin as LoaderPin, Loader, RawCode, RawSlot, Refusal, Stop, Worker,
 };
 use hirsel_core_ids::ContentHash;
-use hirsel_core_rt::code::{CodeOps, CodePin as RtPin};
 use hirsel_mod::Malformed;
+use hirsel_rt_kernel::code::CodeOps;
+use hirsel_rt_kernel::code::CodePin as RtPin;
 
 /// Dynamic `Code[F]` handle layout (bit 0 == 0).
 /// Offset 0 MUST be `entry` and offset 8 MUST be `descriptor` (matches `hirsel_core_rt::code_ops`).
@@ -375,5 +376,5 @@ static OPS: CodeOps = CodeOps {
 };
 
 pub(crate) fn install_ops() {
-    hirsel_core_rt::code::register_ops(&OPS);
+    hirsel_rt_kernel::code::register_ops(&OPS);
 }

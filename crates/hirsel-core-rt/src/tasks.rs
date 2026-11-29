@@ -1,17 +1,21 @@
 //! Native tasks and their pinned-fiber dispatchers. Queue links, wait state and result storage
 //! are prepaid at spawn. Only blocking or explicit checkpoints switch stacks.
-use crate::host_input::{HostDeadline, TimerSample};
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
 use crate::{
-    Context, abi_tasks as abi,
-    block::Block,
-    causes::{self, Cause, Causes, Cell},
+    abi_tasks as abi,
     fiber::{Stack, Stock},
+    host_input::{HostDeadline, TimerSample},
 };
-use hirsel_core_layout::abi_layout;
-use hirsel_core_layout::charge;
-use hirsel_rt_kernel::limit::Capacity;
+use hirsel_core_layout::{abi_layout, charge};
+use hirsel_rt_kernel::{
+    Context,
+    block::{self, Block},
+    cause::{self, Cause},
+    causes::{self, Causes, Cell},
+    limit::Capacity,
+    stack,
+};
 #[cfg(test)]
 use std::cell::Cell as Local;
 use std::{
@@ -41,8 +45,10 @@ use frame::FrameRecord;
 pub(crate) use frame::held_wait;
 #[cfg(test)]
 pub(crate) use frame::{FRAME_HEADER, hirsel_core_frame_record};
-use hirsel_rt_kernel::readiness::quiescence::{Member, RunView};
-use hirsel_rt_kernel::readiness::{Readies, Registered};
+use hirsel_rt_kernel::readiness::{
+    Readies, Registered,
+    quiescence::{Member, RunView},
+};
 pub(crate) use quiet::current_run_view;
 pub(crate) use quiet::{current_member, run_tag};
 use storage::MAX_SPARE_TASK_BYTES;
@@ -123,7 +129,6 @@ enum ChannelTape {
 #[repr(C)]
 pub struct Task {
     pub(crate) running: hirsel_rt_kernel::tasks::running::RunningTask,
-    context: *mut Context,
     owned_context: Option<Context>,
     run: *mut Scheduler,
     ready: *mut Task,
@@ -167,13 +172,13 @@ pub struct Task {
     /// glue, taken by `start` once the body has returned through its frames.
     transfer: Option<(ZeroBlock, Body, Option<Body>)>,
     /// The abandoning parent's cleanup frame, once the task has ended.
-    holder: std::mem::MaybeUninit<crate::counted::Holder>,
+    holder: std::mem::MaybeUninit<hirsel_rt_kernel::counted::Holder>,
     /// How far the result's cleanup has got.
     cursor: u64,
     /// Owning pins on loaded code generations promoted when this task leaves
     /// worker custody (PACK-14). Must be last so it drops after frame/result cleanup.
-    pub(crate) code_pins: Vec<(u64, crate::code::CodePin)>,
-    _recipe_pins: Box<[crate::code::ExecutionPin]>,
+    pub(crate) code_pins: Vec<(u64, hirsel_rt_kernel::code::CodePin)>,
+    _recipe_pins: Box<[hirsel_rt_kernel::code::ExecutionPin]>,
     sanitizer: hirsel_stack::sanitizer::FiberState,
 }
 #[derive(Clone, Copy, Eq)]
@@ -366,7 +371,7 @@ use hirsel_rt_kernel::recording::group::Group;
 unsafe fn trim_run_heap(root: *mut Task) {
     // SAFETY: the run pins the root context, and this dispatcher has custody.
     unsafe {
-        if let Some(heap) = (*(*root).context).heap.get()
+        if let Some(heap) = (*(*root).running.context).existing_heap()
             && heap.pending()
         {
             heap.trim();
@@ -552,7 +557,7 @@ impl Scheduler {
         // SAFETY: the target's wait and context are pinned until dequeue.
         unsafe {
             if (*task).state.local_wait()
-                && cancel_takes_effect(&*(*task).context, cancel_flag(task))
+                && cancel_takes_effect(&*(*task).running.context, cancel_flag(task))
             {
                 #[cfg(feature = "prof")]
                 prof_wake(task, WakeSource::Cancel, ptr::null_mut(), 0);
@@ -1124,8 +1129,10 @@ enum Wake {
     Cancel,
     Timer,
 }
-use crate::host_input::ProviderPort;
-use crate::provider::{SYNC, SYNC_DIR};
+use crate::{
+    host_input::ProviderPort,
+    provider::{SYNC, SYNC_DIR},
+};
 use hirsel_rt_kernel::provider::{
     ABORT_CANCEL, ABORT_DEADLINE, STEP_DONE, STEP_PENDING, Step, WAIT_PARK, WAIT_READY, WAIT_UNTIL,
 };
@@ -1133,7 +1140,7 @@ use hirsel_rt_kernel::provider::{
 /// A live task pins this flag.
 unsafe fn cancel_flag<'a>(task: *const Task) -> &'a AtomicBool {
     // SAFETY: the caller pins the task and requests never borrow its Context.
-    unsafe { &(*(*task).context).cancel_requested }
+    unsafe { &(*(*task).running.context).cancel_requested }
 }
 
 /// Whether the operation `token`, parked in the running task's run, has a
@@ -1163,7 +1170,7 @@ pub(crate) fn current_context() -> *mut Context {
         return ptr::null_mut();
     }
     // SAFETY: the running task pins its context.
-    unsafe { (*task).context }
+    unsafe { (*task).running.context }
 }
 
 /// Whether a cancellation request takes effect on this task now. A finalizer
@@ -1740,8 +1747,8 @@ impl Operation {
             // SAFETY: by the contract.
             observes_cancel: unsafe {
                 crate::provider::cancellation_point((*request).operation)
-                    && (*(*task).context).cancel_shield == 0
-                    && (*(*task).context).finalizing == 0
+                    && (*(*task).running.context).cancel_shield == 0
+                    && (*(*task).running.context).finalizing == 0
             },
             entered: None,
         }
@@ -2023,7 +2030,7 @@ unsafe fn record_event(task_pointer: *mut Task, kind: u8, object: u64, value: u6
         // The event commit's mailbox drain: a take-point position (kind 0).
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::group::Group::reach((*task_pointer).running.group);
-        (*(*task_pointer).context).current.drain();
+        (*(*task_pointer).running.context).current.drain();
         record_folded(task_pointer, kind, object, value);
     }
 }
@@ -2273,17 +2280,6 @@ pub(crate) fn has_provider_task() -> bool {
     !crate::tasks::current_task().is_null() || !CALLBACK_TASK.get().is_null()
 }
 /// Whether the running task has exclusive custody of this heap.
-pub(crate) fn owns_current_heap(heap: &Arc<hirsel_rt_kernel::task_heap::Heap>) -> bool {
-    let task = crate::tasks::current_task();
-    // SAFETY: CURRENT pins its task and context, or is null outside a task.
-    unsafe {
-        task.as_ref()
-            .and_then(|task| task.context.as_ref())
-            .and_then(|context| context.heap.get())
-            .is_some_and(|owner| Arc::ptr_eq(owner, heap))
-    }
-}
-
 pub(crate) fn attach_net(
     sockets: *mut hirsel_core_net::Sockets,
     poller: Arc<hirsel_core_net::Poller>,
@@ -2505,7 +2501,7 @@ pub(crate) unsafe fn park_unit_alone(task: *mut Task, spin: impl FnOnce() -> boo
         let run = &*(*task).run;
         run.readies.posted.begin_port_drain();
         enter_task_tls(task);
-        abi::task_resume((*task).context);
+        abi::task_resume((*task).running.context);
     }
     true
 }
@@ -2734,7 +2730,7 @@ unsafe fn observe_cancel(context: *mut Context, site: u64, task: *mut Task) {
         } else {
             cancel_flag(task).store(false, Ordering::Release);
         }
-        causes::record(&mut *context, Cause::new(causes::CANCELLED, site));
+        causes::record(&mut *context, Cause::new(cause::CANCELLED, site));
         event(CANCELLED, 0, site);
     }
 }
@@ -2788,13 +2784,13 @@ unsafe fn unmount(task: *mut Task) -> Stack {
 pub(crate) fn zero_block(context: &Context, bytes: usize) -> NonNull<u8> {
     // A zero charge admits nothing, so an injected refusal of real
     // charges never reaches it; the block pins its payer until freed.
-    let payer = context.payer();
+    let payer = unsafe { context.current.payer() };
     payer.pin_zero();
     // Like the stack it stands in for, the block is not retained backing;
     // its free, of a block the observer never took, is no event.
     #[cfg(any(test, feature = "charge-observation"))]
     let stack_like = crate::peak::StackLike::hold();
-    let base = crate::block::allocate_guest(context, payer, 0, bytes, 8, crate::block::PLAIN);
+    let base = block::allocate_guest(context, payer, 0, bytes, 8, block::PLAIN);
     #[cfg(any(test, feature = "charge-observation"))]
     drop(stack_like);
     base
@@ -2817,15 +2813,16 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
     unsafe {
         let (asan, tsan) = (*task).sanitizer.entered();
         hirsel_rt_kernel::worker_fault::set_idle_sanitizer(asan, tsan);
+        let context = (*task).running.context;
         // FAIL-17: the limit is committed before the body first runs on this stack.
-        crate::stack::commit(&mut *(*task).context, (*task).stack.as_ref().unwrap().top());
+        stack::commit(&mut *context, (*task).stack.as_ref().unwrap().top());
         loop {
             let input = match &mut (*task).moved {
                 Moved::Spawned => (*task).input,
                 Moved::Block { block, .. } => block.base.as_ptr(),
                 Moved::Consumed { code } => (&raw mut *code).cast(),
             };
-            (*task).failed = ((*task).body)((*task).context, (*task).result, input);
+            (*task).failed = ((*task).body)(context, (*task).result, input);
             if (*task).stackless {
                 // The body returned through its represented frames from a park
                 // (`park_returnable`); the dispatcher takes this stack back.
@@ -2842,7 +2839,7 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
                         std::hint::unreachable_unchecked()
                     };
                     let code = block.base.as_ptr().cast::<u64>().read();
-                    block.release(&*(*task).context);
+                    block.release(&*context);
                     (*task).moved = Moved::Consumed { code };
                     (*task).body = resume;
                 }
@@ -2855,9 +2852,8 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
             // The body returned through its frames from a transfer site
             // (`hirsel_core_transfer`): nothing reads its record or its input
             // now, and the new body makes its own record at its first call.
-            let context = &*(*task).context;
             if let Some(record) = (*task).frame.take() {
-                record.release(context);
+                record.release(&*context);
             }
             // The spawn input, its job moved out, is kept to the task's end,
             // so its observed backing is freed when it always was.
@@ -2866,20 +2862,20 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
                 resume,
             };
             if let Moved::Block { block, .. } = std::mem::replace(&mut (*task).moved, fresh) {
-                block.release(context);
+                block.release(&*context);
             }
             (*task).body = body;
         }
         if let Some(record) = (*task).frame.take() {
-            record.release(&*(*task).context);
+            record.release(&*context);
         }
         if let Moved::Block { block, .. } = std::mem::replace(&mut (*task).moved, Moved::Spawned) {
-            block.release(&*(*task).context);
+            block.release(&*context);
         }
-        crate::foreign::contained::end_task((*task).context);
-        crate::steps::end(&mut *(*task).context);
+        hirsel_rt_kernel::foreign::contained::end_task(context);
+        crate::steps::end(&mut *context);
         if (*task).record.is_some() {
-            abi::task_handover((*task).context);
+            abi::task_handover(context);
         }
         before_commit();
         record_event(task, END, (*task).running.id, (*task).failed as u64);
@@ -2969,10 +2965,10 @@ unsafe fn run_root_scheduler(
     }
     // A helper's entry can carry sockets already registered for this unit.
     // SAFETY: the caller pins the context and its registry through the run.
-    if let Some(files) = unsafe { (*context).host_files.as_mut() }
-        && let Some(poller) = files.sockets.active_poller()
+    if let Some(sockets) = unsafe { (*context).host_files.as_mut() }
+        && let Some(poller) = sockets.active_poller()
     {
-        run.net = &raw mut files.sockets;
+        run.net = sockets;
         *run.readies.net.lock().unwrap() = Some(poller);
     }
     let registered = Registered::new(run.readies.clone());
@@ -2989,7 +2985,6 @@ unsafe fn run_root_scheduler(
         None => run.stacks.try_take().map_err(EndReason::RunStop)?,
     };
     let mut root = Box::new(Task {
-        context,
         owned_context: None,
         run: &mut run,
         ready: ptr::null_mut(),
@@ -3007,7 +3002,10 @@ unsafe fn run_root_scheduler(
         #[cfg(feature = "record")]
         channel_tape: ChannelTape::None,
         state: State::Ready,
-        running: hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN),
+        running: hirsel_rt_kernel::tasks::running::RunningTask {
+            context,
+            ..hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN)
+        },
         stack: Some(root_stack),
         sp: ptr::null_mut(),
         body,
@@ -3184,7 +3182,7 @@ impl RunPtr {
                 (*run).mark_warm(task);
                 #[cfg(feature = "prof")]
                 prof_dispatch(task, true);
-                abi::task_resume((*task).context);
+                abi::task_resume((*task).running.context);
                 let prev_idle = hirsel_rt_kernel::worker_fault::set_idle_ptr(idle);
                 switch_to_task(task, idle);
                 if (*task).state != State::Ended {
@@ -3257,7 +3255,6 @@ unsafe fn spawn_in(
         let (storage, input_slot, result_slot) = Storage::for_task(&mut (*run).spare_task, layout);
         let task = storage.as_ptr().cast::<Task>();
         task.write(Task {
-            context: ptr::null_mut(),
             owned_context: Some(child_context),
             run,
             ready: ptr::null_mut(),
@@ -3312,8 +3309,8 @@ unsafe fn spawn_in(
             (*task).running.arc_runtime = (*task).running.replay;
         }
         (*task).running.arc_hooks = (*run).arc_hooks(&*task);
-        (*task).context = (*task).owned_context.as_mut().unwrap();
-        (*(*task).context).events = if (*(*task).context).events != 0 {
+        (*task).running.context = (*task).owned_context.as_mut().unwrap();
+        (*(*task).running.context).events = if (*(*task).running.context).events != 0 {
             task.expose_provenance()
         } else {
             0
@@ -3557,11 +3554,11 @@ unsafe fn join<const REC: bool>(
             );
         }
         let failed = (*task).failed != 0;
-        let causes = std::mem::take(&mut (*(*task).context).causes);
+        let causes = std::mem::take(&mut (*(*task).running.context).causes);
         let cancelled = causes
             .iter()
             .next()
-            .is_some_and(|cause| cause.kind() == causes::CANCELLED);
+            .is_some_and(|cause| cause.kind() == cause::CANCELLED);
         if !failed {
             ptr::copy_nonoverlapping((*task).result, result, (*task).layout.result.bytes);
         }
@@ -3576,7 +3573,10 @@ unsafe fn join<const REC: bool>(
 }
 /// Cancel the task and wait for it to end, under shielding; its result (if it
 /// succeeded) is then this cleanup's alone.
-unsafe fn abandon_begin(context: *mut Context, task: *mut Task) -> *mut crate::counted::Holder {
+unsafe fn abandon_begin(
+    context: *mut Context,
+    task: *mut Task,
+) -> *mut hirsel_rt_kernel::counted::Holder {
     // SAFETY: the parent retains task while blocked; cancellation shielding is lexical.
     unsafe {
         (*context).cancel_shield += 1;
@@ -3600,8 +3600,8 @@ unsafe fn abandon_begin(context: *mut Context, task: *mut Task) -> *mut crate::c
 /// Clean the result, if any, then drop the child's cause chain and retire it.
 unsafe fn abandon_step(
     context: *mut Context,
-    holder: *mut crate::counted::Holder,
-    list: *mut crate::counted::Worklist,
+    holder: *mut hirsel_rt_kernel::counted::Holder,
+    list: *mut hirsel_rt_kernel::counted::Worklist,
 ) -> bool {
     // SAFETY: the frame is the ended task's, whose sole handle is being consumed.
     unsafe {
@@ -3615,7 +3615,7 @@ unsafe fn abandon_step(
         {
             return false;
         }
-        let causes: Causes = std::mem::take(&mut (*(*task).context).causes);
+        let causes: Causes = std::mem::take(&mut (*(*task).running.context).causes);
         drop(causes);
         retire(task);
         (*context).cancel_shield -= 1;
@@ -3633,7 +3633,7 @@ pub unsafe fn abandon(context: *mut Context, task: *mut Task) -> u8 {
     // SAFETY: as abandon_begin; the drain runs the cleanup to its end.
     unsafe {
         let holder = abandon_begin(context, task);
-        u8::from(crate::counted::drain_holder(
+        u8::from(hirsel_rt_kernel::counted::drain_holder(
             context,
             holder,
             abandon_step,
@@ -3656,7 +3656,7 @@ pub unsafe extern "C" fn hirsel_core_task_drop(context: *mut Context, task: *mut
 pub unsafe extern "C" fn hirsel_core_task_release(
     context: *mut Context,
     task: *mut Task,
-    list: *mut crate::counted::Worklist,
+    list: *mut hirsel_rt_kernel::counted::Worklist,
     point: u64,
 ) -> bool {
     if crate::units_lang::is_helper(task) {

@@ -4,7 +4,7 @@ mod platform;
 mod server;
 mod settings;
 use super::*;
-use crate::{entry::*, host_file::Files, net::*, tasks::*};
+use crate::{context, entry::*, host_file, net::*, tasks::*};
 use hirsel_core_net::{Rule, RuleView, TlsRule};
 use rustls::{
     AlertDescription, HandshakeKind, ServerConfig, ServerConnection, StreamOwned,
@@ -25,7 +25,7 @@ const ALPHA_KEY: &[u8] = include_bytes!("../../testdata/tls/alpha.key.pem");
 const ALPHA_DIGEST: &str = include_str!("../../testdata/tls/alpha.sha256");
 struct Run {
     os: *mut OsProcess,
-    files: Box<Files>,
+    files: Box<host_file::Files>,
     context: Box<Context>,
     net: u64,
     clock: u64,
@@ -34,10 +34,10 @@ struct Run {
 }
 impl Run {
     fn new() -> Self {
-        Self::with_files(Files::default())
+        Self::with_files(host_file::Files::default())
     }
 
-    fn with_files(files: Files) -> Self {
+    fn with_files(files: host_file::Files) -> Self {
         let pin = CA_PIN.to_owned();
         let rule = TlsRule::parse(&format!(
             "Tls alpha.test,beta.test 0-65535 Roots=sha256:{pin}"
@@ -94,8 +94,8 @@ impl Run {
             let mut files = Box::new(files);
             // Initialize the per-run reactor before measuring descriptor counts.
             files.sockets.poller().unwrap();
-            let mut context = Box::new(Context::new(1 << 20));
-            context.host_files = &raw mut *files;
+            let mut context = Box::new(context::new(1 << 20));
+            context.host_files = files.handle();
             context.run = run;
             Self {
                 os: os.process,
@@ -626,7 +626,7 @@ fn release_on_exit(run: &mut Run) {
     };
     let mut input = &raw mut scenario;
     unsafe {
-        crate::causes::task_start(&mut run.context).unwrap();
+        hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
         let status = run_root(
             &raw mut *run.context,
             cancel_handshake,
@@ -968,7 +968,7 @@ fn os_tls_loopback_laws() {
     tls13_receive_slot_scrub(&mut run);
     settings::committed_final_slot(&mut run, 16 * 16 * 1024);
     settings::committed_final_slot(
-        &mut Run::with_files(Files::with_tls(hirsel_core_net::tls::Settings {
+        &mut Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
             committed_ciphertext: 36_874,
             ..Default::default()
         })),
@@ -1336,7 +1336,7 @@ fn scram_checks(run: &mut Run) {
     let sent = run.scram_send(key, secret, CLIENT_FIRST, &server);
     assert_eq!(sent.error, IoError::OK);
     let before_drop = run.context.available();
-    unsafe { crate::host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
+    unsafe { host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
     assert_eq!(run.context.available(), before_drop + 32);
     run.release_halves(key);
     let observed = peer.join().unwrap();
@@ -1348,7 +1348,7 @@ fn scram_checks(run: &mut Run) {
 }
 
 fn scram_iteration_steps(run: &mut Run) {
-    crate::causes::task_start(&mut run.context).unwrap();
+    hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
     let secret = run.seal_secret(b"pencil", b"tls_send(alpha.test)");
     for budget in [4097, 4096] {
         let (key, peer) = run.scram_peer(
@@ -1418,7 +1418,7 @@ fn scram_channel_binding(run: &mut Run) {
         } else {
             assert_eq!((checked.error, checked.value), (IoError::OK, len as u64));
             assert_eq!(sent.error, IoError::OK);
-            unsafe { crate::host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
+            unsafe { host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
         }
         run.release_halves(key);
         let received = peer.join().unwrap();

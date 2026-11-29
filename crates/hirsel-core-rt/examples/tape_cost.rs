@@ -1,11 +1,11 @@
 //! One-sample record/untaped measurements at the native runtime ABI.
 hirsel_guard::install!();
 use hirsel_core_rt::{
-    Context, causes,
     provider::*,
     tape::{self, format::*},
     tasks::*,
 };
+use hirsel_rt_kernel::{Context, causes};
 use hirsel_rt_kernel::{provider::*, tasks::*};
 use std::{collections::BTreeSet, ptr, time::Instant};
 
@@ -194,7 +194,7 @@ fn main() {
         wake,
         n,
     };
-    let mut context = Context::new(1 << 20);
+    let mut context = hirsel_core_rt::context::new(1 << 20);
     causes::task_start(&mut context).unwrap();
     let started = Instant::now();
     // SAFETY: input and context remain pinned for this cooperative run.

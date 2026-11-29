@@ -1,13 +1,17 @@
 //! Bounded FIFO ownership transfer. A queue admits its whole logical storage
 //! before publication and never allocates at send, receive, close or cleanup.
 use crate::{
-    Context,
-    block::Block,
-    causes::{self, Cause},
-    counted::{self, Holder, Worklist},
+    counted,
     tasks::{self, Storage, ValueLayout},
 };
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::{
+    Context,
+    block::Block,
+    cause::{self, Cause},
+    causes,
+    counted::{Holder, Worklist},
+};
 use std::ptr;
 #[derive(PartialEq, Eq)]
 enum Receiver {
@@ -32,7 +36,7 @@ pub struct Channel {
     item: ValueLayout,
     storage: Storage,
     _charge: Block,
-    _item_pin: Option<crate::code::ExecutionPin>,
+    _item_pin: Option<hirsel_rt_kernel::code::ExecutionPin>,
 }
 #[repr(C)]
 pub struct New {
@@ -58,7 +62,7 @@ pub unsafe extern "C" fn hirsel_core_channel_new(
     // SAFETY: creation owns context; no custody changes until admission succeeds.
     unsafe {
         if capacity == 0 {
-            causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+            causes::record(&mut *context, Cause::new(cause::BOUNDS, site));
             return New {
                 sender: ptr::null_mut(),
                 receiver: ptr::null_mut(),
@@ -99,7 +103,7 @@ pub unsafe extern "C" fn hirsel_core_channel_new(
             item,
             storage: Storage::new(bytes, item.align),
             _charge: charge,
-            _item_pin: crate::code::ExecutionPin::recipe(&*context, item.clean),
+            _item_pin: hirsel_rt_kernel::code::ExecutionPin::recipe(&*context, item.clean),
         }));
         crate::backing_observation::observe!(
             allocate,
@@ -561,7 +565,12 @@ pub unsafe extern "C" fn hirsel_core_receiver_drop(
     // SAFETY: as receiver_begin; the drain runs the cleanup to its end.
     unsafe {
         let holder = receiver_begin(context, channel);
-        u8::from(counted::drain_holder(context, holder, receiver_step, 0))
+        u8::from(hirsel_rt_kernel::counted::drain_holder(
+            context,
+            holder,
+            receiver_step,
+            0,
+        ))
     }
 }
 /// Release the sole receiver inside a running drain: begin its cleanup and

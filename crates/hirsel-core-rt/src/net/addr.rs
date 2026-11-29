@@ -1,7 +1,10 @@
 use super::*;
+use crate::host_file;
 use hirsel_core_net::{AddressDirection, Rule, RuleRow};
-use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, OnceLock},
+};
 
 /// A provider's first refusal installs the counter storage for this run.
 #[derive(Default)]
@@ -95,7 +98,7 @@ unsafe fn mark_public(request: &Request, handle: u64, denial: Option<u8>) {
 /// served Net's `Denied` after issue to a public-only connect, or the host
 /// provider's `Denied` marked `OWN_ADDRESS`.
 pub(super) fn count_own_address(
-    files: &crate::host_file::Files,
+    files: &host_file::Files,
     provider: &Provider,
     network: &NetworkRequest,
     outcome: &Outcome,
@@ -141,7 +144,7 @@ unsafe fn count_not_public(
             if crate::provide::port_denials(provider, handle, Some(0)).is_some() {
                 return;
             }
-            let run = (*(*context).host_files).registry.run_grants();
+            let run = (*host_file::files(context)).registry.run_grants();
             run.not_public.record(provider.state as usize);
         }
     }
@@ -175,7 +178,7 @@ pub unsafe extern "C" fn hirsel_core_net_denials(
     unsafe {
         crate::process::deny_describe_capability(context);
         let provider = &*crate::entry::hirsel_core_capability_provider(context, n);
-        let run = (*(*context).host_files).registry.run_grants();
+        let run = (*host_file::files(context)).registry.run_grants();
         let handle = crate::entry::hirsel_core_capability_handle(context, n);
         if crate::provide::retired(provider) {
             return crate::provide::withdrawn(context, site);
@@ -363,7 +366,7 @@ pub(crate) unsafe fn narrow(
             .try_fold(0u64, |total, r| total.checked_add(r.logical_size()))
             .and_then(|n| n.checked_add(7))
             .map(|n| n & !7);
-        let payer = (*context).payer();
+        let payer = (*context).current.payer();
         if let Err(capacity) = payer.admit_run_owned(charge) {
             return Outcome {
                 value: capacity.requested,
@@ -375,7 +378,7 @@ pub(crate) unsafe fn narrow(
         }
         let rules = RulesStorage::new(intersections);
         let handle = rules.handle();
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         (*files).registry.run_grants().net_grants.push(Grant {
             _rules: rules,
             payer,

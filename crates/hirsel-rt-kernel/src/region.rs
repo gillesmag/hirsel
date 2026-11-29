@@ -1,8 +1,9 @@
 //! Nonmoving bump pools and one logical charge accumulator per payer run.
 use crate::Context;
-use crate::allocator::{allocate_raw, deallocate_raw};
-use hirsel_rt_kernel::funding::Payer;
-use hirsel_rt_kernel::limit::Capacity;
+use crate::allocator::allocate_raw;
+use crate::allocator::deallocate_raw;
+use crate::funding::Payer;
+use crate::limit::Capacity;
 use std::alloc::Layout;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 /// Region backing starts at one granule. Subsequent chunks can use its
 /// remainder as the region-wide growth allowance permits.
-pub(crate) const GRANULE: usize = 4096;
+pub const GRANULE: usize = 4096;
 
 type PoolKey = (usize, usize);
 #[allow(clippy::vec_box)] // Keeping the box reuses the pinned ABI allocation.
@@ -33,7 +34,7 @@ impl Drop for Recycled {
 /// Only the owning task opens or closes these non-send regions. A weak
 /// backreference lets the Rust API's region outlive its original context.
 #[derive(Default)]
-pub(crate) struct RegionCache(OnceCell<hirsel_rt_kernel::installed::Installed<Rc<Recycled>>>);
+pub struct RegionCache(OnceCell<crate::installed::Installed<Rc<Recycled>>>);
 
 #[derive(Clone, Copy)]
 struct Cursor {
@@ -63,7 +64,7 @@ impl Drop for Chunk {
     fn drop(&mut self) {
         // SAFETY: the cached backing owns this disjoint native allocation.
         unsafe { deallocate_raw(self.pointer) };
-        #[cfg(test)]
+        #[cfg(feature = "unit-check")]
         CHUNK_RELEASES.with(|count| count.set(count.get() + 1));
     }
 }
@@ -72,15 +73,15 @@ impl Drop for Chunk {
 /// remembers its entry index and its own retained charge, never an object header.
 #[repr(C)]
 pub struct Region {
-    pub(crate) cursor: *mut u8,
-    pub(crate) end: *mut u8,
-    pub(crate) entry: usize,
-    pub(crate) payer: *mut hirsel_rt_kernel::limit::LimitRecord,
-    pub(crate) charge: u64,
-    pub(crate) size: usize,
-    pub(crate) alignment: usize,
-    pub(crate) occupied: usize,
-    pub(crate) stride: usize,
+    cursor: *mut u8,
+    end: *mut u8,
+    entry: usize,
+    payer: *mut crate::limit::LimitRecord,
+    charge: u64,
+    size: usize,
+    alignment: usize,
+    occupied: usize,
+    stride: usize,
     capacity: usize,
     reserved: usize,
     used_chunks: usize,
@@ -90,23 +91,29 @@ pub struct Region {
     inline: [Option<Entry>; 4],
     extra: Vec<Entry>,
     chunks: Vec<Chunk>,
+    #[cfg(any(
+        feature = "unit-check",
+        feature = "charge-observation",
+        feature = "prof"
+    ))]
+    observer: &'static dyn crate::funding::Operations,
 }
 impl Region {
     pub fn open(context: &Context) -> Box<Self> {
         let cache = context
             .regions
             .0
-            .get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Rc::default()));
+            .get_or_init(|| crate::installed::Installed::new(Rc::default()));
         let mut region = cache
             .free
             .borrow_mut()
             .pop()
-            .unwrap_or_else(|| Box::new(Self::new(Rc::downgrade(cache))));
+            .unwrap_or_else(|| Box::new(Self::new(Rc::downgrade(cache), context)));
         region.pools.clear();
         region
     }
 
-    pub(crate) fn open_guest(context: &Context) -> *mut Self {
+    pub fn open_guest(context: &Context) -> *mut Self {
         let region = Box::into_raw(Self::open(context));
         if context.allocation_custody != 0 {
             context
@@ -121,7 +128,7 @@ impl Region {
         region
     }
 
-    pub(crate) unsafe fn close_guest(region: *mut Self) {
+    pub unsafe fn close_guest(region: *mut Self) {
         let owned = unsafe { Box::from_raw(region) };
         if let Some(cache) = owned.cache.upgrade() {
             cache.guest.borrow_mut().remove(&NonNull::from(&*owned));
@@ -129,7 +136,7 @@ impl Region {
         owned.close();
     }
 
-    fn new(cache: Weak<Recycled>) -> Self {
+    fn new(cache: Weak<Recycled>, _context: &Context) -> Self {
         Self {
             cursor: ptr::null_mut(),
             end: ptr::null_mut(),
@@ -149,6 +156,12 @@ impl Region {
             inline: [None; 4],
             extra: Vec::new(),
             chunks: Vec::new(),
+            #[cfg(any(
+                feature = "unit-check",
+                feature = "charge-observation",
+                feature = "prof"
+            ))]
+            observer: _context.payer().operations(),
         }
     }
     #[inline(always)]
@@ -194,7 +207,7 @@ impl Region {
     ) -> Result<NonNull<u8>, Capacity> {
         let payer = context.payer();
         #[cfg(feature = "prof")]
-        let borrow = crate::mem_prof::region_borrow(self);
+        let borrow = BorrowedRegion::new(self);
         payer.admit(charge)?;
         #[cfg(feature = "prof")]
         drop(borrow);
@@ -202,7 +215,7 @@ impl Region {
     }
 
     #[inline]
-    pub(crate) fn allocate_admitted(
+    pub fn allocate_admitted(
         &mut self,
         payer: Payer,
         bytes: usize,
@@ -235,9 +248,9 @@ impl Region {
     }
 
     #[cold]
-    pub(crate) fn refill(&mut self, bytes: usize, align: usize) -> NonNull<u8> {
+    pub fn refill(&mut self, bytes: usize, align: usize) -> NonNull<u8> {
         let slot = Layout::from_size_align(bytes.max(1), align)
-            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
+            .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostMemory"))
             .pad_to_align();
         let stride = slot.size();
         let key = (bytes, align);
@@ -268,27 +281,30 @@ impl Region {
         let occupied = self
             .occupied
             .checked_add(stride)
-            .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
+            .unwrap_or_else(|| crate::run_stop::stop_static(b"HostMemory"));
         let room = occupied.saturating_mul(2).saturating_add(GRANULE) - self.reserved;
         let desired = if self.reserved == 0 {
             stride
                 .checked_next_multiple_of(GRANULE)
-                .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"))
+                .unwrap_or_else(|| crate::run_stop::stop_static(b"HostMemory"))
         } else {
             self.capacity.saturating_mul(2).max(stride)
         };
         let layout = Layout::from_size_align(desired.min(room), align)
-            .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"));
+            .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostMemory"));
         let pointer = self.chunk(layout);
         self.capacity = layout.size();
         self.reserved += layout.size();
         self.cursor = pointer.as_ptr();
         self.end = pointer.as_ptr().wrapping_add(layout.size());
         let result = self.take(stride);
-        #[cfg(any(test, feature = "charge-observation"))]
-        crate::peak::region_refill(self, layout.size());
-        #[cfg(feature = "prof")]
-        crate::mem_prof::region_refill(self, pointer.as_ptr(), layout.size());
+        #[cfg(any(
+            feature = "unit-check",
+            feature = "charge-observation",
+            feature = "prof"
+        ))]
+        self.observer
+            .region_refill(self, pointer.as_ptr(), layout.size());
         result
     }
 
@@ -304,7 +320,7 @@ impl Region {
                 pointer: allocate_raw(layout),
                 layout,
             };
-            #[cfg(test)]
+            #[cfg(feature = "unit-check")]
             CHUNK_REQUESTS.with(|count| count.set(count.get() + 1));
             if i == self.chunks.len() {
                 self.chunks.push(chunk);
@@ -326,7 +342,7 @@ impl Region {
             return;
         }
         #[cfg(feature = "prof")]
-        let _borrow = crate::mem_prof::region_borrow(self);
+        let _borrow = BorrowedRegion::new(self);
         if entry == self.entry {
             unsafe { Payer::from_current(self.payer) }.refund(refund);
             self.charge = self.charge.wrapping_sub(refund);
@@ -336,6 +352,14 @@ impl Region {
             record.charge = record.charge.wrapping_sub(refund);
         }
     }
+    pub fn entry(&self) -> usize {
+        self.entry
+    }
+
+    pub fn slack(&self) -> usize {
+        self.physical_bytes() - self.occupied
+    }
+
     pub fn physical_bytes(&self) -> usize {
         self.reserved
     }
@@ -357,7 +381,8 @@ impl Region {
     pub fn close(mut self: Box<Self>) {
         #[cfg(feature = "prof")]
         for chunk in &self.chunks[..self.used_chunks] {
-            crate::mem_prof::free(chunk.pointer.as_ptr(), chunk.layout.size());
+            self.observer
+                .region_free(chunk.pointer.as_ptr(), chunk.layout.size());
         }
         self.refund();
         if let Some(cache) = self.cache.upgrade() {
@@ -385,8 +410,8 @@ impl Region {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn cached_backing(context: &Context) -> (usize, usize) {
+#[cfg(feature = "unit-check")]
+pub fn cached_backing(context: &Context) -> (usize, usize) {
     let cache = context.regions.0.get().unwrap().free.borrow();
     let chunks = &cache.last().unwrap().chunks;
     (
@@ -401,8 +426,36 @@ impl Drop for Region {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "unit-check")]
 thread_local! {
-    pub(crate) static CHUNK_REQUESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(crate) static CHUNK_RELEASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static CHUNK_REQUESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static CHUNK_RELEASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "prof")]
+struct BorrowedRegion(&'static dyn crate::funding::Operations, usize);
+#[cfg(feature = "prof")]
+impl BorrowedRegion {
+    fn new(region: &Region) -> Self {
+        region.observer.region_suspend(region);
+        Self(region.observer, std::ptr::from_ref(region).addr())
+    }
+}
+#[cfg(feature = "prof")]
+impl Drop for BorrowedRegion {
+    fn drop(&mut self) {
+        self.0.region_resume(self.1);
+    }
+}
+
+#[cfg(feature = "unit-check")]
+impl Region {
+    pub fn assert_prefix_layout() {
+        use hirsel_core_layout::abi_layout::*;
+        assert_eq!(std::mem::offset_of!(Region, cursor), REGION_CURSOR);
+        assert_eq!(std::mem::offset_of!(Region, end), REGION_END);
+        assert_eq!(std::mem::offset_of!(Region, entry), REGION_ENTRY);
+        assert_eq!(std::mem::offset_of!(Region, payer), REGION_PAYER);
+        assert_eq!(std::mem::offset_of!(Region, charge), REGION_CHARGE);
+    }
 }

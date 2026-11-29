@@ -25,18 +25,21 @@
 //! fails); one delivered twice runs a task twice.
 
 use super::{FLAG, served};
-use crate::Context;
-use crate::tasks::*;
-use crate::units_lang::{
-    ClientH, Cross, InboxH, SpawnEntry, hirsel_core_client_drop, hirsel_core_conn_new,
-    hirsel_core_conn_receive, hirsel_core_conn_receive_rec, hirsel_core_conn_send,
-    hirsel_core_conn_send_rec, hirsel_core_inbox_drop, hirsel_core_spawn_unit,
+use crate::{
+    context,
+    tasks::*,
+    units_lang::{
+        ClientH, Cross, InboxH, SpawnEntry, hirsel_core_client_drop, hirsel_core_conn_new,
+        hirsel_core_conn_receive, hirsel_core_conn_receive_rec, hirsel_core_conn_send,
+        hirsel_core_conn_send_rec, hirsel_core_inbox_drop, hirsel_core_spawn_unit,
+    },
 };
 use hirsel_core_layout::cross::CLIENT;
-use hirsel_rt_kernel::tasks::*;
-use std::ptr;
-use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use hirsel_rt_kernel::{Context, tasks::*};
+use std::{
+    ptr,
+    sync::{Mutex, atomic::Ordering},
+};
 
 /// `{ v: u64, back: Client[Item] }`, the back client possibly null.
 #[repr(C)]
@@ -429,8 +432,8 @@ fn run_form(returnable: bool) -> (Vec<String>, u64, u64) {
         }
         0
     }
-    let mut context = Context::new(1 << 20);
-    crate::causes::task_start(&mut context).unwrap();
+    let mut context = context::new(1 << 20);
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut form = returnable;
     // SAFETY: the form and the context outlive the run.

@@ -1,7 +1,10 @@
 //! NET-7 check 3 (TL16): a Unix stream's halves never rejoin, and the
 //! refusal makes no provider call.
-use crate::provider_tests::{Fixture, config};
-use crate::{net, unix_net::*};
+use crate::{
+    host_file, net,
+    provider_tests::{Fixture, config},
+    unix_net::*,
+};
 use hirsel_core_net::GrantRule;
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::fs::File;
@@ -13,10 +16,10 @@ fn unix_stream_halves_never_rejoin() {
         len: data.len(),
         capacity: 0,
     };
-    let mut files = Box::new(crate::host_file::Files::default());
+    let mut files = Box::new(host_file::Files::default());
     let mut f = Fixture::new();
     // SAFETY: both allocations are pinned until the fixture is dropped.
-    unsafe { (*f.context).host_files = &raw mut *files };
+    unsafe { (*f.context).host_files = files.handle() };
     f.os.unix_roots
         .insert("test".into(), File::open(f.root.path()).unwrap().into());
     let provider = f.os.provider();

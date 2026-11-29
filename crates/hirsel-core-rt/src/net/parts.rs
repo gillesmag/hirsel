@@ -1,4 +1,5 @@
 use super::*;
+use crate::host_file;
 
 /// # Safety
 /// Consumes the sole Socket carrier. No allocation, admission or replay point.
@@ -20,7 +21,7 @@ pub unsafe extern "C" fn hirsel_core_net_split(
                 ..Outcome::default()
             };
         }
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         #[cfg(feature = "record")]
         let (read, write) = if let Some(tape) = (*files).net_tape {
             crate::tape::socket_parts(&tape.provider, tape.handle(key), 0b110);
@@ -68,7 +69,7 @@ pub unsafe extern "C" fn hirsel_core_net_join(
         // A served socket's halves rejoin at its port; a TLS stream's never.
         if let Some(provider) = served_socket(context, read) {
             let unix = {
-                (*(*context).host_files)
+                (*host_file::files(context))
                     .unix_served
                     .contains_key(&(read & !3))
             };
@@ -87,7 +88,7 @@ pub unsafe extern "C" fn hirsel_core_net_join(
         }
     }
     unsafe {
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let key = read & !3;
         if key != write & !3
             || (*files).tls_writes.contains_key(&key)

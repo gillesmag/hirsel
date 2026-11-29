@@ -51,7 +51,7 @@ fn published_entry_layout_matches_c_abi() {
             OS_CONFIG_PARAMETERS_LEN,
         ),
         (
-            offset_of!(crate::process::Config, grants),
+            offset_of!(hirsel_rt_kernel::process::Config, grants),
             PROCESS_CONFIG_GRANTS,
         ),
         (

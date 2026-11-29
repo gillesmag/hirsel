@@ -1,9 +1,10 @@
-use crate::{Context, block::Block, region::Region};
+use crate::context;
 use hirsel_core_layout::charge;
+use hirsel_rt_kernel::{Context, block::Block, object_abi, region::Region};
 
 #[test]
 fn physical_chunk_sizes_do_not_change_capacity_or_move_stable_bytes() {
-    let mut ctx = Context::new(128);
+    let mut ctx = context::new(128);
     let mut run = || {
         let mut region = Region::open(&ctx);
         ctx.limit_enter(64).unwrap();
@@ -36,11 +37,11 @@ fn physical_chunk_sizes_do_not_change_capacity_or_move_stable_bytes() {
 
 #[test]
 fn partial_refund_follows_allocation_payer_and_close_refunds_only_the_tail_balance() {
-    let mut ctx = Context::new(8192);
+    let mut ctx = context::new(8192);
     let mut region = Region::open(&ctx);
     ctx.limit_enter(4096).unwrap();
     let _p = region.allocate(&ctx, 4096, 8, Some(4096)).unwrap();
-    let entry = region.entry;
+    let entry = region.entry();
     ctx.limit_exit();
     ctx.limit_enter(1024).unwrap();
     // SAFETY: the sole writer retains 80 logical bytes of its completed prefix.
@@ -60,7 +61,7 @@ fn failed_region_prefixes_remain_charged_until_close_at_every_admission() {
     for warm in [false, true] {
         for later in [false, true] {
             for k in 1..=7 {
-                let ctx = Context::new(128);
+                let ctx = context::new(128);
                 if warm {
                     let mut previous = Region::open(&ctx);
                     previous.allocate(&ctx, 8, 8, Some(0)).unwrap();
@@ -91,7 +92,7 @@ fn failed_region_prefixes_remain_charged_until_close_at_every_admission() {
 
 #[test]
 fn explicitly_reserved_empty_spans_pay_the_header_and_finish_refunds_nothing() {
-    let ctx = Context::new(64);
+    let ctx = context::new(64);
     let mut region = Region::open(&ctx);
     let _span = region.allocate(&ctx, 8, 8, charge::region(8)).unwrap();
     let _text = region.allocate(&ctx, 8, 8, charge::region(8)).unwrap();
@@ -107,28 +108,28 @@ fn region_c_abi_preserves_prefix_and_refunds_lowered_charge() {
     unsafe {
         let ctx = hirsel_core_context_new(128);
         let region = hirsel_core_region_open(ctx);
-        let allocation = hirsel_core_region_alloc(ctx, region, 64, 16, 64, false);
+        let allocation = object_abi::hirsel_core_region_alloc(ctx, region, 64, 16, 64, false);
         allocation.pointer.write(73);
-        hirsel_core_region_lower_charge(region, (*region).entry, 64, 8);
+        object_abi::hirsel_core_region_lower_charge(region, (*region).entry(), 64, 8);
         assert_eq!(allocation.pointer.read(), 73);
         assert_eq!((*ctx).available(), 120);
         hirsel_core_region_close(region);
         assert_eq!((*ctx).available(), 128);
-        hirsel_core_context_free(ctx);
+        object_abi::hirsel_core_context_free(ctx);
     }
 }
 
 #[test]
 fn shared_payer_entries_trim_each_builder_independently_across_spills_and_slot_pages() {
-    let mut ctx = Context::new(8192);
+    let mut ctx = context::new(8192);
     let mut region = Region::open(&ctx);
     let mut reservations = Vec::new();
     for depth in 0..80 {
         ctx.limit_enter(8192 - depth * 80).unwrap();
         region.allocate(&ctx, 32, 8, Some(32)).unwrap();
-        let entry = region.entry;
+        let entry = region.entry();
         region.allocate(&ctx, 16, 8, Some(16)).unwrap();
-        assert_eq!(region.entry, entry);
+        assert_eq!(region.entry(), entry);
         reservations.push(entry);
     }
     for _ in 0..80 {
@@ -148,12 +149,12 @@ fn shared_payer_entries_trim_each_builder_independently_across_spills_and_slot_p
 
 #[test]
 fn zero_charge_and_fully_trimmed_regions_outlive_their_payer_tables() {
-    let ctx = Context::new(8);
+    let ctx = context::new(8);
     let mut region = Region::open(&ctx);
     let zero = region.allocate(&ctx, 1, 8, Some(0)).unwrap();
-    let empty_entry = region.entry;
+    let empty_entry = region.entry();
     let charged = region.allocate(&ctx, 8, 8, Some(8)).unwrap();
-    let entry = region.entry;
+    let entry = region.entry();
     // SAFETY: both reservations are exclusively owned; all charged bytes are unused.
     unsafe {
         zero.as_ptr().write(42);
@@ -169,7 +170,7 @@ fn zero_charge_and_fully_trimmed_regions_outlive_their_payer_tables() {
         assert_eq!(zero.as_ptr().read(), 42);
         assert_eq!(charged.as_ptr().read(), 7);
     }
-    let next = Context::new(8);
+    let next = context::new(8);
     region.allocate(&next, 8, 8, Some(8)).unwrap();
     drop(next);
     drop(region);
@@ -177,9 +178,9 @@ fn zero_charge_and_fully_trimmed_regions_outlive_their_payer_tables() {
 
 #[test]
 fn demand_sized_chunks_bound_reserved_bytes_at_each_allocation() {
-    use crate::region::GRANULE;
+    use hirsel_rt_kernel::region::GRANULE;
 
-    let context = Context::new(u64::MAX);
+    let context = context::new(u64::MAX);
     let mut region = Region::open(&context);
     let mut occupied = 0;
     let small_count = if cfg!(miri) { 64 } else { 2_000 };
@@ -200,9 +201,9 @@ fn demand_sized_chunks_bound_reserved_bytes_at_each_allocation() {
 
 #[test]
 fn mixed_region_pools_pack_slots_at_their_own_size_and_alignment() {
-    use crate::region::GRANULE;
+    use hirsel_rt_kernel::region::GRANULE;
 
-    let context = Context::new(4096);
+    let context = context::new(4096);
     let mut region = Region::open(&context);
     let mut positions = Vec::new();
     for _ in 0..3 {
@@ -227,8 +228,8 @@ fn mixed_region_pools_pack_slots_at_their_own_size_and_alignment() {
 
 #[test]
 fn closing_and_reopening_a_region_reuses_chunks_without_visiting_values() {
-    use crate::region::{CHUNK_RELEASES, CHUNK_REQUESTS};
-    let context = Context::new(u64::MAX);
+    use hirsel_rt_kernel::region::{CHUNK_RELEASES, CHUNK_REQUESTS};
+    let context = context::new(u64::MAX);
     let large_len = if cfg!(miri) { 2_048 } else { 1_000_000 };
     for length in [1, large_len] {
         let before = CHUNK_REQUESTS.with(std::cell::Cell::get);
@@ -257,7 +258,7 @@ fn closing_and_reopening_a_region_reuses_chunks_without_visiting_values() {
 
 #[test]
 fn region_cache_retires_backing_after_two_smaller_uses() {
-    use crate::region::{CHUNK_REQUESTS, GRANULE, cached_backing};
+    use hirsel_rt_kernel::region::{CHUNK_REQUESTS, GRANULE, cached_backing};
 
     const LARGE: usize = 8 << 20;
     let mut all_samples = Vec::new();
@@ -266,7 +267,7 @@ fn region_cache_retires_backing_after_two_smaller_uses() {
         &[true, true, true],
         &[true, false, true, false, true],
     ] {
-        let context = Context::new(LARGE as u64 + 8);
+        let context = context::new(LARGE as u64 + 8);
         let mut samples = Vec::new();
         let previous_requests = CHUNK_REQUESTS.with(std::cell::Cell::get);
         for &large in uses {
@@ -314,11 +315,11 @@ fn region_slot_opens_only_after_admission_and_refunds_the_handed_over_payer() {
         assert!(!slot.is_null());
         assert!(!allocation.pointer.is_null());
         allocation.pointer.write(73);
-        hirsel_core_limit_exit(ctx);
+        object_abi::hirsel_core_limit_exit(ctx);
         assert_eq!((*ctx).available(), 104);
         assert_eq!(allocation.pointer.read(), 73);
         hirsel_core_region_close(slot);
         assert_eq!((*ctx).available(), 128);
-        hirsel_core_context_free(ctx);
+        object_abi::hirsel_core_context_free(ctx);
     }
 }

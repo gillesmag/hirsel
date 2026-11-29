@@ -1,5 +1,5 @@
 use super::{Origin, PairMember, Resource};
-use crate::{Context, media, secret::Charge};
+use crate::{host_file, media, secret::Charge};
 use hirsel_core_net::{
     packet_cipher::HeaderMask,
     packet_epoch::{self, CIPHER_CHARGE, DOMAIN_CHARGE, Epoch, IssueError, SCHEDULE_CHARGE},
@@ -8,7 +8,10 @@ use hirsel_core_net::{
     packet_schedule::{self, Space},
     tls_kdf::Side,
 };
-use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome},
+};
 
 pub(super) type Paid = media::Payment;
 type Cipher = packet_protection::Cipher<crate::os_tls::packet_cipher::PacketCipher>;
@@ -111,7 +114,7 @@ pub(super) fn before_issue(error: IssueError) -> Outcome {
 }
 
 pub(super) fn admit(context: &Context, requested: u64) -> Result<Charge, u64> {
-    let payer = context.payer();
+    let payer = unsafe { context.current.payer() };
     payer.admit(Some(requested)).map_err(|c| c.available)?;
     Ok(Charge::new(payer, requested))
 }
@@ -124,9 +127,13 @@ pub(super) fn track(context: &Context, charge: Charge) -> Paid {
 pub(super) fn track_as(context: &Context, charge: Charge, kind: media::Tracked) -> Paid {
     // SAFETY: the caller entered with a running context.
     unsafe {
-        super::run_state((*context.host_files).registry.run_grants())
-            .charges
-            .track(charge, kind)
+        super::run_state(
+            (*host_file::Files::from_handle(context.host_files))
+                .registry
+                .run_grants(),
+        )
+        .charges
+        .track(charge, kind)
     }
 }
 

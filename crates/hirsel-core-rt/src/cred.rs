@@ -3,7 +3,6 @@
 //! no byte of the key is ever written to program memory. The key id, session
 //! token and expiry are public and reach the program's strings.
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_input::{DeadlineSite, Due},
     net::{Address, NetworkRequest, deadline},
@@ -13,7 +12,7 @@ use crate::{
     tasks::Outside,
 };
 use hirsel_core_net::{CredGrant, CredSource, SecretPolicy, StsSource, secret_aead::SecretBytes};
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use rustls::{
     ClientConfig,
     client::UnbufferedClientConnection,

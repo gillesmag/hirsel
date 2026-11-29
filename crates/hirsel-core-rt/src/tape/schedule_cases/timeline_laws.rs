@@ -81,7 +81,7 @@ pub(super) unsafe extern "C" fn clean_arc(
     _: *mut Context,
     place: *mut u8,
     _: *mut u64,
-    _: *mut crate::counted::Worklist,
+    _: *mut hirsel_rt_kernel::counted::Worklist,
 ) -> bool {
     // SAFETY: Latest supplies its owned node in a live slot. The fixture owns
     // the backing stack storage independently of its count.

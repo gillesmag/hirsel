@@ -18,8 +18,6 @@
 //! bytes to its owner, as it leaves a connection with clients elsewhere, and
 //! its port forwards the arrival there.
 use crate::{
-    Context, block,
-    block::Block,
     tasks,
     units::ledger::{ArrivalRef, Body, Port},
     units_lang::{
@@ -28,9 +26,17 @@ use crate::{
     },
 };
 use hirsel_core_layout::cross::{CAPABILITY, CASE, ELEMENT, FUNCTION, PADDING, SEQ, SHARED};
-use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicU64, Ordering, fence};
-use std::sync::{Arc, Mutex};
+use hirsel_rt_kernel::{
+    Context,
+    block::{self, Block},
+};
+use std::{
+    ptr::{self, NonNull},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering, fence},
+    },
+};
 
 #[repr(C)]
 struct Header {

@@ -1,6 +1,6 @@
-use crate::{Context, secret::Secret};
+use crate::{host_file, secret::Secret};
 use hirsel_core_net::{ImportRefusal, ImportSpend, ImportUse, SecretPolicy, Spending};
-use hirsel_rt_kernel::provider::Outcome;
+use hirsel_rt_kernel::{Context, provider::Outcome};
 use zeroize::Zeroizing;
 
 /// All aliases share this mark. Only an issued live import can inspect or spend it.
@@ -40,7 +40,7 @@ impl<'a> SecretImport<'a> {
             deliver(issued)
         };
         #[cfg(feature = "record")]
-        if unsafe { (*(*context).host_files).secret_mac_tape.is_some() } {
+        if unsafe { (*host_file::files(context)).secret_mac_tape.is_some() } {
             use crate::host_input::capture::{self, Delivery};
             use hirsel_core_net::ImportKind;
             let operation = match self.authority.kind() {

@@ -1,12 +1,12 @@
 //! Language adapters for Unix Net. Path and handle-state checks precede issue.
 use crate::{
-    Context,
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
+    host_file,
     net::{self, DENIED, Rules},
     provider::*,
 };
 use hirsel_core_net::{GrantRule, Sockets, UnixDirection, UnixRule, valid_relative_path};
-use hirsel_rt_kernel::provider::*;
+use hirsel_rt_kernel::{Context, provider::*};
 use std::ptr;
 
 // This is a typed extension, not a raw path byte range.
@@ -137,7 +137,7 @@ unsafe fn call(
     // SAFETY: the entry pins all typed carriers and their extents through delivery.
     unsafe {
         crate::process::deny_describe_capability(context);
-        let files = (*context).host_files;
+        let files = host_file::files(context);
         let (Some(root), Some(path)) = (str_operand(root), str_operand(path)) else {
             return DENIED;
         };

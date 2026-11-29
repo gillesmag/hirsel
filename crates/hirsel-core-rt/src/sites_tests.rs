@@ -1,15 +1,18 @@
 //! FAIL-2/PROG-3: report linked sites late, retaining origin through cleanup/join.
-use crate::{
+use crate::{abi::*, abi_sites::*, entry::*, process::Entry, tasks::*};
+use hirsel_rt_kernel::{
     Context,
-    abi::*,
     abi_sites::*,
-    causes::{self, Cause, Causes},
-    entry::*,
-    process::{Config, Entry},
-    tasks::*,
+    cause::{self, Cause},
+    causes::{self, Causes},
+    object_abi,
+    process::{Config, MainResult},
 };
-use hirsel_rt_kernel::{abi_sites::*, process::MainResult};
-use std::{io::Read, os::fd::AsRawFd, os::unix::net::UnixStream, ptr};
+use std::{
+    io::Read,
+    os::{fd::AsRawFd, unix::net::UnixStream},
+    ptr,
+};
 
 // Linked site words: file 0 ("\nfinalize") starts at site 1, file 1 one past
 // its end at 11. PRIMARY is byte 15 of file 1, CLEANUP byte 1 of file 0.
@@ -126,12 +129,12 @@ fn run(sources: *const SourceTable, entry: Entry, explicit_owner: bool) -> (u8, 
 }
 unsafe extern "C" fn primary(ctx: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
     // SAFETY: this task owns its unused primary cause cell; literal storage is static.
-    unsafe { hirsel_core_raise_string(ctx, PRIMARY, b"bad".as_ptr().cast_mut(), 3, 0) };
+    unsafe { object_abi::hirsel_core_raise_string(ctx, PRIMARY, b"bad".as_ptr().cast_mut(), 3, 0) };
     1
 }
 unsafe extern "C" fn no_site(ctx: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
     // SAFETY: this task owns its unused primary cause cell.
-    unsafe { hirsel_core_raise(ctx, Cause::new(causes::BOUNDS, 0)) };
+    unsafe { object_abi::hirsel_core_raise(ctx, Cause::new(cause::BOUNDS, 0)) };
     1
 }
 #[test]
@@ -155,13 +158,13 @@ fn report_uses_scalar_columns_tab_one_origin_one_and_current_item_position() {
         (101, "Fail(\"bad\") at app/é.hirsel:2:4\n".into())
     );
     // Prefix contains two multibyte scalars and a tab before the next operation.
-    let c = Cause::new(causes::OVERFLOW, 11 + 22);
+    let c = Cause::new(cause::OVERFLOW, 11 + 22);
     // SAFETY: all linked table entries and byte positions are valid UTF-8 boundaries.
     assert_eq!(
         unsafe { crate::abi_sites::format_cause(&c, &t) },
         "Overflow at app/é.hirsel:2:7"
     );
-    let c = Cause::new(causes::UNWRAP, CLEANUP);
+    let c = Cause::new(cause::UNWRAP, CLEANUP);
     assert_eq!(
         unsafe { crate::abi_sites::format_cause(&c, &t) },
         "Unwrap at lib/final.hirsel:2:1"
@@ -187,9 +190,9 @@ unsafe extern "C" fn child(ctx: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     // SAFETY: emitter-style prepaid resource finalization after the primary raise.
     unsafe {
         let resource = causes::resource_new(&*ctx, 8, 0, 8, 8).unwrap();
-        hirsel_core_raise(ctx, Cause::new(causes::OVERFLOW, PRIMARY));
+        object_abi::hirsel_core_raise(ctx, Cause::new(cause::OVERFLOW, PRIMARY));
         causes::finalizer_begin(&mut *ctx, resource);
-        hirsel_core_raise(ctx, Cause::new(causes::DIVISION, CLEANUP));
+        object_abi::hirsel_core_raise(ctx, Cause::new(cause::DIVISION, CLEANUP));
         causes::finalizer_end(&mut *ctx, resource);
         causes::resource_free(resource, 8);
     }

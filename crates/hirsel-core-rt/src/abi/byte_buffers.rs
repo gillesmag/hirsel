@@ -1,4 +1,5 @@
-use super::{Allocation, Context, NonNull};
+use hirsel_rt_kernel::{Context, object_abi::Allocation};
+use std::ptr::NonNull;
 
 /// Admit a small byte buffer, with physical backing for one second buffer.
 /// # Safety
@@ -10,7 +11,8 @@ pub unsafe extern "C" fn hirsel_core_alloc_byte_head(
     charge: u64,
     overflow: bool,
 ) -> Allocation {
-    crate::split_bytes::key(unsafe { &*context }, bytes, (!overflow).then_some(charge)).into()
+    hirsel_rt_kernel::split_bytes::key(unsafe { &*context }, bytes, (!overflow).then_some(charge))
+        .into()
 }
 
 /// Admit a byte buffer, using unused backing beside a lent head when it fits.
@@ -26,7 +28,7 @@ pub unsafe extern "C" fn hirsel_core_alloc_byte_tail(
     overflow: bool,
 ) -> Allocation {
     unsafe {
-        crate::split_bytes::tail(
+        hirsel_rt_kernel::split_bytes::tail(
             &*context,
             NonNull::new(head),
             bytes,
@@ -43,21 +45,23 @@ fn allocate_file_bytes(
     charge: u64,
     overflow: bool,
 ) -> Allocation {
-    let payer = context.payer();
-    if let Err(e) = crate::block::admit_storage(payer, (!overflow).then_some(charge)) {
+    let payer = unsafe { context.current.payer() };
+    if let Err(e) = hirsel_rt_kernel::block::admit_storage(payer, (!overflow).then_some(charge)) {
         return Err(e).into();
     }
     if let Some(slot) = crate::host::file::allocate_buffer(context, head, bytes) {
-        unsafe { hirsel_rt_kernel::task_heap::Page::own_raw(slot, charge, crate::block::free) };
+        unsafe {
+            hirsel_rt_kernel::task_heap::Page::own_raw(slot, charge, hirsel_rt_kernel::block::free)
+        };
         return Ok(slot).into();
     }
-    Ok(crate::block::allocate_guest(
+    Ok(hirsel_rt_kernel::block::allocate_guest(
         context,
         payer,
         charge,
         bytes,
         4096,
-        crate::block::PLAIN,
+        hirsel_rt_kernel::block::PLAIN,
     ))
     .into()
 }

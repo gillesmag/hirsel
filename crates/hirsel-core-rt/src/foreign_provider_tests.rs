@@ -37,7 +37,7 @@ fn foreign_host_call_canonicalizes_nan_and_restores_floats() {
     }
 
     unsafe extern "C" fn main(
-        _: *mut crate::Context,
+        _: *mut hirsel_rt_kernel::Context,
         _: *const Config,
         result: *mut MainResult,
     ) -> u8 {
@@ -101,7 +101,7 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
 
     type Gate = (Mutex<bool>, Condvar);
 
-    unsafe extern "C" fn open(_: *mut crate::Context, _: *mut u8, input: *mut u8) -> u8 {
+    unsafe extern "C" fn open(_: *mut hirsel_rt_kernel::Context, _: *mut u8, input: *mut u8) -> u8 {
         // SAFETY: the input holds the parent-owned gate pointer. Its only
         // mutation is under the mutex, and the parent joins before dropping it.
         let gate = unsafe { &**input.cast::<*const Gate>() };
@@ -127,7 +127,7 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
     }
 
     unsafe extern "C" fn main(
-        context: *mut crate::Context,
+        context: *mut hirsel_rt_kernel::Context,
         _: *const Config,
         result: *mut MainResult,
     ) -> u8 {
@@ -285,7 +285,9 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
 
 #[test]
 fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order() {
-    use crate::foreign::{Call, Kind, hirsel_core_foreign_call};
+    use crate::foreign::Call;
+    use crate::foreign::hirsel_core_foreign_call;
+    use hirsel_rt_kernel::foreign::Kind;
     use std::ptr;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -311,15 +313,15 @@ fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order
     }
 
     unsafe extern "C" fn main(
-        context: *mut crate::Context,
+        context: *mut hirsel_rt_kernel::Context,
         _: *const Config,
         result: *mut MainResult,
     ) -> u8 {
-        let scalar = [crate::foreign::Parameter {
+        let scalar = [hirsel_rt_kernel::foreign::Parameter {
             kind: ptr::null(),
             dir: false,
         }];
-        let handle = [crate::foreign::Parameter {
+        let handle = [hirsel_rt_kernel::foreign::Parameter {
             kind: &raw const KIND,
             dir: false,
         }];

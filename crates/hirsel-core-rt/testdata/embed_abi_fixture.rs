@@ -3,22 +3,30 @@
 //! `embed_abi_vectors.c`). Links against the embed-slot `hirsel-core-rt`
 //! (`features = []`).
 use hirsel_core_ids::embed::{HEADER_V1, manifest_fingerprint};
-use hirsel_core_rt::{
-    Context,
-    embed::{
-        EmbedProgram,
-        abi::*,
-        codec::{Caller, Entry, Frame, KeyedDone, Outcome},
-        dial::{DialServer, DialServerEvent},
-        kernel::{
-            self, Action, Attempt, ClientState, Event, LostCall, Phase, StepContext, StoppedState,
-        },
-        ws,
-    },
-    entry::{DIR, PROCESS},
-    process::Config,
-    run_stop,
-};
+use hirsel_core_rt::embed::EmbedProgram;
+use hirsel_core_rt::embed::abi::*;
+use hirsel_core_rt::embed::codec::Caller;
+use hirsel_core_rt::embed::codec::Entry;
+use hirsel_core_rt::embed::codec::Frame;
+use hirsel_core_rt::embed::codec::KeyedDone;
+use hirsel_core_rt::embed::codec::Outcome;
+use hirsel_core_rt::embed::dial::DialServer;
+use hirsel_core_rt::embed::dial::DialServerEvent;
+use hirsel_core_rt::embed::kernel;
+use hirsel_core_rt::embed::kernel::Action;
+use hirsel_core_rt::embed::kernel::Attempt;
+use hirsel_core_rt::embed::kernel::ClientState;
+use hirsel_core_rt::embed::kernel::Event;
+use hirsel_core_rt::embed::kernel::LostCall;
+use hirsel_core_rt::embed::kernel::Phase;
+use hirsel_core_rt::embed::kernel::StepContext;
+use hirsel_core_rt::embed::kernel::StoppedState;
+use hirsel_core_rt::embed::ws;
+use hirsel_core_rt::entry::DIR;
+use hirsel_core_rt::entry::PROCESS;
+use hirsel_core_rt::run_stop;
+use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::{entry::Requirement, process::MainResult};
 use std::{
     collections::HashMap,

@@ -20,8 +20,7 @@
 //! (a `List` of plain elements or a `String`) occupies the room at length
 //! capacity. Clients move as handles. Sockets move with their registrations detached.
 use crate::{
-    Context, block,
-    causes::{self, Cause, Causes, Cell},
+    context, host_file,
     net::{CrossedSocket, CrossingSockets, SocketCrossing},
     tasks::{self, Body, TaskLayout, Waiters},
     units::ledger::conn::{Client, Inbox, MAX_CAP, MAX_ROOM},
@@ -30,6 +29,11 @@ use crate::{
 use hirsel_core_layout::{
     charge,
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
+};
+use hirsel_rt_kernel::{
+    Context, block,
+    cause::{BOUNDS, CANCELLED, Cause},
+    causes::{self, Causes, Cell},
 };
 use hirsel_rt_kernel::{limit::Capacity, readiness::Readies, run_stop::stop_static};
 use std::{
@@ -69,8 +73,6 @@ type Map<K, V> = HashMap<K, V, foldhash::fast::FixedState>;
 fn map<K, V>() -> Map<K, V> {
     HashMap::with_hasher(foldhash::fast::FixedState::with_seed(0))
 }
-
-// The unit beside a scheduler
 
 /// A task waiting on one waiting send's settlement.
 struct SendWait {
@@ -120,7 +122,7 @@ pub(crate) struct LangUnit {
     /// The host files of the context that bound the unit's recording, whose
     /// run's `Secret`s an arriving one joins on replay.
     #[cfg(feature = "record")]
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
     /// Replay: the own connection whose `LastRelease` was just admitted at
     /// this pump, so `inbox_drop` knows whether `on_released` ran at record.
     #[cfg(feature = "record")]
@@ -287,7 +289,7 @@ unsafe fn unit() -> &'static mut LangUnit {
 // ---------------------------------------------------------------------------
 
 pub struct InboxH {
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
     inbox: Inbox,
     waiters: Waiters,
     owners: Vec<[u64; 4]>,
@@ -328,7 +330,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
             status: 0,
         };
         if cap == 0 {
-            causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+            causes::record(&mut *context, Cause::new(BOUNDS, site));
             return ConnNew {
                 client: ptr::null_mut(),
                 inbox: ptr::null_mut(),
@@ -355,7 +357,7 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
         crate::embed::maybe_capture_dialer(&client);
         let key = Arc::as_ptr(&inbox.0) as usize;
         let ih = Box::into_raw(Box::new(InboxH {
-            files: (*context).host_files,
+            files: host_file::files(context),
             inbox,
             waiters: Waiters::default(),
             owners: inbox_owners(owners),
@@ -531,7 +533,7 @@ unsafe fn conn_send<const REC: bool>(
                 SendAdmission::Full => return restore(out(2)),
                 SendAdmission::Bounds => {
                     let refused = restore(failed);
-                    causes::record(&mut *context, Cause::new(causes::BOUNDS, site));
+                    causes::record(&mut *context, Cause::new(BOUNDS, site));
                     return refused;
                 }
                 #[cfg(feature = "record")]
@@ -654,11 +656,11 @@ pub struct HelperH {
     result: ValueOut,
     /// MEM-30: the account that granted the helper its steps, kept open until
     /// the handle settles and the helper's residual goes back to it.
-    steps: Option<(Arc<crate::steps::Account>, u64)>,
+    steps: Option<(Arc<hirsel_rt_kernel::steps::Account>, u64)>,
     /// The owner's host files, whose registry designates a capability the
     /// helper's result hands back.
     #[cfg(feature = "record")]
-    files: *mut crate::host_file::Files,
+    files: *mut host_file::Files,
 }
 
 #[derive(Clone)]
@@ -785,7 +787,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
                 owners: rx.owned(),
             },
             #[cfg(feature = "record")]
-            files: (*context).host_files,
+            files: host_file::files(context),
         }));
         u.helpers.insert(k, h);
         let task = (h as usize | 1) as *mut tasks::Task;
@@ -808,21 +810,20 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let run = (*context).run;
         let foreign = (*context).foreign;
         let map_keys = (*context).map_keys();
-        let registry = (*context)
-            .host_files
+        let registry = host_file::files(context)
             .as_ref()
-            .map_or_else(crate::host_file::Registry::default, |files| {
+            .map_or_else(host_file::Registry::default, |files| {
                 files.registry.for_unit()
             });
         // PACK-14: a Unit owns its loaded code generation from spawn through end
         // publication. Pin the bridge and the entry's code word if in the slab.
         let mut unit_pins = Vec::new();
-        if let Some(pin) = crate::code::pin_pc(body as usize) {
+        if let Some(pin) = hirsel_rt_kernel::code::pin_pc(body as usize) {
             unit_pins.push(pin);
         }
         if x.bytes >= 8 {
             let code_word = input.cast::<usize>().read_unaligned();
-            if let Some(pin) = crate::code::pin_pc(code_word) {
+            if let Some(pin) = hirsel_rt_kernel::code::pin_pc(code_word) {
                 unit_pins.push(pin);
             }
         }
@@ -896,10 +897,10 @@ fn helper_main(
     xo: Vec<[u64; 4]>,
     rb: u64,
     ro: Vec<[u64; 4]>,
-    run: *const crate::process::Config,
-    foreign: *const crate::foreign::Run,
-    map_keys: crate::MapKeys,
-    registry: crate::host_file::Registry,
+    run: *const hirsel_rt_kernel::process::Config,
+    foreign: *const std::ffi::c_void,
+    map_keys: hirsel_rt_kernel::MapKeys,
+    registry: host_file::Registry,
     body: Body,
     layout: TaskLayout,
     n: u64,
@@ -910,20 +911,19 @@ fn helper_main(
     // SAFETY: this thread owns the helper's context and run for its life.
     unsafe {
         // The task record and primary cell are the owner's (outside n).
-        let mut context = Context::with_unit_heap(n + 256 + 32);
+        let mut context = context::with_unit_heap(n + 256 + 32, map_keys);
         let grant = crate::steps::install_grant(&mut context, steps);
         context.run = run;
         context.foreign = foreign;
-        context.set_map_keys(map_keys);
-        let mut files = crate::host_file::Files::with_registry(registry);
+        let mut files = host_file::Files::with_registry(registry);
         #[cfg(feature = "record")]
         replay::bind_helper_files(&tape, &mut files);
-        context.host_files = &mut files;
+        context.host_files = files.handle();
         if causes::task_start(&mut context).is_err() {
             stop_static(b"UnitLedger");
         }
         let mut input = vec![0u8; (xb as usize).max(layout.input.bytes)];
-        let payer = context.payer();
+        let payer = context.current.payer();
         let xs = live_charge(data.as_ptr(), &xo);
         if xs > 0 && block::admit_storage(payer, Some(xs)).is_err() {
             stop_static(b"UnitLedger");
@@ -941,7 +941,7 @@ fn helper_main(
         let mut lu = LangUnit::new(hctx, Some(shared));
         #[cfg(feature = "record")]
         {
-            lu.files = context.host_files;
+            lu.files = &raw mut files;
             lu.set_tape(tape_group(&tape));
         }
         let mut result = vec![0u8; layout.result.bytes.max(rb as usize)];
@@ -981,7 +981,8 @@ fn helper_main(
             .map(|(k, h)| (k, h.bytes))
             .chain(lu.homed.drain())
             .collect();
-        let charges = files.registry.run_grants().hand_over(context.payer());
+        let payer = context.current.payer();
+        let charges = files.registry.run_grants().hand_over(payer);
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
         let rl = live_rows(result.as_ptr(), if failed == 0 { &ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
@@ -999,7 +1000,7 @@ fn helper_main(
                 0
             },
             survivors,
-            run_grants: context.payer().run_owned()
+            run_grants: payer.run_owned()
                 + lu.run_grants.drain(..).map(|held| held.bytes).sum::<u64>(),
             charges,
             residual,
@@ -1119,10 +1120,7 @@ pub(crate) unsafe fn join<const REC: bool>(
             });
         }
         let (failed, chain) = consume(context, h, Some(result));
-        let cancelled = chain
-            .iter()
-            .next()
-            .is_some_and(|c| c.kind() == causes::CANCELLED);
+        let cancelled = chain.iter().next().is_some_and(|c| c.kind() == CANCELLED);
         Some(tasks::Join {
             kind: if cancelled { 2 } else { u8::from(failed) },
             causes: chain.into_raw(),

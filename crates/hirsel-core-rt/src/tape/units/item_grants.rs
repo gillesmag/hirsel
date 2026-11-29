@@ -103,7 +103,7 @@ const UNRESOLVED: &str = "a value holds a capability the recording did not resol
 /// # Safety
 /// `context` is live, and each `Secret` word holds a live designation.
 pub(crate) unsafe fn resolve(
-    context: *const crate::Context,
+    context: *const hirsel_rt_kernel::Context,
     registry: &Registry,
     words: &[(u64, u64)],
 ) -> Vec<Granted> {
@@ -124,7 +124,7 @@ pub(crate) unsafe fn resolve(
 
 /// A `Secret` word's designation and policy. Its word is the run's, so any
 /// unit's context resolves it.
-unsafe fn secret(context: *const crate::Context, word: u64) -> Vec<u8> {
+unsafe fn secret(context: *const hirsel_rt_kernel::Context, word: u64) -> Vec<u8> {
     // SAFETY: by the caller's contract.
     let secret = unsafe { crate::secret::resolve(context, word) };
     let mut body = Vec::new();

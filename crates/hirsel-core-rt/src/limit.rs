@@ -1,4 +1,5 @@
 //! Scheduler notifications for each task-local limit table.
+use hirsel_rt_kernel::region;
 pub(crate) struct Scheduler;
 impl Scheduler {
     pub(crate) fn root(capacity: u64) -> hirsel_rt_kernel::funding::Funding {
@@ -8,6 +9,54 @@ impl Scheduler {
 }
 
 impl hirsel_rt_kernel::funding::Operations for Scheduler {
+    #[cfg(feature = "prof")]
+    fn exit_scope(&self, slot: usize, available: u64) {
+        crate::mem_prof::slot(slot, available);
+        crate::mem_prof::scope_exit(0);
+    }
+    #[cfg(any(test, feature = "charge-observation", feature = "prof"))]
+    fn object_allocated(&self, pointer: *const u8, bytes: usize, _cell: bool) {
+        #[cfg(any(test, feature = "charge-observation"))]
+        crate::peak::allocated(pointer, bytes);
+        #[cfg(feature = "prof")]
+        crate::mem_prof::alloc(
+            pointer,
+            bytes,
+            if _cell {
+                crate::mem_prof::Backing::CauseCell
+            } else {
+                crate::mem_prof::Backing::Block
+            },
+        );
+    }
+    #[cfg(any(test, feature = "charge-observation", feature = "prof"))]
+    fn object_freed(&self, pointer: *const u8, bytes: usize, _profiled: bool) {
+        #[cfg(any(test, feature = "charge-observation"))]
+        crate::peak::deallocated(pointer);
+        #[cfg(feature = "prof")]
+        if _profiled {
+            crate::mem_prof::free(pointer, bytes);
+        }
+    }
+    #[cfg(any(test, feature = "charge-observation", feature = "prof"))]
+    fn region_refill(&self, region: &region::Region, pointer: *const u8, bytes: usize) {
+        #[cfg(any(test, feature = "charge-observation"))]
+        crate::peak::region_refill(region, bytes);
+        #[cfg(feature = "prof")]
+        crate::mem_prof::region_refill(region, pointer, bytes);
+    }
+    #[cfg(feature = "prof")]
+    fn region_suspend(&self, region: &region::Region) {
+        crate::mem_prof::region_suspend(region);
+    }
+    #[cfg(feature = "prof")]
+    fn region_resume(&self, address: usize) {
+        crate::mem_prof::region_resume(address);
+    }
+    #[cfg(feature = "prof")]
+    fn region_free(&self, pointer: *const u8, bytes: usize) {
+        crate::mem_prof::free(pointer, bytes);
+    }
     fn refused(&self, requested: u64, available: u64) -> hirsel_rt_kernel::limit::Capacity {
         crate::tasks::capacity_refused(requested, available)
     }
@@ -54,7 +103,7 @@ mod bound_tests;
 
 #[inline]
 pub(crate) fn limit_enter(
-    task: &mut crate::Context,
+    task: &mut hirsel_rt_kernel::Context,
     bytes: u64,
 ) -> Result<(), hirsel_rt_kernel::limit::Capacity> {
     let result = if let Some(slot) = task.current.reusable_slot() {

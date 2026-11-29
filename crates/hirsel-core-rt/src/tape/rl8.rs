@@ -339,7 +339,7 @@ fn rl8_one_receiver_at_kinds_0_and_1() {
 }
 
 /// A block whose charge the root's limit paid, moved to another unit's thread.
-struct Foreign(crate::block::Block);
+struct Foreign(hirsel_rt_kernel::block::Block);
 // SAFETY: sole custody moves to the other unit, whose only operation is the
 // drop, which posts the refund to the paying unit's mailbox.
 unsafe impl Send for Foreign {}
@@ -365,13 +365,13 @@ fn rl8_refund_from_another_unit() {
                 Tape::open(REVISION, store.dir(), b"t", Mode::Record, &h, &expect()).unwrap();
             drop((*context).current.reserve(64).unwrap());
             let child = (*context).current.reserve(64).unwrap();
-            let block = crate::block::Block::paid(
+            let block = hirsel_rt_kernel::block::Block::paid(
                 &*context,
                 unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
             .unwrap();
             let foreign = Foreign(block);
@@ -428,13 +428,13 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                 Tape::open(REVISION, store.dir(), b"t", Mode::Record, &h, &expect()).unwrap();
             drop((*context).current.reserve(64).unwrap());
             let child = (*context).current.reserve(64).unwrap();
-            let block = crate::block::Block::paid(
+            let block = hirsel_rt_kernel::block::Block::paid(
                 &*context,
                 unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
             .unwrap();
             let foreign = Foreign(block);
@@ -468,13 +468,13 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             drop((*context).current.reserve(64).unwrap());
             let child = (*context).current.reserve(64).unwrap();
-            let block = crate::block::Block::paid(
+            let block = hirsel_rt_kernel::block::Block::paid(
                 &*context,
                 unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
             .unwrap();
             let foreign = Foreign(block);
@@ -514,13 +514,13 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             drop((*context).current.reserve(64).unwrap());
             let child = (*context).current.reserve(64).unwrap();
-            let block = crate::block::Block::paid(
+            let block = hirsel_rt_kernel::block::Block::paid(
                 &*context,
                 unsafe { child.payer() },
                 Some(16),
                 16,
                 8,
-                crate::block::PLAIN,
+                hirsel_rt_kernel::block::PLAIN,
             )
             .unwrap();
             std::mem::forget(block);
@@ -568,13 +568,13 @@ fn rl8_credit_at_either_fold_preserves_capacity() {
                     let (tape, _) =
                         Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
                     let child = (*context).current.reserve(64).unwrap();
-                    let block = crate::block::Block::paid(
+                    let block = hirsel_rt_kernel::block::Block::paid(
                         &*context,
                         unsafe { child.payer() },
                         Some(16),
                         16,
                         8,
-                        crate::block::PLAIN,
+                        hirsel_rt_kernel::block::PLAIN,
                     )
                     .unwrap();
                     let mut post = Some(Foreign(block));

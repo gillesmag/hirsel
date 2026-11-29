@@ -421,7 +421,7 @@ fn release(run: &mut Run, server: &Server) {
     };
     let mut parked = &raw mut scenario;
     unsafe {
-        crate::causes::task_start(&mut run.context).unwrap();
+        hirsel_rt_kernel::causes::task_start(&mut run.context).unwrap();
         let status = run_root(
             &raw mut *run.context,
             cancel_hello,
