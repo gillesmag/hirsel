@@ -133,7 +133,8 @@ fn view_images_match(images: List[ViewImage], key1: Bytes, model: List[Option[u6
 
 @test
 fn test_value_elided(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let empty = store.snapshot(db)
     let mut model: List[Option[u64]] = list.new()

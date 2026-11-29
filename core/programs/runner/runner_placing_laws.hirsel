@@ -216,7 +216,8 @@ fn head_slot_after_compute(mut reg: Registry[(), Qh]) -> Result[(), RegisterErro
 @test
 fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     u64] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let definition = code.describe(head_slot_after_compute)
     let n = 1048576u64
     let (take r, _, _) = head_prepare(mut db, Reopen, false, definition, None, code.describe(

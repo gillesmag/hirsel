@@ -69,8 +69,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut name = string.with_capacity(32)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let mut options = result.unwrap(store.sized(Directory, 2147483648))
-    options.resident_limit = 134217728
+    let mut options = store.writer_opening(Directory, 2147483648, store.default_settings())
+    options.settings.resident_limit = Some(134217728)
     let mut db = store.open(tasks, dir, time, random, options)?
     let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2, subject: b"alice"),
         key: b"one")
@@ -80,7 +80,7 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
         fail("fixture claim did not admit")
     }
     store.close(take db)?
-    options.create = false
+    options.settings.create = Some(false)
     let mut reopened = store.open(tasks, dir, time, random, options)?
     let held = store.version(store.snapshot(reopened))
     for declared in[1u64, 3u64] {
@@ -110,7 +110,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
     let mut hd = Head(db: take reopened, publish_images: true, anonymous: anonymous_streams(),
         r: take reg, h: arc.new(()), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: take recovery, session: None, upkeep: upkeep())
+        trigger_drive: None, parked: list.new(), recovery: take recovery, session: None,
+        upkeep: upkeep())
     let (take woken, take helpers, setup) = head_wakes(mut hd, take from_head, None, tasks)
     setup?
     let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head),
@@ -222,7 +223,7 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
         definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -243,7 +244,7 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
         }
     }
     result.unwrap(store.close(take seeded))
-    options.create = false
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -416,8 +417,8 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(front_place)
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.resident_limit = FRONT_LIMIT
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.resident_limit = Some(FRONT_LIMIT)
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
         definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -429,7 +430,7 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     front_admit(mut seeded, entry, clone(policy), b"one", "big")
     front_admit(mut seeded, entry, clone(policy), b"other", "saved")
     result.unwrap(store.close(take seeded))
-    options.create = false
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -481,8 +482,8 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(front_place)
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.resident_limit = FRONT_LIMIT
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.resident_limit = Some(FRONT_LIMIT)
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
         definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -493,7 +494,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     }
     front_admit(mut seeded, entry, policy, b"one", "big")
     result.unwrap(store.close(take seeded))
-    options.create = false
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))

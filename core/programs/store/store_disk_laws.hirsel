@@ -735,7 +735,7 @@ fn wait_lock(take waiting: WaitedLock) -> bool waits {
 // opener excludes another, close and drop release it, identity survives and
 // every successful reopen has a distinct segment/open number.
 pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
     options.create = false
@@ -784,12 +784,12 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
             return false
         }
     }
-    let mut too_new = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut too_new = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     too_new.fence = 3
     result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(d, id, too_new)))
     let left: Bytes = list.new()
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", left)))
-    match open(tasks, d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Unsupported(0x0070)) => {},
         _ => return false
     }
@@ -797,7 +797,7 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
         return false
     }
     // AP21 rejects the corrupt list before removing any file.
-    let mut damaged = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut damaged = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     damaged.next_pack = 2
     damaged.next_stamp = 2
     damaged.pack_root = std.page.PagePtr(pack: 1, offset: 72, len: 60, checksum: 0, stamp: 1)
@@ -884,10 +884,10 @@ fn journal_test_cap_arithmetic() -> Result[(), ()] {
 // exact account of 448. With the old binding, reopen drops the frame as a
 // torn tail.
 pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let sh = view t
@@ -917,7 +917,7 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
         _ => return false
     }
     result.unwrap(close(take db))
-    let mut reopened = result.unwrap(open(tasks, d, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let main_now = snapshot(reopened)
     if version(main_now) != 2 || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), main_now,
         sh, 1)) != Some(100u64) || result.unwrap(get(result.unwrap(reader(reopened, 0u64)),
@@ -950,7 +950,7 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
     result.unwrap(close(take reopened))
     let settle_dir = disk_test_directory(d)
     options.resident_limit = 544
-    let mut sdb = result.unwrap(open(tasks, settle_dir, c, r, options))
+    let mut sdb = result.unwrap(open_funded(tasks, settle_dir, c, r, options))
     result.unwrap(law_table(mut sdb, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let st = result.unwrap(table(mut sdb, "rows", std.codec.key_u64(), std.codec.of_u64()))
     if !typed_put(mut sdb, st, 1, 1) {
@@ -981,7 +981,7 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
         }
     }
     result.unwrap(close(take sdb))
-    let settled_open = result.unwrap(open(tasks, settle_dir, c, r, options))
+    let settled_open = result.unwrap(open_funded(tasks, settle_dir, c, r, options))
     let held = match pinned(settled_open, "p") {
         Some(s) => s,
         None => return false

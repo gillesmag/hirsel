@@ -151,7 +151,8 @@ fn box_query_matches_model(clock: Clock, random: Random) -> Result[(), ()] waits
     let mut nonempty = 0u64
     let mut overscanned = 0u64
     for seed in 0u64 .. SEEDS {
-        let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 134217728u64)))
+        let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+            134217728u64, store.default_settings())))
         let mut d = result.unwrap(store.declare(db, Migrate))
         let rows: std.codec.Codec[spatial.Point] = std.codec.of()
         let mut declared = result.unwrap(store.declare_table(mut d, "points", std.codec.key_u64(),

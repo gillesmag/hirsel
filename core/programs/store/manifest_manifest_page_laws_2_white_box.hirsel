@@ -1,6 +1,6 @@
 fn check_paged_manifest() -> Result[(), types.Failure] {
     let id = types.StoreKey(hi: 1, lo: 2)
-    let encoded = disk_page_manifest_bytes(id, page_manifest_empty(types.default_limits()))?
+    let encoded = disk_page_manifest_bytes(id, page_manifest_empty(types.default_limits(), 0))?
     // page_manifest_vector with its pack root, data root and counters reset to
     // page_manifest_empty's, re-encoded and re-checked with libxxhash (Format 15).
     if list.len(encoded) != 471 || std.check.xxh3(encoded, 0, 471) != 0x97fe84b64842c526u64 {

@@ -36,7 +36,8 @@ fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u
 @test
 fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
     let mut declarations = store.declare(db, Migrate)?
     let mut rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
         std.codec.of_u64())?
@@ -93,7 +94,8 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
 @test
 fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
     let mut declarations = store.declare(db, Migrate)?
     let events = store.declare_log(mut declarations, "events", std.codec.of_u64(), Keep(3u64))?
     let _ = store.seal(mut db, take declarations)?
@@ -148,7 +150,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     let mut wall = take clock_hand
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let db = store.open(tasks, dir, time, random, options)?
     let (out, _from): (Sender[PubIn], Receiver[PubIn]) = channel.new(1u64)
     let entries: Registry[(), ()] = registry()
@@ -232,7 +234,8 @@ fn upkeep_law_live(tx: store.Tx, env: (store.ProjectionDecl, store.Binding)) -> 
 @test
 fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
-    let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
     let mut declarations = store.declare(db, Migrate)?
     let decl = store.projection(mut declarations, "by_seven")?
     let rows_def = store.declare_table(mut declarations, "rows", std.codec.key_u64(),
@@ -302,7 +305,8 @@ fn upkeep_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Call
 @test
 fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
-    let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let decl = store.projection(mut d, "under_load")?
     let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?

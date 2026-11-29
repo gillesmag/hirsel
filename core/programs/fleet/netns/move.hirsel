@@ -291,7 +291,8 @@ fn move_controller(take root: TestHost, take db: store.Db, take cell: store.Cell
 }
 
 fn move_worker(mut h: TestHost, node: u64, clock: Clock, random: Random, out: Stdout) waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
+        store.default_settings())))
     let mut w = result.unwrap(live.open_worker(mut db, 0))
     if node == 1 {
         for place in 1u64 .. 3 {

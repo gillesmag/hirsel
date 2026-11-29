@@ -1,15 +1,18 @@
 // Phase 3 laws L-A2 (byte-bounded durable holds, unified cleanup, shared pack
 // deduplication, unconfigured/tool reopen) and L-A10 (all 13 Directory handoff
 // cut crash interleavings). STORE-SPEC §15.7–§15.8.
-fn archive_hold_options(create: bool) -> Options {
-    let mut ov = derived_sizes()
+fn archive_hold_settings(create: bool) -> Settings {
+    let mut ov = default_settings()
     ov.limits = Some(small_place_limits())
     ov.pack_bytes = Some(4096u64)
     ov.checkpoint_bytes = Some(65536u64)
     ov.resident_limit = Some(4194304u64)
-    let mut o = result.unwrap(sized_with(Directory, 67108864u64, ov))
-    o.create = create
-    o
+    ov.create = Some(create)
+    take ov
+}
+
+fn archive_hold_options(create: bool) -> OpenPlan {
+    result.unwrap(bind_settings(Directory, 67108864u64, archive_hold_settings(create)))
 }
 
 fn archive_hold_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
@@ -132,7 +135,7 @@ fn archive_hold_check_all_present(d: Dir, id: StoreId) -> Result[(manifest.PageM
 fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
     let dir = disk_test_directory(d)
-    let mut db = open(tasks, dir, c, r, archive_hold_options(true))?
+    let mut db = open_funded(tasks, dir, c, r, archive_hold_options(true))?
     let id = db.store
     let t = archive_hold_table(mut db)?
     // Row 1 stays untouched across cuts (shared pack candidate); rows 2..5 rotate.
@@ -153,7 +156,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     close(take db)?
     // 1. Seed stray debris (`MANIFEST.tmp`, `m-<gen_after>`, `m-999.tmp`, stale binding `m-1`, dead pack `p-999`).
-    let mut stale = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut stale = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     stale.binding_id = 77u64
     let stale_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id),
         stale))?
@@ -162,7 +165,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     failure_result_from_rep(manifest.disk_write_synced(dir, "MANIFEST.tmp", b"tmp"))?
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-999", b"dead"))?
     // 2. Unconfigured serving reopen MUST run unified cleanup, then refuse without releasing holds.
-    match open(tasks, dir, c, r, archive_hold_options(false)) {
+    match open_funded(tasks, dir, c, r, archive_hold_options(false)) {
         Error(Missing(_)) => (),
         Ok(_) => fail("L-A2: unconfigured serving open succeeded on bound store"),
         Error(_) => fail("L-A2: unexpected error on unconfigured serving open"),
@@ -175,7 +178,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
         fail("L-A2: unconfigured reopen released valid archive receipt")
     }
     // 3. Wrong binding serving reopen MUST refuse with Conflict without releasing holds.
-    match open_directory_bound(tasks, dir, c, r, archive_hold_options(false), 99u64, Some(
+    match open_directory_bound_funded(tasks, dir, c, r, archive_hold_options(false), 99u64, Some(
         1048576u64)) {
         Error(Conflict(_)) => (),
         Ok(_) => fail("L-A2: wrong binding open succeeded"),
@@ -186,7 +189,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     // 4. Operator tool cleanup stops cleanly after cleanup without releasing holds.
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-998", b"dead"))?
-    cleanup_directory(dir, c, archive_hold_options(false))?
+    cleanup_directory(dir, c, archive_hold_settings(false), None)?
     if archive_hold_exists(dir, "p-998")? || !archive_hold_exists(dir, receipt_name)? {
         fail("L-A2: operator cleanup failed or released valid receipt")
     }
@@ -196,7 +199,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     archive_hold_copy_dir(dir, bad_copy)?
     failure_result_from_rep(manifest.disk_write_synced(bad_copy, "p-997", b"keep-until-valid"))?
     failure_result_from_rep(manifest.disk_write_synced(bad_copy, receipt_name, b"corrupt-receipt"))?
-    match cleanup_directory(bad_copy, c, archive_hold_options(false)) {
+    match cleanup_directory(bad_copy, c, archive_hold_settings(false), None) {
         Error(Corrupt(_)) => (),
         _ => fail("L-A2: corrupt matching receipt did not fail closed"),
     }
@@ -234,8 +237,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     // First run a probe cut on a scratch copy with huge budget to measure exact extra bytes after cut!
     let copy_probe = disk_test_directory(d)
     archive_hold_copy_dir(dir, copy_probe)?
-    let mut probe_db = open_directory_bound(tasks, copy_probe, c, r, archive_hold_options(false),
-        42u64, Some(1048576u64))?
+    let mut probe_db = open_directory_bound_funded(tasks, copy_probe, c, r, archive_hold_options(
+        false), 42u64, Some(1048576u64))?
     let pt = table(mut probe_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut probe_db, pt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut probe_db)?
@@ -272,8 +275,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     close(take probe_db)?
     // At exact equality (`hold_bytes == need_both`): BOTH receipts MUST survive!
-    let mut eq_db = open_directory_bound(tasks, copy_eq, c, r, archive_hold_options(false), 42u64,
-        Some(need_both))?
+    let mut eq_db = open_directory_bound_funded(tasks, copy_eq, c, r, archive_hold_options(false),
+        42u64, Some(need_both))?
     let eqt = table(mut eq_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut eq_db, eqt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut eq_db)?
@@ -284,8 +287,8 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     close(take eq_db)?
     // At 1 byte over (`hold_bytes == need_both - 1`): oldest receipt `m-<gen_bound>` MUST be released,
     // newer receipt `m-<gen_after>` retained, and primary writes + backup MUST continue!
-    let mut over_db = open_directory_bound(tasks, copy_over, c, r, archive_hold_options(false),
-        42u64, Some(need_both - 1))?
+    let mut over_db = open_directory_bound_funded(tasks, copy_over, c, r, archive_hold_options(
+        false), 42u64, Some(need_both - 1))?
     let overt = table(mut over_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut over_db, overt, 3u64, 0x44u8, 256)?
     let _ = checkpoint(mut over_db)?
@@ -323,7 +326,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // Prepare a bound Directory store with generation g = 2 (after bind cut) and
     // run two cuts while disconnected to capture exact real files for interleavings.
     let base_dir = disk_test_directory(d)
-    let mut db = open(tasks, base_dir, c, r, archive_hold_options(true))?
+    let mut db = open_funded(tasks, base_dir, c, r, archive_hold_options(true))?
     let id = db.store
     let t = archive_hold_table(mut db)?
     let _ = archive_hold_put(mut db, t, 1u64, 0x10u8, 2500)?
@@ -340,8 +343,8 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // Run cut g -> g+1 on a copy to capture exact post-cut files.
     let post_cut = disk_test_directory(d)
     archive_hold_copy_dir(pre_cut, post_cut)?
-    let mut db1 = open_directory_bound(tasks, post_cut, c, r, archive_hold_options(false), 7u64,
-        Some(1048576u64))?
+    let mut db1 = open_directory_bound_funded(tasks, post_cut, c, r, archive_hold_options(false),
+        7u64, Some(1048576u64))?
     let _ = checkpoint(mut db1)?
     let gen_g1 = db1.accounting.checkpointed
     close(take db1)?
@@ -351,7 +354,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     archive_hold_copy_dir(pre_cut, c1)?
     failure_result_from_rep(manifest.disk_write_synced(c1, "p-888.tmp", b"staged"))?
     failure_result_from_rep(manifest.disk_write_synced(c1, "p-889", b"staged-pack"))?
-    cleanup_directory(c1, c, archive_hold_options(false))?
+    cleanup_directory(c1, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c1, "p-888.tmp")? || archive_hold_exists(c1, "p-889")? {
         fail("L-A10(1): staged packs survived reopen")
     }
@@ -364,7 +367,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     archive_hold_copy_dir(pre_cut, c2)?
     failure_result_from_rep(manifest.disk_write_synced(c2, m_g_tmp, g_manifest_raw))?
     failure_result_from_rep(manifest.disk_write_synced(c2, m_g_name, g_manifest_raw))?
-    cleanup_directory(c2, c, archive_hold_options(false))?
+    cleanup_directory(c2, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c2, m_g_tmp)? || archive_hold_exists(c2, m_g_name)? {
         fail("L-A10(2): staged m-g >= current survived reopen")
     }
@@ -375,7 +378,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     failure_result_from_rep(manifest.disk_write_synced(c3, "MANIFEST.tmp", g1_manifest_raw))?
     failure_result_from_rep(manifest.disk_write_synced(c3, "MANIFEST", g_manifest_raw))?
     failure_result_from_rep(manifest.disk_io(host.sync_dir(c3)))?
-    cleanup_directory(c3, c, archive_hold_options(false))?
+    cleanup_directory(c3, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c3, "MANIFEST.tmp")? || archive_hold_exists(c3, m_g_name)? {
         fail("L-A10(3): future MANIFEST.tmp or m-g survived pre-rename crash")
     }
@@ -387,14 +390,14 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     let c4_old = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c4_old)?
     failure_result_from_rep(manifest.disk_write_synced(c4_old, "MANIFEST", g_manifest_raw))?
-    cleanup_directory(c4_old, c, archive_hold_options(false))?
+    cleanup_directory(c4_old, c, archive_hold_settings(false), None)?
     let (take m4o, _) = archive_hold_check_all_present(c4_old, id)?
     if m4o.generation != gen_g {
         fail("L-A10(4-old): expected gen g")
     }
     let c4_new = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c4_new)?
-    cleanup_directory(c4_new, c, archive_hold_options(false))?
+    cleanup_directory(c4_new, c, archive_hold_settings(false), None)?
     let (take m4n, _) = archive_hold_check_all_present(c4_new, id)?
     if m4n.generation != gen_g1 || !archive_hold_exists(c4_new, m_g_name)? {
         fail("L-A10(4-new): expected gen g+1 with m-g preserved")
@@ -404,7 +407,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     archive_hold_copy_dir(post_cut, c5)?
     failure_result_from_rep(manifest.disk_write_synced(c5, "p-777", b"dead1"))?
     failure_result_from_rep(manifest.disk_write_synced(c5, "p-778", b"dead2"))?
-    cleanup_directory(c5, c, archive_hold_options(false))?
+    cleanup_directory(c5, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c5, "p-777")? || archive_hold_exists(c5, "p-778")? ||
         !archive_hold_exists(c5, m_g_name)? {
         fail("L-A10(5): post-sync cleanup mismatch")
@@ -412,23 +415,23 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     let c6 = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c6)?
     failure_result_from_rep(manifest.disk_write_synced(c6, "p-778", b"dead2"))?
-    cleanup_directory(c6, c, archive_hold_options(false))?
+    cleanup_directory(c6, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c6, "p-778")? || !archive_hold_exists(c6, m_g_name)? {
         fail("L-A10(6): partial removal recovery mismatch")
     }
     // --- Interleaving (7), (8), (9): upload before CAS, applied CAS with lost reply, ack before unlink ---
     let c789 = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c789)?
-    let mut db9 = open_directory_bound(tasks, c789, c, r, archive_hold_options(false), 7u64, Some(
-        1048576u64))?
+    let mut db9 = open_directory_bound_funded(tasks, c789, c, r, archive_hold_options(false), 7u64,
+        Some(1048576u64))?
     // (7) & (8): no ack recorded yet -> receipt stays on disk across reopen.
     close(take db9)?
     if !archive_hold_exists(c789, m_g_name)? {
         fail("L-A10(7/8): unacked receipt dropped prematurely")
     }
     // (9): ack witnessed -> receipt unlinked and next cut advances prev_first!
-    let mut db9b = open_directory_bound(tasks, c789, c, r, archive_hold_options(false), 7u64, Some(
-        1048576u64))?
+    let mut db9b = open_directory_bound_funded(tasks, c789, c, r, archive_hold_options(false), 7u64,
+        Some(1048576u64))?
     let g_digest = std.check.xxh3(g_manifest_raw, 0, list.len(g_manifest_raw))
     note_directory_archive_ack(mut db9b, gen_g, g_digest, 100u64)?
     if archive_hold_exists(c789, m_g_name)? {
@@ -438,14 +441,14 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // --- Interleaving (10): two cuts while disconnected ---
     let c10 = disk_test_directory(d)
     archive_hold_copy_dir(post_cut, c10)?
-    let mut db10 = open_directory_bound(tasks, c10, c, r, archive_hold_options(false), 7u64, Some(
-        1048576u64))?
+    let mut db10 = open_directory_bound_funded(tasks, c10, c, r, archive_hold_options(false), 7u64,
+        Some(1048576u64))?
     let t10 = table(mut db10, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut db10, t10, 1u64, 0x30u8, 2500)?
     let _ = checkpoint(mut db10)?
     let m_g1_name = failure_result_from_rep(manifest.archive_manifest_path(gen_g1, ""))?
     close(take db10)?
-    cleanup_directory(c10, c, archive_hold_options(false))?
+    cleanup_directory(c10, c, archive_hold_settings(false), None)?
     if !archive_hold_exists(c10, m_g_name)? || !archive_hold_exists(c10, m_g1_name)? {
         fail("L-A10(10): two disconnected cuts lost one of the receipts")
     }
@@ -455,7 +458,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     archive_hold_copy_dir(c10, c11)?
     // (11): simulate crash right after budget unlink of oldest receipt `m-<gen_g>` before MANIFEST rename.
     let _ = failure_result_from_rep(manifest.disk_remove_optional(c11, m_g_name))?
-    cleanup_directory(c11, c, archive_hold_options(false))?
+    cleanup_directory(c11, c, archive_hold_settings(false), None)?
     let _ = archive_hold_check_all_present(c11, id)?
     if !archive_hold_exists(c11, m_g1_name)? {
         fail("L-A10(11): newer receipt lost after oldest budget unlink crash")
@@ -463,11 +466,11 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // (12): cut with tiny budget (1 byte) publishes advanced prev_first and releases all old receipts.
     let c12 = disk_test_directory(d)
     archive_hold_copy_dir(c10, c12)?
-    let mut db12 = open_directory_bound(tasks, c12, c, r, archive_hold_options(false), 7u64, Some(
-        1u64))?
+    let mut db12 = open_directory_bound_funded(tasks, c12, c, r, archive_hold_options(false), 7u64,
+        Some(1u64))?
     let _ = checkpoint(mut db12)?
     close(take db12)?
-    cleanup_directory(c12, c, archive_hold_options(false))?
+    cleanup_directory(c12, c, archive_hold_settings(false), None)?
     if archive_hold_exists(c12, m_g_name)? || archive_hold_exists(c12, m_g1_name)? {
         fail("L-A10(12): budget-released receipts survived after rename")
     }
@@ -478,7 +481,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // --- Interleaving (13): explicit detach and rebind ---
     let c13 = disk_test_directory(d)
     archive_hold_copy_dir(c10, c13)?
-    let mut db13 = detach_directory_archive(tasks, c13, c, r, archive_hold_options(false))?
+    let mut db13 = detach_directory_archive_funded(tasks, c13, c, r, archive_hold_options(false))?
     if archive_binding_id(db13) != 0 {
         fail("L-A10(13): detach did not clear binding_id")
     }
@@ -488,12 +491,12 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // Rebind to fresh binding_id = 88 and verify ordinary serving reopen works with 88 and refuses unbound!
     let _ = bind_archive_hold(mut db13, 88u64, Some(1048576u64))?
     close(take db13)?
-    match open(tasks, c13, c, r, archive_hold_options(false)) {
+    match open_funded(tasks, c13, c, r, archive_hold_options(false)) {
         Error(Missing(_)) => (),
         _ => fail("L-A10(13): rebound store did not require archive config"),
     }
-    let mut db13b = open_directory_bound(tasks, c13, c, r, archive_hold_options(false), 88u64, Some(
-        1048576u64))?
+    let mut db13b = open_directory_bound_funded(tasks, c13, c, r, archive_hold_options(false),
+        88u64, Some(1048576u64))?
     if archive_binding_id(db13b) != 88u64 {
         fail("L-A10(13): rebind binding_id lost on reopen")
     }
@@ -501,7 +504,7 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     // Also exercise real `std.sim.fs` power cuts across a bound cut!
     let (sim_dir, sim_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1013),
         1048576)
-    let mut sim_db = open(tasks, sim_dir, c, r, archive_hold_options(true))?
+    let mut sim_db = open_funded(tasks, sim_dir, c, r, archive_hold_options(true))?
     let sim_id = sim_db.store
     let sim_t = archive_hold_table(mut sim_db)?
     let _ = archive_hold_put(mut sim_db, sim_t, 1u64, 0xaa, 512)?
@@ -514,10 +517,10 @@ fn test_la10_directory_thirteen_handoff_cuts(d: Dir, c: Clock, r: Random, tasks:
     std.sim.fs.crash(mut sim_img, mut crash_rng)
     let (re_dir, re_server) = sim_disk_mount(tasks, c, take sim_img, std.sim.world.plan(1014),
         1048576)
-    cleanup_directory(re_dir, c, archive_hold_options(false))?
+    cleanup_directory(re_dir, c, archive_hold_settings(false), None)?
     let _ = archive_hold_check_all_present(re_dir, sim_id)?
-    let mut re_db = open_directory_bound(tasks, re_dir, c, r, archive_hold_options(false), 55u64,
-        Some(1048576u64))?
+    let mut re_db = open_directory_bound_funded(tasks, re_dir, c, r, archive_hold_options(false),
+        55u64, Some(1048576u64))?
     close(take re_db)?
     let _ = sim_disk_unmount(take re_dir, take re_server)
     Ok(())
@@ -528,15 +531,15 @@ fn test_la4_idle_adoption_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     Error] waits {
     let a = disk_test_directory(d)
     let b = disk_test_directory(d)
-    let mut src = open(tasks, a, c, r, archive_hold_options(true))?
+    let mut src = open_funded(tasks, a, c, r, archive_hold_options(true))?
     let _ = archive_hold_table(mut src)?
     let s = snapshot(src)
     let (_, idle_ticket) = fork(mut src, "idle", s)?
     durable(mut src, idle_ticket)?
     close(take src)?
     archive_hold_copy_dir(a, b)?
-    let mut left = open(tasks, a, c, r, archive_hold_options(false))?
-    let mut right = open(tasks, b, c, r, archive_hold_options(false))?
+    let mut left = open_funded(tasks, a, c, r, archive_hold_options(false))?
+    let mut right = open_funded(tasks, b, c, r, archive_hold_options(false))?
     let ba = option.unwrap(branch(left, "idle"))
     let bb = option.unwrap(branch(right, "idle"))
     let ta = adopt(mut left, ba)?
@@ -592,13 +595,13 @@ fn ap21_direct_fixture(d: Dir, id: types.StoreKey, seq: u64, base: u64, key: Byt
 fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let id = types.StoreKey(hi: 1, lo: 2)
-    let base = manifest.page_manifest_empty(limits_to_rep(small_place_limits()))
+    let base = manifest.page_manifest_empty(limits_to_rep(small_place_limits()), 0)
     failure_result_from_rep(manifest.disk_publish_manifest(dir, id, base))?
     let direct = format.DirectBlob(stamp: 31, len: 8, checksum: 0, pack: 7, offset: 72, epoch: 0,
         pack_len: 192, digest: 0)
     let _ = ap21_direct_fixture(dir, id, 1, 0, blob_chunk_key(1, 1, 0, false)?, direct, 4096)?
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-101", string.as_bytes("orphan")))?
-    match cleanup_directory(dir, c, archive_hold_options(false)) {
+    match cleanup_directory(dir, c, archive_hold_settings(false), None) {
         Error(Corrupt(Fault(file: path, why: Absent, ..))) if path == "p-7" => (),
         _ => return Error(Foreign),
     }
@@ -606,7 +609,7 @@ fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] w
         return Error(Foreign)
     }
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-7", string.as_bytes("bad pack")))?
-    match cleanup_directory(dir, c, archive_hold_options(false)) {
+    match cleanup_directory(dir, c, archive_hold_settings(false), None) {
         Error(Corrupt(Fault(file: path, ..))) if path == "p-7" => (),
         _ => return Error(Foreign),
     }
@@ -614,7 +617,7 @@ fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] w
         return Error(Foreign)
     }
     let _ = ap21_direct_fixture(dir, id, 1, 0, blob_chunk_key(1, 1, 0, false)?, direct, 93)?
-    cleanup_directory(dir, c, archive_hold_options(false))?
+    cleanup_directory(dir, c, archive_hold_settings(false), None)?
     if failure_result_from_rep(journal.disk_exists(dir, "p-7"))? || failure_result_from_rep(
         journal.disk_exists(dir, "p-101"))? {
         return Error(Foreign)
@@ -626,7 +629,7 @@ fn ap21_missing_dependency_before_sweep(d: Dir, c: Clock) -> Result[(), Error] w
 fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let dir = disk_test_directory(d)
-    let mut db = open(tasks, dir, c, r, archive_hold_options(true))?
+    let mut db = open_funded(tasks, dir, c, r, archive_hold_options(true))?
     let mut schema = declare(db, Migrate)?
     let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 128,
         max: 512))?
@@ -645,7 +648,7 @@ fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Task
     let _ = ap21_direct_fixture(dir, store_key_to_rep(id), base.first_live,
         base.branches[0u64].version, key, direct, 4096)?
     failure_result_from_rep(manifest.disk_write_synced(dir, "p-10001", b"uncommitted"))?
-    let mut reopened = open(tasks, dir, c, r, archive_hold_options(false))?
+    let mut reopened = open_funded(tasks, dir, c, r, archive_hold_options(false))?
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
     if archive_hold_exists(dir, "p-10001")? || !archive_hold_exists(dir, path)? {
         return Error(Missing("recovered prefix pack inventory"))
@@ -716,7 +719,7 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
     for discount in 0u64 .. 2 {
         let dir = disk_test_directory(d)
         let id = types.StoreKey(hi: 3, lo: 7)
-        let mut base = manifest.page_manifest_empty(limits_to_rep(small_place_limits()))
+        let mut base = manifest.page_manifest_empty(limits_to_rep(small_place_limits()), 0)
         base.binding_id = 42
         failure_result_from_rep(manifest.disk_publish_manifest(dir, id, base))?
         let units = ap21_shared_segment(dir, id)?
@@ -745,7 +748,7 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
         base.next_stamp = 33
         let raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(id, base))?
         failure_result_from_rep(manifest.publish_directory_cut_manifest(dir, raw, plan))?
-        cleanup_directory(dir, c, archive_hold_options(false))?
+        cleanup_directory(dir, c, archive_hold_settings(false), None)?
         if archive_hold_exists(dir, "p-7")? != (discount == 0) || archive_hold_exists(dir,
             "m-1")? != (discount == 0) {
             return Error(Missing("released or retained direct pack"))
@@ -753,7 +756,7 @@ fn ap21_historical_pack_budget(d: Dir, c: Clock) -> Result[(), Error] waits {
         if discount == 0 {
             failure_result_from_rep(manifest.disk_io(host.remove(dir, "p-7")))?
             failure_result_from_rep(manifest.disk_write_synced(dir, "p-111", b"orphan"))?
-            match cleanup_directory(dir, c, archive_hold_options(false)) {
+            match cleanup_directory(dir, c, archive_hold_settings(false), None) {
                 Error(Corrupt(Fault(file: path, why: Absent, ..))) if path == "p-7" => (),
                 _ => return Error(Missing("missing historical pack")),
             }

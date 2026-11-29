@@ -1,6 +1,6 @@
 type RecoveryCut {
     image: std.sim.fs.Fs,
-    options: Options,
+    options: OpenPlan,
     history: RecoveryHistory,
     trace: List[std.sim.fs.IoEvent],
     packs: List[String]
@@ -36,7 +36,7 @@ fn recovery_cut(tasks: Tasks, c: Clock, r: Random, observe: bool) -> Result[Reco
     let (root, server) = sim_disk_mount_with(tasks, c, std.sim.fs.new(), std.sim.world.plan(3684),
         CSIM_ROOM, take tap)
     let dir = csim_publication_set_up(root, "store")?
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let rows = csim_schema(mut db)?
     recovery_commit(mut db, rows, 1, 11)?
     recovery_commit(mut db, rows, 2, 12)?

@@ -1,6 +1,7 @@
 @test
 fn session_lifecycle(c: Clock, r: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let tables = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take cookie, take registration) = auth.fresh(r)
     let issuance: (auth.Tables, auth.Registration) = (clone(tables), take registration)
@@ -39,7 +40,7 @@ fn restored_cookie(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), stor
     let parent = scratch(d)
     let backup = scratch(d)
     let child = scratch(d)
-    let options = result.unwrap(store.sized(Directory, 268435456))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
     let mut db = store.open(tasks, parent, c, r, options)?
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take cookie, take reg) = auth.fresh(r)

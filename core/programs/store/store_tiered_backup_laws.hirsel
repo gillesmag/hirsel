@@ -1,6 +1,6 @@
 // M3b-S4 Tiered export, backup, restore and L100 (c) laws
 // (STORE-SPEC §13.10a, §15.3, L96, L100 (c)).
-fn l96_tiered_options(floor: u64, probe_budget: u64, compact_permille: u64) -> Result[Options,
+fn l96_tiered_options(floor: u64, probe_budget: u64, compact_permille: u64) -> Result[OpenPlan,
     Error] {
     let mut options = l70_open_options(floor)?
     options.pack_bytes = 65536
@@ -129,7 +129,7 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     let offline_target = disk_test_directory(d)
     let offline_restored = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open(tasks, source, c, r, clone(options))?
+    let mut db = open_funded(tasks, source, c, r, clone(options))?
     let mut schema = declare(db, Migrate)?
     let mut d_rows = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let by_len = index(mut schema, mut d_rows, "by_len", Many, code.describe(l96_len_keys),
@@ -189,12 +189,12 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
             fail("L96 (a): copied class-3/4 pack is not byte-identical")
         }
     }
-    let stamp = result.unwrap(restore(tasks, target, restored, c, r, clone(options), Latest,
+    let stamp = result.unwrap(restore_funded(tasks, target, restored, c, r, clone(options), Latest,
         restore_attempt(r)))
     if stamp.point.main_version != version(leased) || stamp.child == db.store {
         fail("L96 (a): restored stamp head differs from leased snapshot")
     }
-    let mut twin = open(tasks, restored, c, r, clone(options))?
+    let mut twin = open_funded(tasks, restored, c, r, clone(options))?
     let mut child_schema = declare(twin, Open)?
     let mut child_decl = declare_table(mut child_schema, "rows", std.codec.key_u64(),
         std.codec.of_bytes())?
@@ -246,9 +246,9 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(d: Dir, c: Clock, r: Rando
     if off_stamp.head != closed_head {
         fail("L96 (a): offline backup head mismatch")
     }
-    let _ = result.unwrap(restore(tasks, offline_target, offline_restored, c, r, clone(options),
-        Latest, restore_attempt(r)))
-    let reopened = open(tasks, offline_restored, c, r, clone(options))?
+    let _ = result.unwrap(restore_funded(tasks, offline_target, offline_restored, c, r, clone(
+        options), Latest, restore_attempt(r)))
+    let reopened = open_funded(tasks, offline_restored, c, r, clone(options))?
     if version(snapshot(reopened)) != closed_head {
         fail("L96 (a): offline restored head mismatch")
     }
@@ -268,7 +268,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     let r1 = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open(tasks, s1, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, s1, c, r, clone(zero_opts))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -281,7 +281,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     set_residency(mut db, rows.id, Memory)?
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut db2 = open(tasks, s1, c, r, clone(run_opts))?
+    let mut db2 = open_funded(tasks, s1, c, r, clone(run_opts))?
     let attempt = b"l96b-lease-00001"
     let job = result.unwrap(begin_backup(mut db2, b1, failure_result_from_rep(types.copied(
         attempt))?))
@@ -318,8 +318,9 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
         }
     }
     close(take db2)?
-    let _ = result.unwrap(restore(tasks, b1, r1, c, r, clone(run_opts), Latest, restore_attempt(r)))
-    let mut restored_db = open(tasks, r1, c, r, clone(run_opts))?
+    let _ = result.unwrap(restore_funded(tasks, b1, r1, c, r, clone(run_opts), Latest,
+        restore_attempt(r)))
+    let mut restored_db = open_funded(tasks, r1, c, r, clone(run_opts))?
     let restored_rows = table(mut restored_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rd = reader(restored_db, VALUE_LIMIT + 1048576)?
     let snap = snapshot(restored_db)
@@ -333,7 +334,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     // Path 2: reading-probe retirement of a live Tiered store's pack under an export lease.
     let s2 = disk_test_directory(d)
     let b2 = disk_test_directory(d)
-    let mut db3 = open(tasks, s2, c, r, clone(zero_opts))?
+    let mut db3 = open_funded(tasks, s2, c, r, clone(zero_opts))?
     let _ = law_table(mut db3, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows2 = table(mut db3, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db3, rows2, 0, l96_blob_value(7, 32))?
@@ -342,7 +343,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(d: Dir, c: Clock, r: Rand
     l96_put_bytes(mut db3, rows2, 0, l96_blob_value(8, 32))?
     let _ = checkpoint(mut db3)?
     close(take db3)?
-    let mut db4 = open(tasks, s2, c, r, clone(run_opts))?
+    let mut db4 = open_funded(tasks, s2, c, r, clone(run_opts))?
     let attempt2 = b"l96b-lease-00002"
     let job2 = result.unwrap(begin_backup(mut db4, b2, failure_result_from_rep(types.copied(
         attempt2))?))
@@ -373,7 +374,7 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     let full_restore = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open(tasks, source, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, source, c, r, clone(zero_opts))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(3, 64))?
@@ -390,7 +391,7 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("L96 (c) E1: lease not active")
     }
     drop(take db)
-    let mut after_e1 = open(tasks, source, c, r, clone(run_opts))?
+    let mut after_e1 = open_funded(tasks, source, c, r, clone(run_opts))?
     if export_leased(after_e1) {
         fail("L96 (c) E1: lease survived a crash")
     }
@@ -414,7 +415,7 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
                 None))?
         }
     }
-    match restore(tasks, partial_copy, disk_test_directory(d), c, r, clone(run_opts), Latest,
+    match restore_funded(tasks, partial_copy, disk_test_directory(d), c, r, clone(run_opts), Latest,
         restore_attempt(r)) {
         Error(Scratch(Io(NotFound))) => (),
         _ => fail("L96 (c) E2: restore accepted an image without EXPORT"),
@@ -424,18 +425,18 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
         failure_result_from_rep(transfer.copy_export_file(target, partial_restore, listed.name,
             None))?
     }
-    match open(tasks, partial_restore, c, r, clone(run_opts)) {
+    match open_funded(tasks, partial_restore, c, r, clone(run_opts)) {
         Error(ExportDirectory) => (),
         _ => fail("L96 (c) R3: ordinary open accepted a directory holding EXPORT"),
     }
     // E3 + R5: complete restore removes EXPORT and opens cleanly at H.
-    let restored_stamp = result.unwrap(restore(tasks, target, full_restore, c, r, clone(run_opts),
-        Latest, restore_attempt(r)))
+    let restored_stamp = result.unwrap(restore_funded(tasks, target, full_restore, c, r, clone(
+        run_opts), Latest, restore_attempt(r)))
     if restored_stamp.point.main_version != head_h || failure_result_from_rep(journal.disk_exists(
         full_restore, "EXPORT"))? {
         fail("L96 (c) R5: restore head mismatch or EXPORT survived")
     }
-    let twin = open(tasks, full_restore, c, r, clone(run_opts))?
+    let twin = open_funded(tasks, full_restore, c, r, clone(run_opts))?
     if version(snapshot(twin)) != head_h {
         fail("L96 (c) R5: reopened store head differs from H")
     }
@@ -516,7 +517,7 @@ fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(d: Dir, c: Clock, r: Random, t
     let floor = 182375272u64
     let source = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open(tasks, source, c, r, clone(options))?
+    let mut db = open_funded(tasks, source, c, r, clone(options))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(11, 40))?
@@ -532,8 +533,8 @@ fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(d: Dir, c: Clock, r: Random, t
         let _ = result.unwrap(export_copy(take job))
         release_export(mut db, attempt)
         l96_corrupt_cold_incoming_ptr(backup_dir, id, cold_ptr, mutate_stamp)?
-        match restore(tasks, backup_dir, restore_dir, c, r, clone(options), Latest, restore_attempt(
-            r)) {
+        match restore_funded(tasks, backup_dir, restore_dir, c, r, clone(options), Latest,
+            restore_attempt(r)) {
             Error(Store(Corrupt(_))) => (),
             _ => fail("L96 (d): R4 did not reject mismatched incoming Cold pointer as Corrupt"),
         }
@@ -618,7 +619,7 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     let conv_restored = disk_test_directory(d)
     let zero_opts = l96_tiered_options(floor, 0, 500)?
     let run_opts = l96_tiered_options(floor, 65536, 500)?
-    let mut db = open(tasks, source, c, r, clone(zero_opts))?
+    let mut db = open_funded(tasks, source, c, r, clone(zero_opts))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(5, 48))?
@@ -630,10 +631,10 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     let _ = result.unwrap(export_copy(take job))
     release_export(mut db, attempt)
     // Unfunded options on a Tiered image must refuse Missing("cache_bytes") at R4.
-    let mut unfunded = result.unwrap(sized(Directory, 268435456u64))
+    let mut unfunded = result.unwrap(bind_settings(Directory, 268435456u64, default_settings()))
     unfunded.cache_bytes = 0
     unfunded.writer_pin_bytes = 0
-    match restore(tasks, tiered_backup, disk_test_directory(d), c, r, unfunded, Latest,
+    match restore_funded(tasks, tiered_backup, disk_test_directory(d), c, r, unfunded, Latest,
         restore_attempt(r)) {
         Error(Store(Missing(what))) if what == "cache_bytes" => (),
         _ => fail("L96 (e): Tiered image R4 did not refuse unfunded plan"),
@@ -660,20 +661,20 @@ fn test_l96_e_tiered_and_last_conversion_admission(d: Dir, c: Clock, r: Random, 
     }
     // R4 on the last-conversion store takes NO Tiered plan reserve: exact
     // resident_limit passes, exact - 1 refuses Full(Resident(Capacity)).
-    let mut exact_opts: Options = clone(zero_opts)
+    let mut exact_opts: OpenPlan = clone(zero_opts)
     exact_opts.resident_limit = resident_exact
-    let _ = result.unwrap(restore(tasks, conv_backup, conv_restored, c, r, exact_opts, Latest,
-        restore_attempt(r)))
-    let mut below_opts: Options = clone(zero_opts)
+    let _ = result.unwrap(restore_funded(tasks, conv_backup, conv_restored, c, r, exact_opts,
+        Latest, restore_attempt(r)))
+    let mut below_opts: OpenPlan = clone(zero_opts)
     below_opts.resident_limit = resident_exact - 1
-    match restore(tasks, conv_backup, disk_test_directory(d), c, r, below_opts, Latest,
+    match restore_funded(tasks, conv_backup, disk_test_directory(d), c, r, below_opts, Latest,
         restore_attempt(r)) {
         Error(Store(Full(Resident(Capacity(requested, available))))) if requested ==
             resident_exact && available == resident_exact - 1 => (),
         _ => fail("L96 (e): last-conversion R4 did not match exact resident_limit admission"),
     }
     close(take db)?
-    let mut twin = open(tasks, conv_restored, c, r, clone(run_opts))?
+    let mut twin = open_funded(tasks, conv_restored, c, r, clone(run_opts))?
     if !compact_listed(twin, pack_p) {
         fail("L96 (e): restored last-conversion store lost listed pack P before probe")
     }
@@ -702,7 +703,7 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
     let res_a = disk_test_directory(d)
     let (rows_a, leaf_a) = l100_one_row_tiered(src_a, c, r, tasks, floor, clone(v1))?
     let pack_a = leaf_a.pack
-    let mut db_a = open(tasks, src_a, c, r, clone(zero_opts))?
+    let mut db_a = open_funded(tasks, src_a, c, r, clone(zero_opts))?
     let snap_s = snapshot(db_a)
     l96_put_bytes(mut db_a, rows_a, 0, clone(v2))?
     let _ = checkpoint(mut db_a)?
@@ -720,9 +721,9 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
         fail("L100 (c) (a): pack P missing or altered in backup")
     }
     close(take db_a)?
-    let _ = result.unwrap(restore(tasks, bak_a, res_a, c, r, clone(run_opts), Latest,
+    let _ = result.unwrap(restore_funded(tasks, bak_a, res_a, c, r, clone(run_opts), Latest,
         restore_attempt(r)))
-    let mut twin_a = open(tasks, res_a, c, r, clone(run_opts))?
+    let mut twin_a = open_funded(tasks, res_a, c, r, clone(run_opts))?
     let child_rows_a = table(mut twin_a, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l100_pin_check_reads(twin_a, child_rows_a, clone(v1), clone(v2))?
     for _ in 0u64 .. 8 {
@@ -744,7 +745,7 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
     let missing_p = disk_test_directory(d)
     let (rows_b, leaf_b) = l100_one_row_tiered(src_b, c, r, tasks, floor, clone(v1))?
     let pack_b = leaf_b.pack
-    let mut db_b = open(tasks, src_b, c, r, clone(zero_opts))?
+    let mut db_b = open_funded(tasks, src_b, c, r, clone(zero_opts))?
     set_residency(mut db_b, rows_b.id, Memory)?
     let _ = checkpoint(mut db_b)?
     let attempt_b = b"l100c-case-b-002"
@@ -759,9 +760,9 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
         fail("L100 (c) (b): pack P missing or altered in backup")
     }
     close(take db_b)?
-    let _ = result.unwrap(restore(tasks, bak_b, res_b, c, r, clone(run_opts), Latest,
+    let _ = result.unwrap(restore_funded(tasks, bak_b, res_b, c, r, clone(run_opts), Latest,
         restore_attempt(r)))
-    let mut twin_b = open(tasks, res_b, c, r, clone(run_opts))?
+    let mut twin_b = open_funded(tasks, res_b, c, r, clone(run_opts))?
     let _ = checkpoint(mut twin_b)?
     if compact_listed(twin_b, pack_b) || failure_result_from_rep(journal.disk_exists(res_b,
         failure_result_from_rep(manifest.paged_pack_path(pack_b))?))? {

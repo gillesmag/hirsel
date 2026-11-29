@@ -118,7 +118,7 @@ fn selected_point(resolution: store.RestoreResolution, err: Stderr, out: Stdout)
 fn backup_pitr(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
     argv: Args, verb: String) -> Result[(), Exit] waits {
     let target = selector(argv)?
-    let options = store.sized(Directory, 2147483648u64) ?=> |_| Exit(status: 1u8)
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-backup" {
         let resolution = match store.plan_backup_restore(from, target) {
             Ok(found) => found,
@@ -143,12 +143,12 @@ fn backup_pitr(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdou
 }
 
 fn published_point(take answer: Result[store.Restored, store.DeployError], to: Dir, tasks: Tasks,
-    c: Clock, r: Random, options: store.Options, out: Stdout, err: Stderr) -> Result[(),
+    c: Clock, r: Random, options: store.Opening, out: Stdout, err: Stderr) -> Result[(),
     Exit] waits {
     match take answer {
         Ok(take receipt) => {
-            let mut inspect_opts: store.Options = clone(options)
-            inspect_opts.create = false
+            let mut inspect_opts: store.Opening = clone(options)
+            inspect_opts.settings.create = Some(false)
             inspect_opts.expect = Some(receipt.child)
             let checked = match store.open(tasks, to, c, r, inspect_opts) {
                 Ok(take db) => take db,
@@ -202,8 +202,8 @@ fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
         activation: count_arg(argv, 9)?, binding)
     let child = archive_parent(operand(argv, 11)?)?
     let receipt = store.Restored(child, point, attempt: attempt_arg(argv, 4)?)
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = false
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
     options.expect = Some(child)
     let db = match store.open(tasks, dir, c, r, options) {
         Ok(take fresh) => take fresh,

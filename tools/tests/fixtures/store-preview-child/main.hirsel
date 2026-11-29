@@ -12,7 +12,7 @@ pub fn main(d: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, secret
         System, clock, random, std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080),
         std.clock.deadline_after_ms(host.mono_ns(clock), 30000u64)))
     let reader = std.object.opener(started)
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open_preview_directory(tasks, d, clock, random, options,
         reader, 30000u64))
     let rows = result.unwrap(store.table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))

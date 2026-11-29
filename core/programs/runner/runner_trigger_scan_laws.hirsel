@@ -117,7 +117,7 @@ fn trigger_scan_law_install(mut db: store.Db, n_place: u64, place: StaticFn[fn(m
     version
 }
 
-fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Options,
+fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Opening,
     explicit_empty: bool) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let n_place = 1048576u64

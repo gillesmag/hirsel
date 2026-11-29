@@ -38,7 +38,8 @@ fn slot_law_place(mut r: Registry[(), SlotLawHandles]) -> Result[(), RegisterErr
 
 @test
 fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let h = result.unwrap(slot_law_schema(mut d))
     let _ = result.unwrap(store.seal(mut db, take d))

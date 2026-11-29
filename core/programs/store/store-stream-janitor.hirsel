@@ -11,7 +11,7 @@
 type JanitorClose = JanitorClosed | JanitorCleaned
 
 fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take authority: Authority,
-    c: Clock, r: Random, options: Options, ask: host_stream.JanitorAsk) -> Result[JanitorClose,
+    c: Clock, r: Random, options: OpenPlan, ask: host_stream.JanitorAsk) -> Result[JanitorClose,
     Error] waits {
     let (store, expect_pair) = match ask {
         JanitorOrphanHold(store, _, pair) => (store, pair),
@@ -22,7 +22,7 @@ fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take au
     })?
     host.random(r, mut attempt)
     let expected = claim_from_pair(expect_pair)?
-    let mut opts: Options = clone(options)
+    let mut opts: OpenPlan = clone(options)
     opts.expect = Some(store_key_from_rep(store))
     opts.claim_auth = Some(ClaimAuth(expect: Some(take expected), attempt: take attempt,
         class: Continue))
@@ -31,8 +31,8 @@ fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take au
     }
     let slot = journal_reserved_slot(mut service)?
     let attached = streamed(take authority, take slot)?
-    let mut db = open_authority(tasks, take attached, c, r, opts) ?=> |Refusal(error: take problem,
-        ..)| take problem
+    let mut db = open_authority_funded(tasks, take attached, c, r, opts) ?=> |Refusal(
+        error: take problem, ..)| take problem
     close(take db)?
     Ok(JanitorClosed)
 }

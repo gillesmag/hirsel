@@ -85,7 +85,8 @@ type Writer: send {
 fn run_writer(take job: Writer) waits {
     let Writer(clock, random, tasks, commands: take incoming, ready: take ready,
         aborted: take aborts, appended: take progress) = take job
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 67108864)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864,
+        store.default_settings())))
     let tables = result.unwrap(store.bind_declaration(mut db, Migrate, declarations))
     let (take initial_cookie, take registration) = auth.fresh(random)
     let registration_input: (auth.Tables, auth.Registration) = (clone(tables.sessions),

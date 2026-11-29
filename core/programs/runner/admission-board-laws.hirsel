@@ -223,7 +223,8 @@ fn owner_takes(mut owner: WireSession[()], mut work: WireWork, inbox: Receiver[W
 // the publisher, and the next pass owes exactly one `complete` of sub 1. Red when the publisher
 // repairs on the drain token alone (v2.20), which queues a second whole repair behind the first.
 pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)

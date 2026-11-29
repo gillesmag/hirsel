@@ -10,10 +10,7 @@ fn publication_action(verb: String, from: Dir, input: Dir, c: Clock, r: Random, 
     out: Stdout, err: Stderr, argv: Args) -> Result[(), Exit] waits {
     let room = int.parse_uint(operand(argv, 1u64)?, 10u32) ?=> |_| usage()
     let input_bytes = int.parse_uint(operand(argv, 2u64)?, 10u32) ?=> |_| usage()
-    let options = match store.sized(Directory, room) {
-        Ok(take sized) => take sized,
-        Error(_) => return refused(err, "Full"),
-    }
+    let options = store.writer_opening(Directory, room, store.default_settings())
     let wire = std.file.read_bounded(input, "input", input_bytes) ?=> |_| Exit(status: 74u8)
     let mut db = match store.open(tasks, from, c, r, options) {
         Ok(take opened) => take opened,
@@ -43,8 +40,8 @@ fn publication_action(verb: String, from: Dir, input: Dir, c: Clock, r: Random, 
 // The distribution links this closed adapter directly into the retain receiver.
 pub fn retain(from: Dir, c: Clock, r: Random, tasks: Tasks, room: u64, create: bool,
     publication: store.AdmittedPublication) -> Result[store.PublicationHold, u8] waits {
-    let mut options = store.sized(Directory, room) ?=> |_| 1u8
-    options.create = create
+    let mut options = store.writer_opening(Directory, room, store.default_settings())
+    options.settings.create = Some(create)
     let mut db = match store.open(tasks, from, c, r, take options) {
         Ok(take opened) => take opened,
         Error(Held) => return Error(75u8),

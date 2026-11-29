@@ -118,9 +118,9 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
             },
         }
     }
-    let mut o = result.unwrap(sized(Bucket(std.object.LaneConfig(requested_lanes: 1,
-        lane_bytes: 1048576)), 2147483648u64))
-    o.create = mode == "init"
+    let mut o = result.unwrap(bind_settings(Bucket(std.object.LaneConfig(requested_lanes: 1,
+        lane_bytes: 1048576)), 2147483648u64, default_settings()))
+    o.settings.create = Some(mode == "init")
     o.claim_auth = Some(bucket_adopt_auth(r))
     let authority = object_authority(take client, "bucket", 6000u64)
     let mut db = match open_authority(tasks, take authority, c, r, o) {

@@ -75,8 +75,8 @@ fn csim_publication_set_up(root: Dir, name: String) -> Result[Dir, Error] waits 
     Ok(host.open_dir(root, name) ?=> Io)
 }
 
-fn csim_publication_options() -> Options {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+fn csim_publication_options() -> OpenPlan {
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     // Even the ordinary minimum row/frame settings must admit multiple rows.
     options.group_commits = 1
     options.group_bytes = 131072
@@ -97,7 +97,7 @@ fn publication_holds_survive_power_cuts_and_release(tasks: Tasks) -> Result[(), 
     let (root, server) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3645),
         CSIM_ROOM)
     let dir = csim_publication_set_up(root, "store")?
-    let mut db = open(tasks, dir, time, rng, options)?
+    let mut db = open_funded(tasks, dir, time, rng, options)?
     let first = csim_publication_retain(mut db, b"first", shared)?
     let second = csim_publication_retain(mut db, b"second", shared)?
     options.create = false
@@ -108,7 +108,7 @@ fn publication_holds_survive_power_cuts_and_release(tasks: Tasks) -> Result[(), 
     let (root_two, server_two) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(3647),
         CSIM_ROOM)
     let dir_two = host.open_dir(root_two, "store") ?=> Io
-    let mut db_two = open(tasks, dir_two, time, rng, options)?
+    let mut db_two = open_funded(tasks, dir_two, time, rng, options)?
     if !csim_publication_read(db_two, first, b"first", shared) || !csim_publication_read(db_two,
         second, b"second", shared) {
         return Error(Missing("lost acknowledged publication bytes"))
@@ -124,7 +124,7 @@ fn publication_holds_survive_power_cuts_and_release(tasks: Tasks) -> Result[(), 
     let (root_three, server_three) = sim_disk_mount(tasks, time, take image_two, std.sim.world.plan(
         3648), CSIM_ROOM)
     let dir_three = host.open_dir(root_three, "store") ?=> Io
-    let mut db_three = open(tasks, dir_three, time, rng, options)?
+    let mut db_three = open_funded(tasks, dir_three, time, rng, options)?
     let again = csim_publication_retain(mut db_three, b"first", shared)?
     if let Error(RevisionUnknown) = export_publication(db_three, first) {
         if csim_publication_read(db_three, second, b"second", shared) && csim_publication_read(
@@ -146,7 +146,7 @@ fn unfunded_publication_leaves_no_hold(tasks: Tasks) -> Result[(), Error] waits 
     let (root, server) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(3651),
         CSIM_ROOM)
     let dir = csim_publication_set_up(root, "store")?
-    let mut db = open(tasks, dir, time, rng, options)?
+    let mut db = open_funded(tasks, dir, time, rng, options)?
     let before = accounts(db).logical
     let head = version(snapshot(db))
     let refused = PublicationHold(store: identity(db), version: head + 1)
@@ -164,7 +164,7 @@ fn unfunded_publication_leaves_no_hold(tasks: Tasks) -> Result[(), Error] waits 
         CSIM_ROOM)
     let recovered_dir = host.open_dir(recovered, "store") ?=> Io
     options.create = false
-    let reopened = open(tasks, recovered_dir, time, rng, options)?
+    let reopened = open_funded(tasks, recovered_dir, time, rng, options)?
     if accounts(reopened).logical != before || version(snapshot(reopened)) != head {
         return Error(Missing("unfunded hold left data or advanced Store state"))
     }
@@ -182,7 +182,7 @@ fn disk_publication_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args,
     phase: String, releasing: bool) -> Result[(), Exit] waits {
     let mut options = csim_publication_options()
     options.create = phase == "init"
-    let mut db = match open(tasks, d, c, r, options) {
+    let mut db = match open_funded(tasks, d, c, r, options) {
         Ok(take opened) => take opened,
         Error(Io(_)) if phase == "write" => return Ok(()),
         Error(Poisoned(_)) if phase == "write" => return Ok(()),
@@ -276,8 +276,8 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
         CSIM_ROOM)
     let d = csim_publication_set_up(root, "store") ?=> |_| Missing("setup charged Store")
     let empty = csim_publication_set_up(root, "twin") ?=> |_| Missing("setup twin")
-    let mut db = open(tasks, d, time, rng, options) ?=> |_| Missing("open charged Store")
-    let mut twin = open(tasks, empty, time, rng, options) ?=> |_| Missing("open twin")
+    let mut db = open_funded(tasks, d, time, rng, options) ?=> |_| Missing("open charged Store")
+    let mut twin = open_funded(tasks, empty, time, rng, options) ?=> |_| Missing("open twin")
     let mut shared: Bytes = list.with_capacity(8192)
     list.fill(mut shared, 8192, 17u8)
     let a = csim_publication_retain(mut db, b"a", shared) ?=> |_| Missing("retain a")
@@ -300,9 +300,9 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
     let recovered_dir = host.open_dir(recovered, "store") ?=> Io
     let recovered_empty = host.open_dir(recovered, "twin") ?=> Io
     options.create = false
-    let mut reopened = open(tasks, recovered_dir, time, rng, options) ?=> |_| Missing(
+    let mut reopened = open_funded(tasks, recovered_dir, time, rng, options) ?=> |_| Missing(
         "recover charged Store")
-    let reopened_twin = open(tasks, recovered_empty, time, rng, options) ?=> |_| Missing(
+    let reopened_twin = open_funded(tasks, recovered_empty, time, rng, options) ?=> |_| Missing(
         "recover twin")
     if accounts(reopened).logical != accounts(reopened_twin).logical {
         return Error(Missing("released bytes outlived maintenance and recovery"))

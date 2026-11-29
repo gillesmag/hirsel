@@ -14,15 +14,15 @@ fn csim_index_schema(mut db: Db) -> Result[(Table[u64, Bytes], Index[u64, u64, B
     Ok((t, take ix))
 }
 
-fn csim_index_options() -> Options {
-    let mut overrides = derived_sizes()
+fn csim_index_options() -> OpenPlan {
+    let mut overrides = default_settings()
     overrides.group_commits = Some(1)
     overrides.pack_bytes = Some(8192)
     overrides.checkpoint_bytes = Some(32768)
     overrides.resident_limit = Some(182375272)
     overrides.writer_pin_bytes = Some(34471936)
     overrides.cache_bytes = Some(52232192)
-    let mut options = result.unwrap(sized_with(Directory, 2147483648, overrides))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 65536
     options.compact_permille = 500
     options
@@ -96,7 +96,7 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
     host.sync_dir(clean) ?=> |_| "crash sim index conversion: setup sync_dir failed"
     let setup_dir = host.open_dir(clean,
         "s") ?=> |_| "crash sim index conversion: setup open_dir failed"
-    let mut setup_db = open(tasks, setup_dir, c, r, clone(
+    let mut setup_db = open_funded(tasks, setup_dir, c, r, clone(
         options)) ?=> |_| "crash sim index conversion: setup open failed"
     let (rows, ix) = csim_index_schema(
         mut setup_db) ?=> |_| "crash sim index conversion: setup schema failed"
@@ -111,7 +111,7 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
         let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed +
             round), CSIM_ROOM)
         let dir = host.open_dir(root, "s") ?=> |_| "crash sim index conversion: open_dir failed"
-        let mut db = open(tasks, dir, c, r, clone(
+        let mut db = open_funded(tasks, dir, c, r, clone(
             options)) ?=> |_| "crash sim index conversion: open failed"
         let to_tiered = round % 2 == 1
         match set_residency(mut db, ix.id, if to_tiered {
@@ -133,7 +133,7 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
             world_seed + 200 + round), CSIM_ROOM)
         let after_dir = host.open_dir(after,
             "s") ?=> |_| "crash sim index conversion: reopen open_dir failed"
-        let mut reopened = open(tasks, after_dir, c, r, clone(
+        let mut reopened = open_funded(tasks, after_dir, c, r, clone(
             options)) ?=> |_| "crash sim index conversion: reopen failed"
         csim_check_indexed_rows(reopened, rows, ix, expected)?
         close(take reopened) ?=> |_| "crash sim index conversion: close after reopen failed"

@@ -112,7 +112,8 @@ fn check_vectors(mut tx: store.Tx, env: AssertionInput) -> Result[(), auth.Error
 }
 
 fn passkey(c: Clock, r: Random, ed: bool) -> Result[(), store.Error] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take cookie, take registration) = auth.fresh(r)
     let (take browser, take first) = auth.fresh_challenge(r)

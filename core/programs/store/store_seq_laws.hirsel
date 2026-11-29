@@ -198,7 +198,7 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     DeployError] waits {
     let options = disk_crash_options("install")
     let location = disk_test_directory(d)
-    let mut db = deploy_result(open(tasks, location, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, location, c, r, options))?
     let mut declaration = deploy_result(declare(db, Migrate))?
     let original = deploy_result(law_bind_seq(mut declaration, "events"))?
     let mut staging = deploy_result(finish_migration(db, take declaration))?
@@ -214,7 +214,7 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     let attempt = install_fixture_bytes(16, 7)
     let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let mut source = open_export(scratch, c, attempt, options)?
+    let mut source = open_export_funded(scratch, c, attempt, options)?
     if fence_level(source.db) != 2 {
         fail("PREPARED reader lost its source fence")
     }
@@ -229,7 +229,7 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     keep_import(mut db, take ready)?
     let _ = crash_apply(mut db, attempt, digest)?
     deploy_result(close(take db))?
-    let mut reopened = deploy_result(open(tasks, location, c, r, options))?
+    let mut reopened = deploy_result(open_funded(tasks, location, c, r, options))?
     let mut reopened_schema = deploy_result(declare(reopened, Open))?
     let kept = deploy_result(law_bind_seq(mut reopened_schema, "renamed"))?
     let new_domain = deploy_result(law_bind_seq(mut reopened_schema, "new"))?
@@ -247,7 +247,7 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 @test
 fn test_seq_refused_manifest(c: Clock, r: Random, tasks: Tasks, d: Dir) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
-    let mut db = open(tasks, directory, c, r, disk_crash_options("install"))?
+    let mut db = open_funded(tasks, directory, c, r, disk_crash_options("install"))?
     let mut candidate = declare(db, Migrate)?
     let _ = law_bind_seq(mut candidate, "events")?
     // Exhaust the cut generation after declaration admission. The Directory cut refuses
@@ -263,7 +263,7 @@ fn test_seq_refused_manifest(c: Clock, r: Random, tasks: Tasks, d: Dir) -> Resul
         fail("refused MANIFEST published an in-memory pair or fence")
     }
     close(take db)?
-    let reopened = open(tasks, directory, c, r, disk_crash_options("install"))?
+    let reopened = open_funded(tasks, directory, c, r, disk_crash_options("install"))?
     if fence_level(reopened) != 0 || page_row_count(snapshot(reopened).roots.catalog) != 0 ||
         catalog.next_table_id(reopened.schema) != 1 {
         fail("refused MANIFEST published a durable pair or fence")

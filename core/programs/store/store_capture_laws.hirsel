@@ -212,9 +212,9 @@ fn capture_test_commit(ctx: format.DiskContext, offset: u64, head_version: u64, 
 }
 
 fn capture_test_reopens(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let options = result.unwrap(sized(Directory, 268435456))
+    let options = result.unwrap(bind_settings(Directory, 268435456, default_settings()))
     for _ in 0u64 .. 40 {
-        let db = open(tasks, d, c, r, options)?
+        let db = open_funded(tasks, d, c, r, options)?
         close(take db)?
     }
     let prepared = prepare(d, c, Describe)?
@@ -227,8 +227,8 @@ fn capture_test_reopens(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 }
 
 fn capture_test_stored_blob(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let options = result.unwrap(sized(Directory, 268435456))
-    let mut db = open(tasks, d, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 268435456, default_settings()))
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "blob", std.codec.key_u64(), std.codec.of_bytes())?
     let values = table(mut db, "blob", std.codec.key_u64(), std.codec.of_bytes())?
     let outcome = run(mut db, None, values, fn(mut tx, t) -> Result[(), Error] {
@@ -250,7 +250,7 @@ fn capture_test_stored_blob(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
 fn need_covers(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let limits = default_limits()
     let id = StoreId(hi: 7, lo: 3000)
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(limits))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(limits), 0)
     capture_test_catalog(mut page_record, id, d)?
     capture_test_meta_ceiling(mut page_record)?
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", failure_result_from_rep(
@@ -276,9 +276,9 @@ fn need_covers(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
 
 @test
 fn describe_suffix_free(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut options = result.unwrap(sized(Directory, 268435456))
+    let mut options = result.unwrap(bind_settings(Directory, 268435456, default_settings()))
     options.resident_limit = 33554432
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "items", std.codec.key_u64(), std.codec.of_bytes())?
     let items = table(mut db, "items", std.codec.key_u64(), std.codec.of_bytes())?
     let written = run(mut db, None, items, fn(mut tx, t) -> Result[(), Error] {
@@ -348,11 +348,11 @@ fn inspect_cold_index_keys(_key: u64, value: u64) -> Result[List[u64], Capacity]
 fn inspect_catalog_reads_cold_tiered_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let dir = disk_test_directory(d)
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(182375272u64)
-    let options = sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing(
+    let options = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
         "tiered inspect sizing")
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let mut schema = declare(db, Migrate)?
     let mut declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let by_value = index(mut schema, mut declared, "by_value", Many, code.describe(

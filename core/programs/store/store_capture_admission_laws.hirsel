@@ -104,7 +104,7 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
 // No projector image: the Memory primary carries no tail base, while an
 // application pin and a pin on another branch both hold Tiered roots.
 fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, disk_test_directory(d), c, r, l70_open_options(300000000)?)?
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, l70_open_options(300000000)?)?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     set_residency(mut db, fixture.source.id, Tiered)?

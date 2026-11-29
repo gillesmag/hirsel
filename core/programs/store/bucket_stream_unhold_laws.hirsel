@@ -25,7 +25,7 @@ fn stream_unhold_service(s: BucketSim, tasks: Tasks, r: Random, max_slots: u32) 
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn stream_unhold_options(create: bool) -> Options {
+fn stream_unhold_options(create: bool) -> OpenPlan {
     let mut options = bucket_order_options(create)
     options.head_poll_ms = 1000
     options.claim_ms = 60000
@@ -34,8 +34,9 @@ fn stream_unhold_options(create: bool) -> Options {
 
 fn stream_unhold_make_place(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let client = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
-    let mut made = open_authority(tasks, object_authority(take client, "bucket", UNHOLD_OP_MS),
-        s.time, r, stream_unhold_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut made = open_authority_funded(tasks, object_authority(take client, "bucket",
+        UNHOLD_OP_MS), s.time, r, stream_unhold_options(true)) ?=> |Refusal(error: take problem,
+        ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)
 }
@@ -45,8 +46,8 @@ fn stream_unhold_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut servic
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, "p1/", "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
-    Ok(open_authority(tasks, take attached, s.time, r, stream_unhold_options(false)) ?=> |Refusal(
-        error: take problem, ..)| take problem)
+    Ok(open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 fn stream_unhold_commit_ticket(mut db: Db, k: u64) -> Result[Ticket, Error] waits {
@@ -78,7 +79,7 @@ fn stream_unhold_claim_task(take job: UnholdClaimant) -> Result[(), Error] waits
         take job
     let client = stream_endpoint_client(endpoint, clock, tasks, seed, "p1/", "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
-    let mut db = open_authority(tasks, take attached, clock, r, stream_unhold_options(
+    let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     if let Some(want) = expect_rows {
         if bucket_law_rows(mut db)? != want {
@@ -442,8 +443,9 @@ fn stream_orphan_close_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
     std.clock.sleep_ns(s.time, (2 * UNHOLD_IDLE_MS) * 1000000)
     // Verify standalone reopen sees the committed row settled by close.
     let client = stream_service_client(s, tasks, 231, "p1/", "us-east-1")?
-    let mut reopened = open_authority(tasks, object_authority(take client, "bucket", UNHOLD_OP_MS),
-        s.time, r, stream_unhold_options(false)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut reopened = open_authority_funded(tasks, object_authority(take client, "bucket",
+        UNHOLD_OP_MS), s.time, r, stream_unhold_options(false)) ?=> |Refusal(error: take problem,
+        ..)| take problem
     if bucket_law_rows(mut reopened)? != 1 {
         fail("L90-O(1): standalone reopen after close settle missed committed row")
     }
@@ -569,7 +571,7 @@ fn stream_unhold_expect_undecided(take job: UndecidedClaimant) -> Result[(), Err
     let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
     let mut options = stream_unhold_options(false)
     options.claim_ms = 6000
-    match open_authority(tasks, take attached, clock, r, options) {
+    match open_authority_funded(tasks, take attached, clock, r, options) {
         Error(Refusal(error: Undecided, ..)) => Ok(()),
         Error(Refusal(error: Remote(_), ..)) => Ok(()),
         Ok(take db) => {
@@ -664,7 +666,7 @@ fn stream_unhold_race_claim(take job: RaceWinner) -> Result[bool, Error] waits {
     let RaceWinner(endpoint, clock, tasks, r, slot: take slot, seed) = take job
     let client = stream_endpoint_client(endpoint, clock, tasks, seed, "p1/", "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
-    match open_authority(tasks, take attached, clock, r, stream_unhold_options(false)) {
+    match open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false)) {
         Ok(take db) => {
             let mut owned = take db
             if bucket_law_rows(mut owned)? != 1 {

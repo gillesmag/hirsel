@@ -14,7 +14,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     String] waits {
     let mut name = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut name))
-    let opts = result.unwrap(store.sized(Directory, 134217728u64))
+    let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, opts))
     let mut schema = result.unwrap(store.declare(db, Migrate))
     let data = result.unwrap(staged_law_table(mut schema))
@@ -539,7 +539,7 @@ fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks
     }
     let mut name = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut name))
-    let opts = result.unwrap(store.sized(Directory, 134217728u64))
+    let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let db = result.unwrap(store.open(tasks, dir, clock, random, opts))
     let _ = staged_socket_trial(take db, random, tasks, Poison)?
     result.unwrap(std.dir.remove_all(d, name))
@@ -800,7 +800,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     // --- Arm 2: Poison arm on Directory store (E1 Poison + OutputGate) ---
     let mut dir_name = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut dir_name))
-    let opts = result.unwrap(store.sized(Directory, 134217728u64))
+    let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let mut pdb = result.unwrap(store.open(tasks, dir, real, random, opts))
     let mut pschema = result.unwrap(store.declare(pdb, Migrate))
     let pdata = result.unwrap(staged_law_table(mut pschema))

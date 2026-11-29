@@ -718,7 +718,7 @@ fn l68_inventory_wire(class_three_end: u64) -> Result[Bytes, Error] {
 fn test_l68_lazy_directory_inventory(d: Dir) -> Result[(), Error] waits {
     let fixtures = disk_test_directory(d)
     let owner = StoreId(hi: 3, lo: 4)
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.next_pack = 11
     page_record.next_stamp = 102
     page_record.next_table = 10
@@ -771,7 +771,7 @@ fn l68_replay_base() -> Result[pager.JournalReplay, Error] {
     let mut roots = pages.empty_roots()
     roots.collections.root = failure_result_from_rep(pages.page_result(std.page.attach(take image,
         take slots, list.new())))?
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.account_tiered = 172
     page_record.next_stamp = 101
     failure_result_from_rep(pager.journal_replay_manifest(failure_result_from_rep(types.capacity(
@@ -896,7 +896,7 @@ fn l68_bucket_restore(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits
     let until = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut source = history.history_reader(take client, until)
     let owner = StoreId(hi: 3, lo: 4)
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.next_pack = 11
     page_record.next_stamp = 102
     page_record.next_table = 10

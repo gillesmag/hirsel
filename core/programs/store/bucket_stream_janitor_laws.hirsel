@@ -33,7 +33,7 @@ fn stream_janitor_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, sid:
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn stream_janitor_options(create: bool) -> Options {
+fn stream_janitor_options(create: bool) -> OpenPlan {
     let mut options = bucket_order_options(create)
     options.head_poll_ms = 500
     options.claim_ms = 3500
@@ -59,8 +59,8 @@ fn stream_janitor_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut servi
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", JANITOR_OP_MS), take slot)?
-    Ok(open_authority(tasks, take attached, s.time, r, stream_janitor_options(false)) ?=> |Refusal(
-        error: take problem, ..)| take problem)
+    Ok(open_authority_funded(tasks, take attached, s.time, r, stream_janitor_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 // L90-O variant 2 (§12.11.6 A4, §12.11.15) + straggler pin headroom (§12.11.8 A5):
@@ -244,7 +244,7 @@ fn stream_l90c_register_full_run(s: BucketSim, tasks: Tasks, r: Random) -> Resul
     let attached_b = streamed(object_authority(take client_b, "bucket", JANITOR_OP_MS),
         take slot_b)?
     stream_service_marker(s, tasks, string.from("l90c1-start"))?
-    match open_authority(tasks, take attached_b, s.time, r, stream_janitor_options(false)) {
+    match open_authority_funded(tasks, take attached_b, s.time, r, stream_janitor_options(false)) {
         Error(Refusal(error: Full(Register(_)), ..)) => (),
         _ => fail("L90-C(1): 5th concurrent claim did not return Full(Register)"),
     }

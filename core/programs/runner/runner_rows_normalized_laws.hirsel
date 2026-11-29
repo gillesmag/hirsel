@@ -121,7 +121,8 @@ fn old_accounts(mut d: store.Declare) -> Result[store.Table[u64, Old], store.Err
 }
 
 pub fn law_rows_normalized(c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let old = result.unwrap(store.bind_declaration(mut db, Migrate, padded_accounts))
     let nc: std.codec.Codec[New] = std.codec.make(code.describe(new_put), code.describe(new_take),
         code.describe(new_schema), 16u64)
@@ -185,7 +186,8 @@ fn projection_place(mut r: Registry[(), Ah]) -> Result[(), RegisterError] {
 }
 
 fn faulting_projection(c: Clock, r: Random, balance: u64) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let nc: std.codec.Codec[New] = std.codec.make(code.describe(new_put), code.describe(
         faulting_new_take), code.describe(new_schema), 16u64)
     let old = result.unwrap(store.bind_declaration(mut db, Migrate, old_accounts))

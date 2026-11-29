@@ -23,17 +23,19 @@ fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, t
     net: Net) -> ServingDirectory waits {
     let mut wire = runner.wire_defaults(65536u64)
     wire.n_pool = 4194304
-    let cfg: DirectoryPlace = runner.PlaceConfig(backing: take backing, sizes: store.Overrides(
-        resident_limit: Some(1048576), journal_limit: None, checkpoint_bytes: Some(4194304),
-        pack_bytes: None, group_bytes: Some(65536), group_commits: Some(1), lock_wait_ms: None,
-        cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None,
-        readers: None, limits: None), selection: Reopen, place: code.describe(
-        directory.register_u64_directory_place), n_place: 1048576, on_migrate: None,
-        schema: code.describe(directory.directory_u64_schema), session: wire, max_sessions: 4,
-        proxies: list.new(), n_publisher: 1048576, listen: Tcp(Addr(ip: V4(0x7f000001u32),
-        port: 0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
-        lag_ms: 0, grace_ms: 1000), wire: Some(runner.ingress.binding()), grants: Some(
-        runner.ingress.bind_grants()), triggers: None, idle: None)
+    let cfg: DirectoryPlace = runner.PlaceConfig(backing: take backing, sizes: {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576)
+        supplied_store.checkpoint_bytes = Some(4194304)
+        supplied_store.group_bytes = Some(65536)
+        supplied_store.group_commits = Some(1)
+        take supplied_store
+    }, selection: Reopen, place: code.describe(directory.register_u64_directory_place),
+        n_place: 1048576, on_migrate: None, schema: code.describe(directory.directory_u64_schema),
+        session: wire, max_sessions: 4, proxies: list.new(), n_publisher: 1048576, listen: Tcp(Addr(
+        ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
+        stop: runner.Stop(lag_ms: 0, grace_ms: 1000), wire: Some(runner.ingress.binding()),
+        grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
     let (stop, stopped): (Sender[()], Receiver[()]) = channel.new(1)
     let (handoff, hand): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1)

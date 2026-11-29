@@ -10,7 +10,7 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) 
     (), ()] {
     let mut session_sizes = wire_defaults(65536u64)
     session_sizes.n_pool = 4194304u64
-    PlaceConfig(backing: take disk, sizes: store.derived_sizes(), selection: Reopen,
+    PlaceConfig(backing: take disk, sizes: store.default_settings(), selection: Reopen,
         place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
         proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),
@@ -91,10 +91,14 @@ fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: St
         lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(budget_adopt_auth()))
     let mut config = budget_config(Bucket(take bucket), c, r, tasks, n)
-    config.sizes = store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
-        checkpoint_bytes: Some(65536u64), pack_bytes: Some(65536u64), group_bytes: Some(65536u64),
-        group_commits: None, lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
-        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
+    config.sizes = {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576u64)
+        supplied_store.checkpoint_bytes = Some(65536u64)
+        supplied_store.pack_bytes = Some(65536u64)
+        supplied_store.group_bytes = Some(65536u64)
+        take supplied_store
+    }
     take config
 }
 
@@ -267,10 +271,11 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
     let (disk_sizes, disk_share, disk_total, _, _) = place_store(placing_of(disk), disk, None,
         true) ?=> |problem| start_text(problem)
     let disk_plan = result.unwrap(store.planned(Directory, expected_share, disk.sizes))
-    let planned = store.planned_options(disk_plan)
+    let planned = result.unwrap(store.writer_sizes(store.planned_opening(disk_plan)))
+    let resolved = result.unwrap(store.writer_sizes(disk_sizes))
     if disk_share != expected_share || disk_total != store.planned_bytes(disk_plan) ||
-        disk_sizes.pack_bytes != planned.pack_bytes || disk_sizes.checkpoint_bytes !=
-        planned.checkpoint_bytes || disk_sizes.resident_limit != planned.resident_limit {
+        resolved.pack_bytes != planned.pack_bytes || resolved.checkpoint_bytes !=
+        planned.checkpoint_bytes || resolved.resident_limit != planned.resident_limit {
         return Error("L60: Directory share")
     }
     open_sized_place(take disk)
@@ -304,7 +309,7 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
         take config
     let mut opening = take options
-    opening.create = false
+    opening.settings.create = Some(false)
     opening.expect = Some(id)
     let (take db, _) = open_backing(take backing, opening, tasks, clock,
         random) ?=> |problem| start_text(backing_start_error(take problem))
@@ -356,4 +361,38 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     result.unwrap(std.dir.remove_all(d, leaf))
     let _ = task.cancel_join(take server)
     Ok(())
+}
+
+@test
+fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
+    Result[(), ()] waits {
+    let mut leaf = string.with_capacity(32)
+    let directory = result.unwrap(host.mkdtemp(d, mut leaf))
+    let mut genesis = store.default_settings()
+    genesis.limits = Some(store.small_place_limits())
+    let db = result.unwrap(store.open(tasks, directory, c, r, store.writer_opening(Directory,
+        67108864, genesis)))
+    result.unwrap(store.close(take db))
+    let mut cfg = budget_config(Disk(directory), c, r, tasks, n)
+    let data =
+        b"operator.Settings(store_template: Some(Settings(checkpoint_bytes: Some(1048576), journal_limit: Some(2000000))), stores: Some([(\"orders\", Settings(journal_limit: Some(1376336)))]))"
+    let mut input_limits = recovery_settings_limits()
+    input_limits.collection = 32
+    cfg.sizes = match operator.read_store(data, input_limits, "orders") {
+        Ok(take selected) => take selected,
+        Error(std.data.DataError(reason: Invalid(take reason), ..)) => fail(take reason),
+        Error(std.data.DataError(reason: Limit(take reason), ..)) => fail(take reason),
+    }
+    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg, None,
+        true, true))
+    let opened = result.unwrap(store.open(tasks, directory, c, r, opening))
+    let frame = store.store_limits(opened).frame
+    result.unwrap(store.close(take opened))
+    result.unwrap(host.remove_tree(d, leaf))
+    if frame == 327760 && cfg.sizes.journal_limit == Some(1376336u64) &&
+        cfg.sizes.checkpoint_bytes == Some(1048576u64) {
+        Ok(())
+    } else {
+        Error(())
+    }
 }

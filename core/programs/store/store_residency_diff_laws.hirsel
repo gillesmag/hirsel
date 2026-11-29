@@ -20,7 +20,7 @@ fn residency_diff_schema(mut db: Db, mode: Mode) -> Result[ResidencyDiffFixture,
 fn residency_diff_open(directory: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Db,
     ResidencyDiffFixture), Error] waits {
     let options = l70_open_options(300000000)?
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let fixture = residency_diff_schema(mut db, Migrate)?
     let Committed(_) = run(mut db, Some(1048576u64), copy_env(fixture), fn(mut tx: Tx,
         f: ResidencyDiffFixture) -> Result[(), Error] {
@@ -37,7 +37,7 @@ fn residency_diff_open(directory: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     set_residency(mut db, fixture.rows.id, Tiered)?
     set_residency(mut db, fixture.events.binding.id, Tiered)?
     close(take db)?
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let rebound = residency_diff_schema(mut reopened, Open)?
     Ok((take reopened, take rebound))
 }

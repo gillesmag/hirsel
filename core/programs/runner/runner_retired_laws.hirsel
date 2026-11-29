@@ -12,7 +12,8 @@ fn replace_publication_for_law[G: send, H: shareable + inert + send](mut reg: Re
 }
 
 pub fn law_subs_reset_keeps_diff(c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -73,7 +74,8 @@ fn test_subs_reset_keeps_diff(c: Clock, r: Random) -> Result[(), ()] waits {
 // together, so G1 coalesces them (v2.23): c2 (row 2 = 7) follows in one round at the newest
 // version.
 pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     let empty = store.snapshot(db)
@@ -203,7 +205,8 @@ fn drain_content(from: Receiver[WireEvent], mut versions: List[u64], sub: u32, m
 // channel holds its two contents and is closed (its Joiner is gone), and sub 2 registered
 // nothing. Then c2's round reaches L.
 fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -302,7 +305,8 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
 // retry pass leave session 1's sub and Joiner, and remove session 2's two subs, its Joiner
 // (with its waiting Ended and its mark) and its waiting Told.
 fn retired_state(c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -620,7 +624,8 @@ pub fn law_stale_never_released(c: Clock, r: Random, tasks: Tasks) -> bool waits
 // all four again because the owners still hold their ended entries. Repair waits for session
 // 4's drain token and then owes q1's full image at the base, rows 1 and 2 in one `complete`.
 fn ended_trace(c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -726,7 +731,8 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
 // carries more answers for one owner than the publisher's byte limit holds, and
 // keep_answers' push unwraps the refusal.
 fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -778,7 +784,8 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
 }
 
 fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -899,7 +906,8 @@ fn queued_versions(updates: List[Update], n: u64) -> bool {
 
 @test
 fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] waits {
-    let db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let reg: Registry[(), ()] = registry()
     let base = publisher_base(db, false)
     let initial = match base {

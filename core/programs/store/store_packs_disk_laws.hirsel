@@ -75,7 +75,7 @@ fn check_paged_generation(d: Dir) -> Result[(), Error] waits {
     let base = failure_result_from_rep(manifest.page_retry_base(manifest.new_page_locations(),
         map.new(), holders, all))?
     let installed = manifest.empty_paged_lists()
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     let carried: List[u64] = list.new()
     let cut_plan = plan_page_cut(base, holders, installed, manifest.no_cut_queue(),
         manifest.empty_lineage(), Some(view carried), 1, 512, map.new(), None, mut next_stamp)?
@@ -212,9 +212,9 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     Error] waits {
     check_pack_membership_selection()?
     let directory = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 4096
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let codec = std.codec.of_bytes()
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
     let t = table(mut db, "values", std.codec.key_u64(), codec)?
@@ -302,7 +302,7 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         blob_pack.payload_bytes != 3 * payload {
         return Error(Foreign)
     }
-    let reopened = open(tasks, directory, c, r, options)?
+    let reopened = open_funded(tasks, directory, c, r, options)?
     {
         let disk = disk_state(reopened)
         let known = manifest.pack_locations(disk.packs)
@@ -329,7 +329,7 @@ fn disk_test_relocation_late_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) 
 fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) -> Result[(),
     Error] waits {
     let mut options = journal_crash_options()
-    let original = open(tasks, d, c, r, options)?
+    let original = open_funded(tasks, d, c, r, options)?
     let id = identity(original)
     close(take original)?
     if cutoff != 1024 {
@@ -347,7 +347,7 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     }
     options.create = false
     let codec = std.codec.of_bytes()
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
     let shape_table = table(mut db, "values", std.codec.key_u64(), codec)?
     let mut inline_value: Bytes = list.with_capacity(cutoff - 6)
@@ -408,7 +408,7 @@ fn check_blob_threshold(d: Dir, c: Clock, r: Random, tasks: Tasks, cutoff: u64) 
     if !found {
         return Error(Foreign)
     }
-    let again = open(tasks, d, c, r, options)?
+    let again = open_funded(tasks, d, c, r, options)?
     let held = snapshot(again)
     let sh = view shape_table
     let values_match = get(result.unwrap(reader(again, 0u64)), held, sh, 1)? == Some(clone(

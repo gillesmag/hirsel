@@ -13,7 +13,7 @@ type CsimStep: send {
 }
 
 type CsimPlan: send {
-    options: Options,
+    options: OpenPlan,
     weights: Inline[u64, 16],
     faults: std.sim.world.WriteFaults,
     script_permille: u64,
@@ -126,7 +126,7 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     let checkpoint_bytes: Inline[u64, 3] =[32768, 131072, 1048576]
     let probes: Inline[u64, 4] =[65536, 1, 2, 4]
     let permille: Inline[u64, 3] =[500, 1001, 0]
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.group_commits = Some(group_commits[std.prop.below(mut src, 3)])
     overrides.pack_bytes = Some(pack_bytes[std.prop.below(mut src, 3)])
     overrides.checkpoint_bytes = Some(checkpoint_bytes[std.prop.below(mut src, 3)])
@@ -134,7 +134,7 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     overrides.resident_limit = Some(182375272)
     overrides.writer_pin_bytes = Some(34471936)
     overrides.cache_bytes = Some(52232192)
-    let mut options = result.unwrap(sized_with(Directory, 2147483648, overrides))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = probes[std.prop.below(mut src, 4)]
     options.compact_permille = permille[std.prop.below(mut src, 3)]
     let mut weights: Inline[u64, 16] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

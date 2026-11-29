@@ -45,36 +45,64 @@ pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool wa
     served(c, r, tasks, n, drive_runs_once)
 }
 
-// refusals' store refusal (C3): the store refuses p0's effect commit
-// (resident_limit), so the session gets Refused(Overloaded) in a frame at the publisher's
-// base (V3), the open's version 1, and p0 stays admitted with no reply. p1 is not admitted while p0 is unreplied (STORE-SPEC §1.8, S7):
-// it waits in the FIFO and is Abandoned at its deadline. A re-send of p0 runs it again
-// and is refused again; it is not HistoryUnavailable, which C3 allows only for a replied position.
+// Commit p0 so this stream has a durable predecessor. The Store refuses
+// p1's effect commit at the resident limit. With no p1 reply, p2 waits until
+// its deadline, and retrying p1 executes the same flood again.
 fn drive_store_refusal(take d: Drive) -> () waits {
     let s0 = conn(d, 1u64)
-    ask(s0, d.clock, 0u64, 0u64, k_flood(), u64_arg(FLOOD), LATER)
+    ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(0u64), LATER)
+    let first = frame(s0)
+    want(first.p == 0u64 && ok_value(first.outcome) == Some(3u64),
+        "store_refusal: commit the predecessor")
+    ask(s0, d.clock, 0u64, 1u64, k_flood(), u64_arg(FLOOD), LATER)
     let a = frame(s0)
-    want(is(a.outcome, Refused(Overloaded)) && a.version == 1u64,
-        "store_refusal: p0 refused by the store")
-    ask(s0, d.clock, 0u64, 1u64, k_write(), u64_arg(1u64), 2000000u64)
+    want(a.p == 1u64 && is(a.outcome, Refused(Overloaded)) && a.version == 3u64,
+        "store_refusal: p1 refused by the store")
+    ask(s0, d.clock, 0u64, 2u64, k_write(), u64_arg(1u64), 2000000u64)
     let b = frame(s0)
-    want(b.p == 1u64 && is(b.outcome, Abandoned),
-        "store_refusal: p1 not admitted while p0 is unreplied")
-    ask(s0, d.clock, 0u64, 0u64, k_flood(), u64_arg(FLOOD), LATER)
+    want(b.p == 2u64 && is(b.outcome, Abandoned),
+        "store_refusal: p2 not admitted while p1 is unreplied")
+    ask(s0, d.clock, 0u64, 1u64, k_flood(), u64_arg(FLOOD), LATER)
     let c = frame(s0)
-    want(c.p == 0u64 && is(c.outcome, Refused(Overloaded)),
-        "store_refusal: re-sent p0 runs again, not HistoryUnavailable")
+    want(c.p == 1u64 && is(c.outcome, Refused(Overloaded)),
+        "store_refusal: re-sent p1 runs again, not HistoryUnavailable")
     hang(take s0)
 }
 
 // Each row's resident charge is 62 + 16 (key) + 8 (value) bytes.
-// This exceeds the 32,768-byte resident limit while the draft fits the entry grant.
+// This exceeds the remaining 32,768 bytes while the draft fits the entry grant.
 const FLOOD: u64 = 512u64
 
+fn refusal_schema(mut declaration: store.Declare) -> Result[Hd, store.Error] {
+    let pad = store.declare_table(mut declaration, "padding", std.codec.key_u64(),
+        std.codec.of_bytes())?
+    let _ = store.finish(mut declaration, take pad)?
+    schema(mut declaration)
+}
+
 pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    let mut o = result.unwrap(store.sized(Directory, 2147483648u64))
-    o.resident_limit = 32768u64
-    served_in(c, r, tasks, n, o, drive_store_refusal)
+    let mut settings = store.default_settings()
+    settings.resident_limit = Some(1048576u64)
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
+        settings)))
+    let mut declaration = result.unwrap(store.declare(db, Migrate))
+    let _ = result.unwrap(refusal_schema(mut declaration))
+    let _ = result.unwrap(store.seal(mut db, take declaration))
+    let pad = result.unwrap(store.table(mut db, "padding", std.codec.key_u64(),
+        std.codec.of_bytes()))
+    let len = 1048576u64 - 32768u64 - store.accounts(db).logical - store.resident_row_bytes(8, 4)
+    let seeded = result.unwrap(store.run(mut db, None, (pad, len), fn(mut tx, seed) -> Result[(),
+        store.Error] {
+        let mut data: Bytes = list.with_capacity(seed.1)
+        list.fill(mut data, seed.1, 0u8)
+        store.put(mut tx, seed.0, 0u64, data)
+    }))
+    if let Committed(_) = seeded {} else {
+        return false
+    }
+    let mut token: Bytes = list.new()
+    served_on_with_place(take db, c, tasks, n, r, mut token, 0u64, drive_store_refusal,
+        code.describe(place), code.describe(refusal_schema))
 }
 
 // G1 may coalesce the Releases for the predecessor and its held successor.
@@ -285,7 +313,8 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let mail = result.unwrap(runner.mailbox(1u64))
     let post = runner.post(mail)
     let credential = ingress.credential(r)
-    let db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let d = Drive(head: channel.sender(head), post: channel.sender(post), clock: c, tasks: tasks,
         net: n, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
     let s0 = conn(d, 0u64)
@@ -604,7 +633,8 @@ fn drive_notes(take d: NoteDriver) -> () waits {
 }
 
 pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let hd = result.unwrap(note_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))

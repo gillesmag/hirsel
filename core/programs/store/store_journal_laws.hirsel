@@ -189,10 +189,10 @@ fn journal_test_recovery(d: Dir, c: Clock) -> Result[(), ()] waits {
 // Recovery precedes admission and rotation. The pack account alone is too
 // small after replay; a refused open releases LOCK without publishing a cut.
 pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let table_handle = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let sh = view table_handle
@@ -222,7 +222,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     let end_path = result.unwrap(manifest.disk_path("j-", seq, ".end"))
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, end_path, journal_end_bytes(
         id, seq, 149))))
-    let reopened = result.unwrap(open(tasks, d, c, r, options))
+    let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if pages.holder_heads(reopened.holders)[0].head != 2 || pages.holder_heads(
         reopened.holders)[0].at != wall || reopened.accounting.resident != baseline + 94 ||
         pages.holder_next_node(reopened.holders) <= next_node {
@@ -234,7 +234,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     }
     result.unwrap(close(take reopened))
     options.resident_limit = baseline + 93
-    match open(tasks, d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Full(Resident(cap))) => if cap.requested != baseline + 94 || cap.available !=
             baseline + 93 {
             return false
@@ -242,7 +242,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         _ => return false
     }
     options.resident_limit = baseline + 94
-    let exact = result.unwrap(open(tasks, d, c, r, options))
+    let exact = result.unwrap(open_funded(tasks, d, c, r, options))
     if result.unwrap(get(result.unwrap(reader(exact, 0u64)), snapshot(exact), sh, 7)) != Some(
         70u64) {
         return false
@@ -277,7 +277,7 @@ fn journal_law_await_end(db: Db) -> Result[(), Error] waits {
     }
 }
 
-fn journal_legacy_open(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options) -> Result[Db,
+fn journal_legacy_open(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[Db,
     Error] waits {
     open_directory(tasks, d, c, r, options, JOURNAL_IMMEDIATE_CADENCE)
 }
@@ -455,10 +455,10 @@ fn journal_test_worker(d: Dir, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 // L18c/L21a: commits without an explicit cut survive close and reopen, and
 // close releases LOCK. A subsequent cut retires their live journal segment.
 pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let sh = view t
@@ -484,7 +484,7 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     result.unwrap(close(take db))
-    let mut reopened = result.unwrap(open(tasks, d, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if pages.holder_heads(reopened.holders)[0].head != ci.id.version + 1 || pages.holder_heads(
         reopened.holders)[0].at < ci.at {
         return false
@@ -504,7 +504,7 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     result.unwrap(close(take reopened))
-    let final_db = result.unwrap(open(tasks, d, c, r, options))
+    let final_db = result.unwrap(open_funded(tasks, d, c, r, options))
     if result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh, 7)) != Some(
         70u64) || result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh,
         8)) != Some(80u64) {
@@ -583,9 +583,9 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     DeployError] waits {
     let source = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 1048576
-    let mut db = deploy_result(open(tasks, source, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, source, c, r, options))?
     catalog.restore_fence(mut db.schema, 1)
     deploy_result(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
@@ -600,7 +600,7 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let fork_only = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
         types.copied(attempt))), 0)?
     let exported = export_copy(take fork_only)?
-    let opened = open_export(exported.dir, c, attempt, options)?
+    let opened = open_export_funded(exported.dir, c, attempt, options)?
     if pages.holder_next_branch(opened.db.holders) != 2 || pages.holder_heads(
         opened.db.holders)[1].id != 1 || pages.holder_heads(opened.db.holders)[1].parent != 0 ||
         pages.holder_heads(opened.db.holders)[1].forked_at != 2 || pages.holder_heads(
@@ -641,7 +641,7 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         types.copied(attempt))), 0)?
     let covered_export = export_copy(take cover_copy)?
     for image in[saved_calls.dir, covered_export.dir] {
-        let recovered_image = open_export(image, c, attempt, options)?
+        let recovered_image = open_export_funded(image, c, attempt, options)?
         if pages.holder_next_branch(recovered_image.db.holders) != 2 || pages.holder_heads(
             recovered_image.db.holders)[0].head != 3 || pages.holder_heads(
             recovered_image.db.holders)[1].head != 3 || pages.holder_heads(
@@ -665,9 +665,9 @@ fn journal_test_fork_exports(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 @test
 fn journal_test_fork_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let child = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 1048576
-    let mut db = open(tasks, child, c, r, options)?
+    let mut db = open_funded(tasks, child, c, r, options)?
     law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     reserve_pinned_data(mut db, rows, 100000)
@@ -743,14 +743,14 @@ fn journal_test_fork_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     Error] waits {
     let root = disk_test_directory(d)
     let options = journal_crash_options()
-    let initial = open(tasks, root, c, r, options)?
+    let initial = open_funded(tasks, root, c, r, options)?
     let store = initial.store
     close(take initial)?
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.next_branch = 4294967295
     failure_result_from_rep(manifest.disk_publish_manifest(root, store_key_to_rep(store),
         page_record))?
-    let mut exhausted = open(tasks, root, c, r, options)?
+    let mut exhausted = open_funded(tasks, root, c, r, options)?
     let saved = snapshot(exhausted)
     match fork(mut exhausted, "exhausted", saved) {
         Error(Limit(Ids)) => (),
@@ -759,19 +759,19 @@ fn journal_test_fork_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let seq = file_seq(exhausted)
     close(take exhausted)?
     fork_test_append(root, store, seq, 72, 4294967295, "bad")?
-    match open(tasks, root, c, r, options) {
+    match open_funded(tasks, root, c, r, options) {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => return Error(Foreign),
     }
     let empty_dir = disk_test_directory(d)
-    let mut db = open(tasks, empty_dir, c, r, options)?
+    let mut db = open_funded(tasks, empty_dir, c, r, options)?
     let main = snapshot(db)
     let (empty, receipt) = fork(mut db, "", main)?
     if empty.id != 1 || journal_mark(receipt) != 1 {
         return Error(Foreign)
     }
     close(take db)?
-    let mut again = open(tasks, empty_dir, c, r, options)?
+    let mut again = open_funded(tasks, empty_dir, c, r, options)?
     if option.unwrap(branch(again, "")).id != 1 {
         return Error(Foreign)
     }
@@ -786,7 +786,7 @@ fn journal_test_fork_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         return Error(Foreign)
     }
     close(take again)?
-    let restored = open(tasks, empty_dir, c, r, options)?
+    let restored = open_funded(tasks, empty_dir, c, r, options)?
     if option.unwrap(branch(restored, "")).id != 2 || pages.holder_heads(
         restored.holders)[1].parent != 1 {
         return Error(Foreign)
@@ -800,7 +800,7 @@ fn journal_test_fork_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 fn fork_skipped_id(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let mut options = journal_crash_options()
     options.resident_limit = 447
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut db, rows, 1, 1) {
@@ -820,7 +820,7 @@ fn fork_skipped_id(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
         return Error(Foreign)
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, options)?
+    let mut reopened = open_funded(tasks, d, c, r, options)?
     if option.unwrap(branch(reopened, "beta")).id != 2 || accounts(reopened).logical != 354 || get(
         result.unwrap(reader(reopened, 0u64)), snapshot_of(reopened, beta)?, rows, 1)? != Some(
         2u64) {

@@ -128,9 +128,9 @@ type ExportRead: send {
 
 fn law_export_read(take job: ExportRead) -> Result[Option[DeployError], Capacity] waits {
     let empty: Bytes = list.new()
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     bound bytes job.limit {
-        match open_export(job.d, job.c, empty, options) {
+        match open_export_funded(job.d, job.c, empty, options) {
             Ok(_) => None,
             Error(take problem) => Some(take problem),
         }
@@ -259,12 +259,14 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
         _ => return false,
     }
     result.unwrap(std.file.write(d, "EXPORT", list.slice(fixture, 0, 252)))
-    match open_export(d, c, empty, result.unwrap(sized(Directory, 2147483648u64))) {
+    match open_export_funded(d, c, empty, result.unwrap(bind_settings(Directory, 2147483648u64,
+        default_settings()))) {
         Error(Store(Corrupt(_))) => {},
         _ => return false,
     }
     result.unwrap(std.file.write(d, "EXPORT", fixture))
-    match open_export(d, c, empty, result.unwrap(sized(Directory, 2147483648u64))) {
+    match open_export_funded(d, c, empty, result.unwrap(bind_settings(Directory, 2147483648u64,
+        default_settings()))) {
         Error(Scratch(Corrupt(fault))) => {
             if fault.offset != 252 {
                 return false
@@ -509,7 +511,7 @@ fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows
     let prior = snapshot(db)
     let attempt = install_fixture_bytes(16, 9)
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let mut source = open_export(scratch, c, attempt, disk_crash_options("install"))?
+    let mut source = open_export_funded(scratch, c, attempt, disk_crash_options("install"))?
     let mut staged = deploy_result(rewrite_law_replace_indexed(source, tasks))?
     let rows = deploy_result(catalog_handle(source.db.store, staged.plan.schema.roots.catalog,
         "rewrite", std.codec.key_u64(), codec))?
@@ -570,7 +572,7 @@ fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows
 @test
 fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let mut db = deploy_result(open(tasks, disk_test_directory(d), c, r, disk_crash_options(
+    let mut db = deploy_result(open_funded(tasks, disk_test_directory(d), c, r, disk_crash_options(
         "install")))?
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
     let (rows, due) = deploy_result(rewrite_law_declare(mut db, Migrate))?
@@ -588,7 +590,7 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let prior = snapshot(db)
     let attempt = install_fixture_bytes(16, 7)
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let mut source = open_export(scratch, c, attempt, disk_crash_options("install"))?
+    let mut source = open_export_funded(scratch, c, attempt, disk_crash_options("install"))?
     let exported_rows = deploy_result(catalog_handle(source.db.store, pages.holder_heads(
         source.db.holders)[0].roots.catalog, "rewrite", std.codec.key_u64(), codec))?
     let replaced = deploy_result(stage_export_migration(source, tasks, code.describe(

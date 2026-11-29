@@ -94,8 +94,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) 
     let value: std.codec.Codec[Row] = std.codec.of()
     result.unwrap(stdout.write(out, std.hex.encode(result.unwrap(std.codec.schema(value)))))
     result.unwrap(stdout.write(out, "\n"))
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = phase == "write"
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(phase == "write")
     let mut db = result.unwrap(store.open(tasks, d, c, r, options))
     if phase == "reopen" {
         match store.bind_declaration(mut db, Open, schema) {

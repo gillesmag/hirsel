@@ -1,7 +1,8 @@
 // Measure the whole append transaction on identical parent histories.
 fn fits(children: u64, budget: u64) -> bool waits {
     let (c, _) = provide.clock(0, 100)
-    let mut db = store.memory(c, provide.random(4), result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, provide.random(4), store.writer_opening(Memory,
+        268435456, store.default_settings())))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     result.unwrap(admit(mut db, h, children))
     let owned = take db

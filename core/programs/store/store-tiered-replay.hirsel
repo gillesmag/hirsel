@@ -18,6 +18,7 @@ pub fn journal_replay_manifest(take state: pages.State, page_record: manifest.Pa
     Result[JournalReplay, types.Failure] {
     let restore = tiered_manifest_restore(page_record)
     let mut replay = journal_replay(take state, restore.next_node, restore.limits)?
+    replay.streams_max = page_record.streams_max
     replay.tiered.total = restore.total
     Ok(take replay)
 }

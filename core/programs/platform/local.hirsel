@@ -62,7 +62,7 @@ pub type Refused: send = Unknown | Exists | Full | Busy | Retiring | Denied | Fa
 pub type Config[T: cross]: send {
     root: Dir,
     backing: PlaceBacking,
-    options: store.Options,
+    options: store.Opening,
     factory: Factory[T],
     seed: T,
     max_places: u64,
@@ -109,25 +109,29 @@ const LOCAL_BYTES: u64 = 1048576u64
 const NEXT_ID: u64 = 0u64
 
 type PlaceSizing: cross {
-    sizes: store.Overrides,
+    sizes: store.Settings,
     need: u64,
 }
 
-fn place_sizing(backing: PlaceBacking, options: store.Options) -> PlaceSizing {
-    let mut sizes = store.derived_sizes()
+fn place_sizing(backing: PlaceBacking, input: store.Opening) -> PlaceSizing {
+    let options = result.unwrap(store.writer_sizes(input))
+    let mut sizes: store.Settings = clone(input.settings)
     sizes.resident_limit = Some(options.resident_limit)
     sizes.pack_bytes = Some(options.pack_bytes)
     sizes.group_bytes = Some(int.widen(options.group_bytes))
     // Each Place is a small store (STORE-SPEC §11.1 AP4a): it records the
     // small limits at genesis, so its frame, cut and recovery terms are a
     // few hundred KiB instead of 16 MiB each.
-    sizes.limits = Some(store.small_place_limits())
+    if let None = sizes.limits {
+        sizes.limits = Some(store.small_place_limits())
+    }
     sizes.group_commits = Some(options.group_commits)
-    sizes.lock_wait_ms = Some(options.lock_wait_ms)
     let need = match backing {
         DiskBacking => store.directory_writer_need(sizes),
         BucketBacking(b) => {
-            sizes.checkpoint_bytes = Some(options.checkpoint_bytes)
+            if sizes.checkpoint_bytes == None {
+                sizes.checkpoint_bytes = Some(options.checkpoint_bytes)
+            }
             match store.planned(Bucket(bucket_lane_config(b)), 18446744073709551615u64, sizes) {
                 Ok(plan) => store.planned_bytes(plan),
                 Error(_) => 18446744073709551615u64,
@@ -204,7 +208,7 @@ type Actor {
     // Each session workdir's Dir, narrowed once: a Dir holds its host descriptor until the
     // run ends (core.md, DirOp), so every start, refusal, wake and cold read reuses it.
     workdirs: Map[String, Dir],
-    options: store.Options,
+    options: store.Opening,
     sizing: PlaceSizing,
     max_sessions: u64,
     s: Sessions,
@@ -845,7 +849,7 @@ fn open_sessions(mut db: store.Db) -> Result[(Sessions, platform.Tables), store.
         take tables))
 }
 
-fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: store.Options,
+fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: store.Opening,
     first: platform.Config) -> Result[(platform.Host, Sessions, List[launcher.Request]),
     Refused] waits {
     let _ = std.dir.create_dir(root, "host")

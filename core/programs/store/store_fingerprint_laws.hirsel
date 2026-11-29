@@ -17,7 +17,7 @@ fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     if list_rev == bulk_rev {
         fail("L103(a): the element loop and bulk codec must have different revisions")
     }
-    let mut db = open(tasks, d, c, r, journal_crash_options())?
+    let mut db = open_funded(tasks, d, c, r, journal_crash_options())?
     let key = std.codec.key_u64()
     let mut initial = declare(db, Migrate)?
     let mut rows = declare_table(mut initial, "rows", key, list_codec)?
@@ -33,7 +33,7 @@ fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     }
     durable(mut db, write.ticket)?
     close(take db)?
-    let reopened_db = open(tasks, d, c, r, journal_crash_options())?
+    let reopened_db = open_funded(tasks, d, c, r, journal_crash_options())?
     let modes: Inline[Mode, 2] =[Open, Follower]
     for mode in modes {
         let mut reopened = declare(reopened_db, Open)?

@@ -3,7 +3,8 @@
 pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take attempt: Bytes, take image: Bytes, take fates: fate.Fates, errors: Stderr) -> Result[Ended,
     StartError] waits {
-    let (take options, _, _, _, _) = place_store(placing_of(p), p, Some(errors), true)?
+    let (take options, _, _, _, _) = reserve_place_store(placing_of(p), p, Some(errors), true,
+        true)?
     let n_place = p.n_place
     prepare_placed(take p, take options, n_place, take attempt, take image, take fates)
 }
@@ -11,7 +12,7 @@ pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: Plac
 // The fates arrive as the launch's value-codec bytes; ones that do not decode,
 // or whose entries are unsorted or repeated, refuse the launch.
 fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64, attempt: LaunchBytes, image: LaunchBytes,
+    take options: store.Opening, n_place: u64, attempt: LaunchBytes, image: LaunchBytes,
     held: LaunchBytes) -> Result[Ended, StartError] waits {
     let Some(take fates) = fate.decode(launch_bytes(held)) else {
         return Error(Missing("prepare fates"))
@@ -21,7 +22,7 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceC
 }
 
 fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64, take attempt: Bytes, take image: Bytes,
+    take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
     take fates: fate.Fates) -> Result[Ended, StartError] waits {
     let PlaceConfig(backing: take backing, place: place, on_migrate: on_migrate, schema: schema,
         clock: clock, tasks: tasks, triggers: take config, ..) = take p
@@ -49,7 +50,7 @@ pub type PrepareError: send = Open(OpenError) | Deploy(store.DeployError) | Iden
 
 pub type PrepareConfig[G: send, H: shareable + inert + send] {
     scratch: Dir,
-    options: store.Options,
+    options: store.Opening,
     attempt: Bytes,
     image_digest: Bytes,
     clock: Clock,
@@ -207,10 +208,14 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         Place(problem))
     let ReleaseRecord(release: take release, digest: take image, binding: take binding, ..) =
         take record
+    let mut opening: store.Opening = clone(p.options)
+    opening.settings.limits = Some(store.preparation_limits(source))
+    let sizes = store.writer_sizes(opening) ?=> |short| Open(Store(Full(Allocation(Capacity(
+        requested: short.need, available: short.have)))))
     let target = store.PreparedTarget(describe: take description, release: take release,
-        digest: take image, resident_limit: p.options.resident_limit,
-        pack_bytes: p.options.pack_bytes, checkpoint_bytes: p.options.checkpoint_bytes,
-        journal_limit: p.options.journal_limit, limits: p.options.limits)
+        digest: take image, resident_limit: sizes.resident_limit, pack_bytes: sizes.pack_bytes,
+        checkpoint_bytes: sizes.checkpoint_bytes, journal_limit: sizes.journal_limit,
+        limits: p.options.settings.limits)
     let snapshot = store.staged_snapshot(source, staged)
     let tables = prepare_open_result(declared_triggers(registered, handles, snapshot))?
     let old = prepare_old_entries(source)?

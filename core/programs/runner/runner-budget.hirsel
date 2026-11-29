@@ -224,8 +224,14 @@ fn template_keep(n_place: u64, registered: bool) -> Result[u64, Capacity] {
 }
 
 fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
-    p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Options,
+    p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Opening,
     u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    reserve_place_store(placing, p, report, registered, false)
+}
+
+fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
+    p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool, opening: bool) -> Result[(
+    store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
     let n_place = launch_n_place(p)
     let (claims, rooms) = place_reservations(placing, n_place, p.session) ?=> Full
     let overhead = operate_reservation(p, n_place, claims, rooms) ?=> Full
@@ -246,6 +252,18 @@ fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G
     let Some(share) = int.checked_sub(limit, required) else {
         return Error(Full(Capacity(requested: required, available: limit)))
     }
+    if opening && persistent_backing(p.backing) {
+        if let None = p.sizes.limits {
+            let sim = if let Sim(_) = p.backing {
+                Some(weak_room)
+            } else {
+                None
+            }
+            let (take request, total) = store.unbound_place_grant(kind, share, p.sizes,
+                sim) ?=> Full
+            return Ok((take request, share, total, None, (claims, rooms)))
+        }
+    }
     let plan = match store.planned(kind, share, p.sizes) {
         Ok(take store_plan) => take store_plan,
         Error(short) => {
@@ -263,7 +281,7 @@ fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G
     } else {
         store.planned_bytes(plan)
     }
-    Ok((store.planned_options(plan), share, head_store, store.planned_capture(plan), (claims,
+    Ok((store.planned_opening(plan), share, head_store, store.planned_capture(plan), (claims,
         rooms)))
 }
 

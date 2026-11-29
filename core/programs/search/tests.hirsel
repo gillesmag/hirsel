@@ -25,7 +25,8 @@ fn doc_terms(_id: u64, row: Doc) -> Result[search.Terms, Capacity] {
 
 fn open_docs(clock: Clock, random: Random, take stop_words: List[String]) -> (store.Db, Docs,
     search.Text[u64, Doc]) waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let doc_codec: std.codec.Codec[Doc] = std.codec.of()
     let mut decl = result.unwrap(store.declare_table(mut d, "docs", std.codec.key_u64(), doc_codec))
@@ -202,7 +203,7 @@ fn read_only_search_form_b_law(d: Dir, clock: Clock, random: Random, tasks: Task
     let mut name = string.with_capacity(64)
     string.push(mut name, "search-read-only-")
     let directory = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = store.open(tasks, directory, clock, random, options)?
     let (docs, text, _) = store.bind_declaration(mut db, Migrate, disk_search_schema)?
     for batch in 0u64 .. PROJECTED_DOCS / 128 {

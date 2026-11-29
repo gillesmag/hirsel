@@ -114,8 +114,8 @@ fn deliver_counter(mut source: CounterSource, take request: (Socket, u64)) waits
 fn place_writer(take job: PlaceJob) waits {
     let PlaceJob(dir: dir, clock: clock, random: random, tasks: tasks, listener: take listener,
         ready: take ready, err: err) = take job
-    let mut db = result.unwrap(store.open(tasks, dir, clock, random, result.unwrap(store.sized(
-        Directory, 2147483648u64))))
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
+        2147483648u64, store.default_settings())))
     let codec: std.codec.Codec[u64] = std.codec.of()
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let counter = result.unwrap(store.declare_table(mut declaration, "counter", std.codec.key_u64(),

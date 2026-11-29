@@ -33,7 +33,7 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
     let mut restored2_name = string.with_capacity(64u64)
     string.push(mut restored2_name, "runner-backup-restored2-")
     let restored2_dir = result.unwrap(host.mkdtemp(d, mut restored2_name))
-    let opts = result.unwrap(store.sized(Directory, 268435456u64))
+    let opts = store.writer_opening(Directory, 268435456u64, store.default_settings())
     let mut db = store.open(tasks, store_dir, c, r, opts)?
     let mut schema = store.declare(db, Migrate)?
     let decl = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?

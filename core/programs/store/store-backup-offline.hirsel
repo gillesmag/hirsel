@@ -55,10 +55,24 @@ pub fn backup_offline(take p: PreparedBackup, take attempt: Bytes) -> Result[Opt
 }
 
 pub fn backup_with_writer(tasks: Tasks, from: Dir, target: Dir, c: Clock, r: Random,
-    take given: Options, take attempt: Bytes) -> Result[ExportStamp, DeployError] waits {
+    take given: Opening, take attempt: Bytes) -> Result[ExportStamp, DeployError] waits {
+    let mut options = take given
+    options.settings.create = Some(false)
+    let db = deploy_result(open(tasks, from, c, r, options))?
+    finish_writer_backup(take db, target, take attempt)
+}
+
+fn backup_with_writer_funded(tasks: Tasks, from: Dir, target: Dir, c: Clock, r: Random,
+    take given: OpenPlan, take attempt: Bytes) -> Result[ExportStamp, DeployError] waits {
     let mut options = take given
     options.create = false
-    let mut db = deploy_result(open(tasks, from, c, r, options))?
+    let db = deploy_result(open_funded(tasks, from, c, r, options))?
+    finish_writer_backup(take db, target, take attempt)
+}
+
+fn finish_writer_backup(take opened: Db, target: Dir, take attempt: Bytes) -> Result[ExportStamp,
+    DeployError] waits {
+    let mut db = take opened
     let kept: Bytes = clone(attempt)
     let outcome = match begin_backup(mut db, target, take attempt) {
         Ok(take job) => {

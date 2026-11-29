@@ -15,10 +15,10 @@ fn test_restore_parallel_corrupted_last(d: Dir, c: Clock, r: Random, tasks: Task
 const RESTORE_LAW_PREFIX: String = "parallel-restore/"
 
 fn restore_parallel_fixture(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(
-    RestorePoint, Options, List[String]), Error] waits {
+    RestorePoint, OpenPlan, List[String]), Error] waits {
     let src = disk_test_directory(d)
     let opts = l96_tiered_options(182375272, 65536, 500)?
-    let mut db = open(tasks, src, sim.time, r, opts)?
+    let mut db = open_funded(tasks, src, sim.time, r, opts)?
     let parent = db.store
     let rows = archive_hold_table(mut db)?
     for i in 0u64 .. 12 {
@@ -122,8 +122,8 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
     let dest = disk_test_directory(d)
     let client = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 34814,
         RESTORE_LAW_PREFIX, 8))?
-    let restored = restore_from_archive(tasks, take client, point.token.parent, dest, sim.time, r,
-        opts, Boundary(point.token),[81; 16], DF_OP_MS)
+    let restored = restore_from_archive_funded(tasks, take client, point.token.parent, dest,
+        sim.time, r, opts, Boundary(point.token),[81; 16], DF_OP_MS)
     let report = bucket_law_report(take sim)
     let mut earlier_applied = false
     let mut held_applied = false
@@ -162,7 +162,7 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
         fail("restore did not stay within four pack slots and their range budget")
     }
     let child = (take restored)?
-    let mut reopened = deploy_result(open(tasks, dest, c, r, opts))?
+    let mut reopened = deploy_result(open_funded(tasks, dest, c, r, opts))?
     if reopened.store != child.child || version(snapshot(reopened)) != point.main_version {
         fail("parallel restore published a different Store")
     }
@@ -201,13 +201,13 @@ type ParallelRestoreCall: send {
     point: RestorePoint,
     dest: Dir,
     random: Random,
-    opts: Options
+    opts: OpenPlan
 }
 
 fn restore_parallel_call(take job: ParallelRestoreCall) -> Result[Restored, DeployError] waits {
     let client = deploy_result(df_client_host(job.endpoint, job.time, job.tasks, "spare.test",
         34815, RESTORE_LAW_PREFIX, 8))?
-    restore_from_archive(job.tasks, take client, job.point.token.parent, job.dest, job.time,
+    restore_from_archive_funded(job.tasks, take client, job.point.token.parent, job.dest, job.time,
         job.random, job.opts, Boundary(job.point.token),[82; 16], DF_OP_MS)
 }
 

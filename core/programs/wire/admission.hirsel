@@ -252,13 +252,13 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
             return fault_listener(n, c, tasks, out, true)
         }
     }
-    let mut options = result.unwrap(store.sized(Memory, 1074790400u64))
+    let mut options = store.writer_opening(Memory, 1074790400u64, store.default_settings())
     if let Some(mode) = args.get(a, 0u64) {
         if mode == "welcome_samples_store_stream_time" {
-            options.stream_retention_ms = 721000u64
+            options.settings.stream_retention_ms = Some(721000u64)
         }
     }
-    let mut db = store.memory(c, random, options)
+    let mut db = result.unwrap(store.memory(c, random, options))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))

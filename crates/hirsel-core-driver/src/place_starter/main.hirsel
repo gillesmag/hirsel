@@ -123,7 +123,7 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         let mut session = runner.wire_defaults(65536u64)
         session.site = Some(std.wsock.Site(dir: web, find: asset))
         session.n_granted = blobs.job_bytes()
-        let config = runner.PlaceConfig(backing: Disk(directory), sizes: store.derived_sizes(),
+        let config = runner.PlaceConfig(backing: Disk(directory), sizes: store.default_settings(),
             selection: take selected, place: code.describe(register), n_place: PLACE_BYTES,
             on_migrate: None, schema: code.describe(schema), session: take session,
             max_sessions: 8u64, proxies: list.new(), n_publisher: 8388608u64, listen: Tcp(Addr(

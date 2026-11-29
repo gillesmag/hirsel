@@ -31,12 +31,12 @@ fn sim_release_client(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, rnd
         lane, due))
 }
 
-fn sim_release_options() -> store.Options {
+fn sim_release_options() -> store.Opening {
     let lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut opts = result.unwrap(store.sized(Bucket(lane), 134217728u64))
-    opts.group_commits = 1
-    opts.group_bytes = 65536
-    opts.head_poll_ms = 600000
+    let mut opts = store.writer_opening(Bucket(lane), 134217728u64, store.default_settings())
+    opts.settings.group_commits = Some(1)
+    opts.settings.group_bytes = Some(65536)
+    opts.settings.head_poll_ms = Some(600000)
     take opts
 }
 
@@ -66,10 +66,15 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
     let mut config = budget_config(Sim(take backing), time, rnd, tasks, std.sim.s3.endpoint_network(
         endpoint))
-    config.sizes = store.Overrides(resident_limit: Some(1048576), journal_limit: None,
-        checkpoint_bytes: Some(65536), pack_bytes: Some(65536), group_bytes: Some(65536),
-        group_commits: Some(1), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
-        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
+    config.sizes = {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576)
+        supplied_store.checkpoint_bytes = Some(65536)
+        supplied_store.pack_bytes = Some(65536)
+        supplied_store.group_bytes = Some(65536)
+        supplied_store.group_commits = Some(1)
+        take supplied_store
+    }
     let (take sized, _, _, capture, _) = result.unwrap(place_store(placing_of(config), config, None,
         true))
     if let None = capture {
@@ -77,7 +82,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     }
     let PlaceConfig(backing: take selected, ..) = take config
     let mut options = take sized
-    options.head_poll_ms = 600000
+    options.settings.head_poll_ms = Some(600000)
     let started = open_backing(take selected, options, tasks, time, rnd)
     let (take opened, _) = match take started {
         Ok(take value) => take value,
@@ -216,7 +221,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let authority = store.sim_authority(take next_client, sim_release_levels(), store.level_sync(
         mut world)?, 30000)
     let mut reopened_options = sim_release_options()
-    reopened_options.create = false
+    reopened_options.settings.create = Some(false)
     reopened_options.claim_auth = Some(budget_adopt_auth())
     let mut reopened = store.open_authority(tasks, take authority, time, rnd,
         reopened_options) ?=> |store.Refusal(error: take problem, ..)| take problem

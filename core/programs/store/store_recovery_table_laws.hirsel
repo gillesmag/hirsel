@@ -170,8 +170,8 @@ fn table_write_cell(d: Dir, id: StoreId, first: u64, cell: TableCell) waits {
 // MANIFEST's first_live.
 fn table_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (Dir, StoreId, u64) waits {
     let dir = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let genesis = result.unwrap(open(tasks, dir, c, r, options))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let genesis = result.unwrap(open_funded(tasks, dir, c, r, options))
     let id = identity(genesis)
     result.unwrap(close(take genesis))
     let (_, _, take page) = result.unwrap(capture.read_only_manifest(dir))
@@ -257,9 +257,9 @@ fn table_owner_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, cell: TableCel
     String) waits {
     let (dir, id, first) = table_store(d, c, r, tasks)
     table_write_cell(dir, id, first, cell)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.create = false
-    let seen = match open(tasks, dir, c, r, options) {
+    let seen = match open_funded(tasks, dir, c, r, options) {
         Ok(take db) => {
             let head = pages.holder_heads(db.holders)[0].head
             result.unwrap(close(take db))

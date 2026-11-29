@@ -28,7 +28,8 @@ fn sim_directory_no_dual_holders_across_suspend(tasks: Tasks, random: Random) ->
     // Suspend Holder A for 1,200 ms across [100ms, 1300ms): its mono_ns freezes, while its boot_ns keeps advancing!
     std.sim.world.pause_at(mut clocks, idx_a, 100 * ms, 1300 * ms)
     // Open a real durable Directory[u64] Place backed by store.Db.
-    let mut db = store.memory(clk_dir, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db = result.unwrap(store.memory(clk_dir, random, store.writer_opening(Memory,
+        16777216u64, store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let handles = result.unwrap(lease_directory.declare_directory(mut decl, "rooms_p0",
         std.codec.key_u64()))
@@ -189,7 +190,8 @@ fn sim_directory_takeover_waits_w(tasks: Tasks, random: Random) -> Result[(), ()
     let (_, clk_b) = std.sim.world.drifting(mut clocks, 20000 * ms, 0, 0)
     // Even if replacement D2 pauses briefly during quarantine, D2's boot_ns still advances accurately.
     std.sim.world.pause_at(mut clocks, idx_d2, 2000 * ms, 4000 * ms)
-    let mut db = store.memory(clk_d1, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db = result.unwrap(store.memory(clk_d1, random, store.writer_opening(Memory,
+        16777216u64, store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let handles = result.unwrap(lease_directory.declare_directory(mut decl, "sfu_p1",
         std.codec.key_u64()))

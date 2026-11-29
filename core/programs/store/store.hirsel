@@ -329,26 +329,33 @@ fn call_info(id: StoreId, b: u32, v: u64, wall: u64, previous: u64) -> CallInfo 
     }, seed: splitmix64(splitmix64(splitmix64(splitmix64(id.hi) ^ id.lo) ^ int.widen(b)) ^ v))
 }
 
-pub fn memory(c: Clock, r: Random, o: Options) -> Db {
+pub fn memory(c: Clock, r: Random, input: Opening) -> Result[Db, Error] {
+    if let Memory = input.kind {
+        let plan = resolve_opening(input, input.settings)?
+        return Ok(memory_funded(c, r, plan))
+    }
+    Error(Unsupported(0))
+}
+
+fn memory_funded(c: Clock, r: Random, o: OpenPlan) -> Db {
     memory_at(c, store_key_from_rep(types.make_id(r)), o)
 }
 
-fn memory_at(c: Clock, id: StoreId, o: Options) -> Db {
+fn memory_at(c: Clock, id: StoreId, o: OpenPlan) -> Db {
     let mut db = empty_db(c, id, o)
     pages.init_main(mut db.holders)
     take db
 }
 
-fn empty_db(c: Clock, id: StoreId, o: Options) -> Db {
-    Db(directory_default: history.size_or(directory_default(o.resident_limit),
+fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
+    Db(directory_default: history.size_or(directory_grant(o.resident_limit, o.head_directory_bytes),
         18446744073709551615u64), store: id, pager: pager.pager_state(o.writer_pin_bytes),
         indexes: indexes.empty_index_owner(), schema: catalog.schema_state(0, 1),
         skip_test_teardown: false, disk: None, clock: c, holders: pages.empty_holders(),
         followers: list.new(), limits: limits_from_rep(types.named_limits(optional_limits_to_rep(
         o.limits))), frame_seq: 0, accounting: txn.new_accounting(o.resident_limit),
         call_streams: txn.new_call_streams(o.stream_retention_ms, o.streams_per_caller_max,
-        history.size_or(o.streams_max, o.resident_limit / DEFAULT_STREAM_RESIDENT_BYTES)),
-        attention_seq: 0, projectors: list.new())
+        genesis_stream_limit(o)), attention_seq: 0, projectors: list.new())
 }
 
 pub fn fence_level(db: Db) -> u32 {
@@ -939,7 +946,7 @@ pub type Stored {
 }
 
 fn test_db(c: Clock, cap: u64) -> Db {
-    let mut opts = result.unwrap(sized(Memory, 1074790400u64))
+    let mut opts = result.unwrap(bind_settings(Memory, 1074790400u64, default_settings()))
     opts.resident_limit = cap
     memory_at(c, StoreId(hi: 1, lo: 2), opts)
 }
@@ -1529,7 +1536,7 @@ fn healthy(db: Db) -> Result[(), Error] {
 
 // S3 makes the disk opener public with its journal and final durability path.
 /// Opens a Directory store. An object store opens with `open_authority`.
-pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options) -> Result[Db,
+fn open_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[Db,
     Error] waits {
     open_directory(tasks, d, c, r, options, journal.DIRECTORY_JOURNAL_CADENCE)
 }

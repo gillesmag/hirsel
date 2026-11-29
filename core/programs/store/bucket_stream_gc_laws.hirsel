@@ -30,8 +30,8 @@ fn stream_gc_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots
 fn stream_gc_make_place(s: BucketSim, tasks: Tasks, r: Random, seed: u64, place_prefix: String) ->
     Result[(), Error] waits {
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
-    let mut made = open_authority(tasks, object_authority(take client, "bucket", GC_OP_MS), s.time,
-        r, stream_unhold_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut made = open_authority_funded(tasks, object_authority(take client, "bucket", GC_OP_MS),
+        s.time, r, stream_unhold_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)
 }
@@ -41,8 +41,8 @@ fn stream_gc_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut service: J
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
-    Ok(open_authority(tasks, take attached, s.time, r, stream_unhold_options(false)) ?=> |Refusal(
-        error: take problem, ..)| take problem)
+    Ok(open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(
+        false)) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 type GcClaimant: send {
@@ -61,7 +61,7 @@ fn stream_gc_claim_task(take job: GcClaimant) -> Result[u64, Error] waits {
         place_prefix: take place_prefix, expect_rows) = take job
     let client = stream_endpoint_client(endpoint, clock, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
-    let mut db = open_authority(tasks, take attached, clock, r, stream_unhold_options(
+    let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     let got = bucket_law_rows(mut db)?
     close(take db)?

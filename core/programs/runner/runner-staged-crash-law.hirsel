@@ -111,10 +111,10 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         staged_crash_client(n, argv, staged)
         return Ok(())
     }
-    let mut settings = result.unwrap(store.sized(Directory, 48 * 1048576u64))
-    settings.create = phase == "init"
-    settings.group_commits = 1
-    settings.group_bytes = 65536
+    let mut settings = store.writer_opening(Directory, 48 * 1048576u64, store.default_settings())
+    settings.settings.create = Some(phase == "init")
+    settings.settings.group_commits = Some(1)
+    settings.settings.group_bytes = Some(65536)
     let mut db = result.unwrap(store.open(tasks, d, c, r, take settings))
     if phase == "init" {
         let mut schema = result.unwrap(store.declare(db, Migrate))

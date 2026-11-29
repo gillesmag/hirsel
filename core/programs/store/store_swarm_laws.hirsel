@@ -1,5 +1,5 @@
 type StoreSwarm: send {
-    options: Options,
+    options: OpenPlan,
     weights: Inline[u64, 16],
     ttl_every: u64,
     faults: std.sim.world.WriteFaults
@@ -48,7 +48,7 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     let checkpoint_bytes: Inline[u64, 3] =[32768, 131072, 1048576]
     let pin_extra = 1048576 * std.prop.below(mut src, 5)
     let cache_extra = 1048576 * std.prop.below(mut src, 5)
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.group_commits = Some(group_commits[std.prop.below(mut src, 3)])
     overrides.group_bytes = Some(group_bytes[std.prop.below(mut src, 3)])
     overrides.pack_bytes = Some(pack_bytes[std.prop.below(mut src, 3)])
@@ -58,7 +58,7 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     overrides.resident_limit = Some(182375272 + pin_extra + cache_extra)
     overrides.writer_pin_bytes = Some(34471936 + pin_extra)
     overrides.cache_bytes = Some(52232192 + pin_extra + cache_extra)
-    let mut options = result.unwrap(sized_with(Directory, 2147483648, overrides))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 4
     options.compact_permille = 1001
     let mut weights: Inline[u64, 16] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

@@ -75,7 +75,7 @@ fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrig
             if child == origin.parent {
                 return Error(Foreign)
             }
-            let mut fence = manifest.page_manifest_empty(types.named_limits(None))
+            let mut fence = manifest.page_manifest_empty(types.named_limits(None), 0)
             fence.origin = Some(origin)
             let data = failure_result_from_rep(manifest.disk_page_manifest_bytes(child, fence))?
             let (result_put, _) = std.object.store_if_retry(mut dst, RESTORE_RESERVATION, Absent,

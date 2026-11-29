@@ -5,12 +5,12 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     options.resident_limit = 134217728
     options.checkpoint_bytes = 4096
     options.journal_limit = 16781392
-    let mut first = open(tasks, d, c, r, options)?
+    let mut first = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     close(take first)?
     options.create = false
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let initial_generation = db.accounting.checkpointed
     let initial_segment = file_seq(db)
     let start = run(mut db, None, rows, fn(mut tx, call_env) -> Result[(), Error] {
@@ -92,7 +92,7 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         return Error(Foreign)
     }
     close(take db)?
-    let mut recovered = open(tasks, d, c, r, options)?
+    let mut recovered = open_funded(tasks, d, c, r, options)?
     if accounts(recovered).journal != 16781392 || queue_accounting(disk_state(
         recovered)).since_cut != 0 || version(snapshot(recovered)) != previous_head {
         return Error(Foreign)
@@ -133,12 +133,12 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     options.resident_limit = 134217728
     options.checkpoint_bytes = 4096
     options.journal_limit = 16781392
-    let mut created = result.unwrap(open(tasks, directory, c, r, options))
+    let mut created = result.unwrap(open_funded(tasks, directory, c, r, options))
     result.unwrap(law_table(mut created, "rows", std.codec.key_u64(), std.codec.of_bytes()))
     let rows = result.unwrap(table(mut created, "rows", std.codec.key_u64(), std.codec.of_bytes()))
     result.unwrap(close(take created))
     options.create = false
-    let mut db = result.unwrap(open(tasks, directory, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, directory, c, r, options))
     let first_stream = law_stream_bytes(b"stream01", keyed_time(db))
     let other_stream = law_stream_bytes(b"stream02", keyed_time(db))
     let digest = digest_for("call")
@@ -249,7 +249,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
 // The next open sees one exact commit prefix, whether handoff had drained.
 pub fn journal_law_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let options = journal_crash_options()
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     if !typed_put(mut db, t, 7, 70) {
@@ -257,7 +257,7 @@ pub fn journal_law_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     }
     let sh = view t
     let _ = take db
-    let reopened = result.unwrap(open(tasks, d, c, r, options))
+    let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if pages.holder_heads(reopened.holders)[0].head != 1 && pages.holder_heads(
         reopened.holders)[0].head != 2 {
         return false
@@ -560,7 +560,7 @@ fn refused_reply(mut db: Db) -> bool waits {
 pub fn law_refused_reply(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut journal = result.unwrap(open(tasks, disk_test_directory(d), c, r, options))
+    let mut journal = result.unwrap(open_funded(tasks, disk_test_directory(d), c, r, options))
     result.unwrap(law_table(mut journal, "rows", std.codec.key_u64(), std.codec.of_bytes()))
     let frame = refused_reply(mut journal)
     result.unwrap(close(take journal))
@@ -721,7 +721,7 @@ fn disk_window_read(d: Dir, c: Clock, r: Random, tasks: Tasks, issued: u64, ackn
     poisoned: bool) -> Result[(), Error] waits {
     let mut options = disk_crash_options("window")
     options.create = false
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     trust_store(mut db)?
     let t = table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes())?
     let captured = snapshot(db)
@@ -773,7 +773,7 @@ fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
     phase: String, poisoned: bool) -> Result[(), Exit] waits {
     let mut options = disk_crash_options("window")
     if phase == "init" {
-        let mut db = open(tasks, d, c, r, options) ?=> |_| Exit(status: 71)
+        let mut db = open_funded(tasks, d, c, r, options) ?=> |_| Exit(status: 71)
         let _ = law_table(mut db, "window", std.codec.key_u64(), std.codec.of_bytes()) ?=> |_| Exit(
             status: 71)
         close(take db) ?=> |_| Exit(status: 71)
@@ -781,7 +781,7 @@ fn disk_window_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
     }
     if phase == "write" {
         options.create = false
-        let mut db = match open(tasks, d, c, r, options) {
+        let mut db = match open_funded(tasks, d, c, r, options) {
             Ok(take opened) => take opened,
             Error(Io(_)) => return Ok(()),
             Error(_) => return Error(Exit(status: 72)),
@@ -833,12 +833,12 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     options.resident_limit = 134217728
     options.checkpoint_bytes = 4096
     options.journal_limit = 16781392
-    let mut first = open(tasks, dir, c, r, options)?
+    let mut first = open_funded(tasks, dir, c, r, options)?
     let _ = law_table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut first, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     close(take first)?
     options.create = false
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx, call_env) -> Result[(), Error] {
         let mut body: Bytes = list.with_capacity(4023)
         list.fill(mut body, 4023, 7u8)
@@ -883,8 +883,8 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
         sim.time, tasks, "s3.test", 1, true, 0)?
     let mut b_opts = bucket_order_options(true)
     b_opts.checkpoint_entries = 1
-    let mut bdb = open_authority(tasks, object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
-        sim.time, r, b_opts) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut bdb = open_authority_funded(tasks, object_authority(take client, "bucket",
+        BUCKET_LAW_OP_MS), sim.time, r, b_opts) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let brows = table(mut bdb, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let b_gen_0 = bdb.accounting.checkpointed

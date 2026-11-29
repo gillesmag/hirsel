@@ -218,8 +218,8 @@ pub fn history_claim_packet(mut raw: Bytes, head: HistoryHead) -> Result[(), typ
 }
 
 pub fn history_manifest_packet(mut raw: Bytes, id: types.StoreKey, kind: u8,
-    limits: types.LimitsRep) -> Result[pages.HistoryRef, types.Failure] {
-    raw = manifest.disk_page_manifest_bytes(id, manifest.page_manifest_empty(limits))?
+    limits: types.LimitsRep, streams_max: u64) -> Result[pages.HistoryRef, types.Failure] {
+    raw = manifest.disk_page_manifest_bytes(id, manifest.page_manifest_empty(limits, streams_max))?
     let ctx = format.DiskContext(store: id, role: 1, seq: 1)
     let mut header: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
     types.capacity(format.history_append_header(mut header, ctx, 1, kind))?
@@ -277,9 +277,9 @@ pub fn history_check_conditions(mut client: std.object.Client, key: String, mut 
 
 pub fn history_publish_genesis(mut client: std.object.Client, id: types.StoreKey,
     holder: types.StoreKey, kind: u8, authority: Bytes, mut buffers: HistoryBuffers, deadline: u64,
-    limits: types.LimitsRep, take attach: Option[format.Attach]) -> Result[HistoryRegister,
-    types.Failure] waits {
-    let manifest = history_manifest_packet(mut buffers.packet, id, kind, limits)?
+    limits: types.LimitsRep, streams_max: u64, take attach: Option[format.Attach]) -> Result[
+    HistoryRegister, types.Failure] waits {
+    let manifest = history_manifest_packet(mut buffers.packet, id, kind, limits, streams_max)?
     history_create(mut client, history_key("m-", manifest), mut buffers.packet, mut buffers.compare,
         deadline)?
     let locator = HistoryLocateRoot(depth: 0, rows: list.new())

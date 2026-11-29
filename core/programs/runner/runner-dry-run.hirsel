@@ -22,7 +22,7 @@ fn operates(op: StoreOp) -> bool {
 }
 
 fn run_store_op[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
+    take options: store.Opening, n_place: u64, op: StoreOp) -> Result[Ended, StartError] waits {
     match op {
         Serving => Error(Missing("a store operation")),
         DryRun => operate_dry_run(p, take options, n_place),
@@ -80,7 +80,7 @@ fn push_operator_refusal(mut line: String, refusal: OperatorRefusal) {
 }
 
 fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
     let dir = match p.backing {
         Disk(d) => d,
         Temp(d) => d,
@@ -88,9 +88,10 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     }
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
     let mut opening = take options
-    opening.create = false
-    let mut text = dry_run_sizes(opening)
+    opening.settings.create = Some(false)
     let db = store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem))
+    opening.settings.limits = Some(store.store_limits(db))
+    let mut text = dry_run_sizes(opening)
     let previewed = store.preview_migration(db, p.tasks, p.on_migrate, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
     let migration = previewed ?=> |problem| Open(Migrate(problem))
@@ -163,7 +164,8 @@ fn dry_run_collection(mut text: String, item: store.DeclaredCollection) {
     string.push(mut text, item.name)
 }
 
-fn dry_run_sizes(options: store.Options) -> String {
+fn dry_run_sizes(input: store.Opening) -> String {
+    let options = result.unwrap(store.writer_sizes(input))
     let mut text = string.from("store sizes")
     dry_run_size(mut text, "resident_limit", options.resident_limit)
     dry_run_size(mut text, "journal_limit", options.journal_limit)
@@ -192,7 +194,7 @@ fn dry_run_size(mut text: String, name: String, count: u64) {
 // its own extractors and each index the walk could not check, then a summary.
 // Any change, fault or finding ends it Unverified, a nonzero exit.
 fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let found = store.verify_release(mut db, p.schema) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
@@ -252,7 +254,7 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
 // (Open; a changed revision refuses), walks every index it binds in Repair
 // mode and builds every Backfilling index to the end.
 fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64) -> Result[Ended, StartError] waits {
+    take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
     let mut db = open_operator_store(p, take options, n_place)?
     let _ = store.bind_declaration(mut db, Open, code.callable(p.schema)) ?=> |problem| Open(Store(
         problem))
@@ -284,7 +286,7 @@ fn operate_store_repair[G: send, H: shareable + inert + send, S: send](p: PlaceC
 }
 
 fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
-    take options: store.Options, n_place: u64) -> Result[store.Db, StartError] waits {
+    take options: store.Opening, n_place: u64) -> Result[store.Db, StartError] waits {
     let dir = match p.backing {
         Disk(d) => d,
         Temp(d) => d,
@@ -292,6 +294,6 @@ fn open_operator_store[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     }
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
     let mut opening = take options
-    opening.create = false
+    opening.settings.create = Some(false)
     Ok(store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem)))
 }

@@ -132,10 +132,7 @@ fn backup(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
 
 fn backup_writer(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, take attempt: Bytes,
     out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    let options = match store.sized(Directory, 2147483648u64) {
-        Ok(take sized) => take sized,
-        Error(_) => return refused(err, "Full"),
-    }
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     match store.backup_with_writer(tasks, from, to, c, r, take options, take attempt) {
         Ok(take stamp) => finished(out, "backup", stamp),
         Error(Store(Held)) => held_writer(err),

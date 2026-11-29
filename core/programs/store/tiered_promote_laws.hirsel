@@ -179,7 +179,8 @@ fn l88_assert_current_pin(mut db: Db, name: String, captured: Snapshot,
 
 @test
 fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] waits {
-    let mut db = memory_at(c, StoreId(hi: 3, lo: 4), result.unwrap(sized(Memory, 1074790400u64)))
+    let mut db = memory_at(c, StoreId(hi: 3, lo: 4), result.unwrap(bind_settings(Memory,
+        1074790400u64, default_settings())))
     let old = std.page.PagePtr(pack: 7, offset: 72, len: 128, checksum: 19, stamp: 40)
     let current_location = std.page.PagePtr(pack: 11, offset: 72, len: 128, checksum: 19, stamp: 40)
     let mut draw = 80u64
@@ -238,7 +239,7 @@ fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] wa
 fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let floor = 182375272u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, rows.id, Tiered)?
@@ -255,7 +256,7 @@ fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: T
         fail("L88: initial puts into empty Tiered table must commit")
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if let None = pages.holder_heads(reopened.holders)[0u64].roots.collections.replay {
         fail("L88: reopen must carry a replay overlay over the empty Tiered base")
     }
@@ -295,7 +296,7 @@ fn test_l88_pin_overlaid_empty_tiered_base(d: Dir, c: Clock, r: Random, tasks: T
         drop(take pinned_snap)
         if round == 0 {
             close(take reopened)?
-            reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+            reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
         }
     }
     close(take reopened)

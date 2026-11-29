@@ -36,8 +36,8 @@ type StHit {
 
 type StTrial = Early | Late | Elsewhere | Hit(std.sim.world.Receipt, std.sim.fs.Fs)
 
-fn st_options(group_bytes: Option[u64]) -> Options {
-    let mut o = derived_sizes()
+fn st_options(group_bytes: Option[u64]) -> OpenPlan {
+    let mut o = default_settings()
     o.group_commits = Some(1)
     o.group_bytes = group_bytes
     o.pack_bytes = Some(65536)
@@ -45,7 +45,7 @@ fn st_options(group_bytes: Option[u64]) -> Options {
     o.resident_limit = Some(182375272)
     o.writer_pin_bytes = Some(34471936)
     o.cache_bytes = Some(52232192)
-    result.unwrap(sized_with(Directory, 2147483648, o))
+    result.unwrap(bind_settings(Directory, 2147483648, o))
 }
 
 // `width` rows of 808 bytes each (csim_value band 2), keys from 0.
@@ -89,13 +89,13 @@ fn st_text(what: String, e: Error) -> String {
 // The image before the torn commit and the world it holds: two small rows
 // on main, then by shape a pin or a fork of that state and one more row on
 // main, every step acknowledged durable and the Db closed cleanly.
-fn st_prefix(tasks: Tasks, c: Clock, r: Random, options: Options, shape: u64) -> Result[(
+fn st_prefix(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, shape: u64) -> Result[(
     std.sim.fs.Fs, Table[u64, Bytes], CsimWorld), String] waits {
     let (d, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), CSIM_ROOM)
     host.mkdir(d, "s") ?=> |_| "sector tear: setup mkdir failed"
     host.sync_dir(d) ?=> |_| "sector tear: setup sync_dir failed"
     let dir = host.open_dir(d, "s") ?=> |_| "sector tear: setup open_dir failed"
-    let mut db = open(tasks, dir, c, r, clone(options)) ?=> |e| st_text("setup open", e)
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("setup open", e)
     let rows = csim_schema(mut db) ?=> |e| st_text("setup schema", e)
     let mut w = csim_empty()
     let mut first: List[(u64, Option[u8])] = list.new()
@@ -144,7 +144,7 @@ fn st_warm() -> List[(u64, Option[u8])] {
 
 // One mount of `image` with EIO scripted at `site`: open, one small
 // acknowledged commit, then the commit under test.
-fn st_trial(tasks: Tasks, c: Clock, r: Random, options: Options, take image: std.sim.fs.Fs,
+fn st_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: std.sim.fs.Fs,
     rows: Table[u64, Bytes], shape: u64, edits: List[(u64, Option[u8])], site: u64) ->
     StTrial waits {
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
@@ -154,7 +154,7 @@ fn st_trial(tasks: Tasks, c: Clock, r: Random, options: Options, take image: std
     let (d, server) = sim_disk_mount_tapped(tasks, c, take image, take plan, CSIM_ROOM, Some(
         take tx))
     let opened = match host.open_dir(d, "s") {
-        Ok(dir) => open(tasks, dir, c, r, clone(options)),
+        Ok(dir) => open_funded(tasks, dir, c, r, clone(options)),
         Error(e) => Error(Io(e)),
     }
     let mut db = match opened {
@@ -188,8 +188,9 @@ fn st_trial(tasks: Tasks, c: Clock, r: Random, options: Options, take image: std
 }
 
 // Every site at which the commit's journal writes can be refused, in order.
-fn st_search(tasks: Tasks, c: Clock, r: Random, options: Options, image: std.sim.fs.Fs, rows: Table[
-    u64, Bytes], shape: u64, edits: List[(u64, Option[u8])]) -> Result[List[StHit], String] waits {
+fn st_search(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.sim.fs.Fs,
+    rows: Table[u64, Bytes], shape: u64, edits: List[(u64, Option[u8])]) -> Result[List[StHit],
+    String] waits {
     let mut hits: List[StHit] = list.new()
     for site in 0u64 .. 4096 {
         match st_trial(tasks, c, r, options, clone(image), rows, shape, edits, site) {
@@ -307,7 +308,7 @@ fn st_observe(db: Db, rows: Table[u64, Bytes], want: CsimWorld, what: String) ->
 
 // Refuses the journal write at `hit`, cuts power with `mode`, and checks
 // the recovery. `final`: the write is the commit's last journal write.
-fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: Options, image: std.sim.fs.Fs,
+fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.sim.fs.Fs,
     rows: Table[u64, Bytes], before: CsimWorld, shape: u64, edits: List[(u64, Option[u8])],
     hit: StHit, final: bool, mode: u64, wide: bool) -> Result[(), String] waits {
     let Hit(refused, take stopped) = st_trial(tasks, c, r, options, clone(image), rows, shape,
@@ -341,7 +342,8 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: Options, image: std.s
     }
     let (d, server) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3), CSIM_ROOM)
     let dir = host.open_dir(d, "s") ?=> |_| "sector tear: the store directory is gone after the cut"
-    let mut db = open(tasks, dir, c, r, clone(options)) ?=> |e| st_text("open after the cut", e)
+    let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("open after the cut",
+        e)
     st_observe(db, rows, want, "recovery")?
     let mut later: List[(u64, Option[u8])] = list.new()
     list.push(mut later, (23u64, Some(16u8)))
@@ -351,7 +353,7 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: Options, image: std.s
     close(take db) ?=> |e| st_text("close after the recovery", e)
     let dir2 = host.open_dir(d,
         "s") ?=> |_| "sector tear: the store directory is gone after the recovery"
-    let db2 = open(tasks, dir2, c, r, clone(options)) ?=> |e| st_text(
+    let db2 = open_funded(tasks, dir2, c, r, clone(options)) ?=> |e| st_text(
         "the second open after the cut", e)
     st_observe(db2, rows, want, "the second open")?
     close(take db2) ?=> |e| st_text("the second close", e)

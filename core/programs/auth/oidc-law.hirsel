@@ -90,7 +90,8 @@ fn signed_id(r: Random, nonce: String) -> String {
 @test
 fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
     let (c, take hand) = provide.clock(0, 1000000)
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take browser, take seed) = auth.fresh_challenge(r)
     let start: (auth.Tables, auth.ChallengeSeed) = (clone(t), take seed)

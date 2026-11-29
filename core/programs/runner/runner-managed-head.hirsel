@@ -32,7 +32,7 @@ fn persistent_backing(backing: Backing) -> bool {
 
 type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     backing: Backing,
-    options: store.Options,
+    options: store.Opening,
     follower_plan: Option[store.FollowerPlan],
     selection: Selection,
     tasks: Tasks,
@@ -82,11 +82,11 @@ fn backing_start_error(take failure: BackingOpenError) -> StartError {
     }
 }
 
-fn open_backing(take backing: Backing, options: store.Options, tasks: Tasks, clock: Clock,
+fn open_backing(take backing: Backing, options: store.Opening, tasks: Tasks, clock: Clock,
     random: Random) -> Result[(store.Db, Option[TemporaryBacking]), BackingOpenError] waits {
     let mut temporary: Option[TemporaryBacking] = None
     let opened: Result[store.Db, store.Error] = match backing {
-        Memory => Ok(store.memory(clock, random, options)),
+        Memory => store.memory(clock, random, options),
         Disk(dir) => store.open(tasks, dir, clock, random, options),
         Temp(parent) => {
             let name = string.with_capacity(32u64)
@@ -164,9 +164,9 @@ fn open_backing(take backing: Backing, options: store.Options, tasks: Tasks, clo
 
 // Auth on the backing is an embedding's own. A managed launch drops it:
 // launch_open_auth has already set the envelope's auth, or None, as the only source.
-fn backing_open_options(options: store.Options, take backing_auth: Option[store.ClaimAuth]) ->
-    store.Options {
-    let mut open_opts: store.Options = clone(options)
+fn backing_open_options(options: store.Opening, take backing_auth: Option[store.ClaimAuth]) ->
+    store.Opening {
+    let mut open_opts: store.Opening = clone(options)
     let env = launch_env()
     if !(env.wake || env.install != None) {
         if let None = open_opts.claim_auth {
@@ -193,7 +193,7 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
             opening.expect = Some(store.StoreId(hi, lo))
         }
     }
-    if let Some(_) = follower_plan {
+    if let Bucket(_) = opening.kind {
         if let Some((hi, lo)) = expected_store {
             opening.expect = Some(store.StoreId(hi, lo))
         }
@@ -215,10 +215,16 @@ fn managed_head[G: send, H: shareable + inert + send, S: send](take job: Managed
         Error(BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority),
             op_ms)) => {
             let _ = take registration
-            let Some(take plan) = take follower_plan else {
-                fail("Bucket start has no follower plan")
+            let mut returned = take authority
+            let plan = match take follower_plan {
+                Some(take fixed) => take fixed,
+                None => match store.selected_follower_plan(mut returned, opening) {
+                    Ok(take selected) => take selected,
+                    Error(_) => return Error(Open(NotCurrent(Active(version, list.new(),
+                        list.new())))),
+                },
             }
-            return Error(Open(bucket_not_current(take authority, plan, tasks, clock, opening.expect,
+            return Error(Open(bucket_not_current(take returned, plan, tasks, clock, opening.expect,
                 version, op_ms)))
         },
         Error(BucketOpen(store.Refusal(error: NotFound, ..), _)) if opening.activation != None =>

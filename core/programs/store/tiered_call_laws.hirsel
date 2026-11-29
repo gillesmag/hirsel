@@ -405,12 +405,12 @@ fn test_l63_revocation_races_pager_wake(d: Dir, c: Clock, tasks: Tasks) -> Resul
 
 // Rows 1, 3, 5 in a Tiered `rows` table and a Hot `marks` table on a
 // Directory store, reopened so that `rows` is Cold with the pager running.
-fn l63_directory_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Dir, Options, Db,
+fn l63_directory_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(Dir, OpenPlan, Db,
     Table[u64, u32], Table[u64, u32]), Error] waits {
     let directory = disk_test_directory(d)
     let options = l70_open_options(300000000u64)?
     {
-        let mut db = open(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, options)?
         let (rows, _) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(), "marks",
             std.codec.key_u64(), std.codec.of_u32())?
         set_residency(mut db, rows.id, Tiered)?
@@ -426,7 +426,7 @@ fn l63_directory_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(D
         durable(mut db, cut)?
         close(take db)?
     }
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let marks = table(mut db, "marks", std.codec.key_u64(), std.codec.of_u32())?
     match std.page.collection_slot(pages.holder_heads(db.holders)[0].roots.collections.root,
@@ -509,7 +509,7 @@ fn l63_parked_prior(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     }
     let live_account = db.accounting.resident
     close(take db)?
-    let replayed = open(tasks, directory, c, r, options)?
+    let replayed = open_funded(tasks, directory, c, r, options)?
     if replayed.accounting.resident != live_account {
         fail("L63 (d): replay's account equals the live one")
     }
@@ -917,7 +917,7 @@ fn test_l63_change_pages_between_large_cold_snapshots(d: Dir, c: Clock, r: Rando
     let directory = disk_test_directory(d)
     let options = l70_open_options(300000000u64)?
     {
-        let mut db = open(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, options)?
         let (rows, _) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u32(), "marks",
             std.codec.key_u64(), std.codec.of_u32())?
         set_residency(mut db, rows.id, Tiered)?
@@ -937,7 +937,7 @@ fn test_l63_change_pages_between_large_cold_snapshots(d: Dir, c: Clock, r: Rando
         durable(mut db, cut)?
         close(take db)?
     }
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let base = snapshot(db)
     let Committed(_) = run(mut db, Some(1048576u64), copy_env(rows), fn(mut tx: Tx, handle: Table[

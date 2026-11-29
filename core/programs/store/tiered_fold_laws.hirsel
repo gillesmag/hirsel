@@ -274,20 +274,22 @@ fn l79_fold_and_emit(source: pager.TieredPageSource, base: std.page.PagePtr,
 
 @test
 fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     // W = D = q = 2 * 16,711,680 + 1,048,576 = 34,471,936.
     // U = 16,711,680 + 1,048,576 = 17,760,256, so C = W + U = 52,232,192.
     // C + K + D + P + Memory = 52,232,192 + 19,944,296 + 34,471,936
     // + ceil(34,471,936 / 4) + 67,108,864 = 182,375,272.
     let floor = 182375272u64
     overrides.resident_limit = Some(floor - 1)
-    let below = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing")
+    let below = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
+        "tiered test sizing")
     if (below.cache_bytes, below.writer_pin_bytes, below.dirty_bytes, below.pager_task_bytes) != (
         0u64, 0u64, 0u64, 0u64) {
         fail("L70: the default Tiered plan must include the cut quota")
     }
     overrides.resident_limit = Some(floor)
-    let exact = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing")
+    let exact = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
+        "tiered test sizing")
     if (exact.cache_bytes, exact.writer_pin_bytes, exact.dirty_bytes, exact.pager_task_bytes) != (
         52232192u64, 34471936u64, 34471936u64, 8617984u64) {
         fail("L70: the Tiered plan must fit at the exact resident floor")
@@ -304,7 +306,7 @@ fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), E
     // W + U now demands one extra cache byte at the same q. K stays fixed.
     overrides.readers = Some(VALUE_LIMIT + history.MIB + 1)
     overrides.resident_limit = Some(floor + 1)
-    let readers_fit = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing(
+    let readers_fit = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
         "tiered test sizing")
     if readers_fit.cache_bytes != 52232192 + 1 || readers_fit.writer_pin_bytes != 34471936 {
         fail("L70: Reader reservations and the separate cut quota must both fit")
@@ -314,20 +316,21 @@ fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), E
     // 268,030,824 - 19,944,296 - 67,108,864 - 16,777,216 - 67,108,864
     // leaves 97,091,584 for C, between W + U = 84,869,120 and 4q = 256 MiB.
     overrides.resident_limit = Some(268030824)
-    let mid = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing")
+    let mid = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing")
     if (mid.cache_bytes, mid.writer_pin_bytes, mid.dirty_bytes, mid.pager_task_bytes) != (
         97091584u64, 64 * history.MIB, 64 * history.MIB, 16 * history.MIB) {
         fail("L70: the cache must use the remainder after maximizing the quotas")
     }
     // An 88 MiB override is between W + U and the remainder at this q.
     overrides.cache_bytes = Some(88 * history.MIB)
-    let fixed = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing")
+    let fixed = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
+        "tiered test sizing")
     if fixed.cache_bytes != 88 * history.MIB || fixed.writer_pin_bytes != 64 * history.MIB {
         fail("L70: the cache override must replace the derived cache")
     }
     // The cache at the floor is already exactly W + U.
     overrides.cache_bytes = Some(52232192 - 1)
-    let short_cache = sized_with(Directory, 2147483648, overrides) ?=> |_| Missing(
+    let short_cache = bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing(
         "tiered test sizing")
     if (short_cache.cache_bytes, short_cache.writer_pin_bytes, short_cache.dirty_bytes,
         short_cache.pager_task_bytes) != (0u64, 0u64, 0u64, 0u64) {
@@ -391,7 +394,7 @@ fn l87_fold_fork_shape(source: pager.TieredPageSource, base: std.page.PagePtr) -
     Error] waits {
     let mut stamp = 51u64
     let roots = l79_cut_table(base, 5, 430, mut stamp)?
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.next_stamp = stamp
     page_record.account_tiered = 430
     let mut replay = failure_result_from_rep(pager.journal_replay_manifest(failure_result_from_rep(
@@ -466,7 +469,7 @@ fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: std.page.Pa
             manifest.deferred_free_entry(seq, held) else {
             fail("L87(a): a queue row must contain its own PAGE reference")
         }
-        let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+        let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
         page_record.deferred_next = queue.next_seq
         let (found_seq, restored_free) = failure_result_from_rep(manifest.decode_deferred_free(
             "deferred_frees", 72, order_key, contents, page_record))?

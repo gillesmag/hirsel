@@ -629,14 +629,14 @@ fn trigger_scan_prepared(d: Dir) -> Option[u64] waits {
 @test
 fn trigger_scan_classes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let mut options = triggers.law_options()
-    options.pack_bytes = 1048576u64
+    options.settings.pack_bytes = Some(1048576u64)
     trigger_scan_image(d, c, r, tasks, options, false)?
     trigger_scan_image(d, c, r, tasks, options, true)?
     trigger_scan_last_entry(d, c, r, tasks, options, false)?
     trigger_scan_last_entry(d, c, r, tasks, options, true)
 }
 
-fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Options,
+fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Opening,
     same_image: bool) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))

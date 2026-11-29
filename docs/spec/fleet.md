@@ -30,7 +30,7 @@ authority:
 
 Every non-genesis `objects@1` writer open (moves, local restarts, installs, serving
 candidates, attached-stream janitors and explicit repairs) carries a `ClaimAuth` precondition
-in `store.Options.claim_auth` (STORE-SPEC §12.3 "ClaimAuth"):
+in `store.Opening.claim_auth` (STORE-SPEC §12.3 "ClaimAuth"):
 
 ```text
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }   // holder: 16 bytes

@@ -350,7 +350,7 @@ fn csim_pick_head(w: CsimWorld, n: u64) -> String {
     clone(names[n % list.len(names)])
 }
 
-fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options,
+fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: OpenPlan,
     rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let a = step.a
@@ -623,7 +623,7 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
 // (c): a backup leased at main's head, with a commit after the lease, then
 // restored and opened, reads exactly main's rows at the lease (Memory or
 // Tiered, M3b-S4).
-fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: Options,
+fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: OpenPlan,
     rows: Table[u64, Bytes], mut st: CsimState, step: CsimStep) -> Result[CsimNext, String] waits {
     let cur = csim_last(st.history)
     let Some(leased) = map.get(cur.heads, "") else {
@@ -682,7 +682,8 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
             return Error(csim_fail(st, take text))
         },
     }
-    match restore(tasks, exported.dir, restored, c, r, clone(options), Latest, restore_attempt(r)) {
+    match restore_funded(tasks, exported.dir, restored, c, r, clone(options), Latest,
+        restore_attempt(r)) {
         Ok(_) => (),
         Error(Store(e)) => return csim_error(mut st, "restore", e, None),
         Error(Scratch(e)) => return csim_error(mut st, "restore", e, None),
@@ -692,7 +693,7 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
             return Error(csim_fail(st, take text))
         },
     }
-    let mut twin = match open(tasks, restored, c, r, clone(options)) {
+    let mut twin = match open_funded(tasks, restored, c, r, clone(options)) {
         Ok(take t) => take t,
         Error(e) => return csim_error(mut st, "open of the restored backup", e, None),
     }
@@ -779,7 +780,7 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     host.sync_dir(clean) ?=> |_| "crash sim: setup sync_dir failed"
     let rows = {
         let setup_dir = host.open_dir(clean, "s") ?=> |_| "crash sim: setup open_dir failed"
-        let mut db = open(tasks, setup_dir, c, r, clone(
+        let mut db = open_funded(tasks, setup_dir, c, r, clone(
             plan.options)) ?=> |_| "crash sim: setup open failed"
         let t = csim_schema(mut db) ?=> |_| "crash sim: setup schema failed"
         close(take db) ?=> |_| "crash sim: setup close failed"
@@ -812,7 +813,7 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
             csim_drain(mut st)
             let mark = list.len(st.ev.journal)
             let opened = match host.open_dir(root, "s") {
-                Ok(dir) => open(tasks, dir, c, r, clone(plan.options)),
+                Ok(dir) => open_funded(tasks, dir, c, r, clone(plan.options)),
                 Error(e) => Error(Io(e)),
             }
             let mut db = match opened {
@@ -898,7 +899,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                             let final_mark = list.len(st.ev.journal)
                             let final_dir = host.open_dir(root, "s") ?=> |_| csim_fail(st,
                                 "open_dir failed")
-                            let final_open = open(tasks, final_dir, c, r, clone(plan.options))
+                            let final_open = open_funded(tasks, final_dir, c, r, clone(
+                                plan.options))
                             csim_drain(mut st)
                             match take final_open {
                                 Ok(take reopened) => {

@@ -18,7 +18,7 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] 
         history.register_head(held), source.deadline))?
     let retained = failure_result_from_rep(object_writer.history_retain(previous,
         history.register_head(held).checkpoint, 4, 1))?
-    let mut page_manifest = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_manifest = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_manifest.generation = 2
     page_manifest.first_live = 4
     page_manifest.prev_first = 4
@@ -232,13 +232,13 @@ fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSi
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut seed = open_authority(tasks, take clean, c, r, options) ?=> |Refusal(
+    let mut seed = open_authority_funded(tasks, take clean, c, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let _ = bucket_law_rows_table(mut seed)?
     close(take seed)?
     options.create = false
     let primary = bucket_law_authority(sim, tasks, "s3.test", 2)?
-    let mut writer = open_authority(tasks, take primary, c, r, options) ?=> |Refusal(
+    let mut writer = open_authority_funded(tasks, take primary, c, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     bucket_law_commit(mut writer, 1)?
     let mut witness = bucket_law_client_with(sim, tasks, "spare.test", 3, true)?
@@ -368,7 +368,7 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
     let original = disk_test_directory(d)
     deploy_result(crash_install_init(original, c, r, tasks))?
     let log_options = disk_crash_options("install")
-    let mut writer = deploy_result(open(tasks, original, c, r, log_options))?
+    let mut writer = deploy_result(open_funded(tasks, original, c, r, log_options))?
     let source_rows = deploy_result(table(mut writer, "rows", std.codec.key_u64(),
         std.codec.of_u64()))?
     let source_other = deploy_result(table(mut writer, "other", std.codec.key_u64(),
@@ -408,10 +408,10 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
     deploy_result(close(take writer))?
     let export_dir = exported.dir
     let options = bucket_law_options(true)
-    let prepared = open_export(export_dir, c, attempt, log_options)?
+    let prepared = open_export_funded(export_dir, c, attempt, log_options)?
     let primary = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 1))?
-    if let Error(Remote(Uncertain(Status(200, _)))) = import_authority(take primary, take prepared,
-        r, options) {} else {
+    if let Error(Remote(Uncertain(Status(200, _)))) = import_authority_funded(take primary,
+        take prepared, r, options) {} else {
         fail("the import did not refuse the failed pack upload")
     }
     let mut witness = deploy_result(bucket_law_client_with(sim, tasks, "spare.test", 2, true))?
@@ -426,8 +426,8 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
     deploy_result(failure_result_from_rep(history.history_create(mut witness, debris, mut orphan,
         mut workspace.compare, deadline)))?
     let clean = deploy_result(bucket_law_authority(sim, tasks, "spare.test", 3))?
-    let admitted = open_export(export_dir, c, attempt, log_options)?
-    let id = deploy_result(import_authority(take clean, take admitted, r, options))?
+    let admitted = open_export_funded(export_dir, c, attempt, log_options)?
+    let id = deploy_result(import_authority_funded(take clean, take admitted, r, options))?
     let _ = deploy_result(failure_result_from_rep(history.history_fetch(mut witness, "head",
         mut workspace.witness, deadline)))?
     let initial = deploy_result(failure_result_from_rep(history.history_decode_head(
@@ -438,8 +438,8 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
         fail("import did not publish the new identity at the first checkpoint")
     }
     let repeated = deploy_result(bucket_law_authority(sim, tasks, "spare.test", 4))?
-    let duplicate = open_export(export_dir, c, attempt, log_options)?
-    match import_authority(take repeated, take duplicate, r, options) {
+    let duplicate = open_export_funded(export_dir, c, attempt, log_options)?
+    match import_authority_funded(take repeated, take duplicate, r, options) {
         Error(Exists(namespace)) if namespace == "authority" => (),
         _ => fail("standalone import was allowed to replace an existing store"),
     }
@@ -488,7 +488,7 @@ fn bucket_test_m2_standalone_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 fn check_object_export(take job: ExportCopy, c: Clock, expected: Option[u64]) -> Result[(u64, u64),
     DeployError] waits {
     let image = export_copy(take job)?
-    let mut prepared = open_export(image.dir, c, image.stamp.attempt, disk_crash_options(
+    let mut prepared = open_export_funded(image.dir, c, image.stamp.attempt, disk_crash_options(
         "install"))?
     let rows = deploy_result(table(mut prepared.db, "rows", std.codec.key_u64(),
         std.codec.of_u64()))?
@@ -507,7 +507,7 @@ fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
     options.group_bytes = 65536
     options.retain = 1
     options.head_poll_ms = 10000
-    let mut writer = open_authority(tasks, take first, c, r, options) ?=> |Refusal(
+    let mut writer = open_authority_funded(tasks, take first, c, r, options) ?=> |Refusal(
         error: take problem, ..)| Store(take problem)
     let mut staged = deploy_result(install_old(writer))?
     let description = install_fixture_bytes(32, 65)
@@ -535,7 +535,7 @@ fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
     deploy_result(close(take writer))?
     let second = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 2))?
     options.create = false
-    let mut successor = open_authority(tasks, take second, c, r, options) ?=> |Refusal(
+    let mut successor = open_authority_funded(tasks, take second, c, r, options) ?=> |Refusal(
         error: take problem, ..)| Store(take problem)
     let attempt_three = install_fixture_bytes(16, 3)
     let with_claim = begin_export_copy(mut successor, d, clone(attempt_three), 1)?
@@ -576,7 +576,7 @@ fn stage_object_preparation(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, at
     resident: u64) -> Result[Inline[u8, 32], DeployError] waits {
     let pending = begin_export_copy(mut db, scratch, clone(attempt), 1)?
     let image = export_copy(take pending)?
-    let mut source = open_export(image.dir, c, attempt, disk_crash_options("install"))?
+    let mut source = open_export_funded(image.dir, c, attempt, disk_crash_options("install"))?
     let staged = deploy_result(stage_next(source, tasks))?
     let target = PreparedTarget(describe: install_fixture_bytes(32, 66),
         release: install_fixture_bytes(32, 67), digest: install_fixture_bytes(32, 68),
@@ -597,7 +597,7 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: B
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority(tasks, take original, c, r, options) ?=> |Refusal(
+    let mut writer = open_authority_funded(tasks, take original, c, r, options) ?=> |Refusal(
         error: take problem, ..)| Store(take problem)
     let mut staged = deploy_result(install_old(writer))?
     let description = install_fixture_bytes(32, 65)
@@ -693,8 +693,8 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error]
         "bucket", mut workspace, BUCKET_LAW_OP_MS)?
     let mut held = take opened
     let id = history.register_head(held).store
-    let mut draft = memory_at(sim.time, store_key_from_rep(id), result.unwrap(sized(Memory,
-        1074790400u64)))
+    let mut draft = memory_at(sim.time, store_key_from_rep(id), result.unwrap(bind_settings(Memory,
+        1074790400u64, default_settings())))
     let _ = law_table(mut draft, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut draft, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let value = bucket_m2_pack_value()
@@ -769,7 +769,7 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
     let mut options = object_law_options(0)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority(tasks, object_authority(take client, "bucket",
+    let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -840,8 +840,8 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
     let bad_client = bucket_law_client_lanes(sim, tasks, "s3.test", 3, true, 1)?
     options.activation = Some(12)
     options.binding = Some(list.new())
-    let wrong = open_authority(tasks, object_authority(take bad_client, "bucket", BUCKET_LAW_OP_MS),
-        c, r, options)
+    let wrong = open_authority_funded(tasks, object_authority(take bad_client, "bucket",
+        BUCKET_LAW_OP_MS), c, r, options)
     if let Error(Refusal(error: NotCurrent(12), ..)) = wrong {} else {
         fail("a wrong binding was admitted")
     }
@@ -889,7 +889,7 @@ fn object_conflict_race(tasks: Tasks, sim: BucketSim) -> Result[Bytes, Error] wa
     let due = std.object.deadline_after_ms(first, BUCKET_LAW_OP_MS)
     let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
         StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut a_buf,
-        due, limits_to_rep(default_limits()), None))?
+        due, limits_to_rep(default_limits()), 0, None))?
     failure_result_from_rep(history.history_claim_packet(mut a_buf.packet, history.register_head(
         a)))?
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
@@ -931,7 +931,7 @@ fn object_conflict_budget(tasks: Tasks, sim: BucketSim) -> Result[Bytes, Error] 
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let genesis = failure_result_from_rep(history.history_publish_genesis(mut client,
         store_key_to_rep(StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1,
-        metadata, mut scratch, due, limits_to_rep(default_limits()), None))?
+        metadata, mut scratch, due, limits_to_rep(default_limits()), 0, None))?
     let original: Bytes = clone(scratch.body)
     let mut candidate = history.register_head(genesis)
     failure_result_from_rep(history.history_claim_packet(mut scratch.packet, history.register_head(
@@ -1047,7 +1047,7 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
     let apply = (seed / 12) % 2 == 0
     let s = bucket_law_sim(tasks, c, seed, Some(bucket_law_wire_cut(after, apply)), list.new())
     let writer = bucket_law_authority(s, tasks, "spare.test", 1)?
-    let mut db = open_authority(tasks, take writer, s.time, r, bucket_law_options(
+    let mut db = open_authority_funded(tasks, take writer, s.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
     for k in 1u64 .. BUCKET_LAW_ROUNDS + 1 {
         bucket_law_round(mut db, k)?
@@ -1055,7 +1055,8 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
     close(take db)?
     let (genesis_epoch, written_seq, genesis) = bucket_law_head_authority(s, tasks)?
     let claimant = bucket_law_authority(s, tasks, "s3.test", 2)?
-    let opened = match open_authority(tasks, take claimant, s.time, r, bucket_law_options(false)) {
+    let opened = match open_authority_funded(tasks, take claimant, s.time, r, bucket_law_options(
+        false)) {
         Ok(take claimed) => {
             let _ = close(take claimed)
             true
@@ -1099,8 +1100,8 @@ fn bucket_ignored_conditions_run(c: Clock, r: Random, tasks: Tasks, seed_grant: 
     list.push(mut faults, IgnoreConditions)
     let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 2111), None, take faults)
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1)?
-    let refused = match open_authority(tasks, take authority, sim.time, r, bucket_law_options(
-        true)) {
+    let refused = match open_authority_funded(tasks, take authority, sim.time, r,
+        bucket_law_options(true)) {
         Error(Refusal(error: Endpoint(IgnoresIfNoneMatch), ..)) => true,
         _ => false,
     }

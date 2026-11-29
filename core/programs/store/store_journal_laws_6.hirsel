@@ -43,15 +43,15 @@ fn fork_history(mut db: Db) -> Result[Branch, Error] waits {
 @test
 fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 1048576
     options.resident_limit = 7806
-    let mut mem = memory(c, r, options)
+    let mut mem = memory_funded(c, r, options)
     let _ = deploy_result(fork_history(mut mem))?
     deploy_result(close(take mem))?
     let child = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let mut db = deploy_result(open(tasks, child, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, child, c, r, options))?
     catalog.restore_fence(mut db.schema, 1)
     let beta = deploy_result(fork_history(mut db))?
     let mut attempt: Bytes = list.with_capacity(16)
@@ -59,13 +59,13 @@ fn journal_test_fork_history(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let captured = begin_export_copy(mut db, scratch, result.unwrap(failure_result_from_rep(
         types.copied(attempt))), 0)?
     let exported = export_copy(take captured)?
-    let from_export = open_export(exported.dir, c, attempt, options)?
+    let from_export = open_export_funded(exported.dir, c, attempt, options)?
     if accounts(from_export.db).logical != 7806 {
         return Error(ExportMismatch)
     }
     release_export(mut db, attempt)
     deploy_result(close(take db))?
-    let mut again = deploy_result(open(tasks, child, c, r, options))?
+    let mut again = deploy_result(open_funded(tasks, child, c, r, options))?
     if accounts(again).logical != 7806 || !accounts(again).exact {
         return Error(ExportMismatch)
     }
@@ -94,7 +94,7 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.stream_retention_ms = 3600000u64
-    let mut before = result.unwrap(open(tasks, dir, c, r, options))
+    let mut before = result.unwrap(open_funded(tasks, dir, c, r, options))
     let time = keyed_time(before)
     let name = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"age")), id: StreamId(t: time,
         n: 1u64))
@@ -130,7 +130,7 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     }
     result.unwrap(close(take before))
     options.stream_retention_ms = 10800000u64
-    let mut after = result.unwrap(open(tasks, dir, c, r, options))
+    let mut after = result.unwrap(open_funded(tasks, dir, c, r, options))
     if !stream_reply_is(after, raw, b"reply") {
         return Error(6u64)
     }
@@ -167,7 +167,7 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let mut options = journal_crash_options()
     options.streams_per_caller_max = 1u64
     options.streams_max = Some(1u64)
-    let mut before = result.unwrap(open(tasks, dir, c, r, options))
+    let mut before = result.unwrap(open_funded(tasks, dir, c, r, options))
     result.unwrap(law_table(mut before, "effects", std.codec.key_u64(), std.codec.of_u64()))
     let birth = keyed_time(before)
     let caller = Caller(issuer: 2u8, subject: clone(b"shared"))
@@ -185,7 +185,7 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     // A requested global quota of two cannot silently open with the
     // recorded quota of one. With no requested quota, reopen uses one.
     options.streams_max = Some(2u64)
-    if let Error(Changed(field)) = open(tasks, dir, c, r, options) {
+    if let Error(Changed(field)) = open_funded(tasks, dir, c, r, options) {
         if field != "streams_max" {
             return Error(6u64)
         }
@@ -194,7 +194,7 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     }
     options.streams_max = None
     // X did not receive its committed response. Reopening still has its reply.
-    let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, dir, c, r, options))
     match result.unwrap(admit(mut reopened, first, 0u64, first_digest)) {
         Duplicate(saved) if saved.reply == types.key_word(10u64) => (),
         _ => return Error(2u64),
@@ -207,7 +207,7 @@ fn stream_quota_reopen_lost_response(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     result.unwrap(durable(mut reopened, y))
     result.unwrap(close(take reopened))
     // After the eviction the old key cannot run again, even across another open.
-    let mut after = result.unwrap(open(tasks, dir, c, r, options))
+    let mut after = result.unwrap(open_funded(tasks, dir, c, r, options))
     if let HistoryUnavailable = result.unwrap(admit(mut after, first, 0u64, first_digest)) {} else {
         return Error(4u64)
     }
@@ -232,7 +232,7 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
     Result[(), u64] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut initial = result.unwrap(open(tasks, dir, c, r, options))
+    let mut initial = result.unwrap(open_funded(tasks, dir, c, r, options))
     let birth = keyed_time(initial)
     let old = Caller(issuer: 1u8, subject: clone(b"cohort-a-subject"))
     let later = Caller(issuer: 1u8, subject: clone(b"cohort-z-subject"))
@@ -251,7 +251,7 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
     }
     let _ = law_settle_reply(mut initial, take reserved, b"")
     result.unwrap(close(take initial))
-    let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, dir, c, r, options))
     let mut cursor = result.unwrap(reclaim_startup_streams(mut reopened, anonymous_cursor(), fn(
         _name: Caller) -> bool {
         false
@@ -349,7 +349,7 @@ fn journal_test_shared_segment_fences(d: Dir) -> Result[(), ()] waits {
 fn journal_crash_retry(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Exit] waits {
     let mut options = journal_crash_options()
     options.create = false
-    match open(tasks, d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Io(Other(125))) => (),
         _ => return Error(Exit(status: 35))
     }
@@ -377,7 +377,7 @@ fn journal_late_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
         return Ok(())
     }
     if phase == "init" {
-        let mut db = result.unwrap(open(tasks, d, c, r, journal_crash_options()))
+        let mut db = result.unwrap(open_funded(tasks, d, c, r, journal_crash_options()))
         result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
         result.unwrap(close(take db))
         return Ok(())
@@ -412,7 +412,7 @@ fn journal_late_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out:
 
 fn journal_late_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, cut: bool) -> Result[
     (), Error] waits {
-    let mut db = open(tasks, d, c, r, journal_crash_options())?
+    let mut db = open_funded(tasks, d, c, r, journal_crash_options())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let acked = journal_put_ticket(mut db, t, 0)?
     durable(mut db, acked)?
@@ -431,7 +431,7 @@ fn journal_late_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, cu
 fn journal_late_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(),
     Error] waits {
     result.unwrap(stdout.write(out, "ARM"))
-    let db = open(tasks, d, c, r, journal_crash_options())?
+    let db = open_funded(tasks, d, c, r, journal_crash_options())?
     close(take db)?
     fail("the held genesis opened")
 }
@@ -440,7 +440,7 @@ fn journal_late_owner(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, ge
     Result[(), Error] waits {
     let mut options = journal_crash_options()
     options.create = genesis
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     if genesis {
         let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     }
@@ -476,7 +476,7 @@ fn journal_late_read(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> R
     if floor == 0 {
         // Only a genesis has no ack before the cut: it may leave no store or
         // no table, never a damaged one.
-        return match open(tasks, d, c, r, options) {
+        return match open_funded(tasks, d, c, r, options) {
             Ok(take opened) => {
                 let mut db = take opened
                 trust_store(mut db)?
@@ -488,7 +488,7 @@ fn journal_late_read(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> R
             Error(_) => Ok(true),
         }
     }
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     trust_store(mut db)?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let sh = view t

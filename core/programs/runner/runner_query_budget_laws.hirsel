@@ -320,7 +320,8 @@ fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) ->
 }
 
 fn law_query_budget_split(c: Clock, r: Random) -> Result[(), String] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let rows_count = 128u64
     set(mut db, h.t, 0, 19)

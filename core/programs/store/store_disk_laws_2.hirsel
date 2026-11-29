@@ -2,7 +2,7 @@
 // dropping it from main. Their two versions use 2*94 + 2*86 bytes.
 fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let options = journal_crash_options()
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let mut rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let by = code.describe(crash_value)
@@ -62,7 +62,7 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         return Error(Foreign)
     }
     close(take db)?
-    let reopened = open(tasks, d, c, r, options)?
+    let reopened = open_funded(tasks, d, c, r, options)?
     if reopened.accounting.resident != logical {
         return Error(Foreign)
     }
@@ -103,10 +103,10 @@ fn disk_test_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), (
 // and the old ids hold nothing. Wrong implementation caught: a cut that
 // writes the migrated catalog but not the new rows' tree, or the reverse.
 pub fn disk_law_migrate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     let (t, _) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(), old_codec(), "by_a",
         code.describe(old_balance), std.codec.key_u64()))
     let first = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
@@ -127,7 +127,7 @@ pub fn disk_law_migrate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
         _ => return false
     }
     result.unwrap(close(take db))
-    let mut reopened = result.unwrap(open(tasks, d, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let mut decl = result.unwrap(declare(reopened, Open))
     let mut declared = result.unwrap(declare_table(mut decl, "t", std.codec.key_u64(), new_codec()))
     let ix = result.unwrap(index(mut decl, mut declared, "by_b", Many, code.describe(new_bonus),
@@ -166,16 +166,16 @@ fn disk_test_migrate(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()
 // Private S2 opener, final cut/handle rules. Journal durability and close's
 // last-frame promise are exercised in S3 (T1); this law explicitly cuts first.
 pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     let id = identity(db)
     let open_id = open_number(db)
     if open_id != 1 {
         return false
     }
-    match open(tasks, d, c, r, options) {
+    match open_funded(tasks, d, c, r, options) {
         Error(Held) => {},
         _ => return false
     }
@@ -207,7 +207,7 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     result.unwrap(durable(mut db, commit_ticket))
     result.unwrap(close(take db))
-    let mut reopened = result.unwrap(open(tasks, d, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if identity(reopened) != id || open_number(reopened) != 4 || version(snapshot(reopened)) != 2 ||
         pages.holder_next_node(reopened.holders) < high {
         return false
@@ -235,14 +235,14 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     result.unwrap(close(take reopened))
-    let mut replayed = result.unwrap(open(tasks, d, c, r, options))
+    let mut replayed = result.unwrap(open_funded(tasks, d, c, r, options))
     if result.unwrap(get(result.unwrap(reader(replayed, 0u64)), snapshot(replayed), sh, 1)) != Some(
         40u64) {
         return false
     }
     result.unwrap(checkpoint(mut replayed))
     result.unwrap(close(take replayed))
-    let final_open = result.unwrap(open(tasks, d, c, r, options))
+    let final_open = result.unwrap(open_funded(tasks, d, c, r, options))
     let row = result.unwrap(get(result.unwrap(reader(final_open, 0u64)), snapshot(final_open), sh,
         1))
     result.unwrap(close(take final_open))
@@ -300,7 +300,7 @@ fn disk_watermark_rows(s: Snapshot, sh: Table[u64, u64], expected: Option[(u64, 
 fn disk_watermark_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, torn: bool) -> Result[(),
     Error] waits {
     let mut options = disk_crash_options("watermark-absent")
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let sh = view t
@@ -336,7 +336,7 @@ fn disk_watermark_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, torn: bool) -> 
     }
     failure_result_from_rep(manifest.disk_write_synced(d, end, boundary))?
     options.create = false
-    let mut reopened = open(tasks, d, c, r, options)?
+    let mut reopened = open_funded(tasks, d, c, r, options)?
     let recovered = snapshot(reopened)
     if !types.same(old.store.hi, old.store.lo, recovered.store.hi, recovered.store.lo) ||
         old.open == recovered.open {
@@ -379,11 +379,11 @@ pub fn disk_law_watermark_reissue(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 // L28 caller component: Full is not poison, a refused cut changes no version
 // or manifest generation, and deleting the oversized row permits the retry.
 pub fn disk_law_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     // S3 also admits the queued 1 MiB frame.
     options.resident_limit = 2097152 + 1048639
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "large", std.codec.key_u64(), std.codec.of_string()))
     let t = result.unwrap(table(mut db, "large", std.codec.key_u64(), std.codec.of_string()))
     let mut raw: Bytes = list.with_capacity(1048566)
@@ -435,7 +435,7 @@ pub fn disk_law_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         return false
     }
     result.unwrap(close(take db))
-    let reopened = result.unwrap(open(tasks, d, c, r, options))
+    let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let value = result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, 1))
     let good = version(snapshot(reopened)) == 3 && value == None
     result.unwrap(close(take reopened))
@@ -450,7 +450,7 @@ pub fn disk_law_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     let rooms: Inline[u64, 4] =[128, 1024, 20971520, 33554432]
     for room in rooms {
         match (bound bytes room {
-            open(tasks, d, c, r, options)
+            open_funded(tasks, d, c, r, options)
         }) {
             Ok(Ok(take opened)) => {
                 load_opened += 1
@@ -502,10 +502,10 @@ pub fn disk_law_schema_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
         let mut name = string.from("schema-cut-")
         string.reserve(mut name, 32)
         let child = result.unwrap(host.mkdtemp(d, mut name))
-        let mut options = result.unwrap(sized(Directory, 2147483648u64))
+        let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
         options.resident_limit = 1048576
         options.pack_bytes = 512
-        let attempt = open(tasks, child, c, r, options)
+        let attempt = open_funded(tasks, child, c, r, options)
         let mut db = match take attempt {
             Ok(take db) => take db,
             Error(Full(_)) => continue,
@@ -574,8 +574,8 @@ fn disk_test_schema_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
 // header, frame header, stamp and Bytes codec envelope.
 fn check_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, directory, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let codec = std.codec.of_bytes()
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
     let t = table(mut db, "values", std.codec.key_u64(), codec)?
@@ -643,10 +643,10 @@ fn disk_test_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 }
 
 pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 41943040
     options.resident_limit = 134217728
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "large", std.codec.key_u64(), std.codec.of_string()))
     let t = result.unwrap(table(mut db, "large", std.codec.key_u64(), std.codec.of_string()))
     let base = db.accounting.resident
@@ -684,7 +684,7 @@ pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     result.unwrap(close(take db))
     options.pack_bytes = 512
     options.create = false
-    let reopened = result.unwrap(open(tasks, d, c, r, options))
+    let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     if reopened.accounting.resident != base + 36 * (62 + 16 + 1048576) {
         return false
     }
@@ -824,10 +824,10 @@ pub fn disk_law_resident_charge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     if !law_empty_collection_resident() || !result.unwrap(law_location_cow_charge()) {
         return false
     }
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 16777216
     options.pack_bytes = 512
-    let mut db = result.unwrap(open(tasks, d, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, d, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_string()))
     let mut t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_string()))
     let _ = result.unwrap(checkpoint(mut db))
@@ -913,7 +913,7 @@ pub fn disk_law_resident_charge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
         } else if choice == 14 {
             // The journal tail since the last cut replays over the MANIFEST's pages.
             result.unwrap(close(take db))
-            db = result.unwrap(open(tasks, d, c, r, options))
+            db = result.unwrap(open_funded(tasks, d, c, r, options))
             t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_string()))
         }
     }
@@ -938,8 +938,8 @@ fn disk_test_directory(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
-fn disk_crash_options(scenario: String) -> Options {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+fn disk_crash_options(scenario: String) -> OpenPlan {
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = if scenario == "refusal" {
         2097152u64 + 1048639
     } else {
@@ -956,7 +956,7 @@ fn disk_crash_options(scenario: String) -> Options {
 fn disk_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String) -> Result[(),
     Error] waits {
     let options = disk_crash_options(scenario)
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if scenario == "refusal" {
         // A second schema commit, as the read phase's head numbers expect.
@@ -1014,7 +1014,7 @@ fn disk_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String)
         return disk_crash_init(d, c, r, tasks, scenario)
     }
     let options = disk_crash_options(scenario)
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     if scenario == "schema" {
         let _ = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_u64(), "added",
             std.codec.key_u64(), std.codec.of_u64())?

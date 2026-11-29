@@ -433,7 +433,7 @@ fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net) ->
     let (clock, take wall) = provide.clock(0u64, WEBHOOK_TIME)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let place = code.describe(webhook_law_place)
     let placing = placing_at(place, HTTP_LAW_PLACE_BYTES)
@@ -454,7 +454,7 @@ fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net) ->
         Error(Cancelled(causes)) => fail(http_law_cause(causes)),
     }
     let mut reopened = options
-    reopened.create = false
+    reopened.settings.create = Some(false)
     let stored = result.unwrap(store.open(tasks, dir, clock, random, reopened))
     if !none(result.unwrap(store.keyed_policy(stored, claim_operation(claim_origin(stored),
         b"fault")))) || !none(result.unwrap(store.keyed_policy(stored, claim_operation(claim_origin(

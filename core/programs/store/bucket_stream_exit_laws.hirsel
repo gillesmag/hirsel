@@ -5,7 +5,7 @@ fn exit_attempt(tag: u8) -> Bytes {
     take b
 }
 
-fn exit_open_opts(create: bool, group_commits: u32) -> Options {
+fn exit_open_opts(create: bool, group_commits: u32) -> OpenPlan {
     let mut o = bucket_law_options(create)
     o.claim_ms = 2000
     o.group_bytes = 65536
@@ -19,7 +19,8 @@ fn exit_open_attached_op(s: BucketSim, tasks: Tasks, r: Random, mut svc: Journal
     let slot = journal_slot(mut svc)?
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
     let attached = streamed(object_authority(take client, "bucket", op_ms), take slot)?
-    match open_authority(tasks, take attached, s.time, r, exit_open_opts(create, group_commits)) {
+    match open_authority_funded(tasks, take attached, s.time, r, exit_open_opts(create,
+        group_commits)) {
         Ok(take db) => Ok(take db),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
     }
@@ -37,11 +38,11 @@ fn exit_backup_rows(parent: Dir, target: Dir, tasks: Tasks, c: Clock, r: Random)
     let mut opts = bucket_law_options(false)
     opts.group_bytes = 65536
     let restored_dir = disk_test_directory(parent)
-    match restore(tasks, target, restored_dir, c, r, opts, Latest, restore_attempt(r)) {
+    match restore_funded(tasks, target, restored_dir, c, r, opts, Latest, restore_attempt(r)) {
         Ok(_) => (),
-        Error(_) => fail("L90-E: restore(backup) failed"),
+        Error(_) => fail("L90-E: restore_funded(backup) failed"),
     }
-    let mut restored = open(tasks, restored_dir, c, r, opts)?
+    let mut restored = open_funded(tasks, restored_dir, c, r, opts)?
     let n = bucket_law_rows(mut restored)?
     close(take restored)?
     Ok(n)

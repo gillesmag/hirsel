@@ -1,4 +1,6 @@
 pub type Settings {
+    store_template: Option[store.Settings],
+    stores: Option[Map[String, store.Settings]],
     place_template: Option[Place],
     places: Option[Map[String, Place]],
 }
@@ -214,6 +216,27 @@ pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: Stri
     let settings = std.data.decode(witness, input, limits) ?=> |take detail| Data(document: clone(
         document), place: clone(place), detail: take detail)
     resolve(settings, document, place, declared_places, now_ns)
+}
+
+/// Select the Store by its deployment binding before its opener binds the
+/// share, the recorded genesis settings and its authority.
+pub fn read_store(input: Bytes, limits: std.data.Limits, binding: String) -> Result[store.Settings,
+    std.data.DataError] {
+    let witness: std.data.Witness[Settings] = std.data.witness("operator")
+    let document = std.data.decode(witness, input, limits)?
+    let empty = store.default_settings()
+    let template: store.Settings = match document.store_template {
+        Some(value) => clone(value),
+        None => empty
+    }
+    let instance: store.Settings = match document.stores {
+        Some(stores) => match map.get(stores, binding) {
+            Some(value) => clone(value),
+            None => empty
+        },
+        None => empty,
+    }
+    Ok(store.overlay_settings(instance, template))
 }
 
 fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T) -> (T, Source) {

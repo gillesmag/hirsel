@@ -44,8 +44,8 @@ fn chaos_row(out: Stdout, kind: String, width: u64, fields: Inline[u64, 4]) wait
 pub fn chaos_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, input: Stdin,
     out: Stdout) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
-    let mut o = result.unwrap(sized(Directory, 2147483648))
-    o.create = mode == "init"
+    let mut o = result.unwrap(bind_settings(Directory, 2147483648, default_settings()))
+    o.settings.create = Some(mode == "init")
     let mut db = match open(tasks, d, c, r, o) {
         Ok(take opened) => take opened,
         Error(Io(_)) => {

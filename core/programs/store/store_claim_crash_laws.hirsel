@@ -4,7 +4,7 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let digest = request_digest(b"charge", b"args")
     let policy = claim_law_policy()
     let first = claim_law_key(b"one")
@@ -22,7 +22,7 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     close(take db)?
     options.create = false
     options.resident_limit = 67108864
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let op = b"\x03pay"
     let principal = b"\x03pay\x02\x05alice"
     let replied = b"\x03pay\x02\x05alice\x03one"
@@ -89,7 +89,7 @@ fn claim_terminal_after_over_limit_open(d: Dir, c: Clock, r: Random, tasks: Task
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let _ = archive_hold_put(mut db, rows, 1, 7, 1048576)?
@@ -110,13 +110,13 @@ fn claim_terminal_after_over_limit_open(d: Dir, c: Clock, r: Random, tasks: Task
     options.create = false
     options.resident_limit = 1048576
     let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 15 + 2) * 32768
-    match open(tasks, dir, c, r, options) {
+    match open_funded(tasks, dir, c, r, options) {
         Error(Full(Resident(room))) if room.requested == recovered.logical + reserve &&
             room.available == options.resident_limit => (),
         _ => fail("over-limit pinned claim did not refuse with its resident shortfall"),
     }
     options.resident_limit = 134217728
-    let mut high = open(tasks, dir, c, r, options)?
+    let mut high = open_funded(tasks, dir, c, r, options)?
     if !accounts(high).exact || accounts(high).logical != recovered.logical {
         fail("refusal changed recovered rows")
     }
@@ -156,7 +156,7 @@ fn claim_fill_tiered_fixture(mut db: Db, rows: Table[u64, Bytes], key: u64, widt
 fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let dir = disk_test_directory(d)
-    let mut db = open(tasks, dir, c, r, l70_open_options(536870912)?)?
+    let mut db = open_funded(tasks, dir, c, r, l70_open_options(536870912)?)?
     let (take cold, take rows) = law_pair(mut db, "cold", std.codec.key_u64(), std.codec.of_u32(),
         "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, cold.id, Tiered)?
@@ -187,7 +187,7 @@ fn claim_reopen_respects_tiered_memory_room(d: Dir, c: Clock, r: Random, tasks: 
     }
     close(take db)?
     let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 23 + 2) * 32768
-    match open(tasks, dir, c, r, l70_open_options(182375272)?) {
+    match open_funded(tasks, dir, c, r, l70_open_options(182375272)?) {
         Error(Full(Resident(cause))) if cause.available == room && cause.requested == charge +
             reserve => Ok(()),
         _ => fail("Tiered reopen spent cache, cut, dirty or pager bytes on a keyed claim"),
@@ -211,7 +211,7 @@ fn claim_terminal_credit_survives_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     options.resident_limit = 134217728
     options.checkpoint_bytes = 4096
     options.journal_limit = 16781392
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let digest = request_digest(b"charge", b"args")
@@ -272,7 +272,7 @@ fn claim_terminal_credit_survives_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     let covered_before_reopen = accounts(db).journal
     close(take db)?
     options.create = false
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     if reopened.call_streams.keyed_credit.journal != hand_frame ||
         reopened.call_streams.keyed_credit.resident != hand_resident || accounts(
         reopened).journal != covered_before_reopen {
@@ -350,7 +350,7 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let digest = request_digest(b"charge", b"args")
@@ -400,7 +400,7 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     durable(mut db, fault_receipt.ticket)?
     close(take db)?
     options.create = false
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let recovered = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let base = snapshot(reopened)
     let read = reader(reopened, 0u64)?
@@ -431,7 +431,7 @@ fn dropped_claim_time_survives_reopen_before_sweep(d: Dir, r: Random, tasks: Tas
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, directory, time, r, options)?
+    let mut db = open_funded(tasks, directory, time, r, options)?
     let mut policy = claim_law_policy()
     policy.retention_ms = 50
     let expired_op = claim_law_key(b"old")
@@ -464,7 +464,7 @@ fn dropped_claim_time_survives_reopen_before_sweep(d: Dir, r: Random, tasks: Tas
     close(take db)?
     clock.set_wall(mut wall, 149)
     options.create = false
-    let mut reopened = open(tasks, directory, time, r, options)?
+    let mut reopened = open_funded(tasks, directory, time, r, options)?
     let none_policy: Option[KeyedPolicy] = None
     let MissingClaim = admit_claim(mut reopened, expired_op, digest, b"args",
         take none_policy)? else {
@@ -492,11 +492,15 @@ fn dropped_claim_time_survives_reopen_before_sweep(d: Dir, r: Random, tasks: Tas
 // run of one claim is visible. The read phase checks the durable prefix against
 // a hand-derived table of K-4's seven trees, then recovers every claim the
 // prefix leaves Admitted (K-8) and checks each claim's effect is exactly once.
-fn claim_crash_options() -> Options {
-    let mut options = journal_crash_options()
-    options.resident_limit = 134217728
-    options.group_commits = 1
-    options
+fn claim_crash_opening(create: bool) -> Opening {
+    let mut settings = default_settings()
+    settings.create = Some(create)
+    settings.resident_limit = Some(134217728u64)
+    settings.group_commits = Some(1u32)
+    settings.group_bytes = Some(1048576u64)
+    settings.pack_bytes = Some(512u64)
+    settings.checkpoint_bytes = Some(67108864u64)
+    writer_opening(Directory, 2147483648u64, settings)
 }
 
 fn claim_crash_policy() -> KeyedPolicy {
@@ -549,9 +553,7 @@ fn claim_crash_execution(mut db: Db, rows: Table[u64, u64], take completion: Cla
 
 fn claim_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(),
     Error] waits {
-    let mut options = claim_crash_options()
-    options.create = false
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open(tasks, d, c, r, claim_crash_opening(false))?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     result.unwrap(stdout.write(out, "ARM"))
     let policy = claim_crash_policy()
@@ -703,9 +705,7 @@ fn claim_crash_phase(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, pha
     if phase == "write" {
         return claim_crash_write(d, c, r, tasks, out)
     }
-    let mut options = claim_crash_options()
-    options.create = phase == "init"
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open(tasks, d, c, r, claim_crash_opening(phase == "init"))?
     if phase == "init" {
         let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     } else {
@@ -1022,7 +1022,7 @@ fn claim_dropped_op_clock_floor_and_skip(d: Dir, r: Random, tasks: Tasks) -> Res
     let mut wall = take hand
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, dir, time, r, options)?
+    let mut db = open_funded(tasks, dir, time, r, options)?
     let digest = request_digest(b"charge", b"args")
     let policy = claim_law_policy()
     let Accepted(take one) = admit_claim(mut db, claim_law_key(b"one"), digest, b"args", Some(
@@ -1061,7 +1061,7 @@ fn claim_dropped_op_clock_floor_and_skip(d: Dir, r: Random, tasks: Tasks) -> Res
     // Reopen with clock stepped backward to 5000: clock floor must survive.
     clock.set_wall(mut wall, 5000)
     options.create = false
-    let mut reopened = open(tasks, dir, time, r, options)?
+    let mut reopened = open_funded(tasks, dir, time, r, options)?
     if keyed_time(reopened) != 12000 {
         fail("L91 E4: clock floor lost on reopen; expired claim could resurrect")
     }
@@ -1080,7 +1080,7 @@ fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
     let dir = disk_test_directory(d)
     let mut options = l70_open_options(536870912)?
     options.free_budget = 1
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let (take cold, take rows) = law_pair(mut db, "cold", std.codec.key_u64(), std.codec.of_bytes(),
         "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let Committed(_) = run(mut db, None, copy_env(cold), fn(mut tx: Tx, tbl: Table[u64, Bytes]) ->
@@ -1128,7 +1128,7 @@ fn claim_queue_cut_pins_fit_after_reopen(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("the planned profile must leave only the fixed cut-pin reservation")
     }
     let reserved = 16001971u64
-    match open(tasks, dir, c, r, low) {
+    match open_funded(tasks, dir, c, r, low) {
         Error(Full(Resident(short))) if short.available == room && short.requested ==
             recovered.logical + reserved && short.requested - short.available == 16001967 => Ok(()),
         _ => fail("queued pager and pinned claim must refuse with the recovered shortfall"),

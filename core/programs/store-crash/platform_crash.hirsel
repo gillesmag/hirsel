@@ -6,11 +6,11 @@
 // prints DONE when the turn returns its requests. read: "a" survives; "b" survives whenever
 // the turn answered, and a turn whose sync failed (poison-segment) answers nothing and leaves
 // no decision after the restart.
-fn crash_options() -> store.Options {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.resident_limit = 1048576
-    options.pack_bytes = 512
-    options.group_bytes = 1048576
+fn crash_options() -> store.Opening {
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.resident_limit = Some(1048576)
+    options.settings.pack_bytes = Some(512)
+    options.settings.group_bytes = Some(1048576)
     options
 }
 
@@ -91,7 +91,7 @@ pub fn platform_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args
         return Ok(())
     }
     let mut options = crash_options()
-    options.create = false
+    options.settings.create = Some(false)
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (take h, _) = must(platform.open(take db, config()), "restart open")
     if !has(h, "a") {

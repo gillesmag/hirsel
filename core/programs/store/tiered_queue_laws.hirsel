@@ -8,7 +8,7 @@ fn l87_cold_log(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, appended:
 // holding a Tiered collection refuses any later Migrate (§13.10).
 fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, appended: u64,
     width: u64, padded: bool) -> Result[Log[Bytes], Error] waits {
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     if padded {
@@ -98,7 +98,7 @@ fn l87_queue(db: Db) -> Result[List[(u64, manifest.DeferredFree)], Error] {
     Ok(take rows)
 }
 
-fn l87_options(floor: u64, budget: u64) -> Result[Options, Error] {
+fn l87_options(floor: u64, budget: u64) -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(floor)?
     options.free_budget = budget
     // These laws count each pack's live bytes across cuts; compaction,
@@ -144,7 +144,7 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let directory = disk_test_directory(d)
     let twin = disk_test_directory(d)
     let events = l87_cold_log(directory, c, r, tasks, floor, count_rows, 48)?
-    let mut loaded = open(tasks, directory, c, r, l87_options(floor, 0)?)?
+    let mut loaded = open_funded(tasks, directory, c, r, l87_options(floor, 0)?)?
     let before = snapshot(loaded)
     let (held, _) = fork(mut loaded, "retained", before)?
     let _ = checkpoint(mut loaded)?
@@ -170,10 +170,10 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     }
     close(take loaded)?
     let options = l70_open_options(floor)?
-    let mut drained = open(tasks, directory, c, r, options)?
+    let mut drained = open_funded(tasks, directory, c, r, options)?
     let observed = drain_directory(directory, mut drained)?
     close(take drained)?
-    let mut fresh_db = open(tasks, twin, c, r, options)?
+    let mut fresh_db = open_funded(tasks, twin, c, r, options)?
     let mut declaring = declare(fresh_db, Migrate)?
     let empty = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut fresh_db, take declaring)?
@@ -211,7 +211,7 @@ fn test_l87_fold_cut_queues_detached_leaf(d: Dir, c: Clock, r: Random, tasks: Ta
     Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
-    let mut cold = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
     let Committed(_) = run(mut cold, Some(100000), copy_env((events, trim)), fn(mut tx: Tx, env: (
         Log[Bytes], u64)) -> Result[(), Error] {
@@ -220,11 +220,11 @@ fn test_l87_fold_cut_queues_detached_leaf(d: Dir, c: Clock, r: Random, tasks: Ta
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     close(take cold)?
-    let mut replayed = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let mut replayed = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let _ = checkpoint(mut replayed)?
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
-    let reopened = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let reopened = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let queued = l87_queue(reopened)?
     if list.len(queued) != 1 || manifest.pack_lists(disk_state(reopened).packs).deferred_next != 1 {
         fail("L87: the fold queues one detached subtree")
@@ -251,7 +251,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(d: Dir, c: Clock, r: Random, t
     let floor = 182375272u64
     let appended = 120u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
-    let mut cold = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
     let trimmed: Log[Bytes] = clone(events)
     let Committed(_) = run(mut cold, Some(100000), copy_env((trimmed, trim)), fn(mut tx: Tx, env: (
@@ -261,7 +261,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(d: Dir, c: Clock, r: Random, t
         fail("L87: the served trim of a Cold Tiered Log commits")
     }
     close(take cold)?
-    let mut db = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let mut db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let s = snapshot(db)
     let _ = checkpoint(mut db)?
     pin(mut db, "history", s)?
@@ -298,7 +298,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(d: Dir, c: Clock, r: Random, t
         drop(take held)
         if round == 0 {
             close(take db)?
-            db = open(tasks, d, c, r, l87_options(floor, 0)?)?
+            db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
         }
     }
     close(take db)
@@ -315,7 +315,7 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     let floor = 182375272u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
-    let mut db = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let mut db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let collection = events.binding.id
     let (leaf, trim) = l87_first_leaf(d, db, collection)?
     let first_events: Log[Bytes] = clone(events)
@@ -353,7 +353,7 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
         }
     }
     close(take db)?
-    db = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let Committed(_) = run(mut db, Some(100000), copy_env((events, appended)), fn(mut tx: Tx, env: (
         Log[Bytes], u64)) -> Result[(), Error] {
         trim_before(mut tx, env.0, env.1)
@@ -409,7 +409,7 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l87_options(floor, 0)?)?
+    let reopened = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let queued = l87_queue(reopened)?
     let expected = 1 + list.len(dropped)
     if list.len(queued) != expected || manifest.pack_lists(disk_state(
@@ -446,7 +446,7 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let floor = 182375272u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 1100)?
-    let mut db = open(tasks, d, c, r, l87_options(floor, 1)?)?
+    let mut db = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
     let root = l69_cold_root(db, events.binding.id)?
     let mut page_ptrs: List[std.page.PagePtr] = list.new()
     let mut blobs: List[(std.page.PagePtr, std.page.BlobRef)] = list.new()
@@ -509,7 +509,7 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         cuts += 1
         if cuts == 1 {
             close(take db)?
-            db = open(tasks, d, c, r, l87_options(floor, 1)?)?
+            db = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
         }
         let queued = l87_queue(db)?
         let mut page_rows = 0u64
@@ -567,7 +567,7 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         }
     }
     close(take db)?
-    let reopened = open(tasks, d, c, r, l87_options(floor, 1)?)?
+    let reopened = open_funded(tasks, d, c, r, l87_options(floor, 1)?)?
     if manifest.pack_lists(disk_state(reopened).packs).deferred_next <= dropped_rows {
         fail("L87: a drained leaf queues its blobs")
     }
@@ -712,11 +712,11 @@ fn test_l87_each_promoted_holder_materializes_once(d: Dir, c: Clock, r: Random, 
     Result[(), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
-    let mut cold = open(tasks, d, c, r, l69_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let original = l69_cold_root(cold, rows.id)?.pack
     l87_edit_on(mut cold, rows, 0, 1)?
     close(take cold)?
-    let mut db = open(tasks, d, c, r, l69_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let s = snapshot(db)
     let _ = checkpoint(mut db)?
     let old_live = l69_pack_live(db, original)
@@ -761,7 +761,7 @@ fn test_l87_each_promoted_holder_materializes_once(d: Dir, c: Clock, r: Random, 
         drop(take main)
         if round == 0 {
             close(take db)?
-            db = open(tasks, d, c, r, l69_options(floor)?)?
+            db = open_funded(tasks, d, c, r, l69_options(floor)?)?
         }
     }
     // A fork of the pin's own Snapshot reaches pages of stamp ≥ the pin's

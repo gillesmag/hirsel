@@ -83,7 +83,8 @@ fn failed_read_reset(owner: FailedReadOwner, at: u64) -> bool {
 }
 
 fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t = view h.t
     let empty = store.snapshot(db)

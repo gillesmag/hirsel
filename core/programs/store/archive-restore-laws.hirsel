@@ -21,7 +21,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     let mut probe_sink = arch_law_sink_client(sim, tasks, 100, "restore-archive/dir/")?
     let writer = arch_law_sink_client(sim, tasks, 101, "restore-archive/dir/")?
     let auth = archived(log_authority(dir1), take writer, a_opts)?
-    let mut db = match open_authority(tasks, take auth, sim.time, r, archive_hold_options(true)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_hold_options(
+        true)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -70,8 +71,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     let dst = arch_law_sink_client(sim, tasks, 106, "restore-archive/obj/")?
     let mut obj_probe = arch_law_sink_client(sim, tasks, 107, "restore-archive/obj/")?
     let authority = archived(object_authority(take place, "bucket", DF_OP_MS), take dst, a_opts)?
-    let mut obj_db = match open_authority(tasks, take authority, sim.time, r, exit_open_opts(true,
-        4)) {
+    let mut obj_db = match open_authority_funded(tasks, take authority, sim.time, r, exit_open_opts(
+        true, 4)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }
@@ -94,14 +95,14 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     }
     let target_dir = disk_test_directory(d)
     let granted = arch_law_sink_client(sim, tasks, 111, "restore-archive/obj/")?
-    let receipt = match restore_from_archive(tasks, take granted, obj_id, target_dir, sim.time, r,
-        opts_for_archive_child(), Boundary(obj_tip.token),[9; 16], DF_OP_MS) {
+    let receipt = match restore_from_archive_funded(tasks, take granted, obj_id, target_dir,
+        sim.time, r, opts_for_archive_child(), Boundary(obj_tip.token),[9; 16], DF_OP_MS) {
         Ok(take created) => take created,
         Error(Store(take e)) => return Error(take e),
         Error(Scratch(take e)) => return Error(take e),
         Error(_) => fail("Bucket archive restore failed"),
     }
-    let mut child = open(tasks, target_dir, sim.time, r, opts_for_archive_child())?
+    let mut child = open_funded(tasks, target_dir, sim.time, r, opts_for_archive_child())?
     if receipt.child == obj_id || bucket_law_rows(mut child)? != 2 {
         fail("Bucket archive did not recover two rows under the child ID")
     }
@@ -109,8 +110,8 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
     close(take obj_db)
 }
 
-fn opts_for_archive_child() -> Options {
-    result.unwrap(sized(Directory, 2147483648u64))
+fn opts_for_archive_child() -> OpenPlan {
+    result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
 }
 
 @test
@@ -120,7 +121,7 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let exported = disk_test_directory(d)
     let child_dir = disk_test_directory(d)
     let opts = archive_hold_options(true)
-    let mut db = deploy_result(open(tasks, source_dir, c, r, opts))?
+    let mut db = deploy_result(open_funded(tasks, source_dir, c, r, opts))?
     let parent = db.store
     let rows = deploy_result(archive_hold_table(mut db))?
     let parent_ticket = deploy_result(archive_hold_put(mut db, rows, 1, 17, 10))?
@@ -136,7 +137,8 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let _ = export_copy(take job)?
     release_export(mut db, backup_attempt)
     let attempt: Inline[u8, 16] =[19; 16]
-    let result_child = restore(tasks, exported, child_dir, c, r, opts, Version(0, wanted), attempt)?
+    let result_child = restore_funded(tasks, exported, child_dir, c, r, opts, Version(0, wanted),
+        attempt)?
     let RestorePresent(branch_point) = plan_backup_restore(exported, branch_target)? else {
         fail("missing fork in stamped backup")
     }
@@ -153,20 +155,21 @@ fn test_la5_backup_fresh_child(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         other_copy.token.capture_attempt == result_child.point.token.capture_attempt {
         fail("fixture did not capture the same cut twice")
     }
-    match restore(tasks, separate, child_dir, c, r, opts, Boundary(other_copy.token), attempt) {
+    match restore_funded(tasks, separate, child_dir, c, r, opts, Boundary(other_copy.token),
+        attempt) {
         Error(Scratch(Exists(_))) => (),
         _ => fail("a different EXPORT capture resumed the reservation"),
     }
-    let independent = restore(tasks, exported, disk_test_directory(d), c, r, opts, Boundary(
+    let independent = restore_funded(tasks, exported, disk_test_directory(d), c, r, opts, Boundary(
         branch_point.token),[29; 16])?
     if independent.point.branch != 0 || independent.child == result_child.child {
         fail("fresh boundary restore did not select main")
     }
-    let retry = restore(tasks, exported, child_dir, c, r, opts, Version(0, wanted), attempt)?
+    let retry = restore_funded(tasks, exported, child_dir, c, r, opts, Version(0, wanted), attempt)?
     if result_child.child == parent || retry.child != result_child.child {
         fail("restore did not reserve a fresh persistent child identity")
     }
-    let mut child = deploy_result(open(tasks, child_dir, c, r, opts))?
+    let mut child = deploy_result(open_funded(tasks, child_dir, c, r, opts))?
     if child.store != result_child.child || version(snapshot(child)) != wanted {
         fail("reopened child differs from selected interior commit")
     }
@@ -282,7 +285,7 @@ fn restore_law_ties(mut db: Db, rows: Table[u64, Bytes], mut sink: std.object.Cl
 
 // Reboot the destination with the reservation only, a torn reservation file,
 // an installed fence, a partial child pack, or a complete but fenced image.
-fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, opts: Options,
+fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, opts: OpenPlan,
     selected: RestorePoint) -> Result[(), DeployError] waits {
     let attempt: Inline[u8, 16] =[73; 16]
     let origin = restore_origin_for(selected, attempt)
@@ -328,13 +331,13 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
         let (rebooted, resumed) = sim_disk_mount(tasks, c, take filesystem, std.sim.world.plan(
             crash_step + 100), 2097152)
         {
-            match open(tasks, rebooted, c, r, opts) {
+            match open_funded(tasks, rebooted, c, r, opts) {
                 Error(ExportDirectory) => (),
                 _ => fail("ordinary open saw a partially published child"),
             }
         }
-        let recovered = restore(tasks, exported, rebooted, c, r, opts, Boundary(selected.token),
-            attempt)?
+        let recovered = restore_funded(tasks, exported, rebooted, c, r, opts, Boundary(
+            selected.token), attempt)?
         if recovered.point.branch != selected.branch || recovered.point.version !=
             selected.version || recovered.point.at != selected.at {
             fail("pinned retry lost its original branch provenance")
@@ -344,7 +347,7 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
                 fail("retry replaced the reserved identity")
             }
         }
-        let mut verified = deploy_result(open(tasks, rebooted, c, r, opts))?
+        let mut verified = deploy_result(open_funded(tasks, rebooted, c, r, opts))?
         if verified.store != recovered.child || version(snapshot(verified)) !=
             selected.main_version {
             fail("retry reopened wrong child")

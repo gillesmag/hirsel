@@ -39,17 +39,19 @@ pub fn journal_law_small_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     let mut options = journal_crash_options()
     options.resident_limit = 4194304
     options.limits = Some(small)
-    let mut db = result.unwrap(open(tasks, dir, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, dir, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     if journal_small_commit(mut db, 65525) != 0u8 || journal_small_commit(mut db, 65524) != 1u8 {
         return false
     }
     result.unwrap(close(take db))
-    options.limits = None
+    let mut supplied = default_settings()
+    supplied.resident_limit = Some(options.resident_limit)
     // AP4a and AP15: the floor is 1,048,576 + 327,760 = 1,376,336.
-    options.checkpoint_bytes = 1048576
-    options.journal_limit = 1376336
-    let mut reopened = match open(tasks, dir, c, r, options) {
+    supplied.checkpoint_bytes = Some(1048576u64)
+    supplied.journal_limit = Some(1376336u64)
+    let mut reopened = match open(tasks, dir, c, r, writer_opening(Directory, 2147483648,
+        supplied)) {
         Ok(take opened) => take opened,
         Error(Full(Journal(_))) => fail("AP4a: reopen must accept the recorded journal floor"),
         Error(take e) => result.unwrap(Error(take e)),
@@ -63,14 +65,14 @@ pub fn journal_law_small_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
         return false
     }
     result.unwrap(close(take reopened))
-    options.journal_limit = 1376335
-    match open(tasks, dir, c, r, options) {
+    supplied.journal_limit = Some(1376335u64)
+    match open(tasks, dir, c, r, writer_opening(Directory, 2147483648, supplied)) {
         Error(Full(Journal(room))) if room.requested == 1376336 && room.available == 1376335 => (),
         _ => fail("AP4a: reopen one byte short must report the recorded floor"),
     }
-    options.journal_limit = 1376336
-    options.limits = Some(default_limits())
-    match open(tasks, dir, c, r, options) {
+    supplied.journal_limit = Some(1376336u64)
+    supplied.limits = Some(default_limits())
+    match open(tasks, dir, c, r, writer_opening(Directory, 2147483648, supplied)) {
         Error(LimitsDiffer(found)) => types.same_limits(limits_to_rep(found), limits_to_rep(small)),
         _ => false,
     }
@@ -100,7 +102,7 @@ pub fn journal_law_genesis_limits(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let journal.DiskSession(lock: take lock, startup: _) = take first
     result.unwrap(failure_result_from_rep(manifest.disk_io(host.close(take lock))))
     options.limits = None
-    let db = result.unwrap(open(tasks, dir, c, r, options))
+    let db = result.unwrap(open_funded(tasks, dir, c, r, options))
     let kept = types.same_limits(limits_to_rep(store_limits(db)), limits_to_rep(small)) &&
         pages.holder_heads(db.holders)[0].head == 0
     result.unwrap(close(take db))
@@ -125,7 +127,7 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 4194304
-    let mut db = result.unwrap(open(tasks, dir, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, dir, c, r, options))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let done = result.unwrap(run(mut db, None, 200000u64, fn(mut tx, call_env) -> Result[u64,
         Error] {
@@ -149,7 +151,7 @@ pub fn journal_law_replay_over_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     lowered.limits = limits_to_rep(small_place_limits())
     result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(dir, store_key_to_rep(id),
         lowered)))
-    match open(tasks, dir, c, r, options) {
+    match open_funded(tasks, dir, c, r, options) {
         Error(Corrupt(_)) => true,
         _ => false,
     }
@@ -176,7 +178,7 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     Error] waits {
     let dir = disk_test_directory(d)
     let mut options = journal_crash_options()
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let mut decl = declare(db, Migrate)?
     let td = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = finish(mut decl, take td)?
@@ -349,7 +351,7 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     durable(mut db, w2.ticket)?
     close(take db)?
     options.create = false
-    let mut reopened = open(tasks, dir, c, r, options)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
     let r_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rd = reader(reopened, 0u64)?
     let snap = snapshot(reopened)
@@ -371,7 +373,7 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     let (time, take hand) = provide.clock(0, 1000)
     let mut wall = take hand
     let mut options = journal_crash_options()
-    let mut db = open(tasks, dir, time, r, options)?
+    let mut db = open_funded(tasks, dir, time, r, options)?
     let Committed(first) = run(mut db, None, (), fn(mut tx, _env) -> Result[CallInfo, Error] {
         Ok(info(mut tx))
     })? else {
@@ -441,7 +443,7 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
     // Reopen at clock 800: monotonic at == 1000 and version == ci4.id.version must survive.
     clock.set_wall(mut wall, 800)
     options.create = false
-    let mut reopened = open(tasks, dir, time, r, options)?
+    let mut reopened = open_funded(tasks, dir, time, r, options)?
     if version(snapshot(reopened)) != ci4.id.version || pages.holder_heads(
         reopened.holders)[0].at != 1000 {
         fail("L91 E3: reopen lost version or monotonic at")
@@ -667,4 +669,66 @@ fn journal_cadence_failed_writes(tasks: Tasks) -> Result[(), Error] waits {
     }
     drop(take hand)
     Ok(())
+}
+
+// The four named reads below cover the whole fresh Directory when its entry count is four.
+fn genesis_file_count(dir: Dir) -> Result[u64, Error] waits {
+    let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(dir, None)))?
+    let mut buf: Bytes = list.with_capacity(1024)
+    let mut total_files = 0u64
+    loop {
+        list.clear(mut buf)
+        let n = failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut buf)))?
+        if n == 0 {
+            return Ok(total_files)
+        }
+        total_files += n
+    }
+}
+
+@test
+fn writer_genesis_stream_quota_before_first_call(d: Dir, c: Clock, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let mut supplied = default_settings()
+    supplied.resident_limit = Some(4 * history.MIB)
+    supplied.streams_max = Some(7u64)
+    let r = provide.random(3679u64)
+    let first = open(tasks, dir, c, r, writer_opening(Directory, 67108864, supplied))?
+    close(take first)?
+    let twin = disk_test_directory(d)
+    supplied.streams_max = Some(8u64)
+    let second = open(tasks, twin, c, provide.random(3679u64), writer_opening(Directory, 67108864,
+        supplied))?
+    close(take second)?
+    let segment = failure_result_from_rep(manifest.journal_path(1, ""))?
+    let end_file = failure_result_from_rep(manifest.journal_path(1, ".end"))?
+    let mut identical = genesis_file_count(dir)? == 4 && genesis_file_count(twin)? == 4
+    for name in["LOCK", "MANIFEST", segment, end_file] {
+        let a = failure_result_from_rep(manifest.disk_read_file(dir, name, 65536))?
+        let b = failure_result_from_rep(manifest.disk_read_file(twin, name, 65536))?
+        if a != b {
+            identical = false
+        }
+    }
+    supplied.create = Some(false)
+    supplied.streams_max = None
+    let again = open(tasks, dir, c, r, writer_opening(Directory, 67108864, supplied))?
+    let effective = stream_control(again)?.max
+    close(take again)?
+    supplied.streams_max = Some(8u64)
+    match open(tasks, dir, c, r, writer_opening(Directory, 67108864, supplied)) {
+        Error(Changed(key)) if key == "streams_max" && effective == 7 => Ok(()),
+        Ok(take unexpected) => {
+            close(take unexpected)?
+            let mut message = string.from("genesis chose 7, omitted reopen selected ")
+            string.push_u64(mut message, effective)
+            string.push(mut message, ", explicit 8 also opened")
+            if identical {
+                string.push(mut message, "; all four genesis files byte-identical for 7 and 8")
+            }
+            fail(take message)
+        },
+        _ => fail("recorded stream quota or its refusal differed"),
+    }
 }

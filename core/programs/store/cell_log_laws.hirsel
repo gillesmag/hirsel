@@ -403,7 +403,7 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     cell_law_require(cell_get(following_reader, following_snapshot, followed_cell)? == Some(
         cell_law_value(249, 9)), "follower cell value")?
     close(take db)?
-    let reopened = open(tasks, dir, c, r, options)?
+    let reopened = open_funded(tasks, dir, c, r, options)?
     let reopened_reader = reader(reopened, 0)?
     cell_law_require(cell_get(reopened_reader, snapshot(reopened), cell)? == Some(cell_law_value(
         249, 9)), "inline cell replay")?
@@ -510,7 +510,7 @@ fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
 fn log_dense_and_append_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let mut declaring = declare(db, Migrate)?
     let target = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
@@ -522,7 +522,7 @@ fn log_dense_and_append_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     append_fill_law(before, target.binding.id)?
     cell_law_require(db.accounting.resident == baseline + 317 * 110, "live log charge")?
     close(take db)?
-    let replayed = open(tasks, dir, c, r, options)?
+    let replayed = open_funded(tasks, dir, c, r, options)?
     let current = snapshot(replayed)
     append_fill_law(current, target.binding.id)?
     let reading_log = reader(replayed, 0)?
@@ -582,7 +582,7 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let mut declaring = declare(db, Migrate)?
     let target = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
@@ -643,7 +643,7 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         _ => return Error(Missing("wrong dropped charge refused")),
     }
     close(take db)?
-    let reopened = open(tasks, dir, c, r, options)?
+    let reopened = open_funded(tasks, dir, c, r, options)?
     let seen = reader(reopened, 0)?
     let now = snapshot(reopened)
     let limits = log_bounds(seen, now, target)?

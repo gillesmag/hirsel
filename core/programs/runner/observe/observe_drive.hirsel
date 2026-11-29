@@ -246,7 +246,8 @@ fn drive(take d: Drive) -> () waits {
 
 pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
     seed: u64, mix: Mix) -> bool waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
@@ -397,7 +398,8 @@ fn drive_join(take input: JoinDrive) -> () waits {
 
 pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
     scenario: JoinCase) -> bool waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(observe_fixture.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))

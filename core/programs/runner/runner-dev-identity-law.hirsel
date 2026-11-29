@@ -215,8 +215,8 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     ()] waits {
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.resident_limit = 1048576u64
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.resident_limit = Some(1048576u64)
     let first = result.unwrap(store.open(tasks, dir, c, r, options))
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
@@ -226,7 +226,7 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64, None,
         code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64))
     let _ = take received
-    options.create = false
+    options.settings.create = Some(false)
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
     let table = result.unwrap(store.bind_declaration(mut reopened, Open, incident_effects))
     let saved = store.snapshot(reopened)

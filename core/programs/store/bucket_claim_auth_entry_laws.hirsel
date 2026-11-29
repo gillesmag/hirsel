@@ -18,8 +18,8 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
     let client = stream_endpoint_client(endpoint, clock, tasks, seed, "pA/", "us-east-1")?
     let mut options = bucket_order_options(false)
     options.claim_auth = Some(take auth)
-    match open_authority(tasks, object_authority(take client, "bucket", BUCKET_LAW_OP_MS), clock, r,
-        options) {
+    match open_authority_funded(tasks, object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        clock, r, options) {
         // A winner crashes in place: its claim is the observation.
         Ok(take db) => {
             let _ = take db
@@ -33,8 +33,9 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
 // Store A at `pA/` with one row, closed; returns its pair.
 fn permit_store(s: BucketSim, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
     let client = stream_service_client(s, tasks, 61, "pA/", "us-east-1")?
-    let mut a = open_authority(tasks, object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
-        s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take p, ..)| take p
+    let mut a = open_authority_funded(tasks, object_authority(take client, "bucket",
+        BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take p,
+        ..)| take p
     bucket_law_commit(mut a, 1)?
     let pair = claim_of(a)?
     close(take a)?
@@ -130,7 +131,7 @@ fn deposed_attached_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Err
     let mut options_b = bucket_order_options(false)
     options_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
         0x71), class: Permit))
-    let mut b = open_authority(tasks, take attached, s.time, r, options_b) ?=> |Refusal(
+    let mut b = open_authority_funded(tasks, take attached, s.time, r, options_b) ?=> |Refusal(
         error: take p, ..)| take p
     let pair_b = claim_of(b)?
     bucket_law_commit(mut b, 2)?
@@ -139,8 +140,8 @@ fn deposed_attached_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Err
     let mut options_a = bucket_order_options(false)
     options_a.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
         0x72), class: Continue))
-    match open_authority(tasks, object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS), s.time,
-        r, options_a) {
+    match open_authority_funded(tasks, object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
+        s.time, r, options_a) {
         Error(Refusal(error: Superseded(take actual), ..)) => if actual != pair_b {
             fail("race (b): A's retry did not name B's pair")
         },

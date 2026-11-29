@@ -104,7 +104,8 @@ fn replay(mut db: store.Db, h: Handles, child: u64) -> List[shadow_log.Event[Byt
 fn retention_and_authority() -> Result[(), store.Error] waits {
     let (c, take hand) = provide.clock(0, 100)
     let mut wall = take hand
-    let mut db = store.memory(c, provide.random(1), result.unwrap(store.sized(Memory, 134217728)))
+    let mut db = result.unwrap(store.memory(c, provide.random(1), store.writer_opening(Memory,
+        134217728, store.default_settings())))
     let h = store.bind_declaration(mut db, Migrate, schema)?
     admit(mut db, h, 2)?
     let _ = write_parent(mut db, h, b"first")?
@@ -162,7 +163,8 @@ fn retention_and_authority() -> Result[(), store.Error] waits {
 fn live_cursor_and_lease_lifecycle() -> Result[(), store.Error] waits {
     let (c, take hand) = provide.clock(0, 100)
     let mut wall = take hand
-    let mut db = store.memory(c, provide.random(8), result.unwrap(store.sized(Memory, 134217728)))
+    let mut db = result.unwrap(store.memory(c, provide.random(8), store.writer_opening(Memory,
+        134217728, store.default_settings())))
     let h = store.bind_declaration(mut db, Migrate, schema)?
     let _ = write_parent(mut db, h, b"already trimmed")?
     let _ = committed(store.run(mut db, None, h.owner, fn(mut tx, owner) -> Result[u64,

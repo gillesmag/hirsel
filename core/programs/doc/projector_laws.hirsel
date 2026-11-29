@@ -36,7 +36,8 @@ fn unexpected_drop(mut _tx: store.Tx, _lines: Lines, _generation: u32, _limits: 
 
 @test
 fn projector_shreds_order_lines(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let projection = store.projection(mut d, "shred")?
     let dc: std.codec.Codec[doc.Doc] = std.codec.of()

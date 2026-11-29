@@ -64,7 +64,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     string.push(mut prefix, "catalog-pin-")
     let root = result.unwrap(host.mkdtemp(d, mut prefix))
     result.unwrap(host.mkdir(root, "catalog"))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let first = result.unwrap(host.open_dir(root, "catalog"))
     let db = result.unwrap(store.open(tasks, first, c, rnd, options))
     let original = store.identity(db)

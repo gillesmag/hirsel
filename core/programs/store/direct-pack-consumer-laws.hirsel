@@ -55,7 +55,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
     Error] waits {
     let src = disk_test_directory(d)
     let opts = archive_hold_options(true)
-    let mut db = open(tasks, src, c, r, opts)?
+    let mut db = open_funded(tasks, src, c, r, opts)?
     let mut schema = declare(db, Migrate)?
     let blobs = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 1024,
         max: 4096))?
@@ -279,7 +279,8 @@ fn test_la13_bucket_stamp_rebase(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", 402, true, 1)?
     let auth = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut db = match open_authority(tasks, take auth, sim.time, r, bucket_law_options(true)) {
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, bucket_law_options(
+        true)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
     }
@@ -629,8 +630,8 @@ fn test_la13_backup_pack_window(d: Dir) -> Result[(), Error] waits {
 fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let sim = bucket_law_sim(tasks, c, 346905, None, list.new())
-    let mut db = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 551)?, sim.time,
-        r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
+    let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 551)?,
+        sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let mut schema = declare(db, Migrate)?
     let files = declare_blobs(mut schema, "claim-chunks", std.codec.key_u64(), BlobLimits(
         chunk: 1024, max: 4096))?
@@ -648,7 +649,7 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
         0))
     durable(mut db, submitted)?
     close(take db)?
-    let mut owner = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 552)?,
+    let mut owner = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 552)?,
         sim.time, r, bucket_law_options(false)) ?=> |denied| clone(denied.error)
     let held = snapshot(owner)
     let Some(inventory) = view held.roots.collections.paging else {
@@ -686,7 +687,7 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     }
     blob_law_reads(reader(owner, 0)?, held, files, value, blob_law_widths(1, 1024, 0))?
     close(take owner)?
-    let reopened = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 553)?,
+    let reopened = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 553)?,
         sim.time, r, bucket_law_options(false)) ?=> |denied| clone(denied.error)
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, value, blob_law_widths(1, 1024,
         0))?

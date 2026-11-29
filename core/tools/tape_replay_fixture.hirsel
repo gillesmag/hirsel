@@ -7,7 +7,8 @@ fn witness_reply(mut _tx: store.Tx, value: u64) -> Result[Bytes, Bytes] {
 }
 
 pub fn witness_fixture(c: Clock, r: Random, out: Stdout) -> Result[(), Exit] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 536870912u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 536870912u64,
+        store.default_settings())))
     let mut args: Bytes = list.new()
     std.codec.put_u64(41u64, mut args)
     let stream = store.StreamKey(caller: store.Caller(issuer: 1u8, subject: list.new()),

@@ -3,7 +3,7 @@ type GrantedOpen: send {
     d: Dir,
     c: Clock,
     r: Random,
-    options: Options
+    options: Opening
 }
 
 fn writer_law_room() -> u64 {
@@ -34,13 +34,17 @@ fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     }
     let open_charge = before - writer_law_room()
     // The ready channel is refunded. The creator keeps one aligned block.
-    let group: u64 = int.widen(input.options.group_bytes)
+    let group: u64 = option.unwrap(input.options.settings.group_bytes)
     let worker = option.unwrap(charge.task(bytes[Result[(), types.Failure]],
         journal.JOURNAL_WORKER_SLACK)) + journal.group_storage(group)
     let creation = option.unwrap(charge.seq(bytes[u8], 4096))
     let fixed = open_charge - worker - creation - (journal_channel_bytes() - journal_ready_bytes())
     if fixed != GENESIS_WRITER_STATE || fixed != writer_state_bytes() {
-        fail("§1.1: fixed writer state at genesis")
+        let mut msg = string.from("§1.1: measured genesis writer bytes ")
+        string.push_u64(mut msg, fixed)
+        string.push(mut msg, ", priced ")
+        string.push_u64(mut msg, writer_state_bytes())
+        fail(take msg)
     }
     let codec = std.codec.of_bytes()
     let _ = law_table(mut db, "values", std.codec.key_u64(), codec)?
@@ -57,15 +61,15 @@ fn granted_open_commit(take input: GrantedOpen) -> Result[(), Error] waits {
     close(take db)
 }
 
-fn group_override(group: u64) -> Overrides {
-    let mut o = derived_sizes()
+fn group_override(group: u64) -> Settings {
+    let mut o = default_settings()
     o.group_bytes = Some(group)
     o
 }
 
 @test
 fn directory_writer_need_is_sizing_boundary() -> Result[(), ()] {
-    let mut o = derived_sizes()
+    let mut o = default_settings()
     check_directory_sizing_boundary(o)
     o.resident_limit = Some(64 * history.MIB)
     check_directory_sizing_boundary(o)
@@ -85,12 +89,12 @@ fn directory_writer_need_is_sizing_boundary() -> Result[(), ()] {
     Ok(())
 }
 
-fn check_directory_sizing_boundary(o: Overrides) {
+fn check_directory_sizing_boundary(o: Settings) {
     let need = directory_writer_need(o)
-    if let Error(_) = sized_with(Directory, need, o) {
+    if let Error(_) = bind_settings(Directory, need, o) {
         fail("§1.1: Directory refuses the reported writer need")
     }
-    if let Ok(_) = sized_with(Directory, need - 1, o) {
+    if let Ok(_) = bind_settings(Directory, need - 1, o) {
         fail("§1.1: Directory accepts less than the reported writer need")
     }
 }
@@ -103,9 +107,9 @@ fn check_directory_sizing_boundary(o: Overrides) {
 //   writer state excluding directory handles: 1,768
 //   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
-//   cut phase: round8(16,777,726) + 65,536 + 2 × 95,326 + (4,096 + 16,711,680)
-//            = 33,749,692, above the write peak of 2 × 16,777,296
-//   total: 102,053,924
+//   cut phase: round8(16,777,734) + 65,536 + 2 × 95,326 + (4,096 + 16,711,680)
+//            = 33,749,700, above the write peak of 2 × 16,777,296
+//   total: 102,053,932
 @test
 fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -113,7 +117,7 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
         fail("§1.1: the six Directory channels cost 640 bytes")
     }
     let o = group_override(67108864)
-    let need = 102053924u64
+    let need = 102053932u64
     match (bound bytes 0u64 {
         directory_writer_need(o)
     }) {
@@ -134,14 +138,14 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
         _ => fail("§1.1: one byte below the Directory peak was admitted"),
     }
     let place = planned(Directory, need, o) ?=> |_| Missing("directory sizing")
-    let options = planned_options(place)
+    let options = opening_plan(place)
     let total = planned_bytes(place)
-    let plan = writer_plan(Directory, options) ?=> |_| Missing("writer plan")
+    let plan = writer_plan_funded(Directory, options) ?=> |_| Missing("writer plan")
     if total != need || writer_bytes(plan) != need || options.group_bytes != 67108864u32 ||
         options.resident_limit != 1048576 {
         fail("§1.1: the Directory peak at its exact share")
     }
-    let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: take options)
+    let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: planned_opening(place))
     let running = task.spawn(tasks, bytes total, take input, granted_open_commit)
     result.unwrap(task.join(take running))
 }
@@ -156,11 +160,11 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 //   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
 //   write peak: 2 × 327,760 = 655,520, above the cut phase
-//     max(65,536, round8(72 + 16 + 236 + 65,536 + 20 + 166)) + 65,536 + 2 × 95,326
-//     + (4,096 + 262,144) = 588,476 and recovery 65,536 + 327,760 = 393,296
+//     max(65,536, round8(72 + 16 + 244 + 65,536 + 20 + 166)) + 65,536 + 2 × 95,326
+//     + (4,096 + 262,144) = 588,484 and recovery 65,536 + 327,760 = 393,296
 //   total: 1,916,424 <= 2,097,152
-// The same sizes with the ceilings need 35,010,596 (the cut phase,
-// 33,749,692, wins there; directory_grant_covers_journal_worker keeps the
+// The same sizes with the ceilings need 35,010,604 (the cut phase,
+// 33,749,700, wins there; directory_grant_covers_journal_worker keeps the
 // default figure).
 @test
 fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
@@ -174,7 +178,7 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         fail("§11.1 AP4a: the small Directory Place need")
     }
     o.limits = None
-    if directory_writer_need(o) != 35010596u64 {
+    if directory_writer_need(o) != 35010604u64 {
         fail("§1.1: the same sizes at the ceilings")
     }
     o.limits = Some(small_place_limits())
@@ -183,7 +187,7 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         _ => fail("§11.1 AP4a: one byte below the small Directory need was admitted"),
     }
     let place = planned(Directory, need, o) ?=> |_| Missing("small directory sizing")
-    let options = planned_options(place)
+    let options = opening_plan(place)
     let kept = match options.limits {
         Some(l) => types.same_limits(limits_to_rep(l), limits_to_rep(small_place_limits())),
         None => false,
@@ -191,9 +195,28 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if planned_bytes(place) != need || !kept {
         fail("§11.1 AP4a: the small Directory Place at its exact share")
     }
-    let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: take options)
+    let input = GrantedOpen(tasks, d: disk_test_directory(d), c, r, options: planned_opening(place))
     let running = task.spawn(tasks, bytes need, take input, granted_open_commit)
-    result.unwrap(task.join(take running))
+    match task.join(take running) {
+        Ok(take saved) => take saved,
+        Error(Failed(causes)) => {
+            for cause in causes {
+                match cause.kind {
+                    Fail(message) => fail(string.from(message)),
+                    Capacity(short) => {
+                        let mut message = string.from("writer requested ")
+                        string.push_u64(mut message, short.requested)
+                        string.push(mut message, " with available ")
+                        string.push_u64(mut message, short.available)
+                        fail(take message)
+                    },
+                    _ => fail("unexpected writer failure"),
+                }
+            }
+            fail("writer failed without a cause")
+        },
+        Error(_) => fail("writer did not complete"),
+    }
 }
 
 type GrantedBucketOpen: send {
@@ -202,7 +225,7 @@ type GrantedBucketOpen: send {
     c: Clock,
     r: Random,
     tasks: Tasks,
-    options: Options
+    options: Opening
 }
 
 fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits {
@@ -226,30 +249,30 @@ fn granted_bucket_cut(take input: GrantedBucketOpen) -> Result[(), Error] waits 
 //   lifetime before resident = 3,344,227. Resident adds 1,048,576.
 // Journal holds two 16,777,296 B frames. Recovery holds an entry and
 // decoded frame (33,554,744 B), or one checkpoint entry and one pack.
-// The cut wins at 68,493,764 B:
-//   output: 16,777,728 (MANIFEST file bound 72 + 16 + 236 + 16,777,216 + 20 + 166,
+// The cut wins at 68,493,788 B:
+//   output: 16,777,736 (MANIFEST file bound 72 + 16 + 244 + 16,777,216 + 20 + 166,
 //     charged as a byte sequence rounded up to 8)
 //   workspace: round8(229 + 33 + 32 × (32,768 + 255)) for the packet,
-//     16,777,728 for the comparison buffer, 2 × 65,776 for heads and 64 for the key
-//   PUT: max(8 MiB + 24 for one multipart part, 16,777,728 for the encoded MANIFEST)
+//     16,777,736 for the comparison buffer, 2 × 65,776 for heads and 64 for the key
+//   PUT: max(8 MiB + 24 for one multipart part, 16,777,736 for the encoded MANIFEST)
 //   cut work: 65,536 + 2 × ceil(1,048,576 / 11) + (4,096 + 16,711,680)
-// T_floor = 72,886,567. The place needs T_floor + 80 + 1,434 = 72,888,081
-// (the follower starter's 1,434 is L85's; Options carries its 32-byte limits
-// and its 80-byte claim_auth).
+// T_floor = 72,886,591. The place needs T_floor + 80 + 1,466 = 72,888,137
+// (the follower starter's 1,466 is L85's; OpenPlan carries its 32-byte limits
+// and its 80-byte claim_auth, plus a 16-byte optional head directory grant).
 @test
 fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
     let kind: Kind = Bucket(lanes)
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
-    let writer_need = 72886567u64
-    let need = 72888081u64
+    let writer_need = 72886591u64
+    let need = 72888137u64
     let place = result.unwrap(planned(kind, need, o))
-    if planned_bytes(place) != need || planned_options(place).resident_limit != history.MIB {
+    if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§1.1: the Bucket place plan at its exact share")
     }
     let capture = option.unwrap(planned_capture(place))
-    let writer = result.unwrap(writer_plan(kind, planned_options(place)))
+    let writer = result.unwrap(writer_plan_funded(kind, opening_plan(place)))
     if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - 98896 {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
@@ -274,7 +297,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     }
     let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
-        r, tasks, options: planned_options(place))
+        r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -283,16 +306,16 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 
 // §1.1 and §11.1 AP4a: the same Bucket place with the small limits. The
 // lifetime terms (3,344,227 before resident) do not depend on the limits.
-// The cut still wins, at 1,909,212 B:
-//   output: round8(72 + 16 + 236 + 65,536 + 20 + 166) = 66,048 (MANIFEST file bound)
-//   workspace: 1,057,000 for the packet, 66,048 for the comparison
-//     buffer, 2 × 65,776 for heads and 64 for the key = 1,254,664
-//   PUT: max(66,048 + 24 for the one multipart part, 66,048) = 66,072
+// The cut still wins, at 1,909,236 B:
+//   output: round8(72 + 16 + 244 + 65,536 + 20 + 166) = 66,056 (MANIFEST file bound)
+//   workspace: 1,057,000 for the packet, 66,056 for the comparison
+//     buffer, 2 × 65,776 for heads and 64 for the key = 1,254,672
+//   PUT: max(66,056 + 24 for the one multipart part, 66,056) = 66,080
 //   cut work: 65,536 + 2 × 95,326 + (4,096 + 262,144) = 522,428
 // above the write peak 2 × 327,760 = 655,520 and recovery
-// max(327,912 + 327,760, 1,057,000 + 66,048) = 1,123,048.
-// T_floor = 3,344,227 + 1,048,576 + 1,909,212 = 6,302,015; the place needs
-// 6,302,015 + 80 + 1,434 = 6,303,529 (72,888,081 at the ceilings).
+// max(327,912 + 327,760, 1,057,000 + 66,056) = 1,123,056.
+// T_floor = 3,344,227 + 1,048,576 + 1,909,236 = 6,302,039; the place needs
+// 6,302,039 + 80 + 1,466 = 6,303,585 (72,888,137 at the ceilings).
 @test
 fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
@@ -300,13 +323,13 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
-    let writer_need = 6302015u64
-    let need = 6303529u64
+    let writer_need = 6302039u64
+    let need = 6303585u64
     let place = result.unwrap(planned(kind, need, o))
-    if planned_bytes(place) != need || planned_options(place).resident_limit != history.MIB {
+    if planned_bytes(place) != need || opening_plan(place).resident_limit != history.MIB {
         fail("§11.1 AP4a: the small Bucket place plan at its exact share")
     }
-    let writer = result.unwrap(writer_plan(kind, planned_options(place)))
+    let writer = result.unwrap(writer_plan_funded(kind, opening_plan(place)))
     if writer_bytes(writer) != writer_need {
         fail("§11.1 AP4a: the small Bucket writer plan at its exact grant")
     }
@@ -318,7 +341,7 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     }
     let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
-        r, tasks, options: planned_options(place))
+        r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
     let opened = task.join(take running)
     let _ = bucket_law_finish(take sim)
@@ -368,6 +391,84 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
     if initial != 721192 || funded.directory_used != 1442088 || funded.directory_grant !=
         funded.directory_used || value_at(snapshot(db), 16384) != 16385 {
         return Error(Missing("full head credit after growth"))
+    }
+    Ok(())
+}
+
+@test
+fn store_settings_removed_keys_refuse() -> Result[(), ()] {
+    let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
+    for source in[b"store.Options()", b"store.Overrides()",
+        b"store.Settings(checkpoint_task_bytes: Some(65536))",
+        b"store.Settings(checkpoint_task_bytes: Some(65536), checkpoint_bytes: Some(65536))",
+        b"store.Settings(retain: Some(2))",
+        b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))"] {
+        match read_settings(source, budget) {
+            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            _ => fail("removed Store setting accepted or refused for a resource limit"),
+        }
+    }
+    let input = b"store.Settings(checkpoint_bytes: Some(65536), retained_checkpoints: Some(2))"
+    match read_settings(input, budget) {
+        Ok(s) if s.checkpoint_bytes == Some(65536u64) && s.retained_checkpoints == Some(2u8) &&
+            s.resident_limit == None => Ok(()),
+        _ => fail("partial typed Store settings lost an explicit or omitted field"),
+    }
+}
+
+@test
+fn store_setting_refusals() -> Result[(), ()] {
+    let lanes = bucket_law_lanes(1)
+    let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4)
+    let directory_kind: Kind = Directory
+    let memory_kind: Kind = Memory
+    let bucket_kind: Kind = Bucket(lanes)
+    let cases: Inline[(Kind, Bytes), 22] =[
+        (directory_kind, b"store.Settings(resident_limit: Some(1048575))"),
+        (directory_kind, b"store.Settings(journal_limit: Some(1))"),
+        (directory_kind, b"store.Settings(checkpoint_bytes: Some(18446744073709551615))"),
+        (directory_kind, b"store.Settings(pack_bytes: Some(0))"),
+        (directory_kind, b"store.Settings(group_bytes: Some(4294967296))"),
+        (directory_kind, b"store.Settings(group_commits: Some(0))"),
+        (directory_kind, b"store.Settings(lock_wait_ms: Some(18446744073710))"),
+        (directory_kind, b"store.Settings(cache_bytes: Some(1048576))"),
+        (directory_kind, b"store.Settings(writer_pin_bytes: Some(1))"),
+        (directory_kind, b"store.Settings(dirty_bytes: Some(18446744073709551615))"),
+        (directory_kind, b"store.Settings(pager_task_bytes: Some(18446744073709551615))"),
+        (directory_kind, b"store.Settings(readers: Some(18446744073709551615))"),
+        (directory_kind, b"store.Settings(head_directory_bytes: Some(1))"),
+        (memory_kind, b"store.Settings(create: Some(false))"),
+        (bucket_kind, b"store.Settings(lock_wait_ms: Some(0))"),
+        (memory_kind, b"store.Settings(free_budget: Some(0))"),
+        (memory_kind, b"store.Settings(probe_budget: Some(0))"),
+        (directory_kind, b"store.Settings(compact_permille: Some(1001))"),
+        (bucket_kind, b"store.Settings(claim_ms: Some(18446744073710))"),
+        (bucket_kind, b"store.Settings(head_poll_ms: Some(0))"),
+        (bucket_kind, b"store.Settings(checkpoint_entries: Some(0))"),
+        (bucket_kind, b"store.Settings(retained_checkpoints: Some(0))"),
+    ]
+    for (kind, source) in cases {
+        let settings = result.unwrap(read_settings(source, budget))
+        if let Ok(_) = bind_settings(kind, 536870912, settings) {
+            fail("invalid Store setting produced an open plan")
+        }
+    }
+    // Stream policy accepts every u64 value, including zero. The decoder
+    // refuses an unrepresentable value before any opener can use it.
+    for source in[b"store.Settings(stream_retention_ms: Some(18446744073709551616))",
+        b"store.Settings(streams_per_caller_max: Some(18446744073709551616))",
+        b"store.Settings(streams_max: Some(18446744073709551616))"] {
+        match read_settings(source, budget) {
+            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            _ => fail("out-of-range stream policy was accepted"),
+        }
+    }
+    let mut supplied = default_settings()
+    supplied.limits = Some(StoreLimits(frame: 327759, value: 262144, meta: 65536))
+    if let Ok(_) = bind_settings(Directory, 536870912, supplied) {
+        fail("Store accepted a frame limit one byte below the declared value's floor")
     }
     Ok(())
 }

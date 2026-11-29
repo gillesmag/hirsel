@@ -10,13 +10,13 @@
 // after P retires a reopen reads them again (no `Corrupt(Absent)`).
 type GateFixture {
     rows: Table[u64, Bytes],
-    options: Options,
+    options: OpenPlan,
     pack: u64,
     frames: u64,
     leaves: List[GateLeaf]
 }
 
-fn gate_l88_options(floor: u64) -> Result[Options, Error] {
+fn gate_l88_options(floor: u64) -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(floor)?
     options.probe_budget = 1
     options.compact_permille = 1001
@@ -29,7 +29,7 @@ fn gate_l88_options(floor: u64) -> Result[Options, Error] {
 fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFixture, Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
-    let probing = open(tasks, d, c, r, l69_options(floor)?)?
+    let probing = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let (root, leaves) = gate_leaves(d, probing, 0, rows.id)?
     let pack = root.pack
     if list.len(leaves) < 3 {
@@ -72,7 +72,7 @@ fn gate_put(mut db: Db, rows: Table[u64, Bytes], key: u64, edit: u8) -> Result[(
 }
 
 // The pin's cut, crashed at `crash`'s row of the §13.6 table.
-fn gate_pin_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options, take db: Db,
+fn gate_pin_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, take db: Db,
     name: String, take s: Snapshot, crash: GateCrash) -> Result[Db, Error] waits {
     let mut carried = take db
     if let NoCrash = crash {
@@ -168,7 +168,7 @@ fn gate_l88_moved_leaf(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCra
     Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut db = open(tasks, d, c, r, fixture.options)?
+    let mut db = open_funded(tasks, d, c, r, fixture.options)?
     let s = snapshot(db)
     let edited = fixture.leaves[1u64].first
     gate_put(mut db, rows, edited, 1)?
@@ -195,7 +195,7 @@ fn gate_l88_finish(d: Dir, c: Clock, r: Random, tasks: Tasks, fixture: GateFixtu
     let _ = gate_settle(d, mut settling, fixture.rows.id, fixture.pack, 4 * fixture.frames + 8)?
     gate_l88_reads(settling, clone(name), fixture.rows, head_edits, deleted, pin_edits, published)?
     close(take settling)?
-    let reopened = open(tasks, d, c, r, fixture.options)?
+    let reopened = open_funded(tasks, d, c, r, fixture.options)?
     let _ = gate_walk_all(d, reopened, fixture.rows.id)?
     gate_l88_reads(reopened, name, fixture.rows, head_edits, deleted, pin_edits, published)?
     close(take reopened)
@@ -255,7 +255,7 @@ fn gate_l88_behind_cursor(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
     Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut db = open(tasks, d, c, r, fixture.options)?
+    let mut db = open_funded(tasks, d, c, r, fixture.options)?
     let s = snapshot(db)
     let first = fixture.leaves[0u64]
     gate_delete_rows(mut db, rows, first.first, first.first + first.rows)?
@@ -280,7 +280,7 @@ fn gate_l88_two_pins(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash
     Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut db = open(tasks, d, c, r, fixture.options)?
+    let mut db = open_funded(tasks, d, c, r, fixture.options)?
     let s = snapshot(db)
     let first = fixture.leaves[0u64]
     let second = fixture.leaves[1u64]
@@ -310,7 +310,7 @@ fn gate_l88_two_generations(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     (), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut db = open(tasks, d, c, r, fixture.options)?
+    let mut db = open_funded(tasks, d, c, r, fixture.options)?
     let s0 = snapshot(db)
     let a_row = fixture.leaves[0u64].first
     let f_row = fixture.leaves[1u64].first
@@ -351,7 +351,7 @@ fn gate_l88_pin_every_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
     Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut db = open(tasks, d, c, r, fixture.options)?
+    let mut db = open_funded(tasks, d, c, r, fixture.options)?
     let s = snapshot(db)
     let first = fixture.leaves[0u64]
     gate_delete_rows(mut db, rows, first.first, first.first + first.rows)?
@@ -495,7 +495,7 @@ fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCras
     Error] waits {
     let floor = 182375272u64
     let options = gate_l88_options(floor)?
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, rows.id, Tiered)?
@@ -525,7 +525,7 @@ fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCras
     map.insert(mut head_edits, edited, 1u8)
     gate_l88_reads(pinned_db, "s", rows, head_edits, map.new(), map.new(), gate_pin_kept(crash))?
     close(take pinned_db)?
-    let reopened = open(tasks, d, c, r, options)?
+    let reopened = open_funded(tasks, d, c, r, options)?
     let _ = gate_walk_all(d, reopened, rows.id)?
     gate_l88_reads(reopened, "s", rows, head_edits, map.new(), map.new(), gate_pin_kept(crash))?
     close(take reopened)
@@ -596,9 +596,9 @@ fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     (), Error] waits {
     let fixture = gate_l88_fixture(d, c, r, tasks)?
     let rows: Table[u64, Bytes] = clone(fixture.rows)
-    let mut options: Options = clone(fixture.options)
+    let mut options: OpenPlan = clone(fixture.options)
     options.compact_permille = 500
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
@@ -629,7 +629,7 @@ fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     }
     gate_l88_reads(settling, "s", rows, map.new(), map.new(), map.new(), gate_pin_kept(crash))?
     close(take settling)?
-    let reopened = open(tasks, d, c, r, options)?
+    let reopened = open_funded(tasks, d, c, r, options)?
     let _ = idle_walk_holders(d, reopened, rows.id)?
     gate_l88_reads(reopened, "s", rows, map.new(), map.new(), map.new(), gate_pin_kept(crash))?
     close(take reopened)
@@ -657,7 +657,7 @@ fn idle_l100_five_leaf_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, row_co
     (Table[u64, Bytes], u64, u64), Error] waits {
     let floor = 182375272u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, 48)?
-    let probing = open(tasks, d, c, r, l69_options(floor)?)?
+    let probing = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let (root, leaves) = gate_leaves(d, probing, 0, rows.id)?
     let pack = root.pack
     if list.len(leaves) < 5 {
@@ -711,7 +711,7 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: R
     let mut options = l70_open_options(floor)?
     options.probe_budget = 2
     options.compact_permille = 500
-    let mut db = open(tasks, d, c, r, clone(options))?
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
@@ -735,7 +735,7 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: R
     let _ = idle_walk_holders(d, db, rows.id)?
     idle_l100_check_pin_rows(db, clone(rows), row_count)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, options)?
+    let reopened = open_funded(tasks, d, c, r, options)?
     let _ = idle_walk_holders(d, reopened, rows.id)?
     idle_l100_check_pin_rows(reopened, rows, row_count)?
     close(take reopened)
@@ -767,7 +767,7 @@ fn test_l100_idle_retire_lease_defers_remove_until_pin(d: Dir, c: Clock, r: Rand
     let mut options = l70_open_options(floor)?
     options.probe_budget = 65536
     options.compact_permille = 500
-    let mut db = open(tasks, d, c, r, clone(options))?
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
@@ -798,7 +798,7 @@ fn test_l100_idle_retire_lease_defers_remove_until_pin(d: Dir, c: Clock, r: Rand
     let _ = idle_walk_holders(d, db, rows.id)?
     idle_l100_check_pin_rows(db, clone(rows), row_count)?
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, options)?
+    let mut reopened = open_funded(tasks, d, c, r, options)?
     let _ = idle_walk_holders(d, reopened, rows.id)?
     idle_l100_check_pin_rows(reopened, rows, row_count)?
     // F2 trace B: unpin leaves the pin's copied pack P2 at full live; an idle

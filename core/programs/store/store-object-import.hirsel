@@ -1,6 +1,26 @@
 /// Publishes a validated export as the first checkpoint of a new object store.
 pub fn import_authority(take authority: Authority, take source: Preparation, r: Random,
-    options: Options) -> Result[StoreId, Error] waits {
+    input: Opening) -> Result[StoreId, Error] waits {
+    {
+        let ObjectAuthority(config) = view authority else {
+            return Error(Unsupported(0))
+        }
+        let Bucket(lanes) = input.kind else {
+            return Error(Unsupported(1))
+        }
+        if !std.object.matches_lanes(config.client, lanes) {
+            return Error(Missing("client_lanes"))
+        }
+    }
+    let limits = limits_to_rep(store_limits(source.db))
+    check_genesis_choice(input.settings.limits, input.settings.streams_max, limits,
+        source.db.call_streams.streams_max)?
+    let resolved = bind_selected_writer(input, limits)?
+    import_authority_funded(take authority, take source, r, resolved)
+}
+
+fn import_authority_funded(take authority: Authority, take source: Preparation, r: Random,
+    options: OpenPlan) -> Result[StoreId, Error] waits {
     let ObjectAuthority(take settings) = take authority else {
         return Error(Unsupported(0))
     }
@@ -46,7 +66,7 @@ pub fn import_authority(take authority: Authority, take source: Preparation, r: 
     }
 }
 
-fn history_import_base(mut client: std.object.Client, draft: Db, options: Options,
+fn history_import_base(mut client: std.object.Client, draft: Db, options: OpenPlan,
     mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(pages.HistoryRef,
     history.HistoryLocateRoot), Error] waits {
     let participants = disk_allocation(scoped fn() -> Result[manifest.CutParticipants, Error] {

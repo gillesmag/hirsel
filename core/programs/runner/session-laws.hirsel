@@ -259,7 +259,8 @@ pub fn law_pool_releases_cancelled_reader(tasks: Tasks, clock: Clock, random: Ra
     let frames: std.codec.Codec[Frame] = std.codec.of()
     let mut payload: Bytes = list.with_capacity(wire_output_size(call_frame))
     result.unwrap(std.codec.encode(frames, call_frame, mut payload))
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let table = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[
         store.Table[u64, u32], store.Error] {
         let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
@@ -1344,8 +1345,8 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
 fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
     for expires in[false, true] {
         let (clock, take control) = provide.clock(0u64, 1369353600000u64)
-        let db = store.memory(clock, provide.random(21u64), result.unwrap(store.sized(Memory,
-            33554432u64)))
+        let db = result.unwrap(store.memory(clock, provide.random(21u64), store.writer_opening(
+            Memory, 33554432u64, store.default_settings())))
         let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
         let mail = result.unwrap(mailbox(16u64))
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,

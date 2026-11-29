@@ -123,7 +123,7 @@ pub type Stop: codec + send {
 // grant. The head starts the client and opens it through `open_authority`.
 pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     backing: Backing,
-    sizes: store.Overrides,
+    sizes: store.Settings,
     selection: Selection,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64,
@@ -356,7 +356,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
         return Error(Open(take problem))
     }
     store_op_header(launch.store_op)?
-    let sized_store = place_store(made, p, report, registered)
+    let sized_store = reserve_place_store(made, p, report, registered, true)
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) =
         match take sized_store {
         Ok(take sized) => take sized,

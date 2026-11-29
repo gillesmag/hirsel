@@ -36,7 +36,7 @@ type Append = ToParent(Bytes) | ToChild(u64, Bytes, u64, u64) | End
 fn crash_after_each_ack(tasks: Tasks) -> Result[(), store.Error] waits {
     let (c, _) = provide.clock(0, 100)
     let r = provide.random(17)
-    let options = result.unwrap(store.sized(Directory, 268435456))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
     let mut image = std.sim.fs.new()
     let mut expected_a: List[shadow_log.Event[Bytes]] = list.new()
     let mut expected_b: List[shadow_log.Event[Bytes]] = list.new()

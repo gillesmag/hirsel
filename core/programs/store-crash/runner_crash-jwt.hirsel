@@ -112,7 +112,7 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     clean(result.unwrap(task.join(take driving)))
     runner.stop_grants(Some(take binds))
     let mut o = options()
-    o.create = false
+    o.settings.create = Some(false)
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
     let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(

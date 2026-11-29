@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 
-CORPUS = Path("core/programs/store/corpus/format-18/directory").resolve()
+CORPUS = Path("core/programs/store/corpus/format-19/directory").resolve()
 
 
 def contents(directory):

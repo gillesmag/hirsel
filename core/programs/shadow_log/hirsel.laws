@@ -1,5 +1,5 @@
 hirsel.laws 1
-hirsel.ai/shadow_log@1/laws/crash_after_each_ack src=9ed98b3649fa6b00 sig=f6d52277d2e9be88 run=b8720e32dc0c26eb bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/idle_children_append_steps src=c8b43b381d0a5b79 sig=0d94c8297d78cba7 run=9fb8ef06378478a6 bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/live_cursor_and_lease_lifecycle src=746e25c9251d7895 sig=435dd989bb1f5d25 run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/retention_and_authority src=f7d1e9d05fa981ef sig=c7b38170c156e0fa run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
+hirsel.ai/shadow_log@1/laws/crash_after_each_ack src=6da4b1b4a3ea6e07 sig=69629c19edd5d9da run=b8720e32dc0c26eb bug=- oracle=- rows=pending
+hirsel.ai/shadow_log@1/laws/idle_children_append_steps src=fc5fdd6e78260995 sig=6bf9e3237fb8b875 run=9fb8ef06378478a6 bug=- oracle=- rows=pending
+hirsel.ai/shadow_log@1/laws/live_cursor_and_lease_lifecycle src=1e6072c942f4970f sig=74c6f50d2e660b4d run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
+hirsel.ai/shadow_log@1/laws/retention_and_authority src=b15d10a41378ca8d sig=691f53b2f2bdbefb run=5ffc56bae06a36d7 bug=- oracle=- rows=pending

@@ -110,7 +110,8 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
 }
 
 fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let Handles(items: take items) = result.unwrap(schema(mut d))
     let _ = result.unwrap(store.seal(mut db, take d))

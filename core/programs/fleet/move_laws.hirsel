@@ -43,7 +43,8 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)
     let spare_key = copy_key(k1)
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
+        store.default_settings())))
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(roster.declare(mut decl))
     let table = result.unwrap(live.control_declare(mut decl))
@@ -72,9 +73,11 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
         check_time(clock, start, "three pinned nodes did not converge")
     }
     let control = result.unwrap(live.control_open(db, 0, take table))
-    let mut db1 = store.memory(clock, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db1 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        16777216u64, store.default_settings())))
     let w1 = result.unwrap(live.open_worker(mut db1, 0))
-    let mut db2 = store.memory(clock, random, result.unwrap(store.sized(Memory, 16777216u64)))
+    let mut db2 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        16777216u64, store.default_settings())))
     let w2 = result.unwrap(live.open_worker(mut db2, 0))
     MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, db1: take db1, w1: take w1, db2: take db2, w2: take w2,

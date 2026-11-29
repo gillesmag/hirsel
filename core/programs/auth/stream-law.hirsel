@@ -51,7 +51,8 @@ fn serve_stream(take job: StreamServer) waits {
 @test
 fn revoke_open_response(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     store.Error] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take cookie, take registration) = auth.fresh(r)
     let args: (auth.Tables, auth.Registration) = (clone(t), take registration)

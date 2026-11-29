@@ -317,7 +317,7 @@ fn launch_env() -> LaunchEnv {
 // the backing is dropped, so a managed launch without an envelope opens with
 // None and Store refuses it Missing("claim_auth"). Only an embedding that is not
 // a managed launch keeps the auth it put on its backing.
-fn launch_open_auth(mut opening: store.Options) -> Result[(), store.Error] {
+fn launch_open_auth(mut opening: store.Opening) -> Result[(), store.Error] {
     let env = launch_env()
     if env.wake || env.install != None {
         opening.claim_auth = launch_claim_auth()?

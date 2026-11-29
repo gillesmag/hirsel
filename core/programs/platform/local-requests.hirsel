@@ -64,8 +64,8 @@ fn group_spec(name: String) -> platform.NewGroup {
 fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] waits {
     // A Place's store records the limits its runner opens it with (STORE-SPEC
     // §11.1 AP4a), so the seeding open makes it with the Place's limits.
-    let mut opening: store.Options = clone(a.options)
-    opening.limits = a.sizing.sizes.limits
+    let mut opening: store.Opening = clone(a.options)
+    opening.settings.limits = a.sizing.sizes.limits
     let bucket_session: Option[LocalBucket] = match a.backing {
         DiskBacking => None,
         BucketBacking(b) => Some(share_bucket_with_prefix(b, bucket_session_prefix(b.prefix,

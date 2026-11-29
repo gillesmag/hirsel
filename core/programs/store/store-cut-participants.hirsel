@@ -10,6 +10,7 @@ pub scoped type CutInput[in installed, in proposed] {
     lease_span: Option[(u64, u64)],
     store: types.StoreKey,
     limits: types.LimitsRep,
+    streams_max: u64,
     fence: u32,
     binding_id: u64,
     origin: Option[RestoreOrigin],
@@ -177,11 +178,11 @@ pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutIn
     }
     let manifest = PageManifest(generation: generation, fence: input.fence,
         inline: input.heads[0u64].roots.collections.inline, limits: input.limits,
-        next_stamp: next_stamp, next_branch: input.next_branch, next_table: tables,
-        next_pack: layout.lists.run_packs.next_pack, first_live: seq, prev_first: prev_first,
-        account_memory: account, account_tiered: account_tiered, lineage: published_tree_pointer(
-        layout.locations, layout.lists.roots.lineage), deferred_frees: published_tree_pointer(
-        layout.locations, layout.lists.roots.deferred),
+        streams_max: input.streams_max, next_stamp: next_stamp, next_branch: input.next_branch,
+        next_table: tables, next_pack: layout.lists.run_packs.next_pack, first_live: seq,
+        prev_first: prev_first, account_memory: account, account_tiered: account_tiered,
+        lineage: published_tree_pointer(layout.locations, layout.lists.roots.lineage),
+        deferred_frees: published_tree_pointer(layout.locations, layout.lists.roots.deferred),
         deferred_next: layout.lists.roots.deferred_next, binding_id: input.binding_id,
         main_transition, origin: input.origin, sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: published_tree_pointer(layout.locations, layout.lists.roots.packs),
@@ -217,6 +218,7 @@ pub fn fill_cut_manifest[in installed, in proposed](mut raw: Bytes, input: CutIn
         append_page_manifest_pin(mut buffer, held.owner, held.name, held.branch, held.version,
             published_page_roots(layout.locations, published[slot - 1]), held.watermark)
     })?
+    types.capacity(format.le(mut raw, input.streams_max, 8))?
     for order_slot in 0u64 .. list.len(published) {
         let keyed = view published[order_slot].keyed
         if list.len(keyed) != 0 {

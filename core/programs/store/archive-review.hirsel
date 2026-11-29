@@ -227,15 +227,28 @@ fn directory_pager(d: Dir, preview: Option[pager.PreviewRead]) -> pager.TieredPa
     }
 }
 
-pub fn open_preview_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
+pub fn open_preview_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening,
     archive: std.object.Opener, op_ms: u64) -> Result[Db, Error] waits {
+    let source = directory_preview_source(d, archive, op_ms)?
+    let mut request: Opening = clone(input)
+    request.settings.create = Some(false)
+    open_directory_settings(tasks, d, c, r, request, ServingPreview(take source))
+}
+
+fn open_preview_directory_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
+    archive: std.object.Opener, op_ms: u64) -> Result[Db, Error] waits {
+    let source = directory_preview_source(d, archive, op_ms)?
+    let mut opts: OpenPlan = clone(options)
+    opts.create = false
+    open_directory_with_mode(tasks, d, c, r, opts, journal.DIRECTORY_JOURNAL_CADENCE,
+        ServingPreview(take source))
+}
+
+fn directory_preview_source(d: Dir, archive: std.object.Opener, op_ms: u64) -> Result[
+    pager.PreviewRead, Error] waits {
     let (id, take image) = read_page_manifest_file(d)?
     let Some(origin) = image.origin else {
         return Error(Foreign)
     }
-    let source = preview_source(archive, store_key_to_rep(id), origin, op_ms)?
-    let mut opts: Options = clone(options)
-    opts.create = false
-    open_directory_with_mode(tasks, d, c, r, opts, journal.DIRECTORY_JOURNAL_CADENCE,
-        ServingPreview(take source))
+    preview_source(archive, store_key_to_rep(id), origin, op_ms)
 }

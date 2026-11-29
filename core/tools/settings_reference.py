@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the references from the Runner and launch settings declarations."""
+"""Generate the references from the Store, Runner and launch settings declarations."""
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -40,6 +41,30 @@ def generate(compiler, runtime):
         return subprocess.check_output(command, cwd=work)
 
 
+def store_reference():
+    source = (ROOT / "core/programs/store/store-settings.hirsel").read_text()
+    constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
+    record = source.split("pub type Settings: cross {", 1)[1].split("}", 1)[0]
+    sections = []
+    description = []
+    for line in record.splitlines():
+        line = line.strip()
+        if line.startswith("/// "):
+            description.append(line[4:])
+        elif line:
+            field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+            if not field or not description:
+                raise ValueError(f"missing Store setting declaration or documentation at {line}")
+            key, value_type = field.groups()
+            prose = re.sub(r"\b[A-Z][A-Z_]+\b", lambda m: constants.get(m[0], m[0]),
+                           " ".join(description))
+            sections.append(f'\n<a id="store-{key.replace("_", "-")}"></a>\n\n'
+                            f'## `store.{key}`\n\nStore binds this `{value_type}` '
+                            f'at open. {prose}\n')
+            description.clear()
+    return "".join(sections).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -49,7 +74,7 @@ def main():
     compiler = args.compiler.resolve()
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
-        (ROOT / "docs/operator-settings.md", generate(compiler, runtime)),
+        (ROOT / "docs/operator-settings.md", generate(compiler, runtime) + store_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

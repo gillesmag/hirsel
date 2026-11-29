@@ -85,7 +85,7 @@ fn index_build_open(d: Dir, c: Clock, r: Random, tasks: Tasks, create: bool) -> 
     IndexBuildSchema), Error] waits {
     let mut options = disk_crash_options("index-build")
     options.create = create
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let schema = index_build_schema(mut db, Open)?
     Ok((take db, take schema))
 }
@@ -109,7 +109,7 @@ fn index_build_schema_kind(mut db: Db, mode: Mode, kind: IndexKind) -> Result[In
 
 fn index_build_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     disk_crash_init(d, c, r, tasks, "index-build")?
-    let mut db = open(tasks, d, c, r, disk_crash_options("index-build"))?
+    let mut db = open_funded(tasks, d, c, r, disk_crash_options("index-build"))?
     let _ = index_build_schema(mut db, Migrate)?
     let _ = checkpoint(mut db)?
     close(take db)
@@ -243,7 +243,7 @@ fn d7_seed_kind(seed: D7Seed) -> IndexKind {
 fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> Result[(Db,
     IndexBuildSchema), Error] waits {
     let overwrite = seed == D7Update || seed == D7Fork
-    let mut db = open(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
     let schema = index_build_schema_kind(mut db, Migrate, d7_seed_kind(seed))?
     d7_index_write(mut db, schema.rows, 1u64, 10u64)?
     // The fixture skips only set_residency's public kind check.
@@ -271,7 +271,7 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
         durable(mut db, fork_ticket)?
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
     let rebound = index_build_schema_kind(mut reopened, Open, d7_seed_kind(seed))?
     if seed != D7Unique {
         let tree = pages.holder_heads(reopened.holders)[0].roots.collections
@@ -365,7 +365,7 @@ fn d7_demote_law(d: Dir, c: Clock, r: Random, tasks: Tasks, overwrite: bool, dri
         close(take db)?
         2u64
     }
-    let mut recovered = open(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut recovered = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
     let rebound = index_build_schema(mut recovered, Open)?
     if drift {
         let Public = lix_state(recovered, "by_v")? else {
@@ -484,7 +484,7 @@ fn test_lix_tiered_index_build_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     d7_index_write(mut db, schema.rows, 1u64, 30u64)?
     close(take db)?
-    let mut recovered = open(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut recovered = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
     let rebound = index_build_schema(mut recovered, Open)?
     {
         let former = law_read_key(rebound.by_v.id, 10u64, Some(1u64))

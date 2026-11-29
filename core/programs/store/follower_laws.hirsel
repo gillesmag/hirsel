@@ -1,13 +1,13 @@
 // The follower fixtures use small histories. Keep the journal sizing floor
 // while reserving only the pack and resident room these histories need.
-fn follower_law_plan(kind: Kind, o: Options) -> FollowerPlan {
-    let mut effective: Options = clone(o)
+fn follower_law_plan(kind: Kind, o: OpenPlan) -> FollowerPlan {
+    let mut effective: OpenPlan = clone(o)
     effective.resident_limit = 1048576
     effective.pack_bytes = 65536
     effective.checkpoint_bytes = 65536
     effective.journal_limit = FRAME_LIMIT + effective.checkpoint_bytes
     effective.group_bytes = 65536
-    result.unwrap(follower_plan(kind, effective))
+    result.unwrap(follower_plan_funded(kind, effective))
 }
 
 fn follower_law_service_bytes(plan: FollowerPlan, slots: u64) -> u64 {
@@ -198,8 +198,8 @@ fn object_follower_steps_law(r: Random, tasks: Tasks, sim: BucketSim, plan: Foll
 fn follower_steps_log_floor(d: Dir, c: Clock, r: Random, tasks: Tasks, budget: u64) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut writer = open(tasks, directory, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut writer = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     for k in 0u64 .. 32 {
@@ -327,8 +327,8 @@ fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Re
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 1101)?, c, r,
-        options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test",
+        1101)?, c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut writer, rows, 1, 10) {
@@ -382,8 +382,8 @@ fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Re
 
 fn log_follower_overlap_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut writer = open(tasks, directory, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut writer = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut writer, rows, 1, 10) {
@@ -431,7 +431,7 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let control = follower_control_bytes()
     let service_room = option.unwrap(service_bytes(list.new()))
     let worker_room = object_writer.follower_task_bytes(grant)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let mut tiny = follower_law_plan(Directory, options)
     tiny.envelope = control + worker_room
     tiny.root = grant
@@ -456,9 +456,9 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let _ = take second
     close_follower_service(take exact)?
     let directory = disk_test_directory(d)
-    let mut memory_options: Options = clone(options)
+    let mut memory_options: OpenPlan = clone(options)
     memory_options.resident_limit = history.MIB
-    let memory_plan = result.unwrap(follower_plan(Memory, memory_options))
+    let memory_plan = result.unwrap(follower_plan_funded(Memory, memory_options))
     let memory_service = follower_law_service(tasks, memory_plan, 1)?
     let unbindable = follower_slot(follower_owner(memory_service)?, memory_plan)?
     let mut ids = followers()
@@ -468,7 +468,7 @@ fn follower_slot_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
         _ => fail("L85: a Memory plan bound a directory authority"),
     }
     close_follower_service(take memory_service)?
-    let db = open(tasks, directory, c, r, options)?
+    let db = open_funded(tasks, directory, c, r, options)?
     let id = identity(db)
     close(take db)?
     let plan = follower_law_plan(Directory, options)
@@ -590,12 +590,11 @@ fn follower_starter_trial(d: Dir, c: Clock, tasks: Tasks, plan: FollowerPlan, pr
 fn follower_starter_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let plan = follower_law_plan(Directory, options)
     // I = 64 + (8 + max(24, 56)) = 128 for the startup reply.
-    // P = round8(410 + 24) + (64 + 8 + 458) = 970. The plan
-    // is 24 + 370 + 8 + 8 (Options holds a 32-byte Option[StoreLimits]),
-    // and the slot adds two 24-byte senders.
+    // The optional head directory grant occupies 16 bytes in each copy of
+    // the plan, once in the provision box and once in the reply slot.
     let provision = follower_provision_charge(plan)
     if follower_provision_bytes() != provision {
         fail("L85: the provision price differs from the box and reply charge")
@@ -606,12 +605,12 @@ fn follower_starter_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if follower_request_bytes() != request {
         fail("L85: the request price differs from the box and reply charge")
     }
-    // The starter pays 256 + 32 + max(128, 1,146, 664) = 1,434. The provision
-    // box (528) and its reply channel (618) each carry one 464-byte Options.
+    // The starter pays 256 + 32 + max(128, 1,178, 664) = 1,466. The provision
+    // box (544) and its reply channel (634) each carry the resolved writer settings.
     if follower_starter_bytes() != object_writer.follower_task_bytes(0) + provision {
         fail("L85: the starter peak differs from the task and provision charges")
     }
-    close(open(tasks, directory, c, r, options)?)?
+    close(open_funded(tasks, directory, c, r, options)?)?
     let limit = option.unwrap(service_bytes(list.new())) + plan_bytes(plan) +
         follower_starter_bytes()
     failure_result_from_rep(types.capacity(bound bytes limit - 1 {
@@ -731,8 +730,8 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 1201)?,
-        sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test",
+        1201)?, sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
     let rows = bucket_law_rows_table(mut writer)?
     let _ = checkpoint(mut writer)?
     let lanes = bucket_law_lanes(1)
@@ -808,7 +807,7 @@ fn follower_cancel_bind(take job: FollowerCancelBind) waits {
 
 @test
 fn follower_cancelled_slot(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let plan = follower_law_plan(Directory, options)
     let service = follower_law_service(tasks, plan, 1)?
     let owner = follower_owner(service)?
@@ -881,7 +880,7 @@ fn follower_cancelled_publication(c: Clock, tasks: Tasks) -> Result[(), Error] w
     let id = StoreId(hi: 1, lo: 2)
     let initial = follower_cancel_capture(id, 3)?
     let candidate = follower_cancel_capture(id, 4)?
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let plan = follower_law_plan(Directory, options)
     for after_swap in[false, true] {
         let (commands, inbox): (Sender[FollowerCommand], Receiver[FollowerCommand]) = channel.new(1)
@@ -947,7 +946,7 @@ fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Ran
     tasks: Tasks) -> Result[(), Error] waits {
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
-    let plan = result.unwrap(follower_plan(Directory, options))
+    let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
@@ -961,7 +960,7 @@ fn test_l66_directory_follower_publication_ends_capture(d: Dir, c: Clock, r: Ran
         if get(warm, old, rows, 7)? != Some(b"A") {
             fail("L66 (a): the capture at g reads A")
         }
-        let mut writing = open(tasks, d, c, r, options)?
+        let mut writing = open_funded(tasks, d, c, r, options)?
         l96_put_bytes(mut writing, rows, 8, b"B")?
         if get(warm, old, rows, 7)? != Some(b"A") || directory_generation(d)? != g {
             fail("L66 (a): a journal commit with no cut keeps the capture")

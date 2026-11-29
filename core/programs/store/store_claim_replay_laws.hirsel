@@ -32,7 +32,7 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
     options.resident_limit = 134217728
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let mut schema = declare(db, Migrate)?
     let b = declare_blobs(mut schema, "bodies", std.codec.key_u64(), BlobLimits(
         chunk: BLOB_LAW_CHUNK, max: 65536))?
@@ -69,7 +69,7 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
     let _ = take one
     close(take db)?
     options.create = false
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let Some(ClaimRecovery(arguments: take recovered, completion: take completion, ..)) =
         recover_claim(reopened, claim_key_bytes(first)?)? else {
         fail("the by-reference claim did not recover")

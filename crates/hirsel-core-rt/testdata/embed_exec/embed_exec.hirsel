@@ -133,7 +133,7 @@ pub fn main(
         sess.n_granted = 131072u64
         let cfg: runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed] = runner.PlaceConfig(
             backing: Disk(store_dir),
-            sizes: store.derived_sizes(),
+            sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage,
             place: reg,
             n_place: 16777216u64,

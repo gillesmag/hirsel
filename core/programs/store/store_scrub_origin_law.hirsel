@@ -16,9 +16,9 @@ fn scrub_origin_time(generation: u64, total: u64, start: u64, end: u64) -> u64 {
 fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 150, 0)?

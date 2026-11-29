@@ -124,7 +124,7 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     let mut options = l70_open_options(floor)?
     options.probe_budget = 1
     options.compact_permille = 900
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let (leaf, floor_seq) = l87_first_leaf(d, db, events.binding.id)?
     let probed = leaf.pack
     // The trim detaches the first leaf; its cut drains the queue row and
@@ -213,7 +213,7 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
         fail("L88 (h): the cut after the last reader removes the retired file")
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let again = reader(reopened, VALUE_LIMIT + 1048576)?
     compact_check_rows(again, snapshot(reopened), events, floor_seq)?
     drop(take again)
@@ -274,7 +274,7 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     options.probe_budget = 2
     // Above 1000 every Tiered pack is selected, with no logical edit.
     options.compact_permille = 1001
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let _ = checkpoint(mut db)?
     if !compact_listed(db, probed) {
@@ -315,7 +315,7 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     compact_branch_rows(db, main_branch(db), rows, row_count, edited, 7)?
     compact_branch_rows(db, beta, rows, row_count, edited, 0)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let Some(beta_again) = branch(reopened, "beta") else {
         fail("L87 (b): beta survives reopen")
     }
@@ -406,7 +406,7 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut options = l70_open_options(floor)?
     options.probe_budget = 8
     options.compact_permille = 900
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let probed = compact_blob_pack(db)?
     let edit_handle: Table[u64, Bytes] = clone(rows)
     let Committed(_) = run(mut db, Some(10000000), copy_env((edit_handle, row_count)), fn(
@@ -477,7 +477,7 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
         fail("L88 (h): the cut after the last reader removes the retired class-4 file")
     }
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     compact_blob_rows(reopened, rows, row_count, width)?
     close(take reopened)
 }
@@ -510,7 +510,7 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
     let mut options = l70_open_options(floor)?
     options.probe_budget = 64
     options.compact_permille = 1001
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let original = compact_branch_root(db, 0, rows.id)?
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
     let start = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
@@ -573,7 +573,7 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
     }
     compact_branch_rows(db, main_branch(db), rows, row_count, row_count, 0)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     compact_branch_rows(reopened, main_branch(reopened), rows, row_count, row_count, 0)?
     close(take reopened)
 }
@@ -625,7 +625,7 @@ fn refused_cut_seals(mut db: Db, take delta: HolderDelta) -> Result[(Bytes, u64)
     Ok((take final_seal, attempts))
 }
 
-fn compact_crash_options(floor: u64) -> Result[Options, Error] {
+fn compact_crash_options(floor: u64) -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(floor)?
     options.probe_budget = 64
     options.compact_permille = 1001
@@ -643,7 +643,7 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
-    let mut db = open(tasks, d, c, r, compact_crash_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let first_output = manifest.pack_next(disk_state(db).packs)
     let sealed = compact_refused_retiring_cut(mut db)?
@@ -653,7 +653,7 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
     }
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed))?
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, compact_crash_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? || failure_result_from_rep(
         journal.disk_exists(d, failure_result_from_rep(manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: open removes an unpublished cut's outputs")
@@ -670,7 +670,7 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(d: Dir, c: Clock, r: 
     }
     compact_check_published(d, reopened, rows.id)?
     close(take reopened)?
-    let again = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let again = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     compact_branch_rows(again, main_branch(again), rows, row_count, row_count, 0)?
     close(take again)
 }
@@ -686,7 +686,7 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
     let floor = 182375272u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
-    let mut db = open(tasks, d, c, r, compact_crash_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let sealed = compact_refused_retiring_cut(mut db)?
     close(take db)?
@@ -695,7 +695,7 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
         manifest.paged_pack_path(probed))?))? {
         fail("§13.6 crash: P's file is still on disk when Remove has not run")
     }
-    let reopened = open(tasks, d, c, r, compact_crash_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
     if compact_listed(reopened, probed) {
         fail("§13.6 crash: reopen selects the new generation, which retired P")
     }
@@ -706,7 +706,7 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
     compact_check_published(d, reopened, rows.id)?
     compact_branch_rows(reopened, main_branch(reopened), rows, row_count, row_count, 0)?
     close(take reopened)?
-    let again = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let again = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if compact_listed(again, probed) {
         fail("§13.6 crash: a crash during Remove reopens the new generation")
     }
@@ -719,7 +719,7 @@ fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1
     let mut options = l70_open_options(floor)?
     options.probe_budget = 0
     options.compact_permille = 500
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: Table[u64, Bytes] = clone(rows)
@@ -770,7 +770,7 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     let mut budget_zero = l70_open_options(floor)?
     budget_zero.probe_budget = 0
     budget_zero.compact_permille = 500
-    let mut db = open(tasks, d, c, r, clone(budget_zero))?
+    let mut db = open_funded(tasks, d, c, r, clone(budget_zero))?
     let s = snapshot(db)
     let fixture: Table[u64, Bytes] = clone(rows)
     let body2: Bytes = clone(v2)
@@ -805,11 +805,11 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     active.probe_budget = 65536
     active.compact_permille = 500
     // Before-rename crash of the retiring cut recovers P listed and readable.
-    let mut crashing = open(tasks, d, c, r, clone(active))?
+    let mut crashing = open_funded(tasks, d, c, r, clone(active))?
     let sealed_before = compact_refused_retiring_cut(mut crashing)?
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed_before))?
     close(take crashing)?
-    let mut reopened = open(tasks, d, c, r, clone(active))?
+    let mut reopened = open_funded(tasks, d, c, r, clone(active))?
     if !compact_listed(reopened, pack_p) {
         fail("L100 (a): before-rename crash keeps P listed")
     }
@@ -818,7 +818,7 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     let sealed_after = compact_refused_retiring_cut(mut reopened)?
     close(take reopened)?
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", sealed_after))?
-    let settled = open(tasks, d, c, r, clone(active))?
+    let settled = open_funded(tasks, d, c, r, clone(active))?
     if compact_listed(settled, pack_p) {
         fail("L100 (a): the probe retires P")
     }
@@ -839,7 +839,7 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
         _ => fail("L100 (a): s_A has one location at A'"),
     }
     close(take settled)?
-    let final_open = open(tasks, d, c, r, active)?
+    let final_open = open_funded(tasks, d, c, r, active)?
     l100_pin_check_reads(final_open, rows, v1, v2)?
     close(take final_open)
 }
@@ -866,7 +866,7 @@ fn l100_b_setup(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes
     let mut budget_zero = l70_open_options(floor)?
     budget_zero.probe_budget = 0
     budget_zero.compact_permille = 500
-    let mut db = open(tasks, d, c, r, budget_zero)?
+    let mut db = open_funded(tasks, d, c, r, budget_zero)?
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
     while list.len(l87_queue(db)?) != 0 {
@@ -903,7 +903,7 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
     let mut active = l70_open_options(floor)?
     active.probe_budget = 65536
     active.compact_permille = 500
-    let mut db = open(tasks, d, c, r, clone(active))?
+    let mut db = open_funded(tasks, d, c, r, clone(active))?
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("L100 (b): a reopened Tiered-idle store starts no pager")
     }
@@ -911,7 +911,7 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
     let sealed_before = compact_refused_retiring_cut(mut db)?
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST.tmp", sealed_before))?
     close(take db)?
-    let mut after_before = open(tasks, d, c, r, clone(active))?
+    let mut after_before = open_funded(tasks, d, c, r, clone(active))?
     if let Some(_) = pager.pager_requests(after_before.pager) {
         fail("L100 (b): reopen after before-rename crash still starts no pager")
     }
@@ -927,7 +927,7 @@ fn test_l100_tiered_idle_retires_without_pager(d: Dir, c: Clock, r: Random, task
     }
     l100_b_check_row(after_before, clone(rows), clone(v1))?
     close(take after_before)?
-    let reopened = open(tasks, d, c, r, active)?
+    let reopened = open_funded(tasks, d, c, r, active)?
     if compact_listed(reopened, pack_p) {
         fail("L100 (b): reopened store lists no P")
     }
@@ -944,14 +944,14 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(d: Dir, c: Clo
     let mut active = l70_open_options(floor)?
     active.probe_budget = 65536
     active.compact_permille = 500
-    let mut db = open(tasks, d, c, r, clone(active))?
+    let mut db = open_funded(tasks, d, c, r, clone(active))?
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("L100 (b): a reopened Tiered-idle store starts no pager")
     }
     let sealed = compact_refused_retiring_cut(mut db)?
     close(take db)?
     failure_result_from_rep(manifest.disk_write_synced(d, "MANIFEST", sealed))?
-    let reopened = open(tasks, d, c, r, active)?
+    let reopened = open_funded(tasks, d, c, r, active)?
     if compact_listed(reopened, pack_p) || failure_result_from_rep(journal.disk_exists(d,
         failure_result_from_rep(manifest.paged_pack_path(pack_p))?))? {
         fail("L100 (b): after-rename crash retires P and open removes its file")

@@ -456,11 +456,11 @@ fn law_location_commit(done: Outcome[(), Error]) -> Result[(), Error] {
 
 fn check_location_relocations(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     // Three 1,100-byte values fit in a BLOB pack, four do not. The
     // unrelated inline page keeps the old data pack dense after P moves.
     options.pack_bytes = 3500
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let codec = std.codec.of_bytes()
     let (rows, inline) = law_pair(mut db, "rows", std.codec.key_u64(), codec, "inline",
         std.codec.key_u64(), codec)?
@@ -951,8 +951,8 @@ fn test_index_walker_corruptions(c: Clock, d: Dir, r: Random, tasks: Tasks) -> R
 fn disk_test_location_separator_bounds(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let folder = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, folder, c, r, options)?
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, folder, c, r, options)?
     let (rows, _, _) = location_index_schema(mut db, Migrate)?
     let mut value: Bytes = list.with_capacity(200)
     list.fill(mut value, 200, 7u8)
@@ -983,7 +983,7 @@ fn disk_test_location_separator_bounds(d: Dir, c: Clock, r: Random, tasks: Tasks
     let _ = law_compare_locations(db)?
     close(take db)?
     options.create = false
-    let mut reopened = open(tasks, folder, c, r, options)?
+    let mut reopened = open_funded(tasks, folder, c, r, options)?
     let indexed = location_index_schema(mut reopened, Open)?
     let Seen(Seen(value: take agrees, ..)) = look(reader(reopened, 0)?, snapshot(reopened), None,
         indexed, location_indexes_match)? else {

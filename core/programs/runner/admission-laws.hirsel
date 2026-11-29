@@ -366,8 +366,8 @@ type W3cRig {
 // The real wire owner, head and publisher delivery path, stepped without sockets.
 // One pre-admitted unreplied gone call gives the same version oracle as the socket fixture.
 fn w3c_rig(tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
-    w3c_rig_on(store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64))),
-        tasks, clock, random)
+    w3c_rig_on(result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), tasks, clock, random)
 }
 
 fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
@@ -609,12 +609,12 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     Result[(), u64] waits {
     let mut label = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
-    let mut sizes = store.derived_sizes()
+    let mut sizes = store.default_settings()
     sizes.group_bytes = Some(65536u64)
     sizes.pack_bytes = Some(65536u64)
     // Claim admission reserves the worst-case terminal update's keyed pages.
     sizes.resident_limit = Some(25165824u64)
-    let mut options = result.unwrap(store.sized_with(Directory, 67108864u64, sizes))
+    let mut options = store.writer_opening(Directory, 67108864u64, sizes)
     let mut rig = w3c_rig(tasks, clock, random)
     // A 4-byte Result tag, 4-byte Bytes count, and 8152 bytes fill the reply.
     let args = w3c_arg(8152u32)
@@ -646,7 +646,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     }
     let _ = store.conclude_claim(mut db, take completion, reply) ?=> |_| 5u64
     store.close(take db) ?=> |_| 8u64
-    options.create = false
+    options.settings.create = Some(false)
     let mut reopened = store.open(tasks, dir, clock, random, options) ?=> |_| 6u64
     let Duplicate(saved) = store.admit_claim(mut reopened, claim, digest, args,
         None) ?=> |_| 7u64 else {
@@ -707,7 +707,8 @@ fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
 // G3 permits replacing a live id. Both the publisher's deliveries and the
 // frames waiting for the writer can outlive the query that produced them.
 pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let h = result.unwrap(install_subs_data(mut db))
     let t: store.Table[u64, u64] = clone(h.t)
     set(mut db, t, 0u64, 1u64)
@@ -827,8 +828,8 @@ fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) 
 pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> bool waits {
     let mut label = string.with_capacity(32)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
-    let disk = result.unwrap(store.open(tasks, dir, clock, random, result.unwrap(store.sized(
-        Directory, 2147483648u64))))
+    let disk = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
+        2147483648u64, store.default_settings())))
     let mut rig = w3c_rig_on(take disk, tasks, clock, random)
     let caller = store.Caller(issuer: 1u8, subject: list.new())
     let stream = store.StreamId(t: host.wall_ms(clock), n: 51u64)

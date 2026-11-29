@@ -102,7 +102,7 @@ fn restore_scratch_manifest(private_dir: Dir, key: types.StoreKey,
     Ok(())
 }
 
-fn restore_fold(tasks: Tasks, private_dir: Dir, c: Clock, r: Random, options: Options,
+fn restore_fold(tasks: Tasks, private_dir: Dir, c: Clock, r: Random, options: OpenPlan,
     point: RestorePoint, stamp: ExportStamp) -> Result[(), DeployError] waits {
     let parent = point.token.parent
     let recovered = open_copied(private_dir, c, stamp.attempt, options, false)?
@@ -112,10 +112,10 @@ fn restore_fold(tasks: Tasks, private_dir: Dir, c: Clock, r: Random, options: Op
     if stamp.terminal == checkpoint_image.first_live && stamp.end == 72 {
         return Ok(())
     }
-    let mut selected_options: Options = clone(options)
+    let mut selected_options: OpenPlan = clone(options)
     selected_options.create = false
     selected_options.expect = Some(parent)
-    let mut db = deploy_result(open(tasks, private_dir, c, r, selected_options))?
+    let mut db = deploy_result(open_funded(tasks, private_dir, c, r, selected_options))?
     if version(snapshot(db)) != point.main_version {
         return Error(ExportMismatch)
     }
@@ -282,7 +282,7 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
     if id == store_key_to_rep(point.token.parent) || (expected != None && expected != Some(id)) {
         return Error(Store(Foreign))
     }
-    let mut fence = manifest.page_manifest_empty(types.named_limits(None))
+    let mut fence = manifest.page_manifest_empty(types.named_limits(None), 0)
     fence.origin = Some(origin)
     let raw = deploy_result(failure_result_from_rep(manifest.disk_page_manifest_bytes(id, fence)))?
     let mut words: Bytes = list.with_capacity(16)
@@ -315,7 +315,7 @@ resource type RestoreStaging {
 }
 
 fn restore_directory_locked(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, r: Random,
-    options: Options, point: RestorePoint, attempt: Inline[u8, 16], work: String) -> Result[
+    options: RestoreFunding, point: RestorePoint, attempt: Inline[u8, 16], work: String) -> Result[
     Restored, DeployError] waits {
     let origin = restore_origin_for(point, attempt)
     let (child, published) = restore_reserve_directory(to, work, point, origin, r)?
@@ -333,7 +333,8 @@ fn restore_directory_locked(tasks: Tasks, mut input: RestoreSource, to: Dir, c: 
         let private_dir = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(to,
             work))))?
         let stamp = restore_stage(tasks, mut input, private_dir, point)?
-        restore_fold(tasks, private_dir, c, r, options, point, stamp)?
+        restore_fold(tasks, private_dir, c, r, staged_restore_plan(options, private_dir)?, point,
+            stamp)?
         staging.armed = false
         deploy_result(restore_write_foundation(private_dir, to, child, point, origin))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(to, work))))?
@@ -354,7 +355,17 @@ pub fn restore_attempt(r: Random) -> Inline[u8, 16] {
     attempt
 }
 
-pub fn restore(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, options: Options,
+pub fn restore(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, input: Opening,
+    target: RestoreTarget, attempt: Inline[u8, 16]) -> Result[Restored, DeployError] waits {
+    restore_selected(tasks, from, to, c, r, SelectedOpening(clone(input)), target, attempt)
+}
+
+fn restore_funded(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, options: OpenPlan,
+    target: RestoreTarget, attempt: Inline[u8, 16]) -> Result[Restored, DeployError] waits {
+    restore_selected(tasks, from, to, c, r, FundedRestore(clone(options)), target, attempt)
+}
+
+fn restore_selected(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, options: RestoreFunding,
     target: RestoreTarget, attempt: Inline[u8, 16]) -> Result[Restored, DeployError] waits {
     let RestorePresent(point) = plan_backup_restore(from, target)? else {
         return Error(ExportMismatch)
@@ -367,8 +378,22 @@ pub fn restore(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, options: O
 pub type RestoreSource = StampedBackup(Dir) | ArchivedStore(std.object.Client, StoreId, u64)
 
 pub fn restore_from_archive(tasks: Tasks, take sink: std.object.Client, parent: StoreId, to: Dir,
-    c: Clock, r: Random, options: Options, target: RestoreTarget, attempt: Inline[u8, 16],
+    c: Clock, r: Random, input: Opening, target: RestoreTarget, attempt: Inline[u8, 16],
     op_ms: u64) -> Result[Restored, DeployError] waits {
+    restore_from_archive_selected(tasks, take sink, parent, to, c, r, SelectedOpening(clone(input)),
+        target, attempt, op_ms)
+}
+
+fn restore_from_archive_funded(tasks: Tasks, take sink: std.object.Client, parent: StoreId, to: Dir,
+    c: Clock, r: Random, options: OpenPlan, target: RestoreTarget, attempt: Inline[u8, 16],
+    op_ms: u64) -> Result[Restored, DeployError] waits {
+    restore_from_archive_selected(tasks, take sink, parent, to, c, r, FundedRestore(clone(options)),
+        target, attempt, op_ms)
+}
+
+fn restore_from_archive_selected(tasks: Tasks, take sink: std.object.Client, parent: StoreId,
+    to: Dir, c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget, attempt: Inline[
+    u8, 16], op_ms: u64) -> Result[Restored, DeployError] waits {
     let mut src = take sink
     let RestorePresent(point) = deploy_result(plan_archive_restore(mut src, parent, target,
         op_ms))? else {
@@ -380,8 +405,8 @@ pub fn restore_from_archive(tasks: Tasks, take sink: std.object.Client, parent: 
 }
 
 fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, r: Random,
-    options: Options, selected: RestorePoint, attempt: Inline[u8, 16], exact_retry: bool) -> Result[
-    Restored, DeployError] waits {
+    options: RestoreFunding, selected: RestorePoint, attempt: Inline[u8, 16], exact_retry: bool) ->
+    Result[Restored, DeployError] waits {
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let published = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
     let saved = if fenced || published {

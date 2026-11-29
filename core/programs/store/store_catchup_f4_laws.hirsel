@@ -1,9 +1,9 @@
-fn f4_tiered_options() -> Result[Options, Error] {
-    let mut overrides = derived_sizes()
+fn f4_tiered_options() -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(268435456u64)
     overrides.writer_pin_bytes = Some(34471936u64)
     overrides.cache_bytes = Some(80u64 * 1048576u64)
-    Ok(sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("tiered test sizing"))
+    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("tiered test sizing"))
 }
 
 fn f4_tiered_setup(mut db: Db) -> Result[(Table[u64, u64], Index[u64, u64, u64, ()]), Error] waits {
@@ -45,7 +45,7 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let dir_a = disk_test_directory(d)
         let scratch_a = disk_test_directory(d)
         let opts = disk_crash_options("install")
-        let mut db = deploy_result(open(tasks, dir_a, c, r, opts))?
+        let mut db = deploy_result(open_funded(tasks, dir_a, c, r, opts))?
         let mut decl = deploy_result(declare(db, Migrate))?
         let key = std.codec.key_u64()
         let mut t_decl = deploy_result(declare_table(mut decl, "rows", key, std.codec.of_u64()))?
@@ -86,7 +86,7 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let dir_b = disk_test_directory(d)
         let scratch_b = disk_test_directory(d)
         let opts = deploy_result(f4_tiered_options())?
-        let mut db = deploy_result(open(tasks, dir_b, c, r, opts))?
+        let mut db = deploy_result(open_funded(tasks, dir_b, c, r, opts))?
         let mut init_decl = deploy_result(declare(db, Migrate))?
         let mut init_staging = deploy_result(finish_migration(db, take init_decl))?
         let init_desc = install_fixture_bytes(32u64, 65u8)
@@ -106,7 +106,7 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let export_job = begin_export_copy(mut db, scratch_b, clone(attempt), 1u64)?
         let exported = export_copy(take export_job)?
         let child_opts = deploy_result(f4_tiered_options())?
-        let child = open_export(exported.dir, c, clone(attempt), child_opts)?
+        let child = open_export_funded(exported.dir, c, clone(attempt), child_opts)?
         // 3150 F1 trace under the lease: write 10->20, FORK beta, demote by_v,
         // write 20->30, build chunk, write 30->20.
         deploy_result(d7_index_write(mut db, rows, 1u64, 20u64))?
@@ -188,7 +188,7 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let dir_c = disk_test_directory(d)
         let scratch_c = disk_test_directory(d)
         let opts = deploy_result(f4_tiered_options())?
-        let mut db = deploy_result(open(tasks, dir_c, c, r, opts))?
+        let mut db = deploy_result(open_funded(tasks, dir_c, c, r, opts))?
         let mut init_decl = deploy_result(declare(db, Migrate))?
         let mut init_staging = deploy_result(finish_migration(db, take init_decl))?
         let init_desc = install_fixture_bytes(32u64, 65u8)
@@ -208,7 +208,7 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         let export_job = begin_export_copy(mut db, scratch_c, clone(attempt), 1u64)?
         let exported = export_copy(take export_job)?
         let child_opts = deploy_result(f4_tiered_options())?
-        let child = open_export(exported.dir, c, clone(attempt), child_opts)?
+        let child = open_export_funded(exported.dir, c, clone(attempt), child_opts)?
         let before_tiered = child.db.accounting.tiered
         deploy_result(rebuild_index(mut db, by_v))?
         let Tail(take tail) = advance_export(mut db, scratch_c, clone(attempt))? else {

@@ -336,7 +336,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
         uninterrupted, rows, 2u64)? != Some(clone(expected)) {
         fail("replay law: fresh-deadline retry differs from clean replay")
     }
-    let mut owner = open(tasks, directory, time, r, options)?
+    let mut owner = open_funded(tasks, directory, time, r, options)?
     let owner_rows = table(mut owner, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     if version(snapshot(owner)) != wanted || get(reader(owner, 0)?, snapshot(owner), owner_rows,
         2u64)? != Some(take expected) {

@@ -41,6 +41,7 @@ pub type PageManifest: shareable + send {
     inline: u64,
     // The store's limits, recorded at genesis and kept by every cut (AP4a).
     limits: types.LimitsRep,
+    streams_max: u64,
     next_stamp: u64,
     next_branch: u32,
     next_table: u32,
@@ -61,14 +62,14 @@ pub type PageManifest: shareable + send {
     pins: List[LocatedPin]
 }
 
-pub fn page_manifest_empty(limits: types.LimitsRep) -> PageManifest {
+pub fn page_manifest_empty(limits: types.LimitsRep, streams_max: u64) -> PageManifest {
     let zero = std.page.unlocated(0)
     let roots = pages.LocatedRoots(collections: zero, streams: zero, catalog: zero,
         keyed: list.new())
     let mut branches: List[LocatedBranch] = list.with_capacity(1)
     list.push(mut branches, LocatedBranch(id: 0, name: "main", parent: 0, forked_at: 0, version: 0,
         at: 0, roots: roots))
-    PageManifest(generation: 1, fence: 0, inline: 1024, limits: limits, next_stamp: 1,
+    PageManifest(generation: 1, fence: 0, inline: 1024, limits: limits, streams_max, next_stamp: 1,
         next_branch: 1, next_table: 1, next_pack: 1, first_live: 1, prev_first: 1,
         account_memory: 0, account_tiered: 0, lineage: zero, deferred_frees: zero, deferred_next: 0,
         binding_id: 0, main_transition: false, origin: None, sweep: SweepCursor(position: 0,
@@ -186,6 +187,7 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
         append_page_manifest_pin(mut raw, held.owner, held.name, held.branch, held.version,
             held.roots, held.watermark)?
     }
+    types.capacity(format.le(mut raw, m.streams_max, 8))?
     for slot in 0u64 .. list.len(m.branches) {
         append_keyed_roots(mut raw, slot, m.branches[slot].roots)?
     }
@@ -338,8 +340,9 @@ pub fn decode_page_manifest(file: String, raw: Bytes, number: u64) -> Result[Pag
         list.push(mut pins, LocatedPin(owner: owner, name: take name, branch: branch_id,
             version: head, roots: roots, watermark: watermark))
     }
+    let streams_max = format.disk_number(file, raw, mut at, 8)?
     read_keyed_roots(file, raw, mut at, mut branches, mut pins)?
-    Ok(PageManifest(generation: generation, fence: 0, inline: inline, limits: limits,
+    Ok(PageManifest(generation: generation, fence: 0, inline: inline, limits: limits, streams_max,
         next_stamp: next_stamp, next_branch: next_branch, next_table: next_table,
         next_pack: next_pack, first_live: first_live, prev_first: prev_first,
         account_memory: account_memory, account_tiered: account_tiered, lineage: lineage,

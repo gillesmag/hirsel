@@ -212,7 +212,7 @@ pub fn conclude_claim(mut db: Db, take completion: ClaimCompletion, reply_bytes:
 }
 
 fn recovered_keyed_credit(roots: pages.Roots, resident: u64, allowance: u64, uncovered: u64,
-    options: Options) -> Result[format.KeyedCredit, Error] {
+    options: OpenPlan) -> Result[format.KeyedCredit, Error] {
     if list.len(roots.keyed) == 0 {
         return Ok(format.no_keyed_credit())
     }

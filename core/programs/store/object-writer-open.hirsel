@@ -68,19 +68,14 @@ pub fn history_binding_equals(octets: Bytes, schema_binding: Inline[u8, 32]) -> 
 // frame in the stream. Open returns once that frame is acked.
 pub fn history_stream_genesis(mut client: std.object.Client, mut link: host_stream.SlotLink,
     id: types.StoreKey, holder: types.StoreKey, authority_kind: u8, authority: Bytes,
-    mut workspace: history.HistoryBuffers, deadline: u64, limits: types.LimitsRep) -> Result[
-    history.HistoryRegister, types.Failure] waits {
+    mut workspace: history.HistoryBuffers, deadline: u64, limits: types.LimitsRep,
+    streams_max: u64) -> Result[history.HistoryRegister, types.Failure] waits {
     let place_prefix = std.object.bucket_config(client).prefix
     let (inc, first_seq) = host_stream.slot_attach(mut link, id, 1, place_prefix, limits)?
     let attach = format.Attach(settles: 0, live: Some(format.StreamRef(sid: host_stream.slot_sid(
         link), inc, from_seq: first_seq, from_frame: 0)), sealed: list.new())
-    let created = history.history_publish_genesis(mut client, id, holder, authority_kind, authority,
-        mut workspace, deadline, limits, Some(take attach))
-    let register = match take created {
-        Ok(take granted) => take granted,
-        Error(Exists(existing)) if existing == "head" => return Error(Lost),
-        Error(take problem) => return Error(take problem),
-    }
+    let register = history.history_publish_genesis(mut client, id, holder, authority_kind,
+        authority, mut workspace, deadline, limits, streams_max, Some(take attach))?
     host_stream.slot_claim_frame(mut workspace.packet, 1, holder)
     host_stream.slot_send(link, workspace.packet, 0)?
     host_stream.slot_wait(mut link, 0)?

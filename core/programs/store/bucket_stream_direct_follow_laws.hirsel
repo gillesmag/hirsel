@@ -52,7 +52,7 @@ fn df_start_service_host(s: BucketSim, tasks: Tasks, r: Random, host_name: Strin
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn df_options(create: bool) -> Options {
+fn df_options(create: bool) -> OpenPlan {
     let mut o = bucket_law_options(create)
     o.claim_ms = 2000
     o.group_bytes = 65536
@@ -64,7 +64,7 @@ fn df_open_attached_host(s: BucketSim, tasks: Tasks, r: Random, mut svc: Journal
     let slot = journal_slot(mut svc)?
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
     let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
-    match open_authority(tasks, take attached, s.time, r, df_options(create)) {
+    match open_authority_funded(tasks, take attached, s.time, r, df_options(create)) {
         Ok(take db) => Ok(take db),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
     }
@@ -479,7 +479,7 @@ fn df_blast_reopen_only(take job: BlastReopenJob) -> Result[u64, Error] waits {
         place_prefix: take place_prefix) = take job
     let client = df_client_host(endpoint, time, tasks, "s3.test", seed, place_prefix, 2)?
     let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
-    let mut db = match open_authority(tasks, take attached, time, r, df_options(false)) {
+    let mut db = match open_authority_funded(tasks, take attached, time, r, df_options(false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
     }

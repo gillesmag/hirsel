@@ -471,7 +471,7 @@ fn journal_refused_group_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     Error] waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let schema = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     durable(mut db, schema)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -498,7 +498,7 @@ fn journal_refused_group_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
             return Error(Missing("refused bytes reached disk"))
         }
     }
-    let mut reopened = open(tasks, dir, c, r, options)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
     let recovered = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rd = reader(reopened, 0u64)?
     let snap = snapshot(reopened)

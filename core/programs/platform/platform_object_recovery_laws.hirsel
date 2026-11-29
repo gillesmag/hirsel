@@ -116,17 +116,20 @@ fn read_bucket_activation(mut readers: store.Followers, tasks: Tasks, fixture: R
 fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucket) -> Result[(),
     store.Error] waits {
     let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut options = result.unwrap(store.sized_with(Bucket(lanes), 134217728u64, store.Overrides(
-        resident_limit: Some(1048576), journal_limit: None, checkpoint_bytes: Some(65536),
-        pack_bytes: Some(65536), group_bytes: Some(65536), group_commits: None, lock_wait_ms: None,
-        cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None,
-        readers: None, limits: None)))
+    let mut options = store.writer_opening(Bucket(lanes), 134217728u64, {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576)
+        supplied_store.checkpoint_bytes = Some(65536)
+        supplied_store.pack_bytes = Some(65536)
+        supplied_store.group_bytes = Some(65536)
+        take supplied_store
+    })
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
     let owner = store.follower_owner(service)?
-    options.head_poll_ms = 10000
+    options.settings.head_poll_ms = Some(10000)
     options.claim_auth = Some(store.ClaimAuth(expect: None, attempt: bytes_of(16u64, 1u8),
         class: Adopt))
     let mut bare = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 1), c, rnd,
@@ -151,7 +154,7 @@ fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucke
     let store_id = store.identity(bare)
     store.close(take bare)?
     options.expect = Some(store_id)
-    options.create = false
+    options.settings.create = Some(false)
     let mut readers = store.followers()
     let (unmatched, take first_read) = read_bucket_activation(mut readers, tasks, sim, 2, owner,
         plan, options.expect)?
@@ -201,14 +204,19 @@ const WITNESS_ACTIVATION_PUT: u64 = 12
 
 type WitnessHistory = EarlierPrepared | DifferentPrepared | StandaloneAtTen | SameClaimAbsent
 
-fn witness_store_options() -> store.Options {
+fn witness_store_options() -> store.Opening {
     let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let limits = store.Overrides(resident_limit: Some(1048576), journal_limit: None,
-        checkpoint_bytes: Some(65536), pack_bytes: Some(65536), group_bytes: Some(65536),
-        group_commits: Some(1), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
-        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None)
-    let mut plan = result.unwrap(store.sized_with(Bucket(lanes), 134217728u64, limits))
-    plan.head_poll_ms = 600000
+    let limits = {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576)
+        supplied_store.checkpoint_bytes = Some(65536)
+        supplied_store.pack_bytes = Some(65536)
+        supplied_store.group_bytes = Some(65536)
+        supplied_store.group_commits = Some(1)
+        take supplied_store
+    }
+    let mut plan = store.writer_opening(Bucket(lanes), 134217728u64, limits)
+    plan.settings.head_poll_ms = Some(600000u64)
     plan.claim_auth = Some(store.ClaimAuth(expect: None, attempt: bytes_of(16u64, 2u8),
         class: Adopt))
     take plan
@@ -381,7 +389,7 @@ fn witness_overtaken(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucket) -
     let base = result.unwrap(channel.receive(await_ready))
     result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
     let mut opts = witness_store_options()
-    opts.create = false
+    opts.settings.create = Some(false)
     opts.expect = Some(base.id)
     let successor = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 2), sim.time,
         rnd, opts) ?=> |store.Refusal(error: take problem, ..)| take problem
@@ -422,9 +430,9 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucke
         _ => fail("L54-H: the prepared install did not take the scripted cut"),
     }
     let _ = take incumbent
-    let mut reopen: store.Options = clone(options)
+    let mut reopen: store.Opening = clone(options)
     reopen.expect = Some(store_id)
-    reopen.create = false
+    reopen.settings.create = Some(false)
     let mut standalone = store.open_authority(tasks, recovery_bucket_client(sim, tasks, 2),
         sim.time, rnd, reopen) ?=> |store.Refusal(error: take problem, ..)| take problem
     let active = if schedule.allow_other {
@@ -522,7 +530,7 @@ fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> S
 }
 
 fn recovery_read_authority(tasks: Tasks, time: Clock, take authority: store.Authority,
-    options: store.Options, id: store.StoreId) -> Result[(u64, Bytes), store.Error] waits {
+    options: store.Opening, id: store.StoreId) -> Result[(u64, Bytes), store.Error] waits {
     let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
@@ -613,7 +621,7 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
     opts.expect = Some(base.id)
     opts.activation = Some(10u64)
     opts.binding = Some(clone(base.new_binding))
-    opts.create = false
+    opts.settings.create = Some(false)
     let client = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, 2)
     let authority = store.object_authority(take client, "bucket", if follower_fails {
         10u64

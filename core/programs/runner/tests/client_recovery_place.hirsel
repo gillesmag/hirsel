@@ -192,7 +192,7 @@ fn recovery_servers(take job: RecoveryServers) waits {
     result.unwrap(channel.send(head, HeadFinish))
 }
 
-fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Options) waits {
+fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Opening) waits {
     let disk = result.unwrap(store.open_read_only(directory, clock, options))
     let values: std.codec.Codec[u32] = std.codec.of()
     let table = result.unwrap(store.read_only_table(disk, "effects", std.codec.key_u32(), values))
@@ -224,10 +224,10 @@ pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: T
             return Error(Exit(status: 2u8))
         }
         let directory = result.unwrap(host.open_dir(root, directory_name))
-        let mut options = result.unwrap(store.sized(Directory, 134217728u64))
+        let mut options = store.writer_opening(Directory, 134217728u64, store.default_settings())
         if mode == "quota-one" {
-            options.streams_per_caller_max = 1u64
-            options.streams_max = Some(1u64)
+            options.settings.streams_per_caller_max = Some(1u64)
+            options.settings.streams_max = Some(1u64)
         }
         if mode == "inspect" {
             recovery_inspect(directory, clock, out, options)

@@ -8,7 +8,8 @@ fn assembly_bucket(_k: u64, v: u64) -> Result[List[u64], Capacity] {
 }
 
 pub fn law_assembly_indexed_recreate(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
     let (first, first_ix) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(),
         std.codec.of_u64(), "i", code.describe(assembly_bucket), std.codec.key_u64()))
     let mut t = first
@@ -298,7 +299,7 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     bool waits {
     let dir = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut db = result.unwrap(open(tasks, dir, c, r, options))
+    let mut db = result.unwrap(open_funded(tasks, dir, c, r, options))
     let stream = law_stream_bytes(types.key_word(55), keyed_time(db))
     let request = digest_for("call")
     let admission = result.unwrap(admit_law_stream(mut db, stream, 0, request))
@@ -356,7 +357,7 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     }
     result.unwrap(durable(mut db, receipt.ticket))
     result.unwrap(close(take db))
-    let mut reopened = result.unwrap(open(tasks, dir, c, r, options))
+    let mut reopened = result.unwrap(open_funded(tasks, dir, c, r, options))
     if version(snapshot(reopened)) != 3 || pages.holder_heads(reopened.holders)[0].at !=
         original_at + 1u64 {
         return false

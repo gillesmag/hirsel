@@ -222,9 +222,9 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
         CSIM_ROOM)
     result.unwrap(host.mkdir(root, "s"))
     result.unwrap(host.sync_dir(root))
-    let mut options = claim_crash_options()
+    let mut options = claim_crash_opening(true)
     let mut db = open(tasks, result.unwrap(host.open_dir(root, "s")), c, r, clone(options))?
-    options.create = false
+    options.settings.create = Some(false)
     let mut fz = ClaimFuzz(rows: map.new(), held: list.new(), reached: [0, 0, 0, 0, 0],
         wall: CLAIM_FUZZ_START)
     for _ in 0u64 .. CLAIM_FUZZ_SLOTS {

@@ -226,13 +226,14 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
         body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
         drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
         lease_ms: 0u64)
-    let cfg = runner.HttpPlaceConfig(backing: Memory, options: result.unwrap(store.sized(Memory,
-        67108864)), selection: Reopen, place: code.describe(register), schema: code.describe(
-        schema), on_migrate: None, listener: take listener, raw: std.router.builder(),
-        managed: list.new(), http: take http, relay: runner.RelayConfig(http_max: 2, sends_max: 2,
-        positions_max: 2, arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers),
-        clock: c, tasks, random: r, n_place: 1048576, n_publisher: 8388608, n_server: 16777216,
-        state_bytes: 2097152, request_bytes: 65536, frame_bytes: 65536, stream_queue: 4)
+    let cfg = runner.HttpPlaceConfig(backing: Memory, options: store.writer_opening(Memory,
+        67108864, store.default_settings()), selection: Reopen, place: code.describe(register),
+        schema: code.describe(schema), on_migrate: None, listener: take listener,
+        raw: std.router.builder(), managed: list.new(), http: take http, relay: runner.RelayConfig(
+        http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), grants: Some(take grants),
+        triggers: Some(take triggers), clock: c, tasks, random: r, n_place: 1048576,
+        n_publisher: 8388608, n_server: 16777216, state_bytes: 2097152, request_bytes: 65536,
+        frame_bytes: 65536, stream_queue: 4)
     let server = task.spawn(tasks, bytes 100663296, Server(cfg: take cfg, stop: take ending), serve)
     let denied = post(n, c, addr, b"denied", b"{\"value\":7}")
     let refused = post(n, c, addr, b"a", b"{\"value\":0}")

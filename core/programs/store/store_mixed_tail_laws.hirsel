@@ -151,10 +151,10 @@ fn tail_image_of(db: Db, decl: ProjectionDecl) -> Result[Image, Error] waits {
 // source Tiered before the image is published, `head_tiered` leaves it
 // Tiered at the end; L104's case is image Tiered, head Memory. It returns
 // the image and the hand difference of image and head.
-fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Options,
+fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
     image_tiered: bool, head_tiered: bool, changed: bool) -> Result[(Image, MixedRows),
     Error] waits {
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(66, 1)))?
@@ -182,9 +182,9 @@ fn mixed_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Opt
     Ok((image, take expected))
 }
 
-fn mixed_reopen(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Options,
+fn mixed_reopen(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
     image: Image) -> Result[(Db, MixedFixture), Error] waits {
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let rebound = mixed_fixture(mut reopened, Open)?
     if tail_image_of(reopened, rebound.decl)? != image {
         fail("mixed tail: the image survives reopen")
@@ -329,9 +329,9 @@ const MIXED_BUDGET_BYTES: u64 = 9000000
 const MIXED_SHARED_BYTES: u64 = 2000
 
 // Image {10: A, 20: Z, 30: X} with the source Tiered, then 30 becomes Y.
-fn mixed_budget_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Options) ->
+fn mixed_budget_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) ->
     Result[Image, Error] waits {
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let fixture = mixed_fixture(mut db, Migrate)?
     mixed_write(mut db, fixture.source, 10, Some(mixed_value(65, 1)))?
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(90, MIXED_SHARED_BYTES)))?
@@ -465,7 +465,7 @@ fn test_l107_directory_follower_image_ends_capture(d: Dir, c: Clock, r: Random, 
     let (image, expected) = mixed_capture(d, c, r, tasks, options, true, false, true)?
     let (take writing, take fixture) = mixed_reopen(d, c, r, tasks, options, image)?
     close(take writing)?
-    let plan = result.unwrap(follower_plan(Directory, directory_cold_follower_options()?))
+    let plan = result.unwrap(follower_plan_funded(Directory, directory_cold_follower_options()?))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {

@@ -8,20 +8,21 @@ fn bucket_restore_release(db: Db, selected: RestorePoint, verify: fn(Db) -> Resu
 }
 
 fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.object.Client,
-    work: Dir, c: Clock, r: Random, options: Options, selected: RestorePoint, attempt: Inline[u8,
-    16], exact_retry: bool, level_name: String, deadline: u64, verify: fn(Db) -> Result[
-    RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
+    work: Dir, c: Clock, r: Random, options: RestoreFunding, selected: RestorePoint,
+    attempt: Inline[u8, 16], exact_retry: bool, level_name: String, deadline: u64, verify: fn(Db) ->
+    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
     let mut point = selected
     let requested = restore_origin_for(point, attempt)
     let stamp = restore_stage(tasks, mut source, work, point)?
-    let recovered = open_copied(work, c, stamp.attempt, options, false)?
+    let plan = staged_restore_plan(options, work)?
+    let recovered = open_copied(work, c, stamp.attempt, plan, false)?
     point = bucket_restore_release(recovered.db, point, verify)?
     let _ = take recovered
     if let Some((published, saved)) = deploy_result(restore_bucket_published(mut dst, requested,
         exact_retry, deadline))? {
         return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
     }
-    restore_fold(tasks, work, c, r, options, point, stamp)?
+    restore_fold(tasks, work, c, r, plan, point, stamp)?
     let (child, origin) = deploy_result(restore_bucket_reservation(mut dst, requested, exact_retry,
         r, deadline))?
     point = restore_saved_point(point, origin)
@@ -38,9 +39,27 @@ fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.o
 
 pub fn restore_to_bucket(tasks: Tasks, take input: RestoreSource,
     mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
-    scratch: Dir, c: Clock, r: Random, options: Options, target: RestoreTarget, attempt: Inline[u8,
+    scratch: Dir, c: Clock, r: Random, request: Opening, target: RestoreTarget, attempt: Inline[u8,
     16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored,
     DeployError] waits {
+    restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
+        c, r, SelectedOpening(clone(request)), target, attempt, op_ms, verify)
+}
+
+fn restore_to_bucket_funded(tasks: Tasks, take input: RestoreSource,
+    mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
+    scratch: Dir, c: Clock, r: Random, options: OpenPlan, target: RestoreTarget, attempt: Inline[u8,
+    16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored,
+    DeployError] waits {
+    restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
+        c, r, FundedRestore(clone(options)), target, attempt, op_ms, verify)
+}
+
+fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource,
+    mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
+    scratch: Dir, c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget,
+    attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) ->
+    Result[Restored, DeployError] waits {
     let mut source = take input
     deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
     let resolution = bucket_restore_selection(mut source, target)?
@@ -76,8 +95,16 @@ fn bucket_restore_selection(mut source: RestoreSource, target: RestoreTarget) ->
 
 pub fn plan_bucket_restore(tasks: Tasks, mut source: RestoreSource,
     mut destination: std.object.Client, namespaces: RestoreNamespaces, work: Dir, c: Clock,
-    options: Options, target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease,
+    request: Opening, target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease,
     Error] waits) -> Result[RestoreResolution, DeployError] waits {
+    plan_bucket_restore_selected(tasks, mut source, mut destination, namespaces, work, c,
+        SelectedOpening(clone(request)), target, op_ms, verify)
+}
+
+fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource,
+    mut destination: std.object.Client, namespaces: RestoreNamespaces, work: Dir, c: Clock,
+    options: RestoreFunding, target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[
+    RestoreRelease, Error] waits) -> Result[RestoreResolution, DeployError] waits {
     deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
     let due = std.object.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
@@ -87,7 +114,8 @@ pub fn plan_bucket_restore(tasks: Tasks, mut source: RestoreSource,
         return Ok(take resolution)
     }
     let stamp = restore_stage(tasks, mut source, work, point)?
-    let recovered = open_copied(work, c, stamp.attempt, options, false)?
+    let plan = staged_restore_plan(options, work)?
+    let recovered = open_copied(work, c, stamp.attempt, plan, false)?
     Ok(RestorePresent(bucket_restore_release(recovered.db, point, verify)?))
 }
 

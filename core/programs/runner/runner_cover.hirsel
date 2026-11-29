@@ -126,7 +126,8 @@ pub fn main(clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args) ->
     } else {
         10u64
     }
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let h = match store.bind_declaration(mut db, Migrate, schema) {
         Ok(take h) => take h,
         Error(_) => return Error(Exit(status: 5)),

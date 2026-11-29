@@ -69,7 +69,8 @@ fn drive_proof(take d: Drive) waits {
 
 @test
 fn transact_authority(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
     let (take cookie, take registration) = auth.fresh(r)
     let inputs: (auth.Tables, auth.Registration) = (take t, take registration)

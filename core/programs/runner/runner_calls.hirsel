@@ -453,18 +453,15 @@ const LATER: u64 = 10000000000u64
 // One place: a fresh memory store with "data", place_head on this task, and the case's
 // client driver as a task that ends by dropping its head sender.
 fn served(c: Clock, r: Random, tasks: Tasks, n: Net, f: fn(take Drive) -> () waits) -> bool waits {
-    served_in(c, r, tasks, n, result.unwrap(store.sized(Directory, 2147483648u64)), f)
-}
-
-fn served_in(c: Clock, r: Random, tasks: Tasks, n: Net, o: store.Options, f: fn(take Drive) ->
-    () waits) -> bool waits {
+    let o = store.writer_opening(Memory, 2147483648u64, store.default_settings())
     let mut token: Bytes = list.new()
-    served_on(store.memory(c, r, o), c, tasks, n, r, mut token, 0u64, f)
+    served_on(result.unwrap(store.memory(c, r, o)), c, tasks, n, r, mut token, 0u64, f)
 }
 
 fn served_on(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r: Random, mut token: Bytes,
     grouped: u64, f: fn(take Drive) -> () waits) -> bool waits {
-    served_on_with_place(take fresh, c, tasks, n, r, mut token, grouped, f, code.describe(place))
+    served_on_with_place(take fresh, c, tasks, n, r, mut token, grouped, f, code.describe(place),
+        code.describe(schema))
 }
 
 fn calls_inbox() -> (Sender[runner.HeadInput], Receiver[runner.HeadInput]) {
@@ -473,7 +470,8 @@ fn calls_inbox() -> (Sender[runner.HeadInput], Receiver[runner.HeadInput]) {
 
 fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r: Random,
     mut token: Bytes, grouped: u64, f: fn(take Drive) -> () waits, register: StaticFn[fn(
-    mut Calls) -> Result[(), runner.RegisterError]]) -> bool waits {
+    mut Calls) -> Result[(), runner.RegisterError]], declare: StaticFn[fn(mut store.Declare) ->
+    Result[Hd, store.Error]]) -> bool waits {
     let db = take fresh
     // The disk fixture drives one connection. Leave room in its existing root
     // budget for the journal worker and the activation cut's buffer.
@@ -499,8 +497,8 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
     let d = Drive(head: take to_head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
         random: r, token: clone(credential), accepted: take grouped_ack, birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes driving_bytes, take d, f)
-    let opened = runner.place_head(take db, register, N_PLACE, None, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64)
+    let opened = runner.place_head(take db, register, N_PLACE, None, declare, take inbox, take mail,
+        tasks, 1048576u64)
     let drove = task.join(take driving)
     if let Some(take h) = take forwarding {
         let _ = task.join(take h)
@@ -719,11 +717,13 @@ pub fn law_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net) -> bo
 
 pub fn law_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
     let mut plain_token: Bytes = list.new()
-    let plain = served_on(store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64))), c,
-        tasks, n, r, mut plain_token, 2u64, drive_group)
+    let plain = served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory,
+        1074790400u64, store.default_settings()))), c, tasks, n, r, mut plain_token, 2u64,
+        drive_group)
     let mut subscribed_token: Bytes = list.new()
-    let subscribed = served_on(store.memory(c, r, result.unwrap(store.sized(Memory,
-        1074790400u64))), c, tasks, n, r, mut subscribed_token, 2u64, drive_group_subscribed)
+    let subscribed = served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory,
+        1074790400u64, store.default_settings()))), c, tasks, n, r, mut subscribed_token, 2u64,
+        drive_group_subscribed)
     plain && subscribed
 }
 
@@ -757,8 +757,8 @@ fn drive_joiners(take d: Drive) -> () waits {
 
 pub fn law_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
     let mut token: Bytes = list.new()
-    served_on(store.memory(c, r, result.unwrap(store.sized(Memory, 1074790400u64))), c, tasks, n, r,
-        mut token, 3u64, drive_joiners)
+    served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), c, tasks, n, r, mut token, 3u64, drive_joiners)
 }
 
 pub fn law_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {

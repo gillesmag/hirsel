@@ -2,15 +2,15 @@
 // builds each Tiered target through writer cuts under the build pin and
 // publishes it in one schema commit. Fixture: log@1, table `rows` u64 -> u64
 // seeded with `k % 97`, then `set_residency(Tiered)`.
-fn hot_options(dirty: u64) -> Result[Options, Error] {
-    let mut overrides = derived_sizes()
+fn hot_options(dirty: u64) -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(268435456u64)
     overrides.writer_pin_bytes = Some(34471936u64)
     overrides.cache_bytes = Some(80u64 * 1048576u64)
     if dirty != 0 {
         overrides.dirty_bytes = Some(dirty)
     }
-    Ok(sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot migrate sizing"))
+    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot migrate sizing"))
 }
 
 fn hot_seed(mut db: Db, n: u64) -> Result[Table[u64, u64], Error] waits {
@@ -107,7 +107,7 @@ fn l102_moved(d: Dir, mut db: Db, n: u64) -> Result[(), Error] waits {
 fn test_l102_hot_migrate_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let big = disk_test_directory(d)
-    let mut db = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, big, c, r, hot_options(65536)?)?
     let rows = hot_seed(mut db, 6000)?
     let Committed(_) = run(mut db, Some(100000000u64), copy_env(rows), fn(mut tx: Tx, t: Table[u64,
         u64]) -> Result[(), Error] {
@@ -119,21 +119,21 @@ fn test_l102_hot_migrate_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         fail("L102 (a): the tail did not commit")
     }
     close(take db)?
-    let mut replayed = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut replayed = open_funded(tasks, big, c, r, hot_options(65536)?)?
     run_migration(mut replayed, tasks, code.describe(hot_migrate))?
     l102_moved(big, mut replayed, 6050)?
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
-    let mut again = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, big, c, r, hot_options(65536)?)?
     l102_moved(big, mut again, 6050)?
     close(take again)?
     let small = disk_test_directory(d)
-    let mut under = open(tasks, small, c, r, hot_options(0)?)?
+    let mut under = open_funded(tasks, small, c, r, hot_options(0)?)?
     let _ = hot_seed(mut under, 500)?
     run_migration(mut under, tasks, code.describe(hot_migrate))?
     l102_moved(small, mut under, 500)?
     close(take under)?
-    let mut reopened = open(tasks, small, c, r, hot_options(0)?)?
+    let mut reopened = open_funded(tasks, small, c, r, hot_options(0)?)?
     l102_moved(small, mut reopened, 500)?
     close(take reopened)
 }
@@ -213,7 +213,7 @@ fn hot_collide(mut phase: Migration) -> Result[(), Error] {
 // pin. The refusal is the Memory path's `Exists("moved")`, the source keeps
 // its model rows, a holder-free cut leaves no owner-3 pin, and reopen agrees.
 fn l102_merge_refused(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut db, 6000)?
     match run_migration(mut db, tasks, code.describe(hot_collide)) {
         Error(Exists(name)) => {
@@ -233,7 +233,7 @@ fn l102_merge_refused(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
         fail("L102 (e): an owner-3 pin outlived a holder-free cut after the refusal")
     }
     close(take db)?
-    let mut again = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
     hot_rows(mut again, string.from("rows"), 6000)?
     if let Ok(_) = table(mut again, "moved", std.codec.key_u64(), std.codec.of_u64()) {
         fail("L102 (e): the refused target is listed after reopen")
@@ -252,7 +252,7 @@ fn l102_merge_refused(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 @test
 fn test_l102_hot_migrate_merge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut db = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut db, 6000)?
     hot_seed_other(mut db, 5000)?
     run_migration(mut db, tasks, code.describe(hot_reverse))?
@@ -260,7 +260,7 @@ fn test_l102_hot_migrate_merge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     l102_second(d, mut db, 5000)?
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
     l102_reversed(d, mut again, 6000)?
     l102_second(d, mut again, 5000)?
     close(take again)?
@@ -278,7 +278,7 @@ fn test_l102_hot_migrate_merge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 @test
 fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut seeded = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut seeded = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut seeded, 6000)?
     hot_seed_other(mut seeded, 3000)?
     let other = table(mut seeded, "other", std.codec.key_u64(), std.codec.of_u64())?
@@ -297,7 +297,7 @@ fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let mut options = hot_options(65536)?
     options.compact_permille = 1001
     options.probe_budget = 1073741824u64
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let before = compact_walk(d, db, other_id)?
     run_migration(mut db, tasks, code.describe(hot_migrate))?
     let after = compact_walk(d, db, other_id)?
@@ -321,7 +321,7 @@ fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     hot_rows(mut db, string.from("other"), 3000)?
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, options)?
+    let mut again = open_funded(tasks, d, c, r, options)?
     hot_rows(mut again, string.from("other"), 3000)?
     l102_moved(d, mut again, 6000)?
     close(take again)
@@ -339,23 +339,23 @@ fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
 // `dirty_bytes` (65536) and cuts at least twice, so W2 cuts land inside it.
 const L102_CRASH_ROWS: u64 = 6000
 
-fn l102_crash_options() -> Result[Options, Error] {
-    let mut overrides = derived_sizes()
+fn l102_crash_options() -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(268435456u64)
     overrides.writer_pin_bytes = Some(34471936u64)
     overrides.cache_bytes = Some(34471936u64 + 17825792u64)
     overrides.dirty_bytes = Some(65536u64)
-    Ok(sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot crash sizing"))
+    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot crash sizing"))
 }
 
 fn l102_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let _ = hot_seed(mut db, L102_CRASH_ROWS)?
     close(take db)
 }
 
 fn l102_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let before = db.accounting.checkpointed
     run_migration(mut db, tasks, code.describe(hot_reverse))?
     if db.accounting.checkpointed - before < 2 {
@@ -391,7 +391,7 @@ fn l102_crash_state(d: Dir, mut db: Db, old: bool) -> Result[bool, Error] waits 
 
 fn l102_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
     Error] waits {
-    let mut db = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     trust_store(mut db)?
     let old = match table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()) {
         Ok(_) => true,
@@ -418,7 +418,7 @@ fn l102_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut again = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let good = l102_crash_state(d, mut again, old)?
     close(take again)?
     Ok(good)
@@ -549,7 +549,7 @@ fn l102_packs(d: Dir, db: Db) -> Result[(), Error] waits {
 @test
 fn test_l102_hot_index_build(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let big = disk_test_directory(d)
-    let mut db = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, big, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut db, 6000)?
     let before = db.accounting.checkpointed
     let (ix, ix_bands) = l102_declare(mut db, Migrate)?
@@ -567,7 +567,7 @@ fn test_l102_hot_index_build(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, big, c, r, hot_options(65536)?)?
     let (reopened, reopened_bands) = l102_declare(mut again, Open)?
     l102_by_v(again, reopened, 6000)?
     l102_bands(again, reopened_bands, 6000)?
@@ -589,7 +589,7 @@ fn test_l102_hot_index_build(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     l102_bands(again, rebuilt_bands, 6000)?
     let _ = checkpoint(mut again)?
     close(take again)?
-    let mut third = open(tasks, big, c, r, hot_options(65536)?)?
+    let mut third = open_funded(tasks, big, c, r, hot_options(65536)?)?
     let (final_ix, final_ix_bands) = l102_declare(mut third, Open)?
     l102_by_v(third, final_ix, 6000)?
     l102_bands(third, final_ix_bands, 6000)?
@@ -597,7 +597,7 @@ fn test_l102_hot_index_build(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     l102_stamps(big, third, final_ix.id)?
     close(take third)?
     let small = disk_test_directory(d)
-    let mut under = open(tasks, small, c, r, hot_options(0)?)?
+    let mut under = open_funded(tasks, small, c, r, hot_options(0)?)?
     let _ = hot_seed(mut under, 500)?
     let (small_ix, small_ix_bands) = l102_declare(mut under, Migrate)?
     l102_by_v(under, small_ix, 500)?
@@ -606,7 +606,7 @@ fn test_l102_hot_index_build(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         fail("L102 (b): an owner-3 pin is listed without a build cut")
     }
     close(take under)?
-    let mut small_again = open(tasks, small, c, r, hot_options(0)?)?
+    let mut small_again = open_funded(tasks, small, c, r, hot_options(0)?)?
     let (small_reopened, small_reopened_bands) = l102_declare(mut small_again, Open)?
     l102_by_v(small_again, small_reopened, 500)?
     l102_bands(small_again, small_reopened_bands, 500)?
@@ -678,7 +678,8 @@ fn l102_leased_refusal(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks) -> Resu
     let first = begin_export_copy(mut db, scratch, deploy_result(failure_result_from_rep(
         types.copied(attempt)))?, 1u64)?
     let exported = export_copy(take first)?
-    let mut source = open_export(exported.dir, c, attempt, deploy_result(hot_options(65536))?)?
+    let mut source = open_export_funded(exported.dir, c, attempt, deploy_result(hot_options(
+        65536))?)?
     let staged = deploy_result(l102_lease_stage(source, tasks))?
     write_prepared(mut source, staged, exported.dir, PreparedTarget(describe: install_fixture_bytes(
         32u64, 66u8), release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(
@@ -709,7 +710,7 @@ fn test_l102_hot_build_two_orphans(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Error] waits {
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let mut db = open(tasks, directory, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, directory, c, r, hot_options(65536)?)?
     let mut staging = install_old(db)?
     let description = install_fixture_bytes(32u64, 65u8)
     stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(), description)?
@@ -722,7 +723,7 @@ fn test_l102_hot_build_two_orphans(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
         Error(_) => fail("L102 (c): the lease and kept import were refused"),
     }
     close(take db)?
-    let mut again = open(tasks, directory, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, directory, c, r, hot_options(65536)?)?
     let listed = l102_owner3_names(again)
     if list.len(listed) != 2 || !list.contains(listed, string.from("build")) || !list.contains(
         listed, string.from("import")) {
@@ -734,7 +735,7 @@ fn test_l102_hot_build_two_orphans(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     }
     hot_rows(mut again, string.from("rows"), 6000)?
     close(take again)?
-    let mut third = open(tasks, directory, c, r, hot_options(65536)?)?
+    let mut third = open_funded(tasks, directory, c, r, hot_options(65536)?)?
     if list.len(l102_owner3_names(third)) != 0 {
         fail("L102 (c): an owner-3 pin is listed after the reopen")
     }
@@ -751,7 +752,7 @@ fn test_l102_hot_build_two_orphans(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
 @test
 fn test_l102_hot_unique_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut db = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let rows = hot_seed(mut db, 6000)?
     let head = pages.holder_heads(db.holders)[0u64].head
     let before = db.accounting.checkpointed
@@ -779,7 +780,7 @@ fn test_l102_hot_unique_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
     hot_rows(mut again, string.from("rows"), 6001)?
     if l102_lists(again, string.from("by_u"))? {
         fail("L102 (e): the refused index is listed after reopen")
@@ -819,7 +820,7 @@ fn l102_chain_declare(mut decl: Declare) -> Result[Index[u64, u64, u64, ()], Err
 // on main: `Tiered(Migrate)` at the first `migrate_table`.
 @test
 fn test_l102_hot_chain(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut db, 6000)?
     let before = db.accounting.checkpointed
     let mut decl = declare_migration(db, tasks, code.describe(l102_chain))?
@@ -841,7 +842,7 @@ fn test_l102_hot_chain(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, hot_options(65536)?)?
+    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let mut reopened_decl = declare(again, Open)?
     let reopened = l102_chain_declare(mut reopened_decl)?
     let _ = seal(mut again, take reopened_decl)?
@@ -858,7 +859,7 @@ fn test_l102_hot_chain(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
 // every boundary of (b)'s declaration on `L102_CRASH_ROWS` rows at the crash
 // sizing; a completed write that ran fewer than two cuts refuses.
 fn l102_index_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let before = db.accounting.checkpointed
     let _ = l102_declare(mut db, Migrate)?
     if db.accounting.checkpointed - before < 2 {
@@ -897,7 +898,7 @@ fn l102_index_crash_state(d: Dir, mut db: Db, old: bool, n: u64) -> Result[bool,
 
 fn l102_index_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[
     bool, Error] waits {
-    let mut db = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let old = !l102_lists(db, string.from("by_v"))?
     if old && required_new {
         return Ok(false)
@@ -915,7 +916,7 @@ fn l102_index_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new
     }
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut again = open(tasks, d, c, r, l102_crash_options()?)?
+    let mut again = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let good = l102_index_crash_state(d, mut again, old, L102_CRASH_ROWS + 1u64)?
     close(take again)?
     Ok(good)
@@ -945,12 +946,13 @@ fn l70_noop(mut _phase: Migration) -> Result[(), Error] {
 fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let store_dir = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let memory_db = memory(c, r, result.unwrap(sized(Memory, 1074790400u64)))
+    let memory_db = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
+        default_settings())))
     if let Error(Tiered(Memory)) = require_tiered_storage(memory_db) {} else {
         fail("L70(c): expected Tiered(Memory) for memory residency")
     }
     close(take memory_db)?
-    let mut db = open(tasks, store_dir, c, r, hot_options(0)?)?
+    let mut db = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 300)?
     run_migration(mut db, tasks, code.describe(l70_rename))?
     hot_rows(mut db, string.from("renamed"), 300)?
@@ -969,7 +971,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let staged = stage_migration(db, tasks, code.describe(l70_noop))?
     install_activation(mut db, take staged)?
     close(take db)?
-    let mut again = open(tasks, store_dir, c, r, hot_options(0)?)?
+    let mut again = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     hot_rows(mut again, string.from("renamed"), 300)?
     run_migration(mut again, tasks, code.describe(l70_drop))?
     if let Ok(_) = table(mut again, "renamed", std.codec.key_u64(), std.codec.of_u64()) {
@@ -977,7 +979,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let _ = checkpoint(mut again)?
     close(take again)?
-    let reopened = open(tasks, store_dir, c, r, hot_options(0)?)?
+    let reopened = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     close(take reopened)?
     let s = bucket_law_sim(tasks, c, 72, None, list.new())
     let opened = bucket_order_open(tasks, r, s.time, s.endpoint, 72, true)

@@ -91,8 +91,8 @@ fn bucket_claim_auth_race_a_delayed_move(c: Clock, r: Random, tasks: Tasks) -> R
 fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
-    let mut a = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time, r,
-        opts_a) ?=> |Refusal(error: take p, ..)| take p
+    let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
+        r, opts_a) ?=> |Refusal(error: take p, ..)| take p
     bucket_law_commit(mut a, 1)?
     let pair_a = claim_of(a)?
     // A crashes; Fleet moves its Place.
@@ -114,8 +114,8 @@ fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
     }
     let mut opts_c = bucket_order_options(false)
     opts_c.claim_auth = Some(clone(msg_c.value))
-    let mut c_db = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 2)?, s.time, r,
-        opts_c) ?=> |Refusal(error: take p, ..)| take p
+    let mut c_db = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 2)?,
+        s.time, r, opts_c) ?=> |Refusal(error: take p, ..)| take p
     let pair_c = claim_of(c_db)?
     bucket_law_commit(mut c_db, 2)?
     std.sim.message.fire(mut q, string.from("c_won"))
@@ -126,7 +126,8 @@ fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
     claim_law_marker(s, tasks, 90, string.from("race-a-before-b"))?
     let mut opts_b = bucket_order_options(false)
     opts_b.claim_auth = Some(clone(msg_b.value))
-    match open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r, opts_b) {
+    match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
+        opts_b) {
         Error(Refusal(error: Superseded(actual), ..)) => {
             if actual != pair_c {
                 fail("race (a): Superseded did not name C's pair")
@@ -167,8 +168,8 @@ fn bucket_claim_auth_race_b_local_restart_after_deposed(c: Clock, r: Random, tas
 fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
-    let mut a = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time, r,
-        opts_a) ?=> |Refusal(error: take p, ..)| take p
+    let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
+        r, opts_a) ?=> |Refusal(error: take p, ..)| take p
     bucket_law_commit(mut a, 1)?
     let pair_a = claim_of(a)?
     // Drop A (crash) while B takes over with Permit(pair_a).
@@ -176,8 +177,8 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     let mut opts_b = bucket_order_options(false)
     opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
         0x40), class: Permit))
-    let mut b = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 2)?, s.time, r,
-        opts_b) ?=> |Refusal(error: take p, ..)| take p
+    let mut b = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 2)?, s.time,
+        r, opts_b) ?=> |Refusal(error: take p, ..)| take p
     let pair_b = claim_of(b)?
     bucket_law_commit(mut b, 2)?
     claim_law_marker(s, tasks, 91, string.from("race-b-before-retries"))?
@@ -185,7 +186,7 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     let mut opts_retry = bucket_order_options(false)
     opts_retry.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: claim_law_attempt(
         0x41), class: Continue))
-    match open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
+    match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
         opts_retry) {
         Error(Refusal(error: Superseded(actual), ..)) => {
             if actual != pair_b {
@@ -201,7 +202,7 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     // 2. Non-genesis open with claim_auth: None -> Missing("claim_auth").
     let mut opts_none = bucket_order_options(false)
     opts_none.claim_auth = None
-    match open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 4)?, s.time, r,
+    match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 4)?, s.time, r,
         opts_none) {
         Error(Refusal(error: Missing(what), ..)) if what == "claim_auth" => (),
         _ => fail(
@@ -211,7 +212,7 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     let mut opts_bad_permit = bucket_order_options(false)
     opts_bad_permit.claim_auth = Some(ClaimAuth(expect: None, attempt: claim_law_attempt(0x42),
         class: Permit))
-    match open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 5)?, s.time, r,
+    match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 5)?, s.time, r,
         opts_bad_permit) {
         Error(Refusal(error: Missing(what), ..)) if what == "claim_auth" => (),
         _ => fail("race (b): Permit without expect was not refused Missing(claim_auth)"),
@@ -286,7 +287,7 @@ fn race_c_janitor_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error
     let att_b = claim_law_attempt(0x50)
     opts_b.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_a)), attempt: clone(att_b),
         class: Permit))
-    let mut x_b = open_authority(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
+    let mut x_b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
         error: take p, ..)| take p
     let pair_b = claim_of(x_b)?
     bucket_law_commit(mut x_b, 2)?
@@ -370,7 +371,7 @@ fn two_claimants_run(s: BucketSim, tasks: Tasks, holder1: StoreId, holder2: Stor
     let due = std.object.deadline_after_ms(c0, BUCKET_LAW_OP_MS)
     let a = failure_result_from_rep(history.history_publish_genesis(mut c0, store_key_to_rep(
         StoreId(hi: 90, lo: 1)), store_key_to_rep(StoreId(hi: 91, lo: 1)), 1, meta, mut b0, due,
-        limits_to_rep(default_limits()), None))?
+        limits_to_rep(default_limits()), 0, None))?
     let pair_a = claim_from_pair(history.register_head(a).pair)?
     let auth = ClaimAuth(expect: Some(pair_a), attempt: clone(att), class: Permit)
     // Both claimants fetch the same genesis head and its ETag before either writes H.
@@ -459,8 +460,8 @@ fn bucket_origin_survives_advance_cut_settle_and_head_view(c: Clock, r: Random, 
 fn origin_and_head_view_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[Bytes, Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
-    let mut a = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time, r,
-        opts_a) ?=> |Refusal(error: take p, ..)| take p
+    let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
+        r, opts_a) ?=> |Refusal(error: take p, ..)| take p
     let sid = a.store
     bucket_law_commit(mut a, 1)?
     let pair_a = claim_of(a)?
@@ -497,8 +498,8 @@ fn origin_and_head_view_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[Byt
     let _ = take won_client
     opts_b2.claim_auth = Some(ClaimAuth(expect: Some(clone(won_view.claim)), attempt: clone(att_b2),
         class: Continue))
-    let mut b2 = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
-        opts_b2) ?=> |Refusal(error: take p, ..)| take p
+    let mut b2 = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time,
+        r, opts_b2) ?=> |Refusal(error: take p, ..)| take p
     let pair_b2 = claim_of(b2)?
     // Capture exact 49-byte ORIGIN payload at epoch 3 for comparison across advance + cut.
     let mut expected_origin: Bytes = list.with_capacity(manifest.ORIGIN_PAYLOAD_BYTES)
@@ -524,8 +525,8 @@ fn origin_and_head_view_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[Byt
     let mut opts_c = bucket_order_options(false)
     opts_c.claim_auth = Some(ClaimAuth(expect: Some(clone(pair_b2)), attempt: clone(att_c),
         class: Permit))
-    let mut c_db = open_authority(tasks, bucket_law_authority(s, tasks, "s3.test", 4)?, s.time, r,
-        opts_c) ?=> |Refusal(error: take p, ..)| take p
+    let mut c_db = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 4)?,
+        s.time, r, opts_c) ?=> |Refusal(error: take p, ..)| take p
     let pair_c = claim_of(c_db)?
     close(take c_db)?
     claim_law_marker(s, tasks, 59, string.from("hv-dead-start"))?

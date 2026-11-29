@@ -677,9 +677,9 @@ fn l15_response(mut client: std.http_client.Connection, number: u64, replayed: b
 
 fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     reopening: bool) waits {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     // Keep the replay fixture's fixed IDs across separate process phases.
-    options.stream_retention_ms = 18446744073709551615u64
+    options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let publisher_in = result.unwrap(mailbox(16u64))
@@ -828,8 +828,8 @@ fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, 
     net: Net) -> Result[(), ()] waits {
     let mut location = string.with_capacity(32u64)
     let directory = result.unwrap(host.mkdtemp(parent, mut location))
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.stream_retention_ms = 18446744073709551615u64
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.stream_retention_ms = Some(18446744073709551615u64)
     let db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let (retired_to, retired_from): (Sender[List[store.StreamKey]], Receiver[List[
@@ -929,8 +929,8 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
 
 fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net: Net,
     retention_ms: u64, stage: u8, birth: u64) waits {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.stream_retention_ms = retention_ms
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.stream_retention_ms = Some(retention_ms)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let definition: HttpOpPlace = code.describe(http_op_original)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
@@ -1104,8 +1104,8 @@ fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, n
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.streams_per_caller_max = 1u64
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.streams_per_caller_max = Some(1u64)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let definition: HttpOpPlace = code.describe(http_op_original)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),

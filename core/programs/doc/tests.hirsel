@@ -634,7 +634,8 @@ fn default_terms(_key: u64, document: doc.Doc) -> Result[List[doc.Term], Capacit
 
 @test
 fn d9_store_put_100000_paths(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut decl = store.declare_table(mut d, "docs", std.codec.key_u64(), c)?

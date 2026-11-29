@@ -48,7 +48,8 @@ fn read_source(take r: Reader) -> u64 waits {
 pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout, argv: Args) ->
     Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0))
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let accounts: std.codec.Codec[Account] = std.codec.of()
     let mut schema = result.unwrap(store.declare(db, Migrate))
     let declared = result.unwrap(store.declare_table(mut schema, "accounts", std.codec.key_u64(),

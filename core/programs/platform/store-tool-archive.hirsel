@@ -114,7 +114,7 @@ pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, o
     let verb = operand(argv, 0)?
     if verb == "plan-archive" || verb == "publish-archive" {
         let target = selector(argv)?
-        let options = store.sized(Directory, 2147483648u64) ?=> |_| Exit(status: 1u8)
+        let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
         if verb == "publish-archive" {
             let BranchBoundary(_, _) = target else {
                 return Error(usage())

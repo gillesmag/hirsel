@@ -131,8 +131,8 @@ fn preview_journal(scratch: Dir, foundation: Dir, parent: types.StoreKey, child:
 
 fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.PreviewRead,
     foundation: Dir, scratch: Dir, hold: PreviewHold, point: RestorePoint,
-    origin: manifest.RestoreOrigin, c: Clock, r: Random, options: Options, op_ms: u64) -> Result[(),
-    Error] waits {
+    origin: manifest.RestoreOrigin, c: Clock, r: Random, options: RestoreFunding, op_ms: u64) ->
+    Result[(), Error] waits {
     let parent = hold.parent
     let inc = hold.incarnation
     let child = hold.record.child
@@ -144,9 +144,10 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
     if release.number != point.activation || release.binding != point.binding {
         return Error(Foreign)
     }
+    let plan = restore_plan(options, parent, initial)?
     let mut m = take initial
     preview_foundation_lists(source, foundation, scratch, store_key_to_rep(parent), child, mut m,
-        options.pack_bytes)?
+        plan.pack_bytes)?
     m.generation = 1
     m.first_live = 1
     m.prev_first = 1
@@ -162,7 +163,7 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
     preview_journal(scratch, foundation, store_key_to_rep(parent), child, base.first_unit, terminal,
         end)?
     failure_result_from_rep(manifest.disk_publish_manifest(foundation, child, m))?
-    let mut db = open_directory_with_mode(tasks, foundation, c, r, options,
+    let mut db = open_directory_with_mode(tasks, foundation, c, r, plan,
         journal.DIRECTORY_JOURNAL_CADENCE, ServingPreview(pager.share_preview(source)))?
     {
         let heads = pages.holder_heads(db.holders)
@@ -213,13 +214,29 @@ fn preview_publish_files(to: Dir, work: String, foundation: Dir) -> Result[(), E
 }
 
 pub fn mount_preview_directory(tasks: Tasks, archive: std.object.Opener, hold: PreviewHold,
-    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, options: Options,
+    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, input: Opening,
     op_ms: u64) -> Result[Restored, DeployError] waits {
+    mount_preview_directory_selected(tasks, archive, hold, point, to, attempt, c, r,
+        SelectedOpening(clone(input)), op_ms)
+}
+
+fn mount_preview_directory_funded(tasks: Tasks, archive: std.object.Opener, hold: PreviewHold,
+    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, options: OpenPlan,
+    op_ms: u64) -> Result[Restored, DeployError] waits {
+    mount_preview_directory_selected(tasks, archive, hold, point, to, attempt, c, r, FundedRestore(
+        clone(options)), op_ms)
+}
+
+fn mount_preview_directory_selected(tasks: Tasks, archive: std.object.Opener, hold: PreviewHold,
+    point: RestorePoint, to: Dir, attempt: Inline[u8, 16], c: Clock, r: Random,
+    options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
     let origin = deploy_result(preview_origin(hold, point, attempt))?
     let source = deploy_result(preview_source(archive, hold.record.child, origin, op_ms))?
     let work = restore_work_name(origin)?
-    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c,
-        options.lock_wait_ms)))?
+    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, match options {
+        SelectedOpening(req) => history.size_or(req.settings.lock_wait_ms, 0),
+        FundedRestore(plan) => plan.lock_wait_ms
+    })))?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let installed = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
     if !fenced && !installed {

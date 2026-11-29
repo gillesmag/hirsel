@@ -318,7 +318,19 @@ pub opaque type Preparation {
     deferred_frees: List[manifest.DeferredFree]
 }
 
-pub fn open_export(d: Dir, c: Clock, attempt: Bytes, options: Options) -> Result[Preparation,
+pub fn preparation_limits(source: Preparation) -> StoreLimits {
+    store_limits(source.db)
+}
+
+pub fn open_export(d: Dir, c: Clock, attempt: Bytes, input: Opening) -> Result[Preparation,
+    DeployError] waits {
+    open_selected_copy(d, c, attempt, true, scoped fn(id: StoreId, limits: types.LimitsRep,
+        quota: u64) -> Result[OpenPlan, Error] {
+        bind_recorded_directory(input, id, limits, quota)
+    })
+}
+
+fn open_export_funded(d: Dir, c: Clock, attempt: Bytes, options: OpenPlan) -> Result[Preparation,
     DeployError] waits {
     open_copied(d, c, attempt, options, true)
 }
@@ -328,11 +340,19 @@ pub fn open_export(d: Dir, c: Clock, attempt: Bytes, options: Options) -> Result
 // Lazy AP21-T opener over the read-only recovery core (§13.7, §13.10a):
 // attaches only the Memory graph, keeps Tiered roots Cold with their read
 // inventory, and takes the Tiered plan reserve iff a Tiered collection is held.
-fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: Options, deploy: bool) -> Result[
+fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: OpenPlan, deploy: bool) -> Result[
     Preparation, DeployError] waits {
     if let Bucket(_) = options.authority {
         return Error(Store(Unsupported(1)))
     }
+    open_selected_copy(d, c, attempt, deploy, scoped fn(_id: StoreId, _limits: types.LimitsRep,
+        _quota: u64) -> Result[OpenPlan, Error] {
+        Ok(clone(options))
+    })
+}
+
+fn open_selected_copy(d: Dir, c: Clock, attempt: Bytes, deploy: bool, fund: scoped fn(StoreId,
+    types.LimitsRep, u64) -> Result[OpenPlan, Error]) -> Result[Preparation, DeployError] waits {
     let stamp = read_export_stamp(d)?
     if stamp.attempt != attempt {
         return Error(ExportMismatch)
@@ -342,6 +362,7 @@ fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: Options, deploy: bool)
         page_record.first_live > stamp.terminal || page_record.next_table > stamp.next_table {
         return Error(ExportMismatch)
     }
+    let options = deploy_result(fund(id, page_record.limits, page_record.streams_max))?
     let validated = deploy_result(validate_export_manifest(d, id, take page_record, true, !deploy))?
     let manifest.ValidatedPageManifest(manifest: take selected, inventory: take inventory,
         graph: take resolved, ..) = take validated
@@ -397,6 +418,7 @@ fn open_copied(d: Dir, c: Clock, attempt: Bytes, options: Options, deploy: bool)
     db.accounting.resident = live_bytes
     db.accounting.tiered = tiered_account.total
     catalog.restore_fence(mut db.schema, selected.fence)
+    db.call_streams.streams_max = selected.streams_max
     db.limits = limits_from_rep(selected.limits)
     pages.set_next_node(mut db.holders, ids)
     catalog.set_next_table(mut db.schema, stamp.next_table)

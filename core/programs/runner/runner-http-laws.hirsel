@@ -705,8 +705,8 @@ fn http_law_refusals(d: HttpLawDrive, addr: Addr, socket: wire_client.Conn, keys
 
 fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) -> Result[(),
     ()] waits {
-    let info = result.unwrap(store.sized(Memory, 33554432u64))
-    let db = store.memory(c, r, info)
+    let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
+    let db = result.unwrap(store.memory(c, r, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64))
     let drive = HttpLawDrive(head: take head, publisher_out: post(mail), net: n, clock: c,

@@ -179,7 +179,8 @@ type ExpiryLaw: shareable + send {
 // with a parity index beside the expiry.
 fn expiry_law_store(time: Clock, random: Random, times: Inline[u64, 7]) -> Result[(store.Db,
     ExpiryLaw), store.Error] waits {
-    let mut db = store.memory(time, random, result.unwrap(store.sized(Memory, 1073741824u64)))
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let mut decl = store.declare_table(mut d, "sessions", std.codec.key_u64(), std.codec.of_u64())?
     store.expire_rows(mut d, mut decl, code.describe(expiry_law_at))?

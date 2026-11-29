@@ -18,7 +18,8 @@ fn notify_peer(_grant: (), _caller: runner.Caller, take _notice: auth.Invalidati
 
 @test
 fn scoped_invalidation(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
-    let mut source = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut source = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let h = store.bind_declaration(mut source, Migrate, issuer_schema)?
     let (take cookie, take registration) = auth.fresh(r)
     let args: (auth.Tables, auth.Registration, String) = (clone(h.authn), take registration,
@@ -40,7 +41,8 @@ fn scoped_invalidation(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Er
         c), 30000))
     let scoped_access = result.unwrap(auth.verify_scoped(token, verifier, Hs256, scope,
         host.wall_ms(c)))
-    let mut target = store.memory(c, r, result.unwrap(store.sized(Memory, 268435456)))
+    let mut target = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
     let dest = store.bind_declaration(mut target, Migrate, auth.declare)?
     let branch = store.main_branch(target)
     let head = store.follow(mut target, branch)?

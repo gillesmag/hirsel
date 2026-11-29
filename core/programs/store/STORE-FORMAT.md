@@ -235,7 +235,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | Field | Encoding |
 |---|---|
 | generation | u64 (equals the HEADER's seq) |
-| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 236 + the recorded meta limit is `Corrupt(Malformed)`. |
+| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 244 + the recorded meta limit is `Corrupt(Malformed)`. |
 | next_stamp | u64: every frame in a listed pack, and every list page, has a lower stamp (AP6) |
 | next_branch | u32 |
 | next_table | u32 |
@@ -251,6 +251,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | packs | PagePtr to the class-2 pack inventory. The empty list has a zero root. The key is a big-endian u64 pack sequence. Section 13.1 defines the row and §15.7 the source binding. |
 | branches | u32 count. Each branch holds id u32, name str, parent u32, forked_at, version and at (u64 each), three PagePtrs and a transition byte (§15.3). Branches are ordered by id, with main at id 0. AP4a gives the encoded size. |
 | pins | u32 count. Each pin holds owner u8, name length u8 and UTF-8 name, branch u32, version u64, three PagePtrs and watermark u64. AP4a includes the name and any keyed roots in admission. |
+| streams_max | u64. Genesis records the selected global stream quota here before the first stream operation. Each cut copies it. |
 | keyed roots | For each holder with keyed roots: a u32 holder slot followed by seven PagePtrs. Branch slots precede pin slots. Encode only nonempty sets, in strictly increasing slot order. |
 
 <a id="fork-fields"></a>

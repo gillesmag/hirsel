@@ -155,7 +155,7 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
     std.ingress_policy.Prefix]) -> runner.PlaceConfig[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64)
     session.site = Some(std.wsock.Site(dir: web, find: asset))
-    runner.PlaceConfig(backing: Disk(directory), sizes: store.derived_sizes(),
+    runner.PlaceConfig(backing: Disk(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: session, max_sessions: runner.WIRE_OWNER_LIMIT,
         proxies: take proxies, n_publisher: 67108864u64, listen: Tcp(listen), net: n, tasks: tasks,

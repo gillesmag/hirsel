@@ -6,13 +6,13 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     csim_pack_barrier_refusal(tasks, time, 2, "sync")?
     csim_pack_barrier_refusal(tasks, time, 7, "sync_dir")?
     let rng = provide.random(731)
-    let opts = result.unwrap(sized(Directory, 2147483648u64))
+    let opts = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let (root, worker) = sim_disk_mount(tasks, time, std.sim.fs.new(), std.sim.world.plan(731),
         8388608)
     host.mkdir(root, "store") ?=> Io
     host.sync_dir(root) ?=> Io
     let dir = host.open_dir(root, "store") ?=> Io
-    let mut db = open(tasks, dir, time, rng, opts)?
+    let mut db = open_funded(tasks, dir, time, rng, opts)?
     let mut schema = declare(db, Migrate)?
     let chunks = declare_blobs(mut schema, "parts", std.codec.key_u64(), BlobLimits(chunk: 1024,
         max: 4096))?
@@ -49,7 +49,7 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     let (after, restarted) = sim_disk_mount(tasks, time, take image, std.sim.world.plan(733),
         8388608)
     let recovered = host.open_dir(after, "store") ?=> Io
-    let mut reopened = open(tasks, recovered, time, rng, opts)?
+    let mut reopened = open_funded(tasks, recovered, time, rng, opts)?
     if version(snapshot(reopened)) != floor || archive_hold_exists(recovered, collision)? ||
         archive_hold_exists(recovered, orphan)? {
         return Error(Missing("recovery did not select the acknowledged prefix"))
@@ -118,7 +118,7 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
     for round in 0u64 .. 2 {
         let sim = bucket_law_sim(tasks, c, 2357, None, list.new())
         let r = provide.random(1339)
-        let mut db = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
+        let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
             sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
         let mut schema = declare(db, Migrate)?
         let parts = declare_blobs(mut schema, "parts", std.codec.key_u64(), BlobLimits(chunk: 1024,

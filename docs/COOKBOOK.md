@@ -292,8 +292,8 @@ fn account_tiers(key: u64, a: Account) -> Result[List[u64], Capacity] {
 
 @test
 fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-  let opts = result.unwrap(store.sized(Memory, 67108864u64))
-  let mut db = store.memory(clock, random, opts)
+  let opts = store.writer_opening(Memory, 67108864u64, store.default_settings())
+  let mut db = store.memory(clock, random, opts)?
 
   let mut d = store.declare(db, Migrate)?
   let mut td = store.declare_table(mut d, "accounts", std.codec.key_u64(), account_codec())?

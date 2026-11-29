@@ -5,7 +5,8 @@ type SseLawTables: shareable + send {
 
 @test
 fn http_previous_on_fresh_store(c: Clock, r: Random) -> Result[(), ()] waits {
-    let db = store.memory(c, r, result.unwrap(store.sized(Memory, 67108864u64)))
+    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     if let Ok(None) = http_previous(db) {} else {
         fail("a fresh Store has no previous HTTP activation")
     }
@@ -360,7 +361,8 @@ fn sse_law_check_read(n: Net, c: Clock, addr: Addr, completing: Bytes) waits {
 @test
 fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let vectors = sse_law_vectors()
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let tables = result.unwrap(sse_law_schema(mut d))
     let ticket = result.unwrap(store.seal(mut db, take d))
@@ -492,7 +494,8 @@ fn sse_law_take_join(from: Receiver[PubIn]) -> Join waits {
 }
 
 fn sse_law_retire_state(c: Clock, r: Random) waits {
-    let mut db = store.memory(c, r, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
     let tables = result.unwrap(sse_law_schema(mut d))
     let ticket = result.unwrap(store.seal(mut db, take d))

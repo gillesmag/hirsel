@@ -19,14 +19,14 @@ fn loopback_endpoint(port: u16) -> String {
     url
 }
 
-fn bucket_law_options(lanes: std.object.LaneConfig) -> store.Options {
-    let mut o = result.unwrap(store.sized(Bucket(lanes), 134217728u64))
-    o.resident_limit = 1048576u64
-    o.checkpoint_bytes = 65536u64
-    o.pack_bytes = 65536u64
-    o.group_bytes = 65536u32
-    o.group_commits = 1u32
-    o.head_poll_ms = 600000u64
+fn bucket_law_options(lanes: std.object.LaneConfig) -> store.Opening {
+    let mut o = store.writer_opening(Bucket(lanes), 134217728u64, store.default_settings())
+    o.settings.resident_limit = Some(1048576u64)
+    o.settings.checkpoint_bytes = Some(65536u64)
+    o.settings.pack_bytes = Some(65536u64)
+    o.settings.group_bytes = Some(65536u64)
+    o.settings.group_commits = Some(1u32)
+    o.settings.head_poll_ms = Some(600000u64)
     o
 }
 

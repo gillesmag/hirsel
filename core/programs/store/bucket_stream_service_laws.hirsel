@@ -197,7 +197,7 @@ fn stream_service_genesis_run(s: BucketSim, tasks: Tasks, c: Clock, r: Random, p
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     options.limits = Some(small_place_limits())
-    let mut db = open_authority(tasks, take attached, s.time, r, options) ?=> |Refusal(
+    let mut db = open_authority_funded(tasks, take attached, s.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     stream_service_marker(s, tasks, string.from("marker-1"))?
     for _ in 0u64 .. commits {
@@ -407,7 +407,7 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
     let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
-    let mut db = open_authority(tasks, take attached, clock, r, options) ?=> |Refusal(
+    let mut db = open_authority_funded(tasks, take attached, clock, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let mut i = nth
     while i < STREAM_COST_COMMITS {
@@ -544,7 +544,7 @@ fn stream_empty_commit_fenced_run(s: BucketSim, tasks: Tasks, r: Random) -> Resu
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     // Create standalone Place with table declared, then attach A to the stream.
     let client_init = stream_service_client(s, tasks, 911, "p1/", "us-east-1")?
-    let mut init_db = open_authority(tasks, object_authority(take client_init, "bucket",
+    let mut init_db = open_authority_funded(tasks, object_authority(take client_init, "bucket",
         BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take problem,
         ..)| take problem
     let _ = law_table(mut init_db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -555,7 +555,7 @@ fn stream_empty_commit_fenced_run(s: BucketSim, tasks: Tasks, r: Random) -> Resu
         take slot_a)?
     let mut opts_a = bucket_order_options(false)
     opts_a.head_poll_ms = 600000
-    let mut a = open_authority(tasks, take attached_a, s.time, r, opts_a) ?=> |Refusal(
+    let mut a = open_authority_funded(tasks, take attached_a, s.time, r, opts_a) ?=> |Refusal(
         error: take problem, ..)| take problem
     let rows_a = table(mut a, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let Committed(w1) = run(mut a, None, copy_env(rows_a), fn(mut tx, t) -> Result[(), Error] {
@@ -593,7 +593,7 @@ fn stream_empty_commit_fenced_run(s: BucketSim, tasks: Tasks, r: Random) -> Resu
         take slot_b)?
     let mut opts_b = bucket_order_options(false)
     opts_b.head_poll_ms = 600000
-    let mut b = open_authority(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
+    let mut b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b) ?=> |Refusal(
         error: take problem, ..)| take problem
     let rows_b = table(mut b, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let Committed(w2) = run(mut b, None, copy_env(rows_b), fn(mut tx, t) -> Result[(), Error] {

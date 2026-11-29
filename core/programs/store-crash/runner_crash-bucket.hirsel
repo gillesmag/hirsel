@@ -61,11 +61,12 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     } else {
         None
     }
-    Ok(runner.PlaceConfig(backing: Bucket(take backing), sizes: store.Overrides(
-        resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
-        group_bytes: Some(65536u64), group_commits: groups, lock_wait_ms: None, cache_bytes: None,
-        writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
-        limits: None), selection: selection, place: code.describe(bucket_place), n_place: 524288u64,
+    Ok(runner.PlaceConfig(backing: Bucket(take backing), sizes: {
+        let mut supplied_store = store.default_settings()
+        supplied_store.group_bytes = Some(65536u64)
+        supplied_store.group_commits = groups
+        take supplied_store
+    }, selection: selection, place: code.describe(bucket_place), n_place: 524288u64,
         on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
         max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(
         0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
@@ -271,7 +272,8 @@ fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     let connected = result.unwrap(std.object.start(n, tasks, take bucket, take credential, None,
         System, c, r, lanes, due))
     // Leave half the fixture limit for the client and the native harness.
-    let sizing = result.unwrap(store.sized(Bucket(lanes), runtime.root_limit() / 2))
+    let sizing = store.writer_opening(Bucket(lanes), runtime.root_limit() / 2,
+        store.default_settings())
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), sizing))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
@@ -342,17 +344,21 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
             let mut wire = runner.wire_defaults(131072u64)
             wire.n_pool = 4194304u64
             let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-                sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
-                checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(
-                1048576u64), group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None,
-                writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
-                limits: None), selection: Current(0u64), place: code.describe(place),
-                n_place: N_PLACE, on_migrate: Some(code.describe(migrate)), schema: code.describe(
-                schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-                n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)),
-                net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-                grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(
-                runner.ingress.bind_grants()), triggers: None, idle: None)
+                sizes: {
+                let mut supplied_store = store.default_settings()
+                supplied_store.resident_limit = Some(1048576u64)
+                supplied_store.checkpoint_bytes = Some(4194304u64)
+                supplied_store.pack_bytes = Some(512u64)
+                supplied_store.group_bytes = Some(1048576u64)
+                supplied_store.group_commits = Some(2u32)
+                take supplied_store
+            }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
+                on_migrate: Some(code.describe(migrate)), schema: code.describe(schema),
+                session: wire, max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64,
+                listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks,
+                clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+                runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
+                triggers: None, idle: None)
             let ended = runner.operate_report(take config, take stopping, result.unwrap(
                 runner.status_root()), None, errors) ?=> Start
             Ok(ended)

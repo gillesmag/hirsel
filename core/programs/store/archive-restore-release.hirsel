@@ -1,3 +1,20 @@
+// Restore folds run in a private Directory, including when the final target is a Bucket.
+type RestoreFunding = SelectedOpening(Opening) | FundedRestore(OpenPlan)
+
+fn restore_plan(funding: RestoreFunding, id: StoreId, image: manifest.PageManifest) -> Result[
+    OpenPlan, Error] {
+    match funding {
+        SelectedOpening(request) => bind_recorded_directory(request, id, image.limits,
+            image.streams_max),
+        FundedRestore(plan) => Ok(clone(plan)),
+    }
+}
+
+fn staged_restore_plan(funding: RestoreFunding, d: Dir) -> Result[OpenPlan, DeployError] waits {
+    let (id, take image) = deploy_result(read_page_manifest_file(d))?
+    deploy_result(restore_plan(funding, id, image))
+}
+
 pub type RestoreRelease: send {
     activation: u64,
     binding: Inline[u8, 32]
@@ -43,11 +60,19 @@ pub fn verify_restore_origin(db: Db, receipt: Restored) -> Result[(), Error] {
 // Read the graph and release at the approved physical boundary in caller-owned
 // scratch. In particular, a Directory archive has no native activation in its head.
 pub fn verify_restore_point(tasks: Tasks, mut src: RestoreSource, work: Dir, c: Clock,
-    options: Options, selected: RestorePoint, verify: fn(Db) -> Result[RestoreRelease,
+    input: Opening, selected: RestorePoint, verify: fn(Db) -> Result[RestoreRelease,
+    Error] waits) -> Result[RestorePoint, DeployError] waits {
+    verify_restore_point_selected(tasks, mut src, work, c, SelectedOpening(clone(input)), selected,
+        verify)
+}
+
+fn verify_restore_point_selected(tasks: Tasks, mut src: RestoreSource, work: Dir, c: Clock,
+    options: RestoreFunding, selected: RestorePoint, verify: fn(Db) -> Result[RestoreRelease,
     Error] waits) -> Result[RestorePoint, DeployError] waits {
     let mut point = selected
     let stamp = restore_stage(tasks, mut src, work, point)?
-    let recovered = open_copied(work, c, stamp.attempt, options, false)?
+    let plan = staged_restore_plan(options, work)?
+    let recovered = open_copied(work, c, stamp.attempt, plan, false)?
     let release = verified_point_release(recovered.db, point, verify)?
     point.activation = release.activation
     point.binding = release.binding

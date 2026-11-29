@@ -26,7 +26,7 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
         return stream_q4_prepublication(take client, slot, clock, r, options, attempt)
     }
     let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
-    let mut db = open_authority(tasks, take attached, clock, r, options) ?=> |Refusal(
+    let mut db = open_authority_funded(tasks, take attached, clock, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     if bucket_law_rows(mut db)? != 3 {
         fail("L90-Q4: the claimant lost an acknowledged row")
@@ -53,7 +53,7 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
 }
 
 fn stream_q4_prepublication(take client: std.object.Client, slot: JournalSlot, c: Clock, r: Random,
-    options: Options, attempt: Q4Attempt) -> Result[(), Error] waits {
+    options: OpenPlan, attempt: Q4Attempt) -> Result[(), Error] waits {
     let config = history.object_history_config(std.object.bucket_config(client), "bucket")
     let authority = failure_result_from_rep(history.history_config_bytes(config))?
     let mut source = history.history_reader(take client, 0)
@@ -61,10 +61,12 @@ fn stream_q4_prepublication(take client: std.object.Client, slot: JournalSlot, c
     let mut opening = Some(take source)
     let mut link = Some(failure_result_from_rep(host_stream.slot_link(slot.inner))?)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
-    let outcome = history_open_with(mut opening, c, r, options, config.levels, 1, take authority,
-        mut workspace, BUCKET_LAW_OP_MS, mut link, scoped fn(id: StoreId, _epoch: u64,
-        _deferred: bool, _client: std.object.Client, replay: pager.JournalReplay) -> Result[(),
-        Error] {
+    let outcome = history_open_with(mut opening, c, r, funded_bucket_choice(options), config.levels,
+        1, take authority, mut workspace, BUCKET_LAW_OP_MS, mut link, scoped fn(
+        _limits: types.LimitsRep) -> Result[OpenPlan, Error] {
+        Ok(clone(options))
+    }, scoped fn(id: StoreId, _epoch: u64, _deferred: bool, _client: std.object.Client,
+        replay: pager.JournalReplay) -> Result[(), Error] {
         if failure_result_from_rep(journal.journal_account(replay))? <= options.resident_limit {
             fail("L90-Q4: the refusal probe ran before the held delta was recovered")
         }
@@ -92,7 +94,7 @@ fn stream_q4_prepublication(take client: std.object.Client, slot: JournalSlot, c
     }
 }
 
-fn stream_q4_new_admission(c: Clock, id: StoreId, options: Options, replay: pager.JournalReplay) ->
+fn stream_q4_new_admission(c: Clock, id: StoreId, options: OpenPlan, replay: pager.JournalReplay) ->
     Result[(), Error] {
     let (take db, _, _) = prepare_recovered_object_state(c, id, options, replay, false)?
     let before = accounts(db).logical
@@ -185,7 +187,7 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4
     let client_x = stream_service_client(s, tasks, 84, "p1/", "us-east-1")?
     let mut genesis_options = bucket_order_options(true)
     genesis_options.limits = Some(small_place_limits())
-    let mut made = open_authority(tasks, object_authority(take client_x, "bucket",
+    let mut made = open_authority_funded(tasks, object_authority(take client_x, "bucket",
         BUCKET_LAW_OP_MS), s.time, r, genesis_options) ?=> |Refusal(error: take problem,
         ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
@@ -196,7 +198,7 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4
         take slot_a)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
-    let mut a = open_authority(tasks, take attached_a, s.time, r, options) ?=> |Refusal(
+    let mut a = open_authority_funded(tasks, take attached_a, s.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     // AP15 charges each row 62 + r8(12) + r8(600 + 4 + 2) = 686 bytes.
     // Two rows and the table's catalog fit 2,000 bytes. Three rows alone do not.
@@ -231,7 +233,7 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4
     let client_c = stream_service_client(s, tasks, 87, "p1/", "us-east-1")?
     let attached_c = streamed(object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS),
         take slot_c)?
-    let mut later = open_authority(tasks, take attached_c, s.time, r, bucket_order_options(
+    let mut later = open_authority_funded(tasks, take attached_c, s.time, r, bucket_order_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     let expected_rows = if attempt == Takeover {
         3u64

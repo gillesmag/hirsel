@@ -104,7 +104,7 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         let dir = disk_test_directory(root)
         let mut options = journal_crash_options()
         options.limits = Some(small_place_limits())
-        let mut db = open(tasks, dir, c, r, options)?
+        let mut db = open_funded(tasks, dir, c, r, options)?
         let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         let mut rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         let Committed(written) = run(mut db, None, rows, fn(mut tx, rows_h) -> Result[(), Error] {
@@ -134,7 +134,7 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
                 }) else {
                     fail("the Directory opener grant probe must exceed the initial grant")
                 }
-                let attempt = open_authority(tasks, take authority, c, r, options)
+                let attempt = open_authority_funded(tasks, take authority, c, r, options)
                 match (bound bytes 65537 {
                     ()
                 }) {
@@ -155,7 +155,7 @@ fn replay_law_lower_resident(root: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
                 written_manifest {
                 fail("the refused Directory recovery published a manifest")
             }
-            db = match open_authority(tasks, take returned, c, r, options) {
+            db = match open_authority_funded(tasks, take returned, c, r, options) {
                 Ok(take opened) => take opened,
                 Error(Refusal(error: Full(Resident(_)), ..)) => fail(
                     "resident reopen refused already admitted rows"),

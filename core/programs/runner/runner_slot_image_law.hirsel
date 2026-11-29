@@ -110,7 +110,8 @@ fn image_law_place(mut r: Registry[(), ImageLawHandles]) -> Result[(), RegisterE
 }
 
 fn image_law_db(clock: Clock, random: Random) -> (store.Db, ImageLawHandles) waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 67108864u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let handles = result.unwrap(image_law_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))

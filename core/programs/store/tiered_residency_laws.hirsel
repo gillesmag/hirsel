@@ -103,7 +103,7 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = residency_rows(mut db, row_count)?
     if let Some(_) = pager.pager_requests(db.pager) {
         fail("residency: a store with no Tiered collection starts no pager")
@@ -135,7 +135,7 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
         fail("residency: an unchanged residency makes no cut")
     }
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if residency_mode(reopened, rows.id)? != (TableCollection, ResidentTiered) {
         fail("residency: the change survives a reopen")
     }
@@ -150,7 +150,7 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
 @test
 fn test_set_residency_refused_admission_changes_nothing(d: Dir, c: Clock, r: Random,
     tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l70_open_options(182375271u64)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375271u64)?)?
     let rows = residency_rows(mut db, 20)?
     let generation = db.accounting.checkpointed
     let next_pack = manifest.pack_next(disk_state(db).packs)
@@ -180,7 +180,7 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -213,7 +213,7 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
         fail("residency: an unchanged residency makes no cut")
     }
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if residency_mode(reopened, rows.id)? != (TableCollection, ResidentMemory) {
         fail("residency: the change survives a reopen")
     }
@@ -233,7 +233,7 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
 fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
     let floor = 182375272u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
     if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
@@ -249,7 +249,7 @@ fn test_set_residency_empty_table_tiered_to_memory(d: Dir, c: Clock, r: Random, 
     }
     drop(take read_handle)
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if residency_mode(reopened, rows.id)? != (TableCollection, ResidentMemory) {
         fail("residency: empty table Memory residency survives reopen")
     }
@@ -273,7 +273,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
     let row_count = 200u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = residency_rows(mut db, row_count)?
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -319,7 +319,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     residency_check_rows(db, held, rows, row_count)?
     residency_check_rows(db, snapshot(db), rows, row_count)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let Some(again) = pinned(reopened, "hot") else {
         fail("residency: the pin survives a reopen")
     }
@@ -335,7 +335,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
 @test
 fn test_set_residency_refused_load_changes_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l70_open_options(182375272u64)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272u64)?)?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
     for key in 0u64 .. 5 {
@@ -464,7 +464,7 @@ fn log_append_entries(mut db: Db, events: Log[Bytes], from: u64, to: u64) -> Res
 fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: Random,
     tasks: Tasks) -> Result[(), Error] waits {
     let floor = 182375272u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
@@ -510,7 +510,7 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
     // These appends are journaled after the last cut, so reopen replays them.
     log_append_entries(mut db, events, 303, 320)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     log_ranges_look(reopened, events, 150, 320)?
     close(take reopened)
 }

@@ -7,7 +7,6 @@
 //   get_account(id)               the balance, None if absent
 //   verify(initial)               count, sum, min and how many differ from `initial`
 // The client names each entry by its function name (sdk ts bindings).
-
 const N_PLACE: u64 = 1048576u64
 
 type Handles: shareable + send {
@@ -53,7 +52,8 @@ fn seed(mut tx: store.Tx, h: Handles, _author: runner.Caller, take s: Seed) -> R
     Ok(s.count)
 }
 
-fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transfer) -> Result[(), TransferError] {
+fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transfer) -> Result[(),
+    TransferError] {
     let Some(from) = result.unwrap(store.fetch(tx, h.accounts, t.from_id)) else {
         return Error(NoAccount(t.from_id))
     }
@@ -71,11 +71,13 @@ fn transfer(mut tx: store.Tx, h: Handles, _author: runner.Caller, take t: Transf
     Ok(())
 }
 
-fn get_account(mut tx: store.Tx, h: Handles, _author: runner.Caller, take id: u32) -> Result[Option[u64], Never] {
+fn get_account(mut tx: store.Tx, h: Handles, _author: runner.Caller, take id: u32) -> Result[Option[
+    u64], Never] {
     Ok(result.unwrap(store.fetch(tx, h.accounts, id)))
 }
 
-fn verify(mut tx: store.Tx, h: Handles, _author: runner.Caller, take initial: u64) -> Result[Totals, Never] {
+fn verify(mut tx: store.Tx, h: Handles, _author: runner.Caller, take initial: u64) -> Result[Totals,
+    Never] {
     let mut count = 0u64
     let mut sum = 0u64
     let mut min = 18446744073709551615u64
@@ -97,11 +99,13 @@ fn verify(mut tx: store.Tx, h: Handles, _author: runner.Caller, take initial: u6
 // Body byte budgets: a transfer touches two rows; seed puts up to 10,000 rows per call and
 // verify walks the whole table, so both get 256 MiB.
 const SMALL: u64 = 65536u64
+
 const LARGE: u64 = 268435456u64
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut registry, code.describe(transfer), SMALL, runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut registry, code.describe(get_account), SMALL, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(get_account), SMALL,
+        runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(seed), LARGE, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(verify), LARGE, runner.DEFAULT_STEPS)
 }
@@ -144,24 +148,38 @@ fn settings(a: Args) -> Result[Settings, Exit] {
 
 const STOP_GRACE_MS: u64 = 5000u64
 
-fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, take selection: runner.Selection, listen: Addr) -> runner.PlaceConfig[(), Handles, ()] {
-    runner.PlaceConfig(backing: Disk(directory), sizes: store.derived_sizes(), selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: runner.wire_defaults(65536u64), max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), n_publisher: 67108864u64, listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None, idle: None)
+fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
+    take selection: runner.Selection, listen: Addr) -> runner.PlaceConfig[(), Handles, ()] {
+    runner.PlaceConfig(backing: Disk(directory), sizes: store.default_settings(),
+        selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
+        schema: code.describe(schema), session: runner.wire_defaults(65536u64),
+        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), n_publisher: 67108864u64,
+        listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None)
 }
 
-fn start(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr, take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+fn start(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr,
+    take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
     let selected = runner.launch_selection(a) ?=> Usage
     let Settings(listen: listen) = settings(a) ?=> Usage
     let configured = config(n, directory, c, random, tasks, take selected, listen)
-    let ended = runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()), None, errors) ?=> Start
+    let ended = runner.operate_report(take configured, take stop, result.unwrap(
+        runner.status_root()), None, errors) ?=> Start
     Ok(ended)
 }
 
-pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema), scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
-            let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) = take candidate
-            let configured = config(n, directory, c, random, tasks, Reopen, Addr(ip: V4(0x7f000001u32), port: 0u16))
-            return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates, errors) ?=> Start)
+            let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
+                take candidate
+            let configured = config(n, directory, c, random, tasks, Reopen, Addr(ip: V4(
+                0x7f000001u32), port: 0u16))
+            return Ok(runner.prepare_place(take configured, take attempt, take digest, take fates,
+                errors) ?=> Start)
         }
         start(n, directory, c, random, tasks, a, errors, take stop)
     })

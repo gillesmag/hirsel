@@ -257,9 +257,9 @@ fn tx_pop_index_edges(c: Clock) -> Result[(), Error] waits {
 @test
 fn tx_pop_and_range_oracle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 1048576
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     law_table(mut db, "pop oracle", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "pop oracle", std.codec.key_u64(), std.codec.of_u64())?
     let saved = run(mut db, Some(2000000000u64), copy_env(t), tx_pop_oracle_body)?
@@ -283,7 +283,7 @@ fn tx_pop_and_range_oracle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     durable(mut db, saved_ticket)?
     let version_before = version(snapshot(db))
     close(take db)?
-    let mut reopened = open(tasks, dir, c, r, options)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
     let s = snapshot(reopened)
     if version(s) != version_before {
         return Error(Missing("journal replay changed the version"))
@@ -303,7 +303,7 @@ fn tx_pop_and_range_oracle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     }
     let replay_stamp = pages.tree_stamp(s.roots.collections)
     close(take reopened)?
-    let again = open(tasks, dir, c, r, options)?
+    let again = open_funded(tasks, dir, c, r, options)?
     if pages.tree_stamp(snapshot(again).roots.collections) != replay_stamp {
         return Error(Missing("the same journal replay assigned another root stamp"))
     }

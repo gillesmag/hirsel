@@ -8,16 +8,17 @@ const L102_G_VALUE: u64 = 4000
 
 const L102_G_ROOM: u64 = 67108864
 
-fn l102_g_options() -> Result[Options, Error] {
-    let mut overrides = derived_sizes()
+fn l102_g_options() -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(268435456u64)
     overrides.writer_pin_bytes = Some(34471936u64)
     overrides.cache_bytes = Some(56u64 * 1048576u64)
     overrides.dirty_bytes = Some(262144u64)
-    let first = sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("L102 (g) sizing")
+    let first = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
+        "L102 (g) sizing")
     overrides.pager_task_bytes = Some(first.pager_task_bytes)
     overrides.resident_limit = Some(tiered_plan_reserve(first) + L102_G_ROOM)
-    Ok(sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing("L102 (g) sizing"))
+    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("L102 (g) sizing"))
 }
 
 // `by_s`: every 64th key under `k % 7`, a Memory index of 313 entries.
@@ -130,7 +131,7 @@ fn l102_g_seed(mut db: Db) -> Result[Index[u64, u64, Bytes, ()], Error] waits {
 fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let alone = disk_test_directory(d)
-    let mut db = open(tasks, alone, c, r, l102_g_options()?)?
+    let mut db = open_funded(tasks, alone, c, r, l102_g_options()?)?
     let _ = l102_g_seed(mut db)?
     let (rebuilt, _) = l102_g_declare(mut db, Migrate, false)?
     l102_g_index(db, rebuilt, string.from("by_s"), true)?
@@ -140,7 +141,7 @@ fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
     close(take db)?
     let both = disk_test_directory(d)
-    let mut paired = open(tasks, both, c, r, l102_g_options()?)?
+    let mut paired = open_funded(tasks, both, c, r, l102_g_options()?)?
     let _ = l102_g_seed(mut paired)?
     let before = paired.accounting.checkpointed
     let (sparse, dense) = l102_g_declare(mut paired, Migrate, true)?
@@ -154,7 +155,7 @@ fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     l102_g_index(paired, wide_ix, string.from("by_w"), false)?
     let _ = checkpoint(mut paired)?
     close(take paired)?
-    let mut again = open(tasks, both, c, r, l102_g_options()?)?
+    let mut again = open_funded(tasks, both, c, r, l102_g_options()?)?
     let (reopened, reopened_dense) = l102_g_declare(mut again, Open, true)?
     let Some(reopened_wide) = reopened_dense else {
         fail("L102 (g): by_w was declared at reopen")
@@ -213,7 +214,7 @@ fn l102_deferred(preview: MigrationPreview, name: String, ix: Option[String]) ->
 fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let mut db = open(tasks, directory, c, r, hot_options(0)?)?
+    let mut db = open_funded(tasks, directory, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 500)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))

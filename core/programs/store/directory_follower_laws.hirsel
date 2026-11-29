@@ -4,7 +4,7 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
     let mut options = hot_options(0)?
     options.free_budget = 0
     options.probe_budget = 0
-    let mut writer = open(tasks, d, c, r, options)?
+    let mut writer = open_funded(tasks, d, c, r, options)?
     let rows = hot_seed(mut writer, 3)?
     set_residency(mut writer, rows.id, Memory)?
     let (_, _, take published) = failure_result_from_rep(capture.read_only_manifest(d))?
@@ -27,7 +27,7 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
             }
             let expected = version(snapshot(writer))
             close(take writer)?
-            let mut draining = open(tasks, d, c, r, hot_options(0)?)?
+            let mut draining = open_funded(tasks, d, c, r, hot_options(0)?)?
             // The first cut drains this single leaf. The next retires its pack.
             let _ = checkpoint(mut draining)?
             let _ = checkpoint(mut draining)?
@@ -69,7 +69,7 @@ fn test_directory_follower_after_demotion(d: Dir, c: Clock, r: Random, tasks: Ta
     Ok(())
 }
 
-fn directory_cold_follower_options() -> Result[Options, Error] {
+fn directory_cold_follower_options() -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(182375272)?
     options.pack_bytes = 65536
     options.group_bytes = 65536
@@ -78,9 +78,9 @@ fn directory_cold_follower_options() -> Result[Options, Error] {
     Ok(take options)
 }
 
-fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options,
+fn follower_cold_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
     value: Bytes) -> Result[Table[u64, Bytes], Error] waits {
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 7, value)?
@@ -95,7 +95,7 @@ fn test_directory_follower_cold_value(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let options = directory_cold_follower_options()?
     let value = l96_blob_value(23, 2000)
     let rows = follower_cold_fixture(d, c, r, tasks, options, value)?
-    let plan = result.unwrap(follower_plan(Directory, options))
+    let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     let f = match follower(mut ids, follower_slot(follower_owner(service)?, plan)?, log_authority(
@@ -140,14 +140,14 @@ fn test_directory_follower_cold_grant(d: Dir, c: Clock, r: Random, tasks: Tasks)
 fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let options = directory_cold_follower_options()?
-    let mut db = open(tasks, d, c, r, options)?
+    let mut db = open_funded(tasks, d, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     set_residency(mut db, rows.id, Tiered)?
     let value = b"from the journal"
     l96_put_bytes(mut db, rows, 7, value)?
     close(take db)?
-    let plan = result.unwrap(follower_plan(Directory, options))
+    let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
@@ -161,7 +161,7 @@ fn test_directory_follower_first_cold_cut(d: Dir, c: Clock, r: Random, tasks: Ta
         if get(follower_reader(mirror, 0)?, journaled, rows, 7)? != Some(clone(value)) {
             fail("the follower lost the overlay above an empty Tiered root")
         }
-        let mut writing = open(tasks, d, c, r, options)?
+        let mut writing = open_funded(tasks, d, c, r, options)?
         let _ = checkpoint(mut writing)?
         close(take writing)?
         let Some(cut) = follower_floor(mut mirror, version(journaled))? else {
@@ -187,7 +187,7 @@ fn test_directory_follower_cold_projector_image(d: Dir, c: Clock, r: Random, tas
     let (image, expected) = mixed_capture(d, c, r, tasks, options, true, false, true)?
     let (take writing, take fixture) = mixed_reopen(d, c, r, tasks, options, image)?
     close(take writing)?
-    let plan = result.unwrap(follower_plan(Directory, directory_cold_follower_options()?))
+    let plan = result.unwrap(follower_plan_funded(Directory, directory_cold_follower_options()?))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {

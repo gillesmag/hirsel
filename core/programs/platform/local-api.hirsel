@@ -27,12 +27,21 @@ fn session_catalog_bytes() -> Option[u64] {
 
 // The host's catalog store: the session store's options, with room in the resident
 // account for `max_places` sessions beside the host's own rows (§14.9 "Shape").
-fn catalog_options(options: store.Options, max_places: u64) -> Option[store.Options] {
+fn catalog_options(options: store.Opening, max_places: u64) -> Option[store.Opening] {
     let per_session = session_catalog_bytes()?
-    let mut o: store.Options = clone(options)
-    o.authority = Directory()
-    o.resident_limit = int.checked_add(options.resident_limit, int.checked_mul(per_session,
-        max_places)?)?
+    let mut o: store.Opening = clone(options)
+    // The host catalog is a separate Directory even when its sessions live in a Bucket.
+    o.kind = Directory
+    o.settings.head_poll_ms = None
+    o.settings.checkpoint_entries = None
+    o.settings.retained_checkpoints = None
+    o.settings.claim_ms = None
+    let Ok(sizes) = store.writer_sizes(options) else {
+        return None
+    }
+    o.settings.resident_limit = Some(int.checked_add(sizes.resident_limit, int.checked_mul(
+        per_session, max_places)?)?)
+    o.share = store.directory_writer_need(o.settings)
     Some(take o)
 }
 
@@ -49,12 +58,12 @@ fn session_maps_bytes(max_places: u64) -> Option[u64] {
 
 // What a host spends: its places' budget, its catalog store, the store a create seeds,
 // any host stream service, and its own task, whose session maps grow to `max_places`.
-pub fn host_bytes(options: store.Options, max_places: u64, place_bytes: u64, units: u64) -> Result[
+pub fn host_bytes(options: store.Opening, max_places: u64, place_bytes: u64, units: u64) -> Result[
     u64, Refused] {
     host_bytes_for(DiskBacking, options, max_places, place_bytes, units, None)
 }
 
-pub fn host_bytes_for(backing: PlaceBacking, options: store.Options, max_places: u64,
+pub fn host_bytes_for(backing: PlaceBacking, options: store.Opening, max_places: u64,
     place_bytes: u64, units: u64, journal: Option[store.StreamPlan]) -> Result[u64, Refused] {
     if units == 0u64 {
         return Error(Configuration)

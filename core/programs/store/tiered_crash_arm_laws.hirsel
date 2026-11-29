@@ -16,7 +16,7 @@
 //   cursor's steps.
 type CrashArm = Pages | Blobs | SecondBranch | SnapshotLease | MidProbe
 
-fn crash_arm_options(arm: CrashArm, floor: u64) -> Result[Options, Error] {
+fn crash_arm_options(arm: CrashArm, floor: u64) -> Result[OpenPlan, Error] {
     let mut options = compact_crash_options(floor)?
     match arm {
         // One cut walks every PACK_INDEX row of both packs.
@@ -92,7 +92,7 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: 
     let row_count = 160u64
     let width = crash_arm_width(arm)
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, width)?
-    let mut db = open(tasks, d, c, r, crash_arm_options(arm, floor)?)?
+    let mut db = open_funded(tasks, d, c, r, crash_arm_options(arm, floor)?)?
     let probed = match arm {
         Blobs => compact_blob_pack(db)?,
         _ => compact_branch_root(db, 0, rows.id)?.pack,
@@ -136,7 +136,7 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: 
     } else {
         "MANIFEST.tmp"
     }, sealed))?
-    let mut reopened = open(tasks, d, c, r, crash_arm_options(arm, floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, crash_arm_options(arm, floor)?)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
@@ -195,7 +195,7 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: 
     // one, because a move deducts nothing from its `live` until it retires.)
     let mut settled = crash_arm_options(arm, floor)?
     settled.probe_budget = 65536
-    let mut again = open(tasks, d, c, r, settled)?
+    let mut again = open_funded(tasks, d, c, r, settled)?
     let _ = checkpoint(mut again)?
     let _ = checkpoint(mut again)?
     crash_arm_check(d, again, rows, row_count, width, probed, true)?

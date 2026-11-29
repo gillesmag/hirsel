@@ -32,7 +32,7 @@ pub fn main(
         let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
         let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(
             backing: Disk(storage),
-            sizes: store.derived_sizes(),
+            sizes: store.default_settings(),
             selection: runner.launch_selection(args) ?=> Usage,
             place: reg,
             n_place: 16777216u64,

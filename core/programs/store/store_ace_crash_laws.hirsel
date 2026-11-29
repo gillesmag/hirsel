@@ -34,8 +34,8 @@ fn ace_parity_parts(k: u64, v: Bytes) -> Result[List[(u64, u64)], Capacity] {
     Ok(take parts)
 }
 
-fn ace_options(create: bool) -> Options {
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+fn ace_options(create: bool) -> OpenPlan {
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.resident_limit = 2097152u64
     options.pack_bytes = 512u64
     options.group_commits = 1u32
@@ -194,7 +194,7 @@ fn ace_ack(out: Stdout, step: u64) waits {
 }
 
 fn ace_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, ace_options(true))?
+    let mut db = open_funded(tasks, d, c, r, ace_options(true))?
     let _ = ace_declare(mut db, Migrate, false)?
     let cut = checkpoint(mut db)?
     durable(mut db, cut)?
@@ -203,7 +203,7 @@ fn ace_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] wait
 
 fn ace_write(d: Dir, c: Clock, r: Random, tasks: Tasks, ops: List[String], out: Stdout) -> Result[
     (), Error] waits {
-    let mut db = open(tasks, d, c, r, ace_options(false))?
+    let mut db = open_funded(tasks, d, c, r, ace_options(false))?
     let (take schema, _) = ace_declare(mut db, Open, false)?
     let mut last_ticket: Option[Ticket] = None
     let n = list.len(ops)
@@ -466,7 +466,7 @@ pub fn ace_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out
     } else {
         floor
     }
-    let mut db = open(tasks, d, c, r, ace_options(false)) ?=> |_| Exit(status: 53u8)
+    let mut db = open_funded(tasks, d, c, r, ace_options(false)) ?=> |_| Exit(status: 53u8)
     let observed = ace_observe(mut db) ?=> |_| Exit(status: 53u8)
     close(take db) ?=> |_| Exit(status: 53u8)
     if ace_check_prefix(observed, ops, min_k)? {
@@ -481,7 +481,7 @@ fn test_ace_model_oracle_smoke(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     Error] waits {
     let dir = disk_test_directory(d)
     ace_init(dir, c, r, tasks)?
-    let mut db = open(tasks, dir, c, r, ace_options(false))?
+    let mut db = open_funded(tasks, dir, c, r, ace_options(false))?
     let (take schema, _) = ace_declare(mut db, Open, false)?
     let val = ace_inline_val(1u64, 1u8)
     let res = run(mut db, None, (copy_env(schema.rows), copy_env(val)), fn(mut tx, env) -> Result[

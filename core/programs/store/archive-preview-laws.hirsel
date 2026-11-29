@@ -87,7 +87,7 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
     let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
-    let mut db = deploy_result(open(tasks, src, sim.time, r, opts))?
+    let mut db = deploy_result(open_funded(tasks, src, sim.time, r, opts))?
     let parent = db.store
     let mut schema = deploy_result(declare(db, Migrate))?
     let mut building = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
@@ -157,14 +157,14 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     let _ = std.object.stat(opener, "mount-begin", due)
     let start = host.mono_ns(c)
-    let mounted = mount_preview_directory(tasks, opener, hold, point, dst,[1; 16], sim.time, r,
-        opts, DF_OP_MS)?
+    let mounted = mount_preview_directory_funded(tasks, opener, hold, point, dst,[1; 16], sim.time,
+        r, opts, DF_OP_MS)?
     if mounted.child != id {
         fail("mount changed held child identity")
     }
     let mounted_ns = host.mono_ns(c)
-    let mut child = deploy_result(open_preview_directory(tasks, dst, sim.time, r, opts, opener,
-        DF_OP_MS))?
+    let mut child = deploy_result(open_preview_directory_funded(tasks, dst, sim.time, r, opts,
+        opener, DF_OP_MS))?
     let opened_ns = host.mono_ns(c)
     let _ = std.object.stat(opener, "mount-end", due)
     let directory_files = result.unwrap(std.dir.list(dst, None))
@@ -217,15 +217,15 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let _ = std.object.stat(opener, "mount-begin", due)
     let before_mount = host.mono_ns(c)
-    let installed = mount_preview_bucket(tasks, preview_archive(sink), other_hold, point, mut dest,
-        "bucket", names, disk_test_directory(d),[2; 16], sim.time, r, opts, DF_OP_MS)?
+    let installed = mount_preview_bucket_funded(tasks, preview_archive(sink), other_hold, point,
+        mut dest, "bucket", names, disk_test_directory(d),[2; 16], sim.time, r, opts, DF_OP_MS)?
     if installed.child != second {
         fail("Bucket mounted another child")
     }
     let after_mount = host.mono_ns(c)
     let object_opts = exit_open_opts(false, 1)
-    let mut bucket_child = deploy_result(open_preview_bucket(tasks, take dest, "bucket", opener,
-        sim.time, r, object_opts, DF_OP_MS))?
+    let mut bucket_child = deploy_result(open_preview_bucket_funded(tasks, take dest, "bucket",
+        opener, sim.time, r, object_opts, DF_OP_MS))?
     let after_open = host.mono_ns(c)
     let _ = std.object.stat(opener, "mount-end", due)
     let mut inspect = deploy_result(arch_law_sink_client(sim, tasks, 3482, "preview-child/"))?
@@ -299,8 +299,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let _ = result.unwrap(reclaim_purge(mut bucket_child, plan))
     deploy_result(close(take bucket_child))?
     let again = deploy_result(arch_law_sink_client(sim, tasks, 3480, "preview-child/"))?
-    let reopened = deploy_result(open_preview_bucket(tasks, take again, "bucket", opener, sim.time,
-        r, object_opts, DF_OP_MS))?
+    let reopened = deploy_result(open_preview_bucket_funded(tasks, take again, "bucket", opener,
+        sim.time, r, object_opts, DF_OP_MS))?
     if deploy_result(get(deploy_result(reader(reopened, READER_PIN_MIN))?, snapshot(reopened), bt,
         7u64))? != Some(l96_blob_value(18, 8192)) {
         fail("reopen lost child mutation")
@@ -310,8 +310,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     deploy_result(la14_crash_cut(d, dst, opener, sim.time, r, tasks, opts, payload))?
     let successor_dir = disk_test_directory(d)
     let grant = deploy_result(arch_law_sink_client(sim, tasks, 3481, "preview/"))?
-    let successor = restore_from_archive(tasks, take grant, parent, successor_dir, sim.time, r,
-        opts, Boundary(point.token),[3; 16], DF_OP_MS)?
+    let successor = restore_from_archive_funded(tasks, take grant, parent, successor_dir, sim.time,
+        r, opts, Boundary(point.token),[3; 16], DF_OP_MS)?
     let _ = std.object.stat(opener, "damage-begin", due)
     let mut seq = 0u64
     for (ordinal, class) in cold {
@@ -351,7 +351,7 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     let tampered = disk_test_directory(d)
     deploy_result(archive_hold_copy_dir(dst, tampered))?
     deploy_result(la14_substitute(tampered, id, listed, substituted))?
-    match open_preview_directory(tasks, tampered, sim.time, r, opts, opener, DF_OP_MS) {
+    match open_preview_directory_funded(tasks, tampered, sim.time, r, opts, opener, DF_OP_MS) {
         Error(Corrupt(Fault(file: name, offset: at, why: Malformed))) if name == "pack list" &&
             at == seq => (),
         _ => fail("child admitted existing parent-sealed object outside the hold"),
@@ -436,12 +436,12 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         Error(PreviewExpired) => (),
         _ => fail("old reader used the replacement pack ordinal"),
     }
-    match open_preview_directory(tasks, dst, sim.time, r, opts, opener, DF_OP_MS) {
+    match open_preview_directory_funded(tasks, dst, sim.time, r, opts, opener, DF_OP_MS) {
         Error(PreviewExpired) => (),
         _ => fail("expired child reopened"),
     }
     result.unwrap(preview_release(mut sink, new_hold, DF_OP_MS))
-    let mut independent = deploy_result(open(tasks, successor_dir, sim.time, r, opts))?
+    let mut independent = deploy_result(open_funded(tasks, successor_dir, sim.time, r, opts))?
     let successor_rows = deploy_result(table(mut independent, "rows", std.codec.key_u64(),
         std.codec.of_bytes()))?
     if independent.store != successor.child || successor.child == parent || deploy_result(get(
@@ -532,11 +532,11 @@ fn la14_substitute(dir: Dir, id: StoreId, before: pages.PagePack, after: pages.P
 
 // Reopen the same completed pack writes on either side of the child MANIFEST rename.
 fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: Random,
-    tasks: Tasks, opts: Options, original: Bytes) -> Result[(), Error] waits {
+    tasks: Tasks, opts: OpenPlan, original: Bytes) -> Result[(), Error] waits {
     let before = disk_test_directory(d)
     let after = disk_test_directory(d)
     archive_hold_copy_dir(mounted, before)?
-    let mut writer = open_preview_directory(tasks, before, c, r, opts, opener, DF_OP_MS)?
+    let mut writer = open_preview_directory_funded(tasks, before, c, r, opts, opener, DF_OP_MS)?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let changed = l96_blob_value(19, 8192)
     l96_put_bytes(mut writer, rows, 7u64, changed)?
@@ -552,7 +552,7 @@ fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: 
         } else {
             after
         }
-        let db = open_preview_directory(tasks, directory, c, r, opts, opener, DF_OP_MS)?
+        let db = open_preview_directory_funded(tasks, directory, c, r, opts, opener, DF_OP_MS)?
         let (_, take selected) = read_page_manifest_file(directory)?
         if selected.generation != prior.generation + i || archive_hold_exists(directory,
             "MANIFEST.tmp")? {

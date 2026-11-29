@@ -145,9 +145,9 @@ fn backup_law_check_logical(source: Db, leased: Snapshot, twin: Db, now: Snapsho
     Ok(())
 }
 
-fn backup_law_seed(tasks: Tasks, source: Dir, c: Clock, r: Random, options: Options) -> Result[(),
+fn backup_law_seed(tasks: Tasks, source: Dir, c: Clock, r: Random, options: OpenPlan) -> Result[(),
     DeployError] waits {
-    let mut db = deploy_result(open(tasks, source, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, source, c, r, options))?
     let mut schema = deploy_result(declare(db, Migrate))?
     let (items, _, other, meta, events) = deploy_result(backup_law_schema(mut schema))?
     let _ = deploy_result(seal(mut db, take schema))?
@@ -176,13 +176,13 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
     let restored = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 1048576
     // The first open writes, checkpoints, deletes and overwrites, then closes.
     // The reopen rotates to a new segment with no checkpoint, so the backup
     // holds a finished segment (no END file) before its terminal one.
     backup_law_seed(tasks, source, c, r, options)?
-    let mut db = deploy_result(open(tasks, source, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, source, c, r, options))?
     let mut schema = deploy_result(declare(db, Open))?
     let (items, ix, other, meta, events) = deploy_result(backup_law_schema(mut schema))?
     let _ = deploy_result(seal(mut db, take schema))?
@@ -229,7 +229,7 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     if copied_backup.stamp.head != version(leased) {
         return Error(ExportMismatch)
     }
-    match deploy_result(open(tasks, target, c, r, options)) {
+    match deploy_result(open_funded(tasks, target, c, r, options)) {
         Error(Store(ExportDirectory)) => (),
         _ => return Error(ExportMismatch),
     }
@@ -238,11 +238,11 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         Error(Scratch(Exists(_))) => (),
         _ => return Error(ExportMismatch),
     }
-    let stamp = restore(tasks, target, restored, c, r, options, Latest, restore_attempt(r))?
+    let stamp = restore_funded(tasks, target, restored, c, r, options, Latest, restore_attempt(r))?
     if stamp.point.main_version != version(leased) || stamp.child == db.store {
         return Error(ExportMismatch)
     }
-    let mut twin = deploy_result(open(tasks, restored, c, r, options))?
+    let mut twin = deploy_result(open_funded(tasks, restored, c, r, options))?
     let mut twin_schema = deploy_result(declare(twin, Open))?
     let twin_handles = deploy_result(backup_law_schema(mut twin_schema))?
     let _ = deploy_result(seal(mut twin, take twin_schema))?
@@ -251,7 +251,7 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
         39u64, 41u64, 5u64)?
     let gone = disk_test_directory(d)
     disk_io_deploy(host.remove(target, "EXPORT"))?
-    match restore(tasks, target, gone, c, r, options, Latest, restore_attempt(r)) {
+    match restore_funded(tasks, target, gone, c, r, options, Latest, restore_attempt(r)) {
         Error(Scratch(Io(NotFound))) => (),
         _ => return Error(ExportMismatch),
     }
@@ -267,7 +267,7 @@ fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: Bu
     bucket_options.group_bytes = 65536
     bucket_options.head_poll_ms = 10000
     let authority = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 1))?
-    let mut db = open_authority(tasks, take authority, c, r, bucket_options) ?=> |Refusal(
+    let mut db = open_authority_funded(tasks, take authority, c, r, bucket_options) ?=> |Refusal(
         error: take problem, ..)| Store(take problem)
     let mut schema = deploy_result(declare(db, Migrate))?
     let (items, ix, other, meta, events) = deploy_result(backup_law_schema(mut schema))?
@@ -302,12 +302,13 @@ fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: Bu
     if copied_backup.stamp.head != version(leased) {
         return Error(ExportMismatch)
     }
-    let dir_options = result.unwrap(sized(Directory, 2147483648u64))
-    let stamp = restore(tasks, target, restored, c, r, dir_options, Latest, restore_attempt(r))?
+    let dir_options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let stamp = restore_funded(tasks, target, restored, c, r, dir_options, Latest, restore_attempt(
+        r))?
     if stamp.point.main_version != version(leased) || stamp.child == db.store {
         return Error(ExportMismatch)
     }
-    let mut twin = deploy_result(open(tasks, restored, c, r, dir_options))?
+    let mut twin = deploy_result(open_funded(tasks, restored, c, r, dir_options))?
     let mut twin_schema = deploy_result(declare(twin, Open))?
     let twin_handles = deploy_result(backup_law_schema(mut twin_schema))?
     let _ = deploy_result(seal(mut twin, take twin_schema))?
@@ -350,12 +351,12 @@ fn offline_law_write(mut db: Db, t: Table[u64, Bytes], k: u64, value: Bytes) -> 
     durable(mut db, done.ticket)
 }
 
-fn backup_residual_fence(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options) -> Result[(),
+fn backup_residual_fence(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[(),
     Error] waits {
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
     let restored = disk_test_directory(d)
-    let mut db = open(tasks, source, c, r, options)?
+    let mut db = open_funded(tasks, source, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let mut wide: Bytes = list.with_capacity(150000)
@@ -408,9 +409,9 @@ fn backup_residual_fence(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Opt
         source))? != original_manifest {
         fail("backup changed the source")
     }
-    let _ = result.unwrap(restore(tasks, target, restored, c, r, options, Latest, restore_attempt(
-        r)))
-    let twin = open(tasks, restored, c, r, options)?
+    let _ = result.unwrap(restore_funded(tasks, target, restored, c, r, options, Latest,
+        restore_attempt(r)))
+    let twin = open_funded(tasks, restored, c, r, options)?
     let restored_rows = system_table(twin, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let read = reader(twin, 0)?
     let snap = snapshot(twin)
@@ -422,12 +423,12 @@ fn backup_residual_fence(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Opt
     close(take twin)
 }
 
-fn backup_writer_route(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options, orphan: bool) ->
-    Result[(), Error] waits {
+fn backup_writer_route(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan,
+    orphan: bool) -> Result[(), Error] waits {
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
     let restored = disk_test_directory(d)
-    let mut db = open(tasks, source, c, r, options)?
+    let mut db = open_funded(tasks, source, c, r, options)?
     if orphan {
         let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
         let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -457,15 +458,15 @@ fn backup_writer_route(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Optio
     if failure_result_from_rep(journal.disk_exists(target, "EXPORT"))? {
         fail("a writer fallback published an offline stamp")
     }
-    let stamp = result.unwrap(backup_with_writer(tasks, source, target, c, r, clone(options),
+    let stamp = result.unwrap(backup_with_writer_funded(tasks, source, target, c, r, clone(options),
         b"backup-law-3079!"))
     let (_, take page_record) = read_page_manifest_file(target)?
     if stamp.head != head || list.len(page_record.pins) != 0 {
         fail("writer backup lost the head or retained the orphan import pin")
     }
-    let _ = result.unwrap(restore(tasks, target, restored, c, r, options, Latest, restore_attempt(
-        r)))
-    let twin = open(tasks, restored, c, r, options)?
+    let _ = result.unwrap(restore_funded(tasks, target, restored, c, r, options, Latest,
+        restore_attempt(r)))
+    let twin = open_funded(tasks, restored, c, r, options)?
     let snap = snapshot(twin)
     if version(snap) != head {
         fail("writer backup restored a different head")
@@ -479,7 +480,7 @@ fn backup_writer_route(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Optio
     close(take twin)
 }
 
-fn backup_mutilations(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options) -> Result[(),
+fn backup_mutilations(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[(),
     Error] waits {
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
@@ -515,8 +516,8 @@ fn backup_mutilations(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Option
     }
     failure_result_from_rep(manifest.disk_write_synced(target, extra, b"stray"))?
     failure_result_from_rep(manifest.disk_write_synced(target, temp, b"temporary"))?
-    let restored_stamp = result.unwrap(restore(tasks, target, restored, c, r, options, Latest,
-        restore_attempt(r)))
+    let restored_stamp = result.unwrap(restore_funded(tasks, target, restored, c, r, options,
+        Latest, restore_attempt(r)))
     if restored_stamp.point.main_version != stamp.head || restored_stamp.point.token.parent !=
         StoreId(hi: stamp.store_hi, lo: stamp.store_lo) || restored_stamp.child ==
         restored_stamp.point.token.parent || failure_result_from_rep(journal.disk_exists(restored,
@@ -547,7 +548,7 @@ fn backup_mutilations(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Option
             },
             _ => fail("backup accepted a mutilated listed pack"),
         }
-        match restore(tasks, target, incomplete, c, r, options, Latest, restore_attempt(r)) {
+        match restore_funded(tasks, target, incomplete, c, r, options, Latest, restore_attempt(r)) {
             Error(Store(Corrupt(found))) if found.file == pack => match found.why {
                 Truncated if damage == 1 => (),
                 Absent if damage != 1 => (),
@@ -573,7 +574,7 @@ fn backup_mutilations(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Option
 @test
 fn backup_offline_routes_and_packs(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut options = result.unwrap(sized(Directory, 268435456))
+    let mut options = result.unwrap(bind_settings(Directory, 268435456, default_settings()))
     options.pack_bytes = 1048576
     backup_residual_fence(d, c, r, tasks, options)?
     backup_writer_route(d, c, r, tasks, options, true)?
@@ -582,15 +583,17 @@ fn backup_offline_routes_and_packs(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
 }
 
 fn l96_memory_exact_and_below(tasks: Tasks, r: Random, target: Dir, d: Dir, c: Clock,
-    options: Options, resident_exact: u64) -> Result[(), DeployError] waits {
-    let mut exact_opts: Options = clone(options)
+    options: OpenPlan, resident_exact: u64) -> Result[(), DeployError] waits {
+    let mut exact_opts: OpenPlan = clone(options)
     exact_opts.resident_limit = resident_exact
     let restored_ok = disk_test_directory(d)
-    let _stamp = restore(tasks, target, restored_ok, c, r, exact_opts, Latest, restore_attempt(r))?
-    let mut below_opts: Options = clone(options)
+    let _stamp = restore_funded(tasks, target, restored_ok, c, r, exact_opts, Latest,
+        restore_attempt(r))?
+    let mut below_opts: OpenPlan = clone(options)
     below_opts.resident_limit = resident_exact - 1
     let restored_bad = disk_test_directory(d)
-    match restore(tasks, target, restored_bad, c, r, below_opts, Latest, restore_attempt(r)) {
+    match restore_funded(tasks, target, restored_bad, c, r, below_opts, Latest, restore_attempt(
+        r)) {
         Error(Store(Full(Resident(Capacity(requested, available))))) if requested ==
             resident_exact && available == resident_exact - 1 => (),
         _ => return Error(ExportMismatch),
@@ -609,10 +612,10 @@ fn test_l96_memory_backup_admission_and_budget(d: Dir, c: Clock, r: Random, task
     (), DeployError] waits {
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 65536
     backup_law_seed(tasks, source, c, r, options)?
-    let mut db = deploy_result(open(tasks, source, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, source, c, r, options))?
     let mut schema = deploy_result(declare(db, Open))?
     let (items, _, _, _, _) = deploy_result(backup_law_schema(mut schema))?
     let _ = deploy_result(seal(mut db, take schema))?

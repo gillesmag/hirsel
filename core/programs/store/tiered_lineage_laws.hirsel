@@ -6,7 +6,7 @@
 fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let root = disk_test_directory(d)
-    let mut db = open(tasks, root, c, r, journal_crash_options())?
+    let mut db = open_funded(tasks, root, c, r, journal_crash_options())?
     let mut declaring = declare(db, Migrate)?
     let events = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take declaring)?
@@ -24,10 +24,10 @@ fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Task
     let main = snapshot(db)
     let (beta, _) = fork(mut db, "beta", main)?
     close(take db)?
-    let mut replayed = open(tasks, root, c, r, journal_crash_options())?
+    let mut replayed = open_funded(tasks, root, c, r, journal_crash_options())?
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
-    let mut reopened = open(tasks, root, c, r, journal_crash_options())?
+    let mut reopened = open_funded(tasks, root, c, r, journal_crash_options())?
     let expected = manifest.LineageFork(child: beta.id, parent: 0, watermark: watermark,
         adopted: false)
     let published = {
@@ -42,7 +42,7 @@ fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Task
     }
     let _ = delete_branch(mut reopened, beta)?
     close(take reopened)?
-    let deleted = open(tasks, root, c, r, journal_crash_options())?
+    let deleted = open_funded(tasks, root, c, r, journal_crash_options())?
     if map.len(manifest.pack_lists(disk_state(deleted).packs).rows.forks) != 0 {
         fail("lineage: a deleted branch's row with no dependent is removed")
     }
@@ -59,7 +59,7 @@ fn l69_cold_root(db: Db, collection: u32) -> Result[std.page.PagePtr, Error] {
 
 // L69 counts the pinned leaf's pack across cuts; compaction, proved by
 // L88 (h), would retire it once its live bytes reach zero.
-fn l69_options(floor: u64) -> Result[Options, Error] {
+fn l69_options(floor: u64) -> Result[OpenPlan, Error] {
     let mut options = l70_open_options(floor)?
     options.probe_budget = 0
     Ok(take options)
@@ -85,7 +85,7 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut db = open(tasks, d, c, r, l69_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let leaf = l69_cold_root(db, rows.id)?
     let width: u64 = int.widen(leaf.len)
@@ -99,7 +99,7 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     l68_write_rows(mut db, 3u64, 33u32, None)?
     let _ = checkpoint(mut db)?
     close(take db)?
-    db = open(tasks, d, c, r, l69_options(floor)?)?
+    db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let cell = manifest.LineageCell(branch: 0, boundary: w, side: 1, interval: 0, pack: leaf.pack)
     let filed = map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) == 1 && map.get_or(
         manifest.pack_lists(disk_state(db).packs).rows.cells, cell, 0u64) == width
@@ -108,7 +108,7 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     }
     let _ = unpin(mut db, "held")?
     close(take db)?
-    db = open(tasks, d, c, r, l69_options(floor)?)?
+    db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     if map.len(manifest.pack_lists(disk_state(db).packs).rows.cells) != 0 || l69_pack_live(db,
         leaf.pack) != before - width {
         fail("L69: the last unpin at w drops the cell and charges exactly the leaf")
@@ -119,7 +119,7 @@ fn test_l69_cut_files_replaced_cold_frames(d: Dir, c: Clock, r: Random, tasks: T
     l68_write_rows(mut db, 5u64, 55u32, None)?
     let _ = checkpoint(mut db)?
     close(take db)?
-    let reopened = open(tasks, d, c, r, l69_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l69_options(floor)?)?
     if map.len(manifest.pack_lists(disk_state(reopened).packs).rows.cells) != 0 || l69_pack_live(
         reopened, later.pack) != later_before - later_width {
         fail("L69: with no holder the overwrite's kill leaves live at its cut")

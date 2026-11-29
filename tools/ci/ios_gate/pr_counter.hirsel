@@ -17,8 +17,8 @@ pub fn main(app: Foreign[ios.Ios], dir: Dir, tasks: Tasks, clock: Clock, random:
             _ => (),
         }
     }
-    let mut db = result.unwrap(store.open(tasks, dir, clock, random, result.unwrap(store.sized(
-        Directory, 1074790400u64))))
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
+        1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let table = result.unwrap(counter.schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))

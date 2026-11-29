@@ -77,7 +77,8 @@ fn hybrid_codec() -> std.codec.Codec[Hybrid] {
 
 @test
 fn d10_historical_hybrid(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let previous = std.codec.make(code.describe(previous_put), code.describe(previous_take),
         code.describe(previous_schema), 16)
     let mut declaration = store.declare(db, Migrate)?
@@ -131,7 +132,8 @@ fn index_terms(_k: u64, d: doc.Doc) -> Result[List[doc.Term], Capacity] {
 
 @test
 fn d8_index_recheck(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut t = store.declare_table(mut d, "documents", std.codec.key_u64(), c)?
@@ -197,7 +199,8 @@ fn range_label(k: u64) -> String {
 
 @test
 fn d8_ranges_match_scan(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut d = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut decl = store.declare_table(mut d, "docs", std.codec.key_u64(), c)?
@@ -302,7 +305,8 @@ fn pair(mut b: doc.Builder, a: u64, z: u64) {
 
 @test
 fn d8_generated_pairs_match_scan(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let mut db = store.memory(clock, random, result.unwrap(store.sized(Memory, 1074790400u64)))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
     let mut decl = store.declare(db, Migrate)?
     let c: std.codec.Codec[doc.Doc] = std.codec.of()
     let mut t = store.declare_table(mut decl, "pairs", std.codec.key_u64(), c)?

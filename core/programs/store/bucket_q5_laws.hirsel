@@ -365,7 +365,7 @@ fn genesis_debris_case(d: Dir, real: Clock, tasks: Tasks, seed: u64, phase: Gene
     let mut manifest: Bytes = list.new()
     let manifest_ref = deploy_result(failure_result_from_rep(history.history_manifest_packet(
         mut manifest, store_key_to_rep(store_key_from_rep(identity_bytes)), 1, limits_to_rep(
-        default_limits()))))?
+        default_limits()), genesis_stream_limit(bucket_order_options(true)))))?
     let mut entry_bytes: Bytes = list.new()
     let no_packs = history.HistoryLocateRoot(depth: 0, rows: list.new())
     let checkpoint_ref = deploy_result(failure_result_from_rep(history.history_genesis_packet(
@@ -446,4 +446,72 @@ fn genesis_debris_case(d: Dir, real: Clock, tasks: Tasks, seed: u64, phase: Gene
         _ => (),
     }
     Ok(())
+}
+
+// SET-4's explicit-limit mismatch and §12.3's Lost select different results
+// when two first writers select different genesis limits for the same Bucket.
+type GenesisLimitCreator: send {
+    endpoint: std.sim.s3.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    seed: u64,
+    limits: Option[StoreLimits],
+    streams: Option[u64]
+}
+
+fn create_with_limits(take creator: GenesisLimitCreator) -> Result[StoreLimits, Error] waits {
+    let client = bucket_endpoint_client(creator.endpoint, std.sim.s3.endpoint_network(
+        creator.endpoint), creator.clock, creator.tasks, "s3.test", creator.seed, true, 0)?
+    let mut supplied = default_settings()
+    supplied.group_bytes = Some(65536)
+    supplied.group_commits = Some(1)
+    supplied.head_poll_ms = Some(600000)
+    supplied.limits = creator.limits
+    supplied.streams_max = creator.streams
+    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, supplied)
+    options.claim_auth = Some(bucket_law_adopt_auth())
+    let db = open_authority(creator.tasks, object_authority(take client, "bucket",
+        BUCKET_LAW_OP_MS), creator.clock, provide.random(creator.seed), options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    let recorded = store_limits(db)
+    close(take db)?
+    Ok(recorded)
+}
+
+fn racing_genesis_case(c: Clock, tasks: Tasks, limits: Option[StoreLimits], streams: Option[u64]) ->
+    Result[(), Error] waits {
+    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
+    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 1, count: 1,
+        until: Applied("PUT", "head", 2), then: Apply))
+    let sim = bucket_law_sim_holds(tasks, c, 3679, None, list.new(), take holds, std.sim.world.plan(
+        3679))
+    let requested = GenesisLimitCreator(endpoint: sim.endpoint, clock: sim.time, tasks, seed: 21,
+        limits, streams)
+    let running = task.spawn(tasks, bytes 33554432, take requested, create_with_limits)
+    result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "head", 1))
+    let smaller = small_place_limits()
+    let winner = create_with_limits(GenesisLimitCreator(endpoint: sim.endpoint, clock: sim.time,
+        tasks, seed: 22, limits: Some(smaller), streams: Some(7)))
+    let loser = result.unwrap(task.join(take running))
+    let report = bucket_law_finish(take sim)
+    let stored = winner?
+    if stored.frame != smaller.frame || list.len(report.head_writes) != 2 {
+        fail("genesis race did not publish the smaller base and its single CLAIM")
+    }
+    match (limits, streams, take loser) {
+        (Some(want), _, Error(LimitsDiffer(found))) if want.frame != smaller.frame && found.frame ==
+            smaller.frame && found.value == smaller.value && found.meta == smaller.meta => Ok(()),
+        (None, Some(8), Error(Changed(key))) if key == "streams_max" => Ok(()),
+        (Some(want), Some(7), Error(Lost)) if want.frame == smaller.frame => Ok(()),
+        (None, None, Error(Lost)) => Ok(()),
+        _ => fail("losing Bucket creator returned the wrong genesis refusal"),
+    }
+}
+
+@test
+fn bucket_racing_genesis_explicit_limits(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    racing_genesis_case(c, tasks, Some(default_limits()), None)?
+    racing_genesis_case(c, tasks, None, Some(8))?
+    racing_genesis_case(c, tasks, Some(small_place_limits()), Some(7))?
+    racing_genesis_case(c, tasks, None, None)
 }

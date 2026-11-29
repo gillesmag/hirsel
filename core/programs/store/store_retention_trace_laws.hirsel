@@ -274,14 +274,14 @@ fn rt_put(at: u64, key: u64) -> CsimStep {
 }
 
 fn rt_plan() -> CsimPlan {
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.group_commits = Some(1)
     overrides.pack_bytes = Some(1048576)
     overrides.checkpoint_bytes = Some(1048576)
     overrides.resident_limit = Some(182375272)
     overrides.writer_pin_bytes = Some(34471936)
     overrides.cache_bytes = Some(52232192)
-    let mut options = result.unwrap(sized_with(Directory, 2147483648, overrides))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 65536
     options.compact_permille = 0
     options.free_budget = 1

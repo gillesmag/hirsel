@@ -662,12 +662,12 @@ pub fn fetch_outcome(tx: store.Tx, t: Tables, id: Id) -> Result[Option[Terminal]
     store.fetch(tx, t.outcomes, id)
 }
 
-pub fn law_options() -> store.Options {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.resident_limit = 1048576u64
-    options.pack_bytes = 512u64
-    options.group_commits = 2u32
-    options.group_bytes = 1048576u32
+pub fn law_options() -> store.Opening {
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.resident_limit = Some(1048576u64)
+    options.settings.pack_bytes = Some(512u64)
+    options.settings.group_commits = Some(2u32)
+    options.settings.group_bytes = Some(1048576u64)
     options
 }
 

@@ -10,7 +10,7 @@ type OrderedWriter: send {
     retry: Receiver[()]
 }
 
-fn bucket_order_options(create: bool) -> Options {
+fn bucket_order_options(create: bool) -> OpenPlan {
     let mut options = bucket_law_options(create)
     options.group_bytes = 65536
     options.group_commits = 1
@@ -23,8 +23,8 @@ fn bucket_order_open(tasks: Tasks, r: Random, clock: Clock, endpoint: std.sim.s3
     let client = bucket_endpoint_client(endpoint, std.sim.s3.endpoint_network(endpoint), clock,
         tasks, "s3.test", seed, true, 0)?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    Ok(open_authority(tasks, take authority, clock, r, bucket_order_options(create)) ?=> |Refusal(
-        error: take problem, ..)| take problem)
+    Ok(open_authority_funded(tasks, take authority, clock, r, bucket_order_options(
+        create)) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 // An empty commit still advances the main version. This keeps schema changes
@@ -369,7 +369,7 @@ type WitnessCut {
 
 fn witness_cut(id: StoreId, pair: history.HistoryPair, pos: u64, predecessor: pages.HistoryRef,
     generation: u64, rows_version: u64) -> Result[WitnessCut, Error] {
-    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.generation = generation
     page_record.first_live = pos
     page_record.prev_first = pos
@@ -435,7 +435,7 @@ fn witness_claim(take actor: WitnessClaimant) -> Result[(), Error] waits {
     opts.claim_ms = BUCKET_LAW_OP_MS
     opts.retain = 1
     let grant = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    match open_authority(actor.tasks, take grant, actor.clock, actor.r, opts) {
+    match open_authority_funded(actor.tasks, take grant, actor.clock, actor.r, opts) {
         Ok(take unexpected) => {
             let _ = take unexpected;
             fail("L52-W: B opened after the pair changed")
@@ -525,7 +525,7 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
     let mut opts = bucket_order_options(false)
     opts.retain = 1
     let grant = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    let mut successor = open_authority(tasks, take grant, sim.time, r, opts) ?=> |Refusal(
+    let mut successor = open_authority_funded(tasks, take grant, sim.time, r, opts) ?=> |Refusal(
         error: take reason, ..)| take reason
     bucket_law_checkpoint(mut successor)?
     reclaim_barrier(successor)?
@@ -571,11 +571,13 @@ fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: BucketSim, seed: u64) -> R
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
     let authority = failure_result_from_rep(history.history_config_bytes(
         history.object_history_config(std.object.bucket_config(writer.client), "bucket")))?
-    let (take opened, _) = history_open_register(mut writer, sim.time, r, result.unwrap(sized(
-        Bucket(bucket_law_lanes(0)), 2147483648u64)), "bucket", mut workspace, BUCKET_LAW_OP_MS)?
+    let (take opened, _) = history_open_register(mut writer, sim.time, r, result.unwrap(
+        bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings())), "bucket",
+        mut workspace, BUCKET_LAW_OP_MS)?
     let mut held = take opened
     let mut source = followers()
-    let mut settings = result.unwrap(sized(Bucket(bucket_law_lanes(0)), 2147483648u64))
+    let mut settings = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
+        default_settings()))
     settings.expect = Some(store_key_from_rep(history.register_head(held).store))
     // Writer selection never constrains a read-only follower.
     settings.activation = Some(17)

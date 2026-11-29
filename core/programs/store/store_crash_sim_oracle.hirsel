@@ -16,7 +16,7 @@ type CsimEvidence {
     persisted: List[std.sim.world.Receipt],
     // How often the driver dropped the Db without a clean close.
     crashes: u64,
-    // The most commits one journal write takes (Options.group_commits).
+    // The most commits one journal write takes (OpenPlan.group_commits).
     group: u64
 }
 

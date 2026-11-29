@@ -50,12 +50,12 @@ fn fate_bucket_finish(take s: FateBucketSim) waits {
     result.unwrap(task.join(take driver))
 }
 
-fn fate_bucket_options(create: bool) -> store.Options {
-    let mut options = result.unwrap(store.sized(Bucket(std.object.LaneConfig(requested_lanes: 1u64,
-        lane_bytes: 1048576u64)), 2147483648u64))
-    options.create = create
-    options.group_commits = 2u32
-    options.head_poll_ms = 600000u64
+fn fate_bucket_options(create: bool) -> store.Opening {
+    let mut options = store.writer_opening(Bucket(std.object.LaneConfig(requested_lanes: 1u64,
+        lane_bytes: 1048576u64)), 2147483648u64, store.default_settings())
+    options.settings.create = Some(create)
+    options.settings.group_commits = Some(2u32)
+    options.settings.head_poll_ms = Some(600000u64)
     options.claim_auth = Some(budget_adopt_auth())
     options
 }

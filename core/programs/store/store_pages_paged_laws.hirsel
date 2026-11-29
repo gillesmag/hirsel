@@ -328,9 +328,9 @@ fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, sho
 fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let dir = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 4096
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let seq = file_seq(db)
@@ -393,7 +393,7 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     }
     check_shrunk_collection(mut db, rows, wide, short)?
     close(take db)?
-    let mut reopened = open(tasks, dir, c, r, options)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
     let replayed_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     check_shrunk_collection(mut reopened, replayed_rows, wide, short)?
     close(take reopened)

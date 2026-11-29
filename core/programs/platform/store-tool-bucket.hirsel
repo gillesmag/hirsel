@@ -40,7 +40,7 @@ pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r:
         return preview_bucket(work, tasks, c, r, out, err, mut src, parent, take dst, level_name,
             names, target, argv)
     }
-    let options = store.sized(Directory, 2147483648u64) ?=> |_| Exit(status: 1u8)
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {
         return match store.plan_bucket_restore(tasks, mut source, mut dst, names, work, c, options,
             target, ARCHIVE_OP_MS, runner.restored_release) {

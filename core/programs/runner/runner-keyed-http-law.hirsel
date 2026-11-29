@@ -295,8 +295,8 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
 
 fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     definition: HttpOpPlace, stage: u8) waits {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = stage == 0u8 || stage == 3u8
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(stage == 0u8 || stage == 3u8)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
         false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -326,8 +326,8 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
 // K-9: a deploy that drops the keyed op while its claim is live refuses the
 // open, naming the claim's expiry (reply at 100 + retention 10000).
 fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks) waits {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = false
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(http_op_gone)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
@@ -355,8 +355,8 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
         b"increment") else {
         fail("the keyed op has no policy")
     }
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = false
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let claim = store.ClaimKey(op: b"increment", caller: store.Caller(issuer: 7u8, subject: b"law"),
         key: b"held")
@@ -480,7 +480,7 @@ fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks
     let (clock, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
@@ -577,7 +577,7 @@ fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net
     let (clock, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
@@ -724,9 +724,9 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let definition: HttpOpPlace = code.describe(keyed_join_place)
     // The Tiered plan's floor at a 2 GiB share (STORE-SPEC §1.1, L70).
-    let mut sizes = store.derived_sizes()
+    let mut sizes = store.default_settings()
     sizes.resident_limit = Some(182375272u64)
-    let mut options = result.unwrap(store.sized_with(Directory, 2147483648u64, sizes))
+    let mut options = store.writer_opening(Directory, 2147483648u64, sizes)
     let mut seeding = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (_, take seeded, _) = result.unwrap(head_prepare(mut seeding, Install(fate.none()), false,
         definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -741,7 +741,7 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let (_, counter_id) = store.table_identity(seeded.counter)
     result.unwrap(store.set_residency(mut seeding, counter_id, Tiered))
     result.unwrap(store.close(take seeding))
-    options.create = false
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Reopen, false, definition,
         None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
@@ -776,7 +776,7 @@ fn placing_keyed_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), Regist
 
 fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> PlaceConfig[(),
     HttpLawHandles, ()] {
-    PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+    PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(keyed_http_place), n_place: HTTP_LAW_PLACE_BYTES, on_migrate: None,
         schema: code.describe(http_law_schema), session: wire_defaults(262144u64),
         max_sessions: 4u64, proxies: list.new(), n_publisher: 4194304u64, listen: Tcp(Addr(ip: V4(
@@ -852,8 +852,8 @@ fn keyed_http_retired_new_headers(mut r: Registry[(), HttpLawHandles]) -> Result
 
 fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks: Tasks,
     definition: HttpOpPlace) waits {
-    let mut options = result.unwrap(store.sized(Directory, 2147483648u64))
-    options.create = false
+    let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let placing = placing_at(definition, HTTP_LAW_PLACE_BYTES)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),

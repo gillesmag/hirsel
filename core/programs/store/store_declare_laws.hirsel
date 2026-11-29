@@ -774,8 +774,8 @@ fn preview_law_schema(mut d: Declare) -> Result[(), Error] {
 fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, directory, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let mut initial = declare(db, Migrate)?
     let declared = declare_table(mut initial, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = finish(mut initial, take declared)?

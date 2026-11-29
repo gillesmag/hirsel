@@ -54,13 +54,13 @@ fn small_dialed_place(take supplied: local.Supplied) -> Result[runner.PlaceConfi
     Ok(take config)
 }
 
-fn small_options() -> store.Options {
-    let mut o = result.unwrap(store.sized(Directory, 2147483648u64))
-    o.resident_limit = 1048576u64
-    o.pack_bytes = 65536u64
-    o.group_commits = 4u32
-    o.group_bytes = 65536u32
-    o
+fn small_options() -> store.Opening {
+    let mut o = store.default_settings()
+    o.resident_limit = Some(1048576u64)
+    o.pack_bytes = Some(65536u64)
+    o.group_commits = Some(4u32)
+    o.group_bytes = Some(65536u64)
+    store.writer_opening(Directory, 2147483648u64, o)
 }
 
 pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,

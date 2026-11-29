@@ -133,7 +133,7 @@ fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
             take bind_mint))
     }
     let (entries, _) = probe_entries()
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+    runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(probe_place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(ping_schema), session: session, max_sessions: 2u64,
         proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),

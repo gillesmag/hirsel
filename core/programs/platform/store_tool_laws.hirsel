@@ -8,7 +8,7 @@ fn law_describe_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]
 
 fn law_describe_matches_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mask_appends: bool) ->
     Result[(), store.Error] waits {
-    let options = result.unwrap(store.sized(Directory, 268435456))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
     let mut db = store.open(tasks, d, c, r, options)?
     let mut schema = store.declare(db, Migrate)?
     let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
@@ -123,7 +123,7 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let mut name = string.with_capacity(64)
     string.push(mut name, "scrub-stats-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    let options = result.unwrap(store.sized(Directory, 268435456))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
     let mut db = store.open(tasks, dir, c, r, options)?
     let mut schema = store.declare(db, Migrate)?
     let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
@@ -193,8 +193,8 @@ fn test_la9_adoption_checks_restore_origin(d: Dir, c: Clock, r: Random, tasks: T
     let mut child_name = string.with_capacity(64)
     string.push(mut child_name, "la9-")
     let child = result.unwrap(host.mkdtemp(d, mut child_name))
-    let mut opts = result.unwrap(store.sized(Directory, 268435456))
-    opts.create = true
+    let mut opts = store.writer_opening(Directory, 268435456, store.default_settings())
+    opts.settings.create = Some(true)
     let mut parent = store.open(tasks, src, c, r, opts)?
     let nonce = b"abcdefghijklmnop"
     let lease = result.unwrap(store.begin_backup(mut parent, captured, clone(nonce)))

@@ -53,9 +53,9 @@ fn scrub_fault_is(fault: Fault, seq: u64, offset: u64, why: Why) -> Result[bool,
 fn disk_test_scrub_misdirected(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 2000, 0)?
@@ -184,7 +184,7 @@ fn disk_test_scrub_pack_index_names_its_frames(d: Dir, c: Clock, r: Random, task
     (), Error] waits {
     let path = disk_test_directory(d)
     let options = l96_tiered_options(182375272u64, 65536, 500)?
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -236,9 +236,9 @@ fn disk_test_scrub_pack_index_names_its_frames(d: Dir, c: Clock, r: Random, task
 fn disk_test_scrub_damage_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 2000, 0)?
@@ -288,9 +288,9 @@ fn disk_test_scrub_damage_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 @test
 fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 2000, 0)?
@@ -356,9 +356,9 @@ fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
 fn disk_test_scrub_interleaved(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, c, r, options)?
+    let mut db = open_funded(tasks, path, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 500, 0)?
@@ -503,7 +503,7 @@ fn check_test_end(d: Dir, id: StoreId, end: u64) -> Result[(), Error] waits {
 
 fn check_test_damage(d: Dir, c: Clock, damage: CheckDamage) -> Result[(), Error] waits {
     let id = StoreId(hi: 7, lo: 3013)
-    let mut m = manifest.page_manifest_empty(limits_to_rep(default_limits()))
+    let mut m = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 1)
     let mut journal = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let (path, at, reason) = match damage {
@@ -578,7 +578,7 @@ fn check_detects(d: Dir, c: Clock) -> Result[(), Error] waits {
 fn disk_test_scrub_paced_mixed_pack_bytes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let path = disk_test_directory(d)
-    let mut db = open(tasks, path, c, r, l96_tiered_options(182375272u64, 65536, 500)?)?
+    let mut db = open_funded(tasks, path, c, r, l96_tiered_options(182375272u64, 65536, 500)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
@@ -633,9 +633,9 @@ fn disk_test_scrub_paced_and_history(d: Dir, r: Random, tasks: Tasks) -> Result[
     let (time, take clock_hand) = provide.clock(0, 1000u64)
     let mut wall = take clock_hand
     let path = disk_test_directory(d)
-    let mut options = result.unwrap(sized(Directory, 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     options.pack_bytes = 512
-    let mut db = open(tasks, path, time, r, options)?
+    let mut db = open_funded(tasks, path, time, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     scrub_fill(mut db, t, 1200, 0)?

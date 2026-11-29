@@ -8,8 +8,8 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBuck
     desc: runner.Describe) -> store.Restored waits {
     let source = restore_law_dir(d)
     let captured = restore_law_dir(d)
-    let mut opts = result.unwrap(store.sized(Directory, 2147483648u64))
-    opts.create = true
+    let mut opts = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    opts.settings.create = Some(true)
     let mut db = result.unwrap(store.open(tasks, source, c, rnd, opts))
     let binding = result.unwrap(runner.identity_digest(desc))
     let release = result.unwrap(runner.described_release(desc))

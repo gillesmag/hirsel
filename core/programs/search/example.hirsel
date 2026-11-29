@@ -9,8 +9,8 @@ fn recipe_terms(_id: u64, r: Recipe) -> Result[search.Terms, Capacity] {
 
 @test
 fn find_document(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let options = result.unwrap(store.sized(Memory, 1074790400u64))
-    let mut db = store.memory(clock, random, options)
+    let options = store.writer_opening(Memory, 1074790400u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(clock, random, options))
     let mut declaration = store.declare(db, Migrate)?
     let recipe_codec: std.codec.Codec[Recipe] = std.codec.of()
     let mut table = store.declare_table(mut declaration, "recipes", std.codec.key_u64(),

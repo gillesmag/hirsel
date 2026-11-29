@@ -220,11 +220,11 @@ fn test_blobs_staged_attach_erase_and_sweep(c: Clock) -> Result[(), Error] waits
 fn test_blobs_tiered_resume_after_reopen_and_pinned_read(d: Dir, c: Clock, r: Random,
     tasks: Tasks) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(182375272u64)
-    let options = sized_with(Directory, 2147483648u64, overrides) ?=> |_| Missing(
+    let options = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
         "tiered blobs sizing")
-    let mut db = open(tasks, dir, c, r, options)?
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let mut schema = declare(db, Migrate)?
     let b = declare_blobs(mut schema, "files", std.codec.key_u64(), BlobLimits(chunk: 65536,
         max: 1048576))?
@@ -239,7 +239,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(d: Dir, c: Clock, r: Ra
     durable(mut db, cut)?
     let _ = blob_law_append(mut db, b, u, 5, 1, 65536)?
     close(take db)?
-    let mut again = open(tasks, dir, c, r, options)?
+    let mut again = open_funded(tasks, dir, c, r, options)?
     let mut second_schema = declare(again, Open)?
     let files = declare_blobs(mut second_schema, "files", std.codec.key_u64(), BlobLimits(
         chunk: 65536, max: 1048576))?
@@ -273,7 +273,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(d: Dir, c: Clock, r: Ra
     blob_law_require(blob_info(read_handle, snapshot(again), files, 1u64)? == None, "erased key")?
     blob_law_reads(read_handle, held, files, value, widths)?
     close(take again)?
-    let reopened = open(tasks, dir, c, r, options)?
+    let reopened = open_funded(tasks, dir, c, r, options)?
     let mut last_schema = declare(reopened, Open)?
     let kept_files = declare_blobs(mut last_schema, "files", std.codec.key_u64(), BlobLimits(
         chunk: 65536, max: 1048576))?
@@ -494,11 +494,11 @@ fn blob_adoption_law(mut db: Db) -> Result[(Blobs[u64], BlobInfo), Error] waits 
 fn direct_blob_directory_cut_adopts_resident_edges(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
     let dir = disk_test_directory(d)
-    let opts = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, dir, c, r, opts)?
+    let opts = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, opts)?
     let (take files, take named) = blob_adoption_law(mut db)?
     close(take db)?
-    let mut opened = open(tasks, dir, c, r, opts)?
+    let mut opened = open_funded(tasks, dir, c, r, opts)?
     blob_law_reads(reader(opened, 0)?, snapshot(opened), files, named, blob_law_widths(2, 4096, 0))?
     close(take opened)
 }
@@ -507,12 +507,12 @@ fn direct_blob_directory_cut_adopts_resident_edges(d: Dir, c: Clock, r: Random, 
 fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let sim = bucket_law_sim(tasks, c, 12839, None, list.new())
-    let mut db = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?, sim.time,
-        r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
+    let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
+        sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let (take files, take named) = blob_adoption_law(mut db)?
     close(take db)?
-    let mut reopened = open_authority(tasks, bucket_law_authority(sim, tasks, "s3.test", 242)?,
-        sim.time, r, bucket_law_options(false)) ?=> |denied| clone(denied.error)
+    let mut reopened = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test",
+        242)?, sim.time, r, bucket_law_options(false)) ?=> |denied| clone(denied.error)
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, named, blob_law_widths(2, 4096,
         0))?
     close(take reopened)?
@@ -524,8 +524,8 @@ fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Task
 fn direct_blob_pin_after_delisted_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let dir = disk_test_directory(d)
-    let opts = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, dir, c, r, opts)?
+    let opts = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, opts)?
     let mut schema = declare(db, Migrate)?
     let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 4096,
         max: 8192))?
@@ -535,7 +535,7 @@ fn direct_blob_pin_after_delisted_suffix(d: Dir, c: Clock, r: Random, tasks: Tas
     let _ = blob_law_append(mut db, files, upload, 0, 2, 4096)?
     let value = blob_law_attach(mut db, files, 7, upload)?
     close(take db)?
-    let mut writing = open(tasks, dir, c, r, opts)?
+    let mut writing = open_funded(tasks, dir, c, r, opts)?
     let held = snapshot(writing)
     if !blob_law_erase(mut writing, files, 7)? || blob_law_sweep(mut writing, files, 0, 100)? != 3 {
         return Error(Missing("erase and sweep"))
@@ -558,7 +558,7 @@ fn direct_blob_pin_after_delisted_suffix(d: Dir, c: Clock, r: Random, tasks: Tas
     durable(mut writing, pinned_at)?
     drop(take held)
     close(take writing)?
-    let mut restored = open(tasks, dir, c, r, opts)?
+    let mut restored = open_funded(tasks, dir, c, r, opts)?
     let Some(historical) = pinned(restored, "historical") else {
         return Error(Missing("historical direct pin"))
     }

@@ -11,7 +11,7 @@ fn settle_refused(checked: Result[(), store.DeployError]) -> bool {
 }
 
 fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Tasks,
-    options: store.Options, activation: Bytes) -> () waits {
+    options: store.Opening, activation: Bytes) -> () waits {
     let mut submitted = result.unwrap(decode_description(activation))
     let (marker, supported) = submitted.layout
     let newer = supported + 1u32
@@ -28,11 +28,12 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
     let mut declaration = result.unwrap(store.declare_export(source, tasks, None))
     result.unwrap(trigger_law_schema(mut declaration))
     let staged = result.unwrap(store.finish_export_declaration(source, take declaration))
+    let sizes = result.unwrap(store.writer_sizes(options))
     result.unwrap(store.write_prepared(mut source, staged, exported.dir, store.PreparedTarget(
         describe: clone(description), release: clone(release), digest: clone(digest),
-        resident_limit: options.resident_limit, pack_bytes: options.pack_bytes,
-        checkpoint_bytes: options.checkpoint_bytes, journal_limit: options.journal_limit,
-        limits: options.limits)))
+        resident_limit: sizes.resident_limit, pack_bytes: sizes.pack_bytes,
+        checkpoint_bytes: sizes.checkpoint_bytes, journal_limit: sizes.journal_limit,
+        limits: options.settings.limits)))
     let codec: std.codec.Codec[Settlement] = std.codec.of()
     let mut fates: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, Settlement(choices: fate.none(), rows: list.new()),

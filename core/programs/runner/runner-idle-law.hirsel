@@ -134,14 +134,18 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
     let mut wire = runner.wire_defaults(65536u64)
     wire.n_pool = 4194304u64
     let settings: runner.PlaceConfig[IdleGrant, Hd, IdleSeed] = runner.PlaceConfig(backing: Disk(
-        dir), sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
-        checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64),
-        group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
-        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(
-        0u64), place: code.describe(idle_place), n_place: N_PLACE, on_migrate: None,
-        schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        n_publisher: 1048576u64, listen: Tcp(listen), net: network, tasks: tasks,
-        clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
+        dir), sizes: {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576u64)
+        supplied_store.checkpoint_bytes = Some(4194304u64)
+        supplied_store.pack_bytes = Some(512u64)
+        supplied_store.group_bytes = Some(1048576u64)
+        supplied_store.group_commits = Some(2u32)
+        take supplied_store
+    }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
+        on_migrate: None, schema: code.describe(ping_schema), session: wire, max_sessions: 1u64,
+        proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(listen), net: network,
+        tasks: tasks, clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
         take config_grants), triggers: Some(take config), idle: Some(IDLE_MS))
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {

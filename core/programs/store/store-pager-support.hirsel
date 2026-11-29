@@ -254,6 +254,7 @@ pub type JournalReplay {
     // round (skipped by catch-up diff) and Cold roots freed by superseding.
     superseded: List[u32],
     deferred_frees: List[manifest.DeferredFree],
+    streams_max: u64,
     // The recorded limits every replayed frame is checked against (§11.1 AP4a).
     limits: types.LimitsRep
 }
@@ -278,7 +279,8 @@ pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.Lim
         state.pins) == 0)
     Ok(JournalReplay(uncovered: 0, claim_packs: None, state: take state, immutable: false,
         names: take names, record_bytes: total, next_node: next_node, tiered: tiered,
-        forked: list.new(), superseded: list.new(), deferred_frees: list.new(), limits: limits))
+        forked: list.new(), superseded: list.new(), deferred_frees: list.new(), streams_max: 0,
+        limits: limits))
 }
 
 // The call multiplexer (§13.3a): the Db task's queue of served calls whose

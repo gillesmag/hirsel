@@ -128,25 +128,21 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
         let mut disk = options()
-        disk.lock_wait_ms = 10000u64
+        disk.settings.lock_wait_ms = Some(10000u64)
         let migration: StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits] =
             match args.get(argv, 0u64) {
             Some(arg) if arg == "hold-install" => code.describe(hold_install),
             _ => code.describe(migrate),
         }
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-            sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(
-            disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(
-            disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(
-            disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None,
-            writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
-            limits: None), selection: (runner.launch_selection(argv) ?=> Usage),
-            place: code.describe(place), n_place: N_PLACE, on_migrate: Some(migration),
-            schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
-            n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
-            tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
-            triggers: None, idle: None)
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+            clone(disk.settings)
+        }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
+            n_place: N_PLACE, on_migrate: Some(migration), schema: code.describe(schema),
+            session: wire, max_sessions: 4u64, proxies: list.new(), n_publisher: 3145728u64,
+            listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c,
+            random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+            runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()), triggers: None,
+            idle: None)
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
@@ -163,16 +159,12 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
         let mut wire = runner.wire_defaults(65536u64)
         wire.n_pool = 4194304u64
         let mut disk = options()
-        disk.lock_wait_ms = 10000u64
-        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-            sizes: store.Overrides(resident_limit: Some(disk.resident_limit), journal_limit: Some(
-            disk.journal_limit), checkpoint_bytes: Some(disk.checkpoint_bytes), pack_bytes: Some(
-            disk.pack_bytes), group_bytes: Some(int.widen(disk.group_bytes)), group_commits: Some(
-            disk.group_commits), lock_wait_ms: Some(disk.lock_wait_ms), cache_bytes: None,
-            writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
-            limits: None), selection: (runner.launch_selection(argv) ?=> Usage),
-            place: code.describe(place), n_place: n_place, on_migrate: Some(code.describe(migrate)),
-            schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
+        disk.settings.lock_wait_ms = Some(10000u64)
+        let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+            clone(disk.settings)
+        }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
+            n_place: n_place, on_migrate: Some(code.describe(migrate)), schema: code.describe(
+            schema), session: wire, max_sessions: 4u64, proxies: list.new(),
             n_publisher: 3145728u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
             tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
             wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
@@ -266,12 +258,12 @@ fn resends(scenario: View[String]) -> (List[Pos], u64) {
     }
 }
 
-fn options() -> store.Options {
-    let mut o = result.unwrap(store.sized(Directory, 2147483648u64))
-    o.resident_limit = 1048576u64
-    o.pack_bytes = 512u64
-    o.group_commits = 2u32
-    o.group_bytes = 1048576u32
+fn options() -> store.Opening {
+    let mut o = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    o.settings.resident_limit = Some(1048576u64)
+    o.settings.pack_bytes = Some(512u64)
+    o.settings.group_commits = Some(2u32)
+    o.settings.group_bytes = Some(1048576u64)
     o
 }
 
@@ -343,7 +335,7 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         schema), take inbox, take mail, tasks, 1048576u64))
     clean(result.unwrap(task.join(take driving)))
     let mut o = options()
-    o.create = false
+    o.settings.create = Some(false)
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
     let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(
@@ -659,7 +651,7 @@ fn arg_u64(text: View[String]) -> u64 {
 
 fn count(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
     let mut o = options()
-    o.create = false
+    o.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(db))
     let v = store.version(store.snapshot(db))
@@ -717,7 +709,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         }
     }
     let mut existing = options()
-    existing.create = false
+    existing.settings.create = Some(false)
     let base = if genesis {
         0u64
     } else {
@@ -810,17 +802,12 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         code.describe(place)
     }
     let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-        sizes: store.Overrides(resident_limit: Some(existing.resident_limit), journal_limit: None,
-        checkpoint_bytes: None, pack_bytes: Some(existing.pack_bytes), group_bytes: Some(int.widen(
-        existing.group_bytes)), group_commits: Some(existing.group_commits), lock_wait_ms: Some(
-        existing.lock_wait_ms), cache_bytes: None, writer_pin_bytes: None, dirty_bytes: None,
-        pager_task_bytes: None, readers: None, limits: None), selection: take chosen,
-        place: placing, n_place: N_PLACE, on_migrate: Some(code.describe(migrate)),
-        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: n,
-        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: Some(runner.ingress.binding()), grants: Some(runner.ingress.bind_grants()),
-        triggers: None, idle: None)
+        sizes: clone(existing.settings), selection: take chosen, place: placing, n_place: N_PLACE,
+        on_migrate: Some(code.describe(migrate)), schema: code.describe(schema), session: wire,
+        max_sessions: 1u64, proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(
+        0x7f000001u32), port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.ingress.binding()), grants: Some(
+        runner.ingress.bind_grants()), triggers: None, idle: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
@@ -928,13 +915,16 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut wire = runner.wire_defaults(131072u64)
     wire.n_pool = 4194304u64
     wire.socket.max_frame = 65536u64
-    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d),
-        sizes: store.Overrides(resident_limit: Some(1048576u64), journal_limit: None,
-        checkpoint_bytes: Some(4194304u64), pack_bytes: Some(512u64), group_bytes: Some(1048576u64),
-        group_commits: Some(2u32), lock_wait_ms: None, cache_bytes: None, writer_pin_bytes: None,
-        dirty_bytes: None, pager_task_bytes: None, readers: None, limits: None), selection: Current(
-        0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(code.describe(
-        migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
+    let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(backing: Disk(d), sizes: {
+        let mut supplied_store = store.default_settings()
+        supplied_store.resident_limit = Some(1048576u64)
+        supplied_store.checkpoint_bytes = Some(4194304u64)
+        supplied_store.pack_bytes = Some(512u64)
+        supplied_store.group_bytes = Some(1048576u64)
+        supplied_store.group_commits = Some(2u32)
+        take supplied_store
+    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(
+        code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
         proxies: list.new(), n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32),
         port: 0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64,
         grace_ms: 100u64), wire: Some(runner.ingress.binding()), grants: Some(
@@ -999,7 +989,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
 
 fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () waits {
     let mut existing = options()
-    existing.create = false
+    existing.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, d, c, r, existing))
     let data = result.unwrap(open_data(db))
     let named = option.unwrap(decode_fixture_token(option.unwrap(args.get(argv, 4u64))))
@@ -1073,7 +1063,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
         // or one sent despite the poison, then always reaches the client (L1).
         let mut o = options()
         if scenario == "poison-segment" {
-            o.group_commits = 1u32
+            o.settings.group_commits = Some(1u32)
         }
         let db = match store.open(tasks, d, c, r, o) {
             Ok(take x) => take x,
@@ -1093,7 +1083,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
     let (before, _) = count(d, c, r, tasks)
     want(before >= floor, "runner_crash: a client saw a commit the store lost (L1)")
     let mut o = options()
-    o.create = false
+    o.settings.create = Some(false)
     let db = result.unwrap(store.open(tasks, d, c, r, o))
     let opened = served(take db, Current(2u64), c, r, tasks, n, input, out, 1u64)
     want(match opened {

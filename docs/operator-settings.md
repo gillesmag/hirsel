@@ -75,3 +75,153 @@ Sets Retry-After when the Runner HTTP binding or claim mint is unavailable. Refu
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 1000 and the range is 0 through 18446744073709551615.
 
 Sets the leading retry field in each completing initial SSE batch. Refuses values outside the input type.
+
+<a id="store-resident-limit"></a>
+
+## `store.resident_limit`
+
+Store binds this `u64` at open. All writers. The planner assigns the largest funded resident allowance, with a 1 MiB floor. An explicit limit must fit the share. Reopen checks the credits of admitted keyed claims against the funded Memory-row allowance (AP15).
+
+<a id="store-journal-limit"></a>
+
+## `store.journal_limit`
+
+Store binds this `u64` at open. Directory and Bucket. Defaults to checkpoint_bytes plus the effective frame limit. Both the sum and the uncovered bytes plus outstanding terminal frame credits must fit. Measured in bytes of accepted journal frames.
+
+<a id="store-checkpoint-bytes"></a>
+
+## `store.checkpoint_bytes`
+
+Store binds this `u64` at open. Directory and Bucket. The default checkpoint threshold is pack_bytes. The threshold plus the effective frame limit must fit journal_limit.
+
+<a id="store-pack-bytes"></a>
+
+## `store.pack_bytes`
+
+Store binds this `u64` at open. Directory and Bucket. Defaults to the smaller of 64 MiB and one sixteenth of the share. A positive byte target is required. The cut also funds its largest indivisible output.
+
+<a id="store-group-bytes"></a>
+
+## `store.group_bytes`
+
+Store binds this `u64` at open. All writers. Defaults to 4194304 bytes. Accepts 1 through 4294967295. Disk writers must fund both journal buffers and their worker.
+
+<a id="store-group-commits"></a>
+
+## `store.group_commits`
+
+Store binds this `u32` at open. All writers. Defaults to 64 frames per group. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
+
+<a id="store-lock-wait-ms"></a>
+
+## `store.lock_wait_ms`
+
+Store binds this `u64` at open. Directory. Defaults to zero milliseconds for one attempt. Refuses an unrepresentable monotonic duration. Only acquisition of LOCK grants the writer.
+
+<a id="store-cache-bytes"></a>
+
+## `store.cache_bytes`
+
+Store binds this `u64` at open. Tiered disk writers. The planner derives the cache from the funded resident share. The cache must cover writer pins and reader reservations, and fit after the dirty, cut-pin and pager reservations.
+
+<a id="store-writer-pin-bytes"></a>
+
+## `store.writer_pin_bytes`
+
+Store binds this `u64` at open. Tiered disk writers. Defaults to the largest funded q under §1.1. Must cover twice the format value limit plus 1 MiB, within the cache.
+
+<a id="store-dirty-bytes"></a>
+
+## `store.dirty_bytes`
+
+Store binds this `u64` at open. Tiered disk writers. Defaults to the funded writer parameter q. The resident share must cover cache, cut pins, dirty bytes, pager bytes and the 64 MiB Memory floor.
+
+<a id="store-pager-task-bytes"></a>
+
+## `store.pager_task_bytes`
+
+Store binds this `u64` at open. Tiered disk writers. Defaults to q divided by four, rounded up. The grant, dirty bytes, cache, cut pins and Memory floor must fit the resident share.
+
+<a id="store-readers"></a>
+
+## `store.readers`
+
+Store binds this `u64` at open. Tiered disk writers. Total reader reservation in bytes. Defaults to the format value limit plus 1 MiB. This and the writer pin partition must fit the cache.
+
+<a id="store-limits"></a>
+
+## `store.limits`
+
+Store binds this `StoreLimits` at open. Genesis, all Stores. Frame, value and MANIFEST metadata byte limits default to the format ceilings. Value and meta are at least 4096. Frame covers value plus the format allowance. Reopen uses the recorded limits and refuses a conflicting explicit value with LimitsDiffer.
+
+<a id="store-create"></a>
+
+## `store.create`
+
+Store binds this `bool` at open. Directory and Bucket. Defaults to true. False requires an existing Store. Creation still requires the appropriate authority.
+
+<a id="store-head-directory-bytes"></a>
+
+## `store.head_directory_bytes`
+
+Store binds this `u64` at open. All writers. The default funds the registry handles and a head with one row per 1024 resident bytes, up to 16384 eligible rows. The grant must cover four registry handles. The writer also funds private preparation and the directory walk.
+
+<a id="store-free-budget"></a>
+
+## `store.free_budget`
+
+Store binds this `u64` at open. Disk writers. Defaults to 4096 deferred pages per cut. Zero disables the drain. Deferred pages remain held until checked and released.
+
+<a id="store-probe-budget"></a>
+
+## `store.probe_budget`
+
+Store binds this `u64` at open. Disk writers. Defaults to 65536 index rows per cut. Zero disables probing. A probe starts a candidate for compaction.
+
+<a id="store-compact-permille"></a>
+
+## `store.compact_permille`
+
+Store binds this `u64` at open. Disk writers. Defaults to 500 per thousand. Accepts 0 through 1000. The live fraction determines compaction eligibility.
+
+<a id="store-claim-ms"></a>
+
+## `store.claim_ms`
+
+Store binds this `u64` at open. Bucket writers. Defaults to 30000 milliseconds. Zero permits one attempt. Refuses an unrepresentable duration. The epoch and compare-and-swap decide ownership.
+
+<a id="store-head-poll-ms"></a>
+
+## `store.head_poll_ms`
+
+Store binds this `u64` at open. Bucket writers. Defaults to 1000 milliseconds. Requires a positive, representable duration.
+
+<a id="store-checkpoint-entries"></a>
+
+## `store.checkpoint_entries`
+
+Store binds this `u64` at open. Bucket writers. Defaults to 4096 entries. Requires at least one entry per checkpoint interval.
+
+<a id="store-retained-checkpoints"></a>
+
+## `store.retained_checkpoints`
+
+Store binds this `u8` at open. Bucket writers. Defaults to 2 checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
+
+<a id="store-stream-retention-ms"></a>
+
+## `store.stream_retention_ms`
+
+Store binds this `u64` at open. All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
+
+<a id="store-streams-per-caller-max"></a>
+
+## `store.streams_per_caller_max`
+
+Store binds this `u64` at open. All writers. Defaults to 256 streams. Limits new streams per caller. Existing streams retain their rows.
+
+<a id="store-streams-max"></a>
+
+## `store.streams_max`
+
+Store binds this `u64` at open. Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.

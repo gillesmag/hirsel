@@ -183,8 +183,9 @@ fn bucket_law_adopt_auth() -> ClaimAuth {
     ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
 }
 
-fn bucket_law_options(create: bool) -> Options {
-    let mut options = result.unwrap(sized(Bucket(bucket_law_lanes(0)), 2147483648u64))
+fn bucket_law_options(create: bool) -> OpenPlan {
+    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
+        default_settings()))
     options.create = create
     options.claim_auth = Some(bucket_law_adopt_auth())
     options
@@ -241,8 +242,8 @@ fn bucket_law_write(tasks: Tasks, r: Random, s: BucketSim, rounds: u64) -> (u64,
     let Ok(take authority) = bucket_law_authority(s, tasks, "s3.test", 1) else {
         return (0, false)
     }
-    let Ok(take opened) = open_authority(tasks, take authority, s.time, r, bucket_law_options(
-        true)) else {
+    let Ok(take opened) = open_authority_funded(tasks, take authority, s.time, r,
+        bucket_law_options(true)) else {
         return (0, false)
     }
     let mut db = take opened
@@ -288,7 +289,8 @@ fn bucket_law_rows(mut db: Db) -> Result[u64, Error] waits {
 fn bucket_law_recover(tasks: Tasks, r: Random, s: BucketSim, host_name: String, seed: u64) ->
     Result[u64, Error] waits {
     let authority = bucket_law_authority(s, tasks, host_name, seed)?
-    let mut db = match open_authority(tasks, take authority, s.time, r, bucket_law_options(false)) {
+    let mut db = match open_authority_funded(tasks, take authority, s.time, r, bucket_law_options(
+        false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: NotFound, ..)) => return Ok(0),
         Error(Refusal(error: take e, ..)) => return Error(take e),
@@ -376,11 +378,11 @@ fn bucket_test_soak(c: Clock, r: Random, tasks: Tasks, e: Env) -> Result[(), Err
 
 fn bucket_law_fence(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error] waits {
     let first = bucket_law_authority(s, tasks, "s3.test", 1)?
-    let mut a = open_authority(tasks, take first, s.time, r, bucket_law_options(true)) ?=> |Refusal(
-        error: take problem, ..)| take problem
+    let mut a = open_authority_funded(tasks, take first, s.time, r, bucket_law_options(
+        true)) ?=> |Refusal(error: take problem, ..)| take problem
     bucket_law_round(mut a, 1)?
     let second = bucket_law_authority(s, tasks, "s3.test", 2)?
-    let mut b = open_authority(tasks, take second, s.time, r, bucket_law_options(
+    let mut b = open_authority_funded(tasks, take second, s.time, r, bucket_law_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     match bucket_law_round(mut a, 4) {
         Error(Fenced(1)) => {},
@@ -418,12 +420,12 @@ fn bucket_test_fence(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] wai
 fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error] waits {
     // The successor and follower are live together, so both use the small-history sizing.
     let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_law_options(true))
-    let mut options: Options = clone(plan.options)
+    let mut options: OpenPlan = clone(plan.options)
     options.create = true
     // A plan carries no identity options: the writer names its own ClaimAuth.
     options.claim_auth = Some(bucket_law_adopt_auth())
     let first = bucket_law_authority(s, tasks, "s3.test", 1)?
-    let mut writer = open_authority(tasks, take first, s.time, r, options) ?=> |Refusal(
+    let mut writer = open_authority_funded(tasks, take first, s.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     bucket_law_round(mut writer, 1)?
     bucket_law_commit(mut writer, 2)?
@@ -431,10 +433,10 @@ fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error
     close(take writer)?
     options.create = false
     let source = bucket_law_authority(s, tasks, "s3.test", 2)?
-    let mut wrong_activation: Options = clone(options)
+    let mut wrong_activation: OpenPlan = clone(options)
     wrong_activation.activation = Some(1u64)
-    let Error(Refusal(error: NotCurrent(0), authority: take returned)) = open_authority(tasks,
-        take source, s.time, r, wrong_activation) else {
+    let Error(Refusal(error: NotCurrent(0), authority: take returned)) = open_authority_funded(
+        tasks, take source, s.time, r, wrong_activation) else {
         fail("L61: the writer open did not refuse the wrong activation")
     }
     let mut process = followers()
@@ -451,7 +453,7 @@ fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error
         fail("the follower missed the durable group or claimed the register")
     }
     let successor_grant = bucket_law_authority(s, tasks, "s3.test", 3)?
-    let mut successor = open_authority(tasks, take successor_grant, s.time, r,
+    let mut successor = open_authority_funded(tasks, take successor_grant, s.time, r,
         options) ?=> |Refusal(error: take problem, ..)| take problem
     bucket_law_commit(mut successor, 3)?
     close(take successor)?
@@ -503,7 +505,7 @@ fn bucket_m2_law_register(tasks: Tasks, sim: BucketSim) -> Result[(pages.History
     let due = std.object.deadline_after_ms(first, BUCKET_LAW_OP_MS)
     let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
         StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata,
-        mut a_buffers, due, limits_to_rep(default_limits()), None))?
+        mut a_buffers, due, limits_to_rep(default_limits()), 0, None))?
     failure_result_from_rep(history.history_claim_packet(mut a_buffers.packet,
         history.register_head(a)))?
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
@@ -656,7 +658,8 @@ fn bucket_m2_pack_value() -> Bytes {
 }
 
 fn bucket_m2_seed_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, result.unwrap(sized(Directory, 2147483648u64)))?
+    let mut db = open_funded(tasks, d, c, r, result.unwrap(bind_settings(Directory, 2147483648u64,
+        default_settings())))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let data = bucket_m2_pack_value()
@@ -890,7 +893,7 @@ fn bucket_m2_law_probe(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits 
     let holder = StoreId(hi: 13, lo: 14)
     let previous = failure_result_from_rep(history.history_publish_genesis(mut old,
         store_key_to_rep(id), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut first,
-        deadline, limits_to_rep(default_limits()), None))?
+        deadline, limits_to_rep(default_limits()), 0, None))?
     let unchanged = failure_result_from_rep(history.history_probe_head(mut old,
         history.register_tag(previous), mut first.witness, deadline))?
     if let Some(_) = unchanged {
@@ -943,7 +946,8 @@ fn bucket_m2_law_admit(d: Dir, tasks: Tasks, r: Random, sim: BucketSim) -> Resul
         fail("could not publish the checkpoint fixture")
     }
     let mut incumbent = history.fixture_register(head, tag)
-    let mut requested = result.unwrap(sized(Bucket(bucket_law_lanes(0)), 2147483648u64))
+    let mut requested = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
+        default_settings()))
     requested.create = false
     requested.expect = Some(store_key_from_rep(head.store))
     requested.claim_auth = Some(bucket_law_adopt_auth())
@@ -1217,17 +1221,17 @@ fn cache_fill_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, cache_dir: Di
         fail("the cache fill fixture could not publish its checkpoint")
     }
     let client = bucket_law_client_with(sim, tasks, "s3.test", 3683, true)?
-    let mut overrides = derived_sizes()
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(182375272)
     overrides.pack_bytes = Some(65536)
     let kind: Kind = Bucket(bucket_law_lanes(0))
-    let mut options = result.unwrap(sized_with(kind, 2147483648, overrides))
+    let mut options = result.unwrap(bind_settings(kind, 2147483648, overrides))
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     options.expect = Some(store_key_from_rep(head.store))
     let cached = objects_cache(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), cache_dir,
         local.capacity_bytes)
-    let mut db = open_authority(tasks, take cached, sim.time, r, options) ?=> |Refusal(
+    let mut db = open_authority_funded(tasks, take cached, sim.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let plan = follower_law_plan(kind, options)
@@ -1250,7 +1254,7 @@ fn cache_fill_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, cache_dir: Di
 
 fn cache_fill_pack(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[pages.HistoryRef,
     Error] waits {
-    let mut db = open(tasks, d, c, r, l96_tiered_options(182375272, 65536, 500)?)?
+    let mut db = open_funded(tasks, d, c, r, l96_tiered_options(182375272, 65536, 500)?)?
     let rows = archive_hold_table(mut db)?
     l96_put_bytes(mut db, rows, 1, b"warm")?
     l96_put_bytes(mut db, rows, 2, bucket_m2_pack_value())?

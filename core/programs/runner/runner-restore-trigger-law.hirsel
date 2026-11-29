@@ -5,7 +5,7 @@ fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: T
     let parent = triggers.law_directory(d)
     let backup = triggers.law_directory(d)
     let child = triggers.law_directory(d)
-    let options = result.unwrap(store.sized(Directory, 268435456u64))
+    let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
     let mut db = store.open(tasks, parent, c, r, options)?
     let h = store.bind_declaration(mut db, Migrate, trigger_law_schema)?
     let target = result.unwrap(triggers.transact(code.describe(trigger_law_body)))

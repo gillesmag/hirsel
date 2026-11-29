@@ -10,16 +10,16 @@ fn expect_size_part(parts: List[(String, u64)], name: String, amount: u64) -> ()
 
 // The floor fixtures fix resident bytes and pack bytes. Checkpoint and
 // journal defaults then depend on the pack override alone.
-fn fixed_bucket_plan(kind: store.Kind, o: store.Overrides) -> store.PlacePlan {
+fn fixed_bucket_plan(kind: store.Kind, o: store.Settings) -> store.PlacePlan {
     result.unwrap(store.planned(kind, 18446744073709551615u64, o))
 }
 
-fn maximal_plan(kind: store.Kind, share: u64, o: store.Overrides) -> store.Options {
+fn maximal_plan(kind: store.Kind, share: u64, o: store.Settings) -> store.WriterSizes {
     let plan = result.unwrap(store.planned(kind, share, o))
-    let options = store.planned_options(plan)
+    let options = result.unwrap(store.writer_sizes(store.planned_opening(plan)))
     // The current resident fits. Another resident byte would either add one
     // byte alone or also grow the cut workspace by two bytes.
-    let mut larger: store.Overrides = clone(o)
+    let mut larger: store.Settings = clone(o)
     larger.resident_limit = Some(options.resident_limit + 1)
     if store.planned_bytes(plan) > share {
         fail("L60: the plan exceeds its share")
@@ -34,7 +34,7 @@ fn maximal_plan(kind: store.Kind, share: u64, o: store.Overrides) -> store.Optio
 fn derived_budgets() -> Result[(), String] {
     let share = 128 * 1048576u64
     let mib = 1048576u64
-    let o = store.derived_sizes()
+    let o = store.default_settings()
     let memory = maximal_plan(Memory, share, o)
     // 16,384 slots at the 128 MiB share. Each grant covers its 232-byte
     // header, four registry handles and 44 bytes per slot.
@@ -64,7 +64,7 @@ fn derived_budgets() -> Result[(), String] {
     }
     let config = std.object.LaneConfig(requested_lanes: 3, lane_bytes: mib)
     let one_lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: mib)
-    let mut oversized_group: store.Overrides = clone(o)
+    let mut oversized_group: store.Settings = clone(o)
     oversized_group.resident_limit = Some(mib)
     oversized_group.pack_bytes = Some(mib)
     oversized_group.group_bytes = Some(32 * mib)
@@ -84,7 +84,7 @@ fn derived_budgets() -> Result[(), String] {
     if default_bucket.resident_limit >= bucket.resident_limit {
         fail("L60: Bucket default lanes")
     }
-    let mut opts: store.Overrides = clone(o)
+    let mut opts: store.Settings = clone(o)
     opts.group_bytes = Some(2 * mib)
     let adjusted = maximal_plan(Bucket(config), share, opts)
     if adjusted.resident_limit <= bucket.resident_limit || adjusted.group_bytes != 2097152u32 {

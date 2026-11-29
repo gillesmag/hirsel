@@ -1,9 +1,9 @@
-fn disk_options() -> store.Options {
-    let mut o = result.unwrap(store.sized(Directory, 2147483648u64))
-    o.resident_limit = 1048576u64
-    o.pack_bytes = 512u64
-    o.group_commits = 2u32
-    o.group_bytes = 1048576u32
+fn disk_options() -> store.Opening {
+    let mut o = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    o.settings.resident_limit = Some(1048576u64)
+    o.settings.pack_bytes = Some(512u64)
+    o.settings.group_commits = Some(2u32)
+    o.settings.group_bytes = Some(1048576u64)
     o
 }
 
@@ -31,7 +31,7 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64) -> bool waits {
 }
 
 pub fn law_drain_answers_once(c: Clock, r: Random, tasks: Tasks) -> bool waits {
-    drained(store.memory(c, r, disk_options()), tasks, host.wall_ms(c))
+    drained(result.unwrap(store.memory(c, r, disk_options())), tasks, host.wall_ms(c))
 }
 
 @test
@@ -52,7 +52,7 @@ fn test_drain_reopened(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         return Error(())
     }
     let mut options = disk_options()
-    options.create = false
+    options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let table = result.unwrap(open_data(mut db))
     let snap = store.snapshot(db)
@@ -137,7 +137,7 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
     let mut session = runner.wire_defaults(65536u64)
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
-    runner.PlaceConfig(backing: Memory, sizes: store.derived_sizes(), selection: Current(0u64),
+    runner.PlaceConfig(backing: Memory, sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(fixture_place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: session, max_sessions: 2u64, proxies: list.new(),
         n_publisher: 1048576u64, listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net,
@@ -790,7 +790,7 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     let _ = wire_client.close(take client)
     // Stopped means operate closed the Db, so the store opens again here.
     let mut options = disk_options()
-    options.create = false
+    options.settings.create = Some(false)
     result.unwrap(store.close(result.unwrap(store.open(tasks, dir, clock, random, options))))
     result.unwrap(std.dir.remove_all(parent, name))
     ended && stopped

@@ -186,8 +186,8 @@ pub type DeclaredCollection: codec + send {
 
 pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -> Result[H,
     Error]]) -> Result[List[DeclaredCollection], Error] {
-    let db = memory_at(clock, StoreId(hi: 0u64, lo: 0u64), result.unwrap(sized(Memory,
-        1074790400u64)))
+    let db = memory_at(clock, StoreId(hi: 0u64, lo: 0u64), result.unwrap(bind_settings(Memory,
+        1074790400u64, default_settings())))
     let mut declared = declare(db, Migrate)?
     let _ = (code.callable(schema))(mut declared)?
     complete_declaration(declared)?

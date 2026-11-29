@@ -58,3 +58,16 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
             std.codec.of())?,
     ))
 }
+
+// The offline reader (launch.md "Replaying a recording"): while no host runs, and with the
+// caller holding the launcher's lifetime lock and the catalog's LOCK, it recovers the
+// catalog in `d` read-only (STORE §11.19: no genesis, repair, cleanup or write) and gives
+// the live host's lookup at `now`, in Unix seconds. A store error is an error, never Gone.
+pub fn resolve_offline(d: Dir, c: Clock, id: Bytes, now: u64) -> Result[operator.Resolved,
+    store.Error] waits {
+    let reader = store.open_read_only(d, c, store.writer_opening(Directory, 2147483648u64,
+        store.default_settings()))?
+    let pins: store.Table[Bytes, Pin] = store.read_only_table(reader, "platform.pins",
+        std.codec.key_bytes(), std.codec.of())?
+    Ok(pin_answer(store.read_only_get(reader, pins, id)?, now))
+}

@@ -1,7 +1,7 @@
 @test
 fn only_the_local_caller_can_write(clock: Clock, random: Random) -> Result[(), store.Error] waits {
-    let options = result.unwrap(store.sized(Memory, 16777216u64))
-    let mut db = store.memory(clock, random, options)
+    let options = store.writer_opening(Memory, 16777216u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(clock, random, options))
     let mut declaration = store.declare(db, Migrate)?
     let tables = schema(mut declaration)?
     let _ = store.seal(mut db, take declaration)?

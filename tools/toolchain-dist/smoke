@@ -41,7 +41,7 @@ case "$mode" in
 esac
 hirsel add store@1
 sed '/^pub fn main/a\
-    let _ = result.unwrap(store.sized(Directory, 2147483648u64))
+    let _ = result.unwrap(store.bind_settings(Directory, 2147483648u64, store.default_settings()))
 ' main.hirsel > main.hirsel.tmp
 mv main.hirsel.tmp main.hirsel
 hirsel lock 2>&3

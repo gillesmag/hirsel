@@ -1,0 +1,391 @@
+pub type Settings: cross {
+    /// All writers. The planner assigns the largest funded resident allowance, with a 1 MiB floor. An explicit limit must fit the share. Reopen checks the credits of admitted keyed claims against the funded Memory-row allowance (AP15).
+    resident_limit: Option[u64],
+    /// Directory and Bucket. Defaults to checkpoint_bytes plus the effective frame limit. Both the sum and the uncovered bytes plus outstanding terminal frame credits must fit. Measured in bytes of accepted journal frames.
+    journal_limit: Option[u64],
+    /// Directory and Bucket. The default checkpoint threshold is pack_bytes. The threshold plus the effective frame limit must fit journal_limit.
+    checkpoint_bytes: Option[u64],
+    /// Directory and Bucket. Defaults to the smaller of 64 MiB and one sixteenth of the share. A positive byte target is required. The cut also funds its largest indivisible output.
+    pack_bytes: Option[u64],
+    /// All writers. Defaults to GROUP_BYTES bytes. Accepts 1 through 4294967295. Disk writers must fund both journal buffers and their worker.
+    group_bytes: Option[u64],
+    /// All writers. Defaults to GROUP_COMMITS frames per group. Accepts 1 through 4294967295. The Bucket writer must fund the resulting channels.
+    group_commits: Option[u32],
+    /// Directory. Defaults to zero milliseconds for one attempt. Refuses an unrepresentable monotonic duration. Only acquisition of LOCK grants the writer.
+    lock_wait_ms: Option[u64],
+    /// Tiered disk writers. The planner derives the cache from the funded resident share. The cache must cover writer pins and reader reservations, and fit after the dirty, cut-pin and pager reservations.
+    cache_bytes: Option[u64],
+    /// Tiered disk writers. Defaults to the largest funded q under §1.1. Must cover twice the format value limit plus 1 MiB, within the cache.
+    writer_pin_bytes: Option[u64],
+    /// Tiered disk writers. Defaults to the funded writer parameter q. The resident share must cover cache, cut pins, dirty bytes, pager bytes and the 64 MiB Memory floor.
+    dirty_bytes: Option[u64],
+    /// Tiered disk writers. Defaults to q divided by four, rounded up. The grant, dirty bytes, cache, cut pins and Memory floor must fit the resident share.
+    pager_task_bytes: Option[u64],
+    /// Tiered disk writers. Total reader reservation in bytes. Defaults to the format value limit plus 1 MiB. This and the writer pin partition must fit the cache.
+    readers: Option[u64],
+    /// Genesis, all Stores. Frame, value and MANIFEST metadata byte limits default to the format ceilings. Value and meta are at least 4096. Frame covers value plus the format allowance. Reopen uses the recorded limits and refuses a conflicting explicit value with LimitsDiffer.
+    limits: Option[StoreLimits],
+    /// Directory and Bucket. Defaults to true. False requires an existing Store. Creation still requires the appropriate authority.
+    create: Option[bool],
+    /// All writers. The default funds the registry handles and a head with one row per 1024 resident bytes, up to 16384 eligible rows. The grant must cover four registry handles. The writer also funds private preparation and the directory walk.
+    head_directory_bytes: Option[u64],
+    /// Disk writers. Defaults to FREE_BUDGET deferred pages per cut. Zero disables the drain. Deferred pages remain held until checked and released.
+    free_budget: Option[u64],
+    /// Disk writers. Defaults to PROBE_BUDGET index rows per cut. Zero disables probing. A probe starts a candidate for compaction.
+    probe_budget: Option[u64],
+    /// Disk writers. Defaults to COMPACT_PERMILLE per thousand. Accepts 0 through 1000. The live fraction determines compaction eligibility.
+    compact_permille: Option[u64],
+    /// Bucket writers. Defaults to DEFAULT_BUCKET_CLAIM_MS milliseconds. Zero permits one attempt. Refuses an unrepresentable duration. The epoch and compare-and-swap decide ownership.
+    claim_ms: Option[u64],
+    /// Bucket writers. Defaults to DEFAULT_BUCKET_HEAD_POLL_MS milliseconds. Requires a positive, representable duration.
+    head_poll_ms: Option[u64],
+    /// Bucket writers. Defaults to DEFAULT_BUCKET_CHECKPOINT_ENTRIES entries. Requires at least one entry per checkpoint interval.
+    checkpoint_entries: Option[u64],
+    /// Bucket writers. Defaults to DEFAULT_BUCKET_RETAIN checkpoints. Accepts 1 through 255. Leases and pins still protect their roots.
+    retained_checkpoints: Option[u8],
+    /// All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
+    stream_retention_ms: Option[u64],
+    /// All writers. Defaults to DEFAULT_STREAMS_PER_CALLER streams. Limits new streams per caller. Existing streams retain their rows.
+    streams_per_caller_max: Option[u64],
+    /// Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.
+    streams_max: Option[u64],
+}
+
+const DEFAULT_BUCKET_CLAIM_MS: u64 = 30000
+
+const DEFAULT_BUCKET_HEAD_POLL_MS: u64 = 1000
+
+const DEFAULT_BUCKET_CHECKPOINT_ENTRIES: u64 = 4096
+
+const DEFAULT_BUCKET_RETAIN: u8 = 2
+
+const DEFAULT_STREAMS_PER_CALLER: u64 = 256
+
+// The default quota's target density. Stream rows and replies also pay
+// their actual resident charges when they are written.
+const DEFAULT_STREAM_RESIDENT_BYTES: u64 = 4096
+
+pub fn default_settings() -> Settings {
+    Settings(resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
+        group_bytes: None, group_commits: None, lock_wait_ms: None, cache_bytes: None,
+        writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
+        limits: None, create: None, head_directory_bytes: None, free_budget: None,
+        probe_budget: None, compact_permille: None, claim_ms: None, head_poll_ms: None,
+        checkpoint_entries: None, retained_checkpoints: None, stream_retention_ms: None,
+        streams_per_caller_max: None, streams_max: None)
+}
+
+// The floor-sized Place funds one head with one slot per KiB of resident allowance.
+const DEFAULT_HEAD_SLOT_BYTES: u64 = 1024
+
+const DEFAULT_HEAD_SLOTS_MAX: u64 = 16384
+
+const GROUP_COMMITS: u32 = 64
+
+const GROUP_BYTES: u64 = 4194304
+
+const FREE_BUDGET: u64 = 4096
+
+const PROBE_BUDGET: u64 = 65536
+
+const COMPACT_PERMILLE: u64 = 500
+
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
+    std.data.DataError] {
+    let witness: std.data.Witness[Settings] = std.data.witness("store")
+    std.data.decode(witness, input, limits)
+}
+
+fn supplied_tiered(o: Settings) -> bool {
+    o.cache_bytes != None || o.writer_pin_bytes != None || o.readers != None || o.dirty_bytes !=
+        None || o.pager_task_bytes != None
+}
+
+fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
+    if let Some(bytes_in_group) = o.group_bytes {
+        if bytes_in_group == 0 || bytes_in_group > 4294967295u64 {
+            return Some("store.group_bytes")
+        }
+    }
+    if o.group_commits == Some(0u32) {
+        return Some("store.group_commits")
+    }
+    if let Some(resident) = o.resident_limit {
+        if resident < history.MIB {
+            return Some("store.resident_limit")
+        }
+    }
+    if let Some(bank) = o.head_directory_bytes {
+        if bank < option.unwrap(pages.registry_increment(4)) {
+            return Some("store.head_directory_bytes")
+        }
+    }
+    if let Some(l) = o.limits {
+        if let Some(key) = types.limits_valid(limits_to_rep(l)) {
+            if key == "value_limit" {
+                return Some("store.limits.value")
+            }
+            if key == "frame_limit" {
+                return Some("store.limits.frame")
+            }
+            return Some("store.limits.meta")
+        }
+    }
+    if let Some(ratio) = o.compact_permille {
+        if ratio > 1000 {
+            return Some("store.compact_permille")
+        }
+    }
+    if let Some(wait_ms) = o.lock_wait_ms {
+        if int.checked_mul(wait_ms, 1000000u64) == None {
+            return Some("store.lock_wait_ms")
+        }
+    }
+    if let Memory = kind {
+        if o.create != None {
+            return Some("store.create")
+        }
+        if o.cache_bytes != None {
+            return Some("store.cache_bytes")
+        }
+        if o.writer_pin_bytes != None {
+            return Some("store.writer_pin_bytes")
+        }
+        if o.readers != None {
+            return Some("store.readers")
+        }
+        if o.dirty_bytes != None {
+            return Some("store.dirty_bytes")
+        }
+        if o.pager_task_bytes != None {
+            return Some("store.pager_task_bytes")
+        }
+        if o.pack_bytes != None {
+            return Some("store.pack_bytes")
+        }
+        if o.checkpoint_bytes != None {
+            return Some("store.checkpoint_bytes")
+        }
+        if o.journal_limit != None {
+            return Some("store.journal_limit")
+        }
+        if o.lock_wait_ms != None {
+            return Some("store.lock_wait_ms")
+        }
+        if o.free_budget != None {
+            return Some("store.free_budget")
+        }
+        if o.probe_budget != None {
+            return Some("store.probe_budget")
+        }
+        if o.compact_permille != None {
+            return Some("store.compact_permille")
+        }
+    } else if o.pack_bytes == Some(0u64) {
+        return Some("store.pack_bytes")
+    }
+    if let Bucket(_) = kind {
+        if o.lock_wait_ms != None {
+            return Some("store.lock_wait_ms")
+        }
+        if o.head_poll_ms == Some(0u64) {
+            return Some("store.head_poll_ms")
+        }
+        if o.checkpoint_entries == Some(0u64) {
+            return Some("store.checkpoint_entries")
+        }
+        if o.retained_checkpoints == Some(0u8) {
+            return Some("store.retained_checkpoints")
+        }
+        if let Some(ms) = o.claim_ms {
+            if int.checked_mul(ms, 1000000u64) == None {
+                return Some("store.claim_ms")
+            }
+        }
+        if let Some(ms) = o.head_poll_ms {
+            if int.checked_mul(ms, 1000000u64) == None {
+                return Some("store.head_poll_ms")
+            }
+        }
+    } else {
+        if o.claim_ms != None {
+            return Some("store.claim_ms")
+        }
+        if o.head_poll_ms != None {
+            return Some("store.head_poll_ms")
+        }
+        if o.checkpoint_entries != None {
+            return Some("store.checkpoint_entries")
+        }
+        if o.retained_checkpoints != None {
+            return Some("store.retained_checkpoints")
+        }
+    }
+    None
+}
+
+fn overlay_field[T: plain](instance: Option[T], template: Option[T]) -> Option[T] {
+    match instance {
+        Some(value) => Some(value),
+        None => template
+    }
+}
+
+/// Instance fields override only the fields they supply. Omitted genesis
+/// fields stay omitted until the opener has selected the Store.
+pub fn overlay_settings(instance: Settings, template: Settings) -> Settings {
+    Settings(
+        resident_limit: overlay_field(instance.resident_limit, template.resident_limit),
+        journal_limit: overlay_field(instance.journal_limit, template.journal_limit),
+        checkpoint_bytes: overlay_field(instance.checkpoint_bytes, template.checkpoint_bytes),
+        pack_bytes: overlay_field(instance.pack_bytes, template.pack_bytes),
+        group_bytes: overlay_field(instance.group_bytes, template.group_bytes),
+        group_commits: overlay_field(instance.group_commits, template.group_commits),
+        lock_wait_ms: overlay_field(instance.lock_wait_ms, template.lock_wait_ms),
+        cache_bytes: overlay_field(instance.cache_bytes, template.cache_bytes),
+        writer_pin_bytes: overlay_field(instance.writer_pin_bytes, template.writer_pin_bytes),
+        dirty_bytes: overlay_field(instance.dirty_bytes, template.dirty_bytes),
+        pager_task_bytes: overlay_field(instance.pager_task_bytes, template.pager_task_bytes),
+        readers: overlay_field(instance.readers, template.readers),
+        limits: match instance.limits {
+            Some(l) => Some(l),
+            None => template.limits
+        },
+        create: overlay_field(instance.create, template.create),
+        head_directory_bytes: overlay_field(instance.head_directory_bytes,
+            template.head_directory_bytes),
+        free_budget: overlay_field(instance.free_budget, template.free_budget),
+        probe_budget: overlay_field(instance.probe_budget, template.probe_budget),
+        compact_permille: overlay_field(instance.compact_permille, template.compact_permille),
+        claim_ms: overlay_field(instance.claim_ms, template.claim_ms),
+        head_poll_ms: overlay_field(instance.head_poll_ms, template.head_poll_ms),
+        checkpoint_entries: overlay_field(instance.checkpoint_entries, template.checkpoint_entries),
+        retained_checkpoints: overlay_field(instance.retained_checkpoints,
+            template.retained_checkpoints),
+        stream_retention_ms: overlay_field(instance.stream_retention_ms,
+            template.stream_retention_ms),
+        streams_per_caller_max: overlay_field(instance.streams_per_caller_max,
+            template.streams_per_caller_max),
+        streams_max: overlay_field(instance.streams_max, template.streams_max),
+    )
+}
+
+fn genesis_stream_limit(o: OpenPlan) -> u64 {
+    history.size_or(o.streams_max, o.resident_limit / DEFAULT_STREAM_RESIDENT_BYTES)
+}
+
+fn default_pack_bytes(share: u64) -> u64 {
+    order.min(64 * history.MIB, share / 16)
+}
+
+pub type Opening: send {
+    kind: Kind,
+    share: u64,
+    settings: Settings,
+    expect: Option[StoreId],
+    activation: Option[u64],
+    binding: Option[Bytes],
+    claim_auth: Option[ClaimAuth],
+}
+
+pub fn writer_opening(kind: Kind, share: u64, settings: Settings) -> Opening {
+    Opening(kind, share, settings: clone(settings), expect: None, activation: None, binding: None,
+        claim_auth: None)
+}
+
+fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error] {
+    if let Some(key) = invalid_store_setting(input.kind, settings) {
+        return Error(Missing(take key))
+    }
+    disk_allocation(scoped fn() -> Result[OpenPlan, Error] {
+        let mut resolved = bind_settings(input.kind, input.share, settings) ?=> |short| Full(
+            Allocation(Capacity(requested: short.need, available: short.have)))
+        resolved.expect = input.expect
+        resolved.activation = input.activation
+        resolved.binding = clone(input.binding)
+        resolved.claim_auth = clone(input.claim_auth)
+        Ok(take resolved)
+    })
+}
+
+// The register needs these choices before it has selected the MANIFEST. The
+// writer's resident allowance and journal budget are bound to the selected limits.
+type BucketChoice: send {
+    create: bool,
+    expect: Option[StoreId],
+    activation: Option[u64],
+    binding: Option[Bytes],
+    claim_auth: Option[ClaimAuth],
+    claim_ms: u64,
+    limits: Option[StoreLimits],
+    streams_max: Option[u64],
+    checkpoint_bytes: u64,
+    journal_limit: Option[u64],
+    group_commits: u32,
+    group_bytes: u32,
+    head_poll_ms: u64,
+    checkpoint_entries: u64,
+    retain: u8,
+}
+
+fn bucket_choice(input: Opening) -> BucketChoice {
+    let s = view input.settings
+    let pack = history.size_or(s.pack_bytes, default_pack_bytes(input.share))
+    BucketChoice(create: s.create != Some(false), expect: input.expect,
+        activation: input.activation, binding: clone(input.binding), claim_auth: clone(
+        input.claim_auth), claim_ms: history.size_or(s.claim_ms, DEFAULT_BUCKET_CLAIM_MS),
+        limits: s.limits, streams_max: s.streams_max, checkpoint_bytes: history.size_or(
+        s.checkpoint_bytes, pack), journal_limit: s.journal_limit,
+        group_commits: match s.group_commits {
+        Some(n) => n,
+        None => GROUP_COMMITS
+    }, group_bytes: int.truncate(history.size_or(s.group_bytes, GROUP_BYTES)),
+        head_poll_ms: history.size_or(s.head_poll_ms, DEFAULT_BUCKET_HEAD_POLL_MS),
+        checkpoint_entries: history.size_or(s.checkpoint_entries,
+        DEFAULT_BUCKET_CHECKPOINT_ENTRIES), retain: match s.retained_checkpoints {
+        Some(n) => n,
+        None => DEFAULT_BUCKET_RETAIN
+    })
+}
+
+fn funded_bucket_choice(o: OpenPlan) -> BucketChoice {
+    BucketChoice(create: o.create, expect: o.expect, activation: o.activation, binding: clone(
+        o.binding), claim_auth: clone(o.claim_auth), claim_ms: o.claim_ms, limits: o.limits,
+        streams_max: o.streams_max, checkpoint_bytes: o.checkpoint_bytes, journal_limit: Some(
+        o.journal_limit), group_commits: o.group_commits, group_bytes: o.group_bytes,
+        head_poll_ms: o.head_poll_ms, checkpoint_entries: o.checkpoint_entries, retain: o.retain)
+}
+
+fn check_bucket_choice(o: BucketChoice, limits: types.LimitsRep, quota: u64) -> Result[(), Error] {
+    check_genesis_choice(o.limits, o.streams_max, limits, quota)?
+    if let Some(journal_bytes) = o.journal_limit {
+        if let Some(short) = types.journal_floor(o.checkpoint_bytes, journal_bytes, limits.frame) {
+            return Error(Full(Journal(short)))
+        }
+    }
+    Ok(())
+}
+
+fn bind_selected_writer(input: Opening, limits: types.LimitsRep) -> Result[OpenPlan, Error] {
+    let mut effective: Settings = clone(input.settings)
+    effective.limits = Some(limits_from_rep(limits))
+    let pack = history.size_or(effective.pack_bytes, default_pack_bytes(input.share))
+    let threshold = history.size_or(effective.checkpoint_bytes, pack)
+    if let Some(limit) = effective.journal_limit {
+        if let Some(short) = types.journal_floor(threshold, limit, limits.frame) {
+            return Error(Full(Journal(short)))
+        }
+    }
+    resolve_opening(input, effective)
+}
+
+fn bind_recorded_directory(input: Opening, id: StoreId, limits: types.LimitsRep, quota: u64) ->
+    Result[OpenPlan, Error] {
+    if let Directory = input.kind {} else {
+        return Error(Unsupported(1))
+    }
+    failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(input.expect),
+        store_key_to_rep(id)))?
+    check_genesis_choice(input.settings.limits, input.settings.streams_max, limits, quota)?
+    bind_selected_writer(input, limits)
+}

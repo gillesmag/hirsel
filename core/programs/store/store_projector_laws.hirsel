@@ -460,12 +460,12 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
     let options = if tiered {
         l70_open_options(300000000u64)?
     } else {
-        result.unwrap(sized(Directory, 2147483648u64))
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     }
     let narrow = Limits(rows: 1, byte_limit: 4096)
     let quick = Cadence(tail: 1, ratio: 1)
     {
-        let mut db = open(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, options)?
         let fixture = projector_fixture(mut db, Migrate, Own, quick)?
         for key in 0u64 .. 6 {
             bounded_put(mut db, fixture.source_table, key, key)?
@@ -499,7 +499,7 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
         let _ = close(take db)?
     }
     {
-        let mut db = open(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, options)?
         let fixture = projector_fixture(mut db, Open, Own, quick)?
         if !projection_matches_rebuild(mut db, fixture, 32)? {
             return Error(MigrationFault)
@@ -523,7 +523,7 @@ fn law_projector_disk(d: Dir, c: Clock, r: Random, tasks: Tasks, tiered: bool) -
         }
         let _ = close(take db)?
     }
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     let loaded = projector_fixture(mut reopened, Open, Own, quick)?
     if tiered && residency_mode(reopened, loaded.source_table.id)? != (TableCollection,
         ResidentTiered) {
@@ -560,11 +560,11 @@ fn test_local_projector_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let limits = Limits(rows: 8, byte_limit: 4096)
     let name = "hirsel.projector.fixture.0"
     let (app_version, projector_version) = {
-        let mut db = open(tasks, directory, c, r, options)?
+        let mut db = open_funded(tasks, directory, c, r, options)?
         let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
         let app = snapshot(db)
         let _ = pin(mut db, name, app)?
@@ -579,7 +579,7 @@ fn test_local_projector_pin_ownership(d: Dir, c: Clock, r: Random, tasks: Tasks)
         let _ = close(take db)?
         (version(app), target)
     }
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let fixture = projector_fixture(mut db, Open, Own, cadence())?
     let Some(app) = pinned(db, name) else {
         fail("the application pin must survive projector publication and reopen")
@@ -638,14 +638,14 @@ fn declare_projector_source(mut d: Declare) -> Result[Table[u64, u64], Error] {
 fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let directory = disk_test_directory(d)
-    let mut sizing = derived_sizes()
+    let mut sizing = default_settings()
     sizing.limits = Some(small_place_limits())
     sizing.resident_limit = Some(1048576u64)
     sizing.pack_bytes = Some(65536u64)
     sizing.group_bytes = Some(65536u64)
-    let options = result.unwrap(sized_with(Directory, 67108864u64, sizing))
-    let mut db = open(tasks, directory, c, r, options)?
-    let empty = open_read_only(directory, c, options)?
+    let options = result.unwrap(bind_settings(Directory, 67108864u64, sizing))
+    let mut db = open_funded(tasks, directory, c, r, options)?
+    let empty = open_read_only_funded(directory, c, options)?
     let mut absent = declare_read_only(empty)
     match projection(mut absent, "fixture") {
         Error(Missing(name)) if name == "hirsel.projections" => {},
@@ -658,7 +658,7 @@ fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let _ = checkpoint(mut db)?
     bounded_put(mut db, fixture.source_table, 2, 20)?
     close(take db)?
-    let ro = open_read_only(directory, c, options)?
+    let ro = open_read_only_funded(directory, c, options)?
     let mut schema = declare_read_only(ro)
     let cursor = projection(mut schema, "fixture")?
     let rows = declare_projector_source(mut schema)?
@@ -724,9 +724,9 @@ fn read_only_projector_limits_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     close_follower_service(take service)
 }
 
-fn first_follower_versions(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: Options) ->
+fn first_follower_versions(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) ->
     Result[(u64, u64), Error] waits {
-    let mut writer = open(tasks, directory, c, r, options)?
+    let mut writer = open_funded(tasks, directory, c, r, options)?
     let mut schema = declare(writer, Migrate)?
     let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = finish(mut schema, take declared)?
@@ -752,7 +752,7 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     failure_result_from_rep(manifest.disk_io(host.mkdir(d, "follower-projector")))?
     let directory = failure_result_from_rep(manifest.disk_io(host.open_dir(d,
         "follower-projector")))?
-    let options = result.unwrap(sized(Directory, 2147483648u64))
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let (floor_version, image_version) = first_follower_versions(directory, c, r, tasks, options)?
     let mut destination = test_db(c, 1073741824)
     let fixture = projector_fixture(mut destination, Migrate, Own, cadence())?
@@ -791,7 +791,7 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         original
     }
     {
-        let mut writer = open(tasks, directory, c, r, options)?
+        let mut writer = open_funded(tasks, directory, c, r, options)?
         let mut schema = declare(writer, Open)?
         let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
         let rows = finish(mut schema, take declared)?

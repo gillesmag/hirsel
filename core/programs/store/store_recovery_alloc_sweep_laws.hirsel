@@ -7,7 +7,7 @@ type RecoveryAttempt: send {
     clock: Clock,
     rng: Random,
     dir: Dir,
-    options: Options,
+    options: OpenPlan,
     history: RecoveryHistory,
     hooks: Foreign[RecoveryAdmissions],
     ordinal: u64,

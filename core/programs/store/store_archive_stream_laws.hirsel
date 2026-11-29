@@ -64,7 +64,8 @@ fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[
         "la8-arch/"), 2)?
     let auth_a3 = archived(streamed(object_authority(take cl_a3, "bucket", DF_OP_MS),
         take slot_a3)?, take sink_a3, a_opts)?
-    let mut pA3 = match open_authority(tasks, take auth_a3, sim.time, r, exit_open_opts(false, 1)) {
+    let mut pA3 = match open_authority_funded(tasks, take auth_a3, sim.time, r, exit_open_opts(
+        false, 1)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
     }

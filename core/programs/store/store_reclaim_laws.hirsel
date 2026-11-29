@@ -24,12 +24,13 @@ fn lane_sweep_cursor(db: Db) -> manifest.SweepCursor waits {
 
 fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(Db,
     std.object.Client, String, String, String, String, String, String, String, u64), Error] waits {
-    let mut options = result.unwrap(sized(Bucket(bucket_law_lanes(1)), 2147483648u64))
+    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
+        default_settings()))
     options.group_bytes = 65536
     options.head_poll_ms = 10000
     options.retain = 1
     let first = bucket_law_authority(sim, tasks, "s3.test", 1)?
-    let mut seed = open_authority(tasks, take first, c, r, options) ?=> |Refusal(
+    let mut seed = open_authority_funded(tasks, take first, c, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let _ = law_table(mut seed, "kept", std.codec.key_u64(), std.codec.of_u64())?
     let _ = checkpoint(mut seed)?
@@ -68,7 +69,7 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> R
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     let second = bucket_law_authority(sim, tasks, "s3.test", 3)?
-    let mut writer = open_authority(tasks, take second, c, r, options) ?=> |Refusal(
+    let mut writer = open_authority_funded(tasks, take second, c, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     if claim_of(writer)?.epoch != 2 {
         fail("reclaim preview fixture opened at unexpected epoch")
@@ -250,7 +251,7 @@ fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Task
     Error] waits {
     let sim = bucket_law_sim(tasks, c, 3470, None, list.new())
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
-    let mut writer = open_authority(tasks, object_authority(take client, "bucket",
+    let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), c, r, object_law_options(1)) ?=> |Refusal(error: take problem,
         ..)| take problem
     let mut schema = declare(writer, Migrate)?

@@ -4,17 +4,17 @@
 // P = 8,617,984, Memory 64 MiB) the open starts the pager and a body reads a
 // Cold row; one byte below, no q is feasible, `sized` sets the Tiered fields
 // to 0 and the open is `Missing("cache_bytes")`.
-fn l70_open_options(resident: u64) -> Result[Options, Error] {
-    let mut overrides = derived_sizes()
+fn l70_open_options(resident: u64) -> Result[OpenPlan, Error] {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(resident)
-    Ok(sized_with(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing"))
+    Ok(bind_settings(Directory, 2147483648, overrides) ?=> |_| Missing("tiered test sizing"))
 }
 
 @test
 fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let floor = 182375272u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
@@ -47,13 +47,13 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     if below.cache_bytes != 0 {
         fail("L70: one byte below the floor no Tiered plan is feasible")
     }
-    let Error(Missing(what)) = open(tasks, d, c, r, below) else {
+    let Error(Missing(what)) = open_funded(tasks, d, c, r, below) else {
         fail("L70: an unfunded open of a Tiered catalog is refused")
     }
     if what != "cache_bytes" {
         fail("L70: an unfunded open of a Tiered catalog is Missing(cache_bytes)")
     }
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let recovered = accounts(reopened)
     if recovered.tiered != 258 || recovered.logical != memory_bytes + 258 {
         fail("L70: the reopened logical account includes the Tiered total")
@@ -80,7 +80,7 @@ fn test_l70_tiered_open_at_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let floor = 182375272u64
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
@@ -134,7 +134,7 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     pages.set_next_node(mut db.holders, draw - 1)
     let _ = checkpoint(mut db)?
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if accounts(reopened).tiered != 258 {
         fail("L68: the cut publishes the Tiered account of the three rows")
     }
@@ -153,7 +153,7 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
 
 // Rows 1→10, 3→30 and 5→50 in a Tiered table whose root is Cold on disk.
 fn l68_cold_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let Committed(_) = run(mut db, None, copy_env(rows), fn(mut tx: Tx, handle: Table[u64, u32]) ->
@@ -212,14 +212,14 @@ fn test_l68_served_write_to_cold_tiered(d: Dir, c: Clock, r: Random, tasks: Task
     Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut cold, 3u64, 33u32, Some(1u64))?
     if accounts(cold).tiered != 172 {
         fail("L68: the served delete charges the live Tiered account")
     }
     let _ = checkpoint(mut cold)?
     close(take cold)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut reopened)? != (None, Some(33u32), Some(50u32)) {
         fail("L68: the served put and delete survive the cut and reopen")
     }
@@ -238,7 +238,7 @@ fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, ta
     Result[(), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut db = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut db, 3u64, 31u32, None)?
     let installed = manifest.pack_next(disk_state(db).packs)
     match disk_cut_state(mut db, NoHolderChange, scoped fn(mut raw: Bytes,
@@ -259,13 +259,13 @@ fn test_l68_refused_cut_keeps_acknowledged_write(d: Dir, c: Clock, r: Random, ta
         fail("L68: the refused cut wrote its class-3 pack before the rename")
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut reopened)? != (Some(10u32), Some(31u32), Some(50u32)) {
         fail("L68: the acknowledged put reopens from the overlay")
     }
     let _ = checkpoint(mut reopened)?
     close(take reopened)?
-    let mut published = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut published = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut published)? != (Some(10u32), Some(31u32), Some(50u32)) {
         fail("L68: the next cut publishes the acknowledged put")
     }
@@ -281,10 +281,10 @@ fn test_l68_fold_cut_publishes_replayed_writes(d: Dir, c: Clock, r: Random, task
     (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut cold, 3u64, 33u32, Some(1u64))?
     close(take cold)?
-    let mut replayed = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut replayed = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if accounts(replayed).tiered != 172 {
         fail("L68: replay charges the journaled delete from its prior")
     }
@@ -297,7 +297,7 @@ fn test_l68_fold_cut_publishes_replayed_writes(d: Dir, c: Clock, r: Random, task
         fail("L68: the fold cut settles the live Tiered account")
     }
     close(take replayed)?
-    let mut reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut reopened)? != (None, Some(33u32), Some(55u32)) {
         fail("L68: the fold cut publishes the replayed and the rerun writes")
     }
@@ -317,7 +317,7 @@ fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks:
     (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut cold, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let leaf = l69_cold_root(cold, rows.id)?
     let laid = l69_pack_live(cold, leaf.pack)
@@ -331,13 +331,13 @@ fn test_l68_fold_cut_publishes_emptied_table(d: Dir, c: Clock, r: Random, tasks:
         fail("L68: the served deletes commit")
     }
     close(take cold)?
-    let mut replayed = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut replayed = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if l68_read_rows(mut replayed)? != (None, None, None) || accounts(replayed).tiered != 0 {
         fail("L68: the overlay reads the emptied table")
     }
     let _ = checkpoint(mut replayed)?
     close(take replayed)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if accounts(reopened).tiered != 0 || l69_pack_live(reopened, leaf.pack) != laid - int.widen(
         leaf.len) {
         fail("L68: the fold cut files the emptied table's Cold leaf dead")
@@ -360,7 +360,7 @@ fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tas
     Error] waits {
     let floor = 182375272u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
-    let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let (leaf, _) = l87_first_leaf(d, cold, events.binding.id)?
     let Committed(_) = run(mut cold, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[
         Bytes]) -> Result[(), Error] {
@@ -374,7 +374,7 @@ fn test_f3_corrupt_fold_refuses_the_call(d: Dir, c: Clock, r: Random, tasks: Tas
     let flipped = leaf.offset + 16 + int.widen(leaf.len) - 1
     raw[flipped] = raw[flipped] ^ 1u8
     failure_result_from_rep(manifest.disk_write_synced(d, name, raw))?
-    let mut replayed = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut replayed = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let attempt = run(mut replayed, Some(100000), copy_env(events), fn(mut tx: Tx, log: Log[
         Bytes]) -> Result[(), Error] {
         let _ = append(mut tx, log, b"after")?
@@ -406,18 +406,18 @@ fn test_l68_fold_cut_counts_pinned_cold_root(d: Dir, c: Clock, r: Random, tasks:
     (), Error] waits {
     let floor = 182375272u64
     l68_cold_rows(d, c, r, tasks, floor)?
-    let mut cold = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let held = snapshot(cold)
     let _ = pin(mut cold, string.from("before"), held)?
     l68_write_rows(mut cold, 3u64, 30u32, Some(1u64))?
     close(take cold)?
-    let mut replayed = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let mut replayed = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = checkpoint(mut replayed)?
     if accounts(replayed).tiered != 430 {
         fail("L68: the fold cut counts the pinned leaf and the folded leaf")
     }
     close(take replayed)?
-    let reopened = open(tasks, d, c, r, l70_open_options(floor)?)?
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if accounts(reopened).tiered != 430 {
         fail("L68: the published account_tiered covers the pin's rows")
     }
@@ -450,7 +450,7 @@ fn test_l66_directory_follower_erased_pack(d: Dir, c: Clock, r: Random, tasks: T
     Error] waits {
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
-    let plan = result.unwrap(follower_plan(Directory, options))
+    let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     {
@@ -486,7 +486,7 @@ fn test_l66_directory_follower_paused_pack_open(d: Dir, c: Clock, r: Random, tas
     Result[(), Error] waits {
     let options = directory_cold_follower_options()?
     let rows = follower_cold_fixture(d, c, r, tasks, options, b"A")?
-    let plan = result.unwrap(follower_plan(Directory, options))
+    let plan = result.unwrap(follower_plan_funded(Directory, options))
     let service = follower_law_service(tasks, plan, 2)?
     let mut ids = followers()
     let pack = {
@@ -506,7 +506,7 @@ fn test_l66_directory_follower_paused_pack_open(d: Dir, c: Clock, r: Random, tas
             log_authority(proxy), c, None)?
         let old = snapshot_follower(mirror, follower_main(mirror))?
         let g = directory_generation(d)?
-        let mut writing = open(tasks, d, c, r, options)?
+        let mut writing = open_funded(tasks, d, c, r, options)?
         l96_put_bytes(mut writing, rows, 8, b"B")?
         let _ = checkpoint(mut writing)?
         close(take writing)?

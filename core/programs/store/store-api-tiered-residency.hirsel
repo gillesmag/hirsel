@@ -46,15 +46,16 @@ fn admit_tiered_plan(db: Db) -> Result[(), Error] {
         let requested = int.saturating_add(tiered_plan_reserve(o), 64 * history.MIB)
         return Error(Full(Resident(Capacity(requested: requested, available: o.resident_limit))))
     }
-    failure_result_from_rep(catalog.over_ceiling(db.accounting.resident, tiered_memory_room(o)))
+    failure_result_from_rep(catalog.over_ceiling(db.accounting.resident, txn.resident_with_credit(
+        tiered_memory_room(o), db.call_streams.keyed_credit)))
 }
 
 // C + K + D + P: what the Tiered plan reserves inside `resident_limit`.
-fn tiered_plan_reserve(o: Options) -> u64 {
+fn tiered_plan_reserve(o: OpenPlan) -> u64 {
     writer_pager_reserve(Some(writer_pager_funding(o)), o.dirty_bytes)
 }
 
-fn writer_pager_funding(o: Options) -> pager.TieredPagerFunding {
+fn writer_pager_funding(o: OpenPlan) -> pager.TieredPagerFunding {
     pager.TieredPagerFunding(cache_bytes: o.cache_bytes, writer_pin_bytes: o.writer_pin_bytes,
         pager_task_bytes: o.pager_task_bytes, cut_pins: true)
 }
@@ -68,8 +69,8 @@ fn writer_pager_reserve(plan: Option[pager.TieredPagerFunding], dirty: u64) -> u
 }
 
 // The Memory rows' room under the Tiered plan (§1.1, v2.76).
-fn tiered_memory_room(o: Options) -> u64 {
-    int.saturating_sub(o.resident_limit, tiered_plan_reserve(o))
+fn tiered_memory_room(o: OpenPlan) -> u64 {
+    txn.memory_row_allowance(o.resident_limit, tiered_plan_reserve(o))
 }
 
 fn start_residency_pager(mut db: Db) -> Result[(), Error] {

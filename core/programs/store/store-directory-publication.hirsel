@@ -184,7 +184,12 @@ fn open_heads(mut db: Db, take state: pages.State) -> Result[(), Error] {
     let mut heads: List[pages.Head] = list.new()
     let mut names: Map[String, u32] = map.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut heads, list.len(tips))))?
-    failure_result_from_rep(types.capacity(map.try_reserve(mut names, list.capacity(heads) - 1)))?
+    // Main has no name-index entry. The first fork prepares the name index
+    // with its head slots before publication.
+    if list.len(tips) > 1 {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut names, list.capacity(heads) -
+            1)))?
+    }
     let registry = option.unwrap(pages.registry_increment(list.capacity(heads)))
     let mut funding = registry
     for tip in tips {

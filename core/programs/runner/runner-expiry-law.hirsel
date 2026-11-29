@@ -141,7 +141,8 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
 fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits) ->
     bool waits {
     let (c, hand) = provide.clock(0u64, 1000u64)
-    let db = store.memory(c, r, result.unwrap(store.sized(Directory, 2147483648u64)))
+    let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
+        store.default_settings())))
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64))
     let credential = ingress.credential(r)

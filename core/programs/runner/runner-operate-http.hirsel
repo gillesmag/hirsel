@@ -13,7 +13,7 @@ pub type HttpTriggers[G: send, H: shareable + inert + send, S: send]: send {
 
 pub type HttpPlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     backing: Backing,
-    options: store.Options,
+    options: store.Opening,
     selection: Selection,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],

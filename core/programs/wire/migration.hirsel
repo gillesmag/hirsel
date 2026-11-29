@@ -29,7 +29,7 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
 }
 
 fn seed(d: Dir, c: Clock, random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
-    let options = result.unwrap(store.sized(Directory, 2147483648u64))
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = store.open(tasks, d, c, random, options)?
     let handles = store.bind_declaration(mut db, Migrate, seeded_schema)?
     let saved = store.run(mut db, None, handles.rows, fn(mut tx, t) -> Result[(), store.Error] {
@@ -52,7 +52,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(candidate_schema),
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let configured: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(backing: Disk(d),
-            sizes: store.derived_sizes(), selection: runner.launch_selection(a) ?=> Usage,
+            sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
             place: code.describe(place), n_place: 1048576u64, on_migrate: None,
             schema: code.describe(candidate_schema), session: runner.wire_defaults(65536u64),
             max_sessions: 2u64, proxies: list.new(), n_publisher: 8388608u64, listen: Tcp(Addr(

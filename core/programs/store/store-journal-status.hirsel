@@ -313,7 +313,7 @@ fn journal_poll_groups(mut db: Db) -> Result[u64, Error] {
     Ok(groups)
 }
 
-fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
+fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
     cadence_spec: journal.JournalCadence) -> Result[Db, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
@@ -324,7 +324,7 @@ fn open_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, options: Options,
     open_started(tasks, d, c, r, options, cadence_spec, take session, None)
 }
 
-fn check_open_journal_floor(options: Options, frame: u64) -> Result[(), Error] {
+fn check_open_journal_floor(options: OpenPlan, frame: u64) -> Result[(), Error] {
     if let Some(problem) = types.journal_floor(options.checkpoint_bytes, options.journal_limit,
         frame) {
         return Error(Full(Journal(problem)))
@@ -332,8 +332,20 @@ fn check_open_journal_floor(options: Options, frame: u64) -> Result[(), Error] {
     Ok(())
 }
 
-fn check_recorded_open_limits(options: Options, found: types.LimitsRep) -> Result[(), Error] {
-    failure_result_from_rep(types.check_limits(optional_limits_to_rep(options.limits), found))?
+fn check_genesis_choice(limits: Option[StoreLimits], quota: Option[u64], found: types.LimitsRep,
+    streams_max: u64) -> Result[(), Error] {
+    failure_result_from_rep(types.check_limits(optional_limits_to_rep(limits), found))?
+    if let Some(wanted) = quota {
+        if wanted != streams_max {
+            return Error(Changed("streams_max"))
+        }
+    }
+    Ok(())
+}
+
+fn check_recorded_open_limits(options: OpenPlan, found: types.LimitsRep, streams_max: u64) ->
+    Result[(), Error] {
+    check_genesis_choice(options.limits, options.streams_max, found, streams_max)?
     check_open_journal_floor(options, found.frame)
 }
 

@@ -392,7 +392,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
     let directory = disk_test_directory(d)
     let scratch = disk_test_directory(d)
     let options = disk_crash_options("install")
-    let mut db = deploy_result(open(tasks, directory, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
     let mut staging = deploy_result(install_old(db))?
     let description = install_fixture_bytes(32u64, 65u8)
     deploy_result(stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(),
@@ -475,7 +475,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         // first round ships it and rebases the kept delta past it.
         let _ = deploy_result(index_build_step(mut db, 2))?
     }
-    let mut source = open_export(exported.dir, c, attempt, options)?
+    let mut source = open_export_funded(exported.dir, c, attempt, options)?
     let (take initial_staged, by_v, by_id) = deploy_result(lcu_stage_case(source, tasks, unique,
         untouched))?
     let mut staged = take initial_staged
@@ -532,7 +532,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
                     fail("L-IX catch-up: a small tail catches up")
                 }
                 exported = export_copy(take job)?
-                source = open_export(exported.dir, c, attempt, options)?
+                source = open_export_funded(exported.dir, c, attempt, options)?
                 let (take renewed, _, _) = deploy_result(lcu_stage_case(source, tasks, unique,
                     untouched))?
                 staged = take renewed
@@ -564,7 +564,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
             fail("L-IX catch-up: a cut after the abort kept the import pin")
         }
         deploy_result(close(take db))?
-        let reopened = deploy_result(open(tasks, directory, c, r, options))?
+        let reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
         if !lcu_no_import_pin(reopened) {
             fail("L-IX catch-up: a reopen after the abort found the import pin")
         }
@@ -614,7 +614,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         }
         trust_opt_out("catchup/settled-leaf", mut db)
         deploy_result(close(take db))?
-        match open(tasks, directory, c, r, options) {
+        match open_funded(tasks, directory, c, r, options) {
             Error(Corrupt(Fault(file: file, offset: at, why: Checksum))) if file == name && at ==
                 leaf.offset => return Ok(()),
             _ => fail("L-IX catch-up: open's AP21 finds the damaged settled pack"),
@@ -637,7 +637,7 @@ fn lcu_case(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, rounds: String
         lcu_untouched_check(db, ix, by_v)?
     }
     deploy_result(close(take db))?
-    let reopened = deploy_result(open(tasks, directory, c, r, options))?
+    let reopened = deploy_result(open_funded(tasks, directory, c, r, options))?
     lcu_check(reopened, if untouched {
         lcu_untouched_model()
     } else {
@@ -676,10 +676,10 @@ fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks
     let scratch = disk_test_directory(d)
     let options = lcu_crash_options()
     deploy_result(lcu_crash_init(directory, c, r, tasks))?
-    let mut db = deploy_result(open(tasks, directory, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, options))?
     let attempt = install_fixture_bytes(16u64, 7u8)
     let (exported, _) = crash_install_prepared(mut db, scratch, c, tasks, attempt)?
-    let mut source = open_export(exported, c, attempt, options)?
+    let mut source = open_export_funded(exported, c, attempt, options)?
     let (take plan, _, _) = deploy_result(lcu_stage(source, tasks, false))?
     let mut staged = take plan
     let _ = lcu_ship(mut db, mut source, staged, exported)?
@@ -740,7 +740,7 @@ const LCU_CRASH_ROUNDS: String = "scs"
 
 // The install scenario's options with packs large enough that 4000 rows make
 // hundreds of cuts, not thousands.
-fn lcu_crash_options() -> Options {
+fn lcu_crash_options() -> OpenPlan {
     let mut options = disk_crash_options("install")
     options.pack_bytes = 65536
     options
@@ -768,7 +768,7 @@ fn lcu_crash_model() -> List[Option[u64]] {
 }
 
 fn lcu_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, lcu_crash_options())?
+    let mut db = open_funded(tasks, d, c, r, lcu_crash_options())?
     let mut staging = install_old(db)?
     let description = install_fixture_bytes(32u64, 65u8)
     stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(), description)?
@@ -800,7 +800,7 @@ fn lcu_crash_run(mut db: Db, d: Dir, c: Clock, tasks: Tasks) -> Result[(), Deplo
     }
     let attempt = install_fixture_bytes(16u64, 7u8)
     let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let mut source = open_export(scratch, c, attempt, lcu_crash_options())?
+    let mut source = open_export_funded(scratch, c, attempt, lcu_crash_options())?
     let (take initial_staged, _, _) = deploy_result(lcu_stage(source, tasks, false))?
     let mut staged = take initial_staged
     let digest = lcu_ship(mut db, mut source, staged, scratch)?
@@ -818,7 +818,7 @@ fn lcu_crash_run(mut db: Db, d: Dir, c: Clock, tasks: Tasks) -> Result[(), Deplo
 }
 
 fn lcu_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open(tasks, d, c, r, lcu_crash_options())?
+    let mut db = open_funded(tasks, d, c, r, lcu_crash_options())?
     match lcu_crash_run(mut db, d, c, tasks) {
         Ok(()) => (),
         Error(Store(take problem)) => return Error(take problem),
@@ -888,7 +888,7 @@ fn lcu_crash_state(mut db: Db) -> Result[Option[u32], Error] waits {
 
 fn lcu_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
     Error] waits {
-    let mut db = open(tasks, d, c, r, lcu_crash_options())?
+    let mut db = open_funded(tasks, d, c, r, lcu_crash_options())?
     let installed = lcu_crash_state(mut db)?
     trust_store(mut db)?
     if required_new && installed == None {
@@ -899,7 +899,7 @@ fn lcu_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool)
         return Ok(false)
     }
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, lcu_crash_options())?
+    let mut reopened = open_funded(tasks, d, c, r, lcu_crash_options())?
     if lcu_crash_state(mut reopened)? != installed || !lcu_no_import_pin(reopened) {
         return Ok(false)
     }

@@ -262,9 +262,9 @@ fn random_residency_round_trip(mut db: Db, rows: Table[u64, Bytes], model: Rando
 // L69's two tables: `rows`, a Tiered table of RANDOM_ROWS rows emitted Cold
 // into one pack as compact_cold_table_of builds it, and `marks`, a Memory
 // table of MARK_ROWS rows. Both are declared before `rows` turns Tiered.
-fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Options) -> Result[(Table[u64,
+fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -> Result[(Table[u64,
     Bytes], Table[u64, Bytes]), Error] waits {
-    let mut db = open(tasks, d, c, r, clone(options))?
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
     let (take rows, take marks) = law_pair(mut db, "rows", std.codec.key_u64(),
         std.codec.of_bytes(), "marks", std.codec.key_u64(), std.codec.of_bytes())?
     let fixture: (Table[u64, Bytes], Table[u64, Bytes]) = (clone(rows), clone(marks))
@@ -575,7 +575,7 @@ fn random_refused_cut(mut db: Db) -> Result[Bytes, Error] waits {
 }
 
 fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, renamed: bool,
-    options: Options) -> Result[Db, Error] waits {
+    options: OpenPlan) -> Result[Db, Error] waits {
     let mut crashing = take db
     let sealed = random_refused_cut(mut crashing)?
     close(take crashing)?
@@ -584,7 +584,7 @@ fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, renamed:
     } else {
         "MANIFEST.tmp"
     }, sealed))?
-    let reopened = open(tasks, d, c, r, options)?
+    let reopened = open_funded(tasks, d, c, r, options)?
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("L69 random: open removes an unpublished MANIFEST.tmp")
     }
@@ -595,7 +595,7 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
     Table[u64, Bytes]), swarm: StoreSwarm) -> Result[(), Error] waits {
     let (take rows, take marks) = take tables
     let options = view swarm.options
-    let mut db = open(tasks, d, c, r, clone(options))?
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
     if swarm.faults.corrupt != 0 || swarm.faults.misdirect != 0 || swarm.faults.lost_write != 0 {
         trust_opt_out("L69/seeded-write", mut db)
     }
@@ -916,7 +916,7 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
     let _ = checkpoint(mut db)?
     random_check(d, db, rows, Some(clone(marks)), model)?
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, options)?
+    let mut reopened = open_funded(tasks, d, c, r, options)?
     let _ = checkpoint(mut reopened)?
     random_check(d, reopened, rows, Some(clone(marks)), model)?
     trust_store(mut reopened)?
@@ -958,7 +958,7 @@ fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks
     let rows = compact_cold_table_of(d, c, r, tasks, floor, RANDOM_ROWS, RANDOM_WIDTH)?
     let mut options = compact_crash_options(floor)?
     options.probe_budget = 4
-    let mut db = open(tasks, d, c, r, clone(options))?
+    let mut db = open_funded(tasks, d, c, r, clone(options))?
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let s = snapshot(db)
     let mut cuts = 0u64
@@ -985,7 +985,7 @@ fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks
     let _ = checkpoint(mut db)?
     random_check(d, db, rows, None, model)?
     close(take db)?
-    let mut reopened = open(tasks, d, c, r, options)?
+    let mut reopened = open_funded(tasks, d, c, r, options)?
     let _ = checkpoint(mut reopened)?
     random_check(d, reopened, rows, None, model)?
     close(take reopened)

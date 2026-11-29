@@ -261,7 +261,7 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: std.object.Client,
 // every other ATTACH refuses before any write. `workspace.witness` holds
 // step 1's head bytes on entry.
 fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_stream.SlotLink,
-    r: Random, holder: StoreId, options: Options, requested_levels: List[String],
+    r: Random, holder: StoreId, options: BucketChoice, requested_levels: List[String],
     authority_kind: u8, cleanup_ms: u64, mut workspace: history.HistoryBuffers,
     prepare_writer: scoped fn(StoreId, u64, bool, std.object.Client, pager.JournalReplay) -> Result[
     T, Error]) -> (history.ObjectPackRead, Result[(history.HistoryRegister, pager.JournalReplay, T,
@@ -272,7 +272,7 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
         Ok(take ready) => take ready,
         Error(take problem) => return (take read_source, Error(take problem)),
     }
-    let mut opening = match disk_allocation(scoped fn() -> Result[Options, Error] {
+    let mut opening = match disk_allocation(scoped fn() -> Result[BucketChoice, Error] {
         Ok(clone(options))
     }) {
         Ok(take copied) => take copied,
@@ -488,7 +488,7 @@ type StreamClaimPreflight[T] = ClaimTryAgain | ClaimFinished((history.HistoryReg
 
 // Authorize and recover the settled and live prefixes before issuing any Hold.
 fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: host_stream.SlotLink,
-    mut side: host_stream.ClaimStream, holder: StoreId, mut options: Options,
+    mut side: host_stream.ClaimStream, holder: StoreId, mut options: BucketChoice,
     requested_levels: List[String], authority_kind: u8, mut workspace: history.HistoryBuffers,
     prepare_writer: scoped fn(StoreId, u64, bool, std.object.Client, pager.JournalReplay) -> Result[
     T, Error]) -> Result[StreamClaimPreflight[T], Error] waits {
@@ -519,7 +519,7 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
             return Ok(ClaimTryAgain)
         }
         let replay = take loaded_settled
-        check_recorded_open_limits(options, replay.limits)?
+        check_bucket_choice(options, replay.limits, replay.streams_max)?
         if let None = side.granted {
             let grant = failure_result_from_rep(host_stream.slot_attach(mut link, store, epoch + 1,
                 place_prefix, replay.limits))?
@@ -578,7 +578,7 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
         return Ok(ClaimTryAgain)
     }
     let mut replay = take loaded_settled
-    check_recorded_open_limits(options, replay.limits)?
+    check_bucket_choice(options, replay.limits, replay.streams_max)?
     let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
     let mut no_hold = false
     let domain: core.Cell[u64] = cell.new(cell.get(read_source.direct_floor))

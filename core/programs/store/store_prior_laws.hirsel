@@ -72,8 +72,8 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         return Error(Missing("recorded call wire vectors"))
     }
     let dir = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, dir, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let baseline = db.accounting.resident
     let start = file_end(db)
@@ -138,7 +138,7 @@ fn journal_test_table_priors(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         return Error(Missing("version sequence"))
     }
     close(take db)?
-    let reopened = open(tasks, dir, c, r, options)?
+    let reopened = open_funded(tasks, dir, c, r, options)?
     if reopened.accounting.resident != baseline || page_row_count(pages.holder_heads(
         reopened.holders)[0].roots.collections) != 0 || pages.holder_heads(
         reopened.holders)[0].head != removed_info.id.version {
@@ -160,7 +160,7 @@ fn covering_prior_value(k: u64, v: u32) -> Result[u32, Capacity] {
 fn covering_prior_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = journal_crash_options()
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let mut declaring = declare(db, Migrate)?
     let mut declared = declare_table(mut declaring, "rows", std.codec.key_u64(),
         std.codec.of_u32())?
@@ -197,7 +197,7 @@ fn covering_prior_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let expected = db.accounting.resident
     close(take db)?
-    let recovered = open(tasks, directory, c, r, options)?
+    let recovered = open_funded(tasks, directory, c, r, options)?
     if recovered.accounting.resident != expected {
         return Error(Missing("covering prior replay charge"))
     }
@@ -206,8 +206,8 @@ fn covering_prior_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
 
 fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
-    let options = result.unwrap(sized(Directory, 2147483648u64))
-    let mut db = open(tasks, directory, c, r, options)?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut db, "big", std.codec.key_u64(), std.codec.of_bytes())?
     let baseline = db.accounting.resident
     let logical = failure_result_from_rep(catalog.logical_key(1, types.key_word(7)))?
@@ -230,7 +230,7 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let receipt = checkpoint(mut db)?
     durable(mut db, receipt)?
     close(take db)?
-    let mut reopened = open(tasks, directory, c, r, options)?
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
     if reopened.accounting.resident != baseline + 12582990 {
         return Error(Missing("12 MiB prior seed charge"))
     }
@@ -272,7 +272,7 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
         _ => return Error(Missing("prior above wire ceiling")),
     }
     close(take reopened)?
-    let replayed = open(tasks, directory, c, r, options)?
+    let replayed = open_funded(tasks, directory, c, r, options)?
     if replayed.accounting.resident != baseline || page_row_count(pages.holder_heads(
         replayed.holders)[0].roots.collections) != 0 {
         return Error(Missing("12 MiB delete replay"))
@@ -327,7 +327,7 @@ fn retained_fixture_write(mut db: Db, k: u64, v: u64) -> Result[(), Error] waits
 fn retained_replay_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let mut options = journal_crash_options()
-    let mut db = open(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, options)?
     let _ = law_table(mut db, "warm", std.codec.key_u64(), std.codec.of_u32())?
     let baseline = db.accounting.resident
     retained_fixture_write(mut db, 1, 1)?
@@ -341,7 +341,7 @@ fn retained_replay_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     close(take db)?
     // Key 1, pinned 2:A and head 2:B are three distinct 86-byte versions.
     options.resident_limit = baseline + 258
-    let mut writer = open(tasks, directory, c, r, options)?
+    let mut writer = open_funded(tasks, directory, c, r, options)?
     if writer.accounting.resident != baseline + 258 {
         return Error(Missing("retained fixture baseline"))
     }
@@ -350,7 +350,7 @@ fn retained_replay_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
         return Error(Missing("retained live settle"))
     }
     close(take writer)?
-    let mut replayed = open(tasks, directory, c, r, options)?
+    let mut replayed = open_funded(tasks, directory, c, r, options)?
     if replayed.accounting.resident != baseline + 172 {
         return Error(Missing("retained replay settle"))
     }
@@ -1018,14 +1018,14 @@ fn read_only_replay_step_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let options = journal_crash_options()
     // One fifth of the 12,130,750 steps on 11bafba2 with this journal.
     let tested = bound steps 2426150 {
-        open_read_only(directory, c, journal_crash_options())
+        open_read_only_funded(directory, c, journal_crash_options())
     }
     let Ok(capture_result) = tested else {
         return Error(Missing("read-only capture exceeded 2,426,150 steps"))
     }
     let captured = capture_result?
     close(take writer)?
-    let mut eager = open(tasks, directory, c, r, options)?
+    let mut eager = open_funded(tasks, directory, c, r, options)?
     let read_table = read_only_table(captured, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let eager_table = table(mut eager, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let held = read_only_snapshot(captured)

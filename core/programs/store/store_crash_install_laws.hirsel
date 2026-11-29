@@ -58,7 +58,7 @@ fn test_crash_install_expired_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks)
     DeployError] waits {
     let directory = disk_test_directory(d)
     deploy_result(crash_install_init(directory, c, r, tasks))?
-    let mut db = deploy_result(open(tasks, directory, c, r, disk_crash_options("install")))?
+    let mut db = deploy_result(open_funded(tasks, directory, c, r, disk_crash_options("install")))?
     let attempt = install_fixture_bytes(16, 7)
     let (scratch, base) = crash_install_prepared(mut db, directory, c, tasks, attempt)?
     let digest = crash_import(mut db, scratch, c, tasks, attempt, 66, 16781392)?
@@ -117,7 +117,7 @@ fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     DeployError] waits {
     let options = deploy_result(f4_tiered_options())?
     deploy_result(crash_install_init_with(d, c, r, tasks, options))?
-    let mut db = deploy_result(open(tasks, d, c, r, options))?
+    let mut db = deploy_result(open_funded(tasks, d, c, r, options))?
     let seeded = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     deploy_result(set_residency(mut db, seeded.id, Tiered))?
     let _ = deploy_result(checkpoint(mut db))?
@@ -126,7 +126,7 @@ fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let digest = crash_import_with(mut db, scratch, c, tasks, attempt, 66u8, 16781392u64, options)?
     let _ = crash_apply(mut db, attempt, digest)?
     deploy_result(close(take db))?
-    let mut again = deploy_result(open(tasks, d, c, r, options))?
+    let mut again = deploy_result(open_funded(tasks, d, c, r, options))?
     let mut decl = deploy_result(declare(again, Open))?
     let by_v = deploy_result(l97_schema(mut decl))?
     let _ = deploy_result(seal(mut again, take decl))?

@@ -63,10 +63,10 @@ fn corpus_pattern(len: u64, seed: u8) -> Bytes {
 
 // `by_tag` is Tiered, so the store runs the pager: the Tiered open floor keeps
 // its plan inside the freeze and test runs' 256 MiB.
-fn corpus_dir_options(create: bool) -> Options {
-    let mut overrides = derived_sizes()
+fn corpus_dir_options(create: bool) -> OpenPlan {
+    let mut overrides = default_settings()
     overrides.resident_limit = Some(182375272u64)
-    let mut options = result.unwrap(sized_with(Directory, 2147483648u64, overrides))
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, overrides))
     options.pack_bytes = 4096u64
     options.create = create
     options
@@ -261,7 +261,7 @@ fn corpus_sort_strings(mut items: List[String]) {
 
 fn corpus_freeze_directory(dir_out: Dir, meta_out: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let mut db = open(tasks, dir_out, c, r, corpus_dir_options(true))?
+    let mut db = open_funded(tasks, dir_out, c, r, corpus_dir_options(true))?
     let schema = corpus_populate(mut db, true)?
     trust_store(mut db)?
     let dump = corpus_canonical_dump(mut db, schema)?
@@ -275,7 +275,7 @@ fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tas
     Result[(), Error] waits {
     let sim = bucket_law_sim(tasks, c, 10u64, None, list.new())
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1u64)?
-    let mut db = match open_authority(tasks, take authority, sim.time, r, bucket_law_options(
+    let mut db = match open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
         true)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
@@ -367,7 +367,7 @@ fn corpus_open_bucket(sim: BucketSim, r: Random, tasks: Tasks, bucket_objects: L
         }
     }
     let authority = bucket_law_authority(sim, tasks, "s3.test", 2u64)?
-    let db = open_authority(tasks, take authority, sim.time, r, bucket_law_options(
+    let db = open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     Ok(take db)
 }
@@ -384,7 +384,7 @@ fn corpus_verify_bucket(sim: BucketSim, r: Random, tasks: Tasks, bucket_objects:
     corpus_advance_and_recheck(mut bucket_db, bucket_schema)?
     close(take bucket_db)?
     let authority2 = bucket_law_authority(sim, tasks, "s3.test", 3u64)?
-    let mut bucket_reopened = match open_authority(tasks, take authority2, sim.time, r,
+    let mut bucket_reopened = match open_authority_funded(tasks, take authority2, sim.time, r,
         bucket_law_options(false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(take e),
@@ -404,7 +404,7 @@ fn corpus_open_directory(dir_copy: Dir, c: Clock, r: Random, tasks: Tasks, dir_f
         failure_result_from_rep(manifest.disk_write_synced(dir_copy, name, raw))?
     }
     failure_result_from_rep(manifest.disk_io(host.sync_dir(dir_copy)))?
-    open(tasks, dir_copy, c, r, corpus_dir_options(false))
+    open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))
 }
 
 @test
@@ -433,7 +433,7 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     corpus_advance_and_recheck(mut dir_db, dir_schema)?
     close(take dir_db)?
-    let mut dir_reopened = open(tasks, dir_copy, c, r, corpus_dir_options(false))?
+    let mut dir_reopened = open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))?
     let dir_re_schema = corpus_schema(mut dir_reopened, Open)?
     trust_store(mut dir_reopened)?
     if get(result.unwrap(reader(dir_reopened, READER_PIN_MIN)), snapshot(dir_reopened),
@@ -452,7 +452,7 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 
 fn law_seq_claim(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let first = bucket_law_authority(sim, tasks, "s3.test", 1)?
-    let mut db = open_authority(tasks, take first, sim.time, r, bucket_law_options(
+    let mut db = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
     law_stage_seq_pair(mut db)?
     if fence_level(db) != 2 {
@@ -460,7 +460,7 @@ fn law_seq_claim(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] w
     }
     close(take db)?
     let second = bucket_law_authority(sim, tasks, "s3.test", 2)?
-    let mut reopened = open_authority(tasks, take second, sim.time, r, bucket_law_options(
+    let mut reopened = open_authority_funded(tasks, take second, sim.time, r, bucket_law_options(
         false)) ?=> |Refusal(error: take problem, ..)| take problem
     let mut d = declare(reopened, Open)?
     let builder = declare_seq_table(mut d, "events", std.codec.of_u64())?
@@ -482,12 +482,12 @@ fn test_seq_format18_claim(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
 
 fn law_read_unfenced_corpus(take db: Db) -> Result[(), Error] waits {
     if fence_level(db) > 1 {
-        fail("ordinary format-18 corpus selected a sequence fence")
+        fail("ordinary format-19 corpus selected a sequence fence")
     }
     let rows = system_table(db, "items", std.codec.key_u64(), std.codec.of_bytes())?
     if get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1u64)? != Some(corpus_pattern(1500,
         17)) {
-        fail("ordinary format-18 corpus lost its blob row")
+        fail("ordinary format-19 corpus lost its blob row")
     }
     close(take db)
 }
