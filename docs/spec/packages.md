@@ -335,7 +335,7 @@ workspace as follows:
    single-package workspace.
 3. If M has a workspace record without a root package, it is a root and not a package. A command that
    needs one package (check, build, publish, run, test, inspect, replay, sdk, pack) is refused there.
-   `lock` and `fetch` act on the whole workspace.
+   `lock`, `fetch` and `vendor` act on the whole workspace.
 
 The lock is `hirsel.lock` in the workspace root's directory. Directories are compared by the
 identity of the directory opened (device and inode), never by the spelling of a path.
@@ -584,6 +584,22 @@ entry or none. Installing an undamaged entry already present writes nothing.
 On each open, verify the hash against the name and decode under §1. Treat a hash
 or decoding failure as damage. A fetch may replace it. A frozen request reports
 damage separately from absence.
+
+**Vendoring a locked workspace.** `hirsel vendor [DIR] --output STORE [--package-store CACHE]`
+uses frozen resolution for the whole workspace. All effective published roots must be present
+and undamaged in the input package store, and the derived lock must match `hirsel.lock`.
+The command requires no locator to be available, even when the store holds the last copy of a
+pin. It copies the verified `C` of each effective published root under its ordinary store name.
+Member and toolchain rows, displaced tested roots and unrelated cache entries contribute no files.
+
+`STORE` is relative to the workspace root. Its parent must exist inside the workspace.
+The command installs the complete store at an absent or empty directory and refuses a
+nonempty destination. It preserves the manifests, including locators, selections, aliases and
+authority ceilings, the lock, and the tested roots recorded in published content.
+Commit the store with the workspace. With the same toolchain, a fresh checkout can run
+`hirsel check DIR --frozen --package-store STORE` from the workspace root with an empty user
+cache. This reproduces the locked build offline. Current registry status requires the fresh
+verified replay specified in [registry §5](registry.md#5-client-selection-and-transport).
 
 ### Git sources
 
@@ -935,7 +951,7 @@ rows with different bytes, print only `  hirsel.lock is not in the form this hir
 **Who writes it.** Concurrent workspace edits serialize: if two adds succeed,
 both bindings survive. A refused add cannot discard the other edit. Every
 command that resolves a workspace (check, build, publish, run, test,
-inspect, replay, sdk, pack, fetch, lock and audit) derives the lock; `add` and `update` derive it from the manifests they commit (section 12). Without `--locked` or `--frozen`, a command
+inspect, replay, sdk, pack, fetch, vendor, lock and audit) derives the lock; `add` and `update` derive it from the manifests they commit (section 12). `vendor` always compares in frozen mode. In the default update mode, a command
 whose derived lock differs from the file writes the derived lock, through a temporary file and
 a rename, at its **commit point**. For every command but `pack` that is when resolution has
 succeeded, before the command's own work: a later compile error or failing test leaves the
@@ -1220,6 +1236,7 @@ manifest edit the user makes.
 |---|---|
 | `hirsel lock [DIR]` | resolves the workspace and writes the lock |
 | `hirsel fetch [DIR]` | resolves the workspace and fills the store with every published root of the closure, building nothing |
+| `hirsel vendor [DIR] --output STORE` | exports the effective published roots to a clean workspace-local package store (section 7) |
 | `hirsel pack [DIR] --output FILE` | makes the checked offline archive of the member at DIR (section 6) |
 | `hirsel registry publish [--workspace]` | see [registry publication](registry.md#5-client-selection-and-transport) |
 | `hirsel inspect DIR\|ARCHIVE.hpkg\|DEPENDENCY` | prints the selected package's public interface by default |
@@ -1462,6 +1479,8 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L40 | §6 | [Packing a checked, publishable member][package_command_laws] |
 | L41 | §11 | [Per-binding authority and witness paths][package_command_laws] |
 | L42 | §8 | [Frozen network and DNS isolation][test_run_namespace_native] |
+| L43 | §7 | [Fresh checkout checks offline across a displaced floor][laws_selection] |
+| L44 | §7 | [Exported store contains exactly the effective workspace roots][laws_selection] |
 
 [laws]: ../../crates/hirsel-cli/src/package_add/laws.rs
 [laws_git_add]: ../../crates/hirsel-cli/src/package_add/laws_git_add.rs

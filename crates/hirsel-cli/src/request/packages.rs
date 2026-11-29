@@ -19,22 +19,26 @@ pub(super) fn options(
     invocation: &mut Request<Opt>,
     command: &str,
 ) -> (Mode, Option<PathBuf>, Option<PathBuf>) {
-    let mut package_mode = Mode::default();
+    let mut package_mode = if command == "vendor" {
+        Mode::Frozen
+    } else {
+        Mode::default()
+    };
     let mut package_store = None;
-    let mut pack_out = None;
+    let mut package_out = None;
     for option in invocation.options.extract_if(.., |option| {
         matches!(option, Opt::Locked | Opt::Frozen | Opt::PackageStore(_))
-            || (command == "pack" && matches!(option, Opt::Output(_)))
+            || (matches!(command, "pack" | "vendor") && matches!(option, Opt::Output(_)))
     }) {
         match option {
             Opt::Locked if package_mode != Mode::Frozen => package_mode = Mode::Locked,
             Opt::Frozen => package_mode = Mode::Frozen,
             Opt::PackageStore(value) => package_store = Some(PathBuf::from(value)),
-            Opt::Output(value) => pack_out = Some(PathBuf::from(value)),
+            Opt::Output(value) => package_out = Some(PathBuf::from(value)),
             _ => {}
         }
     }
-    (package_mode, package_store, pack_out)
+    (package_mode, package_store, package_out)
 }
 
 pub(super) fn run(
@@ -114,9 +118,50 @@ pub(super) fn run(
         let workspace = Workspace::discover_for(dir, false)?
             .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
         let resolution = Resolution::resolve(workspace, store, frozen)?;
-        Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
+        let lock = Lock::compare(&resolution, mode)?;
+        if invocation.command.name == "vendor" {
+            vendor(
+                &resolution,
+                &output.ok_or("vendor requires --output STORE")?,
+            )?;
+        } else {
+            lock.commit(&resolution.workspace)?;
+        }
     }
     launch::conclude_with_remote(Outcome::Exit(0), remote.as_deref())
+}
+
+fn vendor(resolution: &Resolution, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let name = out
+        .file_name()
+        .ok_or("--output needs a workspace-relative directory name")?;
+    let parent = hirsel_pkg::package_files::walk(&resolution.workspace.root, out.parent().unwrap())
+        .and_then(|opened| opened.directory())
+        .map_err(|e| {
+            format!(
+                "--output {}: parent {}",
+                out.display(),
+                e.explain("workspace", "a directory")
+            )
+        })?;
+    let parent_path = hirsel_host_tools::fd_path(&parent)?;
+    let stage = tempfile::tempdir_in(&parent_path)?;
+    let store =
+        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::Frozen.transport());
+    // Frozen resolution captured exactly the published content reached after selections
+    // and member coalescing. The publisher's tested edges stay in those original bytes.
+    for (root, library) in &resolution.libraries {
+        store.install_entry(*root, &library.encoded)?;
+    }
+    std::fs::rename(stage.path(), parent_path.join(name)).map_err(|error| {
+        format!(
+            "--output {} requires an absent or empty directory: {error}",
+            out.display()
+        )
+    })?;
+    stage.keep();
+    std::fs::File::open(parent_path)?.sync_all()?;
+    Ok(())
 }
 
 pub(super) fn answer_check(

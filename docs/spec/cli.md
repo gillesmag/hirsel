@@ -194,8 +194,8 @@ A wait ends on install, failure, decision, ambiguity, deadline or local interrup
 
 ## Output paths
 
-Build, pack, and SDK generation accept `-o` or `--output`. Use a file
-path for `build` and `pack`, and a directory for `sdk ts`.
+Build, pack, vendor, and SDK generation accept `-o` or `--output`. Use a file
+path for `build` and `pack`, and a directory for `vendor` and `sdk ts`.
 
 ## Output kinds
 
@@ -604,6 +604,16 @@ in the verified release log before signing; `--generation` is a must-match pin. 
 distinct subject set in canonical JSON byte order. A current subject signs with `--key FILE` or with
 `--workload FILE --token-command FILE`, as for publish. The command verifies the committed release-log
 entry and prints its JSON receipt.
+
+## Vendoring a workspace
+
+`hirsel vendor [DIR] --output STORE [--package-store CACHE]` exports the locked workspace's
+effective published roots from the warm package store. `DIR` defaults to the current directory.
+`STORE` names an absent or empty directory relative to the workspace root. For example, run
+`hirsel vendor --output vendor` from that root and commit `vendor/`. In a fresh checkout,
+run `hirsel check --frozen --package-store vendor` from the same location, naming a member
+directory for a workspace with a virtual root. The snapshot preserves the build inputs.
+It does not establish current registry status. [Package store](packages.md#7-package-archives-fetching-and-the-store)
 
 ## Adding a dependency
 

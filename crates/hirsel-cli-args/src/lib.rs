@@ -143,6 +143,8 @@ commands! {
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
+    "vendor", "vendor [DIR] --output STORE [--package-store CACHE]", "Copy the locked workspace's published libraries into a repository-local store.";
+        Compiler(CompilerOption), One: PackageStore, Output, HELP;
     "add", "add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
         [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";

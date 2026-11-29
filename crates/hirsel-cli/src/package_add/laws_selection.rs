@@ -285,3 +285,165 @@ fn l18_changed_archive_names_the_bound_alias() {
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
     assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
 }
+
+#[test]
+fn l43_vendor_frozen_clone_and_exact_inventory() {
+    let law = PackageLaw::new();
+    let tested = floor_fixture("json", [1, 0, 0], "", super::PACKAGE_X_SOURCE, None);
+    let selected = floor_fixture("json", [1, 0, 1], "", PACKAGE_Y_SOURCE, None);
+    let wrap = floor_fixture(
+        "wrap",
+        [1, 0, 0],
+        "",
+        "pub fn value() -> u64 { json.version() }\n",
+        Some(("json", [1, 0, 0], PACKAGE_X)),
+    );
+    let wrap_root = fixture_root(&wrap);
+    let side = floor_fixture(
+        "side",
+        [1, 0, 0],
+        "",
+        "pub fn value() -> u64 { 8u64 }\n",
+        None,
+    );
+    let side_root = fixture_root(&side);
+    law.write(
+        "repo/hirsel.hcfg",
+        format!(
+            "pkg_v1.Workspace(members: [\"app\", \"other\"], {})\n",
+            select_row("json", 1, PACKAGE_Y)
+        ),
+    );
+    law.library(
+        "repo/app",
+        "fixture.test/app",
+        "1.0.0",
+        "pub fn value() -> u64 { wrap.value() + json.version() }\n",
+        &format!(
+            "dependencies: [{}, {}],",
+            exact_row("wrap", 1, &wrap_root),
+            exact_row("json", 1, PACKAGE_Y).replace("Archive(\"json.hpkg\")", "Store")
+        ),
+    );
+    law.library(
+        "repo/other",
+        "local/other",
+        "1.0.0",
+        "pub fn value() -> u64 { side.value() }\n",
+        &format!("dependencies: [{}],", exact_row("side", 1, &side_root)),
+    );
+    law.write("repo/app/wrap.hpkg", package_bundle(&[&wrap, &tested]));
+    law.write("repo/selected.hpkg", package_bundle(&[&selected]));
+    law.write("repo/other/side.hpkg", package_bundle(&[&side]));
+    PackageLaw::pass(law.run(&["lock", "repo"]));
+    for archive in ["app/wrap.hpkg", "selected.hpkg", "other/side.hpkg"] {
+        fs::remove_file(law.path("repo").join(archive)).unwrap();
+    }
+    PackageLaw::refuse(
+        law.run(&["pack", "repo/app", "--frozen", "-o", "app.hpkg"]),
+        &format!(
+            "pack: fixture.test/wrap@1 binds fixture.test/json@1 {PACKAGE_X} exactly, but this workspace builds it with {PACKAGE_Y}; republish fixture.test/wrap@1 against {PACKAGE_Y} or select {PACKAGE_X}"
+        ),
+    );
+    let inputs = [
+        "hirsel.hcfg",
+        "hirsel.lock",
+        "app/hirsel.hcfg",
+        "other/hirsel.hcfg",
+    ]
+    .map(|name| law.path("repo").join(name));
+    let before = inputs.each_ref().map(|path| fs::read(path).unwrap());
+    assert!(
+        std::str::from_utf8(&before[1])
+            .unwrap()
+            .contains(&format!("tested = [\"fixture.test/json@1 {PACKAGE_X}\"]"))
+    );
+    let vendor = || law.run(&["vendor", "repo/app", "-o", "vendor"]);
+    fs::remove_file(&inputs[1]).unwrap();
+    PackageLaw::refuse(
+        vendor(),
+        "hirsel.lock is missing under --frozen; run hirsel lock",
+    );
+    assert!(!law.path("repo/vendor").exists());
+    fs::write(&inputs[1], &before[1]).unwrap();
+    law.write("packages/unrelated", b"private cache data");
+    PackageLaw::pass(vendor());
+    assert_eq!(inputs.map(|path| fs::read(path).unwrap()), before);
+
+    // L44. Compare the entire exported store to the independent fixture bytes.
+    let expected = [
+        (&wrap_root[..], &wrap),
+        (PACKAGE_Y, &selected),
+        (&side_root, &side),
+    ]
+    .map(|(root, bytes)| (law.path(&package_entry("repo/vendor", root)), bytes.clone()))
+    .into_iter()
+    .collect::<std::collections::BTreeMap<_, _>>();
+    let mut actual = std::collections::BTreeMap::new();
+    for shard in fs::read_dir(law.path("repo/vendor")).unwrap() {
+        let shard = shard.unwrap();
+        assert!(shard.file_type().unwrap().is_dir());
+        assert!(
+            expected
+                .keys()
+                .any(|path| path.parent() == Some(&shard.path()))
+        );
+        for entry in fs::read_dir(shard.path()).unwrap() {
+            let entry = entry.unwrap();
+            assert!(entry.file_type().unwrap().is_file());
+            actual.insert(entry.path(), fs::read(entry.path()).unwrap());
+        }
+    }
+    assert_eq!(actual, expected);
+    // A dirty destination refuses without merging stores or deleting user files.
+    law.write("repo/vendor/keep", b"keep");
+    assert_eq!(law.run(&["vendor", "repo", "-o", "vendor"]).0, Some(2));
+    assert_eq!(fs::read(law.path("repo/vendor/keep")).unwrap(), b"keep");
+    fs::remove_file(law.path("repo/vendor/keep")).unwrap();
+
+    // Transfer a tagged Git tree, without requiring a configured commit author.
+    let git = |dir: &str, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(law.path(dir))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git("repo", &["init", "-q"]);
+    git("repo", &["add", "."]);
+    let tree = git("repo", &["write-tree"]);
+    git("repo", &["update-ref", "refs/tags/workspace", tree.trim()]);
+    let clone = PackageLaw::new();
+    git(
+        ".",
+        &[
+            "clone",
+            "--no-local",
+            "--no-checkout",
+            "repo",
+            clone.path("repo").to_str().unwrap(),
+        ],
+    );
+    git(
+        ".",
+        &[
+            "-C",
+            clone.path("repo").to_str().unwrap(),
+            "checkout",
+            "workspace",
+            "--",
+            ".",
+        ],
+    );
+    drop(law);
+    let request = clone.command(&["check", "repo/app", "--frozen"], "repo/vendor");
+    let mut offline =
+        crate::host::fixtures::offline_editor(std::path::Path::new(request.get_program()));
+    offline
+        .args(request.get_args())
+        .current_dir(clone.dir.path())
+        .envs(request.get_envs().map(|(key, value)| (key, value.unwrap())));
+    PackageLaw::pass(PackageLaw::output(offline));
+}

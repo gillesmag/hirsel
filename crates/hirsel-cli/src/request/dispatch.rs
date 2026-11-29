@@ -568,7 +568,7 @@ fn run_compiler(
     {
         return conclude(Outcome::Exit(operator_cli::replay(invocation)?));
     }
-    let (package_mode, package_store, pack_out) = packages::options(&mut invocation, command);
+    let (package_mode, package_store, package_out) = packages::options(&mut invocation, command);
     let transport = package_mode.transport();
     let mut remote_settings = crate::launch_settings::Assignments::default();
     for setting in invocation.options.extract_if(
@@ -615,8 +615,8 @@ fn run_compiler(
     let remote =
         hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
     let store = hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport);
-    if matches!(command, "lock" | "fetch" | "pack") {
-        return packages::run(invocation, store, package_mode, pack_out, remote);
+    if matches!(command, "lock" | "fetch" | "pack" | "vendor") {
+        return packages::run(invocation, store, package_mode, package_out, remote);
     }
     run_compiler_request(
         invocation,
