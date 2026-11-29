@@ -46,9 +46,6 @@ fn emit_adapter(
     {
         *name = symbol.to_owned();
     }
-    if let Some(activation) = export.activation {
-        symbols[activation.adapter.index()] = hirsel_mod::ACTIVATOR.to_owned();
-    }
     let obj = super::emit_unit(&export.module, || symbols, options, object_key, &instance)
         .map_err(|message| NativeStop::Emit {
             definition: export.path.clone(),
@@ -338,12 +335,13 @@ impl CheckProduct {
             .collect();
         let site_bytes =
             crate::native_entry::encode_module_sources(&sources).map_err(build_error)?;
-        let private = if decls.iter().any(|decl| decl.activation.is_some()) {
-            &[hirsel_mod::ACTIVATOR][..]
-        } else {
-            &[]
-        };
-        let image = link::link_private(header, &inputs, &roots, private, site_bytes)
+        let activator = decls.iter().find_map(|decl| {
+            let activation = decl.activation?;
+            Some(hirsel_core_ir::symbol(
+                decl.module.code_identity(activation.adapter),
+            ))
+        });
+        let image = link::link_private(header, &inputs, &roots, activator.as_deref(), site_bytes)
             .map_err(NativeStop::Module)?;
         let bytes = image.encode();
         hirsel_mod::Module::parse(&bytes)

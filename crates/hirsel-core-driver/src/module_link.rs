@@ -321,14 +321,14 @@ pub(crate) fn link(
     roots: &[Root<'_>],
     sites: Vec<u8>,
 ) -> Result<Image, String> {
-    link_private(header, objects, roots, &[], sites)
+    link_private(header, objects, roots, None, sites)
 }
 
 pub(super) fn link_private(
     header: Header,
     objects: &[&[u8]],
     roots: &[Root<'_>],
-    private: &[&str],
+    activator: Option<&str>,
     sites: Vec<u8>,
 ) -> Result<Image, String> {
     let arch = header.target.arch();
@@ -380,7 +380,8 @@ pub(super) fn link_private(
     // Keep the sections the roots reach.
     let mut pending = Vec::new();
     let mut entries = Vec::new();
-    for &name in private {
+    let mut activation = None;
+    if let Some(name) = activator {
         let &(object, symbol) = link
             .globals
             .get(name.as_bytes())
@@ -389,6 +390,7 @@ pub(super) fn link_private(
             return refuse(format_args!("private entry {name} is not code"));
         };
         pending.push(part);
+        activation = Some((object, symbol));
     }
     for root in roots {
         let Some(&(object, symbol)) = link.globals.get(root.symbol.as_bytes()) else {
@@ -745,6 +747,16 @@ pub(super) fn link_private(
     };
     offset32(image.text.len() as u64, "text")?;
     offset32(slots + image.data.len() as u64, "data")?;
+    if let Some((object, symbol)) = activation {
+        let (band, address) = link.place(link.resolve(object, symbol, 0)?)?;
+        let (size, name) = spans
+            .get_mut(&address)
+            .ok_or("activation has no function span")?;
+        if band != Band::Text || *size == 0 {
+            return refuse("activation has no executable text");
+        }
+        *name = hirsel_mod::ACTIVATOR;
+    }
     let mut free = 0;
     for (start, (size, name)) in spans {
         // Two names of one function keep its first.
