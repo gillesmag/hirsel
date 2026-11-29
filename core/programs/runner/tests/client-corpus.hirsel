@@ -261,7 +261,10 @@ fn corpus_digest_bytes_of(text: String) -> Bytes {
 }
 
 fn corpus_peer(c: Corpus, mut t: Tape, take name: String) -> CorpusPeer waits {
-    let cn = conn(c.d, 1u64)
+    corpus_open(mut t, take name, conn(c.d, 1u64))
+}
+
+fn corpus_open(mut t: Tape, take name: String, take cn: Conn) -> CorpusPeer {
     let mut line = string.from("{\"peer\":\"")
     string.push(mut line, name)
     string.push(mut line, "\",\"open\":true}")
@@ -431,6 +434,11 @@ fn corpus_fates(mut t: Tape, c: Corpus, outcomes: List[runner.Done], mut line: S
 // client must hold after it.
 fn corpus_down(mut t: Tape, c: Corpus, mut p: CorpusPeer) -> runner.Frame waits {
     let f = corpus_next(p)
+    corpus_deliver(mut t, c, mut p, take f)
+}
+
+fn corpus_deliver(mut t: Tape, c: Corpus, mut p: CorpusPeer, take f: runner.Frame) ->
+    runner.Frame waits {
     corpus_observe(mut t, c)
     let mut line = string.from("{\"peer\":\"")
     string.push(mut line, p.name)
@@ -652,7 +660,17 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
         }
     }
     want(deltas > 0u64 && deltas < 300u64, "stalled: the Reset replaces updates Runner dropped")
+    // Hold the outstanding reply at the transport while the client resubscribes.
+    // The publisher has then released the write before it computes the repair image.
+    let held_reply: Option[runner.Frame] = if list.len(t.owed) == 0u64 {
+        None
+    } else {
+        Some(corpus_next(a))
+    }
     corpus_subscribe_as(mut t, mut a, 2u32, k_everything(), Some(0u64))
+    if let Some(take received_reply) = take held_reply {
+        let _ = corpus_deliver(mut t, c, mut a, take received_reply)
+    }
     loop {
         let f = corpus_down(mut t, c, mut a)
         if list.len(t.owed) == 0u64 && list.len(a.subs) == 1u64 && corpus_agrees(t, c, a, 2u32) &&
@@ -703,12 +721,46 @@ fn case_positions(mut t: Tape, c: Corpus) -> () waits {
         "a stored position reused for new arguments, a refused position burned, or a frame version read as the commit version")
 }
 
+// Give the head one request, then two in a single group after the peer receives
+// the first reply. G1 coalesces releases already in the inbox, so socket writes
+// alone cannot choose which commit versions the client will see together.
+fn corpus_adjacent_head(take job: (Sender[runner.HeadInput], Receiver[runner.HeadInput], Receiver[
+    ()])) -> () waits {
+    let (take head, take inbox, take first_read) = take job
+    let mut count = 0u64
+    let mut pair: List[runner.Req] = list.new()
+    while let Ok(take message) = channel.receive(inbox) {
+        match take message {
+            RunRequests(take requests) if count < 3u64 => {
+                for take request in take requests {
+                    count += 1u64
+                    if count == 1u64 {
+                        result.unwrap(channel.send(head, RunRequest(take request)))
+                    } else {
+                        list.push(mut pair, take request)
+                    }
+                }
+                if count == 3u64 {
+                    result.unwrap(channel.receive(first_read))
+                    result.unwrap(channel.send(head, RunRequests(replace(mut pair, list.new()))))
+                }
+            },
+            take other => result.unwrap(channel.send(head, take other)),
+        }
+    }
+}
+
 // Bug: a client that settles neighbouring replies together and then reports one delivery
 // version for all of them, spends one durable write per reply, or reads a frame's version
 // as the commit version of each reply in it. Three writes sent together are the only
 // commits, so the Store's versions before and after name each one.
 fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
-    let mut a = corpus_peer(c, mut t, string.from("a"))
+    let (to, inbox) = calls_inbox()
+    let (first_read, received): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let proxy = task.spawn(c.d.tasks, bytes 65536u64, (channel.sender(c.d.head), take inbox,
+        take received), corpus_adjacent_head)
+    let mut a = corpus_open(mut t, string.from("a"), conn_at(c.d, to, 1u64))
+    drop(take to)
     corpus_observe(mut t, c)
     let base = store.version(latest.read(c.head))
     let before = corpus_snapshot_at(t, base)
@@ -718,6 +770,7 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     }
     want(corpus_batch_shape(corpus_down(mut t, c, mut a), base + 1u64, 0u64, 0u64, 1u64),
         "adjacent: the first reply arrives alone at its commit's version")
+    result.unwrap(channel.send(first_read, ()))
     want(corpus_batch_shape(corpus_down(mut t, c, mut a), base + 3u64, 0u64, 0u64, 2u64),
         "adjacent: one frame at the last commit carries the reply of the commit before it")
     let after = corpus_snapshot_at(t, base + 3u64)
@@ -731,6 +784,7 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
         }
     }
     corpus_lose(mut t, take a)
+    result.unwrap(task.join(take proxy))
     corpus_case_end(mut t, "adjacent_replies", "[\"delivery version\",\"settle before notify\"]",
         "neighbouring replies reported under one delivery version, or one durable write per reply")
 }
