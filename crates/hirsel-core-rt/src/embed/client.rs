@@ -272,8 +272,7 @@ impl ClientEngine {
             charge,
         });
         let frames = self.pump_calls_locked(st);
-        drop(sessions);
-        self.send_frames(session_id, frames);
+        self.send_frames(st, frames);
         HIRSEL_OK
     }
 
@@ -379,9 +378,8 @@ impl ClientEngine {
         } else {
             st.host_subs.insert(sub_id, wire_sub);
         }
-        drop(sessions);
         if let Some(f) = frame {
-            self.send_frames(session_id, vec![f]);
+            self.send_frames(st, vec![f]);
         }
         HIRSEL_OK
     }
@@ -413,6 +411,9 @@ impl ClientEngine {
             sub.image.release(&self.account);
             self.account.refund(sub.base_charge);
         }
+        if ready {
+            self.send_frames(st, vec![Frame::Unsubscribe(wire_sub)]);
+        }
         drop(sessions);
         let refunded = if is_room {
             self.delivery.cancel_queued_room(session_id, id)
@@ -421,9 +422,6 @@ impl ClientEngine {
         };
         if refunded > 0 {
             self.account.refund(refunded);
-        }
-        if ready {
-            self.send_frames(session_id, vec![Frame::Unsubscribe(wire_sub)]);
         }
         HIRSEL_OK
     }
@@ -479,9 +477,8 @@ impl ClientEngine {
         } else {
             None
         };
-        drop(sessions);
         if let Some(f) = frame {
-            self.send_frames(session_id, vec![f]);
+            self.send_frames(st, vec![f]);
         }
         HIRSEL_OK
     }
@@ -541,8 +538,7 @@ impl ClientEngine {
             u32::try_from(to).ok()
         };
         let frame = Frame::Send(wire_sub, target, msg_copy);
-        drop(sessions);
-        self.send_frames(session_id, vec![frame]);
+        self.send_frames(st, vec![frame]);
         HIRSEL_OK
     }
 }

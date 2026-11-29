@@ -20,31 +20,21 @@ impl ClientEngine {
     pub(crate) fn on_transport_event(&self, event: TransportEvent) -> bool {
         match event {
             TransportEvent::DialAccepted { session } => {
-                let hello = {
-                    let mut sessions = self.sessions.lock().unwrap();
-                    let Some(st) = sessions.get_mut(&session) else {
-                        return false;
-                    };
-                    let epoch = st.phase.epoch();
-                    let ctx = StepContext {
-                        wants: self.wants.len(),
-                        has_credential_source: false,
-                    };
-                    let tr = kernel::step(st.phase.clone(), Event::SocketOpen { epoch }, ctx);
-                    st.phase = tr.phase;
-                    if tr.actions.contains(&Action::SendHello) {
-                        st.demand = self.call_demand(st);
-                        Some(Frame::Hello(
-                            st.credential.clone(),
-                            self.wants.clone(),
-                            st.demand,
-                        ))
-                    } else {
-                        None
-                    }
+                let mut sessions = self.sessions.lock().unwrap();
+                let Some(st) = sessions.get_mut(&session) else {
+                    return false;
                 };
-                if let Some(frame) = hello {
-                    self.send_frames(session, vec![frame]);
+                let epoch = st.phase.epoch();
+                let ctx = StepContext {
+                    wants: self.wants.len(),
+                    has_credential_source: false,
+                };
+                let tr = kernel::step(st.phase.clone(), Event::SocketOpen { epoch }, ctx);
+                st.phase = tr.phase;
+                if tr.actions.contains(&Action::SendHello) {
+                    st.demand = self.call_demand(st);
+                    let hello = Frame::Hello(st.credential.clone(), self.wants.clone(), st.demand);
+                    self.send_frames(st, vec![hello]);
                 }
                 false
             }
@@ -106,18 +96,12 @@ impl ClientEngine {
                     },
                 }
             }
-        }
-
-        if let Some(t) = self.transport.lock().unwrap().as_ref() {
-            for raw in outbound_raw {
-                t.send_cmd(TransportCmd::SendBytes {
-                    session,
-                    bytes: raw,
-                });
+            if let Some(t) = self.transport.lock().unwrap().as_ref() {
+                for bytes in outbound_raw {
+                    t.send_cmd(TransportCmd::SendBytes { session, bytes });
+                }
             }
-        }
-        if !outbound_frames.is_empty() {
-            self.send_frames(session, outbound_frames);
+            self.send_frames(st, outbound_frames);
         }
         if let Some(code) = close_code {
             self.end_session_from_place(session, SessionEnd::ClosedByPlace(code));
@@ -825,7 +809,9 @@ impl ClientEngine {
         pause
     }
 
-    pub(super) fn send_frames(&self, session: u64, frames: Vec<Frame>) {
+    // Enqueue under the same session lock that assigned the frames their order.
+    // An outcome callback can submit the next Call while its Window is being sent.
+    pub(super) fn send_frames(&self, st: &SessionState, frames: Vec<Frame>) {
         if frames.is_empty() {
             return;
         }
@@ -836,7 +822,7 @@ impl ClientEngine {
             let payload = frame.encode();
             let ws_bytes = ws::encode_client_frame(ws::OP_BINARY, &payload);
             t.send_cmd(TransportCmd::SendBytes {
-                session,
+                session: st.session_id,
                 bytes: ws_bytes,
             });
         }

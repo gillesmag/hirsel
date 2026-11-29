@@ -83,12 +83,14 @@ enum MockMode {
     /// Welcome grants one call and 37 bytes; after two Ping round trips and a
     /// recorded head the grant rises to 38.
     ExactCallCredit,
+    OrderedCallCredit,
 }
 
 static MOCK_MODE: Mutex<MockMode> = Mutex::new(MockMode::Normal);
 static RELEASE_HELD_CALLS: AtomicBool = AtomicBool::new(false);
 static HELD_CALL_COUNT: AtomicUsize = AtomicUsize::new(0);
 static FOREIGN_CALL_ENTERED: AtomicBool = AtomicBool::new(false);
+static STALE_WINDOW: Mutex<Option<(u64, u64, u64, u64)>> = Mutex::new(None);
 static CREDIT_CALL_EARLY: AtomicBool = AtomicBool::new(false);
 static CREDIT_WANT_HEAD: AtomicUsize = AtomicUsize::new(0);
 static CREDIT_CALL_FRAME: AtomicUsize = AtomicUsize::new(0);
@@ -125,6 +127,18 @@ fn encode_server_ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(payload);
     out
+}
+
+fn next_item_credit(epoch: u64, arrived_calls: u64, arrived_bytes: u64, size: u64) -> Frame {
+    Frame::Credit(
+        epoch,
+        super::codec::CallCredit {
+            calls: arrived_calls + 1,
+            byte_count: arrived_bytes + size,
+            share_calls: 1,
+            share_bytes: size,
+        },
+    )
 }
 
 fn send_ws_bytes(unit: &mut UnitCtx, to: &Client, raw: &[u8]) {
@@ -212,6 +226,9 @@ unsafe extern "C" fn mock_place_entry(
 
     let mut version = 1u64;
     let exact = matches!(mode, MockMode::ExactCallCredit);
+    let ordered = matches!(mode, MockMode::OrderedCallCredit);
+    let mut arrived_calls = 0u64;
+    let mut arrived_bytes = 0u64;
     let mut raised = false;
     let mut pongs = 0u8;
     let dial_key = Arc::as_ptr(&dial_inbox.0) as usize;
@@ -423,8 +440,12 @@ unsafe extern "C" fn mock_place_entry(
                                 },
                                 epoch: 1,
                                 grant: super::codec::CallCredit {
-                                    calls: if exact { 1 } else { 5 },
-                                    byte_count: if exact { 37 } else { 262144 },
+                                    calls: if ordered || exact { 1 } else { 5 },
+                                    byte_count: match mode {
+                                        MockMode::OrderedCallCredit => 44,
+                                        MockMode::ExactCallCredit => 37,
+                                        _ => 262144,
+                                    },
                                     share_calls: 5,
                                     share_bytes: 262144,
                                 },
@@ -461,7 +482,35 @@ unsafe extern "C" fn mock_place_entry(
                         Frame::Window(_, want, _, _) if exact && want.head_bytes != 0 => {
                             CREDIT_WANT_HEAD.store(want.head_bytes as usize, Ordering::SeqCst);
                         }
+                        Frame::Window(epoch, want, calls, bytes) if ordered => {
+                            // RUNNER-SPEC 3.1. Windows include every preceding Call on this wire.
+                            if calls < arrived_calls || bytes < arrived_bytes {
+                                STALE_WINDOW.lock().unwrap().get_or_insert((
+                                    calls,
+                                    bytes,
+                                    arrived_calls,
+                                    arrived_bytes,
+                                ));
+                            }
+                            arrived_calls = arrived_calls.max(calls);
+                            arrived_bytes = arrived_bytes.max(bytes);
+                            if want.head_bytes != 0 {
+                                let credit = next_item_credit(
+                                    epoch,
+                                    arrived_calls,
+                                    arrived_bytes,
+                                    u64::from(want.head_bytes),
+                                );
+                                send_ws_bytes(
+                                    &mut unit,
+                                    out_c,
+                                    &encode_server_ws_frame(ws::OP_BINARY, &credit.encode()),
+                                );
+                            }
+                        }
                         Frame::Call(mut calls, local) => {
+                            arrived_calls += 1;
+                            arrived_bytes += (payload.len() - 12) as u64;
                             assert!(local.is_empty() && calls.len() == 1);
                             if exact {
                                 CREDIT_CALL_EARLY.store(!raised, Ordering::SeqCst);
@@ -488,11 +537,21 @@ unsafe extern "C" fn mock_place_entry(
                                     }],
                                     local: vec![],
                                 };
-                                send_ws_bytes(
-                                    &mut unit,
-                                    out_c,
-                                    &encode_server_ws_frame(ws::OP_BINARY, &batch.encode()),
-                                );
+                                let mut reply =
+                                    encode_server_ws_frame(ws::OP_BINARY, &batch.encode());
+                                if ordered {
+                                    let credit = next_item_credit(
+                                        1,
+                                        arrived_calls,
+                                        arrived_bytes,
+                                        (payload.len() - 12) as u64,
+                                    );
+                                    reply.extend(encode_server_ws_frame(
+                                        ws::OP_BINARY,
+                                        &credit.encode(),
+                                    ));
+                                }
+                                send_ws_bytes(&mut unit, out_c, &reply);
                             }
                         }
                         Frame::Subscribe(sub, want, _args, _) => {
@@ -873,3 +932,44 @@ fn make_config(
 
 #[path = "tests_laws.rs"]
 mod laws;
+
+#[test]
+fn sequential_calls_report_spend_in_wire_order() {
+    let _serial = TEST_SERIAL.lock().unwrap();
+    super::register_program(&MOCK_PROGRAM);
+    *MOCK_MODE.lock().unwrap() = MockMode::OrderedCallCredit;
+    *STALE_WINDOW.lock().unwrap() = None;
+    let fp = manifest_fingerprint(TEST_MANIFEST).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let rec = RuntimeRecorder::default();
+    let cfg = make_config(&fp, tmp.path().to_str().unwrap(), b"", &rec);
+    let mut rt = HirselRuntime::default();
+    assert_eq!(unsafe { hirsel_embed_v1_start(&cfg, &mut rt) }, HIRSEL_OK);
+    let srec = SessionRecorder::default();
+    let mut sess = HirselSession::default();
+    let cbs = make_callbacks(&srec);
+    let credential = HirselBytes::from_slice(&[0x42; 16]);
+    assert_eq!(
+        unsafe { hirsel_embed_v1_open(rt, &cbs, credential, &mut sess) },
+        HIRSEL_OK
+    );
+    for index in 0..1001_u64 {
+        let arg = index.saturating_sub(1).to_le_bytes();
+        assert_eq!(
+            unsafe { hirsel_embed_v1_call(sess, index, 0, HirselBytes::from_slice(&arg), 5000) },
+            HIRSEL_OK
+        );
+        srec.wait_outcome(index as usize + 1);
+        assert_eq!(
+            srec.outcomes.lock().unwrap().last(),
+            Some(&(index, Outcome::Returned(arg.to_vec()).encode_bytes()))
+        );
+    }
+    assert_eq!(hirsel_embed_v1_stop(rt), HIRSEL_OK);
+    *MOCK_MODE.lock().unwrap() = MockMode::Normal;
+    assert_eq!(
+        *STALE_WINDOW.lock().unwrap(),
+        None,
+        "Window spend fell below observed Call spend"
+    );
+}
