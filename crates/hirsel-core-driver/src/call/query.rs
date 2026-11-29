@@ -153,6 +153,12 @@ impl<'a> Query<'a> {
     }
 }
 
+impl Query<'_> {
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+}
+
 impl Drop for Query<'_> {
     fn drop(&mut self) {
         self.placed.close();

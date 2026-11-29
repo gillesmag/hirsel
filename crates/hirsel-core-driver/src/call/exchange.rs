@@ -8,6 +8,33 @@ pub(super) struct EntryRequest<'a> {
     pub entry: &'a Entry,
     pub timeout: Duration,
     pub credential: Option<&'a [u8]>,
+    pub cancel: Option<Cancel>,
+}
+
+/// Closes a session from another thread. A session opened after cancellation
+/// closes at once.
+#[derive(Clone, Default)]
+pub(super) struct Cancel(
+    pub(super) std::sync::Arc<std::sync::Mutex<(bool, Option<std::net::TcpStream>)>>,
+);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        state.0 = true;
+        if let Some(stream) = &state.1 {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn attach(&self, session: &Session) -> Result<(), Error> {
+        let mut state = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        if state.0 {
+            return Err("cancelled".into());
+        }
+        state.1 = Some(session.stream.try_clone()?);
+        Ok(())
+    }
 }
 
 pub(super) struct Placed<'a> {
@@ -38,6 +65,9 @@ impl<'a> EntryRequest<'a> {
         let demand = json!({"calls": u32::from(item_bytes != 0), "byte_count": item_bytes, "head_bytes": item_bytes});
         let hello = json!({"tag": "Hello", "values": [token, [want], demand]});
         let mut session = Session::open(self.url, Instant::now() + self.timeout)?;
+        if let Some(cancel) = &self.cancel {
+            cancel.attach(&session)?;
+        }
         session.send(0x2, &encode(self.frame, &hello)?)?;
         let welcome = receive(&mut session, self.frame)?;
         if welcome["tag"] != "Welcome" {

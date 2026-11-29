@@ -76,6 +76,7 @@ pub enum Invocation {
     Observe(Request<ObserveOption>),
     Decide(Request<DecideOption>),
     Call(Request<CallOption>),
+    Mcp(Request<McpOption>),
     Dev(Request<DevOption>),
     DevControl(Request<DevControlOption>),
     Store(Request<StoreOption>),

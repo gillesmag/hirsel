@@ -174,6 +174,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Call(request) => conclude(Outcome::Exit(crate::call::run(
             crate::call::Options::read(request)?,
         )?)),
+        Invocation::Mcp(request) => conclude(Outcome::Exit(crate::call::mcp::run(request)?)),
         Invocation::Dev(request) => conclude(Outcome::Exit(launch::dev::run(request)?)),
         Invocation::DevControl(request) => {
             conclude(Outcome::Exit(launch::dev::control::run(request)))

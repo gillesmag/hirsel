@@ -18,6 +18,35 @@ exits. With `--follow` before `--`, it keeps the subscription open and prints
 one JSON line per Cut, Reset or terminal Fate. A lost reply prints
 `LocallyUnknown`. Use [the SDK specification](sdk.md#calling-an-entry-from-the-terminal)
 for flag types, JSON fields and exit status.
+
+## Driving a Place from an agent
+
+`hirsel mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]`
+serves one running Place to an agent as an MCP server on stdin and stdout.
+It reads the published SDK manifest the way `hirsel call` does. The process
+is one Drive session that holds only the credential in VAR. It never acts as
+another caller, and the Place's credential binding decides which rows it sees.
+
+Compute entries become tools. Transact and granted entries become tools only
+when `--allow` names them, and an `--allow` naming no such entry is an error.
+A tool name is the entry path with `/` replaced by `.`. Its input schema is
+the entry's codec schema: record fields as properties, a unit argument as an
+empty object, and any other argument as the property `arg`. Arguments are
+checked against that schema before anything is sent.
+
+A tool result carries the call's Fate JSON, the same as `hirsel call`, as
+`structuredContent` and as text. `isError` is false only for `Returned`.
+Arguments that fail the schema give `Invalid` and a call that could not be
+sent gives `NotSent`. `InDoubt` and `LocallyUnknown` carry a `guidance` string
+that says to read the Place before calling again. Drive never retries a call.
+
+Query entries become resources at `hirsel://place/ENTRY`. A query that takes
+arguments is a template, `hirsel://place/ENTRY{?args}`, whose `args` is the
+URL-encoded JSON argument. A read returns the complete Cut JSON. A query that
+ends without an image is a JSON-RPC error with the Fate as its data.
+Subscribing holds the query open and sends `notifications/resources/updated`
+for each later change, until unsubscribe. `notifications/cancelled` stops a
+running tool call without a reply. Closing stdin ends every open session.
 ## Toolchain version and upgrade
 
 `hirsel --version` prints the compiler version, compiler identity, documentation

@@ -407,6 +407,8 @@ def published_place():
     manifest = subprocess.check_output([CLI['compiler'], 'sdk', 'json', CLI['server'],
                                         '--set', 'place.n_place=1048576'])
     retired = threading.Event()
+    live = threading.Condition()
+    live.count = 0
 
     class Ingress(socketserver.BaseRequestHandler):
         def handle(self):
@@ -418,21 +420,29 @@ def published_place():
                                b'Content-Length: ' + str(len(manifest)).encode() + b'\r\n\r\n' + manifest)
                 return
             assert request.startswith(b'GET /hirsel '), request
-            with socket.create_connection(('127.0.0.1', PORT), timeout=30) as place:
-                place.sendall(request)
-                while True:
-                    for source in select.select([client, place], [], [], 30)[0]:
-                        data = source.recv(65536)
-                        if not data:
-                            retired.set()
-                            return
-                        target = place if source is client else client
-                        target.sendall(data)
+            with live:
+                live.count += 1
+            try:
+                with socket.create_connection(('127.0.0.1', PORT), timeout=30) as place:
+                    place.sendall(request)
+                    while True:
+                        for source in select.select([client, place], [], [], 30)[0]:
+                            data = source.recv(65536)
+                            if not data:
+                                retired.set()
+                                return
+                            target = place if source is client else client
+                            target.sendall(data)
+            finally:
+                with live:
+                    live.count -= 1
+                    live.notify_all()
 
     with socketserver.ThreadingTCPServer(('127.0.0.1', 0), Ingress) as ingress:
         task = threading.Thread(target=ingress.serve_forever)
         task.start()
         try:
+            published_place.live = live
             yield f'ws://127.0.0.1:{ingress.server_address[1]}/hirsel', retired
         finally:
             ingress.shutdown()
@@ -457,31 +467,40 @@ def hirsel_call(url, *call, stream=None, credential=None, follow=False, publishe
                             text=True, env=env)
 
 
+# The admission fixture keys edit_own and own_row by the first eight bytes of
+# SHA-256("hirsel.example.credential.v1" || credential).
+OTHER_CREDENTIAL = bytes([1]) * 16
+OWN_KEY = hashlib.sha256(b'hirsel.example.credential.v1' + CREDENTIAL).hexdigest()[:16]
+
+
+def own_rows(value):
+    return [{'slot': 'data', 'key': OWN_KEY, 'value': value}]
+
+
+def cli_edit(credential, value):
+    """Write the caller's own row with hirsel call; return the delivery version."""
+    process = hirsel_call(f'ws://127.0.0.1:{PORT}/hirsel', 'admission/edit_own', '--arg', json.dumps(value),
+                          credential=credential)
+    try:
+        out, err = process.communicate(timeout=30)
+    finally:
+        stop_process(process)
+    assert process.returncode == 0, (out, err)
+    fate = json.loads(out)
+    version = fate['deliveryVersion']
+    assert fate == {'tag': 'Returned', 'deliveryVersion': version,
+                    'value': {'tag': 'Ok', 'value': None}}, fate
+    return version
+
+
 def cli_query_caller_cuts():
     # Oracle: each credential covers the one u64 key made from the first
     # eight bytes of SHA-256("hirsel.example.credential.v1" || credential).
     # Seed both callers, replace our row and delete it. The other row survives.
     import select
 
-    url = f'ws://127.0.0.1:{PORT}/hirsel'
-    other = bytes([1]) * 16
-    our_key = hashlib.sha256(b'hirsel.example.credential.v1' + CREDENTIAL).hexdigest()[:16]
-
-    def edit(credential, value):
-        process = hirsel_call(url, 'admission/edit_own', '--arg', json.dumps(value), credential=credential)
-        try:
-            out, err = process.communicate(timeout=30)
-        finally:
-            stop_process(process)
-        assert process.returncode == 0, (out, err)
-        fate = json.loads(out)
-        version = fate['deliveryVersion']
-        assert fate == {'tag': 'Returned', 'deliveryVersion': version,
-                        'value': {'tag': 'Ok', 'value': None}}, fate
-        return version
-
-    def rows(value):
-        return [{'slot': 'data', 'key': our_key, 'value': value}]
+    other = OTHER_CREDENTIAL
+    edit, rows = cli_edit, own_rows
 
     edit(other, {'tag': 'Some', 'value': 91})
     version = edit(CREDENTIAL, {'tag': 'Some', 'value': 17})
@@ -521,6 +540,141 @@ def cli_query_caller_cuts():
         finally:
             stop_process(follow)
         assert retired.wait(8), 'cancelled query left its wire connection open'
+
+
+class Drive:
+    """A hirsel mcp process spoken to over stdio, as an agent would."""
+
+    def __init__(self, url, *allow, credential=CREDENTIAL):
+        command = [CLI['compiler'], 'mcp', '--url', url, '--credential-env', 'WIRE_DRIVE_CREDENTIAL']
+        for entry in allow:
+            command.extend(['--allow', entry])
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True,
+                                        env=os.environ | {'WIRE_DRIVE_CREDENTIAL': credential.hex()})
+        self.next_id = 0
+        self.notices = []
+        assert self.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                                           'clientInfo': {'name': 'wire', 'version': '1'}})['protocolVersion'] == '2025-06-18'
+        self.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps(message) + '\n')
+        self.process.stdin.flush()
+
+    def line(self, timeout=30):
+        import select
+        assert select.select([self.process.stdout], [], [], timeout)[0], 'hirsel mcp sent nothing'
+        text = self.process.stdout.readline()
+        assert text, self.process.stderr.read()
+        return json.loads(text)
+
+    def start(self, method, params):
+        self.next_id += 1
+        self.send({'jsonrpc': '2.0', 'id': self.next_id, 'method': method, 'params': params})
+        return self.next_id
+
+    def answer(self, id):
+        while True:
+            message = self.line()
+            if message.get('id') == id:
+                return message
+            assert 'id' not in message, message
+            self.notices.append(message)
+
+    def request(self, method, params):
+        reply = self.answer(self.start(method, params))
+        assert 'result' in reply, reply
+        return reply['result']
+
+    def notice(self):
+        return self.notices.pop(0) if self.notices else self.line()
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            assert self.process.wait(timeout=30) == 0, self.process.stderr.read()
+
+
+def cli_mcp_drive():
+    # Oracle: own_row and edit_own cover only the Drive credential's key
+    # (OWN_KEY). Another caller's row must never appear in a Drive read.
+    # Drive exposes compute and query entries, and only allowlisted mutations.
+    cli_edit(OTHER_CREDENTIAL, {'tag': 'Some', 'value': 91})
+    with published_place() as (url, _):
+        live = published_place.live
+        drive = Drive(url, 'admission/edit_own')
+        try:
+            tools = {tool['name'] for tool in drive.request('tools/list', {})['tools']}
+            assert {'admission.shape', 'admission.edit_own'} <= tools, tools
+            assert not tools & {'admission.put', 'admission.large'}, tools
+            resources = {r['uri'] for r in drive.request('resources/list', {})['resources']}
+            assert 'hirsel://place/admission/own_row' in resources, resources
+
+            denied = drive.answer(drive.start('tools/call', {'name': 'admission.put', 'arguments': {'arg': 7}}))
+            assert denied['error']['message'] == 'unknown tool `admission.put`', denied
+            invalid = drive.request('tools/call', {'name': 'admission.edit_own',
+                                                   'arguments': {'arg': {'tag': 'Some', 'value': -1}}})
+            assert invalid['isError'] and invalid['structuredContent']['tag'] == 'Invalid', invalid
+
+            written = drive.request('tools/call', {'name': 'admission.edit_own',
+                                                   'arguments': {'arg': {'tag': 'Some', 'value': 17}}})
+            fate = written['structuredContent']
+            version = fate['deliveryVersion']
+            assert written['isError'] is False and fate == {
+                'tag': 'Returned', 'deliveryVersion': version, 'value': {'tag': 'Ok', 'value': None}}, written
+
+            uri = 'hirsel://place/admission/own_row'
+
+            def image():
+                contents = drive.request('resources/read', {'uri': uri})['contents']
+                assert [c['uri'] for c in contents] == [uri], contents
+                return json.loads(contents[0]['text'])
+
+            assert image() == {'tag': 'Cut', 'version': version, 'complete': True, 'value': None,
+                               'rows': own_rows({'tag': 'Some', 'value': 17})}
+
+            assert drive.request('resources/subscribe', {'uri': uri}) == {}
+            update = cli_edit(CREDENTIAL, {'tag': 'Some', 'value': 23})
+            assert drive.notice() == {'jsonrpc': '2.0', 'method': 'notifications/resources/updated',
+                                      'params': {'uri': uri}}
+            assert image() == {'tag': 'Cut', 'version': update, 'complete': True, 'value': None,
+                               'rows': own_rows({'tag': 'Some', 'value': 23})}
+
+            # Unsubscribing ends the subscription's Place session.
+            assert drive.request('resources/unsubscribe', {'uri': uri}) == {}
+            with live:
+                assert live.wait_for(lambda: live.count == 0, 8), 'unsubscribe left its session open'
+            # Closing stdin ends a held subscription too.
+            assert drive.request('resources/subscribe', {'uri': uri}) == {}
+            with live:
+                assert live.wait_for(lambda: live.count == 1, 8), live.count
+            drive.close()
+            with live:
+                assert live.wait_for(lambda: live.count == 0, 8), 'closing Drive left a session open'
+        finally:
+            stop_process(drive.process)
+
+
+def cli_mcp_lost_reply():
+    # The server runs with the WIRE_CUT_OUTCOME socket shim: the first
+    # outcome-only Batch fails before any byte leaves, after the write is durable.
+    # Drive reports LocallyUnknown with guidance and does not send again: the
+    # row holds the value written once, at the next version after the empty Store.
+    with published_place() as (url, _):
+        drive = Drive(url, 'admission/edit_own')
+        try:
+            lost = drive.request('tools/call', {'name': 'admission.edit_own',
+                                                'arguments': {'arg': {'tag': 'Some', 'value': 5}}})
+            fate = lost['structuredContent']
+            assert lost['isError'] is True and fate['tag'] == 'LocallyUnknown', lost
+            assert 'deliveryVersion' not in fate and 'Read the Place' in fate['guidance'], fate
+            contents = drive.request('resources/read', {'uri': 'hirsel://place/admission/own_row'})['contents']
+            cut = json.loads(contents[0]['text'])
+            assert cut['rows'] == own_rows({'tag': 'Some', 'value': 5}), cut
+            drive.close()
+        finally:
+            stop_process(drive.process)
 
 
 def supplied_id_never_rotates():
@@ -708,7 +862,8 @@ def cli_dev_restores_subscription():
 CASES = {f.__name__: f for f in (store_identity_placement, hello_order, slot_out_of_range, gone_slot_v5, second_hello_closes,
          request_mismatch_wire, resend_same_p, held_request_mismatch, hello_deadline, resume_unknown,
          history_below_latest, reply_over_done_max, faulted_owner_releases_slot, welcome_with_small_budget, welcome_samples_store_stream_time,
-         cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts)}
+         cli_call_exact_value, cli_call_fingerprint_mismatch, supplied_id_never_rotates, cli_query_caller_cuts,
+         cli_mcp_drive, cli_mcp_lost_reply)}
 
 
 def main():
@@ -731,7 +886,7 @@ def main():
             continue
         if args.server is None:
             p.error('--server is required for the admission cases')
-        temporary = TemporaryDirectory(prefix='wire-cut-') if name == 'resend_same_p' else None
+        temporary = TemporaryDirectory(prefix='wire-cut-') if name in ('resend_same_p', 'cli_mcp_lost_reply') else None
         environment = None
         if temporary:
             shim = Path(temporary.name) / 'socket.so'

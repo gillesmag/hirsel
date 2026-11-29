@@ -48,6 +48,7 @@ flags! {
     Url ["--url"] "URL" => "The running server's ws:// address.";
     CallStream ["--stream"] "32-HEX" => "Send once at position zero on this saved stream ID.";
     CredentialEnv ["--credential-env"] "VAR" => "Read the Place credential as hexadecimal bytes from VAR.";
+    DriveAllow ["--allow"] "ENTRY" => "Expose this transact or granted entry as a tool.";
     EmbedRuntime ["--embed-runtime"] "ARCHIVE" => "Install the embedded runtime slot.";
     ExecHelper ["--exec-helper"] "EXECUTABLE" => "Install the desktop Exec helper for the embedded runtime.";
     RecordingRuntime ["--recording-runtime"] "ARCHIVE" => "Install this recording runtime archive alongside --runtime.";

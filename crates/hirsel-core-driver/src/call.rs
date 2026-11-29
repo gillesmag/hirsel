@@ -19,6 +19,7 @@ type Error = Box<dyn std::error::Error>;
 
 mod catalog;
 mod exchange;
+pub mod mcp;
 mod query;
 pub(crate) mod websocket;
 use catalog::{Catalog, Entry, Launch};
@@ -148,6 +149,7 @@ fn run_with(
         entry,
         timeout: options.timeout,
         credential: options.credential.as_deref(),
+        cancel: None,
     };
     if entry.kind == Kind::Query {
         if options.stream.is_some() {

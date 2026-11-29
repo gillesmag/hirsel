@@ -206,6 +206,13 @@ pub enum CallOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpOption {
+    Url(String),
+    CredentialEnv(String),
+    DriveAllow(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DevOption {
     SettingsFile(String),
     Setting(String),

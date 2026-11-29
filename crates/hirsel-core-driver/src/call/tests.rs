@@ -193,6 +193,7 @@ fn call_under_grant(local: bool, grant: u64) -> (Value, (u32, u64, u32), Vec<usi
         entry: &entry,
         timeout: Duration::from_secs(10),
         credential: None,
+        cancel: None,
     };
     let outcome =
         exchange(request, &[0xaa, 0xbb], None).unwrap_or_else(|error| json!(error.to_string()));
