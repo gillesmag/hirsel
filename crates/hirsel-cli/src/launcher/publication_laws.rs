@@ -301,16 +301,31 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     )
     .unwrap();
     let compiler = policy.service(driver, work.join("new-host"));
-    let loader = hirsel_pack::start(hirsel_pack::config(
-        0,
-        hirsel_mod::Mask::PURE,
-        16 << 20,
-        8 << 20,
-        policy.retired_code_bytes(),
-    ))
-    .unwrap();
-    let run = |hold, request: &PublishRequest| {
-        hirsel_pack::invoke_publication::<Answer, _, _>(
+    let start = |band_bytes| {
+        hirsel_pack::start(hirsel_pack::config(
+            0,
+            hirsel_mod::Mask::PURE,
+            band_bytes,
+            8 << 20,
+            policy.retired_code_bytes(),
+        ))
+    };
+    let allows_prelinked_only = match hirsel_code::TARGET.os() {
+        hirsel_core_layout::Os::Linux => false,
+        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => true,
+    };
+    let (loader, has_slab) = match start(16 << 20) {
+        Ok(loader) => (loader, true),
+        // PACK-5: a Mac without a JIT write window admits only prelinked code.
+        Err(hirsel_pack::Refused::Loader(hirsel_code::Refusal::Unsupported))
+            if allows_prelinked_only =>
+        {
+            (start(0).unwrap(), false)
+        }
+        Err(error) => panic!("publication loader: {error:?}"),
+    };
+    let run = |hold, request: &PublishRequest, expected| {
+        let outcome = hirsel_pack::invoke_publication::<Answer, _, _>(
             &compiler,
             loader,
             request,
@@ -328,12 +343,24 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
                 // SAFETY: success initialized the typed result place.
                 unsafe { value.assume_init() }
             },
-        )
-        .unwrap()
+        );
+        if has_slab {
+            assert_eq!(outcome.unwrap(), expected);
+        } else {
+            assert!(
+                matches!(
+                    outcome,
+                    Err(hirsel_pack::PublicationRefusal::Loader(
+                        hirsel_code::Refusal::NotPrelinked
+                    ))
+                ),
+                "expected the restored publication to compile and its load to be refused: {outcome:?}"
+            );
+        }
     };
-    assert_eq!(run(&new_hold, &new_request), 43);
+    run(&new_hold, &new_request, 43);
     take_down(&work.join("fresh-registry-cache"));
-    assert_eq!(run(&old_hold, &old_request), 23);
+    run(&old_hold, &old_request, 23);
     let bundle = publications.resolve(&old_hold, &limits).unwrap();
     let release = admit_bundle(&bundle, old_hold.recipe, &limits, &NativeSemantics).unwrap();
     let recipe = release.recipe();
@@ -390,7 +417,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             .to_string(),
         "RevisionUnknown"
     );
-    assert_eq!(run(&new_hold, &new_request), 43);
+    run(&new_hold, &new_request, 43);
 }
 
 type Key = hirsel_pkg::publication_closure::Key;
