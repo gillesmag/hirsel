@@ -1110,6 +1110,18 @@ stack of its own, while it waits inside a host call, or when it is a root Unit. 
 plan charges a Unit its record and its run's heap state, and no stack. The record is
 at most 256 bytes, which the runtime asserts when it is compiled.
 
+A helper borrows its allocator's size-class lists for one turn. Each Place keeps
+up to one unused heap per worker. A parked helper retains its live slots at their
+original addresses. Each slot records its payer, and a worker that resumes the
+helper with another heap returns the slot to its original heap. A stackful wait
+keeps custody until the turn ends.
+
+The parked record retains the Unit's wake destination, represented task frames,
+wait links, live values, code pins and cleanup obligations. Its task context owns
+the payer, limits and cause state. The Unit owns its handles, port, arrivals and
+connection registrations. The Place owns the run configuration and shared grants.
+A wake preserves the scheduler's ready order, deadlines and recording position.
+
 The stock holds one spare stack per worker and the stacks the pool's retention
 allowance keeps. A stack's guard page is installed when the stack is mapped and
 never again, so a turn that starts on a stock stack makes no mapping call. The plan

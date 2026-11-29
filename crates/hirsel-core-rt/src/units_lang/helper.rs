@@ -43,21 +43,7 @@ pub(super) fn helper_job(
         steps, shared, tape,
     )));
     let mut live: Option<SendPtr<Helper>> = None;
-    Box::new(move || {
-        // A Unit of the pool gives its stack back when its run waits; a
-        // helper on a thread of its own keeps that thread.
-        let vacate = crate::units::running().is_some();
-        let _thread = if vacate {
-            None
-        } else {
-            match tasks::OwnThread::enter() {
-                Ok(thread) => Some(thread),
-                Err(stop) => {
-                    hirsel_rt_kernel::run_stop::record(stop);
-                    return tasks::Turn::Done;
-                }
-            }
-        };
+    let mut turn = move |vacate, heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>| {
         if let Some(SendPtr((
             hctx,
             data,
@@ -80,19 +66,39 @@ pub(super) fn helper_job(
         {
             let Some(helper) = helper_begin(
                 hctx, data, sockets, xb, xo, rb, ro, run, foreign, map_keys, registry, body,
-                layout, n, steps, shared, tape,
+                layout, n, steps, shared, tape, heap,
             ) else {
                 return tasks::Turn::Done;
             };
             live = Some(SendPtr(helper));
+        } else if let Some(heap) = heap {
+            // SAFETY: the previous turn detached all contexts before returning.
+            unsafe { live.as_mut().unwrap().0.run.bind_helper_heap(Some(heap)) };
         }
         // SAFETY: only the worker inside this Unit runs its job.
-        if let tasks::Turn::Parked(deadline) = unsafe { live.as_mut().unwrap().0.run.turn(vacate) }
-        {
-            return tasks::Turn::Parked(deadline);
+        let turn = unsafe { live.as_mut().unwrap().0.run.turn(vacate) };
+        match turn {
+            tasks::Turn::Parked(_) => unsafe {
+                live.as_mut().unwrap().0.run.bind_helper_heap(None);
+            },
+            tasks::Turn::Done => helper_end(live.take().unwrap().0),
         }
-        helper_end(live.take().unwrap().0);
-        tasks::Turn::Done
+        turn
+    };
+    Box::new(move || {
+        if crate::units::running().is_some() {
+            let stock = &crate::run_stop::current_execution().unwrap().helper_heaps;
+            // SAFETY: the helper detaches every context or finishes it before returning.
+            unsafe { stock.with_heap(crate::units::pool().w, |heap| turn(true, Some(heap))) }
+        } else {
+            match tasks::OwnThread::enter() {
+                Ok(_thread) => turn(false, None),
+                Err(stop) => {
+                    hirsel_rt_kernel::run_stop::record(stop);
+                    tasks::Turn::Done
+                }
+            }
+        }
     })
 }
 
@@ -115,11 +121,18 @@ pub(super) fn helper_begin(
     steps: Option<u64>,
     shared: Arc<HelperShared>,
     tape: TapeHelper,
+    heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
 ) -> Option<Helper> {
     // SAFETY: this Unit owns the helper's context and run for its life.
     unsafe {
         // The task record and primary cell are the owner's (outside n).
-        let mut context = Box::new(context::with_unit_heap(n + 256 + 32, map_keys));
+        let mut context = Box::new(context::with_funding(
+            crate::limit::Scheduler::root(n + 256 + 32),
+            map_keys,
+        ));
+        if let Some(heap) = heap {
+            context.share_heap(Arc::clone(heap));
+        }
         let grant = crate::steps::install_grant(&mut *context, steps);
         context.run = run;
         context.foreign = foreign;

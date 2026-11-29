@@ -31,6 +31,7 @@ pub struct Execution {
     pub(crate) launch: Option<Box<Launch>>,
     /// The worst status any unit of a pool run has returned.
     pub(crate) worst: AtomicU8,
+    pub(crate) helper_heaps: crate::task_heap::HelperHeaps,
     // A synchronous Place can lend a guest Map to a later root in this execution.
     map_seed: std::sync::OnceLock<[u8; 16]>,
     front: std::sync::OnceLock<std::sync::Mutex<Option<std::os::fd::OwnedFd>>>,
@@ -103,6 +104,7 @@ impl Execution {
     pub const fn new(contained: bool) -> Self {
         Self {
             launch: None,
+            helper_heaps: crate::task_heap::HelperHeaps::new(),
             worst: AtomicU8::new(0),
             generation: hirsel_rt_kernel::execution::Generation::new(if contained {
                 Some(crate::frame_list::new_charges)

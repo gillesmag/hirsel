@@ -195,6 +195,29 @@ impl RootRun {
         }))
     }
 
+    /// Switch allocation custody while every task in this helper is off CPU.
+    /// Each context in the creation list borrows the serial dispatcher's heap.
+    /// # Safety
+    /// The caller has sole custody of the run and any supplied open heap.
+    pub(crate) unsafe fn bind_helper_heap(
+        &mut self,
+        heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
+    ) {
+        // SAFETY: the dispatcher keeps all listed tasks and contexts pinned.
+        unsafe {
+            let mut task = self.run.all;
+            while !task.is_null() {
+                let context = &mut *(*task).running.context;
+                if let Some(heap) = heap {
+                    context.share_heap(Arc::clone(heap));
+                } else {
+                    context.detach_shared_heap();
+                }
+                task = (*task).all;
+            }
+        }
+    }
+
     /// Run the dispatcher until the root ends or, with `vacate`, until the
     /// run waits with every task's stack given back.
     /// # Safety

@@ -170,6 +170,16 @@ impl Context {
         self.owns_heap = false;
     }
 
+    /// Relinquish a serial dispatcher's allocation custody between turns.
+    /// Live blocks retain their original pages and payer identities.
+    /// # Safety
+    /// This context borrows its heap. It must acquire a shared heap again
+    /// before running guest code or teardown.
+    pub unsafe fn detach_shared_heap(&mut self) {
+        debug_assert!(!self.owns_heap);
+        self.heap.take();
+    }
+
     /// # Safety
     /// The funding domain belongs to this task. The heap constructor must
     /// return a fresh heap whose allocation and teardown this task owns.
