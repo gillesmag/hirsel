@@ -48,23 +48,27 @@ fn path[T: shareable + send](levels: u64, take block: T) -> Arc[Node[T]] {
     arc.new(Children(take kids))
 }
 
+fn copy_node[T: shareable + send](node: Arc[Node[T]], mut copied: Inline[u64, 2]) -> Arc[Node[T]] {
+    let renewed: Node[T] = match node {
+        Block(block) => {
+            copied[0] += 1
+            Block(arc.new(clone(block)))
+        },
+        Children(children) => {
+            copied[1] += 1
+            let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
+            for child in children {
+                list.push(mut kids, arc.share(child))
+            }
+            Children(take kids)
+        },
+    }
+    arc.new(take renewed)
+}
+
 fn make_private[T: shareable + send](mut node: Arc[Node[T]], mut copied: Inline[u64, 2]) {
     if let None = arc.with_unique(mut node, scoped fn(mut _held) {}) {
-        let renewed: Node[T] = match node {
-            Block(block) => {
-                copied[0] += 1
-                Block(arc.new(clone(block)))
-            },
-            Children(children) => {
-                copied[1] += 1
-                let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
-                for child in children {
-                    list.push(mut kids, arc.share(child))
-                }
-                Children(take kids)
-            },
-        }
-        node = arc.new(take renewed)
+        node = copy_node(node, mut copied)
     }
 }
 
@@ -129,10 +133,9 @@ pub fn push[T: shareable + send](mut blocks: Blocks[T], take block: T) {
     blocks.size += 1
 }
 
-fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
-    mut copied: Inline[u64, 2], work: scoped fn(mut T) -> R) -> R {
-    make_private(mut node, mut copied)
-    option.unwrap(arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> R {
+fn try_edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
+    mut copied: Inline[u64, 2], work: scoped fn(mut T) -> R) -> Option[R] {
+    arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> R {
         match held {
             Block(mut block) => option.unwrap(arc.with_unique(mut block, work)),
             Children(mut kids) => {
@@ -141,7 +144,16 @@ fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: 
                     work)
             },
         }
-    }))
+    })
+}
+
+fn edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
+    mut copied: Inline[u64, 2], work: scoped fn(mut T) -> R) -> R {
+    if let Some(take result) = try_edit_node(mut node, shift, index, mut copied, work) {
+        return take result
+    }
+    node = copy_node(node, mut copied)
+    option.unwrap(try_edit_node(mut node, shift, index, mut copied, work))
 }
 
 pub fn edit[T: shareable + send, R](mut blocks: Blocks[T], index: u64, work: scoped fn(mut T) ->
