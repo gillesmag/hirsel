@@ -726,4 +726,81 @@ mod tests {
             "unassigned runtime observation kind 24 in HIRSOBS3"
         );
     }
+
+    #[test]
+    fn runtime_observation_preserves_received_loss_footers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.observations");
+        let mut wire = b"HIRSOBS3".to_vec();
+        let mut record = |ts: u64, tid: u32, kind: u16, words: &[u64]| {
+            wire.extend_from_slice(&ts.to_le_bytes());
+            wire.extend_from_slice(&tid.to_le_bytes());
+            wire.extend_from_slice(&kind.to_le_bytes());
+            wire.extend_from_slice(&(words.len() as u16).to_le_bytes());
+            wire.extend_from_slice(&0u32.to_le_bytes());
+            for word in words {
+                wire.extend_from_slice(&word.to_le_bytes());
+            }
+            wire.len()
+        };
+        // File order differs from timestamp order. TID 41 is reused.
+        record(30, 41, 65_535, &[0, 12]);
+        record(10, 99, 65_535, &[7, 19]);
+        let no_end = record(20, 41, 65_535, &[5, 23]);
+        let end = record(40, 0, 65_534, &[]);
+
+        let footers = [(0, 0, 41, 0, 12), (0, 1, 99, 7, 19), (0, 2, 41, 5, 23)];
+        for (length, expected, lost, emitted, complete) in [
+            (end, &footers[..], 12, 54, 1),
+            (no_end, &footers[..], 12, 54, 0),
+            (no_end - 3, &footers[..2], 7, 31, 0),
+        ] {
+            std::fs::write(&path, &wire[..length]).unwrap();
+            let profile = ProfileWriter::create(&dir.path().join("run.hprof")).unwrap();
+            let db = profile.connection();
+            Observation::read(&path).unwrap().store(db).unwrap();
+
+            let rows = db
+                .prepare(
+                    "SELECT stream_id, ordinal, tid, lost, memory_emitted
+                     FROM runtime_loss_footer ORDER BY stream_id, ordinal",
+                )
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, u32>(2)?,
+                        row.get::<_, Unsigned>(3)?.0,
+                        row.get::<_, Unsigned>(4)?.0,
+                    ))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(rows, expected, "stream length {length}");
+            let counts = db
+                .query_row(
+                    "SELECT (SELECT value FROM run_meta WHERE key = 'runtime_events_lost'),
+                            u64_sum(lost), u64_sum(memory_emitted),
+                            (SELECT value FROM run_meta WHERE key = 'runtime_trace_complete')
+                     FROM runtime_loss_footer",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, Unsigned>(0)?.0,
+                            row.get::<_, Unsigned>(1)?.0,
+                            row.get::<_, Unsigned>(2)?.0,
+                            row.get::<_, i64>(3)?,
+                        ))
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                counts,
+                (lost, lost, emitted, complete),
+                "stream length {length}"
+            );
+        }
+    }
 }

@@ -109,6 +109,8 @@ pub fn run(
     runtime_samples(&mut import, &observations)?;
     if launch.observation.is_some() {
         observations.store(profile.connection())?;
+    } else {
+        observations.store_loss_footers(profile.connection())?;
     }
     import.close(end)?;
     drop(import);

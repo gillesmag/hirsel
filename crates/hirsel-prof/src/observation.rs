@@ -226,8 +226,15 @@ pub(crate) struct Record {
     pub kind: RecordKind,
 }
 
+struct LossFooter {
+    tid: u32,
+    lost: u64,
+    memory_emitted: u64,
+}
+
 pub(crate) struct Observation {
     pub records: Vec<Record>,
+    loss_footers: Vec<LossFooter>,
     pub lost: u64,
     pub memory_emitted: u64,
     pub complete: bool,
@@ -243,6 +250,7 @@ impl Observation {
         }
         let mut trace = Self {
             records: Vec::new(),
+            loss_footers: Vec::new(),
             lost: 0,
             memory_emitted: 0,
             complete: false,
@@ -296,6 +304,11 @@ impl Observation {
                         .memory_emitted
                         .checked_add(memory_emitted)
                         .ok_or("runtime memory record count overflows")?;
+                    trace.loss_footers.push(LossFooter {
+                        tid,
+                        lost,
+                        memory_emitted,
+                    });
                 }
                 kind => trace.records.push(Record { ts, tid, kind }),
             }
@@ -307,6 +320,7 @@ impl Observation {
     }
 
     pub(crate) fn store(&self, db: &Connection) -> Result<()> {
+        self.store_loss_footers(db)?;
         let mut import = Import::new(db);
         for record in &self.records {
             import.record(record)?;
@@ -339,6 +353,23 @@ impl Observation {
             )?;
         }
         attribute_host_samples(db)?;
+        Ok(())
+    }
+
+    pub(crate) fn store_loss_footers(&self, db: &Connection) -> Result<()> {
+        // Each capture imports at most one runtime observation stream.
+        let mut insert = db.prepare(
+            "INSERT INTO runtime_loss_footer (stream_id, ordinal, tid, lost, memory_emitted)
+             VALUES (0, ?1, ?2, ?3, ?4)",
+        )?;
+        for (ordinal, footer) in self.loss_footers.iter().enumerate() {
+            insert.execute((
+                i64::try_from(ordinal)?,
+                footer.tid,
+                Unsigned(footer.lost),
+                Unsigned(footer.memory_emitted),
+            ))?;
+        }
         Ok(())
     }
 }

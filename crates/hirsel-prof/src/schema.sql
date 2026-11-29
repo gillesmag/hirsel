@@ -6,6 +6,15 @@ CREATE TABLE run_meta (
     value ANY NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE runtime_loss_footer (
+    stream_id INTEGER NOT NULL,
+    ordinal INTEGER NOT NULL,
+    tid INTEGER NOT NULL,
+    lost ANY NOT NULL,
+    memory_emitted ANY NOT NULL,
+    PRIMARY KEY (stream_id, ordinal)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE mapping (
     id INTEGER PRIMARY KEY,
     start_addr_hex TEXT NOT NULL,

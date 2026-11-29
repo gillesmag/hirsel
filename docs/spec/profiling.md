@@ -87,6 +87,7 @@ The database has the following tables, views and columns.
 | Table | Columns |
 | --- | --- |
 | `run_meta` | `key, value` |
+| `runtime_loss_footer` | `stream_id, ordinal, tid, lost, memory_emitted` |
 | `mapping` | `id, start_addr_hex, end_addr_hex, file_offset, path, build_id, image_digest, start_ns, end_ns` |
 | `thread` | `id, pid, tid, name, start_ns, end_ns` |
 | `function` | `id, def_path, instance_label, name, module_kind` |
@@ -406,11 +407,23 @@ Each worker appends to two preallocated host chunks outside the program's
 memory budget. `HIRSEL_PROFILE_CHUNK_BYTES` sets each chunk's size in
 bytes for all runtime streams, from 65,536 bytes to 67,108,864 bytes.
 Live memory defaults to 524,288 bytes. Other streams default to 65,536 bytes.
-A drain thread writes sealed chunks. A full buffer drops the new record and the profile reports the per-worker total as
-`runtime_events_lost`. For a complete memory stream, `mem_records_emitted`
-counts producer attempts, `mem_records` counts received records, and
-`mem_records_lost` is their difference. An incomplete stream may lack its
-final loss count. Observations take no scheduler turn and add no tape event.
+A drain thread writes sealed chunks. A full buffer drops the new record.
+At worker retirement the drain writes a LOSS footer with the recorded OS
+thread ID, the worker's dropped record count and its memory record attempt
+count. Import writes a `runtime_loss_footer` row for each complete footer,
+including zero-loss footers. The key is the stream ID (0 for the capture's
+runtime stream) and the zero-based LOSS ordinal in file order. A TID can
+appear in multiple rows. Footer counts give worker totals across the capture.
+They cannot locate loss within a time interval or assign records to a
+particular worker when a TID is reused.
+
+`runtime_events_lost`, where reported, is the sum of received `lost` values,
+even if the stream lacks END. A truncated or absent footer contributes no
+row or estimate. For a complete memory stream, `mem_records_emitted` sums
+producer attempts, `mem_records` counts received records, and
+`mem_records_lost` is their difference. With missing END, the summary omits
+`mem_records_emitted` and reports the received footer drop total as
+`mem_records_lost`. Observations take no scheduler turn and add no tape event.
 
 The runtime stream starts with the magic `HIRSOBS3`. Its assigned record
 kinds are 1–12 for task, I/O and mapping observations, 16–23 for memory
