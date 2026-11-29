@@ -55,3 +55,51 @@ pub(super) fn cold_blocks(body: &Body) -> Vec<bool> {
         }
     }
 }
+
+// A producer's block numbers need not be topological. Reverse postorder makes
+// dominating definitions available before their uses; loop parameters already
+// have their Cranelift values before any instruction is lowered.
+pub(super) fn order(body: &Body) -> Vec<usize> {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut pending = vec![(0usize, false)];
+    let mut result = Vec::with_capacity(body.blocks.len());
+    while let Some((b, exit)) = pending.pop() {
+        if exit {
+            result.push(b);
+            continue;
+        }
+        if std::mem::replace(&mut seen[b], true) {
+            continue;
+        }
+        pending.push((b, true));
+        let mut target = |block: BlockId| pending.push((block.index(), false));
+        let mut edge = |e: EdgeId| target(body.edges[e.index()].target);
+        match &body.terminators[b] {
+            Terminator::Jump(e) => edge(*e),
+            Terminator::Branch { yes, no, .. } => {
+                edge(*no);
+                edge(*yes);
+            }
+            Terminator::Switch {
+                arms, otherwise, ..
+            } => {
+                edge(*otherwise);
+                for arm in arms.get(&body.pools.arms).unwrap() {
+                    edge(arm.edge);
+                }
+            }
+            Terminator::Raise {
+                cleanup: Some(block),
+                ..
+            } => target(*block),
+            _ => {}
+        }
+        for inst in body.blocks[b].insts.get(&body.insts).unwrap() {
+            if let Some(block) = inst.fail(body) {
+                target(block);
+            }
+        }
+    }
+    result.reverse();
+    result
+}

@@ -99,3 +99,89 @@ b6:
     }
 }
 
+#[test]
+fn aggregate_return_uses_the_callers_storage_and_preserves_aliased_inputs() {
+    let module = text::parse(
+        r#"core v1
+type t0 = own "Maybe" | None { } | Some { payload: array 1048576 u8 }
+type t1 = own "Row" { first: u64, second: u64, check: u64 }
+sig g0 = () -> () dest t0
+sig g1 = (u64, u64) -> () dest t1
+inst n0 = test@0/result/empty [] []
+inst n1 = test@0/result/swap [] []
+fn f0 = n0 g0 {
+  slot s0 = t0
+  addr a0 = s0 : t0
+  addr a1 = v0 : t0
+b0(v0: ptr):
+  live s0
+  address a0
+  address a1
+  set_case a0, 0
+  v1: u64 = const 1048577
+  copy a1, a0, v1
+  dead s0
+  return
+}
+fn f1 = n1 g1 {
+  slot s0 = t1
+  addr a0 = s0 : t1
+  addr a1 = v0 : t1
+  addr a2 = a1 field 0 : u64
+  addr a3 = a1 field 1 : u64
+  addr a4 = a0 field 0 : u64
+  addr a5 = a0 field 1 : u64
+  addr a6 = a0 field 2 : u64
+b0(v0: ptr, v1: u64, v2: u64):
+  live s0
+  address a0
+  address a1
+  address a2
+  address a3
+  address a4
+  address a5
+  store a2, v1
+  store a3, v2
+  v3: u64 = read a3
+  store a4, v3
+  v4: u64 = read a2
+  store a5, v4
+  address a6
+  store a6, v1
+  v5: u64 = const 24
+  copy a1, a0, v5
+  dead s0
+  return
+}
+"#,
+    )
+    .unwrap();
+    wf::module(&module).unwrap();
+    let scratch = NativeArtifacts::new();
+    fs::write(
+        scratch.path().join("input.o"),
+        module.object(false, false, false),
+    )
+    .unwrap();
+    let mut caller =
+        String::from("#include <stdint.h>\n#include <stdio.h>\n#include <sys/resource.h>\n");
+    declare_functions(&mut caller, &module, &module.sites());
+    let empty = module.identity(module.functions[0].instance).symbol();
+    let swap = module.identity(module.functions[1].instance).symbol();
+    writeln!(
+        caller,
+        r#"
+static uint8_t option[1048577];
+int main(void) {{
+    struct rlimit stack = {{65536, 65536}};
+    if (setrlimit(RLIMIT_STACK, &stack)) return 1;
+    uint64_t pair[3];
+    if ({swap}(0, pair, 17, 41, 0) || pair[0] != 41 || pair[1] != 17) return 2;
+    option[0] = 1;
+    return {empty}(0, option, 0) || option[0] != 0;
+}}
+"#
+    )
+    .unwrap();
+    link_run(&scratch, &caller);
+}

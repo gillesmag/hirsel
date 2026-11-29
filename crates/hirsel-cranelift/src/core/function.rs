@@ -39,7 +39,7 @@ pub(super) struct Function<'a, 'b, 'c> {
     pub high: Vec<Value>,
     addresses: Vec<AddressValue>,
     pub blocks: Vec<ir::Block>,
-    pub slots: Vec<ir::StackSlot>,
+    pub slots: Vec<place::SlotHome>,
     pub frame_obligations: std::collections::HashMap<AddressId, ir::StackSlot>,
     pub functions: &'c [cranelift_module::FuncId],
     pub statics: &'c [cranelift_module::DataId],
@@ -206,19 +206,17 @@ pub(super) fn emit(
             }
         })
         .collect();
-    let mut slots = Vec::new();
-    for &s in &body.slots {
-        let (size, align) = super::place::storage(input, layouts, s)?;
-        slots.push(b.create_sized_stack_slot(
-            StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                u32::try_from(size.max(1)).map_err(|_| {
-                    error("native stack slot exceeds Cranelift's u32 representation")
-                })?,
-                align.trailing_zeros() as u8,
-            ),
-        ));
-    }
+    let order = cfg::order(body);
+    let constants = c::failure::constants(body);
+    let core_signature = &input.signatures[function.signature.index()];
+    let returns = if let Some(t) = core_signature.dest
+        && body.slots.contains(&PlaceTy::Declared(t))
+    {
+        let (size, _) = super::place::storage(input, layouts, PlaceTy::Declared(t))?;
+        c::extent::ReturnSlots::new(body, t, size, &constants, &order)
+    } else {
+        Default::default()
+    };
     b.switch_to_block(blocks[0]);
     let mut frame_obligations = std::collections::HashMap::new();
     for address in body.frame_obligations() {
@@ -284,6 +282,24 @@ pub(super) fn emit(
             super::float_simd::reinterpret(&mut b, native, low)
         };
     }
+    let mut slots = Vec::new();
+    for (i, &s) in body.slots.iter().enumerate() {
+        if returns.slots.get(i) == Some(&true) {
+            let dest = body.blocks[0].params.get(&body.pools.values).unwrap()[0];
+            slots.push(place::SlotHome::Result(values[dest.index()]));
+            continue;
+        }
+        let (size, align) = super::place::storage(input, layouts, s)?;
+        slots.push(place::SlotHome::Stack(b.create_sized_stack_slot(
+            StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                u32::try_from(size.max(1)).map_err(|_| {
+                    error("native stack slot exceeds Cranelift's u32 representation")
+                })?,
+                align.trailing_zeros() as u8,
+            ),
+        )));
+    }
     let coverage = coverage.map(|record| super::coverage::Flags::new(record, object, b.func));
     let mut f = Function {
         b,
@@ -316,8 +332,8 @@ pub(super) fn emit(
         signature,
         result_storage,
         record_dest,
-        constants: c::failure::constants(body),
-        core_signature: &input.signatures[function.signature.index()],
+        constants,
+        core_signature,
         raise_blocks: Vec::with_capacity(4),
         raise_lookup: Default::default(),
         site_reference: None,
@@ -342,7 +358,7 @@ pub(super) fn emit(
     // The entry flag, before anything in the body can stop it.
     f.set_flag(0, None);
     f.open_leave_credit();
-    for i in order(body) {
+    for i in order {
         let block = &body.blocks[i];
         if i != 0 {
             f.b.switch_to_block(f.blocks[i]);
@@ -393,6 +409,9 @@ pub(super) fn emit(
                 index as u32 + 1,
             );
             f.contain.row = index;
+            if returns.copies.get(index) == Some(&true) {
+                continue;
+            }
             if !matches!((fill, inst), (Some(fill), Inst::Store { address, .. }) if fill.store == *address)
             {
                 f.instruction(inst)?;
@@ -949,52 +968,4 @@ impl Function<'_, '_, '_> {
         }
         Ok(())
     }
-}
-
-// A producer's block numbers need not be topological. Reverse postorder makes
-// dominating definitions available before their uses; loop parameters already
-// have their Cranelift values before any instruction is lowered.
-fn order(body: &Body) -> Vec<usize> {
-    let mut seen = vec![false; body.blocks.len()];
-    let mut pending = vec![(0usize, false)];
-    let mut result = Vec::with_capacity(body.blocks.len());
-    while let Some((b, exit)) = pending.pop() {
-        if exit {
-            result.push(b);
-            continue;
-        }
-        if std::mem::replace(&mut seen[b], true) {
-            continue;
-        }
-        pending.push((b, true));
-        let mut target = |block: BlockId| pending.push((block.index(), false));
-        let mut edge = |e: EdgeId| target(body.edges[e.index()].target);
-        match &body.terminators[b] {
-            Terminator::Jump(e) => edge(*e),
-            Terminator::Branch { yes, no, .. } => {
-                edge(*no);
-                edge(*yes);
-            }
-            Terminator::Switch {
-                arms, otherwise, ..
-            } => {
-                edge(*otherwise);
-                for arm in arms.get(&body.pools.arms).unwrap() {
-                    edge(arm.edge);
-                }
-            }
-            Terminator::Raise {
-                cleanup: Some(block),
-                ..
-            } => target(*block),
-            _ => {}
-        }
-        for inst in body.blocks[b].insts.get(&body.insts).unwrap() {
-            if let Some(block) = inst.fail(body) {
-                target(block);
-            }
-        }
-    }
-    result.reverse();
-    result
 }

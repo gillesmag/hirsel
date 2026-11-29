@@ -17,8 +17,10 @@ use std::collections::{HashMap, HashSet};
 mod budget;
 pub(crate) use budget::use_after_end_with_budget;
 mod operands;
+mod return_slots;
 pub use operands::{operands, terminator_uses};
 pub(crate) use operands::{visit_operands, visit_terminator_uses};
+pub use return_slots::ReturnSlots;
 mod needed;
 pub(crate) use needed::slot_conflicts;
 use needed::{anchored_views, needed_ranges};
@@ -57,6 +59,11 @@ pub(crate) struct Slots {
 /// The slots each value and address may point into, through `pointer`,
 /// value-based addresses and block parameters (names as in [`operands`]).
 fn provenance(b: &Body) -> Vec<Vec<u32>> {
+    provenance_with_result(b, None)
+}
+
+// When requested, track the result loan as the root following the last slot.
+fn provenance_with_result(b: &Body, dest: Option<ValueId>) -> Vec<Vec<u32>> {
     let n = b.values.len();
     let mut from: Vec<Vec<u32>> = vec![vec![]; n + b.addresses.len()];
     // Each name's slots flow on to the names derived from it.
@@ -71,6 +78,10 @@ fn provenance(b: &Body) -> Vec<Vec<u32>> {
             AddressBase::Address(x) => next[n + x.index()].push(n + i),
             AddressBase::Value(x) => next[x.index()].push(n + i),
         }
+    }
+    if let Some(dest) = dest {
+        from[dest.index()].push(b.slots.len() as u32);
+        work.push(dest.index());
     }
     if work.is_empty() {
         return from;

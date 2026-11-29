@@ -5,6 +5,11 @@ use super::*;
 use cranelift_codegen::ir::{MemFlagsData, Value};
 use hirsel_core_layout::{FieldTy, Fixed, Layout, Recipe, RecipeRow, Repr};
 
+pub(super) enum SlotHome {
+    Stack(ir::StackSlot),
+    Result(Value),
+}
+
 #[derive(Clone, Copy)]
 enum At<'a> {
     Other,
@@ -120,11 +125,10 @@ impl<'c> Function<'_, '_, 'c> {
         let a = &self.body.addresses[id.index()];
         let mut at = self.base_at(a)?;
         let mut ptr = match a.base {
-            AddressBase::Slot(s) => self
-                .b
-                .ins()
-                .stack_addr(types::I64, self.slots[s.index()], 0)
-                .into(),
+            AddressBase::Slot(s) => match self.slots[s.index()] {
+                SlotHome::Stack(slot) => self.b.ins().stack_addr(types::I64, slot, 0).into(),
+                SlotHome::Result(value) => value.into(),
+            },
             AddressBase::Value(v) => self.get(v).into(),
             AddressBase::Address(a) => self.addr_parts(a),
         };
