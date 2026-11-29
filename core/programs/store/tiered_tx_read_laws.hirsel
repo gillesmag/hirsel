@@ -532,5 +532,82 @@ fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(d: Dir, c: Clock, 
         fail("L98 (b): Memory -> Tiered -> Memory keeps the exact account")
     }
     tx_read_modes(reopened, again, false, false)?
-    close(take reopened)
+    close(take reopened)?
+    tiered_posting_batch_progress(disk_test_directory(d), c, r, tasks)
+}
+
+// The all-Tiered Doc load writes ten postings per primary row. A cut
+// between batches makes both sets of paths Cold for the second write.
+fn ten_postings(k: u64, _v: Bytes) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.with_capacity(10)
+    for term in 0u64 .. 9 {
+        list.push(mut keys, term)
+    }
+    list.push(mut keys, 9 + k % 997)
+    Ok(take keys)
+}
+
+fn write_posting_batch(mut tx: Tx, batch: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+    for k in batch.1 .. batch.1 + 256 {
+        put(mut tx, batch.0, k, batch.2)?
+    }
+    Ok(())
+}
+
+fn tiered_posting_batch_progress(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(182375272)?)?
+    let mut decl = declare(db, Migrate)?
+    let mut source = declare_table(mut decl, "docs", std.codec.key_u64(), std.codec.of_bytes())?
+    let ix = index(mut decl, mut source, "terms", Many, code.describe(ten_postings),
+        std.codec.key_u64())?
+    let rows = finish(mut decl, take source)?
+    let _ = seal(mut db, take decl)?
+    set_residency(mut db, rows.id, Tiered)?
+    set_residency(mut db, ix.id, Tiered)?
+    let payload = install_fixture_bytes(2048, 0x61u8)
+    let Committed(_) = run(mut db, Some(1000000000), (copy_env(rows), 0u64, copy_env(payload)),
+        write_posting_batch)? else {
+        fail("the first 256 primary rows and 2560 postings must commit")
+    }
+    let _ = checkpoint(mut db)?
+    let before = version(snapshot(db))
+    let normal = pager.replace_writer_pin_bytes(mut db.pager, 1)
+    let refusal = run(mut db, Some(1000000000), (copy_env(rows), 256u64, copy_env(payload)),
+        write_posting_batch)
+    let _ = pager.replace_writer_pin_bytes(mut db.pager, normal)
+    let Refused(Cache(room)) = refusal? else {
+        fail("the cold posting batch must refuse its first unaffordable frame")
+    }
+    if room.available != 1 || room.requested <= 1 || version(snapshot(db)) != before {
+        fail("pin refusal must preserve the published head")
+    }
+    let Committed(_) = run(mut db, Some(1000000000), (copy_env(rows), 256u64, copy_env(payload)),
+        write_posting_batch)? else {
+        fail("the same cold posting batch must commit under the funded partition")
+    }
+    let Committed(done) = run(mut db, Some(1000000000), copy_env(ix), fn(mut tx, index_handle) ->
+        Result[u64, Error] {
+        let mut postings = entries(tx, index_handle, Unbounded, Unbounded)?
+        let mut seen = 0u64
+        while let Some((term, k, _)) = next_entry(mut postings)? {
+            let expected = if seen < 9 * 512 {
+                (seen / 512, seen % 512)
+            } else {
+                (9 + seen - 9 * 512, seen - 9 * 512)
+            }
+            if (term, k) != expected {
+                fail("unexpected index entry after retry")
+            }
+            seen += 1
+        }
+        Ok(seen)
+    })? else {
+        fail("reading the committed postings must complete")
+    }
+    if done.value != 5120 || get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 511)? != Some(
+        payload) {
+        fail("retry must publish all rows and all ten postings per row")
+    }
+    close(take db)
 }

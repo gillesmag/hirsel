@@ -190,9 +190,11 @@ fn check_head_directory_prices() -> Result[(), Error] {
         head_directory.bank_bytes(4, 1) != Some(328u64) {
         return Error(Missing("directory price at small capacities"))
     }
-    // 2^31 slots at 44 bytes and 2^32 slots at 56 bytes, plus the same 232.
+    // The next group above 2^31 keeps its 44-byte slots. A group that
+    // needs 2^32 slots widens the three indices, to 56 bytes per slot.
     if head_directory.credit(2147483648) != Some(94489280744u64) || head_directory.credit(
-        2147483649) != Some(240518168808u64) || head_directory.credit(576460752303423488) != None ||
+        2147483649) != Some(94489292008u64) || head_directory.credit(4294967296) != Some(
+        240518168808u64) || head_directory.credit(576460752303423488) != None ||
         head_directory.credit(9223372036854775809) != None {
         return Error(Missing("directory price at width and overflow boundaries"))
     }

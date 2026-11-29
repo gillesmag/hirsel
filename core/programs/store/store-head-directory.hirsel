@@ -13,18 +13,30 @@ type BankColumns[I: plain + shareable + send]: shareable + send {
     row_count: u64,
     leaf_count: u64,
     free_row: u64,
-    free_leaf: u64
+    bucket_mask: u64
 }
+
+const SLOT_GROUP: u64 = 256
 
 fn capacity_for(rows: u64) -> Option[u64] {
     if rows == 0 {
         return Some(0)
     }
-    let mut capacity = 1u64
-    while capacity < rows {
-        capacity = int.checked_mul(capacity, 2)?
+    if rows <= SLOT_GROUP {
+        return Some(int.next_power_of_two(rows))
     }
-    Some(capacity)
+    int.checked_mul(int.div_ceil(rows, SLOT_GROUP), SLOT_GROUP)
+}
+
+// In a partially split table, the upper bucket shares its lower bucket
+// until that upper slot exists. A full power-of-two table uses the mask alone.
+fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 {
+    let slot = hash & mask
+    if slot < capacity {
+        slot
+    } else {
+        slot & (mask >> 1)
+    }
 }
 
 fn narrow_capacity(capacity: u64) -> bool {
@@ -44,7 +56,7 @@ fn wide_index(index: u64) -> u64 {
 }
 
 pub fn bank_bytes(capacity: u64, leaf_capacity: u64) -> Option[u64] {
-    if leaf_capacity > capacity || int.count_ones(capacity) > 1 {
+    if leaf_capacity > capacity || capacity_for(capacity) != Some(capacity) {
         return None
     }
     if capacity == 0 {
@@ -191,7 +203,7 @@ fn insert_leaf[I: plain + shareable + send](mut bank: BankColumns[I], leaf: Arc[
         slot -= 1
         let (prefix, suffix) = std.page_inline.leaf_key_parts(image, slot)
         let hash = hash_key(collection, prefix, suffix)
-        let bucket = hash & (list.len(bank.buckets) - 1)
+        let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
         let row = int.checked_add(bank.row_count, 1)?
         list.push(mut bank.links, bank.buckets[bucket])
         list.push(mut bank.row_leaves, encode(leaf_number))
@@ -211,7 +223,7 @@ fn build_columns[I: plain + shareable + send](root: Arc[std.page.Page], mut stac
         row_slots: list.with_capacity(capacity), fingerprints: list.with_capacity(capacity),
         leaves: list.with_capacity(leaf_capacity), collections: list.with_capacity(leaf_capacity),
         routes: list.with_capacity(leaf_capacity), row_count: 0, leaf_count: 0, free_row: 0,
-        free_leaf: 0)
+        bucket_mask: int.next_power_of_two(capacity) - 1)
     let zero = encode(0)
     list.fill(mut bank.buckets, capacity, zero)
     // Prepending a reverse ordered walk leaves each chain in full-key order.
@@ -286,7 +298,7 @@ fn build_measured(root: Arc[std.page.Page], shape: Shape, hash_key: fn(u32, Byte
 
 fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes, hash: u64,
     decode: fn(I) -> u64) -> Option[(u64, u64)] {
-    let bucket = hash & (list.len(bank.buckets) - 1)
+    let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
     let mark = fingerprint(hash)
     let mut row = decode(bank.buckets[bucket])
     while row != 0 {

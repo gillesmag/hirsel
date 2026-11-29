@@ -379,18 +379,52 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
     let mut db = raw_test_db(c, 134217728)
     let initial = accounts(db).directory_grant
     let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
-        for key in 0u64 .. 16385 {
+        for key in 0u64 .. 16384 {
             put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 1))?
         }
         Ok(())
     })?
     if let Committed(_) = seeded {} else {
-        return Error(Missing("ordinary grant must admit the 16385th row"))
+        return Error(Missing("ordinary grant must admit the initial 16384 rows"))
+    }
+    let before = version(snapshot(db))
+    let insert = fn(mut tx: Tx) -> Result[(), Error] {
+        put_bytes(mut tx, 1, types.key_word(16384), types.key_word(16385))
+    }
+    // The old bank is still installed during admission. A 1 MiB caller
+    // cannot fund the new bank; its refusal must leave the head untouched.
+    let refused = bound bytes 1048576 {
+        execute(mut db, 0, 20, None, insert)
+    }
+    let Ok(Ok(Refused(Allocation(room)))) = refused else {
+        return Error(Missing("directory growth allocation refusal"))
+    }
+    if room.requested <= room.available || version(snapshot(db)) != before || value_at(snapshot(db),
+        16384) != 0 || accounts(db).directory_used != initial {
+        return Error(Missing("refused directory growth changed the head"))
+    }
+    // A 1.5 MiB caller covers the two 16640-slot grants and the walk,
+    // but not the two 32768-slot grants that doubling used to demand.
+    let retry = bound bytes 1572864 {
+        execute(mut db, 0, 20, None, insert)
+    }
+    if let Ok(Ok(Committed(_))) = retry {} else {
+        return Error(Missing("bounded directory growth must admit the 16385th row"))
     }
     let funded = accounts(db)
-    if initial != 721192 || funded.directory_used != 1442088 || funded.directory_grant !=
+    if initial != 721192 || funded.directory_used != 732456 || funded.directory_grant !=
         funded.directory_used || value_at(snapshot(db), 16384) != 16385 {
         return Error(Missing("full head credit after growth"))
+    }
+    let bank = pages.holder_heads(db.holders)[0].bank
+    for k in 0u64 .. 16385 {
+        let Some((leaf, slot, _)) = head_directory.lookup(bank, 1, types.key_word(k)) else {
+            return Error(Missing("row missing from grown head directory"))
+        }
+        let expected = types.key_word(k + 1)
+        if std.page.value_at(leaf, slot) != Some(view expected) {
+            return Error(Missing("grown head directory returned the wrong row"))
+        }
     }
     Ok(())
 }
