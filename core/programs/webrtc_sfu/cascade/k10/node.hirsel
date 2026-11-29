@@ -503,7 +503,7 @@ fn run_single(a: Args, dir: Dir, clock: Clock, random: Random, out: Stdout) -> R
     let nid = webrtc_sfu.cascade.node_id(b"single")
     let id = load_identity(dir)
     let mut hub = result.unwrap(webrtc_sfu.cascade.link_hub(nid, random, lim, take id, list.new(),
-        2))
+        2, webrtc_sfu.cascade.hub_bytes(lim, 2)))
     let mut n = new_k10_node(clock, random, nid, lim, 1, p_count, p_count)
     let start_ns = host.mono_ns(clock)
     let _ = result.unwrap(k10_apply(mut n, mut hub, start_ns, Open(room: K10_ROOM,
@@ -570,8 +570,8 @@ fn run_home(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     let lim = webrtc_sfu.cascade.default_link_limits()
     let nid = webrtc_sfu.cascade.node_id(b"home")
     let id = load_identity(dir)
-    let mut hub = result.unwrap(webrtc_sfu.cascade.link_hub(nid, random, lim, take id, take pins,
-        8))
+    let mut hub = result.unwrap(webrtc_sfu.cascade.link_hub(nid, random, lim, take id, take pins, 8,
+        webrtc_sfu.cascade.hub_bytes(lim, 8)))
     let mut n = new_k10_node(clock, random, nid, lim, p_start, p_count, total)
     let (take sock_in, _) = result.unwrap(host.udp_bind(net, bind_addr, SOCKET_OPTS))
     let mut sock = take sock_in
@@ -670,8 +670,8 @@ fn run_edge(a: Args, net: Net, dir: Dir, clock: Clock, random: Random, out: Stdo
     list.push(mut hp1, webrtc_sfu.cascade.PeerPins(node: hid, pins: take home_pins))
     let mut hp2: List[quic.handshake.Pin] = list.with_capacity(1)
     list.push(mut hp2, take home_pin)
-    let mut hub = result.unwrap(webrtc_sfu.cascade.link_hub(nid, random, lim, take id1, take hp1,
-        4))
+    let mut hub = result.unwrap(webrtc_sfu.cascade.link_hub(nid, random, lim, take id1, take hp1, 4,
+        webrtc_sfu.cascade.hub_bytes(lim, 4)))
     let mut n = new_k10_node(clock, random, nid, lim, p_start, p_count, total)
     let (take sock_in, _) = result.unwrap(host.udp_bind(net, bind_addr, SOCKET_OPTS))
     let mut sock = take sock_in

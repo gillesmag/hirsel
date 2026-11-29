@@ -36,7 +36,7 @@ fn k4_home_task(take cfg: K3HomeCfg) -> K4HomeOut waits {
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(clock, 4011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))
@@ -87,7 +87,7 @@ fn k4_edge_a_task(take cfg: K3EdgeACfg) -> K4EdgeAOut waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4002), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 4012, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
@@ -187,7 +187,7 @@ fn k4_edge_b_task(take cfg: K3EdgeBCfg) -> K4EdgeBOut waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(4003), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 4013, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,

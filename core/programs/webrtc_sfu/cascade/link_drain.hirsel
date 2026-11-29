@@ -41,12 +41,14 @@ fn on_readable(mut hub: LinkHub, h: quic.ConnectionHandle, s: quic.StreamId) {
     }
 }
 
-fn serve_ctrl(mut hub: LinkHub, i: u64, mut out: List[LinkEvent]) {
+fn serve_ctrl(mut hub: LinkHub, i: u64, mut budget: u64, mut out: List[LinkEvent]) {
     let Some(s) = hub.links[i].ctrl_stream else {
         return
     }
+    if budget == 0 {
+        return
+    }
     let h = hub.links[i].handle
-    let mut budget = MAX_EVENTS_PER_DRAIN
     loop {
         if hub.links[i].closing {
             return
@@ -156,12 +158,15 @@ fn record_rx_layer(mut hub: LinkHub, i: u64, room_num: u32, term: u64, layer_num
 
 type RoomDrain = RoomEnded | RoomCapped | RoomIdle
 
-fn serve_room(mut hub: LinkHub, i: u64, ri: u64, mut out: List[LinkEvent]) {
+fn serve_room(mut hub: LinkHub, i: u64, ri: u64, mut budget: u64, mut out: List[LinkEvent]) {
     let Some(s) = hub.links[i].rooms[ri].stream else {
         return
     }
+    if budget == 0 {
+        hub.links[i].rooms[ri].rx_more = true
+        return
+    }
     let h = hub.links[i].handle
-    let mut budget = MAX_EVENTS_PER_DRAIN
     loop {
         let at = hub.links[i].rooms[ri].rx_at
         let more = fill_rx(mut hub.ep, h, s, mut hub.links[i].rooms[ri].rx, at)
@@ -198,6 +203,7 @@ fn drain_room(mut hub: LinkHub, i: u64, ri: u64, mut budget: u64, mut out: List[
             Error(_) => {
                 detach_room_internal(mut hub, i, ri)
                 list.push(mut out, RoomDetached(handle: h, room_num: rn, malformed: true))
+                budget -= 1
                 return RoomEnded
             },
         }
@@ -210,6 +216,7 @@ fn drain_room(mut hub: LinkHub, i: u64, ri: u64, mut budget: u64, mut out: List[
                 // CAS-2 / CAS-7: malformed message on a room stream detaches only that room.
                 detach_room_internal(mut hub, i, ri)
                 list.push(mut out, RoomDetached(handle: h, room_num: rn, malformed: true))
+                budget -= 1
                 return RoomEnded
             },
         }
@@ -219,7 +226,10 @@ fn drain_room(mut hub: LinkHub, i: u64, ri: u64, mut budget: u64, mut out: List[
 }
 
 /// Bind a peer-opened stream to its room once its first frame, `RoomOpen`, is whole.
-fn serve_unbound(mut hub: LinkHub, i: u64, ui: u64, mut out: List[LinkEvent]) {
+fn serve_unbound(mut hub: LinkHub, i: u64, ui: u64, mut budget: u64, mut out: List[LinkEvent]) {
+    if budget == 0 {
+        return
+    }
     let h = hub.links[i].handle
     let s = hub.links[i].unbound_streams[ui].stream
     let start_at = hub.links[i].unbound_streams[ui].rx_at
@@ -260,13 +270,13 @@ fn serve_unbound(mut hub: LinkHub, i: u64, ui: u64, mut out: List[LinkEvent]) {
     let _ = quic.priority(mut hub.ep, h, s, quic.Priority(urgency: 1, then_high: 0,
         order: int.widen(rn), then: 0))
     flush_room(mut hub, i, ri)
-    serve_room(mut hub, i, ri, mut out)
+    serve_room(mut hub, i, ri, mut budget, mut out)
 }
 
 fn on_datagram(mut hub: LinkHub, h: quic.ConnectionHandle, take slice: quic.PayloadSlice,
-    mut out: List[LinkEvent]) {
-    // Media datagrams sit outside `MAX_EVENTS_PER_DRAIN`: each is one QUIC event already
-    // bounded by QUIC-7's datagram buffer, and one not routed at once is dropped, never queued.
+    mut budget: u64, mut out: List[LinkEvent]) {
+    // A media datagram is never queued: one that arrives after the drain's event count
+    // is spent is dropped and counted.
     let parsed = read_media_datagram(quic.payload_bytes(slice))
     let Some((room_num, layer_num)) = parsed else {
         hub.counts.malformed_datagram += 1
@@ -286,6 +296,11 @@ fn on_datagram(mut hub: LinkHub, h: quic.ConnectionHandle, take slice: quic.Payl
                 hub.counts.malformed_datagram += 1
                 return
             }
+            if budget == 0 {
+                hub.counts.drain_dropped += 1
+                return
+            }
+            budget -= 1
             hub.counts.datagrams_received += 1
             list.push(mut out, MediaIn(handle: h, room_num: room_num, layer_num: layer_num,
                 layer: LayerInfo(room_num: layer.room_num, term: layer.term,

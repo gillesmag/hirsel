@@ -60,10 +60,9 @@ pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQue
     let UdpOptions(slots: slots, slot_bytes: stride) = socket
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.unit, total, plane, queues)
-    let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64) + io_seq_price(1,
-        LINK_SEND_BATCH * int.widen(LINK_UDP_MTU)) + io_seq_price(bytes[UdpTx], LINK_SEND_BATCH) +
-        io_seq_price(bytes[quic.Output], LINK_SEND_BATCH)
-    int.saturating_add(l.transport_bytes, rings + net_bytes + buffers + controls + 65536)
+    let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64)
+    int.saturating_add(int.saturating_add(l.transport_bytes, hub_bytes(l.limits,
+        l.max_connections)), rings + net_bytes + buffers + controls + 65536)
 }
 
 pub fn listener_valid(l: CascadeLink, index: u16, queues: units.MediaQueues) -> bool {
@@ -74,7 +73,11 @@ pub fn listener_valid(l: CascadeLink, index: u16, queues: units.MediaQueues) -> 
 pub fn start_cascade(tasks: Tasks, net: Net, clock: Clock, random: Random,
     take listener: CascadeLink, plane: units.Plane, queues: units.MediaQueues, timing: units.Timing,
     total: u16, grant: u64, until: u64) -> Result[Running, StartError] waits {
-    check_path(listener.limits) ?=> |take e| Link(take e)
+    check_link(listener.limits) ?=> |take e| Link(take e)
+    let price = listener_bytes(listener, plane, queues, total)
+    if price > grant {
+        return Error(Capacity(Capacity(requested: price, available: grant)))
+    }
     let c: Result[(Client[Result[Hello, StartError]], Inbox[Result[Hello, StartError]]), Capacity] =
         conn.new(1, bytes 0)
     let (hello, take inbox) = c ?=> |cap| Capacity(cap)
@@ -101,6 +104,8 @@ type Bound {
     adapter: CascadeAdapter,
     hub: LinkHub,
     socket: UdpSocket,
+    limits: LinkLimits,
+    connections: u32,
     control: Inbox[units.ControlMessage],
     media: Inbox[router.Carried],
     siblings: Inbox[units.Doors],
@@ -125,16 +130,17 @@ fn bind(take l: CascadeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueu
         list.push(mut ps, Cert(digest))
         list.push(mut pins, PeerPins(node: pnode, pins: take ps))
     }
-    let hub = link_hub(local_node, r, limits, take identity, take pins, max_conn) ?=> |e| Link(e)
+    let hub = link_hub(local_node, r, limits, take identity, take pins, max_conn, hub_bytes(limits,
+        max_conn)) ?=> |e| Link(e)
     let (take socket, local) = host.udp_bind(n, at, options) ?=> |e| Bind(e)
     let (take doors, take control_in, take media) = units.inboxes_with(local, unit, total, plane,
         q) ?=> |e| Router(e)
     let c: Result[(Client[units.Doors], Inbox[units.Doors]), Capacity] = conn.new(64, bytes 0)
     let (roster, take siblings) = c ?=> |cap| Capacity(cap)
     let adapter = cascade_adapter(clock, unit, local_node, limits)
-    Ok(Bound(adapter: take adapter, hub: take hub, socket: take socket, control: take control_in,
-        media: take media, siblings: take siblings, hello: Hello(doors: take doors,
-        roster: roster)))
+    Ok(Bound(adapter: take adapter, hub: take hub, socket: take socket, limits: limits,
+        connections: max_conn, control: take control_in, media: take media, siblings: take siblings,
+        hello: Hello(doors: take doors, roster: roster)))
 }
 
 fn earlier_opt(a: Option[u64], b: Option[u64]) -> Option[u64] {
@@ -156,9 +162,9 @@ fn run(take s: Start) waits {
             return
         },
     }
-    let Bound(adapter: take initial, hub: take init_hub, socket: take bound_socket,
-        control: take orders, media: take media, siblings: take siblings, hello: take out) =
-        take opened
+    let Bound(adapter: take initial, hub: take init_hub, socket: take bound_socket, limits: limits,
+        connections: connections, control: take orders, media: take media, siblings: take siblings,
+        hello: take out) = take opened
     if let Error(_) = conn.send(report, Ok(take out)) {
         return
     }
@@ -176,7 +182,7 @@ fn run(take s: Start) waits {
     let mut rx: Bytes = list.with_capacity(64 * width)
     let mut packets: List[UdpPacket] = list.with_capacity(64)
     let mut acks: List[units.ControlMessage] = list.new()
-    let mut events: List[LinkEvent] = list.new()
+    let mut events = event_buffer(limits, connections)
     let mut wake: Option[u64] = None
     let mut rung = 0u64
     while host.mono_ns(clock) < until {
@@ -202,15 +208,19 @@ fn run(take s: Start) waits {
             }
             carried(mut adapter, mut hub, now, take msg)
         }
-        list.clear(mut events)
+        // Poll congestion and leases every turn. CAS-6: the adapter then takes each
+        // drain's events before the next drain starts.
+        handle_events(mut adapter, mut hub, list.new(), now)
         for i in 0u64 .. got {
             let UdpPacket(peer: from, at: at, len: len, truncated: truncated, ecn: ecn) = packets[i]
             if !truncated && len != 0 {
                 receive_datagram(mut hub, now.ns, from, ecn, mut rx, at, len, mut events)
+                if list.len(events) != 0 {
+                    let drained = replace(mut events, event_buffer(limits, connections))
+                    handle_events(mut adapter, mut hub, take drained, now)
+                }
             }
         }
-        let link_events = replace(mut events, list.new())
-        handle_events(mut adapter, mut hub, take link_events, now)
         for take ch in take_changes(mut adapter) {
             list.push(mut acks, units.ControlMessage(step: CascadePropose(change: take ch),
                 opus_fmtp: None))
@@ -236,11 +246,10 @@ fn run(take s: Start) waits {
             }
         }
         ring_doors(mut socket, clock, timing.control_send_ns, doors, mut rung)
-        list.clear(mut events)
         wake = stage_links(mut hub, now.ns, mut events)
-        let timeout_events = replace(mut events, list.new())
-        if list.len(timeout_events) != 0 {
-            handle_events(mut adapter, mut hub, take timeout_events, now)
+        if list.len(events) != 0 {
+            let drained = replace(mut events, event_buffer(limits, connections))
+            handle_events(mut adapter, mut hub, take drained, now)
         }
         // Recheck lease expiry right before committing the staged batch to the socket.
         enforce_leases(mut adapter, mut hub, router.monotonic_time(clock))

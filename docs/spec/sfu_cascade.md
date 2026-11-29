@@ -74,7 +74,11 @@ pub type LinkLimits: key + cross {
     link_bytes: u64,
     lease_ms: u32,
     drift_ppm: u32,
-    guard_ms: u32
+    guard_ms: u32,
+    drain_events: u32,
+    send_batch: u32,
+    congestion_step_ms: u32,
+    congestion_recover_ms: u32
 }
 pub type CascadeLink: cross {
     bind: Addr,
@@ -92,8 +96,9 @@ pub opaque type LinkHub
 pub opaque type CascadeAdapter
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
-pub fn read_path(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.DataError]
-pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits, take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32) -> Result[LinkHub, LinkError]
+pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.DataError]
+pub fn hub_bytes(limits: LinkLimits, max_connections: u32) -> u64
+pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits, take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32, grant: u64) -> Result[LinkHub, LinkError]
 pub fn cascade_adapter(clock: Clock, unit: u16, local_node: NodeId, limits: LinkLimits) -> CascadeAdapter
 pub fn begin_revoke(mut a: CascadeAdapter, mut hub: LinkHub, mut dir: RoomDirectory, room_name: Bytes, participant: u64, epoch: u64, head_boot_ns: u64) -> Result[u64, CascadeError]
 pub fn poll_revoke(mut a: CascadeAdapter, mut hub: LinkHub, room_name: Bytes, fence_seq: u64, boot: router.BootNs) -> bool
@@ -190,8 +195,13 @@ delivery and repair share the RTP payload. Fan-out adds no payload copy per edge
 - An edge sends PLI and FIR requests to the home, which applies the RTC-6
   per-publication throttle.
 - QUIC-6 bounds each link. When QUIC counts a congestion drop, the sender
-  sheds the highest forwarded layers first on that link. Other links and
-  local allocations keep their layers.
+  sheds the highest forwarded layers first on that link, at most one encoding per
+  [`place.cascade.congestion_step_ms`](../operator-settings.md#place-cascade-congestion-step-ms).
+  It restores one encoding after
+  [`place.cascade.congestion_recover_ms`](../operator-settings.md#place-cascade-congestion-recover-ms)
+  without a drop or another change. Other links and local allocations keep their
+  layers. The two timers move only the link's encoding ceiling. CAS-5 lease
+  deadlines and the control stream's priority do not read them.
 - The home forwards RTCP sender-report timing on the room stream. Subscribers
   on every node see one consistent RTC-4 clock per publication.
 
@@ -227,6 +237,12 @@ assumption and use suspend-inclusive boot clocks for leases and commit eligibili
 QUIC, socket deadlines and media timing use monotonic time. The deployment must
 qualify its common `d = drift_ppm / 10⁶`, including across suspend. If the
 clock rate can exceed the default envelope, choose a larger qualified bound.
+The lease profile (`lease_ms`, `drift_ppm`, the renewal interval and `guard_ms`)
+is a fixed `LinkLimits` profile and no settings document changes it. The
+directory, the home and each edge take their drift bound independently, and the
+standalone runtime bounds no stall between an eligibility check and the
+physical send. A value read by one Place can establish neither premise for
+the other nodes, so a link opener has nothing to check it against.
 After a frozen boot clock resumes, two homes can forward for up to the remaining
 old lease under D2.
 
@@ -317,11 +333,37 @@ actual CAS-1 ID limit. QUIC-9 owns the link's transport cost.
 An attach beyond `LinkLimits.rooms` or `LinkLimits.layers` returns a named
 refusal. A node drops and counts datagrams it cannot route immediately.
 
-Each `process_events` call or `drive_links` round drains every readable
-stream once, up to `MAX_EVENTS_PER_DRAIN` events per stream. Remaining frames
-resume on the next call. Drain work is linear in bytes read. When more than
-one maximum frame of unread bytes is buffered, the node stops reading that
-stream from QUIC. Datagram events use the separate QUIC-9 bound.
+A standalone hub reserves `hub_bytes(LinkLimits, max_connections)` at open:
+
+```text
+seq(1, send_batch × 1,472) + seq(UdpTx, send_batch) + seq(quic.Output, send_batch)
+  + seq(LinkEvent, drain_events + 2 × max_connections)
+```
+
+`seq` is the charge-v1 sequence price. `link_hub` first refuses a profile
+outside its bounds with `LinkError.Setting` naming the setting, then a grant
+below this price with `LinkError.Grant`, and only then creates the endpoint.
+`start_cascade` adds the price to the cascade unit's and refuses a smaller
+unit grant before it starts the unit. QUIC stages at most
+[`place.cascade.send_batch`](../operator-settings.md#place-cascade-send-batch)
+packets before a send.
+
+Each `process_events` call or `drive_links` round is one drain. It emits at most
+[`place.cascade.drain_events`](../operator-settings.md#place-cascade-drain-events)
+stream and media events across all links, plus at most one close and one
+readiness report per connection. Media datagrams count in arrival order. One
+that arrives after the count is spent is dropped and counted. Readable streams
+share what is left: every link's control stream first, then room streams, and
+each drain starts one link later than the last. Remaining frames resume on the
+next drain. The timeout drain carries no datagrams, so control streams
+progress every turn. Drain work is linear in bytes read. When more than one
+maximum frame of unread bytes is buffered, the node stops reading that stream
+from QUIC. The driver hands each drain's events to the adapter before the
+next drain.
+
+`LinkLimits.rooms`, `layers` and `link_bytes` stay fixed. A link's control
+and room transmit queues hold whatever QUIC has not yet accepted and have no
+bound, so a link's bytes are not a function of its profile.
 
 ## CAS-7: Faults
 
@@ -375,7 +417,10 @@ The serving Place belongs with the SFU in the realtime repository after cut 3.
 | `LinkLimits.drift_ppm` | 1,000 ppm | Assumed rate bound for directory, home and every edge |
 | `LinkLimits.guard_ms` | 5 ms | UDP send guard and transitive lease margin |
 | [`place.cascade.mtu`](../operator-settings.md#place-cascade-mtu) | 1,400 bytes | Minimum validated datagram payload |
-| `MAX_EVENTS_PER_DRAIN` | 256 | Events per readable stream per call |
+| [`place.cascade.drain_events`](../operator-settings.md#place-cascade-drain-events) | 256 | Stream and media events per drain |
+| [`place.cascade.send_batch`](../operator-settings.md#place-cascade-send-batch) | 64 | Staged packets per send |
+| [`place.cascade.congestion_step_ms`](../operator-settings.md#place-cascade-congestion-step-ms) | 150 ms | Shortest time between sheds on a link |
+| [`place.cascade.congestion_recover_ms`](../operator-settings.md#place-cascade-congestion-recover-ms) | 3,000 ms | Quiet time before a link restores an encoding |
 
 The common drift default allows for the Linux NTP frequency term of ±500 ppm.
 Linux can also adjust the tick and phase. Apple's `adjtime` slews calendar time

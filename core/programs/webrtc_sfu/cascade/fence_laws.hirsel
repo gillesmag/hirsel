@@ -63,7 +63,7 @@ fn k1_home_task(take cfg: K1HomePlan) -> K1HomeRes waits {
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(1001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(hclock, 1011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(bclock), lim.drift_ppm))
@@ -129,7 +129,7 @@ fn k1_edge_b_task(take cfg: K1EdgeBPlan) -> K1EdgeBRes waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(1002), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(eclock, 1012, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, haddr, single_pin(hpin), 0,
@@ -350,7 +350,7 @@ fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
     let (take ok1, take oc1) = result.unwrap(signal.unit_certificate(provide.random(1191),
         dir_clock))
     let mut ohub = result.unwrap(cascade.link_hub(old_id, provide.random(1192), lim, rebuild_id(
-        take ok1, take oc1), list.new(), 4))
+        take ok1, take oc1), list.new(), 4, cascade.hub_bytes(lim, 4)))
     let mut old_n = new_knode(old_clock, 1193, old_id, lim)
     knode_open_room(mut old_n, mut ohub, K_ROOM, k_room_limits(), 0)
     result.unwrap(cascade.open_home_room(mut old_n.a, K_ROOM, b"room-term", 1, k_room_limits()))
@@ -460,7 +460,7 @@ fn partition_fence_fails_closed(tasks: Tasks) -> Result[(), ()] waits {
     let mut late_n = new_knode(late_clock, 1195, edge_id, lim)
     let (take lk, take lc) = result.unwrap(signal.unit_certificate(provide.random(1199), dir_clock))
     let mut lhub = result.unwrap(cascade.link_hub(edge_id, provide.random(1198), lim, rebuild_id(
-        take lk, take lc), list.new(), 4))
+        take lk, take lc), list.new(), 4, cascade.hub_bytes(lim, 4)))
     let fake_h: quic.ConnectionHandle = ConnectionHandle(0)
     knode_open_room(mut late_n, mut lhub, K_ROOM, k_room_limits(), 0)
     result.unwrap(cascade.open_home_room(mut late_n.a, K_ROOM, b"room-late", 1, k_room_limits()))
@@ -510,7 +510,7 @@ fn k2_home_task(take cfg: K3HomeCfg) -> K2HomeOut waits {
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(2001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(home_clock, 2011, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(home_clock), lim.drift_ppm))
@@ -676,7 +676,7 @@ fn k2_edge_task(take cfg: K7EdgeCfg) -> K2EdgeOut waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(seed), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, seed + 10, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, daddr, single_pin(hpin), 0,
@@ -833,7 +833,7 @@ fn k9f_edge_task(take cfg: K9FEdgeCfg) -> u64 waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(claim, provide.random(seed), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, seed + 10, claim, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), host.mono_ns(clock))
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, K9F_HOME_ADDR, single_pin(hpin),
@@ -882,7 +882,7 @@ fn k9f_home_task(take cfg: K3HomeCfg) -> K9FHomeOut waits {
     let lim = cascade.default_link_limits()
     let b_id = cascade.node_id(b"edge-b-k9f")
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(9101), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(clock, 9111, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let mut dir = result.unwrap(cascade.sim_directory(std.clock.boot_ns(clock), lim.drift_ppm))

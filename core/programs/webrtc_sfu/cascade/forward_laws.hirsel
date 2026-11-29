@@ -321,7 +321,7 @@ fn k3_home_task(take cfg: K3HomeCfg) -> K3HomeStats waits {
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(clock, 3011, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 200
@@ -399,7 +399,7 @@ fn k3_edge_a_task(take cfg: K3EdgeACfg) -> K3EdgeAStats waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3002), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 3012, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 100
@@ -521,7 +521,7 @@ fn k3_edge_b_task(take cfg: K3EdgeBCfg) -> K3EdgeBStats waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(3003), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 3013, nid, lim)
     let mut rlim = k_room_limits()
     rlim.pause_delay_ms = 100
@@ -819,7 +819,7 @@ fn k7_home_task(take cfg: K3HomeCfg) -> K7HomeStats waits {
     let mut lim = cascade.default_link_limits()
     lim.link_bytes = 262144
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(clock, 7011, nid, lim)
     let r_shaped: peer.RoomId = RoomId(1)
     let r_clean: peer.RoomId = RoomId(2)
@@ -934,7 +934,7 @@ fn k7_edge_task(take cfg: K7EdgeCfg) -> K7EdgeStats waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(seed), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, seed + 10, nid, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, daddr, single_pin(hpin), 0,
@@ -1084,7 +1084,7 @@ fn attach_cost_is_exact() -> Result[(), ()] {
     let (take hk, take hc) = result.unwrap(signal.unit_certificate(provide.random(811), clock))
     let nid = cascade.node_id(b"home-k8")
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(812), link_lim, rebuild_id(
-        take hk, take hc), list.new(), 4))
+        take hk, take hc), list.new(), 4, cascade.hub_bytes(link_lim, 4)))
     let v_casc = option.unwrap(units.virtual_unit(1))
     for lim in[small, wide] {
         let cost = signal.room_cost_cascade(lim, session, link_lim, result.unwrap(

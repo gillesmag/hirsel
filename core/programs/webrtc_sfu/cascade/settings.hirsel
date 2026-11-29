@@ -1,17 +1,44 @@
-pub type PathSettings {
+pub type LinkSettings {
     /// Defaults to 1,400 bytes of validated QUIC payload, including the eight-byte cascade header.
     /// Refuses a value below 20 or above 1,440 bytes, the payload that fits the standalone QUIC endpoint.
     /// Actual datagrams still have to fit the peer's current validated path.
     mtu: Option[u64],
+    /// Defaults to 256 events. Refuses zero. One drain emits at most this many stream and
+    /// media events across all links. Stream frames past it wait for the next drain, and a
+    /// media datagram past it is dropped and counted. The hub grant must fund this many
+    /// event records plus two per connection.
+    drain_events: Option[u32],
+    /// Defaults to 64 packets. Refuses zero and more than 1,024, the most one send call
+    /// carries. QUIC stages at most this many packets before a send. The hub grant must
+    /// fund this many 1,472-byte packets with their transmit and output records.
+    send_batch: Option[u32],
+    /// Defaults to 150 milliseconds. Refuses zero. A congested link sheds at most one
+    /// encoding in this time. Lease deadlines and control stream priority do not use it.
+    congestion_step_ms: Option[u32],
+    /// Defaults to 3,000 milliseconds. Refuses zero. A link restores one encoding after
+    /// this long without a congestion drop or another change.
+    congestion_recover_ms: Option[u32],
 }
 
-pub fn read_path(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits,
+pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits,
     std.data.DataError] {
-    let witness: std.data.Witness[PathSettings] = std.data.witness("cascade")
+    let witness: std.data.Witness[LinkSettings] = std.data.witness("cascade")
     let settings = std.data.decode(witness, input, envelope)?
     let mut limits = default_link_limits()
     if let Some(mtu) = settings.mtu {
         limits.mtu = mtu
+    }
+    if let Some(n) = settings.drain_events {
+        limits.drain_events = n
+    }
+    if let Some(n) = settings.send_batch {
+        limits.send_batch = n
+    }
+    if let Some(ms) = settings.congestion_step_ms {
+        limits.congestion_step_ms = ms
+    }
+    if let Some(ms) = settings.congestion_recover_ms {
+        limits.congestion_recover_ms = ms
     }
     Ok(limits)
 }
@@ -23,10 +50,25 @@ const LINK_CID_BYTES: u8 = 8
 // QUIC short header (flags, destination CID, packet number), tag, DATAGRAM type and length.
 const LINK_DATAGRAM_OVERHEAD: u64 = 1u64 + (int.widen(LINK_CID_BYTES) : u64) + 4 + 16 + 1 + 2
 
-fn check_path(limits: LinkLimits) -> Result[(), LinkError] {
+// One send call carries at most this many packets (Linux `UIO_MAXIOV`).
+const LINK_SEND_BATCH_MAX: u32 = 1024
+
+fn check_link(limits: LinkLimits) -> Result[(), LinkError] {
     let udp: u64 = int.widen(LINK_UDP_MTU)
     if limits.mtu < MEDIA_HEADER_LEN + 12 || limits.mtu > udp - LINK_DATAGRAM_OVERHEAD {
         return Error(Setting(string.from("place.cascade.mtu")))
+    }
+    if limits.drain_events == 0 {
+        return Error(Setting(string.from("place.cascade.drain_events")))
+    }
+    if limits.send_batch == 0 || limits.send_batch > LINK_SEND_BATCH_MAX {
+        return Error(Setting(string.from("place.cascade.send_batch")))
+    }
+    if limits.congestion_step_ms == 0 {
+        return Error(Setting(string.from("place.cascade.congestion_step_ms")))
+    }
+    if limits.congestion_recover_ms == 0 {
+        return Error(Setting(string.from("place.cascade.congestion_recover_ms")))
     }
     Ok(())
 }

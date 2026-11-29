@@ -17,7 +17,7 @@ fn stale_term_ignored() -> Result[(), ()] waits {
     let (_, clock) = std.sim.world.new(505, 0, 0)
     let (take k, take c) = result.unwrap(signal.unit_certificate(provide.random(511), clock))
     let mut hub = result.unwrap(cascade.link_hub(edge_id, provide.random(512), lim, rebuild_id(
-        take k, take c), list.new(), 4))
+        take k, take c), list.new(), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 513, edge_id, lim)
     knode_open_room(mut n, mut hub, K_ROOM, k_room_limits(), 0)
     let h_old: quic.ConnectionHandle = ConnectionHandle(0)
@@ -148,7 +148,7 @@ fn k6_home_task(take cfg: K6HomePlan) -> K6HomeOut waits {
     let mut sock = take given
     let lim = cascade.default_link_limits()
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(6001), lim, rebuild_id(take k,
-        take c), take pins, 8))
+        take c), take pins, 8, cascade.hub_bytes(lim, 8)))
     let mut n = new_knode(clock, 6011, nid, lim)
     let r1: peer.RoomId = RoomId(1)
     let r2: peer.RoomId = RoomId(2)
@@ -270,7 +270,7 @@ fn k6_edge_task(take cfg: K6EdgePlan) -> K6EdgeOut waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(secret.share(k), clone(c))
     let mut hub1 = result.unwrap(cascade.link_hub(nid, provide.random(6002), lim, take id1,
-        node_pins(hid, clone(hpin)), 4))
+        node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 6012, nid, lim)
     let r1: peer.RoomId = RoomId(1)
     let r2: peer.RoomId = RoomId(2)
@@ -333,7 +333,7 @@ fn k6_edge_task(take cfg: K6EdgePlan) -> K6EdgeOut waits {
                 let id_new = rebuild_id(secret.share(k), clone(c))
                 let id_dial = rebuild_id(secret.share(k), clone(c))
                 let mut h2 = result.unwrap(cascade.link_hub(nid, provide.random(6003), lim,
-                    take id_new, node_pins(hid, clone(hpin)), 4))
+                    take id_new, node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(lim, 4)))
                 let conn2 = result.unwrap(cascade.dial_addr(mut h2, hid, haddr, single_pin(clone(
                     hpin)), host.mono_ns(clock), take id_dial))
                 h2_opt = Some(conn2)
@@ -471,7 +471,8 @@ fn kt_home_task(take cfg: KTHomePlan) waits {
         edge_id: eid, edge_pin: epin) = take cfg
     let mut sock = take given
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7101), kt_link_limits(),
-        rebuild_id(take k, take c), node_pins(eid, take epin), 4))
+        rebuild_id(take k, take c), node_pins(eid, take epin), 4, cascade.hub_bytes(
+        kt_link_limits(), 4)))
     let mut events: List[cascade.LinkEvent] = list.new()
     while host.mono_ns(clock) < KT_END {
         let now = host.mono_ns(clock)
@@ -505,7 +506,7 @@ fn kt_edge_task(take cfg: KTEdgePlan) -> Result[(), String] waits {
     push_node_pin(mut pins, oid, clone(opin))
     push_node_pin(mut pins, nid2, clone(npin))
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(7102), lim, take id_srv,
-        take pins, 4))
+        take pins, 4, cascade.hub_bytes(lim, 4)))
     let mut n = new_knode(clock, 7103, nid, lim)
     let h_old = result.unwrap(cascade.dial_addr(mut hub, oid, KT_OLD_HOME_ADDR, single_pin(opin), 0,
         take id_old))
@@ -689,8 +690,12 @@ fn kd_home_task(take cfg: K6HomePlan) -> KDHomeOut waits {
     let K6HomePlan(clock: clock, socket: take given, node_id: nid, key: take k, cert: take c,
         pins: take pins, ..) = take cfg
     let mut sock = take given
-    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(6101),
-        cascade.default_link_limits(), rebuild_id(take k, take c), take pins, 4))
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let lim = result.unwrap(cascade.read_link(b"cascade.LinkSettings(drain_events: Some(100))",
+        decode))
+    let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(6101), lim, rebuild_id(take k,
+        take c), take pins, 4, cascade.hub_bytes(lim, 4)))
     let mut out = KDHomeOut(room_in: 0, max_per_drain: 0, detached: false, shifted: 0)
     let mut events: List[cascade.LinkEvent] = list.new()
     while out.room_in < KD_FRAMES && !out.detached && host.mono_ns(clock) < KD_END {
@@ -724,7 +729,8 @@ fn kd_edge_task(take cfg: KDEdgePlan) -> bool waits {
     let id1 = rebuild_id(secret.share(k), clone(c))
     let id2 = rebuild_id(take k, take c)
     let mut hub = result.unwrap(cascade.link_hub(nid, provide.random(6102),
-        cascade.default_link_limits(), take id1, node_pins(hid, clone(hpin)), 4))
+        cascade.default_link_limits(), take id1, node_pins(hid, clone(hpin)), 4, cascade.hub_bytes(
+        cascade.default_link_limits(), 4)))
     let h_home = result.unwrap(cascade.dial_addr(mut hub, hid, KD_HOME_ADDR, single_pin(hpin), 0,
         take id2))
     let mut sent = false
@@ -750,9 +756,9 @@ fn kd_edge_task(take cfg: KDEdgePlan) -> bool waits {
 /// bug: extracting a frame clones the rest of the receive buffer, so a 64 KiB window of
 /// 5-byte frames costs quadratic copying; or one drain emits every buffered frame as an
 /// event at once; or frames held back by the cap are lost.
-/// oracle: docs/spec/sfu_cascade.md CAS-6: every frame is delivered exactly once; no
-/// drain emits more than `MAX_EVENTS_PER_DRAIN` events, and one full-size packet of
-/// 5-byte frames (> 256 of them) reaches the cap; a byte of unread buffer moves only
+/// oracle: docs/spec/sfu_cascade.md CAS-6: every frame is delivered exactly once; with
+/// `place.cascade.drain_events` set to 100, no drain emits more than 100 events, and one
+/// full-size packet of 5-byte frames (> 100 of them) reaches the cap; a byte of unread buffer moves only
 /// after an equal count of bytes before it was consumed, so bytes moved never exceed
 /// the 5 * (KD_FRAMES + 1) bytes the stream carried.
 @test
@@ -799,10 +805,10 @@ fn room_stream_drain_linear(tasks: Tasks) -> Result[(), ()] waits {
     if hs.room_in != KD_FRAMES {
         fail("home did not deliver every frame exactly once")
     }
-    if hs.max_per_drain > cascade.MAX_EVENTS_PER_DRAIN {
-        fail("a drain exceeded MAX_EVENTS_PER_DRAIN")
+    if hs.max_per_drain > 100 {
+        fail("a drain exceeded the configured event count")
     }
-    if hs.max_per_drain < cascade.MAX_EVENTS_PER_DRAIN {
+    if hs.max_per_drain < 100 {
         fail("the cap was never reached")
     }
     if hs.shifted > 5 * (KD_FRAMES + 1) {

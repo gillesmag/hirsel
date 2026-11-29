@@ -173,7 +173,7 @@ def place_references():
         (rtp, "Pacing", "place.rtp.pacer", "The pacer"),
         (rtp, "Red", "place.rtp.red", "RED"),
         (rtp, "Fec", "place.rtp.fec", "FEC"),
-        ("core/programs/webrtc_sfu/cascade/settings.hirsel", "PathSettings",
+        ("core/programs/webrtc_sfu/cascade/settings.hirsel", "LinkSettings",
          "place.cascade", "The standalone cascade link"),
     ))
 

@@ -892,6 +892,30 @@ FEC binds this `u64` at open. Defaults to 100,000,000 nanoseconds. Refuses zero.
 
 The standalone cascade link binds this `u64` at open. Defaults to 1,400 bytes of validated QUIC payload, including the eight-byte cascade header. Refuses a value below 20 or above 1,440 bytes, the payload that fits the standalone QUIC endpoint. Actual datagrams still have to fit the peer's current validated path.
 
+<a id="place-cascade-drain-events"></a>
+
+## `place.cascade.drain_events`
+
+The standalone cascade link binds this `u32` at open. Defaults to 256 events. Refuses zero. One drain emits at most this many stream and media events across all links. Stream frames past it wait for the next drain, and a media datagram past it is dropped and counted. The hub grant must fund this many event records plus two per connection.
+
+<a id="place-cascade-send-batch"></a>
+
+## `place.cascade.send_batch`
+
+The standalone cascade link binds this `u32` at open. Defaults to 64 packets. Refuses zero and more than 1,024, the most one send call carries. QUIC stages at most this many packets before a send. The hub grant must fund this many 1,472-byte packets with their transmit and output records.
+
+<a id="place-cascade-congestion-step-ms"></a>
+
+## `place.cascade.congestion_step_ms`
+
+The standalone cascade link binds this `u32` at open. Defaults to 150 milliseconds. Refuses zero. A congested link sheds at most one encoding in this time. Lease deadlines and control stream priority do not use it.
+
+<a id="place-cascade-congestion-recover-ms"></a>
+
+## `place.cascade.congestion_recover_ms`
+
+The standalone cascade link binds this `u32` at open. Defaults to 3,000 milliseconds. Refuses zero. A link restores one encoding after this long without a congestion drop or another change.
+
 <a id="host-dtls-cookie-bucket-ns"></a>
 
 ## `host.dtls.cookie_bucket_ns`

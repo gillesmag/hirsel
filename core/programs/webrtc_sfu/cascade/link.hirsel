@@ -5,9 +5,6 @@ pub const ALPN: String = "hirsel-cascade-1"
 
 pub const MAX_LAYER_NUM: u32 = 0xffffffff
 
-/// CAS-6: maximum stream/media `LinkEvent`s emitted by one `process_events` / `drive_links` drain.
-pub const MAX_EVENTS_PER_DRAIN: u64 = 256
-
 /// Unread bytes a stream receive buffer holds before the hub stops reading from QUIC:
 /// one maximal frame and its header, so a full frame always fits.
 const MAX_RX_BUFFERED: u64 = MAX_FRAME_LEN + 16
@@ -27,14 +24,18 @@ pub type LinkLimits: key + cross {
     link_bytes: u64,
     lease_ms: u32,
     drift_ppm: u32,
-    guard_ms: u32
+    guard_ms: u32,
+    drain_events: u32,
+    send_batch: u32,
+    congestion_step_ms: u32,
+    congestion_recover_ms: u32
 }
 
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
 pub type LinkError: cross + send = UnknownLink | NotReady | MtuTooSmall | RoomsLimit | LayersLimit
-    | RoomExists | UnknownRoom | LayerRollover | Setting(String) | Quic(quic.QuicError) | Wire(
-    WireError) | Dir(DirError)
+    | RoomExists | UnknownRoom | LayerRollover | Setting(String) | Grant(Capacity) | Quic(
+    quic.QuicError) | Wire(WireError) | Dir(DirError)
 
 pub type LayerInfo {
     room_num: u32,
@@ -53,7 +54,8 @@ pub type LinkCounts: key {
     streams_opened: u64,
     datagrams_sent: u64,
     datagrams_received: u64,
-    rx_bytes_shifted: u64
+    rx_bytes_shifted: u64,
+    drain_dropped: u64
 }
 
 pub type LinkEvent = LinkUp(peer: NodeId, handle: quic.ConnectionHandle) | LinkDown(peer: Option[
@@ -63,8 +65,6 @@ pub type LinkEvent = LinkUp(peer: NodeId, handle: quic.ConnectionHandle) | LinkD
     handle: quic.ConnectionHandle, room_num: u32, malformed: bool) | MediaIn(
     handle: quic.ConnectionHandle, room_num: u32, layer_num: u32, layer: LayerInfo,
     rtp: quic.PayloadSlice)
-
-const LINK_SEND_BATCH: u64 = 64
 
 type LinkSendBatch {
     wire: Bytes,
@@ -121,12 +121,14 @@ pub opaque type LinkHub {
     counts: LinkCounts,
     quic_events: List[quic.Event],
     send: LinkSendBatch,
-    discarded_staged: u64
+    discarded_staged: u64,
+    drain_from: u64
 }
 
 pub fn default_link_limits() -> LinkLimits {
     LinkLimits(mtu: 1400, rooms: 64, layers: 256, link_bytes: 1048576, lease_ms: DEFAULT_LEASE_MS,
-        drift_ppm: DEFAULT_DRIFT_PPM, guard_ms: DEFAULT_GUARD_MS)
+        drift_ppm: DEFAULT_DRIFT_PPM, guard_ms: DEFAULT_GUARD_MS, drain_events: 256, send_batch: 64,
+        congestion_step_ms: 150, congestion_recover_ms: 3000)
 }
 
 /// Build the QUIC transport config for a cascade link (ALPN `hirsel-cascade-1`,
@@ -212,23 +214,51 @@ fn hello_allowed(hub: LinkHub, i: u64, claimed: NodeId) -> bool {
     false
 }
 
+/// CAS-6: bytes a hub of `limits` reserves at open for one staged send batch and the
+/// events of one drain: `send_batch` full UDP packets with their transmit and output
+/// records, and `drain_events` events plus one close and one readiness report per connection.
+pub fn hub_bytes(limits: LinkLimits, max_connections: u32) -> u64 {
+    let batch: u64 = int.widen(limits.send_batch)
+    let staged = int.saturating_add(seq_cost(1, int.saturating_mul(batch, int.widen(LINK_UDP_MTU))),
+        int.saturating_add(seq_cost(bytes[UdpTx], batch), seq_cost(bytes[quic.Output], batch)))
+    int.saturating_add(staged, seq_cost(bytes[LinkEvent], event_slots(limits, max_connections)))
+}
+
+fn event_slots(limits: LinkLimits, max_connections: u32) -> u64 {
+    let drained: u64 = int.widen(limits.drain_events)
+    let connections: u64 = int.widen(max_connections)
+    int.saturating_add(drained, int.saturating_mul(2, connections))
+}
+
+/// An empty event list holding the slots `hub_bytes` reserved for one drain.
+pub fn event_buffer(limits: LinkLimits, max_connections: u32) -> List[LinkEvent] {
+    list.with_capacity(event_slots(limits, max_connections))
+}
+
 /// Create a `LinkHub` for `local_node`, accepting mutually-authenticated links bound to
-/// each listed peer's `PeerPins` from the directory (CAS-2).
+/// each listed peer's `PeerPins` from the directory (CAS-2). Refuses a link profile outside
+/// its bounds, then a `grant` below `hub_bytes`, before creating the endpoint.
 pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits,
-    take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32) ->
-    Result[LinkHub, LinkError] {
-    check_path(limits)?
+    take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32,
+    grant: u64) -> Result[LinkHub, LinkError] {
+    check_link(limits)?
+    let price = hub_bytes(limits, max_connections)
+    if price > grant {
+        return Error(Grant(Capacity(requested: price, available: grant)))
+    }
+    let batch: u64 = int.widen(limits.send_batch)
     let cfg = cascade_endpoint_config(r, max_connections)
     let mtu: u64 = int.widen(cfg.max_mtu)
     let flat_pins = flatten_peer_pins(bindings)
     let transport = cascade_transport(limits, Some(take flat_pins))
     let ep = quic.endpoint(r, take cfg, Some((take identity, take transport))) ?=> |e| Quic(e)
-    let send = LinkSendBatch(wire: list.with_capacity(LINK_SEND_BATCH * mtu),
-        tx: list.with_capacity(LINK_SEND_BATCH), outputs: list.with_capacity(LINK_SEND_BATCH))
+    let send = LinkSendBatch(wire: list.with_capacity(batch * mtu), tx: list.with_capacity(batch),
+        outputs: list.with_capacity(batch))
     Ok(LinkHub(node: local_node, limits: limits, ep: take ep, peer_pins: take bindings,
         links: list.new(), counts: LinkCounts(unknown_layer: 0, malformed_datagram: 0,
         mtu_refused: 0, streams_opened: 0, datagrams_sent: 0, datagrams_received: 0,
-        rx_bytes_shifted: 0), quic_events: list.new(), send: take send, discarded_staged: 0))
+        rx_bytes_shifted: 0, drain_dropped: 0), quic_events: list.new(), send: take send,
+        discarded_staged: 0, drain_from: 0))
 }
 
 /// Update the accepting side's allowed `(NodeId, pins)` bindings (e.g. from `directory.peer_pins`).
@@ -633,29 +663,42 @@ pub fn drive_links(mut hub: LinkHub, clock: Clock, mut sock: UdpSocket, until: u
 }
 
 /// Sans-IO step: process QUIC events into `LinkEvent`s (also used after `quic.receive_datagram`).
-/// `Readable` only marks a stream; each marked stream is then drained once per call and
-/// emits at most `MAX_EVENTS_PER_DRAIN` events. Frames past the cap stay buffered, the
-/// stream is not read from QUIC meanwhile, and it resumes on the next call.
+/// One call emits at most `limits.drain_events` stream and media events (CAS-6). Media
+/// datagrams count in arrival order, and one past the count is dropped and counted.
+/// `Readable` only marks a stream. Marked streams then share what is left: every link's
+/// control stream first, then room streams, starting one link later on each call. Frames
+/// past the count stay buffered, the stream is not read from QUIC meanwhile, and it
+/// resumes on the next call.
 pub fn process_events(mut hub: LinkHub, take raw: List[quic.Event], mut out: List[LinkEvent]) {
+    let mut budget: u64 = int.widen(hub.limits.drain_events)
     for take ev in take raw {
         match take ev {
             Connected(c: h, alpn: alpn) => on_connected(mut hub, h, alpn),
             Opened(h, s) => on_opened(mut hub, h, s),
             Readable(h, s) => on_readable(mut hub, h, s),
             Writable(h, s) => on_writable(mut hub, h, s),
-            Datagram(h, take data) => on_datagram(mut hub, h, take data, mut out),
+            Datagram(h, take data) => on_datagram(mut hub, h, take data, mut budget, mut out),
             Closed(h, reason) => {
                 // Deliver what the link sent before it closed, then report the close.
                 if let Some(i) = link_at(hub, h) {
-                    serve_pending(mut hub, i, mut out)
+                    serve_control(mut hub, i, mut budget, mut out)
+                    serve_streams(mut hub, i, mut budget, mut out)
                 }
                 on_closed(mut hub, h, reason, mut out)
             },
             _ => (),
         }
     }
-    for i in 0u64 .. list.len(hub.links) {
-        serve_pending(mut hub, i, mut out)
+    let links = list.len(hub.links)
+    if links != 0 {
+        let first = hub.drain_from % links
+        for k in 0u64 .. links {
+            serve_control(mut hub, (first + k) % links, mut budget, mut out)
+        }
+        for k in 0u64 .. links {
+            serve_streams(mut hub, (first + k) % links, mut budget, mut out)
+        }
+        hub.drain_from = (first + 1) % links
     }
     // Report transitions to ready, including after the path falls below the floor.
     for i in 0u64 .. list.len(hub.links) {
@@ -668,15 +711,15 @@ pub fn process_events(mut hub: LinkHub, take raw: List[quic.Event], mut out: Lis
     }
 }
 
-/// Drain once each stream of link `i` marked readable or left with buffered bytes: control
-/// first, then room and unbound streams once the link's `Hello` is verified.
-fn serve_pending(mut hub: LinkHub, i: u64, mut out: List[LinkEvent]) {
-    if hub.links[i].closing {
-        return
+/// Drain link `i`'s control stream if it is marked readable or left with buffered bytes.
+fn serve_control(mut hub: LinkHub, i: u64, mut budget: u64, mut out: List[LinkEvent]) {
+    if !hub.links[i].closing && hub.links[i].ctrl_rx_more {
+        serve_ctrl(mut hub, i, mut budget, mut out)
     }
-    if hub.links[i].ctrl_rx_more {
-        serve_ctrl(mut hub, i, mut out)
-    }
+}
+
+/// Drain once each marked room and unbound stream of link `i`, once its `Hello` is verified.
+fn serve_streams(mut hub: LinkHub, i: u64, mut budget: u64, mut out: List[LinkEvent]) {
     if hub.links[i].closing || hub.links[i].peer == None {
         return
     }
@@ -690,7 +733,7 @@ fn serve_pending(mut hub: LinkHub, i: u64, mut out: List[LinkEvent]) {
     }
     for s in room_streams {
         if let Some(ri) = room_by_stream(hub.links[i], s) {
-            serve_room(mut hub, i, ri, mut out)
+            serve_room(mut hub, i, ri, mut budget, mut out)
         }
     }
     let mut unbound: List[quic.StreamId] = list.new()
@@ -701,7 +744,7 @@ fn serve_pending(mut hub: LinkHub, i: u64, mut out: List[LinkEvent]) {
     }
     for s in unbound {
         if let Some(ui) = unbound_by_stream(hub.links[i], s) {
-            serve_unbound(mut hub, i, ui, mut out)
+            serve_unbound(mut hub, i, ui, mut budget, mut out)
         }
     }
 }

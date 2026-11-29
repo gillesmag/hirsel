@@ -14,10 +14,6 @@ pub const REFUSE_FENCED: u32 = 4
 
 pub const MAX_ENC_INDEX: u8 = 3
 
-const CONGESTION_STEP_MS: u64 = 150
-
-const CONGESTION_RECOVER_MS: u64 = 3000
-
 pub type Role: key + cross = Home | Edge
 
 pub type PubKey: key {
@@ -852,19 +848,20 @@ fn clear_local_demand(mut a: CascadeAdapter, ri: u64) {
 /// Poll QUIC congestion counters for every active link and shed the highest encoding
 /// first on any congested link (CAS-3, K7). Never affects other links.
 pub fn poll_congestion(mut a: CascadeAdapter, hub: LinkHub, now_ms: u64) {
+    let step: u64 = int.widen(a.limits.congestion_step_ms)
+    let recover: u64 = int.widen(a.limits.congestion_recover_ms)
     for i in 0u64 .. list.len(a.congestion) {
         let h = a.congestion[i].handle
         let late = link_datagrams_late(hub, h)
         if late > a.congestion[i].last_late {
             a.congestion[i].last_late = late
             a.congestion[i].drop_events += 1
-            if a.congestion[i].max_encoding > 0 && now_ms >= a.congestion[i].last_drop_ms +
-                CONGESTION_STEP_MS {
+            if a.congestion[i].max_encoding > 0 && now_ms >= a.congestion[i].last_drop_ms + step {
                 a.congestion[i].max_encoding -= 1
                 a.congestion[i].last_drop_ms = now_ms
             }
         } else if a.congestion[i].max_encoding < MAX_ENC_INDEX && a.congestion[i].last_drop_ms >
-            0 && now_ms >= a.congestion[i].last_drop_ms + CONGESTION_RECOVER_MS {
+            0 && now_ms >= a.congestion[i].last_drop_ms + recover {
             a.congestion[i].max_encoding += 1
             a.congestion[i].last_drop_ms = now_ms
         }
@@ -872,10 +869,10 @@ pub fn poll_congestion(mut a: CascadeAdapter, hub: LinkHub, now_ms: u64) {
 }
 
 fn note_link_limit_drop(mut a: CascadeAdapter, h: quic.ConnectionHandle, now_ms: u64) {
+    let step: u64 = int.widen(a.limits.congestion_step_ms)
     let ci = find_congestion(mut a, h)
     a.congestion[ci].drop_events += 1
-    if a.congestion[ci].max_encoding > 0 && now_ms >= a.congestion[ci].last_drop_ms +
-        CONGESTION_STEP_MS {
+    if a.congestion[ci].max_encoding > 0 && now_ms >= a.congestion[ci].last_drop_ms + step {
         a.congestion[ci].max_encoding -= 1
         a.congestion[ci].last_drop_ms = now_ms
     }

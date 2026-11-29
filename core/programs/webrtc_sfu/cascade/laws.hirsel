@@ -100,7 +100,8 @@ fn k9_home_task(take cfg: K9HomePlan) -> K9HomeOut waits {
         home_cert: take hc, allowed_pins: take pins) = take cfg
     let mut sock = take given
     let mut hub = result.unwrap(cascade.link_hub(home_id, provide.random(901),
-        cascade.default_link_limits(), rebuild_id(take hk, take hc), take pins, 8))
+        cascade.default_link_limits(), rebuild_id(take hk, take hc), take pins, 8,
+        cascade.hub_bytes(cascade.default_link_limits(), 8)))
     let mut out = K9HomeOut(connected: false, media_received: 0, unknown_dropped: 0,
         rogue_refused_pin: false, rogue_streams: 0)
     let mut events: List[cascade.LinkEvent] = list.new()
@@ -159,7 +160,7 @@ fn k9_edge_task(take cfg: K9EdgePlan) -> Result[K9EdgeOut, String] waits {
     let id2 = rebuild_id(secret.share(ek), clone(ec))
     let id3 = rebuild_id(take ek, take ec)
     let mut hub = cascade.link_hub(edge_id, provide.random(902), limits, take id1, node_pins(
-        home_id, clone(home_pin)), 8) ?=> |_| "link_hub"
+        home_id, clone(home_pin)), 8, cascade.hub_bytes(limits, 8)) ?=> |_| "link_hub"
     let h_home = cascade.dial_addr(mut hub, home_id, home_addr, single_pin(home_pin), 0,
         take id2) ?=> |_| "dial_home"
     let h_rogue = cascade.dial_addr(mut hub, rogue_id, rogue_addr, single_pin(bad_pin), 0,
@@ -282,7 +283,7 @@ fn k9_rogue_task(take cfg: K9RoguePlan) -> bool waits {
     // Rogue runs as both server (dialed by edge) and client (dialing home).
     let mut hub = result.unwrap(cascade.link_hub(rogue_id, provide.random(903),
         cascade.default_link_limits(), take id_srv, node_pins(cascade.node_id(b"edge-a"), edge_pin),
-        8))
+        8, cascade.hub_bytes(cascade.default_link_limits(), 8)))
     let h_dial = result.unwrap(cascade.dial_addr(mut hub, home_id, home_addr, single_pin(home_pin),
         0, take id_cli))
     let mut closed_dial_alert = false
@@ -489,7 +490,8 @@ fn k9_bind_home_task(take cfg: K9HomePlan) -> K9BindOut waits {
         home_cert: take hc, allowed_pins: take pins) = take cfg
     let mut sock = take given
     let mut hub = result.unwrap(cascade.link_hub(home_id, provide.random(921),
-        cascade.default_link_limits(), rebuild_id(take hk, take hc), take pins, 8))
+        cascade.default_link_limits(), rebuild_id(take hk, take hc), take pins, 8,
+        cascade.hub_bytes(cascade.default_link_limits(), 8)))
     let mut out = K9BindOut(ups: list.new(), control_in: 0, downs: 0)
     let mut events: List[cascade.LinkEvent] = list.new()
     while out.downs < 3 && host.mono_ns(clock) < K9B_END {
@@ -617,19 +619,64 @@ fn cascade_path_floor(tasks: Tasks) -> Result[(), ()] waits {
     let (_, clock) = std.sim.world.new(918, 0, 0)
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
         decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
-    let lower = result.unwrap(cascade.read_path(b"cascade.PathSettings(mtu: Some(19))", decode))
-    let upper = result.unwrap(cascade.read_path(b"cascade.PathSettings(mtu: Some(1441))", decode))
+    let lower = result.unwrap(cascade.read_link(b"cascade.LinkSettings(mtu: Some(19))", decode))
+    let upper = result.unwrap(cascade.read_link(b"cascade.LinkSettings(mtu: Some(1441))", decode))
     let node = cascade.node_id(b"unusable")
     for limits in[lower, upper] {
         let rand = provide.random(918)
         let (take key, take cert) = result.unwrap(signal.unit_certificate(rand, clock))
         let opened = cascade.link_hub(node, rand, limits, rebuild_id(take key, take cert),
-            list.new(), 8)
+            list.new(), 8, cascade.hub_bytes(limits, 8))
         match take opened {
             Error(Setting(name)) if name == "place.cascade.mtu" => {},
             _ => fail("the path floor outside the endpoint envelope was accepted"),
         }
     }
-    cascade_path_case(tasks, result.unwrap(cascade.read_path(
-        b"cascade.PathSettings(mtu: Some(1100))", decode)))
+    cascade_path_case(tasks, result.unwrap(cascade.read_link(
+        b"cascade.LinkSettings(mtu: Some(1100))", decode)))
+}
+
+/// bug: A hub opens on a grant that cannot hold its staged send batch and one drain's events, or accepts a zero or oversized turn profile and fails later.
+/// oracle: CAS-6. With a two-packet batch, three drain events and one connection the hub reserves two 1,472-byte packets, two transmit and two output records, and five event records. One byte less refuses with that price. Linux carries at most 1,024 packets in one send call.
+@test
+fn funded_link_hub() -> Result[(), ()] {
+    let (_, clock) = std.sim.world.new(919, 0, 0)
+    let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 16, collection: 8,
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1)
+    let node = cascade.node_id(b"funded")
+    let limits = result.unwrap(cascade.read_link(
+        b"cascade.LinkSettings(drain_events: Some(3), send_batch: Some(2))", decode))
+    let price = option.unwrap(charge.seq(1, 2944)) + option.unwrap(charge.seq(bytes[UdpTx], 2)) +
+        option.unwrap(charge.seq(bytes[quic.Output], 2)) + option.unwrap(charge.seq(
+        bytes[cascade.LinkEvent], 5))
+    match open_funded(clock, node, limits, price - 1) {
+        Error(Grant(c)) if c.requested == price && c.available == price - 1 => {},
+        _ => fail("an underfunded hub opened"),
+    }
+    if let Error(_) = open_funded(clock, node, limits, price) {
+        fail("a hub refused its exact reservation")
+    }
+    let refused =[("drain_events: Some(0)", "place.cascade.drain_events"), ("send_batch: Some(0)",
+        "place.cascade.send_batch"), ("send_batch: Some(1025)", "place.cascade.send_batch"), (
+        "congestion_step_ms: Some(0)", "place.cascade.congestion_step_ms"), (
+        "congestion_recover_ms: Some(0)", "place.cascade.congestion_recover_ms")]
+    for (field, key) in refused {
+        let mut text: Bytes = list.new()
+        list.append(mut text, b"cascade.LinkSettings(")
+        list.append(mut text, string.as_bytes(field))
+        list.append(mut text, b")")
+        let bad = result.unwrap(cascade.read_link(text, decode))
+        match open_funded(clock, node, bad, 0xffffffffffffffff) {
+            Error(Setting(name)) if name == key => {},
+            _ => fail("a link profile outside its bounds opened"),
+        }
+    }
+    Ok(())
+}
+
+fn open_funded(clock: Clock, node: cascade.NodeId, limits: cascade.LinkLimits, grant: u64) ->
+    Result[cascade.LinkHub, cascade.LinkError] {
+    let rand = provide.random(919)
+    let (take key, take cert) = result.unwrap(signal.unit_certificate(rand, clock))
+    cascade.link_hub(node, rand, limits, rebuild_id(take key, take cert), list.new(), 1, grant)
 }
