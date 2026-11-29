@@ -85,6 +85,7 @@ class FilterOwners(unittest.TestCase):
         ):
             with self.subTest(status=status), patch.dict(
                 self.globals, plan=lambda *_: ({'root//:' + target: [name]}, {'suite': {name}}),
+                print_execution_route=lambda _: None,
             ), patch.object(events, 'recorded', recorded), patch.object(
                 events, 'test_results', return_value={target: dict(status=status, details=details)},
             ), patch.object(self.globals['subprocess'], 'run', return_value=SimpleNamespace(returncode=0)) as run:

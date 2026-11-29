@@ -1,8 +1,10 @@
 """Rendered Buck targets for release bundles and distribution tests."""
 
+import ast
 import importlib.util
 import json
 
+from cargo_units import calls
 from compiler_source import TOOLCHAIN_MANIFEST, hcfg, toolchain_packages
 
 
@@ -15,6 +17,40 @@ def release_product(reads):
 def archive_slots(reads):
     return {name: slot for name, slot in release_product(reads)["runtime_slots"].items()
             if "buck_suffix" in slot}
+
+
+def apple_registry(buck, lock, call):
+    archives = {ast.literal_eval(fields['name']) for _, invocation, fields in calls(buck)
+                if invocation.func.id == 'third_party_http_archive'}
+    rules = ['load("//tools/buck2:apple_check.bzl", "cargo_registry")\n', buck]
+    crates = {}
+    for package in lock['package']:
+        if 'source' not in package:
+            continue
+        if package['source'] != 'registry+https://github.com/rust-lang/crates.io-index':
+            raise ValueError(f"Apple checks cannot vendor {package['source']}")
+        name, version, checksum = (package[key] for key in ('name', 'version', 'checksum'))
+        archive = f'{name}-{version}.crate'
+        if archive not in archives:
+            rules.append(call('third_party_http_archive', name=archive,
+                              urls=[f'https://static.crates.io/crates/{name}/{version}/download'],
+                              strip_prefix=f'{name}-{version}', sha256=checksum))
+        crates[':' + archive] = checksum
+    rules.append(call('cargo_registry', name='apple-check-registry', crates=crates, visibility=['root//:']))
+    return '\n'.join(rules)
+
+
+def apple_metadata_gate(reads, starlark):
+    product = release_product(reads)
+    apple = {'aarch64-apple-darwin': ['--workspace', '--tests', '--exclude', 'hirsel-llvm',
+                                     '--exclude', 'hirsel-core-program-tests']}
+    for triple in ('aarch64-apple-ios', 'aarch64-apple-ios-sim'):
+        (slot_name,) = product['runtime_targets'][triple]['slots']
+        slot = product['runtime_slots'][slot_name]
+        apple[triple] = ['--package', slot['crate_name'], '--no-default-features']
+        if slot['features']:
+            apple[triple].extend(('--features', ','.join(slot['features'])))
+    return '\napple_metadata_checks(' + starlark(apple) + ')\n'
 
 
 def runtime_product_bzl(reads, starlark, header):

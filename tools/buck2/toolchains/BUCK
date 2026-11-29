@@ -87,6 +87,22 @@ llvm_tree(
     visibility = ["PUBLIC"],
 )
 
+# Metadata checks use the released std, including Darwin's prebuilt libstd.
+[
+    llvm_tree(
+        name = "apple-check-" + row["triple"],
+        srcs = {p.removeprefix("rust-files/"): p for p in glob([
+            "rust-files/bin/rustc",
+            "rust-files/lib/*.so*",
+            "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/bin/**",
+            "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/lib/**",
+            "rust-files/lib/rustlib/{}/lib/**".format(row["triple"]),
+        ])},
+        visibility = ["PUBLIC"],
+    )
+    for row in APPLE_TARGETS.values()
+]
+
 # Everything clang and lld need to run: the C toolchain and every link.
 llvm_tree(
     name = "clang",

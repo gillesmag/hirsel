@@ -19,6 +19,7 @@ genrule(
 # on a host.
 export_file(
     name = "host_target.rs",
+    mode = "reference",
     visibility = ["PUBLIC"],
 )
 

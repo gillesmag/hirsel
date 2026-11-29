@@ -27,8 +27,7 @@ def family(label):
     return re.sub(r'(?:(?:-cpus-\d+)?-shard-\d+|-(?:openat2|perf|namespace|file-ring)-\d+)$', '', label.split(':')[-1])
 
 
-def graph_for(binaries, config):
-    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring)-[0-9]+)?$'
+def query_options(config):
     query_config = []
     options = iter(config)
     for option in options:
@@ -36,7 +35,26 @@ def graph_for(binaries, config):
             next(options)
         else:
             query_config.append(option)
-    command = [str(ROOT / '.buck2/bin/buck2'), 'uquery', *query_config,
+    return query_config
+
+
+def print_execution_route(config):
+    options = query_options(config)
+    command = [str(ROOT / '.buck2/bin/buck2'), 'audit', 'config', '--json', *options,
+               'hirsel.execution', 'hirsel.tests']
+    effective = json.loads(subprocess.check_output(command, cwd=ROOT, text=True))
+    local = effective.get('hirsel.execution') == 'local'
+    host_tests = effective.get('hirsel.tests') == 'host'
+    route = 'local' if local else 'RE with local tests' if host_tests else 'RE'
+    override = any(re.match(r'^(?:(?:-c|--config=))?hirsel\.(?:execution|tests)=', arg)
+                   or arg.startswith(('--config-file', '--reuse-current-config')) for arg in options)
+    suffix = ' (per-invocation override)' if override else ''
+    print(f'test-filter: execution route {route}{suffix}', file=sys.stderr, flush=True)
+
+
+def graph_for(binaries, config):
+    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring)-[0-9]+)?$'
+    command = [str(ROOT / '.buck2/bin/buck2'), 'uquery', *query_options(config),
                f'kind("_rust_test", attrregexfilter(name, "{pattern}", //:))',
                '--output-attribute', '^test_binary$', '--output-attribute', '^shard',
                '--output-attribute', '^extra_env$', '--output-attribute', '^labels$']
@@ -153,6 +171,7 @@ def main(argv=None):
         config += ['-j', str(args.num_threads)]
     if args.target_platforms:
         config += ['--target-platforms', args.target_platforms]
+    print_execution_route(config)
     binaries = sorted({family(b) for b in args.binaries})
     targets, inventories = plan(binaries, config, arguments)
     count = sum(map(len, targets.values()))

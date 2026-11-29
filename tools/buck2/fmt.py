@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""rustfmt every first-party crate with the pinned toolchain, as `cargo fmt`.
+"""Format first-party Rust with the pinned toolchain, as `cargo fmt`.
 
-`--check` reports files that are not formatted and fails, as `cargo fmt --check`.
-rustfmt starts from each target's root file and follows its modules.
+`--check` checks changed Rust files against the merge-base with origin/main.
+`--check --full-tree` starts from every target root and follows its modules.
 Changed new-language sources are checked, never rewritten. Documentation references
 and the std operation index must match the code. Package law locks must be current:
 `hirsel laws check`, with the compiler built from this tree and std from core/, runs on
@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +41,8 @@ import hcfg
 
 BUCK2 = ROOT / '.buck2/bin/buck2'
 RUSTFMT = ROOT / 'tools/buck2/toolchains/rust-files/bin/rustfmt'
+SHARED_RUST_MODULES = {'core/front/support/cases.rs', 'tools/decoder-fuzz/host_target.rs',
+                       'tools/test_support/loopback.rs'}
 
 
 SOURCE_ROOTS = ('core/core', 'core/std', 'core/front/cases', 'core/programs/m1', 'core/programs/m2b',
@@ -74,6 +77,13 @@ def under(path, root):
 
 def git_output(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT).decode('utf-8', 'surrogateescape')
+
+
+def changed_files(*paths):
+    base = git_output('merge-base', 'HEAD', 'origin/main').strip()
+    files = set(git_output('diff', '--name-only', '--diff-filter=ACMR', '-z', base, '--', *paths).split('\0'))
+    files.update(git_output('ls-files', '--others', '--exclude-standard', '-z', '--', *paths).split('\0'))
+    return sorted(path for path in files if path and (ROOT / path).is_file())
 
 
 def check_darwin_import_law():
@@ -116,16 +126,13 @@ def covered_case(path, foreign):
 
 def changed_cases():
     """Branch, index, worktree and new cases; never sweep unrelated main debt."""
-    base = git_output('merge-base', 'HEAD', 'origin/main').strip()
     foreign = declared_foreign_sources()
     selected = [*SOURCE_ROOTS, PROGRAM_ROOT, *sorted(foreign)]
-    paths = set(git_output('diff', '--name-only', '--diff-filter=ACMR', '-z', base, '--', *selected).split('\0'))
-    paths.update(git_output('ls-files', '--others', '--exclude-standard', '-z', '--', *selected).split('\0'))
-    return sorted(path for path in paths if Path(path).suffix == '.hirsel'
-                  and covered_case(path, foreign)
-                  and path not in BYTE_SENSITIVE_FIXTURES
-                  and 'reports' not in Path(path).parts and (ROOT / path).is_file()
-                  and not is_refusal_fixture(path))
+    return [path for path in changed_files(*selected) if Path(path).suffix == '.hirsel'
+            and covered_case(path, foreign)
+            and path not in BYTE_SENSITIVE_FIXTURES
+            and 'reports' not in Path(path).parts
+            and not is_refusal_fixture(path)]
 
 
 def build_executable(target):
@@ -165,17 +172,27 @@ def check_cases(paths):
     return status
 
 
-def main():
-    if sys.argv[1:] == ['--darwin-import-law']:
-        return check_darwin_import_law()
-    if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
-            or not check_boundaries(ROOT) or not check_target(ROOT)):
-        return 1
-    if apple_check.rust_changed() and apple_check.check():
-        return 1
-    if status := check_darwin_import_law():
-        return status
-    rustfmt_flags = sys.argv[1:]
+def changed_rust_roots():
+    paths = [path for path in changed_files('crates', *sorted(SHARED_RUST_MODULES)) if path.endswith('.rs')]
+    if not paths:
+        return {}
+    workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['edition']
+    roots, editions = {}, {}
+    for path in paths:
+        edition = workspace
+        if path not in SHARED_RUST_MODULES:
+            crate = Path(*Path(path).parts[:2])
+            if crate not in editions:
+                manifest = ROOT / crate / 'Cargo.toml'
+                package = tomllib.loads(manifest.read_text())['package'] if manifest.is_file() else {}
+                value = package.get('edition', '2015')
+                editions[crate] = workspace if isinstance(value, dict) else value
+            edition = editions[crate]
+        roots.setdefault(edition, set()).add(path)
+    return roots
+
+
+def rust_roots():
     query = 'kind("^rust_(library|binary)$", root//:)'
     attributes = json.loads(subprocess.run(
         [str(BUCK2), 'uquery', query,
@@ -196,19 +213,38 @@ def main():
                     if not (ROOT / source).is_file():
                         source = registry.parent / match[1] / 'mod.rs'
                     roots[target['edition']].add(str(source))
+    return roots
+
+
+def main():
+    if sys.argv[1:] == ['--darwin-import-law']:
+        return check_darwin_import_law()
+    if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
+            or not check_boundaries(ROOT) or not check_target(ROOT)):
+        return 1
+    flags = [arg for arg in sys.argv[1:] if arg != '--full-tree']
+    changed_only = '--check' in flags and '--full-tree' not in sys.argv[1:]
+    roots = changed_rust_roots() if changed_only else rust_roots()
+    if changed_only:
+        flags.extend(('--config', 'skip_children=true'))
     status = 0
     for edition, files in sorted(roots.items()):
-        command = [str(RUSTFMT), '--edition', edition, *rustfmt_flags, *sorted(files)]
+        command = [str(RUSTFMT), '--edition', edition, *flags, '--', *sorted(files)]
         status = subprocess.run(command, cwd=ROOT).returncode or status
+    synced = subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], cwd=ROOT)
+    if synced.returncode:
+        return synced.returncode
+    if apple_check.rust_changed():
+        status = apple_check.check() or status
+    if status:
+        return status
+    status = check_darwin_import_law()
     if status:
         return status
     corpus = subprocess.run(
         [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
     if corpus.returncode:
         return corpus.returncode
-    synced = subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], cwd=ROOT)
-    if synced.returncode:
-        return synced.returncode
     try:
         docs = subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT)
         return docs.returncode or not check_runners(ROOT) or check_compiler_metadata() or check_cases(changed_cases())

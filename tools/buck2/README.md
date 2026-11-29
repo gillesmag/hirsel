@@ -69,8 +69,11 @@ result could not be uploaded (`allow_cache_uploads`) anyway.
 
 ## Formatting before a commit
 
-`python3 tools/buck2/fmt.py` formats Rust with the pinned rustfmt; `--check`
-makes it read-only. It also checks changed `.hirsel` sources under the core
+`python3 tools/buck2/fmt.py` formats Rust with the pinned rustfmt. `--check`
+checks changed first-party Rust files, and `--check --full-tree` checks every
+crate. Rust changes also trigger Buck2 metadata checks for Darwin workspace
+tests and both iOS embed targets, using the locked Cargo graph in the executor.
+The formatter checks changed `.hirsel` sources under the core
 library, front-end case and program roots (`SOURCE_ROOTS`) with the candidate's
 `hirsel-core-syntax` formatter, and never rewrites them. Refusal and gap fixtures
 (an `// expect: refuse|gap|resource` comment) are input bytes and excluded. The

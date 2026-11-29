@@ -1,6 +1,6 @@
 # Reindeer projects third-party/Cargo.toml (written by sync.py from the
 # workspace resolution) into third-party/BUCK. Crate sources are http_archive
-# downloads pinned by Cargo.lock checksums; Buck2 never runs Cargo.
+# downloads pinned by Cargo.lock checksums.
 manifest_path = "Cargo.toml"
 third_party_dir = "."
 fixups_dir = "fixups"

@@ -56,6 +56,18 @@ declare_platforms(
     constraints = ["prelude//os:linux", "prelude//cpu:x86_64"],
 )
 
+# The Cargo version matches the Rust toolchain pin (rust-toolchain.toml).
+http_archive(
+    name = "cargo-check-tool",
+    urls = ["https://static.rust-lang.org/dist/2026-10-01/cargo-1.99.0-x86_64-unknown-linux-gnu.tar.gz"],
+    sha256 = "c2b8ba1f59e7a230aa5522684f3f7aa620b98e5ad37683a5e5cf9b41f534fa1e",
+    strip_prefix = "cargo-1.99.0-x86_64-unknown-linux-gnu/cargo",
+    sub_targets = ["bin/cargo"],
+    visibility = ["PUBLIC"],
+)
+
+export_file(name = "apple_action.py", mode = "reference", visibility = ["PUBLIC"])
+
 constraint_setting(name = "profile")
 
 constraint_value(name = "profile_dev", constraint_setting = ":profile", visibility = ["PUBLIC"])

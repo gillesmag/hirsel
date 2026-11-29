@@ -220,7 +220,7 @@ def declare_platforms(name, constraints):
     # Startup training peaks at 1.4 GiB. Valgrind serializes it onto about one
     # core, but its pool fixture admits four workers (cpu.map_scoped width 4),
     # which the runtime refuses unless four CPUs are physically permitted.
-    requests = [(4, 2097152, "")] + [tuple(b) for b in POOL_BUDGETS] + [tuple(CLIPPY_REQUEST), tuple(PRECHECK_REQUEST), tuple(DIST_LINK_REQUEST)]
+    requests = [(4, 2097152, ""), (4, 4194304, "")] + [tuple(b) for b in POOL_BUDGETS] + [tuple(CLIPPY_REQUEST), tuple(PRECHECK_REQUEST), tuple(DIST_LINK_REQUEST)]
     if PROBE_CPUS:
         requests += [tuple(compile_request(profile, target)) for profile, targets in COMPILE_CLASSES.items() for target in targets]
     # The first platform is what a target without a budget (third-party
