@@ -609,6 +609,17 @@ export async function laws(codec, only, mutant, entries, http) {
       assert.equal(h.client.state,'Ready');h.server.check();
     }
   };
+  tests.connect_denied_before_welcome=async()=>{
+    const c=source();
+    const h=await setup(new Memory(),{credential:c.fn,prepare:server=>{server.welcome=false;}});
+    await c.give(0,credential);await settle();
+    assert.equal(h.server.sent[0].tag,'Hello');
+    const denied=assert.rejects(h.client.whenReady(),{code:'ConnectDenied'});
+    h.server.close(h.server.sockets[0],4403);
+    await denied;await h.time.advance(120000);
+    assert.equal(h.client.state,'ConnectDenied');assert.equal(h.server.sockets.length,1);
+    assert.equal(c.asks.length,1);
+  };
   // RUNNER-SPEC §15.6: Close 1013 before Welcome is a binding that cannot decide now. The
   // client keeps its credential, never calls the source, and reconnects with the same bytes
   // after jittered backoff, as after a transport failure.

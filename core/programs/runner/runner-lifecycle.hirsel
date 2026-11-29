@@ -683,10 +683,21 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
     }
 }
 
+// Each slot can owe an Open decision, a terminal observation and a cleanup
+// acknowledgement in addition to the listener's existing control traffic.
+fn session_inbox_capacity(limit: u64, enabled: bool) -> u64 {
+    let ordinary = serve_inbox_capacity(limit)
+    if enabled {
+        ordinary + 3u64 * limit
+    } else {
+        ordinary
+    }
+}
+
 fn start_http_sessions(tasks: Tasks, head: Sender[HeadInput], limits: Sender[AdmissionAsk],
     slot_limit: u64) -> (Sender[ServeInput], Task[()]) {
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(
-        slot_limit))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        session_inbox_capacity(slot_limit, true))
     let job = HttpSessionHub(head: channel.sender(head), limits: channel.sender(limits), tasks,
         to: channel.sender(to), inbox: take inbox)
     let owner = task.spawn(tasks, bytes (65536u64 + slot_limit * 512u64), take job,

@@ -165,8 +165,13 @@ fn room_serving_bytes(c: WireConfig, owners: u64, n_place: u64, rooms: RoomPlan,
         let requests = option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST,
             owners)))
         let owner = charged_task(admission_task_bytes(owners))
-        return add_place_bytes(wires, owner + requests + owners * (bytes[SessionCapacity] +
-            bytes[OwnerAdmission] + bytes[CloseCause] + charged_task(512u64) + 256u64))
+        let inbox = option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(owners,
+            true)))
+        let plain_inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(
+            owners)))
+        return add_place_bytes(wires, inbox - plain_inbox + owner + requests + owners *
+            (bytes[SessionCapacity] + bytes[OwnerAdmission] + bytes[CloseCause] + charged_task(
+            512u64) + 256u64))
     }
     Ok(wires)
 }

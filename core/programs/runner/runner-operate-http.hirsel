@@ -243,7 +243,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
             tasks, relay, plans.policy.relay_principal_max) ?=> RelayFailure,
         Error(problem) => return Error(PlaceStart(Open(Place(clone(problem))))),
     }
-    let slot_limit = http.conns_max + http.streams_max
+    let slot_limit = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
+        http.streams_max))
     let sessions = match placing.made {
         Ok(made) if made.1 .session_hooks => {
             let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
