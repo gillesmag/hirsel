@@ -68,17 +68,6 @@ impl DedicatedCache {
 
     pub(super) fn take(&mut self, class: Class) -> Option<PagePointer> {
         let needed = class.stride.checked_next_multiple_of(page_bytes())?;
-        let fit = |page: PagePointer| {
-            // SAFETY: the heap owns these empty pages and their mappings.
-            let (backing, payload) = unsafe {
-                let page = page.as_ref();
-                (page.backing.dedicated(), (*page.slots.get()).first)
-            };
-            let extent = backing.extent(payload);
-            extent >= needed
-                && payload.addr().get() & (class.align - 1) == 0
-                && backing.headroom(payload) >= own_prefix(class.kind)
-        };
         // Preserve the reservation for a repeated growth sequence: the newest
         // fitting page born for this stride. Otherwise only extents that have
         // not grown since their last purge can serve a different starting
@@ -87,28 +76,20 @@ impl DedicatedCache {
         // reusing their warm extents instead of evicting them for fresh ones.
         // Both are found through the indexes, not by scanning every page.
         let first_shape = usize::from(own_prefix(class.kind) != 0);
-        let born = (class.stride, Reverse(u64::MAX))..=(class.stride, Reverse(0));
-        let candidate = self.by_born[first_shape..]
-            .iter()
-            .filter_map(|index| {
-                index
-                    .range(born.clone())
-                    .find(|(_, page)| fit(**page))
-                    .map(|(key, _)| *key)
-            })
-            .min()
-            .or_else(|| {
-                self.ungrown[first_shape..]
-                    .iter()
-                    .filter_map(|index| {
-                        index
-                            .range((needed, Reverse(u64::MAX))..)
-                            .take_while(|((used, _), _)| used / DEDICATED_REUSE_WASTE <= needed)
-                            .find(|(_, page)| fit(**page))
-                            .map(|(key, _)| *key)
-                    })
-                    .min()
-            })?;
+        let candidate = fitting_key(
+            &self.by_born[first_shape..],
+            class.stride,
+            class.stride,
+            class,
+            needed,
+        )
+        .or_else(|| {
+            // Largest used size whose integer quotient by the waste factor is <= needed.
+            let largest = needed
+                .saturating_mul(DEDICATED_REUSE_WASTE)
+                .saturating_add(DEDICATED_REUSE_WASTE - 1);
+            fitting_key(&self.ungrown[first_shape..], needed, largest, class, needed)
+        })?;
         let page = self.remove_retained(candidate.1);
         // SAFETY: the page has been taken off the cache and has no live slots.
         unsafe {
@@ -195,4 +176,37 @@ impl DedicatedCache {
         // Destroying it discards its pages and returns its granules to the arena.
         unsafe { Page::destroy(page) };
     }
+}
+
+/// Both indexes order by size and newest first. Each shape contributes its
+/// first aligned candidate in the requested interval.
+#[inline(never)]
+fn fitting_key(
+    indexes: &[PageIndex],
+    min: usize,
+    max: usize,
+    class: Class,
+    needed: usize,
+) -> Option<Candidate> {
+    let fit = |page: PagePointer| {
+        // SAFETY: the heap owns these empty pages and their mappings.
+        let (backing, payload) = unsafe {
+            let page = page.as_ref();
+            (page.backing.dedicated(), (*page.slots.get()).first)
+        };
+        let extent = backing.extent(payload);
+        extent >= needed
+            && payload.addr().get() & (class.align - 1) == 0
+            && backing.headroom(payload) >= own_prefix(class.kind)
+    };
+    indexes
+        .iter()
+        .filter_map(|index| {
+            index
+                .range((min, Reverse(u64::MAX))..)
+                .take_while(|((size, _), _)| *size <= max)
+                .find(|(_, page)| fit(**page))
+                .map(|(key, _)| *key)
+        })
+        .min()
 }
