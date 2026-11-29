@@ -477,3 +477,10 @@ pub fn stage_session_obligations[K, V](mut staged: StagedMigration, key: std.cod
     let _ = stage_system_table(mut staged.plan, "hirsel.runner.sessions", key, value)?
     Ok(())
 }
+
+/// Records lifecycle hook declarations in the activation's staged catalog.
+pub fn stage_session_contract[V](mut staged: StagedMigration, codec: std.codec.Codec[V],
+    contracts: V) -> Result[(), Error] {
+    let manifest = stage_system_table(mut staged.plan, "hirsel.runner.session_contract", std.codec.key_u8(), codec)?
+    stage_system_put(mut staged.plan, manifest, 0u8, contracts)
+}

@@ -171,6 +171,12 @@ fn no_rooms() -> RoomPlan {
 // The room sizes a registry's entries fold to; `close_rooms` finishes them for a WireConfig.
 fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPlan {
     let mut plan = no_rooms()
+    if let Some(hooks) = view r.lifecycle {
+        if let Some(connect) = hooks.connect { plan.head_entry = connect.n }
+        if let Some(disconnect) = hooks.disconnect {
+            plan.head_entry = order.max(plan.head_entry, disconnect.n)
+        }
+    }
     let mut event_max = 0u64
     for row in r.slots {
         let entry = view row.adapter

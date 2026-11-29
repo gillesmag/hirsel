@@ -101,7 +101,7 @@ type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(
     Notice) | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick,
     Outcome) | JoinReady | HelloExpired | AuthExpired | Published(Frame) | Control(u8, Box[
     std.websocket.Control]) | Sent(Box[std.wsock.Writer]) | Dropped | WriteTimedOut(u64)
-    | ReadClosed(Box[std.websocket.Control], Box[std.wsock.Reader]) | WriteClosed(Box[
+    | ReadClosed(CloseCause, Box[std.websocket.Control], Box[std.wsock.Reader]) | WriteClosed(Box[
     std.wsock.Writer]) | Ended(u16) | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
 
 type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
@@ -731,11 +731,11 @@ fn wire_unit(work: WireWork, take frame: Bytes, check: Option[u64], report_write
     WireUnit(frame: take frame, check: take checked, write_ack: write_ack)
 }
 
-fn wire_return_reader(to: Sender[WireEvent], take control: Box[std.websocket.Control],
+fn wire_return_reader(to: Sender[WireEvent], why: CloseCause, take control: Box[std.websocket.Control],
     take input: Box[std.wsock.Reader]) -> () waits {
     let mut reader = take input
     std.wsock.finish_read(mut reader)
-    let _ = channel.send(to, wire_event(ReadClosed(take control, take reader)))
+    let _ = channel.send(to, wire_event(ReadClosed(why, take control, take reader)))
 }
 
 fn wire_read[C: send](take x: WireRead[C]) -> () waits {
@@ -751,7 +751,7 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
             Error(Closed) => return,
             Error(Empty) => {
                 if let Error(_) = std.wsock.settle(mut r) {
-                    wire_return_reader(to, wire_close_control(1013u16), take r);
+                    wire_return_reader(to, Protocol, wire_close_control(1013u16), take r);
                     return
                 }
                 if let Error(_) = channel.receive(credits) {
@@ -775,7 +775,7 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
                     window), take scratch, channel.sender(reply), channel.sender(releases))) {
                     Ok(()) => {},
                     Error(Full(Decode(take back, _, _, _, _, _))) => {
-                        wire_return_reader(to, wire_close_control(1013u16), take back);
+                        wire_return_reader(to, Protocol, wire_close_control(1013u16), take back);
                         return
                     },
                     Error(_) => return,
@@ -810,27 +810,27 @@ fn wire_read[C: send](take x: WireRead[C]) -> () waits {
                     break Control(10u8, take control)
                 },
                 Ok(Some(PeerClosed(take control))) => {
-                    wire_return_reader(to, take control, take r);
+                    wire_return_reader(to, Clean, take control, take r);
                     return
                 },
                 Error(Protocol(code)) => {
-                    wire_return_reader(to, wire_close_control(code), take r);
+                    wire_return_reader(to, Protocol, wire_close_control(code), take r);
                     return
                 },
                 Error(Allocation(_)) => {
-                    wire_return_reader(to, wire_close_control(1013u16), take r);
+                    wire_return_reader(to, Protocol, wire_close_control(1013u16), take r);
                     return
                 },
                 Error(Network(TimedOut)) => {
                     if probing {
-                        wire_return_reader(to, wire_close_control(1001u16), take r);
+                        wire_return_reader(to, TimedOut, wire_close_control(1001u16), take r);
                         return
                     }
                     probing = true
                     break Control(9u8, box.new(std.websocket.Control(data: [0u8; 125], len: 0u64)))
                 },
                 _ => {
-                    wire_return_reader(to, wire_close_control(1001u16), take r);
+                    wire_return_reader(to, PeerLost, wire_close_control(1001u16), take r);
                     return
                 },
             }

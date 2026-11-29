@@ -10,13 +10,13 @@ type Attempt = {tag: 'Idle' | 'Preparing' | 'WebSocket' | 'Retry'} | {tag: 'Http
 // One lane per leased stream. A successor waits for settlement of its predecessor (STORE §1.8 S7).
 interface Lane { readonly attempt: Attempt; readonly backoff: number }
 type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
-type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible'}) | (Epoch & {tag: 'Unbound'; backoff: number});
+type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound'; backoff: number});
 type LostCall = 'LocallyUnknown' | 'RequestMismatch';
 type Connection =
   | (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
   | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
   | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>});
-type Loss = {tag: 'Transient'} | {tag: 'Incompatible'; code: number} | {tag: 'CredentialLost'; cause: string};
+type Loss = {tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} | {tag: 'CredentialLost'; cause: string};
 
 export type Phase =
   | Connection
@@ -52,7 +52,7 @@ export type Event =
 export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'RecordLoss' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'Diagnostic'; message: string}
   | {tag: 'BindWelcome'; frame: Welcome}
@@ -83,7 +83,7 @@ interface Transition { readonly phase: Phase; readonly actions: readonly Action[
 const change = (phase: Phase, ...actions: Action[]): Transition => ({phase, actions});
 export const current = (phase: Phase, {epoch}: Epoch): boolean => phase.epoch === epoch;
 export const canReconnect = (phase: Phase): phase is Reconnectable =>
-  phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'Unbound';
+  phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' || phase.tag === 'Unbound';
 export const credential = (phase: Phase): Uint8Array | undefined =>
   'credential' in phase ? phase.credential?.bytes : undefined;
 const nextBackoff = (maxMs: number) => Math.min(10000, maxMs * 2);
@@ -111,6 +111,10 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
   const {backoff, credential} = phase;
   const epoch = phase.epoch + 1;
   switch (loss.tag) {
+    case 'ConnectDenied':
+      return change({tag: 'ConnectDenied', epoch, backoff, credential}, ...teardown,
+        {tag: 'State', state: 'ConnectDenied'}, {tag: 'RejectReady', code: 'ConnectDenied'});
+
     case 'Transient':
       return change({tag: 'Backoff', epoch, backoff: nextBackoff(backoff), credential}, ...teardown,
         {tag: 'ArmBackoff', maxMs: backoff}, {tag: 'State', state: 'Backoff'});
@@ -133,6 +137,7 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
 }
 
 function socketLoss(phase: Connection, code?: number): Loss {
+  if (code === 4403) return {tag: 'ConnectDenied'};
   if (code === 4401) return {tag: 'CredentialLost', cause: 'Close 4401'};
   if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
     return {tag: 'CredentialLost', cause: 'Close 1008 before Welcome'};

@@ -86,7 +86,7 @@ fn accept_session[C: send](take x: WireAccept[C], hooked: bool) -> Result[(), st
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[
     WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire
     | CheckServeIdle | AcceptIdle | SessionOpening(Box[SessionOpening]) | SessionDecided(u64, SessionDecision)
-    | SessionClosed(u64)
+    | SessionClosed(u64) | SessionEnding(u64, CloseCause)
 
 type OwnerControl: send {
     id: u64,
@@ -299,7 +299,8 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     let (take sessions, accept): (Option[SessionOwners], fn(take WireAccept[WireSession[G]]) -> Result[(), std.wsock.Error] waits) = if none(registered.lifecycle) {
         (None, wire_accepted)
     } else {
-        (Some(SessionOwners(head: channel.sender(head_to), admissions: map.new())), wire_hooked)
+        (Some(SessionOwners(head: channel.sender(head_to), admissions: map.new(), reasons: map.new(), pending: 0u64,
+            bucket: AdmissionBucket(tokens: SESSION_BURST, at: 0u64))), wire_hooked)
     }
     let served = serve_sockets(take transport, Some(ServeDrain(events: take events,
         window: take drain, status: take status, idle: idle, first_write: take first_write,
@@ -392,6 +393,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
                 for id in closing_ids {
                     let _ = map.remove(mut owners, id)
+                    if let Some(mut tracked) = session_owners {
+                        finish_session_owner(mut tracked, id, Draining, to)
+                    }
                 }
             }
             let settled = match session_owners {
@@ -470,6 +474,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             SessionDecided(id, decision) => if let Some(mut tracked) = session_owners {
                 finish_session_open(mut tracked, id, decision, to)
             },
+            SessionEnding(id, cause) => if let Some(mut tracked) = session_owners {
+                if map.contains(tracked.admissions, id) && !map.contains(tracked.reasons, id) {
+                    map.insert(mut tracked.reasons, id, cause)
+                }
+            },
             SessionClosed(id) => if let Some(mut tracked) = session_owners {
                 let _ = map.remove(mut tracked.admissions, id)
             },
@@ -480,7 +489,10 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     let _ = task.join(take handle)
                     wire_retire(take retirement)
                     if let Some(mut tracked) = session_owners {
-                        let reason: CloseCause = if retiring || serve_closing(lifecycle, time) { Draining } else { PeerLost }
+                        let reason: CloseCause = match map.remove(mut tracked.reasons, id) {
+                            Some(latched) => latched,
+                            None => if retiring || serve_closing(lifecycle, time) { Draining } else { PeerLost },
+                        }
                         finish_session_owner(mut tracked, id, reason, to)
                     }
                 }
@@ -507,7 +519,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 let _ = channel.try_send(permit, accept_at)
                 let id = serial
                 serial += 1u64
-                let pending: Option[std.wsock.Pending] = if map.len(owners) >= limit {
+                let permitted = match session_owners {
+                    Some(mut tracked) => admit_transport(mut tracked, host.mono_ns(time), limit),
+                    None => true,
+                }
+                let pending: Option[std.wsock.Pending] = if !permitted || map.len(owners) >= limit {
                     None
                 } else {
                     match std.wsock.acquire(pool) {
@@ -558,6 +574,10 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     Some(life) => life.report,
                     None => None
                 })
+                if let Some(mut tracked) = session_owners {
+                    map.insert(mut tracked.admissions, id, Binding)
+                    tracked.pending += 1u64
+                }
                 let handle = task.spawn(tasks, bytes (WIRE_OWNER_FLOOR - wire_owner_task_bytes() +
                     config.n_granted + bind_term + room_owner_bytes), take job, run)
                 map.insert(mut owners, id, SessionTask(handle: take handle, wake: None,

@@ -364,6 +364,10 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         },
     }
     let shared = arc.new(take h)
+    if let Error(take failure) = recover_sessions(mut owned, r, shared) {
+        let _ = close_store(take owned)
+        return Error(Store(take failure))
+    }
     let mut images = false
     for row in r.slots {
         if let Query(..) = row.adapter {

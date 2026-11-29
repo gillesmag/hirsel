@@ -235,6 +235,20 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
             Some(take e) => take e,
             None => break Ok(()),
         }
+        if let Hooked(control) = view tail {
+            let observed: Option[CloseCause] = match received {
+                ReadClosed(cause, ..) => Some(cause),
+                AuthExpired => Some(AuthExpired),
+                WriteTimedOut(_) => Some(TimedOut),
+                Ended(_) => Some(PeerLost),
+                RetireWire => Some(Draining),
+                DrainWake if wire_admission_closed(st.work, st.clock) => Some(Draining),
+                _ => None,
+            }
+            if let Some(cause) = observed {
+                let _ = channel.send(control.to, SessionEnding(control.id, cause))
+            }
+        }
         wire_room_drain(mut st.work)
         let frame = match take received {
             Input(take f, at, take parts, take backing) => {
@@ -298,7 +312,9 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
                 }
                 if let Hooked(control) = view tail {
                     if let Ok(caller) = view identity_result {
-                        if let Error(code) = session_wire_decision(control, caller) {
+                        if list.len(caller.subject) > SUBJECT_MAX {
+                            wire_owner_refuse(mut st, 1008u16)
+                        } else if let Error(code) = session_wire_decision(control, caller, st.clock, st.hello_at) {
                             wire_owner_refuse(mut st, code)
                         } else if wire_admission_closed(st.work, st.clock) {
                             wire_owner_refuse(mut st, 1001u16)
@@ -429,7 +445,7 @@ fn wire_owner_run[C: send](take job: WireSteady[C]) -> Result[(), std.wsock.Erro
                 Again => continue,
                 Stop(take r) => break take r
             },
-            ReadClosed(payload, take returned) => match wire_owner_read_closed(mut st, payload,
+            ReadClosed(_, payload, take returned) => match wire_owner_read_closed(mut st, payload,
                 take returned) {
                 Go(take next) => take next,
                 Again => continue,
@@ -953,7 +969,7 @@ fn wire_owner_poll[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], t
             Error(code) => wire_owner_refuse(mut st, code),
         }
     }
-    if st.held_credit && (service.ready)(service.context) {
+    if st.held_credit && (st.closing || (service.ready)(service.context)) {
         let _ = channel.try_send(st.credit, ());
         st.held_credit = false
     }
