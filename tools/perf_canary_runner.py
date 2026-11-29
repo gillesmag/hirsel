@@ -199,9 +199,11 @@ UNGATED_REASONS = {'unbaselined': 'row contract awaits qualification',
 
 
 def row_contract(reviewed_rows, candidate):
-    """The rows outside the gate, by ID. An installed row the candidate carries unchanged is gated.
+    """The rows outside the gate, by ID.
 
-    An installed row the candidate changed or dropped is a contract mismatch, and a candidate row
+    An installed row is gated when the candidate keeps every field the installed row defines. Fields
+    the candidate adds are inert: the controller measures and compares the installed row only. An
+    installed row the candidate changed or dropped is a contract mismatch, and a candidate row
     outside the installed contract is unbaselined until qualified. Neither refuses the other rows.
     """
     if isinstance(candidate, dict) and candidate.get('version') == 1:
@@ -215,7 +217,11 @@ def row_contract(reviewed_rows, candidate):
             raise Refused('contract-mismatch', 'candidate manifest has invalid or duplicate row IDs')
         proposed[row_id] = row
     reviewed = {row['id']: row for row in reviewed_rows}
-    ungated = {row_id: 'contract-mismatch' for row_id, row in reviewed.items() if proposed.get(row_id) != row}
+    def kept(row):
+        candidate_row = proposed.get(row['id'], {})
+        return all(key in candidate_row and candidate_row[key] == value for key, value in row.items())
+
+    ungated = {row_id: 'contract-mismatch' for row_id, row in reviewed.items() if not kept(row)}
     ungated.update((row_id, 'unbaselined') for row_id in proposed if row_id not in reviewed)
     return ungated
 

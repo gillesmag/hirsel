@@ -424,7 +424,9 @@ class CanaryLaw(unittest.TestCase):
     def test_unqualified_row_leaves_installed_rows_gated(self):
         git = FakeGit(self.root / 'main', history=(SHA2, SHA3))
         c, _ = self.measuring(git)
-        self.candidate(git, [*PLAN, dict(id='store/insert', selector='insert', group='store-insert')])
+        # The candidate declares fields the installed rows lack; the controller never reads them.
+        self.candidate(git, [*(row | {'build_target': '//bench/perf-canary:inputs-awfy'} for row in PLAN),
+                             dict(id='store/insert', selector='insert', group='store-insert')])
         for sha, count, status in ((SHA2, 1_000_000, 'green'), (SHA3, 1_100_000, 'red')):
             self.observed = fixture(count)
             self.ready(sha)
