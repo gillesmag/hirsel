@@ -638,7 +638,35 @@ fn close_place(mut reg: runner.Registry[(), Hd]) -> Result[(), runner.RegisterEr
     runner.on_connect(mut reg, code.describe(test_close_connect), 65536u64, runner.DEFAULT_STEPS)?
     runner.on_disconnect(mut reg, code.describe(test_close_disconnect), 65536u64,
         runner.DEFAULT_STEPS)?
-    runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)
+    runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut reg, code.describe(close_row), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn close_row(tx: store.Tx, h: Hd, take key: u64) -> Result[runner.Answer[()], Capacity] {
+    runner.table_answer("data", h.t, Included(key), Included(key))
+}
+
+fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random: Random,
+    socket: std.wsock.Config, entry_keys: List[Bytes]) -> Result[(), String] waits {
+    let observer = result.unwrap(wire_client.connect(tasks, net, address, time, random, entry_keys,
+        Some(b"\x0b\0\0\0\0\0\0\0\0"), socket))
+    wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None))
+    loop {
+        match wire_client.next(observer) {
+            Ok(Batch(_, _, groups, _, _)) => {
+                for observed in groups {
+                    for row in observed.rows {
+                        if row.value != Some(u64_arg(2u64)) {
+                            return Error("peer loss cleanup recorded the wrong cause")
+                        }
+                        let _ = wire_client.close(take observer)
+                        return Ok(())
+                    }
+                }
+            },
+            _ => return Error("peer loss observation closed"),
+        }
+    }
 }
 
 fn close_packet(mut reader: std.wsock.Reader, time: Clock, want_ping: bool) -> u16 waits {
@@ -731,6 +759,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
             drop(take reader)
             drop(take writer)
             result.unwrap(channel.send(resume, ()))
+            observe_peer_loss(tasks, net, address, time, random, socket, entry_keys)?
         } else {
             let expected = match mark {
                 1u8 => {
