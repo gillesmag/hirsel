@@ -170,9 +170,8 @@ fn changed_leaves(page: Arc[std.page.Page], first: u64, id: u32, mut held: List[
     }
 }
 
-fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], item: NewLeaf, encode: fn(
-    u64) -> I, decode: fn(I) -> u64) {
-    let number = if bank.free_leaf != 0 {
+fn take_leaf_number[I: plain + shareable + send](mut bank: BlockBank[I]) -> u64 {
+    if bank.free_leaf != 0 {
         let n = bank.free_leaf - 1
         let vacant_group = directory_blocks.get(bank.leaves, n / SLOT_GROUP)
         let Vacant(next) = view vacant_group.leaves[n % SLOT_GROUP] else {
@@ -185,29 +184,47 @@ fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], item: New
         bank.leaf_count += 1
         n
     }
+}
+
+fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], item: NewLeaf, encode: fn(
+    u64) -> I, decode: fn(I) -> u64) {
+    let number = take_leaf_number(mut bank)
     bind_block_leaf(mut bank, number, item.collection, item.page)
     for slot in 0u64 .. std.page.count(std.page.image_of(item.page)) {
         insert_block_slot(mut bank, item.collection, item.page, number, slot, encode, decode)
     }
 }
 
+// One inserted row at `slot` of the leaf's rows in key order. A split leaf
+// keeps its number for the first `split` rows; `right` takes the rest.
 type Splice: send {
     number: u64,
     slot: u64,
+    split: u64,
     collection: u32,
-    leaf: Arc[std.page.Page]
+    leaf: Arc[std.page.Page],
+    right: Option[Arc[std.page.Page]]
+}
+
+fn split_key(left: std.page.Image, right: std.page.Image, split: u64, at: u64) -> Option[Bytes] {
+    if at < split {
+        std.page.key_at(left, at)
+    } else {
+        std.page.key_at(right, at - split)
+    }
 }
 
 // A single insert in each of two different collections is the usual indexed
-// put. If a leaf split or a neighbour changed, the changed-page list includes
-// it, and the leaf replacement below handles all its rows.
+// put. It changes one leaf, or splits one leaf in two. If a neighbour changed
+// too, the leaf replacement below handles all its rows.
 fn local_splices[I: plain + shareable + send](base: BlockBank[I], rows: pages.DataRows, fresh: List[
     NewLeaf], decode: fn(I) -> u64) -> Option[List[Splice]] {
     let count = pages.data_row_count(rows)
-    if count > 2 || list.len(fresh) != count {
+    if count > 2 {
         return None
     }
     let mut edits: List[Splice] = list.with_capacity(count)
+    let mut claimed = 0u64
     for i in 0u64 .. count {
         let op = pages.data_row(rows, i)
         if let None = op.value {
@@ -217,56 +234,139 @@ fn local_splices[I: plain + shareable + send](base: BlockBank[I], rows: pages.Da
         if i != 0 && edits[0u64].collection == id {
             return None
         }
-        let item = if fresh[0u64].collection == id {
-            view fresh[0u64]
-        } else if count == 2 && fresh[1u64].collection == id {
-            view fresh[1u64]
+        let mut first = 0u64
+        while first < list.len(fresh) && fresh[first].collection != id {
+            first += 1
+        }
+        if first == list.len(fresh) {
+            return None
+        }
+        let parts = if first + 1 < list.len(fresh) && fresh[first + 1].collection == id {
+            2u64
+        } else {
+            1u64
+        }
+        if first + parts < list.len(fresh) && fresh[first + parts].collection == id {
+            return None
+        }
+        claimed += parts
+        let left = view fresh[first].page
+        let right = view fresh[first + parts - 1].page
+        let left_image = std.page.image_of(left)
+        let right_image = std.page.image_of(right)
+        let split = std.page.count(left_image)
+        let size = if parts == 2 {
+            split + std.page.count(right_image)
+        } else {
+            split
+        }
+        let key = list.slice(op.key, 4, list.len(op.key))
+        let (at, hit) = std.page.search(left_image, key)
+        let slot = if hit {
+            at
+        } else if parts == 2 {
+            let (later, found) = std.page.search(right_image, key)
+            if !found {
+                return None
+            }
+            split + later
         } else {
             return None
         }
-        let image = std.page.image_of(item.page)
-        let key = list.slice(op.key, 4, list.len(op.key))
-        let (at, hit) = std.page.search(image, key)
-        let size = std.page.count(image)
-        if !hit || size < 2 {
+        if size < 2 {
             return None
         }
-        let neighbour = std.page.key_at(image, if at == 0 {
+        // The leaf's rows are contiguous in key order, so its lowest and highest
+        // untouched keys, with the row count, show the edit covers all of it.
+        let low = split_key(left_image, right_image, split, if slot == 0 {
             1u64
         } else {
             0u64
         })?
-        let (n, _) = block_probe(base, id, neighbour, key_hash(id, neighbour, b""), decode)?
+        let high = split_key(left_image, right_image, split, if slot == size - 1 {
+            size - 2
+        } else {
+            size - 1
+        })?
+        let (n, _) = block_probe(base, id, low, key_hash(id, low, b""), decode)?
+        if parts == 2 {
+            let (m, _) = block_probe(base, id, high, key_hash(id, high, b""), decode)?
+            if m != n {
+                return None
+            }
+        }
         if std.page.count(std.page.image_of(block_binding(base, n))) + 1 != size {
             return None
         }
-        list.push(mut edits, Splice(number: n, slot: at, collection: id, leaf: arc.share(
-            item.page)))
+        list.push(mut edits, Splice(number: n, slot: slot, split: split, collection: id,
+            leaf: arc.share(left), right: if parts == 2 {
+            Some(arc.share(right))
+        } else {
+            None
+        }))
+    }
+    if claimed != list.len(fresh) {
+        return None
     }
     Some(take edits)
+}
+
+fn move_block_row[I: plain + shareable + send](mut bank: BlockBank[I], collection: u32,
+    image: std.page.Image, from: (u64, u64), to: (u64, u64), encode: fn(u64) -> I, decode: fn(I) ->
+    u64) {
+    let (p, s) = std.page_inline.leaf_key_parts(image, from.1)
+    let bucket = block_bucket(bank, key_hash(collection, p, s))
+    let mut row = first_row(bank, bucket, decode)
+    while row_position(bank, row, decode) != from {
+        row = block_next(bank, row, decode)
+    }
+    let index = row - 1
+    directory_blocks.edit(mut bank.rows, index / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
+        group.row_leaves[index % SLOT_GROUP] = encode(to.0 + 1)
+        group.slots[index % SLOT_GROUP] = int.truncate(to.1)
+    })
 }
 
 fn splice_leaf[I: plain + shareable + send](mut bank: BlockBank[I], edit: Splice, encode: fn(u64) ->
     I, decode: fn(I) -> u64) {
     let old = arc.share(block_binding(bank, edit.number))
     let image = std.page.image_of(old)
-    // Walk backwards so an updated slot can never match a later search.
+    let other = match edit.right {
+        Some(right) => {
+            let m = take_leaf_number(mut bank)
+            bind_block_leaf(mut bank, m, edit.collection, right)
+            m
+        },
+        None => edit.number,
+    }
+    // Rows below both the insert and the split keep their place. Walk the rest
+    // backwards so a moved row can never match a later search.
     let mut end = std.page.count(image)
-    while end > edit.slot {
+    while end > order.min(edit.slot, edit.split) {
         end -= 1
-        let (p, s) = std.page_inline.leaf_key_parts(image, end)
-        let bucket = block_bucket(bank, key_hash(edit.collection, p, s))
-        let mut row = first_row(bank, bucket, decode)
-        while row_position(bank, row, decode) != (edit.number, end) {
-            row = block_next(bank, row, decode)
+        let at = if end >= edit.slot {
+            end + 1
+        } else {
+            end
         }
-        let index = row - 1
-        directory_blocks.edit(mut bank.rows, index / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
-            group.slots[index % SLOT_GROUP] += 1
-        })
+        let to = if at < edit.split {
+            (edit.number, at)
+        } else {
+            (other, at - edit.split)
+        }
+        move_block_row(mut bank, edit.collection, image, (edit.number, end), to, encode, decode)
     }
     bind_block_leaf(mut bank, edit.number, edit.collection, edit.leaf)
-    insert_block_slot(mut bank, edit.collection, edit.leaf, edit.number, edit.slot, encode, decode)
+    if edit.slot < edit.split {
+        insert_block_slot(mut bank, edit.collection, edit.leaf, edit.number, edit.slot, encode,
+            decode)
+    } else {
+        let Some(right) = view edit.right else {
+            fail("split splice without its right leaf")
+        }
+        insert_block_slot(mut bank, edit.collection, right, other, edit.slot - edit.split, encode,
+            decode)
+    }
 }
 
 fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: BlockBank[I]) -> Arc[
