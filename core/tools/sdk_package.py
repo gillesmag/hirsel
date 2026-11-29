@@ -11,11 +11,9 @@ import tempfile
 SELECTOR = 'sdk.client:packed_consumer'
 
 
-def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None, store=None,
-            test_publisher=False):
+def install_client(root, node, tool_tarballs, work, consumer, *, env=None, stdout=None,
+                   test_publisher=False):
     sdk = root / 'sdk/client'
-    fixture = sdk / 'tests/packed_consumer.hirsel'
-    node = node_dist / 'bin/node'
     node_env = dict(os.environ if env is None else env)
     node_env.pop('NODE_PATH', None)
     node_env.pop('NODE_OPTIONS', None)
@@ -24,24 +22,33 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     npm_home = work / 'npm-home'
     npm_home.mkdir()
     npm_env = dict(node_env, HOME=str(npm_home))
-    npm = [node, node_dist / 'lib/node_modules/npm/bin/npm-cli.js', '--offline',
+    npm = [node, node.parent.parent / 'lib/node_modules/npm/bin/npm-cli.js', '--offline',
            '--no-update-notifier', '--cache', work / 'npm-cache']
     publisher = work / 'publisher'
-    consumer = work / 'consumer'
     shutil.copytree(sdk, publisher, ignore=shutil.ignore_patterns('dist', 'node_modules'))
-    consumer.mkdir()
-    (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
 
     # The Buck toolchain supplies pre-fetched archives. Both npm installs
     # use only local tarballs, including the compiler and ambient types.
     install = [*npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--no-save']
-    subprocess.run([*install, *tool_tarballs], cwd=publisher, env=npm_env, check=True)
+    subprocess.run([*install, *tool_tarballs], cwd=publisher, env=npm_env, stdout=stdout, check=True)
     publisher_command = ['test'] if test_publisher else ['run', 'build']
-    subprocess.run([*npm, *publisher_command], cwd=publisher, env=npm_env, check=True)
+    subprocess.run([*npm, *publisher_command], cwd=publisher, env=npm_env, stdout=stdout, check=True)
     packed = subprocess.check_output([*npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', work],
                                      cwd=publisher, env=npm_env, text=True)
     package = work / json.loads(packed)[0]['filename']
-    subprocess.run([*install, package, *tool_tarballs], cwd=consumer, env=npm_env, check=True)
+    subprocess.run([*install, package, *tool_tarballs], cwd=consumer, env=npm_env, stdout=stdout, check=True)
+    return node_env, install, npm_env
+
+
+def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None, store=None,
+            test_publisher=False):
+    fixture = root / 'sdk/client/tests/packed_consumer.hirsel'
+    node = node_dist / 'bin/node'
+    consumer = work / 'consumer'
+    consumer.mkdir()
+    (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
+    node_env, install, npm_env = install_client(root, node, tool_tarballs, work, consumer, env=env,
+                                               test_publisher=test_publisher)
 
     installed = consumer / 'node_modules/@hirsel/client'
     exports = json.loads((installed / 'package.json').read_text())['exports']

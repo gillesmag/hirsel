@@ -171,7 +171,7 @@ genrule(
             --compiler "$(location :native-tools)/hirsel" \
             --runtime "$(location //:fast-perf-canary-native-sources)/runtime.a" \
             --cc "$(location toolchains//:clang)/bin/hirsel-clang" \
-            --node "$(location //tools/buck2:sdk-node[bin/node])" \
+            --node "$(location //tools/buck2:sdk-node)/bin/node" \
             --typescript "$(location //tools/buck2:sdk-typescript)" \
             --node-types "$(location //tools/buck2:sdk-node-types)" \
             --undici-types "$(location //tools/buck2:sdk-undici-types)" --out "$OUT"

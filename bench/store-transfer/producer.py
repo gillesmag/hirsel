@@ -15,7 +15,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tarfile
 import time
 import tempfile
 
@@ -23,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from store_tests import inputs as runner_inputs, place_fixture
 from omap_bench import OutputReader, PhaseTimeout, counter_command, remaining, wait_process
+from sdk_package import install_client
 
 from symbols import stack_switch_symbols, write_symbols
 
@@ -84,42 +84,27 @@ def build_place(args, out, *, directory_grant=None):
     return place
 
 
-def unpack_typescript(archive, out):
-    target = out / "typescript"
-    with tarfile.open(archive) as packed:
-        packed.extractall(target, filter="data")
-    return target / "package/bin/tsc"
-
-
-def unpack_types(archive, source, name):
-    target = source / "node_modules/@types" / name
-    target.mkdir(parents=True)
-    with tarfile.open(archive) as packed:
-        packed.extractall(source / "node-types-tmp", filter="data")
-    [package] = [path for path in (source / "node-types-tmp").iterdir() if path.is_dir()]
-    shutil.copytree(package, target, dirs_exist_ok=True)
-    shutil.rmtree(source / "node-types-tmp")
-
-
 def build_client(args, place, out):
-    generated = out / "generated"
-    checked([args.compiler, "sdk", "ts", place, "--output", generated],
-            stdout=(out / "sdk-build.log").open("w"))
     source = out / "client-source"
-    shutil.copytree(generated, source)
+    checked([args.compiler, "sdk", "ts", place, "--output", source],
+            stdout=(out / "sdk-build.log").open("w"))
     shutil.copyfile(ROOT / "bench/store-transfer/transfer-client.ts", source / "transfer-client.ts")
-    unpack_types(args.node_types, source, "node")
-    unpack_types(args.undici_types, source, "undici-types")
+    node = args.node.resolve()
+    tarballs = [archive.resolve() for archive in (args.typescript, args.node_types, args.undici_types)]
+    with tempfile.TemporaryDirectory(prefix="client-package-", dir=out) as directory:
+        env, *_ = install_client(ROOT, node, tarballs, Path(directory), source, stdout=sys.stderr)
     compiled = out / "client-compiled"
-    tsc = unpack_typescript(args.typescript, out)
-    node = Path(args.node).resolve()
+    tsc = source / "node_modules/typescript/bin/tsc"
     checked([node, tsc, "--strict", "--module", "NodeNext", "--moduleResolution", "NodeNext",
              "--target", "ES2022", "--lib", "ES2022,DOM", "--skipLibCheck",
              "--types", "node", "--typeRoots", source / "node_modules/@types",
              "--rootDir", source, "--outDir", compiled, source / "transfer-client.ts"],
-            cwd=out, stdout=(out / "client-build.log").open("w"))
-    for name in ("codec.js", "entries.js", "frame.js", "package.json"):
+            cwd=out, stdout=(out / "client-build.log").open("w"), env=env)
+    for name in ("codec.js", "entries.js", "package.json"):
         shutil.copyfile(source / name, compiled / name)
+    client = Path("node_modules/@hirsel/client")
+    (compiled / client.parent).mkdir(parents=True)
+    (source / client).rename(compiled / client)
     return compiled / "transfer-client.js"
 
 

@@ -2,10 +2,9 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {Client} from './client.js';
-import {MemoryStorage} from './memory.js';
+import {Client} from '@hirsel/client/live';
+import {MemoryStorage} from '@hirsel/client/memory';
 import {bind, identity, kind, want} from './entries.js';
-import {Frame} from './frame.js';
 
 const [portText, accountsText, inflightText] = process.argv.slice(2);
 const port = Number(portText);
@@ -27,7 +26,6 @@ const input = createInterface({input: process.stdin})[Symbol.asyncIterator]();
 const credential = randomBytes(16);
 const client = await Client.open({
   url: `ws://127.0.0.1:${port}/hirsel`,
-  frame: Frame,
   wants: want,
   kinds: kind,
   identity,
