@@ -205,6 +205,27 @@ one line. The CR in CRLF belongs to the terminator. A trailing line feed adds no
 line. All three operations use the source worker's confinement and preserve its typed
 resource and availability refusals.
 
+The discovery tools share their arguments and results across MCP, HTTP
+(`POST /v1/discovery/<tool>`) and the read-only command (`--json <tool> <object>`).
+`code_search` finds matching physical lines of current releases and returns pinned
+source locations and numbered context. `symbol_search` searches checked exports and
+returns the defining line when the compiler can identify it. Both report eligible and
+indexed roots and reasons for excluded roots. A current release is the highest active
+stable version, or the highest active prerelease if all active versions are prereleases.
+
+`dependencies` lists checked bindings of a release by alias, including their tested
+roots, floor versions and declared, unrecorded or toolchain ceilings. `dependents` lists
+each active dependent identity once with its highest qualifying version. Continuations
+bind the query to its target and the verified release and status heads. Release search
+accepts either `depends_on` for an exact tested root or `depends_on_identity` across
+versions. Its `authority` filter requires a reached kind.
+
+Before sending a successful content-bearing response, discovery verifies the current
+signed status checkpoint against the prepared snapshot. If either its size or tree
+hash differs, or verification fails, the response is temporarily unavailable. The
+read-only command performs the same check. Content-bearing responses use
+`Cache-Control: no-store`.
+
 ## 3. The two logs
 
 The release and status prefixes are `/log` and `/status`, respectively. Their distinct
