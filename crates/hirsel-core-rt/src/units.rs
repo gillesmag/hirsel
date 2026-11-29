@@ -201,6 +201,8 @@ pub(crate) struct Unit {
     execution: AtomicPtr<crate::run_stop::Execution>,
     /// A helper unit's body (CONC-15), run in place of main.
     job: Cell<Option<Job>>,
+    /// Counted in the pool's budget of Units off the CPU on a stack.
+    stackful: Cell<bool>,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
 impl Unit {
@@ -404,6 +406,18 @@ fn park_unit(deadline: Option<u64>) {
             add_stat(S_READY_TO_PARK_NS, now() - u.created_ns);
         }
     }
+    // PACK-18: a Unit's first wait on its stack draws on a budget. Past it
+    // the Unit's own execution stops by name; no other Unit is refused.
+    if !u.stackful.get() {
+        let ended = u.execution().is_ended();
+        if !pool().memory.admit_stackful(ended) {
+            hirsel_rt_kernel::run_stop::record(hirsel_rt_kernel::run_stop::Stop::from_static(
+                b"StackfulUnits",
+            ));
+            return;
+        }
+        u.stackful.set(true);
+    }
     leave(u, After::Wait(deadline));
 }
 
@@ -494,6 +508,13 @@ fn yield_unit_if_needed() {
     {
         return;
     }
+    // A queued Unit holds its stack: past the budget it runs on instead.
+    if !u.stackful.get() {
+        if !p.memory.admit_stackful(false) {
+            return;
+        }
+        u.stackful.set(true);
+    }
     bump(S_YIELDS);
     leave(u, After::Yield);
 }
@@ -501,6 +522,9 @@ fn yield_unit_if_needed() {
 #[cold]
 fn requeue_detached() {
     if let Some(unit) = running() {
+        if !unit.stackful.replace(true) {
+            pool().memory.admit_stackful(true);
+        }
         leave(unit, After::Yield);
     }
 }
@@ -689,6 +713,9 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             // nothing can resume the turn's stack, so the stock has it back.
             u.sanitizer.clear();
             *u.sp.get() = std::ptr::null_mut();
+            if u.stackful.replace(false) {
+                p.memory.release_stackful();
+            }
             p.memory
                 .put_turn_stack(ix, (*u.stack.get()).take().unwrap());
         }

@@ -57,7 +57,10 @@ fn host_pool_bounded_and_system_lane_progress() {
 #[ignore = "invoked by the host-pool law in a fresh process"]
 fn run_host_pool_case() {
     let case = std::env::var(CHILD).unwrap();
-    let places = matches!(case.as_str(), "sibling-stop" | "reused-stop");
+    let places = matches!(
+        case.as_str(),
+        "sibling-stop" | "reused-stop" | "stack-budget"
+    );
     let mut plan = UntiedPlan::derive(
         if places { 2 } else { 1 },
         1,
@@ -70,6 +73,10 @@ fn run_host_pool_case() {
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    if case == "stack-budget" {
+        exercise_stack_budget(plan, pollers);
+        return;
+    }
     if places {
         exercise_place_stop(plan, pollers, case == "reused-stop");
         return;
@@ -264,6 +271,105 @@ fn check_place_stop(case: &str) {
         child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
         "{child:?}"
     );
+}
+
+// PACK-18: with the budget of Units that wait on a stack full, the next such
+// wait stops its own Place by name. A sibling Place's root, already counted,
+// keeps waiting on its stack, and its Units that wait without one still wake.
+fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>) {
+    use crate::run_stop::{Execution, current_execution};
+    use hirsel_rt_kernel::run_stop::EndReason;
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicPtr, AtomicU64},
+    };
+    const WAITS: usize = 64;
+    static FIRST: OnceLock<&Execution> = OnceLock::new();
+    static HELD: OnceLock<u32> = OnceLock::new();
+    static STACKLESS: AtomicUsize = AtomicUsize::new(0);
+    static REFUSED: AtomicUsize = AtomicUsize::new(0);
+    static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);
+    static UNIT: [AtomicPtr<crate::units::Unit>; WAITS] =
+        [const { AtomicPtr::new(std::ptr::null_mut()) }; WAITS];
+    static SENT: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
+    static ANSWER: [AtomicU64; WAITS] = [const { AtomicU64::new(0) }; WAITS];
+    let named = |owner: &Execution| matches!(owner.end_reason(), Some(EndReason::RunStop(stop)) if stop.as_bytes() == b"StackfulUnits");
+    // Both roots and one helper.
+    plan.stackful_units = 3;
+    let first = move || {
+        let owner = current_execution().unwrap();
+        until(|| STACKLESS.load(Ordering::Acquire) == WAITS);
+        spawn(|| {
+            HELD.set(running().unwrap().id).unwrap();
+            park(None);
+        });
+        until(|| {
+            HELD.get().is_some_and(|&id| {
+                pool().units.get(id).unwrap().state.load(Ordering::Acquire) == crate::units::PARKED
+            })
+        });
+        assert_eq!(owner.end_reason(), None);
+        spawn(move || {
+            park(None);
+            assert!(named(owner), "a wait past the budget was admitted");
+            REFUSED.store(1, Ordering::Release);
+        });
+        while !owner.is_ended() {
+            park(None);
+        }
+        assert!(named(owner));
+        until(|| REFUSED.load(Ordering::Acquire) == 1);
+        FIRST_ENDED.store(1, Ordering::Release);
+        0
+    };
+    let second = move || {
+        let owner = current_execution().unwrap();
+        for i in 0..WAITS {
+            let job: crate::units::Job = Box::new(move || {
+                if UNIT[i].load(Ordering::Acquire).is_null() {
+                    UNIT[i].store(
+                        std::ptr::from_ref(running().unwrap()).cast_mut(),
+                        Ordering::Release,
+                    );
+                    STACKLESS.fetch_add(1, Ordering::AcqRel);
+                    return crate::tasks::Turn::Parked(None);
+                }
+                ANSWER[i].store(SENT[i].load(Ordering::Acquire) + 1, Ordering::Release);
+                STACKLESS.fetch_sub(1, Ordering::AcqRel);
+                crate::tasks::Turn::Done
+            });
+            assert!(spawn_job(job).is_ok());
+        }
+        until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);
+        assert_eq!(
+            owner.end_reason(),
+            None,
+            "a full stack budget stopped a sibling Place"
+        );
+        assert!(!pool().stop.load(Ordering::Acquire));
+        for i in 0..WAITS {
+            SENT[i].store(3 * i as u64 + 5, Ordering::Release);
+            // SAFETY: Unit records are never freed.
+            wake(unsafe { &*UNIT[i].load(Ordering::Acquire) });
+        }
+        until(|| STACKLESS.load(Ordering::Acquire) == 0);
+        for i in 0..WAITS {
+            assert_eq!(ANSWER[i].load(Ordering::Acquire), 3 * i as u64 + 6);
+        }
+        assert_eq!(owner.end_reason(), None);
+        assert!(owner.request_host_stop());
+        0
+    };
+    let first = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(first)))));
+    let second = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(second)))));
+    assert!(FIRST.set(first).is_ok());
+    crate::units::launch::launch_executions(plan, pollers, &[first, second], 0).unwrap();
+    assert_eq!(FIRST_ENDED.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn stack_budget_exhaustion_stops_only_its_own_place() {
+    check_place_stop("stack-budget");
 }
 
 #[test]

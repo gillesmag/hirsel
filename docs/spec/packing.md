@@ -1091,6 +1091,18 @@ Unit keeps its turn's stack across a wait only while one of its tasks still hold
 stack of its own, while it waits inside a host call, or when it is a root Unit. The
 plan charges a Unit its record and its run's heap state, and no stack.
 
+The stock holds one spare stack per worker and the stacks the pool's retention
+allowance keeps. A stack's guard page is installed when the stack is mapped and
+never again, so a turn that starts on a stock stack makes no mapping call. The plan
+also derives a budget of Units that may be off the CPU on a stack at once: at most
+4,096, at most a quarter of the host's memory and address envelope, and at least one
+per root. A Unit is counted from its first wait or requeue on its turn's stack until
+that stack returns to the stock. A Unit whose first such wait would exceed the
+budget is refused: its own execution stops with `StackfulUnits`. No other execution
+stops, and Units that wait without a stack are not counted and still wake. A build
+without returnable waits (the debug engine) holds a stack for every waiting helper
+and so meets this bound at 4,096 waiting helpers.
+
 G8a parks helpers that hold no state of their own. G8b parks helpers that each keep
 1 KiB of live bytes across the receive and read them after the wake. Both report the
 empty pool's resident bytes and mappings apart from the growth the 50,000 Units add.

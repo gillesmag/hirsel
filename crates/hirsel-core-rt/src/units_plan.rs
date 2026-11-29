@@ -9,6 +9,9 @@ const MIB: usize = KIB * KIB;
 const THREAD_HEADROOM: usize = 4;
 /// The heap-held run of a parked Unit, as the plan charges it.
 const PARKED_RUN_BYTES: usize = 2 * KIB;
+/// The most Units that may be off the CPU on a stack at once (PACK-18),
+/// where the host's envelope allows that many.
+const STACKFUL_UNITS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReactorChoice {
@@ -36,6 +39,8 @@ pub(super) struct UntiedPlan {
     pub(super) host_stack_bytes: usize,
     pub(super) memory_stack_bytes: usize,
     pub(super) unit_stack_bytes: usize,
+    /// Units that may wait or sit queued while they hold a stack.
+    pub(super) stackful_units: usize,
     pub(super) logical_units_hint: u64,
     pub(super) max_units: u32,
     pub(super) physical_unit_limit: bool,
@@ -169,6 +174,19 @@ impl UntiedPlan {
             .min(host_thread_capacity)
             .min(memory_threads.unwrap_or(usize::MAX))
             .max(1);
+        // A Unit that waits on a stack holds its turn stack and its run's
+        // task stack. The budget takes at most a quarter of the envelope, and
+        // every root is one such Unit.
+        let stackful_units = min_limit(
+            memory_left.map(|m| m / 4 / (2 * commit)),
+            address_left.map(|a| a / 4 / (2 * (unit_stack + page))),
+        )
+        .unwrap_or(usize::MAX)
+        .min(STACKFUL_UNITS)
+        .max(k);
+        let memory_left = memory_left.map(|m| m.saturating_sub(stackful_units * 2 * commit));
+        let address_left =
+            address_left.map(|a| a.saturating_sub(stackful_units * 2 * (unit_stack + page)));
         // A parked Unit holds no stack (PACK-18): its record and its run's
         // heap state are all it is charged.
         let physical_units = min_limit(
@@ -214,6 +232,7 @@ impl UntiedPlan {
             host_stack_bytes: host_stack,
             memory_stack_bytes: memory_stack,
             unit_stack_bytes: unit_stack,
+            stackful_units,
             logical_units_hint,
             max_units,
             physical_unit_limit,

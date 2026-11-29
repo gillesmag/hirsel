@@ -83,6 +83,8 @@ pub(crate) struct Memory {
     spares: Vec<Mutex<Option<UnitStack>>>,
     /// Turn stacks Units hold now: running, requeued or parked on one.
     turn_stacks: AtomicUsize,
+    /// Units off the CPU on a turn stack, against the plan's budget.
+    stackful: AtomicUsize,
     retained_used: AtomicUsize,
     retained_peak: AtomicUsize,
     work: Mutex<Work>,
@@ -111,6 +113,7 @@ impl Memory {
             retention: Mutex::new(Retention::new(stats)),
             spares: (0..plan.workers).map(|_| Mutex::new(None)).collect(),
             turn_stacks: AtomicUsize::new(0),
+            stackful: AtomicUsize::new(0),
             retained_used: AtomicUsize::new(0),
             retained_peak: AtomicUsize::new(0),
             work: Mutex::new(Work {
@@ -257,6 +260,22 @@ impl Memory {
         }
         self.take(|stock| &mut stock.unit_stacks, |_| true)
             .unwrap_or_else(|| UnitStack::new(self.plan.unit_stack_bytes))
+    }
+
+    /// Count one more Unit that leaves the CPU on its stack. With `must`
+    /// unset the plan's budget refuses it; the count is returned with the
+    /// stack either way.
+    pub(super) fn admit_stackful(&self, must: bool) -> bool {
+        let budget = self.plan.stackful_units;
+        self.stackful
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                (must || held < budget).then_some(held + 1)
+            })
+            .is_ok()
+    }
+
+    pub(super) fn release_stackful(&self) {
+        self.stackful.fetch_sub(1, Ordering::AcqRel);
     }
 
     /// Return the stack a Unit's turn has left for good.

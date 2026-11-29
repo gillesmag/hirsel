@@ -267,6 +267,7 @@ fn new_unit(id: u32, execution: &crate::run_stop::Execution) -> Box<Unit> {
         observations: Default::default(),
         execution: AtomicPtr::new(ptr::from_ref(execution).cast_mut()),
         job: Cell::new(None),
+        stackful: Cell::new(false),
         sanitizer: hirsel_stack::sanitizer::FiberState::new(),
     })
 }
