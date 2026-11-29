@@ -21,6 +21,12 @@ PRIMARY = {'instructions-3': 3, 'instructions-5': 5, 'elf': 0, 'rechecked': 0, '
 SECONDARY = {'dev-rss': (10, 4096), 'place-rss': (10, 256), 'dev-time': (25, 100_000_000),
              'throughput': (-20, 0), 'churn-rss': (0, 4096), 'churn-resources': (0, 0)}
 ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'unbaselined', 'cap-exceeded', 'probe-failure'}
+# Outcomes that leave the pinned candidate unmeasured, so it stays pinned.
+UNMEASURED = {'host-deferred', 'not-ready'}
+COVERAGE_AGE = 7200
+READY_AFTER_LANDING = 900
+BUILDS_KEPT = 16
+PREBUILD_SLOTS = 2
 
 
 def digest(value):
@@ -68,6 +74,15 @@ def select_candidate(tip, successors, state, trigger, forced=None):
             successors.index(forced) + 1 if forced in successors else 0 if forced == tip and not successors else None)}
     if successors is None:
         return {'sha': tip, 'distance': None, 'refuse': 'rewritten-history'}
+    selection = ordinary_candidate(tip, successors, state, trigger)
+    pinned = state.get('pinned')
+    if selection and not selection.get('kind') and pinned in successors:
+        # The in-flight candidate keeps its prebuild until it is measured.
+        selection = {'sha': pinned, 'distance': successors.index(pinned) + 1}
+    return selection
+
+
+def ordinary_candidate(tip, successors, state, trigger):
     distance = len(successors)
     incident = state.get('incident')
     pending = state.get('pending')
@@ -82,6 +97,22 @@ def select_candidate(tip, successors, state, trigger, forced=None):
     if trigger == 'pending' and not (distance >= 5 or pending or not state.get('green')):
         return None
     return {'sha': tip, 'distance': distance}
+
+
+def build_key(sha, target):
+    return f'{sha} {target}'
+
+
+def readiness(state, key, now):
+    """Prebuild duration and readiness age for one candidate's cached inputs."""
+    build = (state.get('builds') or {}).get(key) or {}
+    status = build.get('status', 'unsubmitted')
+    landed = build.get('landed')
+    end = build.get('ready') if status == 'ready' else now
+    age = None if landed is None else end - landed
+    return {'key': key, 'status': status, 'prebuild_duration_s': build.get('duration_s'),
+            'readiness_age_s': age, 'reason': build.get('reason'),
+            'stale': age is not None and age > READY_AFTER_LANDING}
 
 
 def store_scaling(rungs):
@@ -267,6 +298,8 @@ def render(report):
              f'Last complete green: {report.get("last_green_at") or "none"}',
              f'First-parent distance: {report.get("distance")}',
              f'Queued tip: {report.get("pending_sha") or "none"}',
+             f'Prebuild: {seconds(report.get("prebuild_duration_s"))}, '
+             f'readiness age {seconds(report.get("readiness_age_s"))}',
              f'Oldest undelivered event: {report.get("oldest_undelivered") or "none"}',
              f'[Immutable run JSON](fast-perf-canary/runs/{report["id"]}/canary.json)', '']
     if report.get('reason'):
@@ -279,6 +312,10 @@ def render(report):
     if report.get('commits'):
         lines.extend(['', '```text', *report['commits'], '```'])
     return '\n'.join(lines) + '\n'
+
+
+def seconds(value):
+    return 'unknown' if value is None else f'{value:.3f} s'
 
 
 class Store:
@@ -320,6 +357,25 @@ class Store:
             since = (state.get('pending') or {}).get('since', now)
             state['pending'] = None if not candidate else {'sha': candidate, 'since': since}
             self.save(db, state)
+
+    def pin(self, candidate):
+        with self.transaction() as db:
+            state = self.state(db)
+            state['pinned'] = candidate
+            self.save(db, state)
+
+    def prebuild(self, key, **fields):
+        """Record one readiness transition; the newest records and the pinned candidate are kept."""
+        with self.transaction() as db:
+            state = self.state(db)
+            builds = state.setdefault('builds', {})
+            builds[key] = (builds.get(key) or {}) | fields
+            keep = sorted(builds, key=lambda item: builds[item].get('submitted') or 0)[-BUILDS_KEPT:]
+            pinned = state.get('pinned')
+            state['builds'] = {item: value for item, value in builds.items()
+                               if item in keep or item.split(' ', 1)[0] == pinned}
+            self.save(db, state)
+            return state['builds'][key]
 
     def enqueue(self, db, item, since):
         db.execute('INSERT OR IGNORE INTO outbox (id, payload, since) VALUES (?, ?, ?)',
@@ -392,6 +448,9 @@ class Store:
                 if row['state'] in ROW_FAILURES - {'unavailable'} and row['state'] != category:
                     self.event(db, report, [sha, row['state'], row['row']], 'infrastructure', RECIPIENTS[:1],
                                status=row['state'], stage='measure', row=row['row'])
+        if report.get('readiness_stale'):
+            self.event(db, report, [sha, 'readiness'], 'coverage', RECIPIENTS[:1],
+                       readiness_age_s=report.get('readiness_age_s'), limit_s=READY_AFTER_LANDING)
         if report.get('coverage_alert'):
             pending = state.get('pending') or {}
             self.event(db, report, [pending.get('since'), sha if not pending else None],
@@ -500,6 +559,9 @@ class Store:
                 current = state.get('current') or {}
                 if report['kind'] in ('main', 'confirmation') and report['id'] > current.get('id', ''):
                     if report['kind'] == 'main':
+                        if (state.get('pinned') == report['candidate_sha'] and
+                                report['status'] not in UNMEASURED):
+                            state['pinned'] = None
                         state['current'] = {'id': report['id'], 'candidate_sha': report['candidate_sha'],
                                             'status': report['status'], 'complete': report['complete'],
                                             'settled': (report['status'] in ('red', 'green') and report['complete'])}

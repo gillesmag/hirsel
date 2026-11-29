@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fast canary laws with synthetic RE, probe protocol and host evidence."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
@@ -15,8 +16,10 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from perf_canary_runner import Deadline, Git, Refused, execution_properties, probe_home, properties, run_group
-from perf_canary_state import Store, compare, read_json, select_candidate, store_scaling, utc, write_json
+from perf_canary_runner import (TARGET, Deadline, Git, Refused, execution_properties, fingerprint, probe_home,
+                                properties, run_group)
+from perf_canary_state import (Store, build_key, compare, read_json, select_candidate, store_scaling, utc,
+                               write_json)
 
 loader = SourceFileLoader('fast_perf_canary', str(Path(__file__).resolve().parents[1] / 'fast-perf-canary'))
 entry = module_from_spec(spec_from_loader(loader.name, loader))
@@ -26,6 +29,7 @@ SHA1 = '1' * 40
 SHA2 = '2' * 40
 SHA3 = '3' * 40
 CONTRACT = 'test-contract'
+PROVENANCE = {'tools': {'buck2': 'fixture'}, 'mounts': {}}
 PLAN = [
     dict(id='towers', selector='Towers', group='awfy', oracle={'answer': 7}, work=1,
          metrics=[dict(name='instructions', rule='instructions-3', units='instructions/run')]),
@@ -67,8 +71,8 @@ class CanaryLaw(unittest.TestCase):
                      failed_stage='measure' if failure else None, range_shas=[sha])
                 | compare(PLAN, fixture() if observations is None else observations, state, contract, failure))
 
-    def seed(self):
-        runs = [self.store.publish(self.report(SHA1)) for _ in range(3)]
+    def seed(self, contract=CONTRACT):
+        runs = [self.store.publish(self.report(SHA1, contract=contract)) for _ in range(3)]
         self.assertTrue(all(run['status'] == 'unbaselined' for run in runs))
         self.store.seed(runs, note='synthetic law')
 
@@ -325,8 +329,88 @@ class CanaryLaw(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid gRPC'):
             execution_properties(b'\x01\x00\x00\x00\x00')
 
+    def ready(self, sha, *, age=60):
+        self.store.prebuild(build_key(sha, TARGET), sha=sha, target=TARGET, status='ready', submitted=self.now,
+                            landed=self.now + 5 - age, ready=self.now + 5, duration_s=age / 2)
+
+    def measuring(self, git):
+        """A controller whose fake RE, host and probes produce a complete green run."""
+        measured = []
+        c = entry.Controller(self.root, clock=lambda: 10, wall=lambda: self.now + 5, git=git, host=FakeHost,
+                             build=lambda *args: dict(bundle='fake', provenance=PROVENANCE),
+                             measurements=lambda *args: measured.append(git.selected) or (fixture(), {}))
+        c.pmu = lambda *_: None
+        c.plan = lambda: dict(contract={'version': 'fixture'}, rows=PLAN)
+        for home in (probe_home(self.root), git.checkout / 'bench/perf-canary'):
+            write_json(home / 'rows.json', PLAN)
+            (home / 'probes.py').write_text('fake probes')
+        self.seed(fingerprint(c.plan(), FakeHost().lease(), PROVENANCE, self.root))
+        return c, measured
+
+    def test_pinned_candidate_survives_burst_of_sixty_driver_commits(self):
+        shas = [f'{0xa0 + index:040x}' for index in range(61)]
+        git = FakeGit(self.root / 'main', history=shas[:1])
+        c, measured = self.measuring(git)
+        launched, held = [], []
+
+        def launch(root, slot, sha, target, deadline):
+            handle = (root / f'prebuild-{slot}.lock').open('a')
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(handle)
+            write_json(root / f'prebuild-{slot}.json', {'key': build_key(sha, target)})
+            launched.append((slot, sha))
+
+        c.launch = launch
+        self.assertFalse(c.pending())
+        git.history = shas
+        self.assertFalse(c.pending())
+        self.assertEqual(self.store.state()['pinned'], shas[0])
+        self.assertEqual(launched, [(0, shas[0]), (1, shas[25])])
+        for handle in held:
+            handle.close()
+        c.prebuilder = lambda *args: {'executors': {'Re': 52, 'Cache': 1276}}
+        self.assertEqual(c.prebuild(0, shas[0], TARGET)['status'], 'ready')
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+        final = read_json(self.root / 'current/canary.json')
+        self.assertEqual((final['candidate_sha'], final['status']), (shas[0], 'green'), final.get('reason'))
+        self.assertEqual(measured, [shas[0]])
+        self.assertIsNone(self.store.state()['pinned'])
+
+    def test_not_ready_candidate_is_never_measured(self):
+        git = FakeGit(self.root / 'main')
+        c, measured = self.measuring(git)
+        c.build = lambda *args: self.fail('a not-ready candidate reached the build stage')
+        self.store.pin(SHA2)
+        self.store.prebuild(build_key(SHA2, TARGET), sha=SHA2, target=TARGET, status='submitted',
+                            submitted=self.now, landed=self.now)
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+        final = read_json(self.root / 'current/canary.json')
+        self.assertEqual((final['candidate_sha'], final['status']), (SHA2, 'not-ready'))
+        self.assertEqual(measured, [])
+        self.assertEqual(self.store.state()['pinned'], SHA2)
+        self.assertEqual(self.store.state()['green']['sha'], SHA1)
+
+    def test_stale_readiness_age_alerts_coverage(self):
+        for age, alerts in ((900, 0), (901, 1)):
+            with self.subTest(age=age):
+                self.setUp()
+                git = FakeGit(self.root / 'main')
+                c, measured = self.measuring(git)
+                self.ready(SHA2, age=age)
+                write_json(c.active, c.new('hourly', 'main'))
+                c.work()
+                final = read_json(self.root / 'current/canary.json')
+                self.assertEqual((final['status'], final['readiness_age_s']), ('green', age))
+                coverage = [item for item in self.store.deliveries()
+                            if item['type'] == 'alert' and item['category'] == 'coverage']
+                self.assertEqual(len(coverage), alerts)
+                self.assertEqual([item['readiness_age_s'] for item in coverage], [age] * alerts)
+
     def test_run_controller_with_fake_re_host_and_clock(self):
         self.seed()
+        self.ready(SHA2)
         c = entry.Controller(self.root, clock=lambda: 10, wall=lambda: self.now + 5,
                              git=FakeGit(self.root / 'main'), host=FakeHost,
                              build=lambda *args: dict(bundle='fake', provenance={'tools': {}, 'mounts': {}}),
@@ -387,23 +471,35 @@ class CanaryLaw(unittest.TestCase):
 
 
 class FakeGit:
-    def __init__(self, checkout):
+    def __init__(self, checkout, history=(SHA2,)):
         self.checkout = checkout
         self.checkout.mkdir()
+        self.history = list(history)
+        self.selected = None
 
     def fetch(self, deadline):
         deadline.remaining()
-        return SHA2
+        return self.history[-1]
 
-    def first_parent(self, previous, current, deadline):
+    def first_parent(self, base, tip, deadline):
         deadline.remaining()
-        return [SHA2]
+        chain = [SHA1, *self.history]
+        if not base or base == tip:
+            return []
+        if base not in chain or tip not in chain:
+            return None
+        return chain[chain.index(base) + 1:chain.index(tip) + 1]
+
+    def landed(self, sha, deadline):
+        deadline.remaining()
+        return START
 
     def clean(self, deadline):
         deadline.remaining()
 
     def checkout_sha(self, sha, deadline):
         deadline.remaining()
+        self.selected = sha
 
     def run(self, deadline, *args):
         deadline.remaining()

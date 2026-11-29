@@ -17,14 +17,22 @@ import time
 
 from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT,
                                build_bundle, command, fingerprint, load_plan, measure,
-                               probe_home, stop_owned, unqualified_rows)
-from perf_canary_state import (EVENT_ID, RECIPIENTS, RUN_ID, SCHEMA, SHA, Store, atomic_file,
-                              compare, read_json, render, select_candidate, utc, write_json)
+                               probe_home, stop_owned, submit_inputs, unqualified_rows)
+from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
+                              Store, atomic_file, build_key, compare, ordinary_candidate, read_json,
+                              readiness, render, select_candidate, utc, write_json)
 
 BASE = Path.home() / '.local/share/hirsel-perf-canary'
 BRIEFS = Path('/workspace/code/hirsel-briefs')
 SERVICE = 'hirsel-perf-canary'
 MAX_DELIVERY = 8 * 1024 ** 2
+# A release driver rlib alone takes about 480 s on a fast worker; queueing shares the rest.
+PREBUILD_LIMIT = 1500
+
+
+def held(path):
+    with lock(path) as owned:
+        return not owned
 
 
 @contextmanager
@@ -72,6 +80,14 @@ def warning_work(state):
                  if job['arms'] and job['sha'] == current), None)
 
 
+def launch_prebuild(root, slot, sha, target, deadline):
+    command(['systemd-run', '--user', '--quiet', '--collect', f'--unit={SERVICE}-prebuild-{slot}-{sha[:12]}',
+             '-p', 'MemoryMax=8G', '-p', 'MemorySwapMax=0', '-p', f'RuntimeMaxSec={PREBUILD_LIMIT + 30}s',
+             '--setenv=PYTHONDONTWRITEBYTECODE=1', sys.executable, Path(__file__).resolve(),
+             '--root', root, 'prebuild', '--slot', str(slot), '--sha', sha, '--target', target],
+            deadline, check=False)
+
+
 def schedule_followup(deadline, nonce):
     command(['systemd-run', '--user', '--quiet', f'--unit={SERVICE}-continue-{nonce}',
              '--on-active=2s', f'--timer-property=After={SERVICE}.service',
@@ -81,7 +97,7 @@ def schedule_followup(deadline, nonce):
 
 class Controller:
     def __init__(self, root, *, clock=time.monotonic, wall=time.time, git=None, host=Host,
-                 build=None, measurements=measure):
+                 build=None, measurements=measure, prebuilder=None, launch=launch_prebuild):
         self.root = Path(root)
         self.clock, self.wall = clock, wall
         self.store = Store(self.root)
@@ -89,6 +105,8 @@ class Controller:
         self.host = host
         self.build = build or self.scoped_build
         self.measurements = measurements
+        self.prebuilder = prebuilder or self.remote_build
+        self.launch = launch
         self.active = self.root / 'active.json'
 
     def new(self, trigger, kind, sha=None):
@@ -115,8 +133,18 @@ class Controller:
             green = (state.get('green') or {}).get('sha')
             tip = checked_sha(self.git.fetch(deadline))
             history = self.git.first_parent(green, tip, deadline)
+            upcoming = select_candidate(tip, history, state, 'hourly')
+            if upcoming and not upcoming.get('refuse') and not upcoming.get('kind'):
+                if state.get('pinned') != upcoming['sha']:
+                    self.store.pin(upcoming['sha'])
+                state = self.store.state()
+            self.submit(state, self.needed(state, tip, history, upcoming), deadline)
+            state = self.store.state()
             selection = select_candidate(tip, history, state, 'pending')
             if not selection and not state.get('bisect') and not state.get('confirmation') and not warning_work(state):
+                return False
+            due = self.due(state, selection)
+            if due and readiness(state, due, self.wall())['status'] not in ('ready', 'failed'):
                 return False
             if selection:
                 saved = state.get('pending')
@@ -128,11 +156,111 @@ class Controller:
                 # An admitted run publishes the deferral. Pending checks avoid
                 # repeatedly starting jobs until admission or coverage changes.
                 pending = self.store.state().get('pending') or {}
-                if not pending or self.wall() - pending['since'] < 7200:
+                if not pending or self.wall() - pending['since'] < COVERAGE_AGE:
                     return False
             atomic_file(self.root / 'pending-trigger', b'pending\n')
         command(['systemctl', '--user', 'start', '--no-block', f'{SERVICE}.service'], deadline)
         return True
+
+    def target(self, row):
+        try:
+            rows = self.plan()['rows']
+        except (Refused, OSError, ValueError, KeyError):
+            return TARGET
+        return next((item['build_target'] for item in rows if item['id'] == row), TARGET)
+
+    def due(self, state, selection):
+        """The build key of the work the next measured run selects, as work() orders it."""
+        if selection:
+            return None if selection.get('refuse') else build_key(selection['sha'], TARGET)
+        if bisect := state.get('bisect'):
+            return build_key(bisect['sha'], self.target(bisect['row']))
+        if pending_warning := warning_work(state):
+            job = pending_warning[1]
+            return build_key(job['arms'][0], self.target(job['row']))
+        return None
+
+    def needed(self, state, tip, history, upcoming):
+        """Prebuilds in the order the measured runs will need them, the next main candidate first."""
+        work = []
+        if upcoming and not upcoming.get('refuse'):
+            work.append((upcoming['sha'], TARGET))
+            if not upcoming.get('kind') and upcoming['sha'] != tip:
+                rest = history[history.index(upcoming['sha']) + 1:]
+                work.append((ordinary_candidate(tip, rest, {}, 'hourly')['sha'], TARGET))
+        if bisect := state.get('bisect'):
+            work.append((bisect['sha'], self.target(bisect['row'])))
+        if pending_warning := warning_work(state):
+            job = pending_warning[1]
+            work.append((job['arms'][0], self.target(job['row'])))
+        return list(dict.fromkeys(work))
+
+    def submit(self, state, work, deadline):
+        live = {}
+        for slot in range(PREBUILD_SLOTS):
+            if held(self.root / f'prebuild-{slot}.lock'):
+                live[slot] = (read_json(self.root / f'prebuild-{slot}.json') if
+                              (self.root / f'prebuild-{slot}.json').is_file() else {}).get('key')
+        now = self.wall()
+        for sha, target in work:
+            key = build_key(sha, target)
+            if readiness(state, key, now)['status'] in ('ready', 'failed') or key in live.values():
+                continue
+            free = [slot for slot in range(PREBUILD_SLOTS) if slot not in live]
+            if not free:
+                return
+            existing = (state.get('builds') or {}).get(key) or {}
+            self.store.prebuild(key, sha=sha, target=target, status='submitted', slot=free[0],
+                                submitted=existing.get('submitted', now),
+                                landed=existing.get('landed') or self.git.landed(sha, deadline))
+            self.launch(self.root, free[0], sha, target, deadline)
+            live[free[0]] = key
+
+    def prebuild(self, slot, sha, target):
+        """Fill the RE cache for one candidate. A measured run later only materializes it."""
+        key = build_key(sha, target)
+        with lock(self.root / f'prebuild-{slot}.lock') as owned:
+            if not owned:
+                raise RuntimeError(f'prebuild slot {slot} is busy')
+            write_json(self.root / f'prebuild-{slot}.json', {'key': key})
+            start, now = self.clock(), self.wall()
+            existing = (self.store.state().get('builds') or {}).get(key) or {}
+            deadline = clock_budget(self.clock, start, PREBUILD_LIMIT)
+            self.store.prebuild(key, sha=sha, target=target, status='submitted', slot=slot, started=now,
+                                submitted=existing.get('submitted', now),
+                                landed=existing.get('landed') or self.git.landed(sha, deadline))
+            work = self.root / 'prebuilds' / str(slot)
+            shutil.rmtree(work, ignore_errors=True)
+            work.mkdir(parents=True)
+            fields = dict(status='failed', ready=None, execution=None)
+            try:
+                fields.update(execution=self.prebuilder(slot, sha, target, work, deadline),
+                              status='ready', reason=None)
+            except Refused as error:
+                fields.update(status='deferred' if error.status == 'host-deferred' else 'failed',
+                              reason=str(error))
+            except (TimeoutError, subprocess.TimeoutExpired):
+                fields['reason'] = f'prebuild deadline of {PREBUILD_LIMIT} s for {target}'
+            except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as error:
+                fields['reason'] = str(error)
+            if fields['status'] == 'ready':
+                fields['ready'] = self.wall()
+            return self.store.prebuild(key, duration_s=self.clock() - start, **fields)
+
+    def remote_build(self, slot, sha, target, work, deadline):
+        checkout = self.root / f'prebuild-{slot}'
+        if not checkout.is_dir():
+            self.git.run(deadline, 'worktree', 'add', '--quiet', '--detach', str(checkout), sha)
+        self.host(self.root, work, checkout).admit(build=True)
+        git = Git(checkout)
+        git.checkout_sha(sha, deadline)
+        try:
+            execution = submit_inputs(checkout, work, deadline, target, materialize=False)
+        finally:
+            command([checkout / '.buck2/bin/buck2', 'kill'],
+                    clock_budget(time.monotonic, time.monotonic(), 20), cwd=checkout, check=False)
+        execution.pop('outputs')
+        return execution
 
     def coalesced(self, trigger):
         event = self.new(trigger, 'coalesced')
@@ -225,6 +353,13 @@ class Controller:
                     raise Refused('rewritten-history', 'candidate is outside last green first-parent history')
                 if sha != tip and self.git.first_parent(sha, tip, deadline) is None:
                     raise Refused('rewritten-history', 'candidate is outside the fetched first-parent history')
+            key = build_key(sha, self.target(receipt['row']) if receipt['row'] else TARGET)
+            receipt['readiness'] = readiness(state, key, self.wall())
+            write_json(self.active, receipt)
+            if receipt['readiness']['status'] == 'failed':
+                raise Refused('build-failure', f'prebuild failed: {receipt["readiness"]["reason"]}')
+            if receipt['readiness']['status'] != 'ready':
+                raise Refused('not-ready', 'inputs are not in the RE cache; the pending check submits the prebuild')
             work = self.root / 'runs' / receipt['id']
             work.mkdir(parents=True, exist_ok=True)
             host = self.host(self.root, work, self.git.checkout)
@@ -263,7 +398,8 @@ class Controller:
                                                                  deadline, self.clock)
             pending = state.get('pending') or {}
             receipt['coverage_alert'] = (bool(successors and len(successors) > 25) or
-                                         (tip != original and pending and self.wall() - pending['since'] >= 7200))
+                                         (tip != original and pending and
+                                          self.wall() - pending['since'] >= COVERAGE_AGE))
         except Refused as error:
             failure, reason = error.status, str(error)
         except (TimeoutError, subprocess.TimeoutExpired):
@@ -286,7 +422,7 @@ class Controller:
             receipt['pending_sha'] = receipt['tip']
         pending = state.get('pending') or {}
         now = self.wall()
-        if pending and now - pending['since'] >= 7200 and pending['sha'] != (state.get('green') or {}).get('sha'):
+        if pending and now - pending['since'] >= COVERAGE_AGE and pending['sha'] != (state.get('green') or {}).get('sha'):
             receipt['coverage_alert'] = True
         receipt['stages'][stage] = self.stage_receipt(stage, enter)
         report = self.report(receipt, state, now) | result | dict(
@@ -309,7 +445,10 @@ class Controller:
     def report(self, receipt, state, now):
         green, anchor = state.get('green') or {}, state.get('anchor') or {}
         pending = state.get('pending') or {}
-        return dict(schema=SCHEMA, epoch=state['epoch'], id=receipt['id'], trigger=receipt['trigger'],
+        ready = receipt.get('readiness') or {}
+        return dict(readiness_status=ready.get('status'), prebuild_duration_s=ready.get('prebuild_duration_s'),
+                    readiness_age_s=ready.get('readiness_age_s'), readiness_stale=bool(ready.get('stale')),
+                    schema=SCHEMA, epoch=state['epoch'], id=receipt['id'], trigger=receipt['trigger'],
                     kind=receipt['kind'], tip=receipt.get('tip'), candidate_sha=receipt['sha'],
                     previous_green_sha=green.get('sha'), pinned_anchor_sha=anchor.get('sha'),
                     last_green_at=green.get('finished'), distance=receipt.get('distance'),
@@ -477,6 +616,10 @@ def main():
     run.add_argument('--force', action='store_true')
     run.add_argument('--row')
     sub.add_parser('pending')
+    prebuild = sub.add_parser('prebuild')
+    prebuild.add_argument('--sha', type=checked_sha, required=True)
+    prebuild.add_argument('--slot', type=int, choices=range(PREBUILD_SLOTS), default=0)
+    prebuild.add_argument('--target', default=TARGET)
     sub.add_parser('notify')
     sub.add_parser('finalize')
     sub.add_parser('receive')
@@ -525,6 +668,11 @@ def main():
         controller.supervise('manual' if args.force else args.trigger, args.kind, args.sha, args.row)
     elif args.command == 'pending':
         controller.pending()
+    elif args.command == 'prebuild':
+        record = controller.prebuild(args.slot, args.sha, args.target)
+        print(json.dumps(record, sort_keys=True))
+        if record['status'] != 'ready':
+            sys.exit(1)
     elif args.command == 'notify':
         destination = read_json(args.root / 'host.json')['receive_ssh']
         deliver(controller.store, lambda item, deadline: command(

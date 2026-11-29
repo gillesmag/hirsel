@@ -242,6 +242,10 @@ class Git:
             return None
         return list(reversed(revisions))
 
+    def landed(self, sha, deadline):
+        """Rebase-and-push landing makes the committer time the landing time."""
+        return int(self.run(deadline, 'show', '-s', '--format=%ct', sha))
+
     def checkout_sha(self, sha, deadline):
         self.clean(deadline)
         self.run(deadline, 'checkout', '--quiet', '--detach', sha)
@@ -484,6 +488,25 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
 
 
 def build_bundle(checkout, root, work, deadline, row=None):
+    """Materialize prebuilt inputs. The readiness record admits only cached candidates."""
+    build_target = TARGET if row is None else row['build_target']
+    submitted = submit_inputs(checkout, work, deadline, build_target, materialize=True)
+    outputs = submitted.pop('outputs')
+    if len(outputs) != 1:
+        raise ValueError('expected exactly one materialized bundle')
+    bundle = checkout / next(iter(outputs.values()))
+    if not bundle.exists():
+        raise ValueError('build output missing')
+    stage = command([sys.executable, root / 'perf_canary_native.py', '--driver',
+                     probe_home(root) / 'probes.py', '--bundle', bundle], deadline, cwd=checkout)
+    inputs = json.loads(stage.stdout)
+    if any(not inputs.get(key) for key in ('inputs', 'images', 'tools', 'mounts')):
+        raise ValueError('materialization omitted required provenance')
+    return {'bundle': str(bundle), 'provenance': inputs, 'execution': submitted}
+
+
+def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize):
+    """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
     command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
     if not config.read(checkout / '.buckconfig.local'):
@@ -491,7 +514,6 @@ def build_bundle(checkout, root, work, deadline, row=None):
     advertised = check_execution_capability(config['buck2_re_client'], deadline)
     routing = properties(config['hirsel']['remote_properties'])
     buck = checkout / '.buck2/bin/buck2'
-    build_target = TARGET if row is None else row['build_target']
     config_args = ['--target-platforms', '//tools/buck2:release',
                    '-c', 'hirsel.execution=remote', '-c', f'hirsel.remote_properties={routing}']
     audit = command([buck, 'cquery', f'deps({build_target})', '--json', '--output-attribute',
@@ -501,27 +523,23 @@ def build_bundle(checkout, root, work, deadline, row=None):
                         for target in nodes.values()):
         raise Refused('build-failure', 'an input target resolved outside the Kiln execution platforms')
     (work / 'execution-platforms.json').write_text(audit)
-    built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output',
+    materializations = [] if materialize else ['--materializations', 'none']
+    built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output', *materializations,
                      *config_args, build_target], deadline, cwd=checkout)
     (work / 'build-output.json').write_text(built.stdout)
-    outputs = json.loads(built.stdout)
-    if len(outputs) != 1:
-        raise ValueError('expected exactly one materialized bundle')
-    bundle = checkout / next(iter(outputs.values()))
-    if not bundle.exists():
-        raise ValueError('build output missing')
     trace = command([buck, 'log', 'what-ran', '--format', 'json'], deadline, cwd=checkout).stdout
     (work / 're-actions.jsonl').write_text(trace)
-    stage = command([sys.executable, root / 'perf_canary_native.py', '--driver',
-                     probe_home(root) / 'probes.py', '--bundle', bundle], deadline, cwd=checkout)
-    inputs = json.loads(stage.stdout)
-    if any(not inputs.get(key) for key in ('inputs', 'images', 'tools', 'mounts')):
-        raise ValueError('materialization omitted required provenance')
-    return {'bundle': str(bundle), 'provenance': inputs,
-            'execution': {'mode': 'remote-only', 'properties': routing,
-                          'capabilities': advertised, 'targets': len(nodes),
-                          'platforms': str(work / 'execution-platforms.json'),
-                          'trace': str(work / 're-actions.jsonl')}}
+    executors = {}
+    for line in trace.splitlines():
+        if line.strip():
+            executor = (json.loads(line).get('reproducer') or {}).get('executor', 'unknown')
+            executors[executor] = executors.get(executor, 0) + 1
+    if set(executors) - {'Cache', 'Re'}:
+        raise Refused('build-failure', f'inputs ran outside Kiln RE: {executors}')
+    return {'outputs': json.loads(built.stdout), 'mode': 'remote-only', 'properties': routing,
+            'capabilities': advertised, 'targets': len(nodes), 'executors': executors,
+            'materialized': materialize, 'platforms': str(work / 'execution-platforms.json'),
+            'trace': str(work / 're-actions.jsonl')}
 
 
 def measure(host, plan, build, work, deadline, clock):
