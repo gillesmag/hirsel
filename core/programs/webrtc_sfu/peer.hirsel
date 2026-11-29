@@ -41,7 +41,7 @@ pub const DTLS_DEFAULT: dtls.Transport = dtls.DEFAULT_TRANSPORT
 
 pub type PeerError = Sdp(sdp.SdpError) | Fenced | Closed | Ice(stun_ice.IceError) | Dtls(
     dtls.DtlsError) | Srtp(srtp.SrtpError) | Rtp(rtp.header.WriteError) | Capacity(Capacity)
-    | RepairConfig | IngressFailure
+    | RepairConfig | EstimatorConfig | IngressFailure
 
 /// One drop counter per reason. Every dropped datagram raises exactly one.
 pub type Drops: key {
@@ -547,16 +547,24 @@ pub fn session_heap(limits: PeerLimits) -> u64 {
     let paced: Option[Paced] = None
     // The first list.try_reserve allocates at least four elements.
     let acked_slots: u64 = order.max(4, int.widen(window.packets))
+    let Ok(plan) = estimator(limits, window.packets) else {
+        return 0xffffffffffffffff
+    }
     let mut sum = seq_of(bytes[Section], int.widen(limits.sections))
     sum += rtp.twcc.recv_log_heap(window.packets) + rtp.twcc.send_log_heap(window.packets) + seq_of(
-        1, CNAME_BYTES) + rtp.bwe.bwe_heap(window.packets) + seq_of(bytes[rtp.twcc.Acked],
-        acked_slots) + stun_ice.lite_heap(1)
+        1, CNAME_BYTES) + seq_of(bytes[rtp.twcc.Acked], acked_slots) + stun_ice.lite_heap(1)
     sum += rtp.pacer.pacer_heap(limits.pacer_packets, paced)
     sum += seq_of(bytes[Bytes], n) + n * seq_of(1, SLOT) + seq_of(bytes[u32], n) + seq_of(
         bytes[Paced], n)
     sum += seq_of(1, SLOT + 128) + 2 * seq_of(1, SLOT) + seq_of(1, 2) + seq_of(1, DD_LIMIT)
     sum += seq_of(bytes[u32], ssrcs(limits))
-    sum + seq_of(bytes[Track], tracks) + seq_of(bytes[u16], tracks) + tracks * track_heap(window)
+    int.saturating_add(rtp.bwe.bwe_heap(plan), sum + seq_of(bytes[Track], tracks) + seq_of(
+        bytes[u16], tracks) + tracks * track_heap(window))
+}
+
+pub fn estimator(limits: PeerLimits, packets: u32) -> Result[rtp.bwe.Reservation, PeerError] {
+    Ok(rtp.bwe.reservation(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
+        max_bps: 20000000, arrival_slots: packets), limits.rtp_profile) ?=> |_| EstimatorConfig)
 }
 
 /// The receive-side share of one session's DTLS handshake.
@@ -602,6 +610,7 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let Some(window) = repair_window(limits.repair_profile) else {
         return Error(RepairConfig)
     }
+    let plan = estimator(limits, window.packets)?
     let sections = build_sections(agreed, limits)?
     let credentials = stun_ice.credentials(copied(local.ice_ufrag), copied(
         local.ice_pwd)) ?=> |take e| Ice(e)
@@ -612,8 +621,10 @@ pub fn open(take local: sdp.LocalEnd, take cert: dtls.Identity, r: Random, base:
     let send_log = rtp.twcc.send_log(window.packets) ?=> |c| Capacity(c)
     let mut acked: List[rtp.twcc.Acked] = list.new()
     list.try_reserve(mut acked, int.widen(window.packets)) ?=> |c| Capacity(c)
-    let bwe = rtp.bwe.bwe(rtp.bwe.Config(start_bps: limits.start_bps, min_bps: 30000,
-        max_bps: 20000000, arrival_slots: window.packets)) ?=> |c| Capacity(c)
+    let bwe = rtp.bwe.bwe(plan, rtp.bwe.bwe_heap(plan)) ?=> |e| match e {
+        Capacity(c) => Capacity(c),
+        _ => EstimatorConfig,
+    }
     let mut cname: Bytes = list.with_capacity(CNAME_BYTES)
     list.append(mut cname, b"hirsel-sfu")
     let pacer: rtp.pacer.Pacer[Paced] = rtp.pacer.pacer(limits.pacer_packets, PACE_FACTOR,

@@ -62,6 +62,10 @@ const INHERENT_FLOOR: i64 = 66
 
 const INITIAL_INHERENT: i64 = 655
 
+// The largest rate for which the signed Q16 bias product g * bw fits
+// at either end of the probability interval [0, Q].
+const MAX_LOSS_BPS: u64 = 9223372036854775807 / ((65536 - 13107) * 499)
+
 const BALANCE_BPS: i64 = 100000
 
 const OBSERVATION_NS: i64 = 250000000

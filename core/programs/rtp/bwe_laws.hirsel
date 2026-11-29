@@ -14,14 +14,14 @@ fn flat_packet(k: u64) -> List[twcc.Acked] {
 /// probe unchanged; probe() still expires that probe when its own lifetime has passed.
 @test
 fn empty_feedback_batch_is_inert() -> Result[(), ()] {
-    let mut b = result.unwrap(bwe(Config(start_bps: 300000, min_bps: 30000, max_bps: 10000000,
-        arrival_slots: 8)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 300000,
+        min_bps: 30000, max_bps: 10000000, arrival_slots: 8), profile.DEFAULT)), 1048576))
     let before = target(b)
     let Some(_) = probe(mut b, 1000000, 0) else {
         fail("no cluster for a want above the target")
     }
     let empty: List[twcc.Acked] = list.new()
-    let expiry = PROBE_LIFE_NS + 1
+    let expiry = 1000000001u64
     result.unwrap(on_acked(mut b, view empty, expiry, Some(42000000u64)))
     if target(b) != before || b.first != None || b.rtt != None {
         fail("an empty feedback batch moved the controller")
@@ -39,8 +39,8 @@ fn empty_feedback_batch_is_inert() -> Result[(), ()] {
 /// oracle: RTP-9. The accepted packets at 0, 10 and 520 ms each raise A by 1,000 bit/s. The last expires both earlier arrivals, and the intervening packet at 20 ms must have no effect.
 @test
 fn acked_window_refusal_is_atomic() -> Result[(), ()] {
-    let mut b = result.unwrap(bwe(Config(start_bps: 10000, min_bps: 10000, max_bps: 1000000,
-        arrival_slots: 2)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 10000, min_bps: 10000,
+        max_bps: 1000000, arrival_slots: 2), profile.DEFAULT)), 1048576))
     let p0 = flat_packet(0)
     let p1 = flat_packet(1)
     let p2 = flat_packet(2)
@@ -64,8 +64,8 @@ fn acked_window_refusal_is_atomic() -> Result[(), ()] {
 /// oracle: RTP-9's recurrence, by hand. Packet k is sent and arrives at 10k ms, so every packet is its own group, every delay change is 0 and every answer is Normal. Delta k (groups k-1 and k) is formed when packet k+1 arrives, so the window of 20 fills at packet 21: gamma stays 12.5 (dt 0), then 12.5 - 0.039 * 12.5 * 10 = 7.625 at packet 22, then 7.625 * 0.61 = 4.65125, clamped to 6.0, at packet 23.
 @test
 fn trendline_flat() -> Result[(), ()] {
-    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
-        arrival_slots: 24)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 1000000,
+        min_bps: 10000, max_bps: 100000000, arrival_slots: 24), profile.DEFAULT)), 1048576))
     let mut k = 0u64
     while k < 24 {
         let pkt = flat_packet(k)
@@ -94,8 +94,8 @@ fn trendline_flat() -> Result[(), ()] {
 /// oracle: str0m 2ada76a src/bwe/delay/trendline.rs:323-388 (test_overuse), whose constants are RTP-9's: 25 deltas of 1 ms send and arrival at 5g ms + 40i us (threshold clock 100g ms), then (send 5, arrival 17) at 25 ms, (5, 18) at 25.14 ms and (8, 22) at 25.25 ms (clock 600 ms): Normal after the warm-up, then Normal, Normal, Overuse. Rechecked by an independent Python transcription of RTP-9's text.
 @test
 fn trendline_overuse() -> Result[(), ()] {
-    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
-        arrival_slots: 24)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 1000000,
+        min_bps: 10000, max_bps: 100000000, arrival_slots: 24), profile.DEFAULT)), 1048576))
     let mut g = 0i64
     while g < 5 {
         let mut i = 0i64
@@ -127,8 +127,8 @@ fn trendline_overuse() -> Result[(), ()] {
 /// oracle: RTP-9, by hand. A first Normal with R = 600,000 only stamps the time (A = 1,000,000 >= 1.5 R + 10,000 = 910,000). A second at t = 1 s with R = 1,000,000, no average yet: exp(ln 1.08) is 1.08 in f64 (the true value is 3.6e-19 from it), (1.08 - 1) * 1,000,000 rounds to 80,000, so A = 1,080,000 exactly. Overuse with R = 800,000 at 1.5 s (500 ms >= the 100 ms default interval): A = min(1,080,000, 0.85 * 800,000) = 680,000, exactly in f64, below L (still 1,000,000), so target() = 680,000.
 @test
 fn aimd_steps() -> Result[(), ()] {
-    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
-        arrival_slots: 24)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 1000000,
+        min_bps: 10000, max_bps: 100000000, arrival_slots: 24), profile.DEFAULT)), 1048576))
     control(mut b, Normal, 600000.0, 0)
     if !float.eq(b.a, 1000000.0) || b.changed != Some(0u64) {
         fail("a capped increase changed A or missed its stamp")
@@ -150,8 +150,8 @@ fn aimd_steps() -> Result[(), ()] {
 // lost has bit m set when member m (1 to 16, in send order) is lost.
 fn probe_case(limited: bool, lost: u64) -> Bwe {
     let ms = 1000000u64
-    let mut b = result.unwrap(bwe(Config(start_bps: 1000000, min_bps: 10000, max_bps: 100000000,
-        arrival_slots: 24)))
+    let mut b = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 1000000,
+        min_bps: 10000, max_bps: 100000000, arrival_slots: 24), profile.DEFAULT)), 1048576))
     let Some(c) = probe(mut b, 3000000, 0) else {
         fail("no cluster for a want above the target")
     }
@@ -220,8 +220,8 @@ fn probe_result() -> Result[(), ()] {
         fail("a cluster with 75% received gave a result")
     }
     let ms = 1000000u64
-    let mut six = result.unwrap(bwe(Config(start_bps: 300000, min_bps: 10000, max_bps: 100000000,
-        arrival_slots: 6)))
+    let mut six = result.unwrap(bwe(result.unwrap(reservation(Config(start_bps: 300000,
+        min_bps: 10000, max_bps: 100000000, arrival_slots: 6), profile.DEFAULT)), 1048576))
     let Some(c) = probe(mut six, 426667, 0) else {
         fail("no cluster for a want above the target")
     }
@@ -333,6 +333,81 @@ fn loss_vector() -> Result[(), ()] {
             }
             k += 1
             s += 1
+        }
+    }
+    Ok(())
+}
+
+/// bug: A controller can clamp invalid rates, charge only the arrivals, or grow the probe list after admission.
+/// oracle: At 1.6 Mb/s maximum, twice the target for 10 ms funds 20 members plus two. The four sequences hold 21 points, four arrivals, 15 loss observations and 22 members.
+@test
+fn funded_estimator() -> Result[(), ()] {
+    let envelope = std.data.Limits(input_bytes: 1024, depth: 8, nodes: 64, collection: 16,
+        decoded_bytes: 2048, comparison_bytes: 2048, diagnostics: 1)
+    let selected = result.unwrap(profile.read(
+        b"profile.Settings(bwe: Some(Estimator(start_ns: Some(0), probe_packets: Some(7), probe_min_ns: Some(10000000), probe_life_ns: Some(20000000))))",
+        envelope))
+    let mut c = Config(start_bps: 200000, min_bps: 100000, max_bps: 1600000, arrival_slots: 2)
+    let plan = result.unwrap(reservation(c, selected))
+    let expected = option.unwrap(charge.seq(bytes[Point], 21)) + option.unwrap(charge.seq(
+        bytes[Arrived], 4)) + option.unwrap(charge.seq(bytes[Observation], 15)) + option.unwrap(
+        charge.seq(bytes[Member], 22))
+    match bwe(plan, expected - 1) {
+        Error(Capacity(cap)) if cap.requested == expected && cap.available == expected - 1 => {},
+        _ => fail("a one-byte-short grant did not report the full price"),
+    }
+    let mut b = result.unwrap(bwe(plan, expected))
+    let Some(cluster) = probe(mut b, 1600000, 0) else {
+        fail("no initial probe")
+    }
+    if cluster.rate_bps != 400000 || cluster.packets != 7 || cluster.min_ns != 10000000 ||
+        list.capacity(b.members) != 22 || probe(mut b, 1600000, 19999999) != None {
+        fail("wrong cluster or reservation")
+    }
+    let Some(next) = probe(mut b, 1600000, 20000000) else {
+        fail("the selected probe lifetime did not expire")
+    }
+    if next.id != 1 || list.capacity(b.members) != 22 {
+        fail("probe changed its backing")
+    }
+    c.max_bps = 200000
+    let small = result.unwrap(reservation(c, selected))
+    if bwe_heap(small) != expected - option.unwrap(charge.seq(bytes[Member], 22)) + option.unwrap(
+        charge.seq(bytes[Member], 7)) {
+        fail("the seven-member floor was not funded")
+    }
+    c.min_bps = 200001
+    if let Ok(_) = reservation(c, selected) {
+        fail("start below minimum")
+    }
+    c.min_bps = 100000
+    c.max_bps = 199999
+    if let Ok(_) = reservation(c, selected) {
+        fail("start above maximum")
+    }
+    c.max_bps = 352547473664
+    if let Ok(_) = reservation(c, selected) {
+        fail("rate outside the estimator range")
+    }
+    c.max_bps = 200000
+    c.arrival_slots = 0
+    if let Ok(_) = reservation(c, selected) {
+        fail("empty arrival history")
+    }
+    let bad =[
+        (b"profile.Settings(bwe: Some(Estimator(probe_packets: Some(0))))",
+            "place.rtp.bwe.probe_packets"),
+        (b"profile.Settings(bwe: Some(Estimator(probe_min_ns: Some(0))))",
+            "place.rtp.bwe.probe_min_ns"),
+        (b"profile.Settings(bwe: Some(Estimator(probe_min_ns: Some(1000000001))))",
+            "place.rtp.bwe.probe_life_ns"),
+        (b"profile.Settings(bwe: Some(Estimator(probe_life_ns: Some(14999999))))",
+            "place.rtp.bwe.probe_life_ns"),
+    ]
+    for (input, expected_key) in bad {
+        match profile.read(input, envelope) {
+            Error(Bound(key)) if key == expected_key => {},
+            _ => fail("wrong probe bound refusal"),
         }
     }
     Ok(())

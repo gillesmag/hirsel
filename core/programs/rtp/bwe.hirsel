@@ -88,6 +88,7 @@ pub opaque type Bwe {
     loss: LossBwe,
     first: Option[u64],
     // Probing.
+    timing: profile.ProbeTiming,
     next_id: u32,
     probing: Option[Probing],
     members: List[Member]
@@ -129,35 +130,90 @@ fn ms_of_us(us: i64) -> f64 {
     f / 1000.0
 }
 
-/// The heap bytes `bwe` reserves beyond the `Bwe` value (RTC-10 `room_cost`): the
-/// delay trend's points, acknowledged arrivals and loss estimator's observations.
-pub fn bwe_heap(arrival_slots: u32) -> u64 {
-    // The first list.try_reserve allocates at least four elements.
-    let slots: u64 = order.max(4, int.widen(arrival_slots))
-    option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(bytes[Arrived],
-        slots)) + option.unwrap(charge.seq(bytes[Observation], OBSERVATION_SLOTS))
+pub type OpenError = Rates | Arrivals | Size | Capacity(Capacity)
+
+// A probe member carries at least 1,600 bits in the sizing model. Divide the
+// full bit/s times nanoseconds product before narrowing to a slot count.
+fn member_slots(rate: u64, timing: profile.ProbeTiming) -> Option[u64] {
+    let divisor = 1600000000000u64
+    let (high, low) = int.mul_wide(rate, timing.min_ns)
+    if high >= divisor {
+        return None
+    }
+    let mut n = low / divisor
+    if high != 0 {
+        n = 0
+        let mut remainder = high
+        for i in 0u64 .. 64 {
+            remainder = (remainder << 1) | ((low >> (63 - i)) & 1)
+            n = n << 1
+            if remainder >= divisor {
+                remainder -= divisor
+                n = n | 1
+            }
+        }
+    }
+    Some(order.max(int.widen(timing.packets), int.checked_add(n, 2u64)?))
 }
 
-pub fn bwe(c: Config) -> Result[Bwe, Capacity] {
-    let slots: u64 = int.widen(c.arrival_slots)
-    if slots == 0 {
-        return Error(Capacity(requested: 0, available: 0))
+pub opaque type Reservation {
+    config: Config,
+    timing: profile.ProbeTiming,
+    members: u64,
+    heap: u64
+}
+
+/// Price the four list backings before opening the controller.
+pub fn reservation(c: Config, p: profile.Profile) -> Result[Reservation, OpenError] {
+    if c.min_bps > c.start_bps || c.start_bps > c.max_bps || c.max_bps > MAX_LOSS_BPS {
+        return Error(Rates)
     }
+    if c.arrival_slots == 0 {
+        return Error(Arrivals)
+    }
+    let timing = profile.probe_timing(p)
+    let Some(members) = member_slots(2 * c.max_bps, timing) else {
+        return Error(Size)
+    }
+    let Some(probes) = charge.seq(bytes[Member], order.max(4, members)) else {
+        return Error(Size)
+    }
+    let slots: u64 = order.max(4, int.widen(c.arrival_slots))
+    let fixed = option.unwrap(charge.seq(bytes[Point], WINDOW + 1)) + option.unwrap(charge.seq(
+        bytes[Arrived], slots)) + option.unwrap(charge.seq(bytes[Observation], OBSERVATION_SLOTS))
+    let Some(heap) = int.checked_add(fixed, probes) else {
+        return Error(Size)
+    }
+    Ok(Reservation(config: c, timing: timing, members: members, heap: heap))
+}
+
+pub fn bwe_heap(r: Reservation) -> u64 {
+    r.heap
+}
+
+pub fn bwe(r: Reservation, grant: u64) -> Result[Bwe, OpenError] {
+    if r.heap > grant {
+        return Error(Capacity(Capacity(requested: r.heap, available: grant)))
+    }
+    let c = r.config
+    let slots: u64 = int.widen(c.arrival_slots)
+    let mut members: List[Member] = list.new()
+    list.try_reserve(mut members, r.members) ?=> |e| Capacity(e)
     let mut points: List[Point] = list.new()
     let mut window: List[Arrived] = list.new()
-    list.try_reserve(mut points, WINDOW + 1)?
-    list.try_reserve(mut window, slots)?
-    let loss = loss_bwe(int.narrow(c.min_bps), int.narrow(c.max_bps), int.narrow(order.min(
-        order.max(c.start_bps, c.min_bps), c.max_bps)))?
+    list.try_reserve(mut points, WINDOW + 1) ?=> |e| Capacity(e)
+    list.try_reserve(mut window, slots) ?=> |e| Capacity(e)
+    let loss = loss_bwe(int.narrow(c.min_bps), int.narrow(c.max_bps), int.narrow(
+        c.start_bps)) ?=> |e| Capacity(e)
     let min: f64 = float.from_int(c.min_bps)
     let max: f64 = float.from_int(c.max_bps)
     let start: f64 = float.from_int(c.start_bps)
     Ok(Bwe(min: min, max: max, origin: None, current: None, previous: None, seen: 0,
         accumulated: 0.0, smoothed: 0.0, zero: None, points: take points, gamma: 12.5, trend: 0.0,
         over: None, stamped: None, usage: Normal, arrival_slots: slots, newest: None,
-        window: take window, state: Increase, a: clamp(start, min, max), changed: None, rtt: None,
-        avg: None, var: 0.4, loss: take loss, first: None, next_id: 0, probing: None,
-        members: list.new()))
+        window: take window, state: Increase, a: start, changed: None, rtt: None, avg: None,
+        var: 0.4, loss: take loss, first: None, timing: r.timing, next_id: 0, probing: None,
+        members: take members))
 }
 
 // The delay estimate as whole bit/s.
@@ -217,7 +273,7 @@ pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: 
     }
     // Loss (RTP-9), as str0m's SendSideBandwidthEstimator composes it.
     let a: i64 = int.narrow(delay_bps(b))
-    if now_ns >= first && now_ns - first <= START_NS && 1000 * lost <= list.len(acked) {
+    if now_ns >= first && now_ns - first <= b.timing.start_ns && 1000 * lost <= list.len(acked) {
         loss_set(mut b.loss, a)
         return Ok(())
     }
@@ -229,8 +285,6 @@ pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: 
     loss_update(mut b.loss, acked, a)
     Ok(())
 }
-
-const START_NS: u64 = 2000000000
 
 // Arrival groups (RTP-9): a packet's send time is rounded to the nearest
 // ms from the first send time seen.
@@ -580,16 +634,10 @@ fn set(mut b: Bwe, a: f64, now_ns: u64) {
 }
 
 // Probing (RTP-9).
-const PROBE_PACKETS: u32 = 5
-
-const PROBE_MIN_NS: u64 = 15000000
-
-const PROBE_LIFE_NS: u64 = 1000000000
-
 fn expired(b: Bwe, now_ns: u64) -> bool {
     match b.probing {
         None => false,
-        Some(p) => now_ns >= p.at_ns && now_ns - p.at_ns >= PROBE_LIFE_NS,
+        Some(p) => now_ns >= p.at_ns && now_ns - p.at_ns >= b.timing.life_ns,
     }
 }
 
@@ -615,17 +663,13 @@ pub fn probe(mut b: Bwe, want_bps: u64, now_ns: u64) -> Option[Cluster] {
     } else {
         double
     }
-    let c = Cluster(id: b.next_id, rate_bps: rate, packets: PROBE_PACKETS, min_ns: PROBE_MIN_NS)
+    let c = Cluster(id: b.next_id, rate_bps: rate, packets: b.timing.packets,
+        min_ns: b.timing.min_ns)
     b.next_id = int.wrapping_add(b.next_id, 1u32)
-    // Every probe is at least 200 bytes and the pacer sends them at the
-    // cluster rate, so a 15 ms cluster has at most rate * 15 ms / 1600 + 2,
-    // and never fewer than its packet minimum. The product is taken in two
-    // parts so that it cannot overflow.
-    let most = rate / 1600000 * 15 + rate % 1600000 * 15 / 1600000 + 2
-    let reserve = order.max(most, int.widen(PROBE_PACKETS))
+    // Admission priced the same monotone formula at twice the maximum target.
+    let reserve = option.unwrap(member_slots(rate, b.timing))
     b.probing = Some(Probing(cluster: c, at_ns: now_ns, reserve: reserve))
     list.clear(mut b.members)
-    list.reserve(mut b.members, reserve)
     Some(c)
 }
 

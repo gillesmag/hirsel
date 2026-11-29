@@ -1,7 +1,27 @@
 pub type Settings {
+    bwe: Option[Estimator],
     pacer: Option[Pacing],
     red: Option[Red],
     fec: Option[Fec],
+}
+
+pub type Estimator {
+    /// Defaults to 2,000,000,000 nanoseconds. Zero limits startup to its first timestamp.
+    start_ns: Option[u64],
+    /// Defaults to 5 packets. Refuses zero. The session must fund at least this many probe members.
+    probe_packets: Option[u32],
+    /// Defaults to 15,000,000 nanoseconds. Must be positive and at most the probe lifetime.
+    /// Session admission refuses a member reservation above the grant.
+    probe_min_ns: Option[u64],
+    /// Defaults to 1,000,000,000 nanoseconds. Must cover the positive minimum duration.
+    probe_life_ns: Option[u64],
+}
+
+pub type ProbeTiming: key + cross {
+    start_ns: u64,
+    packets: u32,
+    min_ns: u64,
+    life_ns: u64
 }
 
 pub type Pacing {
@@ -38,12 +58,14 @@ pub type RedThresholds: key + cross {
 }
 
 pub opaque type Profile: key + cross {
+    probe: ProbeTiming,
     max_debt_ns: u64,
     red: RedThresholds,
     slow_rtt_ns: u64,
 }
 
-pub const DEFAULT: Profile = Profile(max_debt_ns: 500000000, red: RedThresholds(rise_1: 3,
+pub const DEFAULT: Profile = Profile(probe: ProbeTiming(start_ns: 2000000000, packets: 5,
+    min_ns: 15000000, life_ns: 1000000000), max_debt_ns: 500000000, red: RedThresholds(rise_1: 3,
     rise_2: 13, hold_1: 1, hold_2: 3, dwell_ns: 2000000000), slow_rtt_ns: 100000000)
 
 pub type Error = Data(std.data.DataError) | Bound(String)
@@ -57,6 +79,20 @@ fn value[T: plain](selected: Option[T], default_value: T) -> T {
 
 pub fn resolve(settings: Settings) -> Result[Profile, Error] {
     let mut chosen = DEFAULT
+    if let Some(b) = settings.bwe {
+        chosen.probe = ProbeTiming(start_ns: value(b.start_ns, chosen.probe.start_ns),
+            packets: value(b.probe_packets, chosen.probe.packets), min_ns: value(b.probe_min_ns,
+            chosen.probe.min_ns), life_ns: value(b.probe_life_ns, chosen.probe.life_ns))
+        if chosen.probe.packets == 0 {
+            return Error(Bound(string.from("place.rtp.bwe.probe_packets")))
+        }
+        if chosen.probe.min_ns == 0 {
+            return Error(Bound(string.from("place.rtp.bwe.probe_min_ns")))
+        }
+        if chosen.probe.life_ns < chosen.probe.min_ns {
+            return Error(Bound(string.from("place.rtp.bwe.probe_life_ns")))
+        }
+    }
     if let Some(pacer) = settings.pacer {
         chosen.max_debt_ns = value(pacer.max_debt_ns, chosen.max_debt_ns)
     }
@@ -106,4 +142,8 @@ pub fn red_thresholds(p: Profile) -> RedThresholds {
 
 pub fn slow_rtt_ns(p: Profile) -> u64 {
     p.slow_rtt_ns
+}
+
+pub fn probe_timing(p: Profile) -> ProbeTiming {
+    p.probe
 }

@@ -426,8 +426,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
     let m = transport_map()
     let slots = 8192u32
     let mut log = result.unwrap(twcc.send_log(slots))
-    let mut b = result.unwrap(bwe.bwe(bwe.Config(start_bps: 300000, min_bps: 30000,
-        max_bps: 10000000, arrival_slots: slots)))
+    let mut b = result.unwrap(bwe.bwe(result.unwrap(bwe.reservation(bwe.Config(start_bps: 300000,
+        min_bps: 30000, max_bps: 10000000, arrival_slots: slots), profile.DEFAULT)), 1048576))
     let mut p: pacer.Pacer[u64] = result.unwrap(pacer.pacer(1024, 2.5, 0, int.truncate(HEADER),
         profile.DEFAULT))
     pacer.set_rate(mut p, bwe.target(b), 0)
@@ -857,8 +857,8 @@ fn empty_rig() -> EmptyRig {
     let mut acked: List[twcc.Acked] = list.with_capacity(64)
     EmptyRig(sent_log: result.unwrap(twcc.send_log(32)), recv_log: result.unwrap(twcc.recv_log(
         128)), shadow_log: result.unwrap(twcc.recv_log(128)), estimator: result.unwrap(bwe.bwe(
-        bwe.Config(start_bps: 300000, min_bps: 30000, max_bps: 10000000, arrival_slots: 64))),
-        acked: take acked)
+        result.unwrap(bwe.reservation(bwe.Config(start_bps: 300000, min_bps: 30000,
+        max_bps: 10000000, arrival_slots: 64), profile.DEFAULT)), 1048576)), acked: take acked)
 }
 
 fn empty_emit(mut r: EmptyRig, sent_ns: u64, arrival_ns: Option[u64], shadow: bool) -> u16 {

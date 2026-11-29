@@ -156,6 +156,7 @@ def place_references():
         ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
         ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
         ("core/programs/moq/settings.hirsel", "DuplicateSettings", "place.moq", "MoQ"),
+        (rtp, "Estimator", "place.rtp.bwe", "The estimator"),
         (rtp, "Pacing", "place.rtp.pacer", "The pacer"),
         (rtp, "Red", "place.rtp.red", "RED"),
         (rtp, "Fec", "place.rtp.fec", "FEC"),

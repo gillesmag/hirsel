@@ -347,7 +347,7 @@ pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
         } else {
             c.first_ns
         }
-        let sent = c.sent + 1
+        let sent = int.saturating_add(c.sent, 1u32)
         if sent >= c.packets && now_ns >= first_ns && now_ns - first_ns >= c.min_ns {
             p.cluster = None
         } else {

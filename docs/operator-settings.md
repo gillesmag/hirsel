@@ -736,6 +736,30 @@ The SFU binds this `u64` at open. Defaults to 30,000,000,000 nanoseconds. Zero r
 
 MoQ binds this `u32` at open. Defaults to 1,024 retained entries per track. Refuses zero. A new entry beyond this count or the session's evidence byte budget closes the session with INTERNAL_ERROR before delivering the object.
 
+<a id="place-rtp-bwe-start-ns"></a>
+
+## `place.rtp.bwe.start_ns`
+
+The estimator binds this `u64` at open. Defaults to 2,000,000,000 nanoseconds. Zero limits startup to its first timestamp.
+
+<a id="place-rtp-bwe-probe-packets"></a>
+
+## `place.rtp.bwe.probe_packets`
+
+The estimator binds this `u32` at open. Defaults to 5 packets. Refuses zero. The session must fund at least this many probe members.
+
+<a id="place-rtp-bwe-probe-min-ns"></a>
+
+## `place.rtp.bwe.probe_min_ns`
+
+The estimator binds this `u64` at open. Defaults to 15,000,000 nanoseconds. Must be positive and at most the probe lifetime. Session admission refuses a member reservation above the grant.
+
+<a id="place-rtp-bwe-probe-life-ns"></a>
+
+## `place.rtp.bwe.probe_life_ns`
+
+The estimator binds this `u64` at open. Defaults to 1,000,000,000 nanoseconds. Must cover the positive minimum duration.
+
 <a id="place-rtp-pacer-max-debt-ns"></a>
 
 ## `place.rtp.pacer.max_debt_ns`

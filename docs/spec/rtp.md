@@ -78,8 +78,8 @@ constructor binds the effective policy for the lifetime of its state.
 | RTP-9 | Loss candidate increase / decrease factors | 1.02 / 0.95 |
 | RTP-9 | Loss recovery interval / initial hold / hold ceiling / ramp-up interval / recovery floor / recovery factor | 300 ms / 300 ms / 60 s / 60 s / 5,000 bit/s / 1.3 |
 | RTP-9 | Acked growth factor / held growth factor / hold comparison factor | 1.5 / 1.2 / 1.3 |
-| RTP-9 | Start phase / start loss ceiling | 2 s / 0.1% of reported packets |
-| RTP-9 | Probe rate factor / packet minimum / duration / lifetime / received fraction | 2 / 5 / 15 ms / 1 s / 80% |
+| RTP-9 | [Startup interval](../operator-settings.md#place-rtp-bwe-start-ns) / start loss ceiling | Configured interval / 0.1% of reported packets |
+| RTP-9 | Probe rate factor / [packet minimum](../operator-settings.md#place-rtp-bwe-probe-packets) / [duration](../operator-settings.md#place-rtp-bwe-probe-min-ns) / [lifetime](../operator-settings.md#place-rtp-bwe-probe-life-ns) / received fraction | 2 / configured / configured / configured / 80% |
 | RTP-10 | Pacing factor | 2.5 in the SFU |
 | RTP-10 | [`place.rtp.pacer.max_debt_ns`](../operator-settings.md#place-rtp-pacer-max-debt-ns) | Debt interval |
 | RTP-10 | Minimum probe size / probe sizing interval / queue drain interval floor | 200 bytes / 1 ms / 1 ms |
@@ -589,7 +589,9 @@ pub type Usage: key = Normal | Overuse | Underuse
 pub type Config { start_bps: u64, min_bps: u64, max_bps: u64, arrival_slots: u32 }
 pub opaque type Bwe
 
-pub fn bwe(c: Config) -> Result[Bwe, Capacity]
+pub fn reservation(c: Config, p: profile.Profile) -> Result[Reservation, OpenError]
+pub fn bwe_heap(r: Reservation) -> u64
+pub fn bwe(r: Reservation, grant: u64) -> Result[Bwe, OpenError]
 pub fn on_acked(mut b: Bwe, acked: View[List[twcc.Acked]], now_ns: u64, rtt_ns: Option[u64]) -> Result[(), Capacity]
 pub fn target(b: Bwe) -> u64
 pub type Cluster: key { id: u32, rate_bps: u64, packets: u32, min_ns: u64 }
@@ -599,8 +601,15 @@ pub fn probe_sent(mut b: Bwe, id: u32, index: u64)
 
 `target()` is a whole-bit/s estimate for one transport. It is the truncated
 delay estimate `A` in DelayBased, otherwise the lesser of `A` and the loss
-estimate `L`, truncated. Both start at `start_bps` clamped to the configured
-range. The controller uses the GCC delay model with a trendline detector,
+estimate `L`, truncated. Both start at `start_bps`. Admission requires min ≤ start ≤ max, a positive
+arrival width and a maximum representable by the signed Q16 bias product
+at either end of the probability interval. Each controller reserves four
+sequence backings at open. Charge 21 trend points, max(4, arrival slots)
+arrival records, 15 loss observations and max(4, packet minimum,
+floor(2 × max_bps × minimum duration in ns / 1,600,000,000,000) + 2)
+probe members using MEM-24 sequence charges. An unrepresentable charge or
+a price above the grant refuses before allocation. Every cluster reuses
+the member backing at its own rate-dependent limit. The controller uses the GCC delay model with a trendline detector,
 a windowed acknowledged rate, and the integer loss model below in place of
 draft-02 §6's classic loss rule. Given identical feedback and times,
 estimates agree to the bit. Float expressions use SEM-2 and `std.float.expm1`.
