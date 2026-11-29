@@ -202,7 +202,7 @@ pub struct Context {
     pub(crate) root_refusal: *const causes::Cause,
     /// FAIL-17's glue worklist ([`glue`]).
     pub(crate) glue: Vec<[u64; 4]>,
-    decode: Option<data_decode::Pending>,
+    decode: Option<std::mem::ManuallyDrop<data_decode::Pending>>,
 }
 
 const _: () = {

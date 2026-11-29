@@ -2,10 +2,12 @@
 //! checkpoints and task-heap allocations, either of which can abandon a fiber.
 use crate::{Context, block, causes, steps};
 use hirsel_data::{DataError, ErrorKind, Limits, guest::Plan, image::Image};
-use std::ptr::NonNull;
+use std::{mem::ManuallyDrop, ptr::NonNull};
 
-#[derive(Default)]
+/// The decoder installs the reclamation callback before its first allocation.
+/// Context teardown can then discard a suspended decode through this journal.
 pub(super) struct Pending {
+    reclaim: fn(Pending, &Context),
     scratch: u64,
     image: Image,
 }
@@ -14,6 +16,11 @@ pub(super) fn discard(cx: &mut Context) {
     let Some(pending) = cx.decode.take() else {
         return;
     };
+    let pending = ManuallyDrop::into_inner(pending);
+    (pending.reclaim)(pending, cx);
+}
+
+fn reclaim(pending: Pending, cx: &Context) {
     for b in pending.image.blocks.into_iter().skip(1) {
         if let Some(p) = NonNull::new(b.address as *mut u8) {
             // SAFETY: the block has never been published. Its children
@@ -75,7 +82,11 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     }
     // SAFETY: FORM gives the task exclusive context access through this operation.
     let context = unsafe { &mut *cx };
-    context.decode = Some(Pending::default());
+    context.decode = Some(ManuallyDrop::new(Pending {
+        scratch: 0,
+        image: Image::default(),
+        reclaim,
+    }));
     let payer = context.payer();
     let key = context.map_strong_key;
     // SAFETY: preparation borrows the inputs synchronously. It admits scratch
@@ -145,7 +156,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
         let (parent, off) = blocks[i].parent.unwrap();
         blocks[parent].bytes[off..off + 8].copy_from_slice(&(p.as_ptr() as u64).to_le_bytes());
     }
-    let pending = context.decode.take().unwrap();
+    let pending = ManuallyDrop::into_inner(context.decode.take().unwrap());
     let image = pending.image;
     for (i, b) in image.blocks.into_iter().enumerate().rev() {
         let dest = if i == 0 { output } else { b.address as *mut u8 };
