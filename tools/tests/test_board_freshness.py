@@ -330,6 +330,69 @@ esac
                 self.assertEqual(lock_statuses, {"nightly.lock": 0, "baseline.lock": 0})
                 self.assertEqual((base / "aux-baseline-status").read_text().strip(), "0")
 
+    def test_history_detector_reaches_alerts_and_board_and_its_crash_is_red(self):
+        for crash in (False, True):
+            with self.subTest(crash=crash), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                without_host_mise(base)
+                main = base / "main"
+                subprocess.run(["git", "init", "-q", main], check=True)
+                subprocess.run(["git", "-C", main, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                                "commit", "--allow-empty", "-qm", "Measured commit"], check=True)
+                subprocess.run(["git", "-C", main, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+                def board(path, instructions):
+                    path.mkdir(parents=True, exist_ok=True)
+                    (path / "board.json").write_text(json.dumps({"complete": False, "exit_status": 3, "rows": [
+                        {"goal": "LangArena", "row": "Towers", "metrics": ["instructions"],
+                         "samples": {"hirsel": {"status": "ok", "instructions": instructions}}}]}))
+                    (path / "board.md").write_text("Board exit status 3\n")
+
+                previous = base / "runs/20000101T000000Z-seeded"
+                board(previous / "board", 1000)
+                if crash:
+                    (base / "history.sqlite").mkdir()
+                else:
+                    subprocess.run([sys.executable, TOOLS / "board-history.py", "append", "--base", base, previous],
+                                   check=True)
+                taskset = base / "taskset"
+                taskset.write_text(r'''#!/bin/bash
+shift 2
+case "$1 $2 $3" in
+  git*) exit 0 ;;
+  'python3 bench/awfy/screen.py prepare') mkdir -p "$4" ;;
+  'python3 bench/awfy/board.py '*)
+    python3 -c 'import json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+out.mkdir(parents=True)
+(out / "board.json").write_text(json.dumps({"complete": False, "exit_status": 3, "rows": [
+    {"goal": "LangArena", "row": "Towers", "metrics": ["instructions"],
+     "samples": {"hirsel": {"status": "ok", "instructions": 2000}}}]}))
+(out / "board.md").write_text("Board exit status 3\n")' "$3"
+    exit 3 ;;
+  *) exit 91 ;;
+esac
+''')
+                taskset.chmod(0o755)
+                result = subprocess.run(
+                    [TOOLS / "nightly-board.sh"], capture_output=True, text=True, timeout=60,
+                    env=os.environ | {"HIRSEL_BOARD_BASE": str(base),
+                                      "HIRSEL_BOARD_CURRENT": str(base / "CURRENT-BOARD.md"),
+                                      "PATH": f"{base}:{os.environ['PATH']}"},
+                )
+                self.assertEqual(result.returncode, 3, result.stderr)
+                run = Path(result.stdout.strip())
+                alerts = "".join(path.read_text() for path in (base / "alerts").glob("*.txt"))
+                markdown = (run / "board/board.md").read_text()
+                self.assertIn("## History detector", markdown)
+                if crash:
+                    self.assertIn("Board history append failed", alerts)
+                    self.assertIn("Not run: Board history append failed", markdown)
+                else:
+                    self.assertIn(f"LangArena/Towers hirsel instructions step: 1000 -> 2000 at {run.name}", alerts)
+                    self.assertIn("- LangArena/Towers hirsel instructions step: 1000 -> 2000", markdown)
+
     def test_auxiliary_reds_fail_the_service_and_preserve_the_performance_verdict(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

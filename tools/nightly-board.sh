@@ -75,8 +75,28 @@ finish() {
         --base "$base" --prune "$run" >>"$run/run.log" 2>&1 ||
         printf 'Board run pruning failed. See %s/run.log.\n' "$run" >&2
     fi
+    local markdown=()
+    if [[ -f "$run/board/board.md" ]]; then markdown=(--markdown "$run/board/board.md"); fi
+    python3 "$tools/board-history.py" detect --base "$base" --run "$(basename "$run")" \
+      --alert "$base/alerts/$(date -u +%F).txt" "${markdown[@]}" \
+      >"$run/history-detect.jsonl" 2>>"$run/run.log" || history_failed "History detector exited $?"
   else
-    printf 'Board history append failed. See %s/run.log.\n' "$run" >&2
+    history_failed "Board history append failed"
+  fi
+}
+# shellcheck disable=SC2317 # Invoked by finish.
+history_failed() {
+  local line
+  line="$(date -u '+%F %T') UTC Hirsel nightly board $1. See $run/run.log."
+  printf '%s\n' "$line" >&2
+  { mkdir -p "$base/alerts" && printf '%s\n' "$line" >>"$base/alerts/$(date -u +%F).txt"; } ||
+    printf 'History alert could not be written to %s/alerts.\n' "$base" >&2
+  if [[ -f "$run/board/board.md" ]]; then
+    printf '\n## History detector\n\nNot run: %s.\n' "$1" >>"$run/board/board.md" || true
+  fi
+  # A silent detector hides regressions. Fail an otherwise green service.
+  if (( status == 0 )); then
+    exit 4
   fi
 }
 trap finish EXIT

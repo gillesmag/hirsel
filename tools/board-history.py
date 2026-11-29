@@ -206,8 +206,26 @@ def detect(db, only=None):
             window.append(value)
             kind = "step"
         if changed and (only is None or run == only):
-            print(json.dumps(dict(run=run, commit=commit, goal=goal, row=row, side=side,
-                                  metric=metric, kind=kind, before=before, after=value)))
+            yield dict(run=run, commit=commit, goal=goal, row=row, side=side,
+                       metric=metric, kind=kind, before=before, after=value)
+
+
+def describe(change):
+    return (f"{change['goal']}/{change['row']} {change['side']} {change['metric']} {change['kind']}: "
+            f"{change['before']} -> {change['after']}")
+
+
+def publish(changes, run, alert, markdown):
+    if alert is not None and changes:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        alert.parent.mkdir(parents=True, exist_ok=True)
+        with alert.open("a") as stream:
+            stream.writelines(f"{now} UTC Hirsel nightly board history {describe(change)} at {run}\n"
+                              for change in changes)
+    if markdown is not None:
+        lines = [f"- {describe(change)}" for change in changes] or ["No step or trend changes at this run."]
+        with markdown.open("a") as stream:
+            stream.write("\n".join(["", "## History detector", "", *lines]) + "\n")
 
 
 def main():
@@ -221,6 +239,8 @@ def main():
             subparser.add_argument("run", type=Path, nargs="?", help="omit to backfill nightly and weekly runs")
         else:
             subparser.add_argument("--run", help="print changes seen at one run")
+            subparser.add_argument("--alert", type=Path, help="append one line per change to this file")
+            subparser.add_argument("--markdown", type=Path, help="append a History detector section to this file")
     args = parser.parse_args()
     try:
         args.base.mkdir(parents=True, exist_ok=True)
@@ -231,7 +251,10 @@ def main():
                 weekly_runs = [path.parent for path in args.base.glob("weekly-runs/*/weekly.json")]
                 append(db, [args.run] if args.run else sorted([*args.base.glob("runs/*/"), *weekly_runs]))
             else:
-                detect(db, args.run)
+                changes = list(detect(db, args.run))
+                for change in changes:
+                    print(json.dumps(change))
+                publish(changes, args.run, args.alert, args.markdown)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         print(f"board history: {error}", file=sys.stderr)
         return 1
