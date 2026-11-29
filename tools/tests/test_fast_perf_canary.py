@@ -18,8 +18,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from perf_canary_runner import (TARGET, Deadline, Git, Refused, execution_properties, fingerprint, probe_home,
                                 properties, run_group)
-from perf_canary_state import (Store, build_key, compare, read_json, select_candidate, store_scaling, utc,
-                               write_json)
+from perf_canary_state import (Store, build_key, compare, qualification, read_json, select_candidate,
+                               store_scaling, utc, write_json)
 
 loader = SourceFileLoader('fast_perf_canary', str(Path(__file__).resolve().parents[1] / 'fast-perf-canary'))
 entry = module_from_spec(spec_from_loader(loader.name, loader))
@@ -30,18 +30,27 @@ SHA2 = '2' * 40
 SHA3 = '3' * 40
 CONTRACT = 'test-contract'
 PROVENANCE = {'tools': {'buck2': 'fixture'}, 'mounts': {}}
+INPUTS = '//bench/perf-canary:inputs-awfy'
 PLAN = [
-    dict(id='towers', selector='Towers', group='awfy', oracle={'answer': 7}, work=1,
+    dict(id='towers', selector='Towers', group='awfy', oracle={'answer': 7}, work=1, build_target=INPUTS,
          metrics=[dict(name='instructions', rule='instructions-3', units='instructions/run')]),
-    dict(id='elf', selector='original', group='awfy', oracle=14, work=1,
+    dict(id='elf', selector='original', group='awfy', oracle=14, work=1, build_target=INPUTS,
          metrics=[dict(name='size', rule='elf', units='bytes')]),
-    dict(id='compile', selector='edit', group='langarena-edit', oracle='checksum', work=1,
+    dict(id='compile', selector='edit', group='langarena-edit', oracle='checksum', work=1, build_target=INPUTS,
          metrics=[dict(name='rechecked', rule='rechecked', units='bodies')]),
 ]
+FIXTURE = {'version': 'fixture'}
+RICHARDS = dict(id='richards', selector='Richards', group='awfy', oracle={'answer': 9}, work=1, build_target=INPUTS,
+                metrics=[dict(name='instructions', rule='instructions-3', units='instructions/run')])
 
 
 def pmu(count, active='100.00'):
     return dict(value=count, active_percent=active, event='cpu_core/instructions/u')
+
+
+def richards(count, state='ok'):
+    return dict(row='richards', state=state, observed=RICHARDS['oracle'], work=1, argv=['fixture', 'Richards'],
+                metrics={'instructions': pmu(count)})
 
 
 def fixture(count=1_000_000, size=100_000, rechecked=2):
@@ -62,7 +71,7 @@ class CanaryLaw(unittest.TestCase):
         self.observed = fixture()
         self.rows_measured = []
 
-    def report(self, sha, observations=None, *, contract=CONTRACT, failure=None, kind='main', tip=None):
+    def report(self, sha, observations=None, *, contract=CONTRACT, failure=None, kind='main', tip=None, plan=PLAN):
         state = self.store.state()
         self.serial += 1
         self.now += 1
@@ -71,7 +80,7 @@ class CanaryLaw(unittest.TestCase):
                      contract=contract,
                      previous_green_sha=(state.get('green') or {}).get('sha'), tip=tip or sha,
                      failed_stage='measure' if failure else None, range_shas=[sha])
-                | compare(PLAN, fixture() if observations is None else observations, state, contract, failure))
+                | compare(plan, fixture() if observations is None else observations, state, contract, failure))
 
     def seed(self, contract=CONTRACT):
         runs = [self.store.publish(self.report(SHA1, contract=contract)) for _ in range(3)]
@@ -346,14 +355,14 @@ class CanaryLaw(unittest.TestCase):
             return {row: value for row, value in self.observed.items() if row in asked}, {}
 
         c = entry.Controller(self.root, clock=lambda: 10, wall=lambda: self.now + 5, git=git, host=FakeHost,
-                             build=lambda *args: dict(bundle='fake', provenance=PROVENANCE),
+                             build=lambda *args: dict(bundle='fake', provenance={
+                                 'installed': PROVENANCE, 'candidate': PROVENANCE}),
                              measurements=measurements)
         c.pmu = lambda *_: None
-        c.plan = lambda: dict(contract={'version': 'fixture'}, rows=PLAN)
         for home in (probe_home(self.root), git.checkout / 'bench/perf-canary'):
-            write_json(home / 'rows.json', PLAN)
+            write_json(home / 'rows.json', {'version': 1, 'contract': FIXTURE, 'rows': PLAN})
             (home / 'probes.py').write_text('fake probes')
-        self.seed(fingerprint(c.plan(), FakeHost().lease(), PROVENANCE, self.root))
+        self.seed(fingerprint(self.root / 'contract', FIXTURE, FakeHost().lease(), PROVENANCE))
         return c, measured
 
     def test_pinned_candidate_survives_burst_of_sixty_driver_commits(self):
@@ -419,16 +428,14 @@ class CanaryLaw(unittest.TestCase):
                 self.assertEqual([item['readiness_age_s'] for item in coverage], [age] * alerts)
 
     def candidate(self, git, rows):
-        write_json(git.checkout / 'bench/perf-canary/rows.json', {'version': 1, 'rows': rows})
+        write_json(git.checkout / 'bench/perf-canary/rows.json', {'version': 1, 'contract': FIXTURE, 'rows': rows})
 
-    def test_unqualified_row_leaves_installed_rows_gated(self):
+    def test_unqualified_row_is_measured_beside_gated_rows(self):
         git = FakeGit(self.root / 'main', history=(SHA2, SHA3))
         c, _ = self.measuring(git)
-        # The candidate declares fields the installed rows lack; the controller never reads them.
-        self.candidate(git, [*(row | {'build_target': '//bench/perf-canary:inputs-awfy'} for row in PLAN),
-                             dict(id='store/insert', selector='insert', group='store-insert')])
+        self.candidate(git, [*PLAN, RICHARDS])
         for sha, count, status in ((SHA2, 1_000_000, 'green'), (SHA3, 1_100_000, 'red')):
-            self.observed = fixture(count)
+            self.observed = fixture(count) | {'richards': richards(2_000_000)}
             self.ready(sha)
             write_json(c.active, c.new('manual', 'main', sha))
             c.work()
@@ -436,9 +443,65 @@ class CanaryLaw(unittest.TestCase):
             rows = {row['row']: row for row in final['rows']}
             self.assertEqual((final['candidate_sha'], final['status'], final['complete']), (sha, status, True),
                              final.get('reason'))
-            self.assertEqual((rows['store/insert']['state'], rows['store/insert']['metrics']), ('unbaselined', {}))
-        self.assertEqual(self.rows_measured, [[row['id'] for row in PLAN]] * 2)
+            self.assertEqual(rows['richards']['state'], 'unbaselined')
+            self.assertEqual(final['qualification']['rows']['richards']['values'],
+                             {'richards/instructions': [2_000_000, 1]})
+        self.assertEqual(self.rows_measured, [[row['id'] for row in PLAN], ['richards']] * 2)
         self.assertEqual(self.store.state()['green']['sha'], SHA2)
+
+    def test_anchored_controller_measures_candidate_rows_when_installed_contract_changed(self):
+        git = FakeGit(self.root / 'main')
+        c, _ = self.measuring(git)
+        # A tool or driver change: the installed contract no longer matches the anchor's.
+        for home in (probe_home(self.root), git.checkout / 'bench/perf-canary'):
+            (home / 'probes.py').write_text('changed probes')
+        self.candidate(git, [*PLAN, RICHARDS])
+        self.observed = fixture() | {'richards': richards(2_000_000)}
+        self.ready(SHA2)
+        write_json(c.active, c.new('hourly', 'main'))
+        c.work()
+        final = read_json(self.root / 'current/canary.json')
+        self.assertEqual(final['status'], 'contract-mismatch', final.get('reason'))
+        self.assertEqual(self.rows_measured, [[*(row['id'] for row in PLAN), 'richards']])
+        samples = self.store.state()['qualifying']['rows']
+        self.assertEqual(samples['towers']['samples'][0]['values'], {'towers/instructions': [1_000_000, 1]})
+        self.assertEqual(samples['richards']['samples'][0]['values'], {'richards/instructions': [2_000_000, 1]})
+        self.assertEqual(self.store.state()['green']['sha'], SHA1)
+
+    def qualifying(self, sha, specs, observations, *, contract=CONTRACT, gate=None):
+        report = self.report(sha, gate)
+        return self.store.publish(report | {'qualification': qualification(contract, sha, specs, observations)})
+
+    def test_new_row_promotes_at_exactly_three_steady_samples(self):
+        self.seed()
+        counts = [1_000_000, 1_010_000, None, 2_000_000, 2_020_000]
+        for index, count in enumerate(counts):
+            sample = richards(1, 'timeout') if count is None else richards(count)
+            self.qualifying(f'{index + 2:040x}', [RICHARDS], {'richards': sample})
+            self.assertEqual(self.store.state()['epoch'], 1, index)
+        self.qualifying(SHA3, [RICHARDS], {'richards': richards(2_010_000)})
+        state = self.store.state()
+        self.assertEqual(state['epoch'], 2)
+        self.assertEqual(state['anchor']['values']['richards/instructions'], [2_010_000, 1])
+        self.assertEqual(state['anchor']['values']['towers/instructions'], [1_000_000, 1])
+        # The promoted row gates at its median: 2,080,000 is above 2,010,000 plus 3%.
+        promoted = self.report(SHA3, fixture() | {'richards': richards(2_080_000)}, plan=[*PLAN, RICHARDS])
+        self.assertEqual((promoted['status'], promoted['rows'][3]['findings'][0]['metric']),
+                         ('red', 'richards/instructions'))
+
+    def test_contract_change_promotes_without_loosening_installed_rows(self):
+        self.seed()
+        # The candidate driver counts the installed row 1% higher; re-anchoring would admit 4% over the anchor.
+        candidate = fixture(1_010_000) | {'richards': richards(2_000_000)}
+        for index in range(3):
+            self.qualifying(f'{index + 2:040x}', [*PLAN, RICHARDS], candidate, contract='next-contract')
+        state = self.store.state()
+        self.assertEqual((state['epoch'], state['anchor']['contract']), (2, 'next-contract'))
+        regressed = self.report(SHA3, fixture(1_031_000) | {'richards': richards(2_000_000)},
+                                contract='next-contract')
+        self.assertEqual(regressed['status'], 'red')
+        self.assertEqual({f['reference'] for f in regressed['rows'][0]['findings']},
+                         {'previous-green', 'pinned-anchor', 'confirmed-best'})
 
     def test_changed_installed_row_leaves_other_rows_gated(self):
         git = FakeGit(self.root / 'main')
@@ -453,7 +516,7 @@ class CanaryLaw(unittest.TestCase):
         self.assertEqual(final['status'], 'red', final.get('reason'))
         self.assertEqual((rows['towers']['state'], rows['towers']['metrics']), ('contract-mismatch', {}))
         self.assertEqual([finding['rule'] for finding in rows['elf']['findings']], ['elf'] * 3)
-        self.assertEqual(self.rows_measured, [['elf', 'compile']])
+        self.assertEqual(self.rows_measured, [['elf', 'compile'], ['towers']])
         self.assertEqual(self.store.state()['green']['sha'], SHA1)
 
     def test_hanging_groups_stop_owned_children_and_allow_independent_probe(self):

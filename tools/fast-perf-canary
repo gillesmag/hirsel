@@ -15,12 +15,12 @@ import subprocess
 import sys
 import time
 
-from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT,
-                               UNGATED_REASONS, build_bundle, command, fingerprint, load_plan, measure,
-                               probe_home, row_contract, stop_owned, submit_inputs, unqualified)
+from perf_canary_runner import (Deadline, Git, Host, PMU, Refused, STAGES, TARGET, WORK_LIMIT, build_bundle,
+                               command, fingerprint, install_contract, load_plan, measure, probe_home,
+                               row_contract, stop_owned, submit_inputs, unqualified)
 from perf_canary_state import (COVERAGE_AGE, EVENT_ID, PREBUILD_SLOTS, RECIPIENTS, RUN_ID, SCHEMA, SHA,
-                              Store, atomic_file, build_key, compare, ordinary_candidate, read_json,
-                              readiness, render, select_candidate, utc, write_json)
+                              Store, atomic_file, build_key, compare, metric_keys, ordinary_candidate,
+                              qualification, read_json, readiness, render, select_candidate, utc, write_json)
 
 BASE = Path.home() / '.local/share/hirsel-perf-canary'
 BRIEFS = Path('/workspace/code/hirsel-briefs')
@@ -99,7 +99,7 @@ def schedule_followup(deadline, nonce):
 
 class Controller:
     def __init__(self, root, *, clock=time.monotonic, wall=time.time, git=None, host=Host,
-                 build=None, measurements=measure, prebuilder=None, launch=launch_prebuild):
+                 build=None, measurements=measure, prebuilder=None, launch=launch_prebuild, install=None):
         self.root = Path(root)
         self.clock, self.wall = clock, wall
         self.store = Store(self.root)
@@ -109,6 +109,7 @@ class Controller:
         self.measurements = measurements
         self.prebuilder = prebuilder or self.remote_build
         self.launch = launch
+        self.install = install or (lambda sha, deadline: install_contract(self.root, self.git.checkout, sha, deadline))
         self.active = self.root / 'active.json'
 
     def new(self, trigger, kind, sha=None):
@@ -118,11 +119,12 @@ class Controller:
                     monotonic=self.clock(), started_epoch=now, started=utc(now),
                     stage='fetch-select-admit', stages={}, row=None)
 
-    def plan(self):
-        manifest = probe_home(self.root) / 'rows.json'
-        if not manifest.is_file():
-            raise Refused('contract-mismatch', 'trusted Lane 1 rows.json has not been installed')
-        return load_plan(manifest)
+    def installed(self):
+        """The installed contract's plan; None when none is installed or it predates the protocol."""
+        try:
+            return load_plan(probe_home(self.root) / 'rows.json')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
 
     def pending(self):
         deadline = clock_budget(self.clock, self.clock(), STAGES['fetch-select-admit'])
@@ -165,10 +167,7 @@ class Controller:
         return True
 
     def target(self, row):
-        try:
-            rows = self.plan()['rows']
-        except (Refused, OSError, ValueError, KeyError):
-            return TARGET
+        rows = (self.installed() or {'rows': []})['rows']
         return next((item['build_target'] for item in rows if item['id'] == row), TARGET)
 
     def due(self, state, selection):
@@ -310,7 +309,7 @@ class Controller:
         started = receipt['monotonic']
         outer = clock_budget(self.clock, started, WORK_LIMIT)
         failure, reason = None, None
-        rows, observations, host_info, build, contract = [], {}, None, {}, None
+        rows, observations, host_info, build, contract, evidence = [], {}, None, {}, None, None
         state = self.store.state()
         bisect, warning = None, None
         stage = receipt['stage']
@@ -370,34 +369,77 @@ class Controller:
             host = self.host(self.root, work, self.git.checkout)
             host.admit(build=True)
             self.git.checkout_sha(sha, deadline)
-            plan = self.plan()
-            candidate = self.git.checkout / 'bench/perf-canary/rows.json'
-            reviewed = read_json(probe_home(self.root) / 'rows.json')
-            ungated = row_contract(reviewed, read_json(candidate) if candidate.is_file() else None)
-            observations = {row_id: dict(state=state, reason=UNGATED_REASONS[state])
-                            for row_id, state in ungated.items()}
-            rows = plan['rows'] + [unqualified(row_id) for row_id, state in ungated.items()
-                                   if state == 'unbaselined']
-            gated = [row for row in plan['rows'] if row['id'] not in ungated]
+            anchor = state.get('anchor') or {}
+            if anchor.get('source'):
+                self.install(anchor['source'], deadline)
+            installed = self.installed()
+            try:
+                candidate = load_plan(self.git.checkout / 'bench/perf-canary/rows.json')
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                raise Refused('contract-mismatch', f'candidate canary manifest: {error}') from error
+            reviewed = installed['rows'] if installed else []
+            changed = row_contract(reviewed, candidate['rows'])
+            kept = [row for row in reviewed if row['id'] not in changed]
             if receipt['row']:
-                rows = gated = [row for row in gated if row['id'] == receipt['row']]
-                if not rows:
+                kept = [row for row in kept if row['id'] == receipt['row']]
+                if not kept:
                     raise Refused('contract-mismatch', 'diagnostic row is not a gated row of the candidate')
-            if not gated:
-                raise Refused('contract-mismatch', 'the candidate carries no installed row unchanged')
             stage, enter, deadline = self.stage(receipt, stage, enter, 'build', outer)
-            build = self.build(host, work, deadline, rows[0] if receipt['row'] else None)
+            build = self.build(host, work, deadline, kept[0] if receipt['row'] else None)
             stage, enter, deadline = self.stage(receipt, stage, enter, 'measure', outer)
             host.admit(build=False)
             host_info = host.lease()
             self.pmu(host, work, deadline)
-            contract = fingerprint(plan, host_info, build['provenance'], self.root)
-            if state.get('anchor') and state['anchor']['contract'] != contract:
-                raise Refused('contract-mismatch', 'the host, tools or measurement contract changed')
+            provenance = build['provenance']
+            if installed and provenance.get('installed'):
+                contract = fingerprint(probe_home(self.root).parents[1], installed['contract'], host_info,
+                                       provenance['installed'])
+            candidate_contract = fingerprint(self.git.checkout, candidate['contract'], host_info,
+                                             provenance['candidate'])
             if receipt['kind'] == 'bisect' and bisect and bisect['contract'] != contract:
                 raise Refused('contract-mismatch', 'bisect host or contract changed')
-            measured, receipt['probes'] = self.measurements(host, plan | {'rows': gated}, build, work,
-                                                             deadline, self.clock)
+
+            def anchored(row):
+                return any(key in anchor.get('values', {}) for key in metric_keys(row))
+
+            # The installed contract gates the anchored rows the candidate keeps, and only while it is
+            # the anchor's contract. Every other row is measured by the candidate's own contract.
+            gated = [row for row in kept if not anchor or (contract == anchor['contract'] and anchored(row))]
+            gated_ids = {row['id'] for row in gated}
+            rows = list(gated)
+            for row in [*reviewed, *candidate['rows']]:
+                if row['id'] in gated_ids or row['id'] in observations:
+                    continue
+                if row['id'] in changed:
+                    observations[row['id']] = dict(state='contract-mismatch',
+                                                   reason='candidate changed or dropped this installed row')
+                elif anchored(row):
+                    observations[row['id']] = dict(state='contract-mismatch',
+                                                   reason='the installed contract is not the anchor\'s; '
+                                                          'the candidate contract requalifies this row')
+                else:
+                    observations[row['id']] = dict(state='unbaselined', reason='row contract awaits qualification')
+                rows.append(unqualified(row['id']))
+            if anchor and not gated and not receipt['row']:
+                reason = 'no installed row is gated: the candidate contract requalifies the anchored rows'
+            sampling = receipt['kind'] == 'main' and not receipt['row'] and warning is None
+            qualify = [row for row in candidate['rows']
+                       if sampling and (candidate_contract != contract or row['id'] not in gated_ids)]
+            measured, receipt['probes'] = ({}, {}) if not gated else self.measurements(
+                host, {'pass': 'gate', 'driver': probe_home(self.root) / 'probes.py',
+                       'contract': installed['contract'], 'rows': gated}, build, work, deadline, self.clock)
+            if qualify:
+                try:
+                    sampled, receipt['qualification_probes'] = self.measurements(
+                        host, {'pass': 'qualify', 'driver': self.git.checkout / 'bench/perf-canary/probes.py',
+                               'contract': candidate['contract'], 'rows': qualify}, build, work, deadline,
+                        self.clock)
+                except (TimeoutError, subprocess.TimeoutExpired, OSError, RuntimeError, ValueError, KeyError,
+                        IndexError, TypeError) as error:
+                    # The gate pass stands; this run contributes no samples.
+                    sampled = {}
+                    receipt['qualification_error'] = str(error)
+                evidence = qualification(candidate_contract, sha, qualify, sampled)
             observations.update(measured)
             pending = state.get('pending') or {}
             receipt['coverage_alert'] = (bool(successors and len(successors) > 25) or
@@ -411,10 +453,7 @@ class Controller:
             failure = 'build-failure' if stage == 'build' else 'probe-failure'
             reason = str(error)
         if not rows:
-            try:
-                rows = self.plan()['rows']
-            except (Refused, OSError, ValueError, KeyError):
-                pass
+            rows = (self.installed() or {'rows': []})['rows']
         failed_stage = stage if failure else None
         stage, enter, deadline = self.stage(receipt, stage, enter, 'publish', outer)
         against = state if warning is None else state | {'green': None, 'anchor': None, 'best': {}}
@@ -430,7 +469,7 @@ class Controller:
         receipt['stages'][stage] = self.stage_receipt(stage, enter)
         report = self.report(receipt, state, now) | result | dict(
             contract=contract, host=host_info, reason=reason, failed_stage=failed_stage,
-            provenance=build.get('provenance'), execution=build.get('execution'))
+            provenance=build.get('provenance'), execution=build.get('execution'), qualification=evidence)
         deadline.remaining()
         self.store.publish(report)
         stop_owned(self.root / 'runs' / receipt['id'], deadline)
@@ -473,18 +512,14 @@ class Controller:
         receipt = read_json(self.active)
         work = self.root / 'runs' / receipt['id']
         stop_owned(work, deadline)
-        tmp = Path('/dev/shm') / f'{SERVICE}-{work.name}'
-        if tmp.is_dir():
+        for tmp in Path('/dev/shm').glob(f'{SERVICE}-{work.name}-*'):
             shutil.rmtree(tmp)
         final = work / 'canary.json'
         if final.is_file():
             report = read_json(final)
         else:
             state = self.store.state()
-            try:
-                rows = self.plan()['rows']
-            except (Refused, OSError, ValueError, KeyError):
-                rows = []
+            rows = (self.installed() or {'rows': []})['rows']
             stage = receipt['stage']
             result = compare(rows, {}, state, None, 'timeout')
             receipt['pending_sha'] = receipt.get('tip')

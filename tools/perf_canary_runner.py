@@ -1,14 +1,15 @@
-"""Host execution and the installed probe protocol.
+"""Host execution and the probe protocol.
 
-Install the reviewed Lane 1 rows.json, probes.py and its helpers together.
-Comparison rules come from the trusted controller. A new or modified row
-needs explicit qualification before joining the installed contract.
+A contract is a source tree holding bench/perf-canary/{rows.json,probes.py}
+and the helpers the driver imports. The installed contract is a snapshot of
+the tree an epoch qualified; the candidate contract is the measured checkout.
+Comparison rules come from the trusted controller.
 
-  perf_canary_native.py --driver PATH --bundle PATH
+  probes.py stage --bundle PATH --scratch PATH
       Check the materialized images and emit one JSON object with input/image
       digests and tool/mount fingerprints.
-  perf_canary_native.py --driver PATH --request PATH
-      The request contains scratch/bundle/checkout paths, CPU, PMU, selectors,
+  probes.py measure --request PATH
+      The request contains scratch/bundle/checkout paths, CPU, PMU, rows,
       phase deadlines and the stage receipt. Emit JSON lines `ready`,
       `result` (row, state, observed, work, metrics, argv, checksums and
       optional evidence), and `done`. A result is an oracle-validated receipt.
@@ -33,7 +34,7 @@ import subprocess
 import sys
 import time
 
-from perf_canary_state import accept_row, digest, read_json, write_json
+from perf_canary_state import RULES, accept_row, digest, read_json, sync_dir, write_json
 
 GIB = 1024 ** 3
 TARGET = '//:fast-perf-canary-inputs'
@@ -51,6 +52,18 @@ WORK_LIMIT = 335
 SERVICE = 'hirsel-perf-canary'
 MEASUREMENT_SLICE = 'hirsel_canary.slice'
 CGROUP = Path('/sys/fs/cgroup')
+# The driver closure: the files a contract's probes.py runs or imports. They are its identity.
+CONTRACT_FILES = ('bench/perf-canary/probes.py', 'bench/awfy/*.py', 'bench/place-density/*.py',
+                  'bench/store-transfer/*.py', 'core/tools/*.py', 'tools/loopback_peer.py',
+                  'tools/toolchain-dist/*.py')
+# An installed snapshot holds these trees, so every import of the closure resolves inside it.
+CONTRACT_TREES = ('bench', 'core/tools', 'tools')
+# Cargo fetches the locked registry before the bootstrap builds its host tools offline.
+CARGO_FETCH = ('import pathlib, subprocess, sys\n'
+               'sys.path.insert(0, "tools/buck2")\n'
+               'import rust_environment\n'
+               'env = rust_environment.environment(pathlib.Path.cwd())\n'
+               'sys.exit(subprocess.run([env["CARGO"], "fetch", "--locked", "--quiet"], env=env).returncode)\n')
 
 
 class Refused(Exception):
@@ -78,8 +91,11 @@ def command(argv, deadline, *, cwd=None, data=None, binary=False, check=True):
     result = subprocess.run([str(part) for part in argv], input=data, cwd=cwd, check=False,
                             timeout=deadline.remaining(), capture_output=True, text=not binary)
     if check and result.returncode:
-        stderr = result.stderr.decode(errors='replace') if binary else result.stderr
-        raise RuntimeError(f'{argv[0]} exited {result.returncode}: {stderr[-2000:].strip()}')
+        stderr = (result.stderr.decode(errors='replace') if binary else result.stderr).strip()
+        # The first error usually names the cause; the tail names the failing step.
+        if len(stderr) > 4000:
+            stderr = f'{stderr[:2000]}\n[...]\n{stderr[-2000:]}'
+        raise RuntimeError(f'{argv[0]} exited {result.returncode}: {stderr}')
     return result
 
 
@@ -171,63 +187,71 @@ def check_execution_capability(client, deadline):
 
 
 def load_plan(path):
-    reviewed = read_json(path)
-    if (not isinstance(reviewed, list) or not reviewed or
-            len({row['id'] for row in reviewed}) != len(reviewed)):
-        raise ValueError('invalid or empty canary manifest')
-    rows = []
-    for row in reviewed:
-        probe = row['probe']
-        if (probe not in ('vector', 'doc', 'omap') or not row['id'] or row['oracle'] is None):
-            raise ValueError(f'unqualified installed row {row["id"]}')
-        metrics = [{'name': 'instructions', 'rule': 'instructions-3',
-                    'units': f'instructions/{row["unit"]}'}]
-        if probe == 'doc':
-            metrics.append({'name': 'throughput', 'rule': 'throughput', 'units': 'micro-MiB/s'})
-        work = int(row['argv'][2]) if probe == 'vector' else row['operations']
-        rows.append(row | {'selector': row['id'], 'group': probe, 'work': work,
-                           'metrics': metrics, 'build_target': TARGET})
-    return {'contract': {'protocol': 1, 'filesystem': 'probe-private-tmpfs'}, 'rows': rows}
+    """A version 1 manifest, rows verbatim. The probe driver checks requests against the same rows."""
+    manifest = read_json(path)
+    if not isinstance(manifest, dict) or manifest.get('version') != 1:
+        raise ValueError(f'{path} is not a version 1 canary manifest')
+    rows = manifest.get('rows')
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('empty canary manifest')
+    groups = {group for schedule in GROUPS for group, _ in schedule}
+    seen = set()
+    for row in rows:
+        row_id = row.get('id')
+        if not isinstance(row_id, str) or not row_id or row_id in seen:
+            raise ValueError('canary manifest has invalid or duplicate row IDs')
+        seen.add(row_id)
+        if row.get('group') not in groups or 'oracle' not in row or not isinstance(row.get('build_target'), str):
+            raise ValueError(f'canary row {row_id} has no group, oracle or build target')
+        if not row.get('metrics') or any(metric.get('rule') not in RULES for metric in row['metrics']):
+            raise ValueError(f'canary row {row_id} names a rule the controller does not implement')
+    return {'contract': manifest.get('contract', {}), 'rows': rows}
 
 
 def probe_home(root):
     return root / 'contract/bench/perf-canary'
 
 
-UNGATED_REASONS = {'unbaselined': 'row contract awaits qualification',
-                   'contract-mismatch': 'candidate changed or dropped this installed row'}
+def row_contract(reviewed_rows, candidate_rows):
+    """The installed rows the candidate changed or dropped, by ID.
 
-
-def row_contract(reviewed_rows, candidate):
-    """The rows outside the gate, by ID.
-
-    An installed row is gated when the candidate keeps every field the installed row defines. Fields
-    the candidate adds are inert: the controller measures and compares the installed row only. An
-    installed row the candidate changed or dropped is a contract mismatch, and a candidate row
-    outside the installed contract is unbaselined until qualified. Neither refuses the other rows.
+    An installed row is kept when the candidate keeps every field the installed row defines. Fields
+    the candidate adds are inert: the installed driver measures the installed row.
     """
-    if isinstance(candidate, dict) and candidate.get('version') == 1:
-        candidate = candidate.get('rows')
-    if not isinstance(candidate, list):
-        raise Refused('contract-mismatch', 'candidate has no canary row list')
-    proposed = {}
-    for row in candidate:
-        row_id = row['id']
-        if not isinstance(row_id, str) or not row_id or row_id in proposed:
-            raise Refused('contract-mismatch', 'candidate manifest has invalid or duplicate row IDs')
-        proposed[row_id] = row
-    reviewed = {row['id']: row for row in reviewed_rows}
+    proposed = {row['id']: row for row in candidate_rows}
+
     def kept(row):
         candidate_row = proposed.get(row['id'], {})
         return all(key in candidate_row and candidate_row[key] == value for key, value in row.items())
 
-    ungated = {row_id: 'contract-mismatch' for row_id, row in reviewed.items() if not kept(row)}
-    ungated.update((row_id, 'unbaselined') for row_id in proposed if row_id not in reviewed)
-    return ungated
+    return {row['id'] for row in reviewed_rows if not kept(row)}
 
 
 def unqualified(row_id):
     return {'id': row_id, 'selector': row_id, 'group': 'unqualified', 'oracle': None, 'metrics': []}
+
+
+def install_contract(root, checkout, sha, deadline):
+    """Point the installed contract at the snapshot of one source SHA. Idempotent."""
+    snapshot = root / 'contracts' / sha
+    link = root / 'contract'
+    if link.is_symlink() and os.readlink(link) == f'contracts/{sha}':
+        return
+    if link.exists() and not link.is_symlink():
+        raise Refused('contract-mismatch', 'the installed contract is not a snapshot; redeploy it')
+    if not snapshot.is_dir():
+        staging = root / 'contracts' / f'.{sha}'
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        archive = command(['git', '-C', checkout, 'archive', '--format=tar', sha, *CONTRACT_TREES],
+                          deadline, binary=True).stdout
+        command(['tar', '-x', '-C', staging], deadline, data=archive, binary=True)
+        os.replace(staging, snapshot)
+    temporary = root / f'.contract-{sha}'
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(f'contracts/{sha}')
+    os.replace(temporary, link)
+    sync_dir(root)
 
 
 class Git:
@@ -506,7 +530,7 @@ def run_group(scope, argv, specs, scope_budget, directory, phases=None):
 
 
 def build_bundle(checkout, root, work, deadline, row=None):
-    """Materialize prebuilt inputs. The readiness record admits only cached candidates."""
+    """Materialize prebuilt inputs and stage them under the installed and candidate drivers."""
     build_target = TARGET if row is None else row['build_target']
     submitted = submit_inputs(checkout, work, deadline, build_target, materialize=True)
     outputs = submitted.pop('outputs')
@@ -515,26 +539,37 @@ def build_bundle(checkout, root, work, deadline, row=None):
     built = checkout / next(iter(outputs.values()))
     if not built.is_dir():
         raise ValueError('build output missing')
-    # The candidate contributes its images. The installed manifest and driver are the contract; the
-    # controller has already matched the candidate's manifest against it row by row.
     bundle = work / 'bundle'
     bundle.mkdir()
     for entry in built.iterdir():
-        if entry.name not in ('rows.json', 'probes.py'):
-            (bundle / entry.name).symlink_to(entry.resolve())
-    for name in ('rows.json', 'probes.py'):
-        shutil.copyfile(probe_home(root) / name, bundle / name)
-    stage = command([sys.executable, root / 'perf_canary_native.py', '--driver',
-                     probe_home(root) / 'probes.py', '--bundle', bundle], deadline, cwd=checkout)
-    inputs = json.loads(stage.stdout)
+        (bundle / entry.name).symlink_to(entry.resolve())
+    provenance = {}
+    for name, tree in (('installed', probe_home(root).parents[1]), ('candidate', checkout)):
+        home = tree / 'bench/perf-canary'
+        try:
+            load_plan(home / 'rows.json')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            # An installed contract from before the protocol is refused; the candidate requalifies.
+            provenance[name] = None
+            continue
+        provenance[name] = stage(home / 'probes.py', bundle, work / f'stage-{name}', deadline, checkout)
+    return {'bundle': str(bundle), 'provenance': provenance, 'execution': submitted}
+
+
+def stage(driver, bundle, scratch, deadline, cwd):
+    scratch.mkdir()
+    staged = command([sys.executable, driver, 'stage', '--bundle', bundle, '--scratch', scratch],
+                     deadline, cwd=cwd)
+    inputs = json.loads(staged.stdout)
     if any(not inputs.get(key) for key in ('inputs', 'images', 'tools', 'mounts')):
         raise ValueError('materialization omitted required provenance')
-    return {'bundle': str(bundle), 'provenance': inputs, 'execution': submitted}
+    return inputs
 
 
 def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize):
     """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
+    command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
     command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
     if not config.read(checkout / '.buckconfig.local'):
         raise Refused('build-failure', 'missing generated Buck2 RE configuration')
@@ -570,11 +605,11 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
 
 
 def measure(host, plan, build, work, deadline, clock):
+    """Run one pass: plan names the pass, its contract's driver and the rows it measures."""
     observations = {}
     stages = {}
-    tmp = Path('/dev/shm') / f'{SERVICE}-{work.name}'
+    tmp = Path('/dev/shm') / f'{SERVICE}-{work.name}-{plan["pass"]}'
     tmp.mkdir(mode=0o700)
-    root = host.root
     cpus_for_groups = host.config['cpus']
 
     def schedule(index):
@@ -583,8 +618,13 @@ def measure(host, plan, build, work, deadline, clock):
             specs = [row for row in plan['rows'] if row['group'] == group]
             if not specs:
                 continue
+            label = group if plan['pass'] == 'gate' else f'{plan["pass"]}-{group}'
+            if deadline.end - clock() < 1:
+                timings[label] = {'state': 'timeout', 'reason': 'measure stage spent', 'last_milestone': 'start'}
+                local.update((row['id'], timings[label] | {'row': row['id']}) for row in specs)
+                continue
             scope_budget = deadline.cap(limit)
-            scratch = work / group
+            scratch = work / label
             scratch.mkdir()
             request = scratch / 'request.json'
             phases = DEV_PHASES if group == 'dev' else None
@@ -592,9 +632,8 @@ def measure(host, plan, build, work, deadline, clock):
                                      checkout=str(host.checkout), scratch=str(scratch), tmpfs=str(tmp / str(index)),
                                      deadline=scope_budget.end, phase_limits=phases,
                                      native_row_limit_s=10, fixture=plan['contract']))
-            argv = [sys.executable, root / 'perf_canary_native.py', '--driver',
-                    probe_home(root) / 'probes.py', '--request', request]
-            received, timings[group] = run_group(host.scope(group, cpus_for_groups[index]), argv, specs,
+            argv = [sys.executable, plan['driver'], 'measure', '--request', request]
+            received, timings[label] = run_group(host.scope(label, cpus_for_groups[index]), argv, specs,
                                                   scope_budget, scratch, phases)
             local.update(received)
         return local, timings
@@ -614,11 +653,9 @@ def measure(host, plan, build, work, deadline, clock):
     return observations, stages
 
 
-def fingerprint(plan, host, provenance, root):
-    # The launcher hashes the installed core tools; the probe driver also imports the AWFY helpers.
-    contract = probe_home(root).parents[1]
-    helpers = {str(path.relative_to(contract)): hashlib.sha256(path.read_bytes()).hexdigest()
-               for path in sorted(contract.glob('bench/awfy/*.py'))}
-    return digest({'plan': plan, 'host': host, 'tools': provenance['tools'] | helpers,
-                   'mounts': provenance['mounts'],
-                   'probe_driver': digest((probe_home(root) / 'probes.py').read_text())})
+def fingerprint(tree, contract, host, provenance):
+    """A contract's identity: its driver closure, manifest contract, host and staged tools."""
+    files = {str(path.relative_to(tree)): hashlib.sha256(path.read_bytes()).hexdigest()
+             for pattern in CONTRACT_FILES for path in sorted(tree.glob(pattern)) if path.is_file()}
+    return digest({'files': files, 'contract': contract, 'host': host, 'tools': provenance['tools'],
+                   'mounts': provenance['mounts']})

@@ -20,6 +20,10 @@ RUNGS = (256, 2048, 8192)
 PRIMARY = {'instructions-3': 3, 'instructions-5': 5, 'elf': 0, 'rechecked': 0, 'switches': 10}
 SECONDARY = {'dev-rss': (10, 4096), 'place-rss': (10, 256), 'dev-time': (25, 100_000_000),
              'throughput': (-20, 0), 'churn-rss': (0, 4096), 'churn-resources': (0, 0)}
+RULES = {*PRIMARY, *SECONDARY, 'scaling'}
+# DESIGN.md qualification: three complete samples, each inside half the red margin, deterministic
+# counts equal. The median becomes the anchor.
+QUALIFYING_SAMPLES = 3
 ROW_FAILURES = {'timeout', 'pmu-invalid', 'unavailable', 'unbaselined', 'cap-exceeded', 'probe-failure',
                 'contract-mismatch'}
 # A row outside the installed contract awaits qualification; it never gates or completes a run.
@@ -220,6 +224,13 @@ def comparison(rule, value, reference):
     return delta > absolute and 100 * delta > percent * before
 
 
+def metric_keys(spec):
+    """The anchor keys a row's metrics produce."""
+    for metric in spec['metrics']:
+        names = [f'{metric["name"]}/{n}' for n in RUNGS] if metric['rule'] == 'scaling' else [metric['name']]
+        yield from (f'{spec["id"]}/{name}' for name in names)
+
+
 def metrics_for(rows, plan):
     for row, spec in zip(rows, plan, strict=True):
         for metric in spec['metrics']:
@@ -283,6 +294,33 @@ def compare(plan, observations, state, contract, failure=None, *, repeat=None):
         verdict = 'green' if anchor else 'unbaselined'
     return dict(status=verdict, complete=complete, rows=rows, values=values, rules=rules,
                 infrastructure=failure)
+
+
+def qualification(contract, source, specs, observations):
+    """The candidate contract's samples of the rows outside the gate, recorded in the run report."""
+    rows = {}
+    for spec in specs:
+        row = accept_row(spec, observations.get(spec['id']))
+        measured = list(metrics_for([row], [spec]))
+        rows[spec['id']] = {'spec': digest(spec), 'state': row['state'], 'reason': row['reason'],
+                            'values': {key: value for _, key, _, value in measured},
+                            'rules': {key: rule for _, key, rule, _ in measured}}
+    return {'contract': contract, 'source': source, 'rows': rows}
+
+
+def steady(rule, samples):
+    """Every sample lies inside half the red margin of the lowest; exact counts are equal."""
+    ordered = sorted(Fraction(*value) for value in samples)
+    low, high = ordered[0], ordered[-1]
+    if rule in ('elf', 'rechecked'):
+        return high == low
+    if rule.startswith('instructions-') or rule in ('store-cost', 'switches'):
+        return 200 * (high - low) <= PRIMARY.get(rule, 5) * low
+    return True
+
+
+def median(samples):
+    return sorted(samples, key=lambda value: Fraction(*value))[len(samples) // 2]
 
 
 def reference(report):
@@ -585,6 +623,8 @@ class Store:
                             self.incidents(db, state, report)
                             self.promote(state, report)
                             self.stage_warnings(state, report)
+                            if report['kind'] == 'main':
+                                self.qualify(db, state, report)
                 if report['kind'] == 'bisect' and (state.get('bisect') or {}).get('sha') == report['candidate_sha']:
                     state.pop('bisect', None)
                 self.enqueue(db, {'type': 'run', 'id': f'run:{report["id"]}', 'run': report['id']},
@@ -594,6 +634,77 @@ class Store:
         if current:
             self.pointer(current)
         return report
+
+    def qualify(self, db, state, report):
+        """Accumulate the candidate contract's samples; promote qualified rows into the next epoch."""
+        evidence = report.get('qualification')
+        if not evidence or report['status'] == 'red':
+            # A red gate run is no evidence that the candidate's counts are steady.
+            return
+        pool = state.get('qualifying') or {}
+        if pool.get('contract') != evidence['contract']:
+            pool = {'contract': evidence['contract'], 'rows': {}}
+        rows = {}
+        for row_id, sample in evidence['rows'].items():
+            kept = pool['rows'].get(row_id)
+            if not kept or kept['spec'] != sample['spec'] or kept['rules'] != sample['rules']:
+                kept = {'spec': sample['spec'], 'rules': sample['rules'], 'samples': []}
+            if sample['state'] == 'ok' and sample['values']:
+                entry = {'id': report['id'], 'sha': report['candidate_sha'], 'values': sample['values']}
+                kept['samples'] = [*kept['samples'], entry][-QUALIFYING_SAMPLES:]
+            else:
+                kept['samples'] = []
+            rows[row_id] = kept
+        state['qualifying'] = pool | {'rows': rows, 'source': evidence['source']}
+        anchor = state.get('anchor')
+        if anchor:
+            self.next_epoch(db, state, report, anchor)
+
+    def next_epoch(self, db, state, report, anchor):
+        pool = state['qualifying']
+        ready = {row_id: row for row_id, row in pool['rows'].items()
+                 if len(row['samples']) == QUALIFYING_SAMPLES and all(
+                     steady(rule, [sample['values'][key] for sample in row['samples']])
+                     for key, rule in row['rules'].items())}
+        anchored = {row_id for row_id, row in pool['rows'].items() if row['rules'].keys() & anchor['values'].keys()}
+        best = state.get('best', {})
+        # Anchored metrics keep their values. Each must be measured in this run under the anchor's
+        # contract, or be re-measured steadily by the candidate contract inside every reference.
+        covered = {key for row_id in anchored & ready.keys() for key in ready[row_id]['rules']}
+        if pool['contract'] == anchor['contract']:
+            covered |= report['values'].keys()
+        if anchored - ready.keys() or not anchor['values'].keys() <= covered:
+            return
+        for row_id in anchored & ready.keys():
+            row = ready[row_id]
+            for key, rule in row['rules'].items():
+                if key not in anchor['values'] or rule in SECONDARY:
+                    continue
+                references = [anchor['values'][key]] + ([best[key]['values'][key]] if key in best else [])
+                if any(comparison(rule, sample['values'][key], old)
+                       for sample in row['samples'] for old in references):
+                    return
+        promoted = sorted(ready.keys() - anchored)
+        if not promoted and pool['contract'] == anchor['contract']:
+            return
+        values = dict(anchor['values'])
+        rules = {}
+        for row in ready.values():
+            for key, rule in row['rules'].items():
+                rules[key] = rule
+                if key not in anchor['values'] or rule in SECONDARY:
+                    values[key] = median([sample['values'][key] for sample in row['samples']])
+        ids = sorted({sample['id'] for row in ready.values() for sample in row['samples']})
+        pinned = {'sha': report['candidate_sha'], 'contract': pool['contract'], 'source': pool['source'],
+                  'values': values, 'ids': ids, 'finished': report['finished'], 'carried_from': anchor['sha'],
+                  'note': f'qualified {", ".join(promoted) or "contract"} over {QUALIFYING_SAMPLES} samples'}
+        state.setdefault('prior_epochs', []).append({'epoch': state['epoch'], 'anchor': anchor})
+        state.update(epoch=state['epoch'] + 1, anchor=pinned, green=pinned, best=best | {
+            key: pinned | {'values': {key: values[key]}} for key, rule in rules.items()
+            if key not in anchor['values'] and rule not in SECONDARY})
+        pool['rows'] = {row_id: row for row_id, row in pool['rows'].items() if row_id not in ready}
+        self.event(db, report, [state['epoch']], 'epoch', RECIPIENTS[:1], epoch=state['epoch'],
+                   promoted=promoted, contract=pool['contract'])
 
     def pointer(self, current):
         # A lock on the calling run keeps generation changes in order.
@@ -617,15 +728,10 @@ class Store:
         pinned = reference(first)
         pinned.update(ids=[r['id'] for r in reports], note=note, values={})
         for key, rule in first['rules'].items():
-            samples = sorted((r['values'][key] for r in reports), key=lambda value: Fraction(*value))
-            low, middle, high = (Fraction(*value) for value in samples)
-            if rule in ('elf', 'rechecked') and high != low:
-                raise ValueError(f'{key} must agree exactly')
-            if rule.startswith('instructions-') or rule in ('store-cost', 'switches'):
-                limit = PRIMARY.get(rule, 5)
-                if 200 * (high - low) > limit * low:
-                    raise ValueError(f'{key} exceeded half the primary margin')
-            pinned['values'][key] = samples[1]
+            samples = [r['values'][key] for r in reports]
+            if not steady(rule, samples):
+                raise ValueError(f'{key} exceeded half the primary margin or did not agree exactly')
+            pinned['values'][key] = median(samples)
         with self.transaction() as db:
             state = self.state(db)
             if bool(state.get('anchor')) != new_epoch:
