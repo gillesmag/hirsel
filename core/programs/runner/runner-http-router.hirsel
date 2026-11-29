@@ -481,12 +481,12 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
         Ok(take tag) => take tag,
         Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
     }
-    if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(state.clock,
-        context.expires_at_ms) {
-        if let Some(link) = view state.sessions {
+    if let Some(link) = view state.sessions {
+        if std.stream_watch.revoked(context.guard, state.clock) || std.stream.auth_lapsed(
+            state.clock, context.expires_at_ms) {
             end_http_session(link, AuthExpired)
+            return Ok(Reply(http_reply(401u16, "", false, None, false)?))
         }
-        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     if binding.mode == Stream {
         match http_check_caller(req, context.caller) {
