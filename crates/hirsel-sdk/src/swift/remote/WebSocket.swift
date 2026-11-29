@@ -1,0 +1,240 @@
+import Foundation
+import HirselCore
+
+public enum SessionError: Error, Sendable {
+    case refused(EndReason)
+    case pullInProgress
+    case unsupportedURL
+}
+
+private final class SocketEvents: NSObject, URLSessionWebSocketDelegate, Sendable {
+    let opened: @Sendable (String?) -> Void
+    let completed: @Sendable (UInt32) -> Void
+
+    init(opened: @escaping @Sendable (String?) -> Void, completed: @escaping @Sendable (UInt32) -> Void) {
+        self.opened = opened
+        self.completed = completed
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol name: String?) {
+        opened(name)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let socket = task as? URLSessionWebSocketTask { completed(closeCode(socket)) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private func closeCode(_ socket: URLSessionWebSocketTask) -> UInt32 {
+    let code = socket.closeCode.rawValue
+    return code == 0 ? 1006 : UInt32(code)
+}
+
+public actor RemoteSession {
+    private let url: URL
+    private let credential: @Sendable () async throws -> Data?
+    private var state: ClientState
+    private var attempt: UInt64?
+    private var connected = false
+    private var session: URLSession?
+    private var socket: URLSessionWebSocketTask?
+    private var receiver: Task<Void, Never>?
+    private var sender: Task<Void, Never>?
+    private var sends: [StepEffect] = []
+    private var waiter: (UUID, CheckedContinuation<Void, Never>)?
+    private var pulling = false
+
+    public init(url: URL, place: PlaceConfiguration,
+                credential: @escaping @Sendable () async throws -> Data? = { nil }) throws {
+        guard url.scheme == "ws" || url.scheme == "wss" else { throw SessionError.unsupportedURL }
+        self.url = url
+        self.credential = credential
+        self.state = ClientState(place: place, nonce: .random(in: .min ... .max))
+    }
+
+    deinit { session?.invalidateAndCancel() }
+
+    public var isOffline: Bool { state.isOffline }
+
+    public func pending() -> [PendingIntent] { state.pending }
+
+    public func submit(_ command: HostCommand) throws {
+        let output = apply(.host(command))
+        if let refusal = output.refusal { throw SessionError.refused(refusal) }
+    }
+
+    public func pull(_ budget: Budget) -> PullResult {
+        apply(.host(.pull(budget))).pull ?? .empty
+    }
+
+    public func next(_ budget: Budget) async throws -> PullResult {
+        try await nextWithPending(budget).result
+    }
+
+    public func nextWithPending(_ budget: Budget) async throws -> (result: PullResult, pending: [Data]) {
+        guard !pulling else { throw SessionError.pullInProgress }
+        pulling = true
+        defer { pulling = false }
+        while true {
+            try Task.checkCancellation()
+            let result = pull(budget)
+            if result != .empty || state.isEnded { return (result, state.pendingIDs) }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter = (id, $0) }
+            } onCancel: {
+                Task { await self.cancelPull(id) }
+            }
+        }
+    }
+
+    public func release(_ id: UInt64) {
+        _ = apply(.host(.release(id)))
+    }
+
+    public func close() { _ = apply(.host(.close)) }
+
+    @discardableResult
+    private func apply(_ input: StepInput) -> StepOutput {
+        let (next, output) = ClientState.step(state, input)
+        state = next
+        for effect in output.effects { perform(effect) }
+        readIfReady()
+        if output.pull == nil { wake() }
+        return output
+    }
+
+    private func perform(_ effect: StepEffect) {
+        switch effect.request {
+        case .credential:
+            Task { [weak self, credential] in
+                let done: Completion
+                do { done = .credential(try await credential()) }
+                catch { done = .failed("CredentialUnavailable") }
+                await self?.apply(.completed(effect.operation, done))
+            }
+        case .connect:
+            dial(effect.operation)
+        case .send:
+            sends.append(effect)
+            sendIfReady()
+        case .hangup:
+            hangup()
+            _ = apply(.completed(effect.operation, .done))
+        case .clock:
+            let milliseconds = Date().timeIntervalSince1970 * 1_000
+            _ = apply(.completed(effect.operation, .time(UInt64(max(0, milliseconds)))))
+        case .waitUntil, .storage:
+            _ = apply(.completed(effect.operation, .failed("CapabilityUnavailable")))
+        }
+    }
+
+    private func dial(_ id: UInt64) {
+        let delegate = SocketEvents(
+            opened: { [weak self] name in Task { await self?.opened(id, name) } },
+            completed: { [weak self] code in Task { await self?.failedHandshake(id, code) } }
+        )
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let socket = session.webSocketTask(with: url, protocols: [subprotocolName])
+        self.session = session
+        self.socket = socket
+        attempt = id
+        socket.resume()
+    }
+
+    private func opened(_ id: UInt64, _ name: String?) {
+        guard attempt == id else { return }
+        guard name == subprotocolName else { lost(id, 1007); return }
+        connected = true
+        _ = apply(.completed(id, .done))
+    }
+
+    private func failedHandshake(_ id: UInt64, _ code: UInt32) {
+        if !connected { lost(id, code) }
+    }
+
+    private func sendIfReady() {
+        guard sender == nil, let id = attempt, let socket, let head = sends.first,
+              case let .send(frame) = head.request else { return }
+        sender = Task { [weak self] in
+            do {
+                try await socket.send(.data(try FrameCodec.encode(frame)))
+                await self?.sent(id, head.operation)
+            } catch {
+                await self?.lost(id, closeCode(socket))
+            }
+        }
+    }
+
+    private func sent(_ id: UInt64, _ operation: UInt64) {
+        guard attempt == id else { return }
+        sender = nil
+        sends.removeFirst()
+        _ = apply(.completed(operation, .done))
+        sendIfReady()
+    }
+
+    private func readIfReady() {
+        guard connected, receiver == nil, state.canReceive,
+              let id = attempt, let socket else { return }
+        socket.maximumMessageSize = state.receiveLimit
+        receiver = Task { [weak self] in
+            do {
+                switch try await socket.receive() {
+                case let .data(bytes):
+                    do { try await self?.received(id, FrameCodec.decode(bytes)) }
+                    catch { await self?.lost(id, 1007) }
+                case .string:
+                    await self?.lost(id, 1003)
+                @unknown default:
+                    await self?.lost(id, 1003)
+                }
+            } catch {
+                await self?.lost(id, closeCode(socket))
+            }
+        }
+    }
+
+    private func received(_ id: UInt64, _ frame: Frame) {
+        guard attempt == id else { return }
+        receiver = nil
+        _ = apply(.received(id, frame))
+    }
+
+    private func lost(_ id: UInt64, _ code: UInt32) {
+        guard attempt == id else { return }
+        hangup()
+        _ = apply(.lost(id, code))
+    }
+
+    private func hangup() {
+        attempt = nil
+        connected = false
+        receiver?.cancel()
+        receiver = nil
+        sender?.cancel()
+        sender = nil
+        sends.removeAll()
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        session?.invalidateAndCancel()
+        session = nil
+    }
+
+    private func cancelPull(_ id: UUID) {
+        if waiter?.0 == id { wake() }
+    }
+
+    private func wake() {
+        let current = waiter
+        waiter = nil
+        current?.1.resume()
+    }
+}

@@ -40,7 +40,7 @@ TOOLCHAIN_PACKAGES = {'store', 'doc', 'runner', 'lease_directory', 'media_bits',
                       'mcp', 'cli'}
 
 
-def inputs(root, tests=False, package='store', with_tests=()):
+def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
     """Core, std and a package of core/programs with the program packages it binds by path,
     each before the packages that bind it, the selected package last; `tests` adds the
     selected package's test sources, and `with_tests` names the bound packages whose test
@@ -58,7 +58,7 @@ def inputs(root, tests=False, package='store', with_tests=()):
         if directory in placed:
             return
         placed.add(directory)
-        manifest = hcfg.package(directory)
+        manifest = hcfg.package(directory, compiler)
         for dep in manifest['dependencies'].values():
             if 'path' in dep:
                 place((directory / dep['path']).resolve(), False)

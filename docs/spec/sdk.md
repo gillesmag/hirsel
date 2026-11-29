@@ -1,4 +1,4 @@
-# Generated TypeScript bindings
+# Generated client bindings
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
@@ -10,6 +10,19 @@ from the same manifest, over the C embed ABI instead of WebSocket.
 
 A server using `runner` lists `("runner", Toolchain(package: "runner", major: 1, authority: []))`
 in `Package.dependencies` in `hirsel.hcfg`.
+
+## Swift remote
+
+Run `hirsel sdk swift-remote <program> --output RemotePlace` with a native Place or its
+already-built executable. The command reads Describe and generates a SwiftPM library named for
+the output directory. It writes a sibling source package named `hirsel-client-<source hash>`.
+Generate both bindings into the same parent directory to share one kernel. Vendor the directories
+together to preserve the resolved dependency graph.
+
+Import the generated Place library for the binding and its typed codecs. Import `HirselLive`
+for a URLSession WebSocket session, or `HirselObservable` for a session publication with per-handle
+views. A remote consumer links no embed runtime. The `hirsel sdk swift` command generates the
+separate embedded library.
 
 ## 4. Generated code
 

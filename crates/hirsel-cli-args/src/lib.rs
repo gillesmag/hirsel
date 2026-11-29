@@ -346,7 +346,7 @@ commands! {
         Fmt(FmtOption), One: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
     "explain", "explain RULE|MODULE|debug-lines|primer | explain --list [--json]", "Explain specification rules and find library declarations.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
-    "sdk", "sdk <ts|json|swift|ts-protocol>", "Export bindings or the schema for a place.";
+    "sdk", "sdk <ts|json|swift|swift-remote|ts-protocol>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
     "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
@@ -364,6 +364,10 @@ commands! {
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
+    "sdk swift-remote", "sdk swift-remote <program> -o DIR [options]", "Generate source-only Swift remote bindings for a Place.";
+        Sdk(SdkOption), One: Setting as Repeatable,
+            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store;
     "call", "call [SERVER] --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]", "List entries, call an entry, or read and follow a query.";
         Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CredentialEnv, Follow, HELP;
     "mcp", "mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";

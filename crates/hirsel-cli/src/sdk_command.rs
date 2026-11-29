@@ -67,7 +67,11 @@ impl Options {
                 }
             }
         }
-        if matches!(invocation.command.name, "sdk ts" | "sdk swift") && out.is_none() {
+        if matches!(
+            invocation.command.name,
+            "sdk ts" | "sdk swift" | "sdk swift-remote"
+        ) && out.is_none()
+        {
             return Err(format!("{} requires --output DIR", invocation.command.name).into());
         }
         let timeout = settings::duration(
@@ -129,6 +133,13 @@ pub(crate) fn write_ts_protocol(request: Request<Opt>) -> Result<(), Error> {
     hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
 }
 
+pub(crate) fn run_swift_remote(options: Options) -> Result<i32, Error> {
+    launch_and_generate(options, describe, |description, out| {
+        let out = out.ok_or("sdk swift-remote requires --output DIR")?;
+        hirsel_sdk::write_swift_remote(&description, FRAME_SCHEMA, &out)
+    })
+}
+
 pub(crate) fn describe(
     executable: &Path,
     n_place: u64,
@@ -146,6 +157,22 @@ pub(crate) fn describe(
 fn run_with(
     options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
+) -> Result<i32, Error> {
+    launch_and_generate(options, describe, |description, out| {
+        if let Some(out) = out {
+            write_with_frame(&description, FRAME_SCHEMA, &out)?;
+        } else {
+            let manifest = manifest_json(&description)?;
+            std::io::stdout().lock().write_all(manifest.as_bytes())?;
+        }
+        Ok(())
+    })
+}
+
+fn launch_and_generate(
+    options: Options,
+    describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
+    generate: impl FnOnce(Describe, Option<PathBuf>) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     let work = tempfile::tempdir()?;
     let executable = if options.program.is_file() {
@@ -169,13 +196,7 @@ fn run_with(
         executable
     };
     let response = describe(&executable, options.n_place, options.timeout)?;
-    let description = Describe::read(&response)?;
-    if let Some(out) = options.out {
-        write_with_frame(&description, FRAME_SCHEMA, &out)?;
-    } else {
-        let manifest = manifest_json(&description)?;
-        std::io::stdout().lock().write_all(manifest.as_bytes())?;
-    }
+    generate(Describe::read(&response)?, options.out)?;
     Ok(0)
 }
 

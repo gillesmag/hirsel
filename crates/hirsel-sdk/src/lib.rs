@@ -766,6 +766,15 @@ pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) ->
     write_files(files, out)
 }
 
+/// Generate a source-only Swift Place binding and its shared kernel from Describe.
+pub fn write_swift_remote(
+    describe: &Describe,
+    frame_schema: &[u8],
+    out: &Path,
+) -> Result<(), Error> {
+    swift::remote::write(&BindingIr::from_describe(describe)?, frame_schema, out)
+}
+
 fn write_files(files: BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(out)?;
     for (name, content) in files {

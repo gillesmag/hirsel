@@ -3,6 +3,7 @@
 
     tools/test-filter [-c hirsel.tests=host] BINARY... -- FILTER --ignored
     tools/test-filter --list BINARY... -- FILTER --include-ignored
+    tools/test-filter GATE -- GATE --exact
 
 BINARY is the suite name without a shard suffix. Listings execute no bodies. The run retains the caller's libtest arguments and requires a body.
 """
@@ -60,9 +61,6 @@ def graph_for(binaries, config):
                '--output-attribute', '^extra_env$', '--output-attribute', '^labels$']
     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
     graph = json.loads(result.stdout)
-    for binary in binaries:
-        if not any(a.get('test_binary') == binary for a in graph.values()):
-            raise ValueError(f'no test suite {binary}')
     return graph
 
 
@@ -128,8 +126,12 @@ def has_positive_filter(arguments):
     return False
 
 
-def plan(binaries, config, arguments):
-    graph = graph_for(binaries, config)
+def plan(binaries, config, arguments, graph=None):
+    if graph is None:
+        graph = graph_for(binaries, config)
+    for binary in binaries:
+        if not any(attrs.get('test_binary') == binary for attrs in graph.values()):
+            raise ValueError(f'no libtest suite {binary}')
     inventories, dealt = {}, {}
     for binary in binaries:
         names = listing(binary, graph, config, arguments)
@@ -149,6 +151,23 @@ def plan(binaries, config, arguments):
         for name in sorted(names):
             targets.setdefault(assigned[binary, name], []).append(name)
     return dict(sorted(targets.items())), inventories
+
+
+def run_gate(label, config, args):
+    if args.list:
+        print(json.dumps(dict(targets=[label], cases={args.binaries[0]: [family(label)]})))
+        return 0
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, label,
+               *[a for value in args.env for a in ('--env', value)]]
+    with event_logs.recorded('test-filter') as log:
+        status = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]], cwd=ROOT).returncode
+    result = event_logs.test_results(log).get(label.removeprefix('root//:'))
+    print(f'test-filter: event log {log}', flush=True)
+    if result is None or result['status'] != event_logs.PASS:
+        print(f'test-filter: missing verified pass for {label}', file=sys.stderr)
+        return status or 2
+    print(f'test-filter: executed exactly one script gate {label}', flush=True)
+    return status
 
 
 def main(argv=None):
@@ -173,7 +192,14 @@ def main(argv=None):
         config += ['--target-platforms', args.target_platforms]
     print_execution_route(config)
     binaries = sorted({family(b) for b in args.binaries})
-    targets, inventories = plan(binaries, config, arguments)
+    graph = None
+    if len(binaries) == 1 and arguments == [binaries[0], '--exact']:
+        graph = graph_for(binaries, config)
+        label = 'root//:' + binaries[0]
+        gate = graph.get(label)
+        if gate and 'gate' in gate.get('labels', ()) and not gate.get('test_binary'):
+            return run_gate(label, config, args)
+    targets, inventories = plan(binaries, config, arguments, graph)
     count = sum(map(len, targets.values()))
     print(f'test-filter: {count} cases on {len(targets)} owning targets; selector {arguments!r}', flush=True)
     if args.list:

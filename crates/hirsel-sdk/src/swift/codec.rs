@@ -1,4 +1,5 @@
 use super::{Error, identifier, upper_camel};
+use crate::contract::{ClientSchema, nominal_name, short_name};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -15,12 +16,7 @@ pub(super) fn emit(
         .iter()
         .enumerate()
         .map(|(index, def)| {
-            let nominal = def["name"]
-                .as_str()
-                .unwrap_or("")
-                .rsplit('.')
-                .next()
-                .unwrap_or("");
+            let nominal = nominal_name(def["name"].as_str().unwrap_or(""));
             format!("{name}Definition{index}_{}", upper_camel(nominal))
         })
         .collect();
@@ -55,12 +51,30 @@ pub(super) fn callbacks(swift: &mut String) -> Result<(), Error> {
         .iter()
         .map(|def| def["name"].as_str().expect("callback name").to_owned())
         .collect();
+    emit_nominals(swift, &definitions, names, "Callback")
+}
+
+pub(super) fn client(swift: &mut String, schema: &ClientSchema) -> Result<(), Error> {
+    let definitions = schema.step.definitions();
+    let names = definitions
+        .iter()
+        .map(|d| short_name(d).to_owned())
+        .collect();
+    emit_nominals(swift, definitions, names, "Protocol")
+}
+
+fn emit_nominals(
+    swift: &mut String,
+    definitions: &[Value],
+    names: Vec<String>,
+    scope: &str,
+) -> Result<(), Error> {
     let mut emitter = Emitter {
-        definitions: &definitions,
+        definitions,
         names,
         tuples: Vec::new(),
         tuple_types: Default::default(),
-        scope: "Callback",
+        scope,
     };
     for name in &emitter.names {
         writeln!(swift, "public let {name}Codec = HirselCodec({name}.self)")?;
@@ -236,7 +250,7 @@ fn record(swift: &mut String, name: &str, fields: &[(String, String)]) -> std::f
     }
     writeln!(
         swift,
-        "    }}\n    static func read(_ reader: inout WireReader) throws -> Self {{"
+        "    }}\n    public static func read(_ reader: inout WireReader) throws -> Self {{"
     )?;
     for (index, (_, ty)) in fields.iter().enumerate() {
         writeln!(
@@ -256,7 +270,7 @@ fn record(swift: &mut String, name: &str, fields: &[(String, String)]) -> std::f
     )?;
     writeln!(
         swift,
-        "    func write(_ writer: inout WireWriter) throws {{"
+        "    public func write(_ writer: inout WireWriter) throws {{"
     )?;
     for (field, _) in fields {
         writeln!(swift, "        try writeWire(self.{field}, &writer)")?;
@@ -278,7 +292,7 @@ fn sum(
     }
     writeln!(
         swift,
-        "    static func read(_ reader: inout WireReader) throws -> Self {{\n        switch try reader.count() {{"
+        "    public static func read(_ reader: inout WireReader) throws -> Self {{\n        switch try reader.count() {{"
     )?;
     for (tag, case, fields) in variants {
         writeln!(swift, "        case {tag}:")?;
@@ -301,12 +315,12 @@ fn sum(
     if variants.is_empty() {
         writeln!(
             swift,
-            "    func write(_ writer: inout WireWriter) throws {{}}\n}}\n"
+            "    public func write(_ writer: inout WireWriter) throws {{}}\n}}\n"
         )?;
     } else {
         writeln!(
             swift,
-            "    func write(_ writer: inout WireWriter) throws {{\n        switch self {{"
+            "    public func write(_ writer: inout WireWriter) throws {{\n        switch self {{"
         )?;
         for (tag, case, fields) in variants {
             writeln!(

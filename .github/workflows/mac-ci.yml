@@ -244,6 +244,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Qualify the source-only Swift remote client
+        env:
+          LLVM_SYS_231_PREFIX: ${{ github.workspace }}/tools/buck2/toolchains/llvm-files
+          HIRSEL_LINK_KIT: ${{ runner.temp }}/driver-inputs/kit
+        run: |
+          python3 core/tools/client_corpus.py --compiler "$RUNNER_TEMP/driver-binaries/compiler" \
+            --runtime "$RUNNER_TEMP/driver-inputs/hirsel-core-rt-archives.a" --swift "$(command -v swift)"
+
   packed_places:
     name: Measure dormant packed Places on Apple Silicon
     needs: mac_driver_inputs

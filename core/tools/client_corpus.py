@@ -37,7 +37,7 @@ def generate(root, compiler, runtime, node=None, controls=()):
         work = Path(directory)
         source = work / 'probe.hirsel'
         source.write_text(PROBE)
-        manifest = inputs(root, tests=True, package='runner')
+        manifest = inputs(root, tests=True, package='runner', compiler=compiler)
         manifest['packages'][-1]['sources'].append(
             {'file': str(source), 'modules': ['corpus_probe'], 'signatures': False})
         package = place_fixture(work / 'fixture', manifest, 'runner@1/corpus_probe/main', [])
@@ -71,16 +71,106 @@ def generate(root, compiler, runtime, node=None, controls=()):
         return corpus, digests
 
 
+def swift_bindings(root, compiler, runtime, work):
+    tests = root / 'core/programs/runner/tests'
+    fixture = inputs(root, package='runner', compiler=compiler)
+    fixture['packages'][-1]['sources'].append(
+        {'file': str(tests / 'client_corpus_swift_place.hirsel'), 'modules': ['runner'], 'signatures': False})
+    package = place_fixture(work / 'fixture', fixture, 'runner@1/runner/swift_corpus_main', [])
+    executable = work / 'place'
+    allowance = ['--set', 'place.n_place=1048576']
+    build = [compiler, 'build', *package, '--source-core', '--source-std', '--store', work / 'store',
+             '--set', 'build.root_limit=268435456', *allowance, '--dir', work, '-o', executable]
+    if runtime:
+        build.extend(['--runtime', runtime])
+    for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.1/32 0-65535'):
+        build.extend(['--grant', capability])
+    subprocess.run(build, cwd=work, check=True)
+    consumer = work / 'consumer'
+    consumer.mkdir()
+    for name in ('RemotePlace', 'SecondPlace'):
+        subprocess.run([compiler, 'sdk', 'swift-remote', executable, *allowance, '-o', consumer / name],
+                       check=True, cwd=work)
+    protocol = work / 'protocol'
+    subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], check=True, cwd=work)
+    return executable, consumer, (protocol / 'step-schema.json').read_bytes()
+
+
+def swift_check(root, compiler, runtime, swift, corpus):
+    with tempfile.TemporaryDirectory(prefix='hirsel-swift-corpus-') as directory:
+        work = Path(directory).resolve()
+        executable, consumer, schema = swift_bindings(root, compiler, runtime, work)
+        kernel, = consumer.glob('hirsel-client-*')
+        sources = consumer / 'Sources' / 'Corpus'
+        sources.mkdir(parents=True)
+        tests = root / 'core/programs/runner/tests'
+        (sources / 'Corpus.swift').write_bytes((tests / 'client_corpus_swift.swift').read_bytes())
+        expected = contract_digest(root, schema, corpus.read_bytes())
+        (consumer / 'Package.swift').write_text(f"""// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+    name: "SwiftCorpus", platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "RemotePlace"), .package(path: "SecondPlace"),
+                   .package(path: "{kernel.name}")],
+    targets: [.executableTarget(name: "Corpus", dependencies: [
+        "RemotePlace", "SecondPlace",
+        .product(name: "HirselCore", package: "{kernel.name}"),
+        .product(name: "HirselLive", package: "{kernel.name}"),
+        .product(name: "HirselObservable", package: "{kernel.name}")
+    ])]
+)
+""")
+        subprocess.run([swift, '--version'], check=True)
+        graph = json.loads(subprocess.check_output(
+            [swift, 'package', 'show-dependencies', '--format', 'json'], cwd=consumer))
+        packages = set()
+
+        def inspect(dependency):
+            path = Path(dependency['path']).resolve()
+            if not path.is_relative_to(consumer):
+                raise SystemExit(f'Swift consumer resolved an external package at {path}')
+            if path not in packages:
+                manifest = json.loads(subprocess.check_output([swift, 'package', 'dump-package'], cwd=path))
+                if any(target['type'] == 'binary' for target in manifest['targets']):
+                    raise SystemExit(f'Swift consumer resolved a binary target at {path}')
+                packages.add(path)
+            for child in dependency['dependencies']:
+                inspect(child)
+
+        inspect(graph)
+        if packages != {consumer, consumer / 'RemotePlace', consumer / 'SecondPlace', kernel}:
+            raise SystemExit(f'Unexpected Swift consumer graph: {packages}')
+        print('Swift resolved package graph has one shared source kernel and zero binary targets', flush=True)
+        print(json.dumps(graph, indent=2), flush=True)
+        subprocess.run([swift, 'build', '-j', '2', '--product', 'Corpus'], cwd=consumer, check=True)
+        bin_path = subprocess.check_output([swift, 'build', '--show-bin-path'], cwd=consumer, text=True).strip()
+        with subprocess.Popen([executable], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True) as place:
+            try:
+                port = int(place.stdout.readline())
+                subprocess.run([Path(bin_path) / 'Corpus', corpus, expected, f'ws://127.0.0.1:{port}/hirsel'],
+                               check=True, cwd=consumer)
+            finally:
+                place.stdin.close()
+        if place.returncode != 0:
+            raise SystemExit(f'Swift corpus Runner exited with {place.returncode}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--node', type=Path, help='replay the corpus into the TypeScript client')
+    parser.add_argument('--swift', type=Path, help='qualify the source-only Swift port on macOS')
     parser.add_argument('--control', action='append', default=[],
                         help='a mutation control the replay must reject; "all" runs each')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     path = ROOT / 'core/programs/runner/tests/client-corpus.json'
+    if args.swift:
+        swift_check(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
+                    args.swift.resolve(), path)
+        return
     current, digests = generate(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
                        args.node.resolve() if args.node else None, args.control)
     if args.check:

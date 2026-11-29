@@ -91,7 +91,7 @@ The UI adapter, a layer above the kernel, owns speculative projections and their
 
 ## 7. Generated schema and qualification
 
-The SDK emits `frame.js` and `step.js` with matching TypeScript declarations. Variants are listed in tag order.
+The SDK emits `frame.js` and `step.js` with matching TypeScript declarations, and Swift types and codecs from the same schemas. Variants are listed in tag order.
 
 | Type | Shape |
 |---|---|
@@ -107,6 +107,10 @@ The SDK emits `frame.js` and `step.js` with matching TypeScript declarations. Va
 | `IntentPhase` | `Queued`, `Preparing`, `Persisted(p)`, `Sent(p)` |
 
 Operation IDs, attempts, delivery versions, positions and clock values are u64. Handles and loss codes are u32. An operation ID names one driver request within a session and is never reused in it. The step schema uses the same codec AST as the v2 SDK manifest. An encoded entry argument, row, event payload or returned result uses its Place binding's codec. Frame variants and field widths follow the reflected Runner schema. A `PendingIntent` belongs to one `StreamState`, and its position is on that state's stream.
+
+**Row keys.** In a socket `Row`, the first four bytes of `key` encode the collection table ID as an unsigned 32-bit integer in big-endian order. The remaining bytes use the slot's key codec. The SDK generates a prefix codec for that integer and the binding decodes the rest with the selected slot codec.
+
+**Exact events.** A `Group.Delta` carries its occurrences as a reflected `List[GroupEvent]`. Each `GroupEvent` has an order and a byte string. Decode that byte string with the Event entry's payload codec. A `Group.Complete` carries no occurrences.
 
 Package metadata has a required nullable field `clientContractDigest`. Its populated type is a lowercase 64-digit SHA-256 hex string. The digest hashes the ASCII domain `hirsel.client.contract.v1` followed by the binary SHA-256 digests, in order, of this file's UTF-8 bytes, the Runner `frame-schema.bin` bytes, the emitted `step-schema.json` bytes and the independent corpus's canonical manifest bytes. The corpus manifest pins its executable cases and expected deliveries by digest. The field is `null` exactly when the package has not been checked against an executed corpus.
 

@@ -2,24 +2,13 @@
 use super::contract::{self, ClientSchema, nominal, short_name};
 use super::{Error, Schema};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result<(), Error> {
     let contract = ClientSchema::from_frame(bytes)?;
     let frame = &contract.frame;
     let defs = frame.definitions();
-    let mut names = BTreeSet::new();
-    for d in contract.step.definitions() {
-        let name = short_name(d);
-        if !name.starts_with(|c: char| c.is_ascii_uppercase())
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || !names.insert(name)
-        {
-            return Err(format!("Malformed: ambiguous or invalid protocol type {name}").into());
-        }
-    }
-
     let mut js = format!("export const frameDefinitions = {};\n", json!(defs));
     let mut ts = String::new();
     let mut exports = Vec::new();
@@ -41,11 +30,13 @@ pub(super) fn emit(bytes: &[u8], files: &mut BTreeMap<String, String>) -> Result
     files.get_mut("codec.js").unwrap().push_str(&js);
     files.get_mut("codec.d.ts").unwrap().push_str(&ts);
     let exports = exports.join(",");
+    let subprotocol = contract::SUBPROTOCOL;
     let mut js = format!(
-        "export {{{exports}}} from './codec.js';\nexport const subprotocol = 'hirsel.7';\n"
+        "export {{{exports}}} from './codec.js';\nexport const subprotocol = '{subprotocol}';\n"
     );
-    let mut ts =
-        format!("export {{{exports}}} from './codec.js';\nexport const subprotocol: 'hirsel.7';\n");
+    let mut ts = format!(
+        "export {{{exports}}} from './codec.js';\nexport const subprotocol: '{subprotocol}';\n"
+    );
     for (name, codes) in [
         ("Raised", contract::RAISED),
         ("BadKind", contract::BAD_KIND),

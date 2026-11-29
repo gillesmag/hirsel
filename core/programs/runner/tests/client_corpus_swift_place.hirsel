@@ -1,0 +1,122 @@
+// Real transport of the Swift port's client conformance driver.
+type SwiftTables: shareable + send {
+    rows: store.Table[u64, u64]
+}
+
+const SWIFT_CORPUS_BYTES: u64 = 1048576u64
+
+fn swift_schema(mut d: store.Declare) -> Result[SwiftTables, store.Error] {
+    let value: std.codec.Codec[u64] = std.codec.of()
+    let rows = store.declare_table(mut d, "rows", std.codec.key_u64(), value)?
+    Ok(SwiftTables(rows: store.finish(mut d, take rows)?))
+}
+
+fn swift_rows(h: SwiftTables) -> store.Table[u64, u64] {
+    clone(h.rows)
+}
+
+fn swift_connect(mut _tx: store.Tx, _h: SwiftTables, caller: Caller, _id: SessionId) -> Result[(),
+    ConnectRefusal] {
+    if caller.subject == b"allow" {
+        Ok(())
+    } else {
+        Error(Denied)
+    }
+}
+
+fn swift_events(_tx: store.Tx, h: SwiftTables, caller: Caller, take topic: u8) -> Result[Access[()],
+    Capacity] {
+    if caller.subject != b"allow" || topic != 7u8 {
+        return Ok(Deny)
+    }
+    Ok(Allow(table_answer("rows", h.rows, Included(1u64), Included(1u64))?))
+}
+
+fn swift_feed() -> Feed[SwiftTables, u8, (), u8] {
+    feed(code.describe(swift_events), std.codec.of_u8())
+}
+
+fn swift_emit(mut tx: EventTx, h: SwiftTables, _caller: Caller, take value: u64) -> Result[u64,
+    ()] {
+    with_rows(mut tx, scoped fn(mut rows: store.Tx) {
+        result.unwrap(store.put(mut rows, h.rows, 1u64, value))
+    })
+    result.unwrap(emit(mut tx, swift_feed(), 7u8, 65u8))
+    result.unwrap(emit(mut tx, swift_feed(), 7u8, 65u8))
+    Ok(value)
+}
+
+fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterError] {
+    on_connect(mut entries, code.describe(swift_connect), 65536u64, DEFAULT_STEPS)?
+    event(mut entries, swift_feed(), table_slot("rows", code.describe(swift_rows))?, 131072u64,
+        DEFAULT_STEPS)?
+    transact_emitting_recovered(mut entries, code.describe(swift_emit), EventLimits(count: 2u32,
+        byte_count: 8192u64), 131072u64, DEFAULT_STEPS)
+}
+
+fn swift_bind(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
+        expires_at_ms: None))
+}
+
+type SwiftManaged: send {
+    settings: PlaceConfig[(), SwiftTables, ()],
+    stop: Receiver[()],
+    status: Latest[Status],
+    watch: Sender[Receiver[Phase]]
+}
+
+fn swift_operate(take job: SwiftManaged) -> Result[Ended, StartError] waits {
+    let SwiftManaged(settings: take settings, stop: take stop, status: take status,
+        watch: take watch) = take job
+    operate(take settings, take stop, status, Some(take watch))
+}
+
+pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
+    argv: Args, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    launch_server(argv, clock, code.describe(swift_place), code.describe(swift_schema),
+        scoped fn() -> Result[(), Exit] waits {
+        let mut session = wire_defaults(65536u64)
+        session.n_pool = 4194304u64
+        session.socket.max_frame = 65536u64
+        let settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(backing: temp_backing(root),
+            sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
+            swift_place), n_place: SWIFT_CORPUS_BYTES, on_migrate: None, schema: code.describe(
+            swift_schema), session, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
+            4194304u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net, tasks, clock,
+            random, stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(
+            swift_bind), 8192u64, DEFAULT_STEPS)), grants: Some(ingress.bind_grants()),
+            triggers: None, idle: None)
+        let allowance = result.unwrap(operate_bytes(settings)) + SWIFT_CORPUS_BYTES + 67108864u64
+        let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let (watch, watching): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(
+            1u64)
+        let status = result.unwrap(status_root())
+        let running = task.spawn(tasks, bytes allowance, SwiftManaged(settings: take settings,
+            stop: take stopping, status: latest.handle(status), watch: take watch), swift_operate)
+        let phases = result.unwrap(channel.receive(watching))
+        loop {
+            match channel.receive(phases) {
+                Ok(Ready) => break,
+                Ok(Starting(_)) => (),
+                _ => match task.join(take running) {
+                    Ok(Error(take problem)) => fail(start_text(problem)),
+                    _ => fail("Swift corpus Runner ended before Ready"),
+                },
+            }
+        }
+        let address = option.unwrap(latest.read(status).addr)
+        let mut line = string.with_capacity(24u64)
+        string.push_u64(mut line, int.widen(address.port))
+        string.push(mut line, "\n")
+        result.unwrap(stdout.write(out, line))
+        let mut received: Bytes = list.with_capacity(1u64)
+        let _ = stdin.read(input, mut received, Never)
+        result.unwrap(channel.send(stop, ()))
+        if let Ok(Ok(Stopped(_))) = task.join(take running) {
+            Ok(())
+        } else {
+            Error(Exit(status: 1u8))
+        }
+    })
+}

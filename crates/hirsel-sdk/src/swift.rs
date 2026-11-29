@@ -1,4 +1,4 @@
-//! Swift package sources from a checked binding projection and its Apple slices.
+//! Separate source-only remote and native embedded Swift packages.
 use crate::Error;
 use hirsel_core_layout::AppleRecord;
 use std::path::PathBuf;
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 mod codec;
 mod entries;
 mod package;
+pub(super) mod remote;
 
 pub use package::{Package, generate};
 

@@ -215,8 +215,14 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                     admit_target(target, kind)?;
                 }
             }
+            let swift_remote = request.command.name == "sdk swift-remote";
             let options = crate::sdk_command::Options::read(request)?;
-            conclude(Outcome::Exit(crate::sdk_command::run(options)?))
+            let status = if swift_remote {
+                crate::sdk_command::run_swift_remote(options)?
+            } else {
+                crate::sdk_command::run(options)?
+            };
+            conclude(Outcome::Exit(status))
         }
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))

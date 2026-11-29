@@ -10,17 +10,22 @@ public struct HirselCodec<Value: Sendable & Equatable>: Sendable {
     private let write: @Sendable (Value, inout WireWriter) throws -> Void
     private let key: Bool
 
-    init(_ type: Value.Type, key: Bool = false) where Value: WireValue {
+    public init(_ type: Value.Type, key: Bool = false) where Value: WireValue {
         self.read = { try Value.read(&$0) }
         self.write = { try $0.write(&$1) }
         self.key = key
     }
 
     public func decode(_ bytes: Data) throws -> Value {
+        let (value, consumed) = try decodePrefix(bytes)
+        guard consumed == bytes.count else { throw HirselCodecError.trailingBytes }
+        return value
+    }
+
+    public func decodePrefix(_ bytes: Data) throws -> (value: Value, consumed: Int) {
         var reader = WireReader(data: bytes, key: key)
         let value = try read(&reader)
-        guard reader.at == bytes.count else { throw HirselCodecError.trailingBytes }
-        return value
+        return (value, reader.at)
     }
 
     public func encode(_ value: Value) throws -> Data {
@@ -30,12 +35,12 @@ public struct HirselCodec<Value: Sendable & Equatable>: Sendable {
     }
 }
 
-protocol WireValue: Sendable, Equatable {
+public protocol WireValue: Sendable, Equatable {
     static func read(_ reader: inout WireReader) throws -> Self
     func write(_ writer: inout WireWriter) throws
 }
 
-struct WireReader {
+public struct WireReader {
     let data: Data
     let key: Bool
     var at = 0
@@ -60,17 +65,17 @@ struct WireReader {
         return value
     }
 
-    mutating func count() throws -> Int {
+    public mutating func count() throws -> Int {
         return Int(try word(UInt32.self))
     }
 }
 
-struct WireWriter {
+public struct WireWriter {
     let key: Bool
     var data = Data()
     var inverted = false
 
-    mutating func word<T: FixedWidthInteger>(_ word: T, ordered: Bool = false) {
+    public mutating func word<T: FixedWidthInteger>(_ word: T, ordered: Bool = false) {
         let width = T.bitWidth / 8
         let value = ordered && T.isSigned ? word ^ T.min : word
         let mask: UInt8 = inverted ? 255 : 0
@@ -87,11 +92,11 @@ struct WireWriter {
 }
 
 extension WireValue where Self: FixedWidthInteger {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         return try reader.word(Self.self, ordered: reader.key)
     }
 
-    func write(_ writer: inout WireWriter) {
+    public func write(_ writer: inout WireWriter) {
         writer.word(self, ordered: writer.key)
     }
 }
@@ -107,20 +112,20 @@ extension UInt64: WireValue {}
 
 public struct HirselUnit: WireValue {
     public init() {}
-    static func read(_ reader: inout WireReader) -> Self { Self() }
-    func write(_ writer: inout WireWriter) {}
+    public static func read(_ reader: inout WireReader) -> Self { Self() }
+    public func write(_ writer: inout WireWriter) {}
 }
 
 extension Never: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         throw HirselCodecError.invalidTag
     }
 
-    func write(_ writer: inout WireWriter) {}
+    public func write(_ writer: inout WireWriter) {}
 }
 
 extension Bool: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         switch try reader.word(UInt8.self) {
         case 0: return false
         case 1: return true
@@ -128,42 +133,42 @@ extension Bool: WireValue {
         }
     }
 
-    func write(_ writer: inout WireWriter) { writer.word(self ? UInt8(1) : UInt8(0)) }
+    public func write(_ writer: inout WireWriter) { writer.word(self ? UInt8(1) : UInt8(0)) }
 }
 
 extension Unicode.Scalar: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         guard let scalar = Self(try reader.word(UInt32.self)) else { throw HirselCodecError.invalidScalar }
         return scalar
     }
 
-    func write(_ writer: inout WireWriter) { writer.word(value) }
+    public func write(_ writer: inout WireWriter) { writer.word(value) }
 }
 
 extension Float: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         let bits = try reader.word(UInt32.self)
         let value = Self(bitPattern: bits)
         guard !value.isNaN || bits == 0x7fc00000 else { throw HirselCodecError.noncanonicalNaN }
         return value
     }
 
-    func write(_ writer: inout WireWriter) { writer.word(isNaN ? 0x7fc00000 : bitPattern) }
+    public func write(_ writer: inout WireWriter) { writer.word(isNaN ? 0x7fc00000 : bitPattern) }
 }
 
 extension Double: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         let bits = try reader.word(UInt64.self)
         let value = Self(bitPattern: bits)
         guard !value.isNaN || bits == 0x7ff8000000000000 else { throw HirselCodecError.noncanonicalNaN }
         return value
     }
 
-    func write(_ writer: inout WireWriter) { writer.word(isNaN ? 0x7ff8000000000000 : bitPattern) }
+    public func write(_ writer: inout WireWriter) { writer.word(isNaN ? 0x7ff8000000000000 : bitPattern) }
 }
 
 extension Data: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         if !reader.key {
             let count = try reader.count()
             return Data(try reader.take(count))
@@ -180,7 +185,7 @@ extension Data: WireValue {
         }
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         if !writer.key {
             try writer.count(count)
             writer.data.append(self)
@@ -195,32 +200,32 @@ extension Data: WireValue {
 }
 
 extension String: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
-        guard let string = Self(validating: try Data.read(&reader), as: UTF8.self) else {
+    public static func read(_ reader: inout WireReader) throws -> Self {
+        guard let string = Self(data: try Data.read(&reader), encoding: .utf8) else {
             throw HirselCodecError.invalidUTF8
         }
         return string
     }
 
-    func write(_ writer: inout WireWriter) throws { try Data(utf8).write(&writer) }
+    public func write(_ writer: inout WireWriter) throws { try Data(utf8).write(&writer) }
 }
 
 extension Array: WireValue where Element: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         let count = try reader.count()
         var values = Self()
         for _ in 0..<count { values.append(try Element.read(&reader)) }
         return values
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         try writer.count(count)
         for value in self { try value.write(&writer) }
     }
 }
 
 extension Optional: WireValue where Wrapped: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         switch try reader.count() {
         case 0: return .none
         case 1: return .some(try Wrapped.read(&reader))
@@ -228,7 +233,7 @@ extension Optional: WireValue where Wrapped: WireValue {
         }
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         switch self {
         case .none: writer.word(UInt32(0))
         case .some(let value):
@@ -244,14 +249,14 @@ public enum HirselNestedOption<Value: Equatable & Sendable>: Equatable, Sendable
 }
 
 extension HirselNestedOption: WireValue where Value: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         switch try Optional<Value>.read(&reader) {
         case .none: return .none
         case .some(let value): return .some(value)
         }
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         switch self {
         case .none: try Optional<Value>.none.write(&writer)
         case .some(let value): try Optional<Value>.some(value).write(&writer)
@@ -265,7 +270,7 @@ public enum HirselResult<Value: Equatable & Sendable, Failure: Equatable & Senda
 }
 
 extension HirselResult: WireValue where Value: WireValue, Failure: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         switch try reader.count() {
         case 0: return .ok(try Value.read(&reader))
         case 1: return .error(try Failure.read(&reader))
@@ -273,7 +278,7 @@ extension HirselResult: WireValue where Value: WireValue, Failure: WireValue {
         }
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         switch self {
         case .ok(let value):
             writer.word(UInt32(0))
@@ -297,7 +302,7 @@ public struct HirselMap<Key: Equatable & Sendable, Value: Equatable & Sendable>:
 }
 
 extension HirselMap: WireValue where Key: WireValue, Value: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         let count = try reader.count()
         var entries: [Entry] = []
         var seen: Set<Data> = []
@@ -313,7 +318,7 @@ extension HirselMap: WireValue where Key: WireValue, Value: WireValue {
         return Self(entries)
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         try writer.count(entries.count)
         var seen: Set<Data> = []
         for entry in entries {
@@ -332,13 +337,13 @@ public struct HirselDescending<Value: Equatable & Sendable>: Equatable, Sendable
 }
 
 extension HirselDescending: WireValue where Value: WireValue {
-    static func read(_ reader: inout WireReader) throws -> Self {
+    public static func read(_ reader: inout WireReader) throws -> Self {
         reader.inverted.toggle()
         defer { reader.inverted.toggle() }
         return Self(try Value.read(&reader))
     }
 
-    func write(_ writer: inout WireWriter) throws {
+    public func write(_ writer: inout WireWriter) throws {
         writer.inverted.toggle()
         defer { writer.inverted.toggle() }
         try value.write(&writer)
@@ -346,10 +351,10 @@ extension HirselDescending: WireValue where Value: WireValue {
 }
 
 // The generic calls also cover zero-byte types with non-throwing implementations.
-func readWire<T: WireValue>(_ type: T.Type, _ reader: inout WireReader) throws -> T {
+public func readWire<T: WireValue>(_ type: T.Type, _ reader: inout WireReader) throws -> T {
     return try T.read(&reader)
 }
 
-func writeWire<T: WireValue>(_ value: T, _ writer: inout WireWriter) throws {
+public func writeWire<T: WireValue>(_ value: T, _ writer: inout WireWriter) throws {
     try value.write(&writer)
 }

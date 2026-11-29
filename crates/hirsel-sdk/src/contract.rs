@@ -1,6 +1,7 @@
 //! Codec vocabulary shared by ports and the independent client transcript driver.
 use super::{Error, Schema};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Runner's scalar diagnostic codes (RUNNER-SPEC §1.1). The Frame encodes these
 /// as open u32 values, so they have no nominal variant in its reflected schema.
@@ -28,8 +29,8 @@ pub const BAD_KIND: &[(&str, u32)] = &[
 /// CLIENT-SPEC section 7. `core/tools/client_corpus.py --check` recomputes this from the
 /// spec, the frame schema, the step schema and the executed corpus manifest.
 pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = Some([
-    0x92, 0x49, 0x48, 0x67, 0x60, 0x3a, 0x90, 0xa7, 0xa3, 0x65, 0x7c, 0x1a, 0x35, 0x72, 0xe5, 0xb6,
-    0x8b, 0xe5, 0x30, 0x66, 0x6b, 0xb0, 0x76, 0xcc, 0x3d, 0x8f, 0x4b, 0xc5, 0x8c, 0x6e, 0x48, 0xdb,
+    0x8e, 0x56, 0x2d, 0x5d, 0x5c, 0x71, 0x75, 0x74, 0xed, 0x14, 0x83, 0x64, 0x4c, 0x5b, 0x4d, 0x9f,
+    0x75, 0xa3, 0x85, 0x1e, 0xc1, 0xf6, 0x98, 0xfc, 0x9f, 0x82, 0xd4, 0x5c, 0xd0, 0x81, 0x40, 0xd3,
 ]);
 
 pub struct ClientSchema {
@@ -38,13 +39,16 @@ pub struct ClientSchema {
 }
 
 pub(super) fn short_name(definition: &Value) -> &str {
-    definition["name"]
-        .as_str()
-        .unwrap()
-        .rsplit(['.', '/'])
-        .next()
-        .unwrap()
+    nominal_name(definition["name"].as_str().unwrap())
 }
+
+pub(super) fn nominal_name(name: &str) -> &str {
+    name.rsplit(['.', '/']).next().unwrap()
+}
+
+pub(super) const SUBPROTOCOL: &str = "hirsel.7";
+/// CLIENT-SPEC section 7, Row keys.
+pub(super) const ROW_KEY_TABLE_ID: u8 = 5;
 
 pub(super) fn nominal(definitions: &[Value], name: &str) -> Result<usize, Error> {
     let mut matches = definitions
@@ -154,6 +158,16 @@ impl ClientSchema {
             "Completed"[u64_ty,completion], "LeaseLost"[u64_ty]);
         let output = record!(defs, "StepOutput", "effects":list(&effect), "pull":option(&pull), "refusal":option(&reason));
         let root = json!([18, [input, output]]);
+        let mut names = BTreeSet::new();
+        for definition in &defs {
+            let name = short_name(definition);
+            if !name.starts_with(|c: char| c.is_ascii_uppercase())
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || !names.insert(name)
+            {
+                return Err(format!("Malformed: ambiguous or invalid protocol type {name}").into());
+            }
+        }
         Ok(Self {
             frame,
             step: Schema::value(root, defs),
