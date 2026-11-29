@@ -18,6 +18,9 @@ struct Entry {
 unsafe impl Send for Entry {}
 unsafe impl Sync for Entry {}
 
+/// Pins the root environment snapshot and installs its teardown at grant startup.
+pub(crate) type Binding = crate::installed::Installed<Box<Env>>;
+
 pub(crate) struct Env {
     patterns: EnvPatterns,
     entries: Arc<[Entry]>,

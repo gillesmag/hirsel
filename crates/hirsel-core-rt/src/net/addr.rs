@@ -1,7 +1,27 @@
 use super::*;
 use hirsel_core_net::{AddressDirection, Rule, RuleRow};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+/// A provider's first refusal installs the counter storage for this run.
+#[derive(Default)]
+pub(crate) struct Denials(OnceLock<crate::installed::Installed<Mutex<BTreeMap<usize, u64>>>>);
+
+impl Denials {
+    fn record(&self, provider: usize) {
+        let counts = self
+            .0
+            .get_or_init(|| crate::installed::Installed::new(Mutex::default()));
+        *counts.lock().unwrap().entry(provider).or_default() += 1;
+    }
+
+    fn count(&self, provider: usize) -> u64 {
+        self.0
+            .get()
+            .and_then(|counts| counts.lock().unwrap().get(&provider).copied())
+            .unwrap_or(0)
+    }
+}
 
 /// Check an address before issue. A tape records the denial for its inner grant
 /// and delivers it at its ordinary provider boundary.
@@ -88,11 +108,7 @@ pub(super) fn count_own_address(
             return;
         }
         let run = files.registry.run_grants();
-        *run.own_address
-            .lock()
-            .unwrap()
-            .entry(provider.state as usize)
-            .or_default() += 1;
+        run.own_address.record(provider.state as usize);
     }
 }
 
@@ -124,11 +140,7 @@ unsafe fn count_not_public(
                 return;
             }
             let run = (*(*context).host_files).registry.run_grants();
-            *run.not_public
-                .lock()
-                .unwrap()
-                .entry(provider.state as usize)
-                .or_default() += 1;
+            run.not_public.record(provider.state as usize);
         }
     }
 }
@@ -177,12 +189,9 @@ pub unsafe extern "C" fn hirsel_core_net_denials(
             };
         }
         let key = provider.state as usize;
-        let count = |counts: &Mutex<BTreeMap<usize, u64>>| {
-            counts.lock().unwrap().get(&key).copied().unwrap_or(0)
-        };
         Outcome {
-            value: count(&run.not_public),
-            written: count(&run.own_address),
+            value: run.not_public.count(key),
+            written: run.own_address.count(key),
             ..Outcome::default()
         }
     }

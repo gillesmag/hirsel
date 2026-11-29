@@ -175,7 +175,7 @@ pub(crate) struct CompilerBinding {
 
 /// Validates and snapshots the names covered by a live Env grant.
 pub struct EnvOperations {
-    load: unsafe fn(&OsConfig, bool) -> Result<Option<Box<crate::env::Env>>, StartupError>,
+    load: unsafe fn(&OsConfig, bool) -> Result<Option<crate::env::Binding>, StartupError>,
 }
 
 #[unsafe(no_mangle)]
@@ -194,7 +194,7 @@ pub struct OsProcess {
     _net_rules: Option<crate::net::RulesStorage>,
     secrets: Bindings<crate::secret::Granted>,
     _creds: Bindings<crate::cred::Granted>,
-    _env: Option<Box<crate::env::Env>>,
+    _env: Option<crate::env::Binding>,
     _compiler: Option<CompilerBinding>,
     _exec: Option<crate::exec::Launch>,
     stdin: Option<Box<crate::stdin::Stream>>,
@@ -468,7 +468,7 @@ impl OsProcess {
             let net_rules = if describe_mode {
                 None
             } else if isolated_store.is_some() || (installing && install_predecessor.is_none()) {
-                net_granted.then(crate::net::RulesStorage::empty)
+                net_granted.then(crate::net::RulesStorage::default)
             } else if input.net_rules_len != 0 {
                 let ops = net_ops.ok_or(StartupError::NetRules)?;
                 let rules = (ops.rules)(rows).ok_or(StartupError::NetRules)?;

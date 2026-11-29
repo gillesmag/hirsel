@@ -1,8 +1,8 @@
 //! Network operand adapters. Authority checks precede issue; buffers stay caller-owned.
 mod addr;
+pub(crate) use addr::{Denials, authorize, permits_address};
 #[cfg(feature = "record")]
 pub(crate) use addr::{address_bytes, denial};
-pub(crate) use addr::{authorize, permits_address};
 pub use addr::{
     hirsel_core_net_class, hirsel_core_net_denials, hirsel_core_net_local_addr,
     hirsel_core_net_narrow, hirsel_core_net_peer_addr,
@@ -17,6 +17,7 @@ use hirsel_core_net::{GrantRule, ResolveRule, RuleView, TlsRule, TlsTrust};
 use std::ptr;
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Rules {
     pub data: *const GrantRule,
     pub len: usize,
@@ -49,22 +50,13 @@ impl Rules {
         }
     }
 }
+#[derive(Default)]
 pub(crate) struct RulesStorage {
-    _rows: Box<[GrantRule]>,
+    _rows: Option<crate::installed::Installed<Box<[GrantRule]>>>,
     view: Box<Rules>,
 }
 
 impl RulesStorage {
-    pub(crate) fn empty() -> Self {
-        Self {
-            _rows: Box::default(),
-            view: Box::new(Rules {
-                data: ptr::null(),
-                len: 0,
-            }),
-        }
-    }
-
     /// # Safety
     /// Each TLS or Resolve row pins its pattern bytes for this call.
     pub(crate) unsafe fn from_views(rows: &[RuleView]) -> Option<Self> {
@@ -85,7 +77,10 @@ impl RulesStorage {
             data: rows.as_ptr(),
             len: rows.len(),
         });
-        Self { _rows: rows, view }
+        Self {
+            _rows: Some(crate::installed::Installed::new(rows)),
+            view,
+        }
     }
 
     pub(crate) fn handle(&self) -> u64 {

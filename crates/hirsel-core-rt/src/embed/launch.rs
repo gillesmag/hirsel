@@ -348,7 +348,7 @@ fn build_embed_process(
 
     let net_rules = if resolved.grant_mask & (1 << NET) != 0 {
         let storage = if resolved.net_rules.is_empty() {
-            crate::net::RulesStorage::empty()
+            crate::net::RulesStorage::default()
         } else {
             let parsed = hirsel_core_net::NetGrant::parse(&resolved.net_rules)
                 .map_err(|_| "NetRules".to_owned())?;

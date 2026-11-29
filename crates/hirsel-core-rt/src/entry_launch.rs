@@ -318,7 +318,7 @@ fn prepare_hex_bytes(text: &[u8]) -> io::Result<Vec<u8>> {
 pub(super) unsafe fn load_env(
     input: &OsConfig,
     describe_mode: bool,
-) -> Result<Option<Box<crate::env::Env>>, StartupError> {
+) -> Result<Option<crate::env::Binding>, StartupError> {
     // SAFETY: the launcher pins the pattern and Secret source tables.
     unsafe {
         let patterns = std::str::from_utf8(bytes(input.env_patterns))
@@ -335,6 +335,7 @@ pub(super) unsafe fn load_env(
                 return Err(StartupError::EnvSecretOverlap(name.to_owned()));
             }
         }
-        Ok((!describe_mode).then(|| Box::new(crate::env::Env::snapshot(patterns))))
+        Ok((!describe_mode)
+            .then(|| crate::env::Binding::new(Box::new(crate::env::Env::snapshot(patterns)))))
     }
 }
