@@ -92,6 +92,11 @@ fn head_readable(mut w: Endpoint, mut e: quic.Endpoint, i: u64, h: u64, mut out:
 /// first frame type is already read.
 fn request_stream(mut w: Endpoint, mut e: quic.Endpoint, i: u64, id: quic.StreamId,
     take first: Bytes, mut out: List[Event]) {
+    let limit: u64 = int.widen(w.limits.pending_connects)
+    if pending(w.conns[i]) >= limit {
+        refuse_stream(mut e, w.conns[i].handle, id, h3_wire.H3_REQUEST_REJECTED)
+        return
+    }
     let quic.StreamId(n) = id
     if let Some(g) = w.conns[i].goaway {
         if n >= g {

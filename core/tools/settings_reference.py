@@ -117,7 +117,7 @@ def local_reference():
     return "".join(rows).encode()
 
 
-def optional_reference(path, record_name, prefix, owner, boundary="at open", qualified=None):
+def record_reference(path, record_name, prefix, owner, boundary="at open", qualified=None):
     source = (ROOT / path).read_text()
     header = re.search(rf"^pub type {record_name}(?:: send)? \{{", source, re.M)
     record = source[header.end():].split("}", 1)[0]
@@ -127,22 +127,31 @@ def optional_reference(path, record_name, prefix, owner, boundary="at open", qua
         if line.startswith("/// "):
             description.append(line[4:])
         elif line:
-            field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+            field = re.fullmatch(r"(\w+): ([\w\[\]]+),", line)
             if not field or not description:
                 raise ValueError(f"undocumented setting at {path}: {line}")
             name, kind = field.groups()
             key = (qualified or {}).get(name, f"{prefix}.{name}")
             anchor = key.replace("_", "-").replace(".", "-")
+            optional = kind.startswith("Option[")
+            if optional:
+                kind = kind[7:-1]
+            omission = "" if optional else f" Omission refuses with `Missing(\"{key}\")`."
             sections.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
-                            f'{owner} binds this `{kind}` {boundary}. {" ".join(description)}\n')
+                            f'{owner} binds this `{kind}` {boundary}. {" ".join(description)}'
+                            f'{omission}\n')
             description.clear()
     return "".join(sections).encode()
 
 
 def place_references():
     rtp = "core/programs/rtp/profile.hirsel"
-    return b"".join(optional_reference(*declaration) for declaration in (
+    return b"".join(record_reference(*declaration) for declaration in (
         ("core/programs/webtransport/endpoint.hirsel", "Settings", "place.webtransport",
+         "WebTransport", "at endpoint creation"),
+        ("core/programs/webtransport/endpoint.hirsel", "Admission", "place.webtransport",
+         "The WebTransport endpoint owner", "at endpoint creation"),
+        ("core/programs/webtransport/endpoint.hirsel", "Limits", "place.webtransport",
          "WebTransport", "at endpoint creation"),
         ("core/programs/sframe/settings.hirsel", "Settings", "place.sframe", "SFrame"),
         ("core/programs/webrtc_sfu/signal_timing.hirsel", "TimingSettings", "place.sfu", "The SFU"),
@@ -165,9 +174,9 @@ def dtls_reference():
         'Place activation refuses with HandshakeDeadline if its handshake cannot fit within '
         'the guaranteed lifetime of one fewer bucket than the configured age.\n'
     )
-    return (bucket.encode() + optional_reference("core/programs/dtls/admit.hirsel", "HostSettings", "host.dtls",
+    return (bucket.encode() + record_reference("core/programs/dtls/admit.hirsel", "HostSettings", "host.dtls",
                                                  "DTLS", "at listener creation") +
-            optional_reference("core/programs/dtls/endpoint.hirsel", "TransportSettings", "place.dtls.transport",
+            record_reference("core/programs/dtls/endpoint.hirsel", "TransportSettings", "place.dtls.transport",
                                "DTLS", "at Place activation"))
 
 
@@ -245,7 +254,7 @@ def network_reference():
 
 def transport_references():
     quic = "core/programs/quic/connection.hirsel"
-    return b"".join(optional_reference(*declaration) for declaration in (
+    return b"".join(record_reference(*declaration) for declaration in (
         (quic, "RetrySettings", "place.quic", "QUIC", "at endpoint creation"),
         ("core/programs/quic/admission.hirsel", "CidSettings", "place.quic", "QUIC",
          "at endpoint creation"),

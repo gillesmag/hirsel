@@ -148,11 +148,22 @@ fn consume_cid(mut issuer: CidIssuer) {
 }
 
 fn receive_pages(t: TransportConfig) -> Result[u64, QuicError] {
-    if t.initial_max_data > MAX_NUMBER || t.initial_max_stream_data > MAX_NUMBER {
+    receive_page_count(t.initial_max_data, t.initial_max_stream_data, t.flow)
+}
+
+/// Price the receive pool and page index for a proposed transport window.
+pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64,
+    QuicError] {
+    let pages = receive_page_count(window, stream_window, flow)?
+    Ok(pages * PAGE + ((pages * bytes[u32] + 7) & 0xfffffffffffffff8))
+}
+
+fn receive_page_count(data: u64, stream_data: u64, flow: FlowPolicy) -> Result[u64, QuicError] {
+    if data > MAX_NUMBER || stream_data > MAX_NUMBER {
         return Error(ReceiveWindow)
     }
-    let window = page_count(t.initial_max_data)
-    let gaps: u64 = int.widen(t.flow.max_gaps)
+    let window = page_count(data)
+    let gaps: u64 = int.widen(flow.max_gaps)
     let pages = window + order.min(2 * (gaps + 2), window)
     if pages > int.widen(NO_PAGE) {
         return Error(ReceiveWindow)
@@ -171,9 +182,12 @@ fn reserve_receive(mut st: Streams, pages: u64, active: u64) -> Result[(), Capac
         list.push(mut st.pool.free, int.narrow(i))
     }
     st.cids.limit = active
+    // The closed retirement allowance follows RFC 9000 §5.1.2. Validation of active
+    // above (2 through 2^62 - 1) makes this at least active and representable as u64.
+    st.cids.retire_limit = 2 * active
     list.try_reserve(mut st.cids.issued, st.cids.limit)?
     list.try_reserve(mut st.cids.released, st.cids.limit)?
     list.try_reserve(mut st.cids.peer, st.cids.limit)?
-    list.try_reserve(mut st.cids.retire_out, 2 * st.cids.limit)?
+    list.try_reserve(mut st.cids.retire_out, st.cids.retire_limit)?
     Ok(())
 }

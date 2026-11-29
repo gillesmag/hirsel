@@ -580,6 +580,78 @@ WebTransport binds this `u8` at endpoint creation. Default 3 PTOs. Zero refuses 
 
 WebTransport binds this `u32` at endpoint creation. Default 13 days or one second before actual credential expiry, whichever comes first. An explicit age in seconds must be positive and below 14 days or opening refuses with CertRotate. An age at or beyond actual expiry refuses issuance with Rotation.
 
+<a id="place-webtransport-authorities"></a>
+
+## `place.webtransport.authorities`
+
+The WebTransport endpoint owner binds this `List[String]` at endpoint creation. No default. Only exact matches reach the application. Other authorities receive 404. Omission refuses with `Missing("place.webtransport.authorities")`.
+
+<a id="place-webtransport-origins"></a>
+
+## `place.webtransport.origins`
+
+The WebTransport endpoint owner binds this `List[String]` at endpoint creation. No default. A supplied Origin must match exactly or the server replies 403. Omission refuses with `Missing("place.webtransport.origins")`.
+
+<a id="place-webtransport-require-origin"></a>
+
+## `place.webtransport.require_origin`
+
+The WebTransport endpoint owner binds this `bool` at endpoint creation. No default. True refuses a request without Origin with 403. Omission refuses with `Missing("place.webtransport.require_origin")`.
+
+<a id="place-webtransport-sessions"></a>
+
+## `place.webtransport.sessions`
+
+WebTransport binds this `u16` at endpoint creation. No default. Zero disables sessions. A request over the endpoint limit receives 429. Opening refuses with Budget if the endpoint grant cannot cover all session slots. Omission refuses with `Missing("place.webtransport.sessions")`.
+
+<a id="place-webtransport-sessions-per-connection"></a>
+
+## `place.webtransport.sessions_per_connection`
+
+WebTransport binds this `u16` at endpoint creation. No default. Zero disables sessions. The endpoint-wide session limit still applies. Omission refuses with `Missing("place.webtransport.sessions_per_connection")`.
+
+<a id="place-webtransport-pending-connects"></a>
+
+## `place.webtransport.pending_connects`
+
+WebTransport binds this `u16` at endpoint creation. No default. Zero admits no requests. Excess pending CONNECTs are reset before buffering. Opening refuses with Budget if their header storage exceeds the transport grant. Omission refuses with `Missing("place.webtransport.pending_connects")`.
+
+<a id="place-webtransport-streams-bidi"></a>
+
+## `place.webtransport.streams_bidi`
+
+WebTransport binds this `u64` at endpoint creation. No default. A value that cannot fit in the derived QUIC stream count refuses with StreamsBidi. Omission refuses with `Missing("place.webtransport.streams_bidi")`.
+
+<a id="place-webtransport-streams-uni"></a>
+
+## `place.webtransport.streams_uni`
+
+WebTransport binds this `u64` at endpoint creation. No default. A value that cannot fit in the derived QUIC stream count refuses with StreamsUni. Omission refuses with `Missing("place.webtransport.streams_uni")`.
+
+<a id="place-webtransport-data"></a>
+
+## `place.webtransport.data`
+
+WebTransport binds this `u64` at endpoint creation. No default. An initial receive window outside QUIC's receive pool refuses with DataWindow. Opening refuses with Budget if the derived windows exceed the transport grant. Omission refuses with `Missing("place.webtransport.data")`.
+
+<a id="place-webtransport-buffered"></a>
+
+## `place.webtransport.buffered`
+
+WebTransport binds this `u16` at endpoint creation. No default. Zero parks no early streams. Opening prices the parked stream records. Omission refuses with `Missing("place.webtransport.buffered")`.
+
+<a id="place-webtransport-buffered-datagrams"></a>
+
+## `place.webtransport.buffered_datagrams`
+
+WebTransport binds this `u16` at endpoint creation. No default. Zero parks no early datagrams. Opening prices their retained payloads. Omission refuses with `Missing("place.webtransport.buffered_datagrams")`.
+
+<a id="place-webtransport-header-bytes"></a>
+
+## `place.webtransport.header_bytes`
+
+WebTransport binds this `u32` at endpoint creation. No default. Zero admits no nonempty field sections. Oversized headers reset the stream. Omission refuses with `Missing("place.webtransport.header_bytes")`.
+
 <a id="place-sframe-frame-bytes"></a>
 
 ## `place.sframe.frame_bytes`

@@ -3,19 +3,38 @@
 // application only session events.
 pub type SessionHandle: key = SessionHandle(conn: quic.ConnectionHandle, id: quic.StreamId)
 
-pub type Limits {
+/// Admission policy supplied by the owner of the endpoint.
+pub type Admission {
+    /// No default. Only exact matches reach the application. Other authorities receive 404.
     authorities: List[String],
+    /// No default. A supplied Origin must match exactly or the server replies 403.
     origins: List[String],
+    /// No default. True refuses a request without Origin with 403.
     require_origin: bool,
+}
+
+pub type Limits {
+    /// No default. Zero disables sessions. A request over the endpoint limit receives 429.
+    /// Opening refuses with Budget if the endpoint grant cannot cover all session slots.
     sessions: u16,
+    /// No default. Zero disables sessions. The endpoint-wide session limit still applies.
     sessions_per_connection: u16,
+    /// No default. Zero admits no requests. Excess pending CONNECTs are reset before buffering.
+    /// Opening refuses with Budget if their header storage exceeds the transport grant.
     pending_connects: u16,
+    /// No default. A value that cannot fit in the derived QUIC stream count refuses with StreamsBidi.
     streams_bidi: u64,
+    /// No default. A value that cannot fit in the derived QUIC stream count refuses with StreamsUni.
     streams_uni: u64,
+    /// No default. An initial receive window outside QUIC's receive pool refuses with DataWindow.
+    /// Opening refuses with Budget if the derived windows exceed the transport grant.
     data: u64,
+    /// No default. Zero parks no early streams. Opening prices the parked stream records.
     buffered: u16,
+    /// No default. Zero parks no early datagrams. Opening prices their retained payloads.
     buffered_datagrams: u16,
-    header_bytes: u32
+    /// No default. Zero admits no nonempty field sections. Oversized headers reset the stream.
+    header_bytes: u32,
 }
 
 pub type Settings {
@@ -28,7 +47,24 @@ pub type Settings {
     cert_rotate: Option[u32],
 }
 
-pub type SettingsError = EarlyExpiry | CertRotate
+pub type SettingsError: cross = EarlyExpiry | CertRotate | StreamsBidi | StreamsUni | DataWindow
+    | Budget(Capacity)
+
+pub type ReadError = Missing(String) | Data(std.data.DataError)
+
+/// The transport owner's allowance for the configured connection count.
+pub type TransportGrant {
+    connections: u32,
+    memory_bytes: u64,
+}
+
+type TransportShape {
+    window: u64,
+    stream_window: u64,
+    receive_bytes: u64,
+    bidi: u64,
+    uni: u64,
+}
 
 pub fn default_settings() -> Settings {
     Settings(early_expiry: None, cert_rotate: None)
@@ -38,6 +74,27 @@ pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
     std.data.DataError] {
     let witness: std.data.Witness[Settings] = std.data.witness("webtransport")
     std.data.decode(witness, input, limits)
+}
+
+fn settings_read_error(take error: std.data.DataError) -> ReadError {
+    if let Invalid(reason) = error.reason {
+        if reason == "missing required field" && list.len(error.path) == 1 {
+            let mut name = string.from("place.webtransport.")
+            string.push(mut name, error.path[0])
+            return Missing(take name)
+        }
+    }
+    Data(take error)
+}
+
+pub fn read_admission(input: Bytes, envelope: std.data.Limits) -> Result[Admission, ReadError] {
+    let witness: std.data.Witness[Admission] = std.data.witness("webtransport")
+    Ok(std.data.decode(witness, input, envelope) ?=> settings_read_error)
+}
+
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, ReadError] {
+    let witness: std.data.Witness[Limits] = std.data.witness("webtransport")
+    Ok(std.data.decode(witness, input, envelope) ?=> settings_read_error)
 }
 
 pub type Request {
@@ -177,7 +234,10 @@ type Conn {
 }
 
 pub opaque type Endpoint {
+    admission: Admission,
     limits: Limits,
+    shape: TransportShape,
+    connection_limit: u64,
     early_expiry: u64,
     cert_rotate: Option[u32],
     conns: List[Conn],
@@ -191,7 +251,8 @@ pub opaque type Endpoint {
 /// The largest SETTINGS payload read; a larger one is H3_EXCESSIVE_LOAD.
 const SETTINGS_MAX: u64 = 4096
 
-pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, SettingsError] {
+pub fn endpoint(take admission: Admission, limits: Limits, settings: Settings,
+    grant: TransportGrant) -> Result[Endpoint, SettingsError] {
     let expiry = match settings.early_expiry {
         Some(value) => value,
         None => 3u8,
@@ -205,7 +266,16 @@ pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, Set
             return Error(CertRotate)
         }
     }
-    Ok(Endpoint(limits: take limits, early_expiry: int.widen(expiry),
+    let shape = transport_shape(limits)?
+    let connections: u64 = int.widen(grant.connections)
+    let Some(needed) = transport_bytes(limits, shape, connections) else {
+        return Error(Budget(Capacity(requested: 0xffffffffffffffff, available: grant.memory_bytes)))
+    }
+    if needed > grant.memory_bytes {
+        return Error(Budget(Capacity(requested: needed, available: grant.memory_bytes)))
+    }
+    Ok(Endpoint(admission: take admission, limits: limits, shape: shape,
+        connection_limit: connections, early_expiry: int.widen(expiry),
         cert_rotate: settings.cert_rotate, conns: list.new(), live: 0, now: 0, backlog: list.new(),
         dropped: 0, certificates: None))
 }
@@ -213,20 +283,60 @@ pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, Set
 /// The QUIC transport both roles use: draft-17 §3.1 needs QUIC datagrams and RESET_STREAM_AT;
 /// the stream credit covers the three critical streams, the CONNECT streams and each
 /// session's WT streams.
-pub fn transport(limits: Limits) -> quic.TransportConfig {
+pub fn transport(w: Endpoint) -> quic.TransportConfig {
     let mut alpn: List[String] = list.with_capacity(1)
     list.push(mut alpn, "h3")
-    let per: u64 = int.widen(limits.sessions_per_connection)
+    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: w.shape.window,
+        initial_max_stream_data: w.shape.stream_window, max_streams_bidi: w.shape.bidi,
+        max_streams_uni: w.shape.uni, max_datagram_frame: 65535, send_bytes: w.shape.window,
+        flow: quic.flow_defaults(), alpn: take alpn, client_pins: None)
+}
+
+fn transport_shape(limits: Limits) -> Result[TransportShape, SettingsError] {
+    let per: u64 = int.widen(order.min(limits.sessions_per_connection, limits.sessions))
     let held: u64 = int.widen(limits.pending_connects)
     let buffered: u64 = int.widen(limits.buffered)
     let header: u64 = int.widen(limits.header_bytes)
     let sessions = order.max(per, 1)
-    let window = order.max(limits.data, 65536) * sessions + 4 * header + 65536
-    quic.TransportConfig(max_idle_ms: 30000, initial_max_data: window,
-        initial_max_stream_data: order.max(limits.data, 65536),
-        max_streams_bidi: (limits.streams_bidi + 1) * sessions + held + buffered,
-        max_streams_uni: limits.streams_uni * sessions + 3 + buffered, max_datagram_frame: 65535,
-        send_bytes: window, flow: quic.flow_defaults(), alpn: take alpn, client_pins: None)
+    let extra_bidi = sessions + held + buffered
+    let extra_uni = 3 + buffered
+    if limits.streams_bidi > (MAX_STREAMS - extra_bidi) / sessions {
+        return Error(StreamsBidi)
+    }
+    if limits.streams_uni > (MAX_STREAMS - extra_uni) / sessions {
+        return Error(StreamsUni)
+    }
+    let stream_data = order.max(limits.data, 65536)
+    let overhead = 4 * header + 65536
+    if stream_data > ((1u64 << 62) - 1 - overhead) / sessions {
+        return Error(DataWindow)
+    }
+    let window = stream_data * sessions + overhead
+    let policy = quic.flow_defaults()
+    let receive_bytes = quic.receive_backing_bytes(window, stream_data, policy) ?=> |_| DataWindow
+    Ok(TransportShape(window: window, stream_window: stream_data, receive_bytes: receive_bytes,
+        bidi: limits.streams_bidi * sessions + extra_bidi, uni: limits.streams_uni * sessions +
+        extra_uni))
+}
+
+fn transport_bytes(limits: Limits, shape: TransportShape, connections: u64) -> Option[u64] {
+    let sessions: u64 = int.widen(limits.sessions)
+    let pending_slots: u64 = int.widen(limits.pending_connects)
+    let buffered: u64 = int.widen(limits.buffered)
+    let datagrams: u64 = int.widen(limits.buffered_datagrams)
+    let header: u64 = int.widen(limits.header_bytes)
+    // A pending request can retain both its parsing buffer and its complete field section.
+    let request_bytes = bytes[Session] + 2 * request_bound(limits) + 24 + header + CAPSULE_MAX
+    // QUIC retains a tight payload copy. 65,536 covers its rounded maximum allocation.
+    let park_bytes = buffered * bytes[Parked] + datagrams * (65536 + 8 + bytes[ParkedDatagram])
+    let per_connection = shape.receive_bytes + shape.window + pending_slots * request_bytes +
+        park_bytes + bytes[Conn] + SETTINGS_MAX + 32
+    let connection_bytes = int.checked_mul(connections, per_connection)?
+    let stream_slots = limits.streams_bidi + limits.streams_uni
+    let stream_bytes = int.checked_mul(stream_slots, bytes[Owned])?
+    let session_slot = int.checked_add(request_bytes + shape.stream_window, stream_bytes)?
+    let session_bytes = int.checked_mul(sessions, session_slot)?
+    int.checked_add(connection_bytes, session_bytes)
 }
 
 fn conn_index(w: Endpoint, c: quic.ConnectionHandle) -> Option[u64] {
@@ -456,6 +566,10 @@ pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[qui
                 let i = match conn_index(w, c) {
                     Some(i) => i,
                     None => {
+                        if list.len(w.conns) >= w.connection_limit {
+                            quic.close(mut e, c, h3_wire.H3_EXCESSIVE_LOAD, b"")
+                            continue
+                        }
                         list.push(mut w.conns, new_conn(c, false))
                         list.len(w.conns) - 1
                     },

@@ -2,10 +2,10 @@ const FLOW_ERROR: u32 = 0x045d4487
 
 type Violation = DataLimit | ResetFinalSize | StreamLimit | RepeatedMaximum | PerStreamCapsule
 
-fn small_windows() -> webtransport.Limits {
+fn small_windows() -> Profile {
     let mut l = limits(1024, 4, false)
-    l.data = 8
-    l.streams_uni = 1
+    l.limits.data = 8
+    l.limits.streams_uni = 1
     l
 }
 
@@ -29,7 +29,7 @@ fn session_violation(v: Violation) {
     let l = small_windows()
     let mut server = server_side(clone(l), true)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
     let first = send_request(mut client, c, connect_good())
     let second = send_request(mut client, c, connect_good())
@@ -129,7 +129,7 @@ fn pooled_pair(mut client: Side, mut server: Side) -> (webtransport.SessionHandl
     (a, b, ah, bh)
 }
 
-fn pooled_session(take l: webtransport.Limits) {
+fn pooled_session(take l: Profile) {
     let mut server = server_side(clone(l), true)
     let mut client = client_side(take l, true)
     let (a, b, ah, bh) = pooled_pair(mut client, mut server)
@@ -367,7 +367,7 @@ fn capsule_total_law(frame: Bytes) -> Result[(), String] {
     let l = small_windows()
     let mut server = server_side(clone(l), true)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
     let first = send_request(mut client, c, connect_good())
     let second = send_request(mut client, c, connect_good())

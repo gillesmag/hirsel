@@ -45,15 +45,15 @@ fn early_stream_settings_deadline() -> Result[(), ()] {
         decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
     let invalid = result.unwrap(webtransport.read_settings(
         b"webtransport.Settings(early_expiry: Some(0))", input_limits))
-    if let Error(EarlyExpiry) = webtransport.endpoint(clone(l), invalid) {} else {
+    if let Error(EarlyExpiry) = test_endpoint(clone(l), invalid) {} else {
         fail("zero PTOs must refuse at endpoint creation")
     }
     let settings = result.unwrap(webtransport.read_settings(
         b"webtransport.Settings(early_expiry: Some(1))", input_limits))
     let mut server = server_side(clone(l), true)
-    server.wt = result.unwrap(webtransport.endpoint(clone(l), settings))
+    server.wt = result.unwrap(test_endpoint(clone(l), settings))
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
     let _ = send_request(mut client, c, connect_good())
     settle(mut client, mut server, 2)
@@ -125,12 +125,13 @@ fn read_all(mut server: Side, s: webtransport.SessionHandle, id: quic.StreamId) 
 @test
 fn buffered_streams_bounded() -> Result[(), ()] {
     let l = limits(1024, 4, false)
-    let buffered: u64 = int.widen(l.buffered)
-    let mut t = webtransport.transport(l)
+    let buffered: u64 = int.widen(l.limits.buffered)
+    let wt = result.unwrap(test_endpoint(clone(l), webtransport.default_settings()))
+    let mut t = webtransport.transport(wt)
     t.initial_max_stream_data = 256
-    let mut server = server_with_transport(clone(l), true, take t)
+    let mut server = server_with_transport(take wt, true, take t)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
     // buffered + 5 streams on session 0 before its CONNECT; stream n carries the byte n.
     let mut ids: List[quic.StreamId] = list.new()
@@ -226,7 +227,7 @@ fn session_close_resets_its_streams_only() -> Result[(), ()] {
     let l = limits(1024, 4, false)
     let mut server = server_side(clone(l), true)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
     let connect_a = send_request(mut client, c, connect_good())
     let connect_b = send_request(mut client, c, connect_good())

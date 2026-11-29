@@ -26,16 +26,21 @@ fn endpoint_config(r: Random) -> quic.EndpointConfig {
         unvalidated: 4, datagram_bytes: 65536))
 }
 
-fn limits(port: u16, origin: String) -> webtransport.Limits {
+fn admission(port: u16, origin: String) -> webtransport.Admission {
     let mut authority = string.from("127.0.0.1:")
     string.push_u64(mut authority, int.widen(port))
     let mut authorities: List[String] = list.with_capacity(1)
     let mut origins: List[String] = list.with_capacity(1)
     list.push(mut authorities, take authority)
     list.push(mut origins, string.from(origin))
-    webtransport.Limits(authorities: take authorities, origins: take origins, require_origin: true,
-        sessions: 4, sessions_per_connection: 2, pending_connects: 4, streams_bidi: 8,
-        streams_uni: 8, data: 262144, buffered: 8, buffered_datagrams: 16, header_bytes: 4096)
+    webtransport.Admission(authorities: take authorities, origins: take origins,
+        require_origin: true)
+}
+
+fn limits() -> webtransport.Limits {
+    webtransport.Limits(sessions: 4, sessions_per_connection: 2, pending_connects: 4,
+        streams_bidi: 8, streams_uni: 8, data: 262144, buffered: 8, buffered_datagrams: 16,
+        header_bytes: 4096)
 }
 
 fn hash_text(digest: Inline[u8, 32]) -> String {
@@ -128,14 +133,17 @@ pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Res
     let second: i64 = int.narrow(host.wall_ms(clock) / 1000)
     let not_before = option.unwrap(std.time.from_unix(second - 60, 0))
     let not_after = option.unwrap(std.time.from_unix(second + 86400, 0))
-    let mut wt = result.unwrap(webtransport.endpoint(limits(addr.port, origin),
-        webtransport.default_settings()))
+    let config = endpoint_config(random)
+    let transport = webtransport.TransportGrant(connections: config.limits.connections,
+        memory_bytes: 16777216)
+    let mut wt = result.unwrap(webtransport.endpoint(admission(addr.port, origin), limits(),
+        webtransport.default_settings(), transport))
     let current = result.unwrap(webtransport.browser_identity(wt, random, 1, "127.0.0.1",
         not_before, not_after))
     let next = result.unwrap(webtransport.browser_identity(wt, random, 2, "127.0.0.1", not_before,
         not_after))
-    let mut q = result.unwrap(webtransport.browser_server(mut wt, random, endpoint_config(random),
-        take current, take next))
+    let mut q = result.unwrap(webtransport.browser_server(mut wt, random, take config, take current,
+        take next))
     ready(out, addr.port, webtransport.certificate_hashes(wt))
     let mut raw: List[quic.Event] = list.new()
     let mut events: List[webtransport.Event] = list.new()

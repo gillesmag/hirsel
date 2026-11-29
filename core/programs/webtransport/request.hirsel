@@ -158,6 +158,9 @@ fn pending(conn: Conn) -> u64 {
     let mut n = 0u64
     for s in conn.sessions {
         match s.phase {
+            Reading => {
+                n += 1
+            },
             Held(_) => {
                 n += 1
             },
@@ -191,20 +194,13 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
     mut out: List[Event]) {
     let c = w.conns[i].handle
     let id = w.conns[i].sessions[k].id
-    let limit: u64 = int.widen(w.limits.pending_connects)
     if !w.conns[i].settings {
-        // draft-17 §3.1: nothing is processed before the client's SETTINGS; §5.2 bounds
-        // what is held.
-        if pending(w.conns[i]) >= limit {
-            refuse_stream(mut e, c, id, h3_wire.H3_REQUEST_REJECTED)
-            end_session(mut w, mut e, i, k, false, 0, list.new(), mut out)
-            return
-        }
+        // Draft 17 §3.1: the request is processed only after the client's SETTINGS.
         w.conns[i].sessions[k].phase = Held(take fields)
         return
     }
     let draft = w.conns[i].draft
-    let parsed = match parse_request(fields, w.limits, draft) {
+    let parsed = match parse_request(fields, w.admission, draft) {
         Ok(take p) => take p,
         Error(()) => {
             refuse_stream(mut e, c, id, h3_wire.H3_MESSAGE_ERROR)
@@ -222,13 +218,14 @@ fn request(mut w: Endpoint, mut e: quic.Endpoint, i: u64, k: u64, take fields: L
     let per: u64 = int.widen(w.limits.sessions_per_connection)
     let all: u64 = int.widen(w.limits.sessions)
     // draft-17 §5.1: without flow control a connection holds one session.
-    if (!flow(w, i) && live_here(w.conns[i]) > 0) || pending(w.conns[i]) >= limit {
+    let here = live_here(w.conns[i])
+    if !flow(w, i) && here > 0 {
         refuse_stream(mut e, c, id, h3_wire.H3_REQUEST_REJECTED)
         end_session(mut w, mut e, i, k, false, 0, list.new(), mut out)
         return
     }
     let selected = option.unwrap(draft)
-    if (flow(w, i) || selected != Draft17) && (live_here(w.conns[i]) >= per || w.live >= all) {
+    if here >= per || w.live >= all {
         refuse_with(mut w, mut e, i, k, 429, mut out)
         return
     }
@@ -580,8 +577,8 @@ fn present(x: Option[Bytes]) -> bool {
 }
 
 /// Check a request's fields; Error(()) is malformed (H3_MESSAGE_ERROR, RFC 9114 §4.1.2).
-fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]) -> Result[Parsed,
-    ()] {
+fn parse_request(fields: List[qpack.Field], admission: Admission, draft: Option[Draft]) -> Result[
+    Parsed, ()] {
     let mut method: Option[Bytes] = None
     let mut scheme: Option[Bytes] = None
     let mut authority: Option[Bytes] = None
@@ -687,17 +684,17 @@ fn parse_request(fields: List[qpack.Field], limits: Limits, draft: Option[Draft]
     }
     let authority_text = text(a)?
     let path_text = text(target)?
-    if !member(limits.authorities, authority_text) {
+    if !member(admission.authorities, authority_text) {
         return Ok(Answer(404))
     }
     match origin {
         Some(o) => {
-            if !member(limits.origins, o) {
+            if !member(admission.origins, o) {
                 return Ok(Answer(403))
             }
         },
         None => {
-            if limits.require_origin {
+            if admission.require_origin {
                 return Ok(Answer(403))
             }
         },
@@ -848,7 +845,7 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
         }
     }
     let all: u64 = int.widen(w.limits.sessions)
-    if w.live >= all {
+    if w.live >= all || w.limits.sessions_per_connection == 0 {
         return Error(Blocked)
     }
     let per: u64 = int.widen(w.limits.sessions_per_connection)
@@ -882,7 +879,10 @@ pub fn connect(mut w: Endpoint, mut e: quic.Endpoint, now: u64, to: Addr, url: S
             }
         }
     }
-    let c = match quic.connect(mut e, now, to, take host, clone(pins), None, transport(w.limits)) {
+    if list.len(w.conns) >= w.connection_limit {
+        return Error(Blocked)
+    }
+    let c = match quic.connect(mut e, now, to, take host, clone(pins), None, transport(w)) {
         Ok(c) => c,
         Error(err) => return Error(Quic(err)),
     }

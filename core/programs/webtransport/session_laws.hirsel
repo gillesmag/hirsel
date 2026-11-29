@@ -67,37 +67,50 @@ fn pins() -> List[quic.handshake.Pin] {
     take p
 }
 
-fn limits(header_bytes: u32, pending_connects: u16, require_origin: bool) -> webtransport.Limits {
+type Profile {
+    admission: webtransport.Admission,
+    limits: webtransport.Limits
+}
+
+fn limits(header_bytes: u32, pending_connects: u16, require_origin: bool) -> Profile {
     let mut authorities: List[String] = list.new()
     list.push(mut authorities, "server")
     let mut origins: List[String] = list.new()
     list.push(mut origins, "https://good.example")
-    webtransport.Limits(authorities: take authorities, origins: take origins,
-        require_origin: require_origin, sessions: 8, sessions_per_connection: 4,
-        pending_connects: pending_connects, streams_bidi: 4, streams_uni: 4, data: 65536,
-        buffered: 4, buffered_datagrams: 4, header_bytes: header_bytes)
+    Profile(admission: webtransport.Admission(authorities: take authorities, origins: take origins,
+        require_origin: require_origin), limits: webtransport.Limits(sessions: 8,
+        sessions_per_connection: 4, pending_connects: pending_connects, streams_bidi: 4,
+        streams_uni: 4, data: 65536, buffered: 4, buffered_datagrams: 4,
+        header_bytes: header_bytes))
 }
 
-fn server_side(take l: webtransport.Limits, driven: bool) -> Side {
-    let t = webtransport.transport(l)
-    server_with_transport(take l, driven, take t)
+fn test_endpoint(take p: Profile, settings: webtransport.Settings) -> Result[webtransport.Endpoint,
+    webtransport.SettingsError] {
+    let Profile(admission: take admission, limits: profile_limits) = take p
+    webtransport.endpoint(take admission, profile_limits, settings, webtransport.TransportGrant(
+        connections: 4, memory_bytes: 33554432))
 }
 
-fn server_with_transport(take l: webtransport.Limits, driven: bool, take t: quic.TransportConfig) ->
-    Side {
+fn server_side(take l: Profile, driven: bool) -> Side {
+    let wt = result.unwrap(test_endpoint(take l, webtransport.default_settings()))
+    let t = webtransport.transport(wt)
+    server_with_transport(take wt, driven, take t)
+}
+
+fn server_with_transport(take wt: webtransport.Endpoint, driven: bool,
+    take t: quic.TransportConfig) -> Side {
     let q = result.unwrap(quic.endpoint(provide.random(17), endpoint_config(), Some((identity(),
         take t))))
-    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
     Side(q: take q, wt: take wt, driven: driven, raw: list.new(), app: list.new())
 }
 
-fn client_side(take l: webtransport.Limits, driven: bool) -> Side {
+fn client_side(take l: Profile, driven: bool) -> Side {
     client_side_seed(take l, driven, 39)
 }
 
-fn client_side_seed(take l: webtransport.Limits, driven: bool, seed: u64) -> Side {
+fn client_side_seed(take l: Profile, driven: bool, seed: u64) -> Side {
     let q = result.unwrap(quic.endpoint(provide.random(seed), endpoint_config(), None))
-    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
+    let wt = result.unwrap(test_endpoint(take l, webtransport.default_settings()))
     Side(q: take q, wt: take wt, driven: driven, raw: list.new(), app: list.new())
 }
 
@@ -160,9 +173,9 @@ fn connected(events: List[quic.Event]) -> quic.ConnectionHandle {
 }
 
 /// A raw client connected to server; returns its connection handle.
-fn raw_client(mut client: Side, mut server: Side, l: webtransport.Limits) -> quic.ConnectionHandle {
+fn raw_client(mut client: Side, mut server: Side) -> quic.ConnectionHandle {
     let _ = result.unwrap(quic.connect(mut client.q, 0, SERVER_ADDR, "server", pins(), None,
-        webtransport.transport(l)))
+        webtransport.transport(client.wt)))
     settle(mut client, mut server, 1)
     connected(client.raw)
 }
@@ -289,10 +302,10 @@ fn expect(got: u64, want: u64, take what: String) {
 
 /// A raw client sends one request after its SETTINGS; returns the status answered, or the
 /// stream reset code with bit 32 set.
-fn raw_row(take l: webtransport.Limits, control: Bytes, fields: List[qpack.Field]) -> (u64, u64) {
+fn raw_row(take l: Profile, control: Bytes, fields: List[qpack.Field]) -> (u64, u64) {
     let mut server = server_side(clone(l), true)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let _ = raw_streams(mut client, c, control, false)
     settle(mut client, mut server, 2)
     let id = send_request(mut client, c, fields)
@@ -302,11 +315,144 @@ fn raw_row(take l: webtransport.Limits, control: Bytes, fields: List[qpack.Field
 }
 
 /// Every request below is refused before the application sees it.
-fn refused_row(take l: webtransport.Limits, control: Bytes, fields: List[qpack.Field], status: u64,
-    reset: u64, take what: String) {
+fn refused_row(take l: Profile, control: Bytes, fields: List[qpack.Field], status: u64, reset: u64,
+    take what: String) {
     let (got_status, rest) = raw_row(take l, control, fields)
     expect(got_status, status, clone(what))
     expect(rest, reset, take what)
+}
+
+fn explicit_endpoint_settings(control: Bytes) {
+    let envelope = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1)
+    let mut admission_fields: List[String] = list.new()
+    for setting_field in["authorities: [\"server\"]", "origins: [\"https://good.example\"]",
+        "require_origin: true"] {
+        list.push(mut admission_fields, clone(setting_field))
+    }
+    let mut resource_fields: List[String] = list.new()
+    for setting_field in["sessions: 1", "sessions_per_connection: 1", "pending_connects: 1",
+        "streams_bidi: 4", "streams_uni: 4", "data: 4096", "buffered: 1", "buffered_datagrams: 1",
+        "header_bytes: 1024"] {
+        list.push(mut resource_fields, clone(setting_field))
+    }
+    for trust in[true, false] {
+        let fields: List[String] = if trust {
+            clone(admission_fields)
+        } else {
+            clone(resource_fields)
+        }
+        for i in 0u64 .. list.len(fields) {
+            let input = settings_document(trust, fields, Some(i))
+            let missing = if trust {
+                if let Error(Missing(take name)) = webtransport.read_admission(input, envelope) {
+                    take name
+                } else {
+                    fail("missing endpoint admission setting must refuse")
+                }
+            } else {
+                if let Error(Missing(take name)) = webtransport.read_limits(input, envelope) {
+                    take name
+                } else {
+                    fail("missing endpoint limit must refuse")
+                }
+            }
+            let mut expected = string.from("place.webtransport.")
+            let end = option.unwrap(string.find(fields[i], 0, ":"))
+            string.push(mut expected, string.slice(fields[i], 0, end))
+            if missing != expected {
+                fail("omission must name the qualified setting")
+            }
+        }
+    }
+    let admission = result.unwrap(webtransport.read_admission(settings_document(true,
+        admission_fields, None), envelope))
+    let profile_limits = result.unwrap(webtransport.read_limits(settings_document(false,
+        resource_fields, None), envelope))
+    list.push(mut resource_fields, "origins: [\"anything\"]")
+    if let Error(Data(std.data.DataError(reason: Invalid(_), ..))) = webtransport.read_limits(
+        settings_document(false, resource_fields, None), envelope) {} else {
+        fail("a resource document cannot set any origin policy")
+    }
+    let settings = webtransport.default_settings()
+    let grant = webtransport.TransportGrant(connections: 1, memory_bytes: 1048576)
+    let mut invalid = profile_limits
+    invalid.streams_bidi = 1u64 << 60
+    if let Error(StreamsBidi) = webtransport.endpoint(clone(admission), invalid, settings,
+        grant) {} else {
+        fail("CONNECT and session stream allowances must fit QUIC's bidi stream count")
+    }
+    invalid = profile_limits
+    invalid.streams_uni = 1u64 << 60
+    if let Error(StreamsUni) = webtransport.endpoint(clone(admission), invalid, settings,
+        grant) {} else {
+        fail("the critical streams must also fit QUIC's uni stream count")
+    }
+    invalid = profile_limits
+    invalid.data = 1u64 << 62
+    if let Error(DataWindow) = webtransport.endpoint(clone(admission), invalid, settings,
+        grant) {} else {
+        fail("the advertised window must fit a QUIC varint")
+    }
+    invalid.data = 1u64 << 42
+    if let Error(DataWindow) = webtransport.endpoint(clone(admission), invalid, settings,
+        grant) {} else {
+        fail("the derived window must fit QUIC's u32 page index")
+    }
+    for datagrams in[true, false] {
+        invalid = profile_limits
+        if datagrams {
+            // Sixteen full datagrams consume 1 MiB before any other storage.
+            invalid.buffered_datagrams = 16
+        } else {
+            // Sixteen slots with 64 KiB of stream receive credit each already use 1 MiB.
+            invalid.sessions = 16
+        }
+        if let Error(Budget(short)) = webtransport.endpoint(clone(admission), invalid, settings,
+            grant) {
+            if short.available != 1048576 || short.requested <= 1048576 {
+                fail("capacity refusal must report the requested price and supplied grant")
+            }
+        } else {
+            fail("the endpoint opened with unfunded sessions or parked datagrams")
+        }
+    }
+    let wt = result.unwrap(webtransport.endpoint(take admission, profile_limits, settings, grant))
+    let transport = webtransport.transport(wt)
+    let mut server = server_with_transport(take wt, true, take transport)
+    let mut client = client_side(limits(1024, 4, false), false)
+    let c = raw_client(mut client, mut server)
+    let _ = raw_streams(mut client, c, control, false)
+    let mut section: Bytes = list.new()
+    qpack.encode_section(connect_fields(b"webtransport-h3", Some(b"server"), Some(
+        b"https://good.example")), mut section)
+    let mut prefix: Bytes = list.new()
+    h3_wire.write_head(h3_wire.FRAME_HEADERS, list.len(section), mut prefix)
+    let first = result.unwrap(quic.open(mut client.q, c, true))
+    write_all(mut client, c, first, prefix, false)
+    settle(mut client, mut server, 2)
+    let second = send_request(mut client, c, connect_good())
+    settle(mut client, mut server, 3)
+    expect(reset_code(client.raw, second), 0x10b, "a partial header uses the only pending slot")
+    write_all(mut client, c, first, section, false)
+    settle(mut client, mut server, 4)
+    expect(requested(server.app), 1, "the owner's explicit origin and authority reach admission")
+}
+
+fn settings_document(trust: bool, fields: List[String], skip: Option[u64]) -> Bytes {
+    let mut input = string.from(if trust {
+        "webtransport.Admission("
+    } else {
+        "webtransport.Limits("
+    })
+    for i in 0u64 .. list.len(fields) {
+        if skip != Some(i) {
+            string.push(mut input, fields[i])
+            string.push(mut input, ",")
+        }
+    }
+    string.push(mut input, ")")
+    string.into_bytes(take input)
 }
 
 /// bug: a CONNECT the package must refuse reaches the application, or a refusal carries the
@@ -317,7 +463,13 @@ fn refused_row(take l: webtransport.Limits, control: Bytes, fields: List[qpack.F
 @test
 fn refusals() -> Result[(), ()] {
     let control = hex_text(CLIENT_CONTROL)
+    explicit_endpoint_settings(control)
     let good = Some(b"https://good.example")
+    let mut disabled = limits(1024, 4, false)
+    disabled.limits.sessions = 0
+    disabled.limits.sessions_per_connection = 0
+    refused_row(take disabled, control, connect_fields(b"webtransport-h3", Some(b"server"), good),
+        429, 0, "zero endpoint sessions also refuses draft-17 without flow control")
     // Well-formed: the application is asked, and Accept reaches the Hirsel client as Ready.
     {
         let mut server = server_side(limits(1024, 4, false), true)
@@ -374,7 +526,7 @@ fn refusals() -> Result[(), ()] {
         let l = limits(1024, 4, false)
         let mut server = server_side(clone(l), true)
         let mut client = client_side(clone(l), false)
-        let c = raw_client(mut client, mut server, l)
+        let c = raw_client(mut client, mut server)
         let _ = raw_streams(mut client, c, control, false)
         let mut fields = connect_good()
         list.push(mut fields, field(b"wt-available-protocols",
@@ -517,7 +669,7 @@ fn refusals() -> Result[(), ()] {
         let l = limits(1024, 4, false)
         let mut server = server_side(clone(l), true)
         let mut client = client_side(clone(l), false)
-        let c = raw_client(mut client, mut server, l)
+        let c = raw_client(mut client, mut server)
         let _ = raw_streams(mut client, c, control, false)
         let first = send_request(mut client, c, connect_fields(b"webtransport-h3", Some(b"server"),
             good))
@@ -535,13 +687,13 @@ fn refusals() -> Result[(), ()] {
     for local_cap in[true, false] {
         let mut l = limits(1024, 4, false)
         if local_cap {
-            l.sessions_per_connection = 1
+            l.limits.sessions_per_connection = 1
         } else {
-            l.sessions = 1
+            l.limits.sessions = 1
         }
         let mut server = server_side(clone(l), true)
         let mut client = client_side(clone(l), false)
-        let c = raw_client(mut client, mut server, l)
+        let c = raw_client(mut client, mut server)
         let _ = raw_streams(mut client, c, hex_text(CLIENT_CONTROL_FLOW), false)
         let _ = send_request(mut client, c, connect_good())
         settle(mut client, mut server, 2)
@@ -555,7 +707,7 @@ fn refusals() -> Result[(), ()] {
         let l = limits(1024, 2, false)
         let mut server = server_side(clone(l), true)
         let mut client = client_side(clone(l), false)
-        let c = raw_client(mut client, mut server, l)
+        let c = raw_client(mut client, mut server)
         let mut ids: List[quic.StreamId] = list.new()
         for _ in 0u64 .. 3 {
             list.push(mut ids, send_request(mut client, c, connect_fields(b"webtransport-h3", Some(
@@ -574,7 +726,7 @@ fn refusals() -> Result[(), ()] {
         let l = limits(1024, 4, false)
         let mut server = server_side(clone(l), true)
         let mut client = client_side(clone(l), false)
-        let c = raw_client(mut client, mut server, l)
+        let c = raw_client(mut client, mut server)
         let _ = raw_streams(mut client, c, control, true)
         settle(mut client, mut server, 2)
         expect(closed_code(client.raw), 0x104, "a closed control stream")

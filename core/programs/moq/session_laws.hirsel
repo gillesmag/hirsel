@@ -50,14 +50,18 @@ fn moq_limits() -> moq.Limits {
         duplicate: moq.DEFAULT_DUPLICATES)
 }
 
-fn wt_limits() -> webtransport.Limits {
+fn wt_endpoint() -> webtransport.Endpoint {
     let mut auths: List[String] = list.new()
     list.push(mut auths, "server")
     let mut origins: List[String] = list.new()
     list.push(mut origins, "https://good.example")
-    webtransport.Limits(authorities: take auths, origins: take origins, require_origin: false,
-        sessions: 8, sessions_per_connection: 4, pending_connects: 4, streams_bidi: 16,
-        streams_uni: 32, data: 131072, buffered: 8, buffered_datagrams: 8, header_bytes: 4096)
+    let admission = webtransport.Admission(authorities: take auths, origins: take origins,
+        require_origin: false)
+    let limits = webtransport.Limits(sessions: 8, sessions_per_connection: 4, pending_connects: 4,
+        streams_bidi: 16, streams_uni: 32, data: 131072, buffered: 8, buffered_datagrams: 8,
+        header_bytes: 4096)
+    result.unwrap(webtransport.endpoint(take admission, limits, webtransport.default_settings(),
+        webtransport.TransportGrant(connections: 16, memory_bytes: 33554432)))
 }
 
 type Peer {
@@ -97,19 +101,17 @@ fn native_client(seed: u64) -> Peer {
 }
 
 fn wt_server(seed: u64) -> Peer {
-    let l = wt_limits()
-    let t = webtransport.transport(l)
+    let wt = wt_endpoint()
+    let t = webtransport.transport(wt)
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), Some((
         moq_identity(), take t))))
-    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
     Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }
 
 fn wt_client(seed: u64) -> Peer {
-    let l = wt_limits()
+    let wt = wt_endpoint()
     let q = result.unwrap(quic.endpoint(provide.random(seed), moq_endpoint_config(), None))
-    let wt = result.unwrap(webtransport.endpoint(take l, webtransport.default_settings()))
     Peer(io: moq.mixed_driver(take q, Some(take wt), 32), sess: None, pooled: None,
         pooled_events: list.new(), events: list.new(), raw: list.new(), wt_events: list.new())
 }

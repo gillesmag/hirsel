@@ -43,6 +43,7 @@ type OwedRetire {
 
 type Cids {
     limit: u64,
+    retire_limit: u64,
     exhausted: bool,
     issued: List[IssuedCid],
     next_seq: u64,
@@ -54,8 +55,9 @@ type Cids {
 }
 
 fn no_cids() -> Cids {
-    Cids(limit: 0, exhausted: false, issued: list.new(), next_seq: 0, released: list.new(),
-        peer: list.new(), peer_seq: 0, retire_prior: 0, retire_out: list.new())
+    Cids(limit: 0, retire_limit: 0, exhausted: false, issued: list.new(), next_seq: 0,
+        released: list.new(), peer: list.new(), peer_seq: 0, retire_prior: 0,
+        retire_out: list.new())
 }
 
 /// Seq 0, the CID the handshake used, issued with the connection.
@@ -187,7 +189,7 @@ fn owe_retire(mut cids: Cids, seq: u64) -> Result[(), ConnectionFailure] {
             return Ok(())
         }
     }
-    if list.len(cids.retire_out) >= 2 * cids.limit {
+    if list.len(cids.retire_out) >= cids.retire_limit {
         return Error(Wire(0x09, 0x18))
     }
     list.push(mut cids.retire_out, OwedRetire(seq: seq, pending: true))

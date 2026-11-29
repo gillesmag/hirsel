@@ -40,10 +40,12 @@ Server push and PRIORITY_UPDATE are outside the profile. A PUSH_PROMISE is `H3_F
 ```hirsel signatures webtransport/webtransport
 pub opaque type Endpoint
 pub type SessionHandle: key = SessionHandle(conn: quic.ConnectionHandle, id: quic.StreamId)
-pub type Limits {
+pub type Admission {
     authorities: List[String],
     origins: List[String],
     require_origin: bool,
+}
+pub type Limits {
     sessions: u16,
     sessions_per_connection: u16,
     pending_connects: u16,
@@ -52,13 +54,18 @@ pub type Limits {
     data: u64,
     buffered: u16,
     buffered_datagrams: u16,
-    header_bytes: u32
+    header_bytes: u32,
 }
 pub type Settings {
     early_expiry: Option[u8],
     cert_rotate: Option[u32],
 }
-pub type SettingsError = EarlyExpiry | CertRotate
+pub type SettingsError: cross = EarlyExpiry | CertRotate | StreamsBidi | StreamsUni | DataWindow | Budget(Capacity)
+pub type ReadError = Missing(String) | Data(std.data.DataError)
+pub type TransportGrant {
+    connections: u32,
+    memory_bytes: u64,
+}
 pub type Request {
     authority: String,
     path: String,
@@ -73,8 +80,10 @@ pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 
 pub fn default_settings() -> Settings
 pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.DataError]
-pub fn endpoint(take limits: Limits, settings: Settings) -> Result[Endpoint, SettingsError]
-pub fn transport(limits: Limits) -> quic.TransportConfig
+pub fn read_admission(input: Bytes, envelope: std.data.Limits) -> Result[Admission, ReadError]
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, ReadError]
+pub fn endpoint(take admission: Admission, limits: Limits, settings: Settings, grant: TransportGrant) -> Result[Endpoint, SettingsError]
+pub fn transport(w: Endpoint) -> quic.TransportConfig
 pub fn receive(mut w: Endpoint, mut e: quic.Endpoint, now: u64, events: List[quic.Event], mut out: List[Event])
 pub fn poll(mut w: Endpoint, mut e: quic.Endpoint, now: u64, mut out: List[Event]) -> Option[u64]
 pub fn answer(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, take v: Verdict) -> Result[(), WtError]
@@ -104,8 +113,16 @@ pub fn certificate_hashes(w: Endpoint) -> List[quic.handshake.Pin]
 
 One `Endpoint` serves both roles over one `quic.Endpoint`. A `SessionHandle` identifies the
 connection and its CONNECT stream for the endpoint's lifetime. The pair is never reused.
-`transport(limits)` supplies the WT-1 transport configuration with stream credit for the
-control and QPACK streams, CONNECT streams and each session's data streams.
+At open, the endpoint owner supplies an explicit `Admission`, independent of the
+resource profile in `Limits`. The owner can read these through `read_admission` and
+`read_limits`. Each omitted field refuses with `Missing` naming the qualified setting.
+`endpoint` checks the derived QUIC stream counts and receive window before publishing
+the endpoint. It prices the QUIC receive and send windows, the pending CONNECT headers
+and parked input per granted connection, and the advertised session slots against the
+owner's transport allowance. An overflowing or unaffordable price returns `Budget`.
+The endpoint caps the number of connections it manages at the granted count.
+`transport(w)` supplies the checked WT-1 transport configuration with stream credit
+for the control and QPACK streams, CONNECT streams and each session's data streams.
 
 `connect` returns a pending handle. It reuses an eligible connection with the same destination
 address, authority and pin list, or starts a pinned connection (QUIC-3). The client receives
@@ -137,16 +154,22 @@ input under WT-4 and returns the next deadline for the QUIC driver's wait.
 
 ## WT-3: Session establishment
 
-1. The server holds decoded requests until the peer's SETTINGS arrive. At most
-   `pending_connects` CONNECTs per connection can await SETTINGS or an application verdict.
-   It resets excess requests with `H3_REQUEST_REJECTED`. RFC 9114 §6.2.1 and RFC 9204 §4.2
+1. The server holds decoded requests until the peer's SETTINGS arrive.
+   [`place.webtransport.pending_connects`](../operator-settings.md#place-webtransport-pending-connects)
+   bounds requests per connection from the start of header buffering through the application
+   verdict. The server resets excess requests with `H3_REQUEST_REJECTED`.
+   RFC 9114 §6.2.1 and RFC 9204 §4.2
    govern closure of the control and QPACK streams.
 2. The client sends the extended CONNECT of draft 17 §3.2 with the token selected by WT-1.
    It may open streams and send datagrams after sending CONNECT while awaiting the response.
-3. The server answers an authority outside `authorities` with `404`. An Origin outside
-   `origins` receives `403`. If `require_origin` is set, a missing Origin also receives
-   `403`, covering non-browser clients as well. Only an admitted request reaches the
-   application as `Requested`.
+3. At admission, the server answers an authority outside
+   [`place.webtransport.authorities`](../operator-settings.md#place-webtransport-authorities)
+   with `404`. An Origin outside
+   [`place.webtransport.origins`](../operator-settings.md#place-webtransport-origins)
+   receives `403`. If
+   [`place.webtransport.require_origin`](../operator-settings.md#place-webtransport-require-origin)
+   is set, a missing Origin also receives `403`, covering non-browser clients as well.
+   Only an admitted request reaches the application as `Requested`.
 4. The application calls `answer` once. `Accept` sends `200` with any selected protocol from
    the client's offer, using draft 17 §3.3. The server emits `Ready` with that selection before
    delivering buffered streams or datagrams. Until acceptance it reads nothing beyond the
@@ -179,7 +202,9 @@ An invalid session ID on a stream is a connection error (`H3_ID_ERROR`). A strea
 for a closed session receives `WT_SESSION_GONE`.
 
 Draft 17 §4.6 leaves the choice of which input to discard to the endpoint. Per connection,
-`buffered` limits pending streams and `buffered_datagrams` limits pending datagrams.
+[`place.webtransport.buffered`](../operator-settings.md#place-webtransport-buffered) limits pending streams
+and [`place.webtransport.buffered_datagrams`](../operator-settings.md#place-webtransport-buffered-datagrams)
+limits pending datagrams.
 At capacity the endpoint resets the newest stream with `WT_BUFFERED_STREAM_REJECTED`
 or drops the newest datagram. Pending input expires after the configured number of QUIC PTOs
 ([`place.webtransport.early_expiry`](../operator-settings.md#place-webtransport-early-expiry)).
@@ -204,10 +229,15 @@ a concurrent second CONNECT and the server resets one with `H3_REQUEST_REJECTED`
 Browser profiles use QUIC credit only and allow one session per connection within
 `sessions_per_connection` and `sessions`.
 
-With session flow control, `sessions_per_connection` limits simultaneous sessions on a
-connection and `sessions` limits them across the endpoint. The server answers a CONNECT
-past either limit with `429`. Both endpoints advertise `streams_uni`, `streams_bidi` and
-`data` as the initial session windows (draft 17 §§5.3–5.5).
+[`place.webtransport.sessions_per_connection`](../operator-settings.md#place-webtransport-sessions-per-connection)
+limits simultaneous sessions on a connection and
+[`place.webtransport.sessions`](../operator-settings.md#place-webtransport-sessions)
+limits them across the endpoint. The server answers a CONNECT past either limit with `429`
+subject to the draft 17 single-session restriction above. Both endpoints advertise
+[`place.webtransport.streams_uni`](../operator-settings.md#place-webtransport-streams-uni),
+[`place.webtransport.streams_bidi`](../operator-settings.md#place-webtransport-streams-bidi) and
+[`place.webtransport.data`](../operator-settings.md#place-webtransport-data) as the initial
+session windows (draft 17 §§5.3–5.5).
 
 Charge each stream's highest received body offset, including the final size on reset and
 excluding its header. A data or stream overrun closes the affected session immediately with
@@ -227,7 +257,8 @@ In this profile, an insert or a positive capacity instruction on the encoder str
 `QPACK_ENCODER_STREAM_ERROR`. A dynamic field reference or a nonzero Required Insert Count
 is `QPACK_DECOMPRESSION_FAILED` (RFC 9204 §§3.2, 4.3, 4.5 and 6).
 
-`header_bytes` is the advertised SETTINGS_MAX_FIELD_SECTION_SIZE. The decoder stops at the
+[`place.webtransport.header_bytes`](../operator-settings.md#place-webtransport-header-bytes)
+sets the advertised SETTINGS_MAX_FIELD_SECTION_SIZE. The decoder stops at the
 decoded limit. RFC 9114 §4.2.2 permits refusing oversized sections. Hirsel treats the
 message as malformed and resets the stream with `H3_MESSAGE_ERROR`.
 A HEADERS payload longer than the **encoded header bound** receives the same reset without

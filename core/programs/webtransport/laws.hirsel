@@ -112,7 +112,7 @@ fn codepoints_match_draft() -> Result[(), ()] {
     let l = limits(1024, 4, false)
     let mut server = server_side(clone(l), true)
     let mut client = client_side(clone(l), false)
-    let c = raw_client(mut client, mut server, l)
+    let c = raw_client(mut client, mut server)
     let mut control: Bytes = list.with_capacity(128)
     let id: quic.StreamId = StreamId(3)
     let _ = result.unwrap(quic.read(mut client.q, c, id, mut control))

@@ -57,13 +57,13 @@ fn old_only(both: List[quic.handshake.Pin]) -> List[quic.handshake.Pin] {
 fn certificate_rotation_accepts_either() -> Result[(), ()] {
     let l = limits(1024, 4, false)
     for age in[0u32, 14u32 * 86400u32] {
-        if let Error(CertRotate) = webtransport.endpoint(clone(l), webtransport.Settings(
-            early_expiry: None, cert_rotate: Some(age))) {} else {
+        if let Error(CertRotate) = test_endpoint(clone(l), webtransport.Settings(early_expiry: None,
+            cert_rotate: Some(age))) {} else {
             fail("an invalid rotation age must refuse at endpoint creation")
         }
     }
-    let mut wt = result.unwrap(webtransport.endpoint(take l, webtransport.Settings(
-        early_expiry: None, cert_rotate: Some(12u32 * 86400u32))))
+    let mut wt = result.unwrap(test_endpoint(take l, webtransport.Settings(early_expiry: None,
+        cert_rotate: Some(12u32 * 86400u32))))
     if let Error(Lifetime) = certificate(wt, 101, 15) {
         ()
     } else {

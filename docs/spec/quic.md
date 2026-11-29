@@ -176,6 +176,7 @@ pub fn set_identity(mut e: Endpoint, take id: handshake.Identity)
 pub fn set_client_pins(mut e: Endpoint, take pins: Option[List[handshake.Pin]])
 pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin]
 pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams]
+pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError]
 pub fn pto_ns(e: Endpoint, id: ConnectionHandle) -> u64
 ```
 
@@ -359,8 +360,10 @@ CIDs nor multipath. The client's
 first Initial uses a separately drawn eight-byte destination CID (RFC 9000 §7.2).
 [`place.quic.active_cids`](../operator-settings.md#place-quic-active-cids) sets both the
 advertised limit and the local issuance target. Each end issues up to the smaller of
-its target and the peer's limit after handshake confirmation. Retirements owed to the
-peer occupy at most twice the local limit, including frames awaiting acknowledgement.
+its target and the peer's limit after handshake confirmation. The closed retirement
+allowance is twice the validated local limit, as recommended by RFC 9000 §5.1.2.
+Connection admission reserves that many owed-retirement records. A record keeps its
+slot until acknowledgement, including while the frame is outstanding or needs retransmission.
 
 Endpoint open reserves `connections × active_cids` routes and the listener reserves
 one Initial route per unvalidated slot. Route keys and retained NEW_CONNECTION_ID

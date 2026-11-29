@@ -78,7 +78,7 @@ pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConf
         return Error(State)
     }
     let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = take current
-    let server = match quic.endpoint(r, take config, Some((take identity, transport(w.limits)))) {
+    let server = match quic.endpoint(r, take config, Some((take identity, transport(w)))) {
         Ok(take q) => take q,
         Error(err) => return Error(Quic(err)),
     }

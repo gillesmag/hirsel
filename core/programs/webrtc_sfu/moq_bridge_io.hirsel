@@ -25,7 +25,7 @@ pub type BridgeLink: cross {
 }
 
 pub type StartError: cross = Config | Bind(NetError) | Capacity(Capacity) | Quic(quic.QuicError)
-    | Router(router.RouterError) | Spawn
+    | WebTransport(webtransport.SettingsError) | Router(router.RouterError) | Spawn
 
 pub type Running {
     doors: units.Doors,
@@ -70,14 +70,6 @@ pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueu
 }
 
 pub fn listener_valid(l: BridgeLink, index: u16, queues: units.MediaQueues) -> bool {
-    if let Some(_) = l.web_origin {
-        let window = order.max(l.moq.max_buffered, 65536)
-        let overhead: u64 = 4u64 * int.widen(l.moq.control_bytes) + 65536u64
-        let per: u64 = int.widen(order.max(l.links, 1))
-        if window > (0x3fffffffffffffffu64 - overhead) / per {
-            return false
-        }
-    }
     l.config.unit == index && l.config.window > 0 && l.config.window <= 32768 &&
         l.config.max_frame_bytes != 0 && l.config.max_frame_bytes <= l.moq.object_bytes &&
         l.links != 0 && l.transport_bytes != 0 && l.endpoint.max_mtu <= queues.datagram_bytes
@@ -121,7 +113,8 @@ fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueue
     plane: units.Plane, total: u16) -> Result[Bound, StartError] waits {
     let BridgeLink(bind: at, config: cfg, endpoint: take ep, certificate: take leaf,
         key: take signing_key, algorithm: alg, web_origin: take web_origin, moq: limits,
-        links: links, authority: take authority, path: take path, transport_bytes: _) = take l
+        links: links, authority: take authority, path: take path,
+        transport_bytes: transport_bytes) = take l
     let Some(options) = units.udp_options(q.socket_slots, q.datagram_bytes) else {
         return Error(Config)
     }
@@ -135,16 +128,19 @@ fn bind(take l: BridgeLink, n: Net, clock: Clock, r: Random, q: units.MediaQueue
             list.push(mut origins, take origin)
             let mut authorities: List[String] = list.with_capacity(1)
             list.push(mut authorities, clone(authority))
-            let web_limits = webtransport.Limits(authorities: take authorities,
-                origins: take origins, require_origin: true, sessions: links,
-                sessions_per_connection: links, pending_connects: links, streams_bidi: int.widen(
-                limits.requests), streams_uni: int.widen(limits.requests),
-                data: limits.max_buffered, buffered: limits.max_early_streams,
-                buffered_datagrams: limits.max_early_streams, header_bytes: limits.control_bytes)
-            let mut t = webtransport.transport(web_limits)
+            let admission = webtransport.Admission(authorities: take authorities,
+                origins: take origins, require_origin: true)
+            let web_limits = webtransport.Limits(sessions: links, sessions_per_connection: links,
+                pending_connects: links, streams_bidi: int.widen(limits.requests),
+                streams_uni: int.widen(limits.requests), data: limits.max_buffered,
+                buffered: limits.max_early_streams, buffered_datagrams: limits.max_early_streams,
+                header_bytes: limits.control_bytes)
+            let grant = webtransport.TransportGrant(connections: ep.limits.connections,
+                memory_bytes: transport_bytes)
+            let wt = webtransport.endpoint(take admission, web_limits,
+                webtransport.default_settings(), grant) ?=> |e| WebTransport(e)
+            let mut t = webtransport.transport(wt)
             list.push(mut t.alpn, moq.ALPN)
-            let wt = webtransport.endpoint(take web_limits,
-                webtransport.default_settings()) ?=> |_| Config
             (Some(take wt), take t)
         },
         None => (None, moq.transport_config(limits)),
