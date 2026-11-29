@@ -14,14 +14,14 @@ fn stream_janitor_sid_b() -> HostStreamId {
 fn stream_janitor_plan(sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl_s: u64) ->
     StreamPlan {
     let mut limits = stream_limits()
-    limits.max_slots = max_slots
-    limits.max_pins = max_pins
-    limits.hold_ms = JANITOR_HOLD_MS
-    limits.idle_poll_ms = JANITOR_IDLE_MS
-    limits.pin_ttl_s = pin_ttl_s
-    limits.index_every = 1
-    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: 0,
-        max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
+    limits.max_slots = Some(max_slots)
+    limits.max_pins = Some(max_pins)
+    limits.hold_ms = Some(JANITOR_HOLD_MS)
+    limits.idle_poll_ms = Some(JANITOR_IDLE_MS)
+    limits.pin_ttl_s = Some(pin_ttl_s)
+    limits.index_every = Some(1)
+    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: Some(
+        0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
 fn stream_janitor_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, sid: HostStreamId,
@@ -29,8 +29,8 @@ fn stream_janitor_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, sid:
     let plan = stream_janitor_plan(sid, max_slots, max_pins, pin_ttl_s)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", JANITOR_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
-        r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, JANITOR_OP_MS)?,
+        s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 fn stream_janitor_options(create: bool) -> OpenPlan {
@@ -394,11 +394,11 @@ fn stream_l90c_paused_superseded(c: Clock, r: Random, tasks: Tasks) -> Result[()
 fn stream_l90c_paused_superseded_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut plan_a = stream_janitor_plan(stream_law_sid(), 4, 8, 86400)
-    plan_a.limits.index_every = 512
+    plan_a.stream.index_every = Some(512)
     let client_a = stream_service_client(s, tasks, 81, "", "us-east-1")?
     let mut svc_a = journal_service(tasks, object_authority(take client_a, "bucket", JANITOR_OP_MS),
-        plan_a, stream_service_budget(plan_a), s.time, r) ?=> |Refusal(error: take problem,
-        ..)| take problem
+        plan_a, stream_service_bytes(plan_a, JANITOR_OP_MS)?, s.time, r) ?=> |Refusal(
+        error: take problem, ..)| take problem
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?
     stream_gc_make_place(s, tasks, r, 83, string.from("p1/"))?
     let mut a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 84, string.from("p1/"))? // batch 1

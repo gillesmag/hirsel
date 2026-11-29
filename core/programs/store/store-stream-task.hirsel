@@ -216,7 +216,8 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
             return Ok(true)
         }
         if s.plan.batching.max_wait_ms != 0 {
-            std.clock.sleep_ns(s.clock, int.saturating_mul(s.plan.batching.max_wait_ms, 1000000))
+            host.sleep_until(s.clock, std.clock.deadline_after_ms(host.mono_ns(s.clock),
+                s.plan.batching.max_wait_ms))
             stream_drain_rings(s)
             stream_gather(mut s, mut batch)?
         }
@@ -576,7 +577,8 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
                 }
             },
         }
-        std.clock.sleep_ns(s.clock, int.saturating_mul(s.plan.limits.idle_poll_ms, 1000000))
+        host.sleep_until(s.clock, std.clock.deadline_after_ms(host.mono_ns(s.clock),
+            s.plan.limits.idle_poll_ms))
         outcome = stream_decide_pending(mut s.lane, mut s.client, std.object.deadline_after_ms(
             s.client, s.op_ms))
     }

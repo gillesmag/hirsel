@@ -1,8 +1,8 @@
 hirsel.laws 1
 platform@1/launcher/session_vectors src=772b3f85a07e30fd sig=c48956ceb7ad3f6a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 platform@1/local_laws/test_bucket_fetch_need src=b9df2541c9a7de38 sig=0ffe313244b8974e run=f8edcacf92eec475 bug=- oracle=- rows=pending
-platform@1/local_laws/test_local_bucket_standalone src=96a282f2639f5f82 sig=49b940652173b5e9 run=8cdf9ce3686b75bc bug=- oracle=- rows=pending
-platform@1/local_laws/test_local_bucket_streamed src=65d1a25af5a148ba sig=49b940652173b5e9 run=8cdf9ce3686b75bc bug=- oracle=- rows=pending
+platform@1/local_laws/test_local_bucket_standalone src=b6565993cf041b8d sig=f034c199743affac run=8cdf9ce3686b75bc bug=- oracle=- rows=pending
+platform@1/local_laws/test_local_bucket_streamed src=235ea2089063ca04 sig=f034c199743affac run=8cdf9ce3686b75bc bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_creates_to_max_places src=db8b4d7c19735017 sig=63a7cd8af45d3a2c run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_genesis_recovers src=252a76f2971cbc72 sig=caa79dcb5907583c run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_idle_unload src=814bafb8305e0e40 sig=17e0a7ddc3f45074 run=e81300d3a4e5f718 bug=- oracle=- rows=pending
@@ -12,7 +12,7 @@ platform@1/local_laws/test_local_route_during_unload src=2097d54764314061 sig=a8
 platform@1/local_laws/test_local_small_place_budget src=37f2003c6b854d1f sig=af7f02c601dcf556 run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_stale_dial src=ea1a7ca15e9338a9 sig=c22bb1583e4ad536 run=e81300d3a4e5f718 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_start_full src=833569e9a9f90d99 sig=d0495015ef2196bf run=e81300d3a4e5f718 bug=- oracle=- rows=pending
-platform@1/local_laws/test_local_units_run_together src=90b7bddc066c3110 sig=4b7b28219f60dcbd run=187babd0c26a7c43 bug=- oracle=- rows=pending
+platform@1/local_laws/test_local_units_run_together src=f71ae801ab601f7e sig=f64294c143559de5 run=187babd0c26a7c43 bug=- oracle=- rows=pending
 platform@1/local_laws/test_local_workdir_held_once src=1e89b50c13f9f4a7 sig=d089595a85301c40 run=15d0e5c89dad2cca bug=- oracle=- rows=pending
 platform@1/local_laws/test_platform_serve_budgets src=83ef757183c7eeb5 sig=2af6d4e12e3f76cb run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 platform@1/operator/operator_vectors src=e2b8188eb3965b7a sig=e49f4de932b3f368 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending

@@ -16,13 +16,13 @@ fn df_sid_b() -> HostStreamId {
 
 fn df_plan(sid: HostStreamId, max_slots: u32, max_wait_ms: u64, op_ms: u64) -> StreamPlan {
     let mut limits = stream_limits()
-    limits.max_slots = max_slots
-    limits.max_pins = 64
-    limits.hold_ms = order.max(DF_HOLD_MS, 4 * op_ms)
-    limits.idle_poll_ms = DF_IDLE_MS
-    limits.index_every = 512
-    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms,
-        max_batch_bytes: FRAME_LIMIT + 4096), limits)
+    limits.max_slots = Some(max_slots)
+    limits.max_pins = Some(64)
+    limits.hold_ms = Some(order.max(DF_HOLD_MS, 4 * op_ms))
+    limits.idle_poll_ms = Some(DF_IDLE_MS)
+    limits.index_every = Some(512)
+    StreamPlan(sid, prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(max_wait_ms: Some(
+        max_wait_ms), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
 fn df_client_host(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, host_name: String,
@@ -48,7 +48,7 @@ fn df_start_service_host(s: BucketSim, tasks: Tasks, r: Random, host_name: Strin
     let plan = df_plan(sid, max_slots, max_wait_ms, op_ms)
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, "", 2)?
     let authority = object_authority(take client, "bucket", op_ms)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
+    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, op_ms)?, s.time,
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 

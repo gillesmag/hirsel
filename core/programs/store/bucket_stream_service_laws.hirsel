@@ -4,22 +4,19 @@
 // The stream root of these laws, under a service client with prefix "".
 const STREAM_SERVICE_ROOT: String = "streams"
 
-fn stream_limits() -> StreamLimits {
-    StreamLimits(max_slots: 512, max_pins: 4096, hold_ms: 2000, idle_poll_ms: 1000,
-        index_every: 512, pin_ttl_s: 86400, slot_bytes: 65536)
+fn stream_limits() -> StreamSettings {
+    StreamSettings(max_slots: Some(512), max_pins: Some(4096), hold_ms: Some(2000),
+        idle_poll_ms: Some(1000), index_every: Some(512), pin_ttl_s: Some(86400), slot_bytes: Some(
+        65536))
 }
 
 fn stream_service_plan(max_slots: u32) -> StreamPlan {
     let mut limits = stream_limits()
-    limits.max_slots = max_slots
+    limits.max_slots = Some(max_slots)
     // BUCKET_LAW_OP_MS is 30 s, so hold_ms is its floor, 4 x 30 s.
-    limits.hold_ms = 120000
+    limits.hold_ms = Some(120000)
     StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
-        max_wait_ms: 0, max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
-}
-
-fn stream_service_budget(plan: StreamPlan) -> u64 {
-    stream_service_bytes(plan)
+        max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
 fn stream_service_client(s: BucketSim, tasks: Tasks, seed: u64, key_prefix: String, zone: String) ->
@@ -50,8 +47,8 @@ fn stream_service_start(s: BucketSim, tasks: Tasks, c: Clock, r: Random, plan: S
     Result[JournalService, Error] waits {
     let client = stream_service_client(s, tasks, 81, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
-        r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, BUCKET_LAW_OP_MS)?,
+        s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 fn stream_service_marker(s: BucketSim, tasks: Tasks, take key: String) -> Result[(), Error] waits {
@@ -136,7 +133,7 @@ fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(
     let s = bucket_law_sim(tasks, c, 83, None, list.new())
     let mut plan = stream_service_plan(4)
     // One row: 104 bytes for HEADER and INDEX, 68 for the row, 48 for FOOTER.
-    plan.batching.max_batch_bytes = small_place_limits().frame + 104 + 68 + 48
+    plan.batching.max_batch_bytes = Some(small_place_limits().frame + 104 + 68 + 48)
     let outcome = stream_service_genesis_run(s, tasks, c, r, plan, 2)
     let report = bucket_law_report(take s)
     outcome?
@@ -228,6 +225,7 @@ fn stream_service_same_refusal(take got: Error, take want: Error) -> bool {
     match (take got, take want) {
         (Stream(Bound(a)), Stream(Bound(b))) => stream_field_code(a) == stream_field_code(b),
         (Limit(Name), Limit(Name)) => true,
+        (Missing(a), Missing(b)) => a == b,
         _ => false,
     }
 }
@@ -241,6 +239,8 @@ fn stream_field_code(f: StreamField) -> u64 {
         IdlePollMs => 5,
         IndexEvery => 6,
         SlotBytes => 8,
+        MaxWaitMs => 9,
+        PinTtlS => 10,
     }
 }
 
@@ -251,35 +251,50 @@ fn stream_field_code(f: StreamField) -> u64 {
 fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let s = bucket_law_sim(tasks, c, 89, None, list.new())
     let good = stream_service_plan(4)
-    let fits = stream_service_budget(good)
+    let fits = stream_service_bytes(good, BUCKET_LAW_OP_MS)?
     let mut cases: List[(StreamPlan, u64, Error)] = list.new()
     let mut low_batch: StreamPlan = clone(good)
     // A minimum-sized Place has one 4,096-byte value and 65,616 bytes of frame room.
-    low_batch.batching.max_batch_bytes = 4096 + 65616 + 219
+    low_batch.batching.max_batch_bytes = Some(4096 + 65616 + 219)
     list.push(mut cases, (take low_batch, fits, Stream(Bound(MaxBatchBytes))))
     let mut high_batch: StreamPlan = clone(good)
-    high_batch.batching.max_batch_bytes = 4294967297
+    high_batch.batching.max_batch_bytes = Some(4294967297)
     list.push(mut cases, (take high_batch, fits, Stream(Bound(MaxBatchBytes))))
     list.push(mut cases, (stream_service_plan(0), fits, Stream(Bound(MaxSlots))))
     list.push(mut cases, (stream_service_plan(10699), fits, Stream(Bound(MaxSlots))))
     let mut hold: StreamPlan = clone(good)
-    hold.limits.hold_ms = 119999
+    hold.stream.hold_ms = Some(119999)
     list.push(mut cases, (take hold, fits, Stream(Bound(HoldMs))))
     let mut idle: StreamPlan = clone(good)
-    idle.limits.idle_poll_ms = 0
+    idle.stream.idle_poll_ms = Some(0)
     list.push(mut cases, (take idle, fits, Stream(Bound(IdlePollMs))))
     let mut idle_high: StreamPlan = clone(good)
-    idle_high.limits.idle_poll_ms = 120001
+    idle_high.stream.idle_poll_ms = Some(120001)
     list.push(mut cases, (take idle_high, fits, Stream(Bound(IdlePollMs))))
     let mut no_index: StreamPlan = clone(good)
-    no_index.limits.index_every = 0
+    no_index.stream.index_every = Some(0)
     list.push(mut cases, (take no_index, fits, Stream(Bound(IndexEvery))))
     let mut slot_room: StreamPlan = clone(good)
-    slot_room.limits.slot_bytes = 4095
+    slot_room.stream.slot_bytes = Some(4095)
     list.push(mut cases, (take slot_room, fits, Stream(Bound(SlotBytes))))
     let mut pins: StreamPlan = clone(good)
-    pins.limits.max_pins = 1
+    pins.stream.max_pins = Some(1)
     list.push(mut cases, (take pins, fits, Stream(Bound(MaxPins))))
+    let mut wait: StreamPlan = clone(good)
+    wait.batching.max_wait_ms = Some(18446744073710u64)
+    list.push(mut cases, (take wait, fits, Stream(Bound(MaxWaitMs))))
+    let mut ttl: StreamPlan = clone(good)
+    ttl.stream.pin_ttl_s = Some(18446744074u64)
+    list.push(mut cases, (take ttl, fits, Stream(Bound(PinTtlS))))
+    let mut election: StreamPlan = clone(good)
+    election.stream.hold_ms = Some(4611686018428u64)
+    list.push(mut cases, (take election, fits, Stream(Bound(HoldMs))))
+    let mut unfundable: StreamPlan = clone(good)
+    unfundable.stream.slot_bytes = Some(18446744073709551615u64)
+    list.push(mut cases, (take unfundable, fits, Stream(Bound(SlotBytes))))
+    let mut missing: StreamPlan = clone(good)
+    missing.batching.max_wait_ms = None
+    list.push(mut cases, (take missing, fits, Missing("host.journal.batching.max_wait_ms")))
     let mut long_name: StreamPlan = clone(good)
     long_name.prefix = string.repeat("n", 1025)
     list.push(mut cases, (take long_name, fits, Limit(Name)))
@@ -335,7 +350,9 @@ fn stream_service_is_batch(key: String) -> bool {
 
 fn stream_service_slot_run(s: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[(),
     Error] waits {
-    let mut service = stream_service_start(s, tasks, c, r, stream_service_plan(2))?
+    let mut plan = stream_service_plan(2)
+    plan.batching.max_batch_bytes = Some(69932u64)
+    let mut service = stream_service_start(s, tasks, c, r, plan)?
     let first = journal_slot(mut service)?
     match journal_slot(mut service) {
         Error(Full(Slots(_))) => (),
@@ -373,6 +390,17 @@ fn stream_service_slot_run(s: BucketSim, tasks: Tasks, c: Clock, r: Random) -> R
     if refused != 4 {
         fail("streamed accepted a prefix over the root, another region or a weak level")
     }
+    let retry = journal_slot(mut service)?
+    let mut link = slot_link(retry)?
+    let store = types.StoreKey(hi: 5, lo: 7)
+    let mut recorded = types.LimitsRep(frame: 69713, value: 4097, meta: 4096)
+    match failure_result_from_rep(host_stream.slot_attach(mut link, store, 1, "p3/", recorded)) {
+        Error(Stream(Bound(MaxBatchBytes))) => (),
+        _ => fail("a recorded frame one byte over the batch capacity attached"),
+    }
+    recorded.value = 4096
+    recorded.frame = 69712
+    let _ = failure_result_from_rep(host_stream.slot_attach(mut link, store, 1, "p3/", recorded))?
     close_journal_service(take service)
 }
 
@@ -494,7 +522,7 @@ fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64
 fn stream_cost_run(s: BucketSim, tasks: Tasks, r: Random, wait_ms: u64, start: u64) -> Result[(),
     Error] waits {
     let mut plan = stream_service_plan(33)
-    plan.batching.max_wait_ms = wait_ms
+    plan.batching.max_wait_ms = Some(wait_ms)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     let mut places: List[Task[Result[(), Error]]] = list.with_capacity(STREAM_COST_PLACES)
     for nth in 0u64 .. STREAM_COST_PLACES {

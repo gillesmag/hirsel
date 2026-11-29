@@ -46,8 +46,8 @@ def store_reference():
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
     sections = []
 
-    def fields(record_name, prefix, boundary="at open", required=False):
-        record = source.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
+    def fields(record_name, prefix, boundary="at open", required=False, declarations=source):
+        record = declarations.split(f"pub type {record_name}: cross {{", 1)[1].split("}", 1)[0]
         description = []
         for line in record.splitlines():
             line = line.strip()
@@ -60,8 +60,8 @@ def store_reference():
                     raise ValueError(f"invalid Store setting declaration at {line}")
                 name, value_type = field.groups()
                 key = f"{prefix}.{name}"
-                if not description and f"pub type {value_type}: cross {{" in source:
-                    fields(value_type, key)
+                if not description and f"pub type {value_type}: cross {{" in declarations:
+                    fields(value_type, key, declarations=declarations)
                     continue
                 if not description:
                     raise ValueError(f"missing Store setting documentation at {line}")
@@ -76,6 +76,10 @@ def store_reference():
     fields("Settings", "store")
     fields("PreviewSettings", "preview", "at admission or extension", required=True)
     fields("ArchiveExpirySettings", "archive", "when planning expiry", required=True)
+    stream = (ROOT / "core/programs/store/store-stream-slot.hirsel").read_text()
+    service_open = "when opening a Bucket or sim journal service"
+    fields("Batching", "host.journal.batching", service_open, declarations=stream)
+    fields("StreamSettings", "host.stream", service_open, declarations=stream)
     return "".join(sections).encode()
 
 

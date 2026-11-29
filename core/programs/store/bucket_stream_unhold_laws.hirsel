@@ -9,11 +9,11 @@ const UNHOLD_IDLE_MS: u64 = 1000
 
 fn stream_unhold_plan(max_slots: u32) -> StreamPlan {
     let mut limits = stream_limits()
-    limits.max_slots = max_slots
-    limits.hold_ms = UNHOLD_HOLD_MS
-    limits.idle_poll_ms = UNHOLD_IDLE_MS
+    limits.max_slots = Some(max_slots)
+    limits.hold_ms = Some(UNHOLD_HOLD_MS)
+    limits.idle_poll_ms = Some(UNHOLD_IDLE_MS)
     StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
-        max_wait_ms: 0, max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
+        max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
 fn stream_unhold_service(s: BucketSim, tasks: Tasks, r: Random, max_slots: u32) -> Result[
@@ -21,8 +21,8 @@ fn stream_unhold_service(s: BucketSim, tasks: Tasks, r: Random, max_slots: u32) 
     let plan = stream_unhold_plan(max_slots)
     let client = stream_service_client(s, tasks, 81, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", UNHOLD_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
-        r) ?=> |Refusal(error: take problem, ..)| take problem)
+    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, UNHOLD_OP_MS)?,
+        s.time, r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
 fn stream_unhold_options(create: bool) -> OpenPlan {

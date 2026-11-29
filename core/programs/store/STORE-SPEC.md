@@ -3373,16 +3373,17 @@ below specifies the full acceptance cases.
 - **Stream root.** Every stream object sits under `<root>/s-<sid>/`, where `root` is the deployment's `StreamPlan.prefix` in the Places' bucket. Every host and every reader of one deployment names the same root.
 
 ```hirsel
-pub type Batching: cross { max_wait_ms: u64, max_batch_bytes: u64 }   // no default; max_wait_ms 0 sends each batch as soon as the previous one is decided
-pub type StreamLimits: cross {
-    max_slots: u32, max_pins: u32, hold_ms: u64, idle_poll_ms: u64,
-    index_every: u64, pin_ttl_s: u64, slot_bytes: u64 }
+pub type Batching: cross { max_wait_ms: Option[u64], max_batch_bytes: Option[u64] }
+pub type StreamSettings: cross {
+    max_slots: Option[u32], max_pins: Option[u32], hold_ms: Option[u64], idle_poll_ms: Option[u64],
+    index_every: Option[u64], pin_ttl_s: Option[u64], slot_bytes: Option[u64] }
 pub type HostStreamId: shareable + cross { hi: u64, lo: u64 }   // a stream's 16-byte id; never a Place's StoreId
-pub type StreamPlan: cross { sid: HostStreamId, prefix: String, batching: Batching, limits: StreamLimits }
+pub type StreamPlan: cross { sid: HostStreamId, prefix: String, batching: Batching, stream: StreamSettings }
 pub opaque type JournalService                                   // not send: holds the service task's handle
 pub opaque type JournalSlot: cross                               // one Place's data connection client and its slot number
 pub type StreamRoot: cross { prefix: String }
-pub fn stream_service_bytes(plan: StreamPlan) -> u64
+pub fn read_stream_plan(input: Bytes, limits: std.data.Limits) -> Result[StreamPlan, std.data.DataError]
+pub fn stream_service_bytes(plan: StreamPlan, op_ms: u64) -> Result[u64, Error]
 pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget: u64, c: Clock, r: Random) -> Result[JournalService, Refusal] waits
 pub fn journal_slot(mut s: JournalService) -> Result[JournalSlot, Error] waits
 pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error]   // a writer Authority whose opens attach
@@ -3390,11 +3391,12 @@ pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, E
 pub fn close_journal_service(take s: JournalService) -> Result[(), Error] waits
 ```
 
-- **Platform.** `platform.local`'s `Config` gains `backing: PlaceBacking` (`DiskBacking` or `BucketBacking(LocalBucket)`) and `journal: Option[StreamPlan]`. `None` is standalone operation. A `BucketBacking` host then starts each Place on its own standalone Bucket store under `<prefix>/<name>/`. `Some(plan)` on a `BucketBacking` host makes the actor start one `journal_service` and hand each Place start job a `JournalSlot` (a `cross` value), which the job passes to `streamed`. `Some(_)` on a `DiskBacking` host is refused `Configuration` (a Disk stream is out of scope, §12.11.1).
-- **There is no default `Batching`.** `max_wait_ms` is the window in which the service gathers frames after the first one arrives (0: none). `max_batch_bytes` must fit a minimum-sized Store frame plus the encoded one-row batch envelope and be at most 2³². Before sending an attachment, the writer checks that its recorded frame limit plus that envelope fits. The envelope is HEADER, INDEX with one row, and FOOTER. Either bounds violation returns `Stream(Bound(MaxBatchBytes))`. The caller supplies `StreamLimits`.
-- **max_rows is derived.** The register holds at most `max_rows = 2 × max_slots` rows. `max_slots` is 1 to 10,698, so `max_rows × 49 + 110 ≤ REG_LIMIT` (1 MiB). A value outside is `Stream(Bound(MaxSlots))`. There is no separate `max_rows` setting (M8).
+- At host open, [`host.journal`](../../../docs/operator-settings.md#host-journal) selects standalone operation or a stream plan. A streamed in-process host requires Bucket authority under [`host.backing`](../../../docs/operator-settings.md#host-backing). It starts one journal service and gives each Place a slot. The Store service also accepts a strong sim authority.
+- A programmatic opener supplies a `StreamPlan`. `read_stream_plan` decodes the same record from a settings document. The `batching` and `stream` records carry the host journal batching and host stream settings. Every stream setting is required for a streamed journal. Omission returns `Missing` with the qualified setting name. [`host.journal.batching.max_wait_ms`](../../../docs/operator-settings.md#host-journal-batching-max-wait-ms) controls the gather window after the first frame. Zero sends as soon as the preceding batch is decided. [`host.journal.batching.max_batch_bytes`](../../../docs/operator-settings.md#host-journal-batching-max-batch-bytes) must fit a minimum Store frame plus HEADER, one INDEX row with its headers, and FOOTER. Its ceiling is 2³². Before sending an attachment, a writer checks its recorded maximum frame plus the same envelope. Either violation returns `Stream(Bound(MaxBatchBytes))`.
+- **max_rows is derived.** The register holds at most `max_rows = 2 × max_slots` rows. [`host.stream.max_slots`](../../../docs/operator-settings.md#host-stream-max-slots) is 1 to 10,698, so `max_rows × 49 + 110 ≤ REG_LIMIT` (1 MiB). A value outside is `Stream(Bound(MaxSlots))`. There is no separate `max_rows` setting (M8).
 - **Refusals before any request (M12).** Each is typed and writes nothing:
-  - `journal_service`: a `prefix` over 1,024 bytes is `Limit(Name)`; `Stream(Bound(field))` for a limit outside its range (`HoldMs`: `hold_ms` ≥ 4 × the authority's `op_ms`; `IdlePollMs`: 1 ≤ `idle_poll_ms` ≤ `hold_ms`; `IndexEvery` ≥ 1; `SlotBytes` ≥ 4,096; `MaxPins` ≥ 2; and the two above). The `sid` is typed, so it has no length refusal, and any value, zero included, names a stream; a budget below the service's fixed part plus `max_slots` slot charges (§12.11.12) is `Full(Allocation(c))`; an authority that is not objects@1 or sim@1 is `Unsupported(authority)`; sim@1 with a weak level is `Stream(WeakLevels)` (M7).
+  - `journal_service`: a `prefix` over 1,024 bytes is `Limit(Name)`; `Stream(Bound(field))` for a limit outside its range (`HoldMs`: [`host.stream.hold_ms`](../../../docs/operator-settings.md#host-stream-hold-ms) ≥ 4 × the authority's `op_ms`; `IdlePollMs`: 1 ≤ [`host.stream.idle_poll_ms`](../../../docs/operator-settings.md#host-stream-idle-poll-ms) ≤ `hold_ms`; [`host.stream.index_every`](../../../docs/operator-settings.md#host-stream-index-every) ≥ 1; [`host.stream.slot_bytes`](../../../docs/operator-settings.md#host-stream-slot-bytes) ≥ 4,096; [`host.stream.max_pins`](../../../docs/operator-settings.md#host-stream-max-pins) ≥ 2; and the two above). The `sid` is typed, so it has no length refusal, and any value, zero included, names a stream; a budget below the service's fixed part plus `max_slots` slot charges (§12.11.12) is `Full(Allocation(c))`; an authority that is not objects@1 or sim@1 is `Unsupported(authority)`; sim@1 with a weak level is `Stream(WeakLevels)` (M7).
+  - The batching window, four hold durations and [`host.stream.pin_ttl_s`](../../../docs/operator-settings.md#host-stream-pin-ttl-s) must each fit in u64 nanoseconds. The service refuses an unrepresentable slot reservation before allocating connections.
   - `journal_slot`: `Full(Slots(c))` when every ordinary slot is taken (one slot is the janitor's, §12.11.8); `Full(Pins(c))` at `max_pins` pins.
   - `streamed`: `Foreign` unless the Authority's endpoint, region and bucket are the service's; `Stream(Overlap)` when the Place's `prefix` and the stream root overlap (one is a prefix of the other at a `/` boundary, or they are equal), so the stream's keys are never inside a Place prefix (genesis's LIST would refuse them, §12.3) and no Place key is inside the stream root; `Stream(WeakLevels)` for a sim@1 grant with a weak level.
 - **These refusals are configuration errors.** `streamed`'s `Foreign`, `Stream(Overlap)` and `Stream(WeakLevels)`, and `stream_reader`'s `Unsupported(authority)`, `Stream(Overlap)` (the Authority's Place prefix against the root) and `Stream(WeakLevels)`, are fixed only by changing the Config, so both consume the Authority and the slot and return a bare `Error`, unlike `open`'s `Refusal`, which hands the Authority back for a retry. **A dropped slot is freed:** when a `JournalSlot` is dropped unused, or the Db holding it is dropped or closed, its data connection closes and the service returns the slot to the free set; its pin stays until the release rule clears it.
@@ -3403,7 +3405,7 @@ pub fn close_journal_service(take s: JournalService) -> Result[(), Error] waits
 **Changed types.**
 
 ```hirsel
-pub type StreamField = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs | IndexEvery | SlotBytes
+pub type StreamField = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
 pub type StreamRefusal = WeakLevels | Overlap | Bound(StreamField)
 pub type StreamLatch = Superseded | Batch | Register | Unreachable
 pub type Error = … | Attached(Option[HostStreamId]) | Stream(StreamRefusal) | Latched(StreamLatch) | …   // Attached: a non-streamed opener found ATTACH; the value is `live`'s sid, or None under direct service. Latched: the Place's host stream latched (§12.11.10)

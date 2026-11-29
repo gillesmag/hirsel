@@ -87,16 +87,30 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
         bucket: "local-s1", prefix: "", style: Path)
     let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
-    let lb = local.local_bucket(take spot, take creds, lanes, "bucket", 15000u64)
     let journal: Option[store.StreamPlan] = if streamed {
-        let limits = store.StreamLimits(max_slots: 8u32, max_pins: 16u32, hold_ms: 60000u64,
-            idle_poll_ms: 1000u64, index_every: 512u64, pin_ttl_s: 86400u64, slot_bytes: 65536u64)
+        let limits = store.StreamSettings(max_slots: Some(8u32), max_pins: Some(16u32),
+            hold_ms: Some(60000u64), idle_poll_ms: Some(1000u64), index_every: Some(512u64),
+            pin_ttl_s: Some(86400u64), slot_bytes: Some(65536u64))
         Some(store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 11u64), prefix: string.from(
-            "streams"), batching: store.Batching(max_wait_ms: 0u64, max_batch_bytes: 16781392u64),
-            limits: take limits))
+            "streams"), batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(
+            16781392u64)), stream: take limits))
     } else {
         None
     }
+    if let Some(plan) = journal {
+        let check_creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
+        let check_bucket = local.local_bucket(spot, take check_creds, lanes, "bucket", 15000u64)
+        let mut partial: store.StreamPlan = clone(plan)
+        partial.stream.pin_ttl_s = None
+        let settings = local.Settings(backing: Some(BucketBacking(take check_bucket)),
+            place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
+            Streamed(take partial)), host: platform.settings(Some(2u64), None))
+        match local.host_bytes(bucket_law_options(lanes), take settings) {
+            Error(Failed(key_name)) if key_name == "host.stream.pin_ttl_s" => (),
+            _ => fail("host sizing must name the omitted stream pin lifetime"),
+        }
+    }
+    let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let settings = local.Settings(backing: Some(BucketBacking(take lb)), place_bytes: Some(

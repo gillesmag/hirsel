@@ -464,6 +464,23 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
             _ => fail("removed Store setting accepted or refused for a resource limit"),
         }
     }
+    for source in[
+        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings())",
+        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings(), stream: StreamSettings())"] {
+        match read_stream_plan(source, budget) {
+            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            _ => fail("removed stream limits key accepted"),
+        }
+    }
+    let partial =
+        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(69932)), stream: StreamSettings())"
+    let Ok(plan) = read_stream_plan(partial, budget) else {
+        fail("stream settings did not decode")
+    }
+    match stream_service_bytes(plan, 1) {
+        Error(Missing(key)) if key == "host.stream.max_slots" => (),
+        _ => fail("a decoded partial stream plan must name its missing setting"),
+    }
     let input = b"store.Settings(checkpoint_bytes: Some(65536), retained_checkpoints: Some(2))"
     match read_settings(input, budget) {
         Ok(s) if s.checkpoint_bytes == Some(65536u64) && s.retained_checkpoints == Some(2u8) &&

@@ -39,7 +39,7 @@ type ServiceControl: send = NewSlot(Sender[Result[(Client[SlotMsg], u32), types.
 
 const STREAM_SERVICE_FIXED: u64 = 262144
 
-pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[(), types.Failure] {
+pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[u64, types.Failure] {
     if string.byte_len(plan.prefix) > 1024 {
         return Error(Limit(Name))
     }
@@ -50,10 +50,16 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[(), types.Fail
         return Error(Stream(Bound(MaxBatchBytes)))
     }
     let slots: u64 = int.widen(limits.max_slots)
-    if slots == 0 || slots > format.STREAM_MAX_SLOTS {
+    if slots == 0 || format.stream_register_bytes(2 * slots) > format.REG_LIMIT {
         return Error(Stream(Bound(MaxSlots)))
     }
-    if limits.hold_ms / 4 < op_ms {
+    if int.checked_mul(plan.batching.max_wait_ms, 1000000u64) == None {
+        return Error(Stream(Bound(MaxWaitMs)))
+    }
+    if int.checked_mul(limits.pin_ttl_s, 1000000000u64) == None {
+        return Error(Stream(Bound(PinTtlS)))
+    }
+    if limits.hold_ms / 4 < op_ms || int.checked_mul(limits.hold_ms, 4000000u64) == None {
         return Error(Stream(Bound(HoldMs)))
     }
     if limits.idle_poll_ms == 0 || limits.idle_poll_ms > limits.hold_ms {
@@ -68,7 +74,10 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[(), types.Fail
     if limits.max_pins < 2 {
         return Error(Stream(Bound(MaxPins)))
     }
-    Ok(())
+    let Some(wanted) = stream_service_size(batch, limits.max_slots, limits.slot_bytes) else {
+        return Error(Stream(Bound(SlotBytes)))
+    }
+    Ok(wanted)
 }
 
 // The stream root as a key prefix: the plan's prefix with one `/` after it.
@@ -304,17 +313,17 @@ pub fn validate_slot(slot: ServiceSlotHandle, client: std.object.Client) -> Resu
     Ok(())
 }
 
-pub fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> u64 {
-    let batch = int.saturating_add(max_batch_bytes, format.BINDING_BYTES + 64)
+fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Option[u64] {
+    let batch = max_batch_bytes + format.BINDING_BYTES + 64
     let reg = format.REG_LIMIT + 88 + format.BINDING_BYTES + 64
     let slots: u64 = int.widen(max_slots)
     let slot_headers = STREAM_CONNECTION_BASE + STREAM_SLOT_CHUNKS * bytes[SlotMsg] +
         bytes[ServiceSlot]
-    let per_slot = int.saturating_add(room, slot_headers + stream_slot_chunk(room))
+    let per_slot = int.checked_add(room, slot_headers + stream_slot_chunk(room))?
     let fixed = STREAM_CONNECTION_BASE + (slots + 1) * bytes[u32] + STREAM_SERVICE_FIXED +
         STREAM_TIMER_BYTES
-    let buffers = int.saturating_mul(3, order.max(batch, reg))
-    int.saturating_add(int.saturating_add(buffers, fixed), int.saturating_mul(slots, per_slot))
+    let buffers = 3 * order.max(batch, reg)
+    int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
 }
 
 pub fn stream_service_start(tasks: Tasks, take client: std.object.Client, plan: ServicePlan,

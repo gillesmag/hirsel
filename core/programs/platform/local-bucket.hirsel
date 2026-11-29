@@ -97,8 +97,18 @@ fn runner_bucket(take b: LocalBucket, net: Net, random: Random) -> runner.Bucket
         level: take level, op_ms: op_ms, cache: None, claim_auth: Some(local_adopt_auth(random)))
 }
 
+fn journal_bytes(plan: store.StreamPlan, op_ms: u64) -> Result[u64, Refused] {
+    match store.stream_service_bytes(plan, op_ms) {
+        Ok(wanted) => Ok(wanted),
+        Error(Missing(take field)) => Error(Failed(take field)),
+        Error(Stream(reason)) => Error(Failed(store.stream_refusal_text(reason))),
+        Error(_) => Error(Configuration),
+    }
+}
+
 fn open_journal_service(tasks: Tasks, net: Net, clock: Clock, random: Random, b: LocalBucket,
     plan: store.StreamPlan) -> Result[store.JournalService, Refused] waits {
+    let budget = journal_bytes(plan, b.op_ms)?
     let place = std.object.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(
         b.aws_region), bucket: string.from(b.bucket), prefix: bucket_root_prefix(b.prefix),
         style: bucket_style(b.path_style))
@@ -112,7 +122,6 @@ fn open_journal_service(tasks: Tasks, net: Net, clock: Clock, random: Random, b:
         Error(_) => return Error(Failed(string.from("host stream object client"))),
     }
     let authority = store.object_authority(take client, string.from(b.level), b.op_ms)
-    let budget = store.stream_service_bytes(plan)
     match store.journal_service(tasks, take authority, plan, budget, clock, random) {
         Ok(take svc) => Ok(take svc),
         Error(store.Refusal(error: take e, ..)) => match take e {

@@ -1,25 +1,34 @@
 // The Bucket host stream's plan, its refusals, the service handle and a
 // Place's slot (STORE-SPEC §12.11.1, §12.11.12).
 pub type Batching: cross {
-    max_wait_ms: u64,
-    max_batch_bytes: u64
+    /// Required batching window in milliseconds. Zero sends immediately. The duration must fit u64 nanoseconds.
+    max_wait_ms: Option[u64],
+    /// Required bytes per journal batch, from the minimum Store frame plus its one-row envelope through 2^32. Every attaching writer must fit its recorded maximum frame and the envelope.
+    max_batch_bytes: Option[u64],
 }
 
-pub type StreamLimits: cross {
-    max_slots: u32,
-    max_pins: u32,
-    hold_ms: u64,
-    idle_poll_ms: u64,
-    index_every: u64,
-    pin_ttl_s: u64,
-    slot_bytes: u64
+pub type StreamSettings: cross {
+    /// Required slot count from 1 through 10,698, including one reserved for the janitor. Two register rows per slot must fit the 1 MiB register.
+    max_slots: Option[u32],
+    /// Required pin count of at least two, including the janitor pin. An occupied pin keeps its grant until released.
+    max_pins: Option[u32],
+    /// Required hold duration in milliseconds, at least four times the authority operation deadline. Four hold durations must fit u64 nanoseconds. Expiration triggers a settle or election check.
+    hold_ms: Option[u64],
+    /// Required idle register poll interval in milliseconds, from one through the hold duration. A poll observes register state.
+    idle_poll_ms: Option[u64],
+    /// Required positive count of batches between cross-index writes. Existing batches retain their encoded indices.
+    index_every: Option[u64],
+    /// Required pin age in seconds. Zero makes a pin immediately eligible for a janitor check. The duration must fit u64 nanoseconds. Release requires the head check.
+    pin_ttl_s: Option[u64],
+    /// Required bytes per slot, at least 4,096. The complete reservation for buffers, connections, held chunks and service tasks must fit the service budget before registration.
+    slot_bytes: Option[u64],
 }
 
 pub type StreamPlan: cross {
     sid: HostStreamId,
     prefix: String,
     batching: Batching,
-    limits: StreamLimits
+    stream: StreamSettings
 }
 
 pub type StreamRoot: cross {
@@ -41,9 +50,42 @@ pub opaque type JournalService {
 // octets and the 412 compare (each `max_batch_bytes`), its register
 // buffers, the doorbell, the stall poll's alarm, and per slot its room and
 // ack item (§12.11.12).
-pub fn stream_service_bytes(plan: StreamPlan) -> u64 {
-    host_stream.stream_service_size(plan.batching.max_batch_bytes, plan.limits.max_slots,
-        plan.limits.slot_bytes)
+pub fn stream_service_bytes(plan: StreamPlan, op_ms: u64) -> Result[u64, Error] {
+    let (_, wanted) = resolve_stream_plan(plan, op_ms)?
+    Ok(wanted)
+}
+
+pub fn read_stream_plan(input: Bytes, limits: std.data.Limits) -> Result[StreamPlan,
+    std.data.DataError] {
+    let witness: std.data.Witness[StreamPlan] = std.data.witness("store")
+    std.data.decode(witness, input, limits)
+}
+
+fn require_stream_field[T: plain](input: Option[T], name: String) -> Result[T, Error] {
+    match input {
+        Some(n) => Ok(n),
+        None => Error(Missing(string.from(name))),
+    }
+}
+
+fn resolve_stream_plan(plan: StreamPlan, op_ms: u64) -> Result[(host_stream.ServicePlan, u64),
+    Error] {
+    let max_wait_ms = require_stream_field(plan.batching.max_wait_ms,
+        "host.journal.batching.max_wait_ms")?
+    let max_batch_bytes = require_stream_field(plan.batching.max_batch_bytes,
+        "host.journal.batching.max_batch_bytes")?
+    let max_slots = require_stream_field(plan.stream.max_slots, "host.stream.max_slots")?
+    let max_pins = require_stream_field(plan.stream.max_pins, "host.stream.max_pins")?
+    let hold_ms = require_stream_field(plan.stream.hold_ms, "host.stream.hold_ms")?
+    let idle_poll_ms = require_stream_field(plan.stream.idle_poll_ms, "host.stream.idle_poll_ms")?
+    let index_every = require_stream_field(plan.stream.index_every, "host.stream.index_every")?
+    let pin_ttl_s = require_stream_field(plan.stream.pin_ttl_s, "host.stream.pin_ttl_s")?
+    let slot_bytes = require_stream_field(plan.stream.slot_bytes, "host.stream.slot_bytes")?
+    let service = host_stream.service_plan(host_stream_id_to_rep(plan.sid), plan.prefix,
+        max_wait_ms, max_batch_bytes, max_slots, max_pins, hold_ms, idle_poll_ms, index_every,
+        pin_ttl_s, slot_bytes)
+    let wanted = failure_result_from_rep(host_stream.stream_plan_check(service, op_ms))?
+    Ok((take service, wanted))
 }
 
 fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
@@ -62,24 +104,15 @@ fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
 // before this returns.
 pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget: u64, c: Clock,
     r: Random) -> Result[JournalService, Refusal] waits {
-    let service_plan = host_stream.service_plan(host_stream_id_to_rep(plan.sid), plan.prefix,
-        plan.batching.max_wait_ms, plan.batching.max_batch_bytes, plan.limits.max_slots,
-        plan.limits.max_pins, plan.limits.hold_ms, plan.limits.idle_poll_ms,
-        plan.limits.index_every, plan.limits.pin_ttl_s, plan.limits.slot_bytes)
-    let checked: Result[(u8, u64), Error] = match stream_authority_parts(a) {
-        Ok((_, _, true)) => Error(Stream(WeakLevels)),
-        Ok((kind, op_ms, false)) => match failure_result_from_rep(host_stream.stream_plan_check(
-            service_plan, op_ms)) {
-            Ok(()) => Ok((kind, op_ms)),
-            Error(take e) => Error(take e),
-        },
-        Error(take e) => Error(take e),
-    }
-    let (kind, op_ms) = match take checked {
-        Ok(parts) => parts,
+    let (kind, op_ms) = match stream_authority_parts(a) {
+        Ok((_, _, true)) => return Error(Refusal(error: Stream(WeakLevels), authority: take a)),
+        Ok((kind, op_ms, false)) => (kind, op_ms),
         Error(take e) => return Error(Refusal(error: take e, authority: take a)),
     }
-    let wanted = stream_service_bytes(plan)
+    let (take service_plan, wanted) = match resolve_stream_plan(plan, op_ms) {
+        Ok(take resolved) => take resolved,
+        Error(take e) => return Error(Refusal(error: take e, authority: take a)),
+    }
     if budget < wanted {
         return Error(Refusal(error: Full(Allocation(Capacity(requested: wanted,
             available: budget))), authority: take a))

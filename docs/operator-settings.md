@@ -370,6 +370,60 @@ Store binds this `u64` at admission or extension. Required absolute wall time in
 
 Store binds this `ExpiryCutoff` when planning expiry. Required retained base ordinal or wall time in milliseconds. Round down to a verified base within the PITR window and protect each surviving hold. Erasure requires approval of the current plan and a published floor.
 
+<a id="host-journal-batching-max-wait-ms"></a>
+
+## `host.journal.batching.max_wait_ms`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required batching window in milliseconds. Zero sends immediately. The duration must fit u64 nanoseconds.
+
+<a id="host-journal-batching-max-batch-bytes"></a>
+
+## `host.journal.batching.max_batch_bytes`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required bytes per journal batch, from the minimum Store frame plus its one-row envelope through 2^32. Every attaching writer must fit its recorded maximum frame and the envelope.
+
+<a id="host-stream-max-slots"></a>
+
+## `host.stream.max_slots`
+
+Store binds this `u32` when opening a Bucket or sim journal service. Required slot count from 1 through 10,698, including one reserved for the janitor. Two register rows per slot must fit the 1 MiB register.
+
+<a id="host-stream-max-pins"></a>
+
+## `host.stream.max_pins`
+
+Store binds this `u32` when opening a Bucket or sim journal service. Required pin count of at least two, including the janitor pin. An occupied pin keeps its grant until released.
+
+<a id="host-stream-hold-ms"></a>
+
+## `host.stream.hold_ms`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required hold duration in milliseconds, at least four times the authority operation deadline. Four hold durations must fit u64 nanoseconds. Expiration triggers a settle or election check.
+
+<a id="host-stream-idle-poll-ms"></a>
+
+## `host.stream.idle_poll_ms`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required idle register poll interval in milliseconds, from one through the hold duration. A poll observes register state.
+
+<a id="host-stream-index-every"></a>
+
+## `host.stream.index_every`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required positive count of batches between cross-index writes. Existing batches retain their encoded indices.
+
+<a id="host-stream-pin-ttl-s"></a>
+
+## `host.stream.pin_ttl_s`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required pin age in seconds. Zero makes a pin immediately eligible for a janitor check. The duration must fit u64 nanoseconds. Release requires the head check.
+
+<a id="host-stream-slot-bytes"></a>
+
+## `host.stream.slot_bytes`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required bytes per slot, at least 4,096. The complete reservation for buffers, connections, held chunks and service tasks must fit the service budget before registration.
+
 <a id="host-backing"></a>
 
 ## `host.backing`

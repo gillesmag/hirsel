@@ -8,7 +8,7 @@ pub type HostStreamId: shareable + cross {
 
 // A plan limit outside its §12.11.1 range.
 pub type StreamField: shareable + cross = MaxBatchBytes | MaxSlots | MaxPins | HoldMs | IdlePollMs
-    | IndexEvery | SlotBytes
+    | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
 
 // A streamed open's configuration refusal: a sim@1 grant with a weak level, or a
 // Place prefix that overlaps the stream root, or a plan limit out of range.
@@ -18,7 +18,7 @@ pub type StreamLatch = status.StreamLatch
 
 pub fn stream_refusal_text(reason: StreamRefusal) -> String {
     if let Bound(MaxSlots) = reason {
-        let mut message = string.from("the stream plan's max_slots is outside 1 to ")
+        let mut message = string.from("host.stream.max_slots is outside 1 to ")
         string.push_u64(mut message, format.STREAM_MAX_SLOTS)
         return take message
     }
@@ -27,13 +27,17 @@ pub fn stream_refusal_text(reason: StreamRefusal) -> String {
         Overlap => "the Place prefix and the host stream root overlap",
         Bound(field) => match field {
             MaxBatchBytes =>
-                "the stream plan's max_batch_bytes must fit the Place frame and batch envelope and be at most 2^32",
-            MaxSlots => "the stream plan's max_slots is out of range",
-            MaxPins => "the stream plan's max_pins is below 2",
-            HoldMs => "the stream plan's hold_ms is below 4 times the authority's op_ms",
-            IdlePollMs => "the stream plan's idle_poll_ms is outside 1 to hold_ms",
-            IndexEvery => "the stream plan's index_every is 0",
-            SlotBytes => "the stream plan's slot_bytes is below 4,096",
+                "host.journal.batching.max_batch_bytes must fit the Place frame and batch envelope and be at most 2^32",
+            MaxSlots => "host.stream.max_slots is out of range",
+            MaxWaitMs => "host.journal.batching.max_wait_ms exceeds u64 nanoseconds",
+            PinTtlS => "host.stream.pin_ttl_s exceeds u64 nanoseconds",
+            MaxPins => "host.stream.max_pins is below 2",
+            HoldMs =>
+                "host.stream.hold_ms must cover four authority operations and fit four holds in u64 nanoseconds",
+            IdlePollMs => "host.stream.idle_poll_ms is outside 1 to hold_ms",
+            IndexEvery => "host.stream.index_every is 0",
+            SlotBytes =>
+                "host.stream.slot_bytes must fund 4,096 bytes or more and fit the complete reservation in u64",
         },
     })
 }

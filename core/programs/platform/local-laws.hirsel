@@ -1073,10 +1073,12 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
         Error(Failed(field)) if field == "host.units" => (),
         _ => return Error("local: zero units must name host.units"),
     }
-    let limits = store.StreamLimits(max_slots: 512, max_pins: 4096, hold_ms: 2000,
-        idle_poll_ms: 1000, index_every: 512, pin_ttl_s: 86400, slot_bytes: 65536)
+    let limits = store.StreamSettings(max_slots: Some(512), max_pins: Some(4096), hold_ms: Some(
+        2000), idle_poll_ms: Some(1000), index_every: Some(512), pin_ttl_s: Some(86400),
+        slot_bytes: Some(65536))
     let plan = store.StreamPlan(sid: store.HostStreamId(hi: 1, lo: 2), prefix: string.from(
-        "streams"), batching: store.Batching(max_wait_ms: 0, max_batch_bytes: 16781312), limits)
+        "streams"), batching: store.Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781312)),
+        stream: take limits)
     let streamed = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
         units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
         host: platform.settings(Some(1u64), Some(60000u64)))

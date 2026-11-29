@@ -9,13 +9,13 @@ const GC_IDLE_MS: u64 = 5000
 
 fn stream_gc_plan(max_slots: u32, max_pins: u32, index_every: u64) -> StreamPlan {
     let mut limits = stream_limits()
-    limits.max_slots = max_slots
-    limits.max_pins = max_pins
-    limits.hold_ms = GC_HOLD_MS
-    limits.idle_poll_ms = GC_IDLE_MS
-    limits.index_every = index_every
+    limits.max_slots = Some(max_slots)
+    limits.max_pins = Some(max_pins)
+    limits.hold_ms = Some(GC_HOLD_MS)
+    limits.idle_poll_ms = Some(GC_IDLE_MS)
+    limits.index_every = Some(index_every)
     StreamPlan(sid: stream_law_sid(), prefix: string.from(STREAM_SERVICE_ROOT), batching: Batching(
-        max_wait_ms: 0, max_batch_bytes: FRAME_LIMIT + 4096), limits: take limits)
+        max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
 fn stream_gc_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots: u32,
@@ -23,7 +23,7 @@ fn stream_gc_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots
     let plan = stream_gc_plan(max_slots, max_pins, index_every)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", GC_OP_MS)
-    Ok(journal_service(tasks, take authority, plan, stream_service_budget(plan), s.time,
+    Ok(journal_service(tasks, take authority, plan, stream_service_bytes(plan, GC_OP_MS)?, s.time,
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 

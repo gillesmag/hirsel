@@ -58,7 +58,7 @@ pub type TieredRefusalRep: shareable + cross = Memory | Export | Install
 pub type StreamRefusalRep: shareable + cross = WeakLevels | Overlap | Bound(StreamFieldRep)
 
 pub type StreamFieldRep: shareable + cross = MaxBatchBytes | MaxSlots | MaxPins | HoldMs
-    | IdlePollMs | IndexEvery | SlotBytes
+    | IdlePollMs | IndexEvery | SlotBytes | MaxWaitMs | PinTtlS
 
 pub fn same(a_hi: u64, a_lo: u64, b_hi: u64, b_lo: u64) -> bool {
     a_hi == b_hi && a_lo == b_lo
