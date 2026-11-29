@@ -49,6 +49,7 @@ pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
         output_kind: OutputKind::Executable,
         module_exports: vec![],
         root_limit: 1_048_576,
+        stack_reserve: hirsel_core_layout::stack::RESERVATION,
         place_allowance: None,
         // Glue operations are instances of their own: a program's walk counts each.
         instance_limit: 256,

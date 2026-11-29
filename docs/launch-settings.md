@@ -26,6 +26,14 @@ Accepts a `u64` in bytes from 288 through 18446744073709551615. Development buil
 
 Sets the executable's root allowance. The limit contributes to its identity.
 
+<a id="build-stack-reserve-bytes"></a>
+
+## `build.stack.reserve_bytes`
+
+Accepts a `u64` in bytes from 16515072 through 9223372036854775807. Defaults to 16777216 bytes.
+
+Sets the virtual size of each task stack above its guard page. A value that is not a whole number of target pages refuses the build. The minimum holds FAIL-17's allowance, cleanup margin, two frames at the ceiling and the engine's calls. Each mapped stack counts against `RLIMIT_AS`, so the address-space limit divided by this value bounds the concurrent task stacks. The value contributes to the executable's identity.
+
 <a id="tests-root-limit"></a>
 
 ## `tests.root_limit`

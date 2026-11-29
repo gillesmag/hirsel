@@ -128,6 +128,7 @@ fn run_compiler_request(
         mut logical_charge_report,
         output_path,
         mut root_limit,
+        stack_reserve,
         emulator,
         sysroot,
         mut target,
@@ -313,9 +314,7 @@ fn run_compiler_request(
         recording_build =
             settings::merge(settings::RECORDING, recording_build, app.launch.recording)?;
     }
-    if recording_build == Some(true) && (emit_recipe || output_kind == OutputKind::StaticLibrary) {
-        return Err("build.recording is unavailable for recipes and static libraries".into());
-    }
+    flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
     if let Some(bytes) = n_place {
         settings::check_place_budget(bytes, root_limit.unwrap_or(settings::DEVELOPMENT_ROOT))?;
     }
@@ -829,6 +828,7 @@ fn run_compiler_request(
             options.root_limit =
                 settings::root_limit(root_limit, settings::RootLimit::Development)?;
             options.place_allowance = n_place;
+            options.stack_reserve = stack_reserve.unwrap_or(options.stack_reserve);
             options.apply_grants(&grants);
             if !test_command {
                 options.bind_exec()?;

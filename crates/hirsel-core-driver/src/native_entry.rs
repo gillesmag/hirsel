@@ -82,6 +82,10 @@ pub(crate) struct Plan<'a> {
     pub(crate) release_debug_sites: &'a [hirsel_core_ir::source::ReleaseSite],
     pub(crate) remarks: &'a [hirsel_core_ir::source::CodegenRemark],
     root_limit: u64,
+    /// `build.stack.reserve_bytes`. Absent from a plan at the default, which
+    /// keeps every other program's link key.
+    #[serde(skip_serializing_if = "default_stack_reserve")]
+    stack_reserve: u64,
     grant_mask: u64,
     net_rules: &'a [hirsel_core_net::GrantRule],
     unix_roots: &'a std::collections::BTreeMap<String, String>,
@@ -163,7 +167,16 @@ pub(crate) fn policy(
         options.place_allowance,
     )
 }
+fn default_stack_reserve(bytes: &u64) -> bool {
+    *bytes == hirsel_core_layout::stack::RESERVATION
+}
 impl<'a> Plan<'a> {
+    /// A non-default task stack reserve, which the entry hands the runtime
+    /// before any task stack is mapped.
+    pub(super) fn stack_reserve(&self) -> Option<u64> {
+        (!default_stack_reserve(&self.stack_reserve)).then_some(self.stack_reserve)
+    }
+
     /// A recording or replay entry of a program that can spawn units: it
     /// hands the runtime the link's descriptor index and spawn table.
     pub(crate) fn recording_units(&self, spawns_units: bool) -> bool {
@@ -283,6 +296,7 @@ impl<'a> Plan<'a> {
             remarks: &[],
             cleanup,
             root_limit: options.root_limit,
+            stack_reserve: options.stack_reserve,
             grant_mask,
             net_rules: &options.net_rules,
             unix_roots: &options.unix_roots,

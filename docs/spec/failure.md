@@ -485,7 +485,9 @@ functions.
   written in one would mean something different on each build.
 
 **The native layout.** Not observable, and listed so the engines and the runtime agree.
-A native task stack reserves 16 MiB of virtual address space above one guard page.
+A native task stack reserves
+[`build.stack.reserve_bytes`](../launch-settings.md#build-stack-reserve-bytes) of virtual
+address space above one guard page, 16 MiB unless the build sets it.
 The whole reservation counts against `RLIMIT_AS` from the moment it is mapped, although
 pages become writable only when first touched, so an unused reservation costs neither
 memory nor the data limit. From the top: the allowance, 7.5 MiB; the cleanup margin,
@@ -494,7 +496,7 @@ part); and the engine reserve, the rest. The engine reserve holds two frames at 
 3.75 MiB ceiling, the refused activation and one finalizer beneath it, plus 512 KiB for
 the runtime and generated glue, so no frame of user code reaches the guard page. A
 reservation is a whole number of target pages and at least the sum of those four terms,
-16,515,072 bytes. The limit is
+16,515,072 bytes; a build refuses a setting that is not. The limit is
 one word of the task's context, at byte 24 of its first cache line, committed before the
 task first runs. An `isolate` saves the word at entry and restores it when it returns or
 catches. The evaluator applies its build's allowance and margin to the bytes of its

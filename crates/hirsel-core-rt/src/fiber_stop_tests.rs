@@ -144,7 +144,7 @@ fn recycled_stacks_come_back_trimmed_whether_kept_or_surplus() {
         (stack.mapping().1, guard_end - base, stack.top() - low)
     };
     let fresh = (
-        page + hirsel_rt_kernel::fiber::RESERVE,
+        page + hirsel_rt_kernel::fiber::reserve(),
         page,
         hirsel_rt_kernel::fiber::COMMIT,
     );

@@ -974,6 +974,7 @@ dependencies = [
 name = "hirsel-config-schema"
 version = "0.1.0"
 dependencies = [
+ "hirsel-core-layout",
  "hirsel-data",
  "hirsel-guard",
  "serde_json",

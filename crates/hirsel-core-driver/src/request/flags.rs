@@ -3,6 +3,7 @@ use crate::Backend;
 use crate::cli::CompilerOption as Opt;
 use crate::installation::Flavour;
 use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_layout::OutputKind;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -47,6 +48,7 @@ pub(super) struct CompilerFlags {
     pub(super) output_path: Option<PathBuf>,
     pub(super) root_limit: Option<u64>,
     pub(super) schema_limits: Option<hirsel_data::SchemaLimits>,
+    pub(super) stack_reserve: Option<u64>,
     pub(super) emulator: Option<PathBuf>,
     pub(super) sysroot: Option<PathBuf>,
     pub(super) target: String,
@@ -327,6 +329,10 @@ impl CompilerFlags {
         })?;
         if matches!(command, "build" | "run") {
             flags.n_place = settings.number(settings::PLACE_BYTES)?;
+            flags.stack_reserve = settings
+                .number(settings::STACK_RESERVE)?
+                .map(|bytes| stack_reserve(bytes, &flags.target, flags.recipe_root.is_some()))
+                .transpose()?;
             if command == "build"
                 && let Some(ms) = settings.number(settings::PLACE_TIMEOUT)?
             {
@@ -337,6 +343,33 @@ impl CompilerFlags {
         settings.finish()?;
         Ok(flags)
     }
+}
+
+/// `build.stack.reserve_bytes` for the target: whole target pages above FAIL-17's floor.
+fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> {
+    if recipe {
+        return Err("--recipe supplies source, target, limits and grants".into());
+    }
+    let page = hirsel_core_layout::Target::from_triple(target)
+        .ok_or_else(|| format!("unsupported target {target}"))?
+        .page_log2();
+    crate::cli::launch_settings::stack_reserve(Some(bytes), 1 << page)
+}
+
+/// Settings a recipe or static library cannot carry.
+pub(super) fn refuse_for_recipes(
+    emit_recipe: bool,
+    output_kind: OutputKind,
+    recording_build: Option<bool>,
+    stack_reserve: Option<u64>,
+) -> Result<(), String> {
+    if recording_build == Some(true) && (emit_recipe || output_kind == OutputKind::StaticLibrary) {
+        return Err("build.recording is unavailable for recipes and static libraries".into());
+    }
+    if emit_recipe && stack_reserve.is_some() {
+        return Err("build.stack.reserve_bytes is unavailable for recipes".into());
+    }
+    Ok(())
 }
 
 pub(super) fn foreign_arguments(

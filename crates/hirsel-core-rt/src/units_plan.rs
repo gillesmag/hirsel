@@ -1,7 +1,7 @@
 //! Fund the untied scheduler's resources before it starts any units.
 use super::Unit;
 use hirsel_core_net::{RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
-use hirsel_rt_kernel::fiber::RESERVE;
+use hirsel_rt_kernel::fiber::reserve;
 pub(super) use hirsel_rt_kernel::host::envelope::HostEnvelope;
 use hirsel_rt_kernel::host::envelope::{HAS_IO_URING, min_limit};
 
@@ -120,7 +120,7 @@ impl UntiedPlan {
         let memory_stack = 256 * KIB;
         let unit_stack = MIB;
         let commit = hirsel_rt_kernel::fiber::commit_for_page(page);
-        let pair_va = unit_stack + RESERVE + 2 * page;
+        let pair_va = unit_stack + reserve() + 2 * page;
         let (reactor, pinned, io_workers) = reactor_plan(w, host, choice)?;
         let fixed_threads = w + 1 + io_workers;
         let occupied = fixed_threads + THREAD_HEADROOM;

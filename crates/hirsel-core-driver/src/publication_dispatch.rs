@@ -157,6 +157,7 @@ fn module_options(backend: Backend, target: String) -> NativeOptions {
         output: PathBuf::new(),
         module_exports: Vec::new(),
         root_limit: 0,
+        stack_reserve: hirsel_core_layout::stack::RESERVATION,
         place_allowance: None,
         instance_limit: 0,
         directories: Vec::new(),

@@ -24,7 +24,8 @@ pub const ALLOWANCE: u64 = 7680 << 10;
 pub const MARGIN: u64 = 256 << 10;
 /// Bytes of the engine reserve kept for the runtime's own calls and generated glue.
 pub const ENGINE_CALLS: u64 = 512 << 10;
-/// The virtual size of a task stack, above its guard page.
+/// The default virtual size of a task stack above its guard page
+/// (`build.stack.reserve_bytes`).
 pub const RESERVATION: u64 = 16 << 20;
 /// The largest frame a function may have (FAIL-17's frame ceiling). The front
 /// applies it to a body's slots and each native engine to the machine frame it

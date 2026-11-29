@@ -105,6 +105,21 @@ def store_tool_reference():
             f'{description}\n').encode()
 
 
+def stack_reserve_reference():
+    source = (ROOT / "crates/hirsel-core-layout/src/stack.rs").read_text()
+    shift = re.search(r"^pub const RESERVATION: u64 = (\d+) << 20;$", source, re.M)
+    if not shift:
+        raise ValueError("stack.rs no longer declares RESERVATION in MiB")
+    key = "build.stack.reserve_bytes"
+    anchor = key.replace(".", "-").replace("_", "-")
+    return (f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+            f'The compiler binds this `u64` at build time. Default {int(shift[1]) << 20:,} bytes. '
+            'Virtual size of each task stack above its guard page. A value that is not a whole '
+            'number of target pages, or below the floor of '
+            '[FAIL-17](spec/failure.md#fail-17-stack-exhaustion), refuses the build on every engine. Each mapped stack counts against `RLIMIT_AS`. '
+            '[Launch settings](launch-settings.md#build-stack-reserve-bytes) has the range.\n').encode()
+
+
 def local_reference():
     source = (ROOT / "core/programs/platform/local.hirsel").read_text()
     record = source.split("pub type Settings: send {", 1)[1].split("}", 1)[0]
@@ -328,7 +343,8 @@ def main():
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
         (ROOT / "docs/operator-settings.md",
-         generate(compiler, runtime) + store_reference() + store_tool_reference() + local_reference() +
+         generate(compiler, runtime) + store_reference() + store_tool_reference() + stack_reserve_reference()
+         + local_reference() +
          place_references() + search_reference() + dtls_reference() + replay_reference() + client_host_reference()
          + network_reference() + transport_references()),
         (ROOT / "docs/launch-settings.md",

@@ -53,6 +53,26 @@ pub const BUILD_ROOT: Number = Number {
     omitted: "Required for release builds.",
     effect: "Sets the executable's root allowance. The limit contributes to its identity.",
 };
+pub const STACK_RESERVE: Number = Number {
+    key: "build.stack.reserve_bytes",
+    unit: "bytes",
+    min: hirsel_core_layout::stack::RESERVATION_FLOOR,
+    max: isize::MAX as u64,
+    default: Some(hirsel_core_layout::stack::RESERVATION),
+    omitted: "",
+    effect: "Sets the virtual size of each task stack above its guard page. A value that is not a whole number of target pages refuses the build. The minimum holds FAIL-17's allowance, cleanup margin, two frames at the ceiling and the engine's calls. Each mapped stack counts against `RLIMIT_AS`, so the address-space limit divided by this value bounds the concurrent task stacks. The value contributes to the executable's identity.",
+};
+/// The task stack reserve a build of a target whose pages are `page` bytes maps.
+pub fn stack_reserve(value: Option<u64>, page: u64) -> Result<u64, String> {
+    let bytes = STACK_RESERVE.check(value.or(STACK_RESERVE.default).unwrap())?;
+    if !hirsel_core_layout::stack::admits_reservation(bytes, page) {
+        return Err(format!(
+            "{}: {bytes} is not a whole number of {page}-byte target pages",
+            STACK_RESERVE.key
+        ));
+    }
+    Ok(bytes)
+}
 pub const TEST_ROOT: Number = Number {
     key: "tests.root_limit",
     unit: "bytes",
@@ -493,6 +513,7 @@ pub const NUMERIC: &[Number] = &[
     SCHEMA_NODES,
     SCHEMA_DEPTH,
     BUILD_ROOT,
+    STACK_RESERVE,
     TEST_ROOT,
     TEST_RUN_ROOT,
     PLACE_BYTES,

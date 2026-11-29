@@ -580,6 +580,12 @@ The host binds this `u64` when designating a compiler. Waiting requests. The que
 
 The distribution binds this `u64` at build time. Default 1,073,741,824 bytes. Root allowance in bytes for the distribution's Store tools. At least 288 bytes funds root startup. A capture must reserve its measured need before producing output.
 
+<a id="build-stack-reserve-bytes"></a>
+
+## `build.stack.reserve_bytes`
+
+The compiler binds this `u64` at build time. Default 16,777,216 bytes. Virtual size of each task stack above its guard page. A value that is not a whole number of target pages, or below the floor of [FAIL-17](spec/failure.md#fail-17-stack-exhaustion), refuses the build on every engine. Each mapped stack counts against `RLIMIT_AS`. [Launch settings](launch-settings.md#build-stack-reserve-bytes) has the range.
+
 <a id="host-backing"></a>
 
 ## `host.backing`

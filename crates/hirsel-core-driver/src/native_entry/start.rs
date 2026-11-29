@@ -34,6 +34,10 @@ pub(super) fn emit(
         hirsel_core_layout::Arch::X86_64 => f.void_call("hirsel_core_init_isa", &[])?,
         hirsel_core_layout::Arch::Aarch64 => {}
     }
+    if let Some(bytes) = plan.stack_reserve() {
+        let bytes = f.constant(bytes);
+        f.void_call("hirsel_core_stack_reserve", &[bytes])?;
+    }
     if plan.coverage {
         coverage_open(&mut f, target.object_format())?;
     }

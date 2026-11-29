@@ -148,6 +148,18 @@ fn launch_settings_law() {
         );
         assert_eq!(setting.check(0).is_ok(), allows_zero, "{}", setting.key);
     }
+    // INVENTORY build.stack.reserve_bytes: the floor is 15.75 MiB at a 7.5 MiB allowance.
+    const FLOOR: u64 = 16_515_072;
+    assert_eq!(hirsel_core_layout::stack::RESERVATION_FLOOR, FLOOR);
+    for page in [4096, 16384] {
+        assert_eq!(launch::stack_reserve(Some(FLOOR), page), Ok(FLOOR));
+        assert!(launch::stack_reserve(Some(FLOOR - page), page).is_err());
+        assert_eq!(
+            launch::stack_reserve(Some(FLOOR + 3 * 4096), page).is_ok(),
+            page == 4096
+        );
+    }
+    assert_eq!(launch::stack_reserve(None, 16384), Ok(16 << 20));
     assert!(launch::PLACE_TIMEOUT.check(u64::MAX).is_err());
     assert!(launch::check_place_budget(33_554_433, 33_554_432).is_err());
     assert_eq!(

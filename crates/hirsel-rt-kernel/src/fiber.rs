@@ -2,7 +2,7 @@
 //! Non-suspending foreign OS calls run on a separate guarded host stack.
 //! Language code never runs on the launcher's stack.
 //!
-//! Every stack reserves `RESERVE` bytes above one guard page, like a Rust main
+//! Every stack reserves `reserve()` bytes above one guard page, like a Rust main
 //! thread, but only its top `COMMIT` bytes start writable. A fault below the
 //! writable part makes the next `GROW` bytes writable (Windows' commit-on-touch
 //! stack, adapted: the fault handler commits instead of a guard-page chain), so
@@ -18,7 +18,10 @@ use crate::{
 };
 use std::{
     ptr::NonNull,
-    sync::atomic::Ordering::{Acquire, Relaxed, Release},
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    },
 };
 
 #[path = "fiber_fault.rs"]
@@ -32,7 +35,7 @@ pub use fault::{
 };
 
 // The scripted runtime exercises the minimum admitted task mapping.
-pub const RESERVE: usize = {
+const DEFAULT_RESERVE: usize = {
     use hirsel_core_layout::stack;
     let bytes = if cfg!(feature = "testing") {
         stack::RESERVATION_FLOOR
@@ -42,6 +45,19 @@ pub const RESERVE: usize = {
     assert!(stack::admits_reservation(bytes, 4096) && stack::admits_reservation(bytes, 16384));
     bytes as usize
 };
+/// Bytes every task stack maps above its guard page: the build's
+/// `build.stack.reserve_bytes`, which the build checked against the target's
+/// page and FAIL-17's floor.
+static RESERVE: AtomicUsize = AtomicUsize::new(DEFAULT_RESERVE);
+pub fn reserve() -> usize {
+    RESERVE.load(Relaxed)
+}
+/// Sets the task stack reserve. A build with a non-default
+/// `build.stack.reserve_bytes` calls this first, before any task stack exists.
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_stack_reserve(bytes: u64) {
+    RESERVE.store(bytes as usize, Relaxed);
+}
 pub const COMMIT: usize = 64 << 10;
 pub fn commit_for_page(page: usize) -> usize {
     COMMIT.max(4 * page)
@@ -191,7 +207,7 @@ impl Stack {
     }
 
     pub fn try_new() -> Result<Self, Stop> {
-        Self::try_new_with_reserve(RESERVE)
+        Self::try_new_with_reserve(reserve())
     }
 
     fn try_new_with_reserve(reserve: usize) -> Result<Self, Stop> {
@@ -246,7 +262,7 @@ impl Stack {
         }
         let page_bytes = try_page()?;
         let commit = commit_for_page(page_bytes);
-        let len = page_bytes + RESERVE;
+        let len = page_bytes + reserve();
         let Some(total) = len.checked_mul(count) else {
             let mut out = Vec::with_capacity(count);
             for _ in 0..count {

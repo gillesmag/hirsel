@@ -48,6 +48,8 @@ pub struct NativeOptions {
     /// Optional explicit list of closed function exports for `OutputKind::Module` (PACK-14/15).
     pub module_exports: Vec<crate::ExportSelection>,
     pub root_limit: u64,
+    /// `build.stack.reserve_bytes`: the bytes each task stack maps above its guard.
+    pub stack_reserve: u64,
     pub(crate) place_allowance: Option<u64>,
     pub instance_limit: usize,
     pub directories: Vec<String>,
@@ -133,6 +135,7 @@ impl NativeOptions {
             output_kind: OutputKind::Executable,
             module_exports: vec![],
             root_limit: crate::cli::launch_settings::DEVELOPMENT_ROOT,
+            stack_reserve: hirsel_core_layout::stack::RESERVATION,
             place_allowance: None,
             instance_limit: DEFAULT_INSTANCE_LIMIT,
             recording: false,

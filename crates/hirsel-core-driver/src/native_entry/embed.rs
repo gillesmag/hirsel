@@ -51,6 +51,10 @@ pub(super) fn emit(
     f.b.switch_to_block(block);
     let config = f.b.block_params(block)[0];
     let out = f.b.block_params(block)[1];
+    if let Some(bytes) = plan.stack_reserve() {
+        let bytes = f.constant(bytes);
+        f.void_call("hirsel_core_stack_reserve", &[bytes])?;
+    }
     let entry = f.object.declare_func_in_func(entry, f.b.func);
     let args = [
         config,
