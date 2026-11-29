@@ -1,7 +1,7 @@
 import {Client} from './sdk/client/live.js';
 import {BrowserStorage} from './sdk/client/durable-browser.js';
 import {signals} from './sdk/client/signals.js';
-import {bind, identity, kind, want} from './sdk/entries.js';
+import {bind, identity, kind, want} from './sdk/board/entries.js';
 
 // The Place stores the board as rows of 64 bytes, 512 boxes each, bit i & 7 of byte i >> 3.
 const TOTAL = 1_000_000;

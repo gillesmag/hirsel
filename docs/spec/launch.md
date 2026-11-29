@@ -1209,6 +1209,8 @@ Dev prints no warning about anonymous Callers; the client explains `LocallyUnkno
 happens. There is no `Upgrade` frame: a changed surface reaches the page as `Placed(Gone)` and
 then `Incompatible` (RUNNER-SPEC §6 "Matching an old client").
 
+<a id="browser-origin"></a>
+
 **Browser origin.** The runner's WebSocket ingress refuses an upgrade whose `Origin` header is
 present and is not `http://` + `Host`, under a launch option dev passes; a request with no
 `Origin` (a native client) passes. It defends a loopback place from pages of other origins in

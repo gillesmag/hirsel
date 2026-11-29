@@ -119,6 +119,27 @@ export function buildCallFrame(window, calls, local) {
 }
 export const deadlineRefused = { tag: 'Refused', value: { tag: 'Deadline' } };
 export const expired = (call, now) => call?.deadlineAt !== undefined && now >= call.deadlineAt;
+export function armDeadline(clock, deadline, expire) {
+    let timer;
+    const check = () => {
+        const remaining = deadline - clock.now();
+        if (remaining <= 0)
+            expire();
+        else
+            timer = clock.set(check, Math.min(remaining, 2147483647));
+    };
+    check();
+    return () => { if (timer !== undefined)
+        clock.clear(timer); };
+}
+export function waitingHttp(lanes, want, request) {
+    for (const lane of lanes) {
+        const { pending } = lane.record;
+        if (pending?.http && sameWant(pending.want, want) &&
+            pending.http.path === request.path && pending.http.body === request.body)
+            return lane;
+    }
+}
 // The lane whose in-flight WebSocket send this row answers.
 export const owner = (lanes, row) => [...lanes].find(({ record: { pending, id } }) => pending?.inflight && !pending.http && row.stream.t === id?.t && row.stream.n === id.n && row.p === pending.p);
 // A new call at the stream's next position. It is untouched while only this installation has held its key.

@@ -15,7 +15,7 @@ StepEffect.encode({operation:1n, request:{tag:'Send', value:frame}});
 StepInput.encode({tag:'Completed', values:[1n, {tag:'Time',value:11n}]});
 Args0.encode(undefined);
 Payload0.encode(17);
-const place = await openPlace('/hirsel');
+const place = await openPlace('/hirsel', {profile: 'dev'});
 const entries: ReturnType<typeof bind> = place;
 entries.subscribeDecoded.main.board(undefined);
 // @ts-expect-error A host closure cannot cross the step boundary.

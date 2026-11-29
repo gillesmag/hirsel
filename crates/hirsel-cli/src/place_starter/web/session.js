@@ -1,6 +1,6 @@
 import {Client} from './sdk/client/live.js';
 import {MemoryStorage} from './sdk/client/memory.js';
-import {bind, identity, kind, want} from './sdk/entries.js';
+import {bind, identity, kind, want} from './sdk/main/entries.js';
 
 export async function connect(origin, token) {
   const url = new URL('/hirsel', origin);

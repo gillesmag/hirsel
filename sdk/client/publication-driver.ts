@@ -220,6 +220,10 @@ export class PublicationDriver {
     if (this.deliveries) this.deliveries.push(delivery);
     else this.publishBatch(undefined, [], [], [delivery]);
   }
+  reject(call: Waiter, error: unknown): void {
+    this.record({fate: {intent: call.intent, outcome: {tag: 'LocallyUnknown'}}, detached: true});
+    call.reject(error);
+  }
   private localOutcomes(rows: readonly LocalDone[], version: bigint): void {
     for (const {id, outcome} of rows) {
       if (outcome.tag === 'Abandoned') this.session.finishLocal(id, {tag: 'LocallyUnknown'});

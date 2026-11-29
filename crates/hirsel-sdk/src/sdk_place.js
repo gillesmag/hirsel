@@ -1,5 +1,5 @@
-import {BrowserStorage} from './client/durable-browser.js';
-import {Client, ClientError} from './client/live.js';
+import {BrowserStorage} from '../client/durable-browser.js';
+import {Client, ClientError} from '../client/live.js';
 import {bind, identity, kind, want} from './entries.js';
 
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
@@ -12,11 +12,16 @@ export function passkeyChallenge(text) {
 
 export async function openPlace(path, options = {}) {
   const url = new URL(path, location.href);
-  if (url.protocol !== 'https:' || url.origin !== location.origin || url.username ||
+  const dev = options.profile === 'dev';
+  const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' ||
+    /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
+  if ((dev ? !loopback || !['http:', 'https:'].includes(url.protocol) : url.protocol !== 'https:') ||
+      url.origin !== location.origin || url.username ||
       url.password || url.search || url.hash) throw new ClientError('InvalidPlaceOrigin');
-  const socket = new URL(url);
-  socket.protocol = 'wss:';
   const refresh = options.refreshToken;
+  if (!dev && typeof refresh !== 'function') throw new ClientError('CredentialNeeded');
+  const socket = new URL(url);
+  socket.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   let active;
   let timer;
   let client;
@@ -67,7 +72,7 @@ export async function openPlace(path, options = {}) {
 
   const connection = await Client.open({
     settings: options.settings, crashDurable: true, url: socket.href, storage: new BrowserStorage('hirsel:' + url.href + ':' + identity.n_place),
-    wants: want, kinds: kind, identity, credential: refresh && acquire,
+    wants: want, kinds: kind, identity, credential: refresh ? acquire : options.credential,
     http: {url: url.href, fetch: send}, onState: options.onState, onRecovered: options.onRecovered,
     onCallTiming: options.onCallTiming, onPublication: options.onPublication,
   });

@@ -1,4 +1,4 @@
-import type {Client, Options} from './client/live.js';
+import type {Client, Options} from '../client/live.js';
 import type {bind} from './entries.js';
 
 /** Decode auth.Challenge.challenge before passing it to navigator.credentials. */
@@ -9,16 +9,23 @@ export interface ScopedToken {
   expiresAtMs: number;
 }
 
-export interface PlaceOptions {
+interface PlaceHooks {
   settings?: Options['settings'];
-  refreshToken?: () => Promise<ScopedToken>;
   onState?: Options['onState'];
   onRecovered?: Options['onRecovered'];
   onCallTiming?: Options['onCallTiming'];
   onPublication?: Options['onPublication'];
 }
 
-export function openPlace(path: string | URL, options?: PlaceOptions): Promise<
+export type PlaceOptions = PlaceHooks & (
+  | {profile?: 'production'; refreshToken: () => Promise<ScopedToken>}
+  | {profile: 'dev'} & (
+      | {credential?: Options['credential']; refreshToken?: never}
+      | {refreshToken: () => Promise<ScopedToken>; credential?: never}
+    )
+);
+
+export function openPlace(path: string | URL, options: PlaceOptions): Promise<
   ReturnType<typeof bind> & {
     http: PlaceHttp;
     observe: Client['observe'];

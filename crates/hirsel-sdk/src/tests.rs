@@ -235,10 +235,11 @@ fn sdk_open_place_exposes_every_bound_namespace() {
         hooks: vec![],
     };
     let output = tempfile::tempdir().unwrap();
-    write(&description, output.path()).unwrap();
+    let place = output.path().join("place");
+    write(&description, &place).unwrap();
     let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
     let status = std::process::Command::new(node)
-        .current_dir(output.path())
+        .current_dir(place)
         .args(["--input-type=module", "-e", include_str!("open_place.mjs")])
         .status()
         .unwrap();
@@ -420,8 +421,9 @@ fn sdk_event_entry_contract() {
     let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    write_with_frame(&extended, frame, first.path()).unwrap();
-    write_with_frame(&extended, frame, second.path()).unwrap();
+    let place = first.path().join("place");
+    write_with_frame(&extended, frame, &place).unwrap();
+    write_with_frame(&extended, frame, &second.path().join("place")).unwrap();
     fn contents(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut files = BTreeMap::new();
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -440,7 +442,7 @@ fn sdk_event_entry_contract() {
         files
     }
     assert_eq!(contents(first.path()), contents(second.path()));
-    let protocol = first.path().join("protocol");
+    let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(
@@ -449,7 +451,7 @@ fn sdk_event_entry_contract() {
     );
     let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
     let status = std::process::Command::new(&node)
-        .current_dir(first.path())
+        .current_dir(&place)
         .args([
             "--input-type=module",
             "-e",
@@ -476,12 +478,12 @@ fn sdk_event_entry_contract() {
         std::process::Command::new("tsc")
     };
     std::fs::write(
-        first.path().join("consumer.ts"),
+        place.join("consumer.ts"),
         include_str!("contract_consumer.ts"),
     )
     .unwrap();
     assert!(
-        tsc.current_dir(first.path())
+        tsc.current_dir(&place)
             .args([
                 "--strict",
                 "--noEmit",

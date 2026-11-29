@@ -5,7 +5,7 @@ server from this directory:
 
 ```sh
 cd core/programs/checkbox
-hirsel sdk ts . --output web/sdk
+hirsel sdk ts . --output web/sdk/board
 hirsel run .
 ```
 
@@ -14,7 +14,7 @@ Space, to toggle it. Open another tab to watch the shared board change live.
 The overview on the right shows all 1,000,000 boxes; click it, or type a
 number into "Jump to checkbox", to go anywhere. The program serves `web/`
 itself through its `Dir("web")` grant and keeps its store in `data/`; empty
-`data/` for a fresh board. Regenerate `web/sdk` whenever `main.hirsel` changes
+`data/` for a fresh board. Regenerate `web/sdk/board` whenever `main.hirsel` changes
 its exported surface.
 
 The `main.toggle` argument is `hirsel.ai/checkbox_rules@1/rules/Bit`. Its wire

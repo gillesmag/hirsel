@@ -65,6 +65,8 @@ export declare function takeCalls(calls: Iterable<QueuedCall>, window: SendWindo
 export declare function buildCallFrame(window: SendWindow, calls: CallItem[], local: LocalItem[]): Frame | undefined;
 export declare const deadlineRefused: Outcome<Uint8Array>;
 export declare const expired: (call: Waiter | undefined, now: number) => boolean;
+export declare function armDeadline(clock: Clock, deadline: number, expire: () => void): () => void;
+export declare function waitingHttp(lanes: Iterable<Lane>, want: Want, request: HttpRequest): Lane | undefined;
 export declare const owner: (lanes: Iterable<Lane>, row: Done) => Lane | undefined;
 export declare const pendingFor: (record: StreamRecord, call: QueuedCall, installation: bigint) => Pending;
 export declare function settle(state: Installation, { lane, advance, retire }: Completion): void;

@@ -93,59 +93,13 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
     runner.replay_entry(code.describe(place), code.describe(schema), N_PLACE)
 }
 
-fn script(take name: String) -> Option[std.wsock.Asset] {
-    Some(std.wsock.Asset(name: name, content_type: string.from("text/javascript; charset=utf-8")))
-}
-
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
         return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(
             "text/html; charset=utf-8")))
     }
     if path == b"/app.js" {
-        return script(string.from("app.js"))
-    }
-    // The browser modules `hirsel sdk ts . --output web/sdk` writes.
-    let modules =[
-        "codec.js",
-        "entries.js",
-        "place.js",
-        "http.js",
-        "client/bindings.js",
-        "client/browser.js",
-        "client/client-api.js",
-        "client/credit.js",
-        "client/delivery.js",
-        "client/durable-browser.js",
-        "client/event.js",
-        "client/image.js",
-        "client/inbox.js",
-        "client/kernel.js",
-        "client/lanes.js",
-        "client/live.js",
-        "client/memory.js",
-        "client/outcome.js",
-        "client/persistence.js",
-        "client/publication.js",
-        "client/publication-driver.js",
-        "client/recovery-driver.js",
-        "client/room.js",
-        "client/signals.js",
-        "client/state.js",
-        "client/subscriptions.js",
-        "client/http-subscribe.js",
-        "client/protocol/codec.js",
-        "client/protocol/frame.js",
-        "client/protocol/step.js",
-    ]
-    for name in modules {
-        let mut file = string.from("sdk/")
-        string.push(mut file, name)
-        let mut route = string.from("/")
-        string.push(mut route, file)
-        if path == string.as_bytes(route) {
-            return script(take file)
-        }
+        return Some(std.wsock.Asset(name: "app.js", content_type: "text/javascript; charset=utf-8"))
     }
     None
 }
@@ -202,7 +156,7 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
     take selection: runner.Selection, listen: Addr, take proxies: List[std.net.Prefix]) ->
     runner.PlaceConfig[(), Handles, ()] {
     let mut session = runner.wire_defaults(65536u64)
-    session.site = Some(std.wsock.Site(dir: web, find: asset))
+    session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: session, max_sessions: runner.WIRE_OWNER_LIMIT,

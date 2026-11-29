@@ -86,7 +86,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     offered: Bytes, current: bool, bad_call: bool) -> bool waits {
     let mut config = wire_defaults(0u64)
     if routed {
-        config.site = Some(std.wsock.Site(dir: d, find: protocol_asset))
+        config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
     }
     let pending = result.unwrap(std.wsock.pending(config.socket))
     let pending_slot = option.unwrap(result.unwrap(std.wsock.acquire(pending)))

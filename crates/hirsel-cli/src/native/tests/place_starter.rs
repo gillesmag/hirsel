@@ -73,7 +73,7 @@ fn generated_place_serves_authenticated_rows() {
     );
     checked(command("check").arg("--locked"));
     checked(command("test").args(["--test-timeout", "300"]));
-    checked(command("sdk").args(["ts", ".", "--output", "web/sdk"]));
+    checked(command("sdk").args(["ts", ".", "--output", "web/sdk/main"]));
     // Dev uses its own compiler store. Release the build scratch before starting it.
     fs::remove_dir_all(law.path("app/.hirsel-core")).unwrap();
 

@@ -1,20 +1,21 @@
-use std::collections::BTreeMap;
+use crate::{Error, write_files};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 macro_rules! browser_sources {
     ($($name:literal),* $(,)?) => {
         const SOURCES: &[(&str, &str)] = &[
             $((
-                concat!("client/", $name),
+                $name,
                 include_str!(concat!("../../../sdk/client/browser-dist/", $name)),
             ),)*
-            ("client/http-subscribe.js", include_str!("../../../sdk/client/http-subscribe.js")),
-            ("client/http-subscribe.d.ts", include_str!("../../../sdk/client/http-subscribe.d.ts")),
-            ("client/protocol/codec.js", include_str!("../../../sdk/client/protocol/codec.js")),
-            ("client/protocol/codec.d.ts", include_str!("../../../sdk/client/protocol/codec.d.ts")),
-            ("client/protocol/frame.js", include_str!("../../../sdk/client/protocol/frame.js")),
-            ("client/protocol/frame.d.ts", include_str!("../../../sdk/client/protocol/frame.d.ts")),
-            ("client/protocol/step.js", include_str!("../../../sdk/client/protocol/step.js")),
-            ("client/protocol/step.d.ts", include_str!("../../../sdk/client/protocol/step.d.ts")),
+            ("http-subscribe.js", include_str!("../../../sdk/client/http-subscribe.js")),
+            ("http-subscribe.d.ts", include_str!("../../../sdk/client/http-subscribe.d.ts")),
+            ("protocol/codec.js", include_str!("../../../sdk/client/protocol/codec.js")),
+            ("protocol/codec.d.ts", include_str!("../../../sdk/client/protocol/codec.d.ts")),
+            ("protocol/frame.js", include_str!("../../../sdk/client/protocol/frame.js")),
+            ("protocol/frame.d.ts", include_str!("../../../sdk/client/protocol/frame.d.ts")),
+            ("protocol/step.js", include_str!("../../../sdk/client/protocol/step.js")),
+            ("protocol/step.d.ts", include_str!("../../../sdk/client/protocol/step.d.ts")),
         ];
     };
 }
@@ -65,22 +66,51 @@ browser_sources!(
     "subscriptions.js",
     "subscriptions.d.ts",
 );
-pub(super) fn emit(files: &mut BTreeMap<String, String>) {
+pub(super) fn manifest(files: &mut BTreeMap<String, String>) -> Result<(), Error> {
+    let inventory = module_manifest(files.keys().map(String::as_str))?;
+    files.insert("modules.json".into(), inventory);
+    Ok(())
+}
+
+pub(super) fn module_manifest<'a>(names: impl Iterator<Item = &'a str>) -> Result<String, Error> {
+    let mut modules = names
+        .filter(|name| name.ends_with(".js") || name.ends_with(".wasm") || *name == "manifest.json")
+        .collect::<Vec<_>>();
+    modules.push("modules.json");
+    Ok(format!("{}\n", serde_json::to_string(&modules)?))
+}
+
+pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
+    let client = parent.join("client");
+    let mut files = BTreeMap::from([("package.json".into(), "{\"type\":\"module\"}\n".into())]);
     files.extend(
         SOURCES
             .iter()
             .map(|&(name, source)| (name.into(), source.into())),
     );
-}
-
-/// JavaScript paths the Place starter can serve from its SDK directory.
-pub fn browser_module_paths() -> impl Iterator<Item = &'static str> {
-    ["codec.js", "entries.js", "place.js", "http.js"]
-        .into_iter()
-        .chain(
-            SOURCES
-                .iter()
-                .map(|&(name, _)| name)
-                .filter(|name| name.ends_with(".js")),
-        )
+    manifest(&mut files)?;
+    if !client.try_exists()? {
+        fs::create_dir_all(parent)?;
+        let stage = tempfile::tempdir_in(parent)?;
+        write_files(&files, stage.path())?;
+        match fs::rename(stage.path(), &client) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    for (name, expected) in files {
+        let path = client.join(name);
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            && fs::read(&path).is_ok_and(|bytes| bytes == expected.as_bytes())
+        {
+            continue;
+        }
+        return Err(format!("shared SDK client does not match this Hirsel toolchain at {}; regenerate all Place SDKs in a fresh directory", path.display()).into());
+    }
+    Ok(())
 }

@@ -28,6 +28,11 @@ most 8192 bytes, capped by `Config.max_frame`. HEAD sends the GET headers with
 no body. `server_with_site_report` accepts stderr authority for one diagnostic
 per asset failure. Runner supplies it through `operate_report`.
 
+With `Site.sdk: true`, the site also serves `/sdk/<name>/<module>` from its Dir.
+The generated `sdk/<name>/modules.json` allowlist must name the requested module.
+Place-specific bindings occupy their own named directories. Sibling Places
+import a single copy of the browser runtime from `/sdk/client/`.
+
 `read` drives the pure decoder over the ReadHalf. An idle reader holds no
 receive buffer: `refill` returns its input, waits with `host.recv_ready`
 ([socket operations](../../../docs/spec/net.md#net-1-socket-operation-declarations)), and

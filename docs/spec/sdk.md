@@ -2,9 +2,16 @@
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
-browsers. The output includes the browser client and its declarations in
-`client/`. The generated `package.json` records the client version and contract
+browsers. The generator writes the browser client and its declarations once in
+the sibling `client/` directory. Outputs under the same parent import that
+client at the same URL. For example, generate into `web/sdk/board` and
+`web/sdk/chat` to use `web/sdk/client` for both. If the existing client files
+differ from those in the toolchain, generate all of the page's SDKs under a fresh
+parent. The generated `package.json` records the client version and contract
 digest. The output also contains `manifest.json` from the same Describe response.
+Each generated directory has a `modules.json` array of its public asset paths.
+Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves
+those paths from the `sdk/` directory inside its Dir grant.
 [Embedding](embed.md#emb-5-swift-bindings-and-the-xcframework) specifies the Swift bindings
 from the same manifest, over the C embed ABI instead of WebSocket.
 
@@ -49,9 +56,22 @@ way, `main` included, and there is no flat name. Calls (compute, granted and
 transact entries) appear under `call`; queries appear under `subscribe` and
 `subscribeDecoded`; rooms (`runner.room`) appear under `room`.
 
-For a same-origin browser connection, `openPlace(path, options?)` in `place.js`
+For a same-origin browser connection, `openPlace(path, options)` in `place.js`
 returns every namespace from `bind` together with `http`, `observe`,
 `whenReady` and `close`.
+
+The production profile is the default. It requires an HTTPS page and endpoint
+with the same origin and a `refreshToken` callback for a scoped bearer token.
+Subscriptions and calls use the same credential. HTTP bindings send it only
+to that origin and refuse redirects.
+
+The explicit `{profile: 'dev'}` profile accepts HTTP or HTTPS on loopback
+(`localhost`, IPv4 127/8, or IPv6 ::1). The page and endpoint must have the same
+origin, including the port. This follows the launcher's
+[Browser origin](launch.md#browser-origin) rule for loopback development.
+The dev client can use an anonymous session, a Place-provided raw
+`credential` callback, or the same scoped token callback as production.
+The Place still decides which credentials it accepts.
 
 An entry's **stub path** comes from its definition identity `D`, which in the
 identity bytes ends at the first `[` or `(` ([PROG-9](programs.md#prog-9-code-descriptors)).
@@ -71,6 +91,13 @@ where `a` and `b` are the two entries written `module.path::name`, for example
 
 The transport implements `call(want, argsBytes, resultDecoder)`, returning
 `Promise<Outcome<R>>`.
+
+Calls made during connection or reconnect backoff enter the ordinary pending
+queue in submission order. They can dispatch after the session is ready.
+The pending budget refuses excess calls with `ClientError('CallQueueFull')`.
+Before Ready, a call's deadline starts at submission. It uses the call's
+`deadlineMs` or [the client default](../operator-settings.md#client-call-deadline-ms).
+A call that expires before it can dispatch resolves with `Refused(Deadline)`.
 
 ### Subscriptions
 

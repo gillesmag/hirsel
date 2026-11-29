@@ -48,7 +48,7 @@ fn request_site(d: Dir, tasks: Tasks, clock: Clock, network: Net, request: Strin
     let accepted = host.accept(mut accepting, deadline)
     let (take socket, peer) = result.unwrap(take accepted)
     let job = SiteRequest(socket: take socket, peer: peer.ip, site: std.wsock.Site(dir: d,
-        find: find_asset), clock: clock, config: config, pending: take pending)
+        find: find_asset, sdk: false), clock: clock, config: config, pending: take pending)
     let child = task.spawn(tasks, bytes (runner.WIRE_OWNER_FLOOR - 320u64), take job, serve_site)
     let (take input, take output) = net.split(take client)
     let mut writer = take output

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readdirSync} from 'node:fs';
 import {SourceTextModule} from 'node:vm';
 
 const origin = process.env.HIRSEL_PLACE_URL;
@@ -32,12 +31,7 @@ const link = (name, from) => {
 };
 const app = await load(new URL(html.match(/<script type="module" src="([^"]+)"/)[1], origin));
 await app.link(link);
-const sdkModules = readdirSync('web/sdk', {recursive: true}).filter(name => name.endsWith('.js'));
-for (const name of sdkModules) {
-  const mod = await load(new URL(`/sdk/${name}`, origin));
-  if (mod.status === 'unlinked') await mod.link(link);
-}
-console.log(`Linked the page entry and ${sdkModules.length} SDK modules from the Place origin`);
+console.log('Linked the page entry and its SDK imports from the Place origin');
 const session = await load(new URL('/session.js', origin));
 await session.evaluate();
 const {connect, ok, returned} = session.namespace;
@@ -45,6 +39,7 @@ const signalModule = await load(new URL('/sdk/client/signals.js', origin));
 await signalModule.evaluate();
 const {signals} = signalModule.namespace;
 const frameModule = await load(new URL('/sdk/client/protocol/frame.js', origin));
+if (frameModule.status === 'unlinked') await frameModule.link(link);
 await frameModule.evaluate();
 const {Frame} = frameModule.namespace;
 

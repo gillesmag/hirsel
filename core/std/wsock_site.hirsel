@@ -39,20 +39,91 @@ pub fn static_head(ready: bool, content_type: String, size: u64) -> String {
 
 pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Bytes, fetch: bool,
     head_only: bool, chunk: u64, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
-    let found = if fetch {
-        isolate(scoped fn() -> Option[wsock.Asset] {
-            (site.find)(path)
-        })
-    } else {
-        Ok(Ok(None))
+    if !fetch {
+        return wsock.refuse(mut writer, 404u16, deadline)
     }
+    let found = isolate(scoped fn() -> Option[wsock.Asset] {
+        (site.find)(path)
+    })
     let asset = match take found {
         Ok(Ok(Some(take item))) => take item,
+        Ok(Ok(None)) if site.sdk => match sdk_asset(site.dir, path) {
+            Ok(Some(take item)) => take item,
+            Ok(None) => return wsock.refuse(mut writer, 404u16, deadline),
+            Error(_) => return asset_failed(mut writer, deadline, report,
+                "wsock: could not read the SDK module manifest\n"),
+        },
         Ok(Ok(None)) => return wsock.refuse(mut writer, 404u16, deadline),
         _ => return asset_failed(mut writer, deadline, report,
             "wsock: could not select site asset\n"),
     }
     serve_asset(mut writer, deadline, site.dir, asset, chunk, head_only, report)
+}
+
+fn safe_module_path(path: String, slash: bool) -> bool {
+    let mut substantive = false
+    for byte in string.as_bytes(path) {
+        if (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || (byte >= b'0' &&
+            byte <= b'9') || byte == b'_' || byte == b'-' {
+            substantive = true
+        } else if byte == b'/' && slash && substantive {
+            substantive = false
+        } else if byte != b'.' {
+            return false
+        }
+    }
+    substantive
+}
+
+fn read_modules(text: String, mut cursor: json.Cursor) -> Result[List[String], json.Error] {
+    json.list_of(text, mut cursor, json.read_string)
+}
+
+fn sdk_asset(dir: Dir, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
+    if list.len(path) <= 5u64 || list.slice(path, 0u64, 5u64) != b"/sdk/" {
+        return Ok(None)
+    }
+    let Ok(take route) = string.from_utf8(clone(path)) else {
+        return Ok(None)
+    }
+    let Some((_, subtree)) = string.split_once(route, "/sdk/") else {
+        return Ok(None)
+    }
+    let Some((package, module)) = string.split_once(subtree, "/") else {
+        return Ok(None)
+    }
+    if !safe_module_path(package, false) || !safe_module_path(module, true) {
+        return Ok(None)
+    }
+    let content_type = if string.ends_with(module, ".js") {
+        "text/javascript; charset=utf-8"
+    } else if module == "manifest.json" || module == "modules.json" {
+        "application/json"
+    } else if string.ends_with(module, ".wasm") {
+        "application/wasm"
+    } else {
+        return Ok(None)
+    }
+    let mut base = string.from("sdk/")
+    string.push(mut base, package)
+    string.push(mut base, "/")
+    let mut inventory = string.from(base)
+    string.push(mut inventory, "modules.json")
+    let text = match file.read_string_bounded(dir, inventory, 65536u64) {
+        Ok(take text) => take text,
+        Error(ReadError(Io(NotFound))) => return Ok(None),
+        Error(_) => return Error(()),
+    }
+    let Ok(take modules) = json.decode(text, read_modules) else {
+        return Error(())
+    }
+    for name in modules {
+        if name == module {
+            string.push(mut base, module)
+            return Ok(Some(wsock.Asset(name: take base, content_type: content_type)))
+        }
+    }
+    Ok(None)
 }
 
 fn asset_diagnostic(report: Option[Stderr], line: String) -> () waits {

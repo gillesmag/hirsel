@@ -133,6 +133,26 @@ export function buildCallFrame(window: SendWindow, calls: CallItem[], local: Loc
 export const deadlineRefused: Outcome<Uint8Array> = {tag: 'Refused', value: {tag: 'Deadline'}};
 export const expired = (call: Waiter | undefined, now: number): boolean =>
   call?.deadlineAt !== undefined && now >= call.deadlineAt;
+
+export function armDeadline(clock: Clock, deadline: number, expire: () => void): () => void {
+  let timer: unknown;
+  const check = () => {
+    const remaining = deadline - clock.now();
+    if (remaining <= 0) expire();
+    else timer = clock.set(check, Math.min(remaining, 2147483647));
+  };
+  check();
+  return () => { if (timer !== undefined) clock.clear(timer); };
+}
+
+export function waitingHttp(lanes: Iterable<Lane>, want: Want, request: HttpRequest): Lane | undefined {
+  for (const lane of lanes) {
+    const {pending} = lane.record;
+    if (pending?.http && sameWant(pending.want, want) &&
+        pending.http.path === request.path && pending.http.body === request.body) return lane;
+  }
+}
+
 // The lane whose in-flight WebSocket send this row answers.
 export const owner = (lanes: Iterable<Lane>, row: Done): Lane | undefined => [...lanes].find(({record: {pending, id}}) =>
   pending?.inflight && !pending.http && row.stream.t === id?.t && row.stream.n === id.n && row.p === pending.p);

@@ -20,7 +20,6 @@ pub(super) const GITIGNORE: &str =
 pub(super) struct Starter {
     key: IssuerKey,
     auth: String,
-    main: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,18 +46,13 @@ impl Starter {
             x: public_key,
             d: URL_SAFE_NO_PAD.encode(seed),
         };
-        let sdk_assets = hirsel_sdk::browser_module_paths()
-            .map(|name| format!("\"sdk/{name}\""))
-            .collect::<Vec<_>>()
-            .join(",\n        ");
-        let main = include_str!("main.hirsel").replace("\"SDK_MODULES\"", &sdk_assets);
-        Ok(Self { key, auth, main })
+        Ok(Self { key, auth })
     }
 
     pub(super) fn files(&self) -> Vec<(&'static str, &str)> {
         vec![
             ("hirsel.hcfg", include_str!("hirsel.hcfg")),
-            ("main.hirsel", &self.main),
+            ("main.hirsel", include_str!("main.hirsel")),
             ("auth.hirsel", self.auth.as_str()),
             ("tests.hirsel", include_str!("tests.hirsel")),
             ("group.hcfg", include_str!("group.hcfg")),

@@ -92,7 +92,7 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
     let mut session = runner.wire_defaults(262144u64)
     session.n_pool = 33554432u64
     session.n_relay = relay_bytes
-    session.site = Some(std.wsock.Site(dir: web, find: asset))
+    session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: false))
     runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(room), n_place: 1048576u64, on_migrate: None,
         schema: code.describe(schema), session: session, max_sessions: owners, proxies: list.new(),

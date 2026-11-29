@@ -6,7 +6,6 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
       throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
     }
   }
-  equal(kind, ['transact', 'event', 'compute']);
   const history = [];
   const ids = [];
   const sockets = [];
@@ -28,6 +27,8 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   };
   let sent;
   const callSent = new Promise(resolve => { sent = resolve; });
+  const early = [];
+  const hello = Promise.withResolvers();
   const socket = () => {
     const epoch = BigInt(sockets.length + 1);
     const opened = {
@@ -35,12 +36,17 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
       send(data) {
         const frame = Frame.decode(data);
         if (frame.tag === 'Hello') {
-          emit(opened, {tag: 'Welcome', values: [caller, epoch,
-            {calls: 0n, byte_count: 0n, share_calls: 0, share_bytes: 0n}, 65536,
-            65536n, bytes(), 'test', 1048576n, 14000000n, 5184000000n]});
-          for (let i = 0; i < want.length; i++) {
-            emit(opened, {tag: 'Placed', value: {tag: 'Ready', value: i}});
-          }
+          const welcome = () => {
+            const {calls, byte_count} = frame.values[2];
+            emit(opened, {tag: 'Welcome', values: [caller, epoch,
+              {calls: BigInt(calls), byte_count, share_calls: calls, share_bytes: byte_count}, 65536,
+              65536n, bytes(), 'test', 1048576n, 14000000n, 5184000000n]});
+            for (const entry of frame.values[1].keys()) {
+              emit(opened, {tag: 'Placed', value: {tag: 'Ready', value: entry}});
+            }
+          };
+          if (epoch === 1n) hello.resolve(welcome);
+          else welcome();
         }
         if (frame.tag === 'Subscribe') ids.push(frame.values[0]);
         if (frame.tag === 'Window' && frame.values[1].calls > 0) {
@@ -50,7 +56,18 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
             share_calls: demand.calls, share_bytes: demand.byte_count,
           }]});
         }
-        if (frame.tag === 'Call') sent(frame.values[0][0]);
+        if (frame.tag === 'Call') {
+          const outcomes = [];
+          for (const call of frame.values[0]) {
+            if (call.arg[0] === 3) sent(call);
+            else {
+              early.push(call.arg[0]);
+              outcomes.push({stream: call.stream, p: call.p,
+                outcome: {tag: 'Returned', value: bytes(0, 0, 0, 0, 1)}});
+            }
+          }
+          if (outcomes.length) emit(opened, batch(0, [], outcomes));
+        }
       },
       close() {},
     };
@@ -63,13 +80,25 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   };
   const client = await Client.open({url: 'ws://test', frame: Frame, wants: want, kinds: kind,
     storage: new MemoryStorage(), socket, credential: async () => bytes(...new Uint8Array(16)),
+    open: {required: [{tag: 'SessionMemory'}], hard: {bytes: 65536n, work: 8192n},
+      reserve: {bytes: 1024n, work: 256n}},
     clock: {now: () => Date.now(), random: () => 0.99,
       set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id)},
     onDiagnostic: message => history.push(['diagnostic', message]),
   });
   try {
-    await client.whenReady();
     const api = bind(client);
+    const first = api.call.main.toggle(4).catch(error => ({tag: error.code}));
+    const second = api.call.main.toggle(5).catch(error => ({tag: error.code}));
+    const expired = api.call.main.toggle(6, {deadlineMs: 1}).catch(error => ({tag: error.code}));
+    const overflow = client.call(want[kind.indexOf('transact')], new Uint8Array(65536), () => undefined);
+    equal(await overflow.then(() => 'Accepted', error => error.code), 'CallQueueFull');
+    equal(await expired, {tag: 'Refused', value: {tag: 'Deadline'}});
+    equal(early, []);
+    (await hello.promise)();
+    await client.whenReady();
+    equal((await Promise.all([first, second])).map(outcome => outcome.tag), ['Returned', 'Returned']);
+    equal(early, [4, 5]);
     const row = sub => sub.get('chunks', 0).value?.value.value[0];
     const adapter = signals(client);
     const left = api.subscribeDecoded.main.board(undefined);

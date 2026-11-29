@@ -66,7 +66,7 @@ def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=N
 
 def generate(compiler, executable, work, *, prefix=(), env=None):
     """Write the SDK where the page imports it and return that directory."""
-    sdk = work / "web/sdk"
+    sdk = work / "web/sdk/board"
     subprocess.run([
         *prefix, compiler, "sdk", "ts", executable, "--output", sdk, "--set", f"place.n_place={N_PLACE}",
     ], check=True, cwd=ROOT, env=env)

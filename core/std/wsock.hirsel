@@ -625,11 +625,12 @@ pub type Asset {
     content_type: String
 }
 
-/// The route selects a filename from a fixed list. The request supplies no path
-/// to the filesystem.
+/// The route selects an application file. With sdk enabled, the /sdk/ mount
+/// selects generated files from their module manifests.
 pub type Site: send {
     dir: Dir,
-    find: fn(Bytes) -> Option[Asset]
+    find: fn(Bytes) -> Option[Asset],
+    sdk: bool,
 }
 
 type Request {

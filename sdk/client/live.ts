@@ -32,7 +32,7 @@ import type {Outcome, SubscriptionEnd} from './outcome.js';
 export type {Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want} from './protocol/frame.js';
 export type {Option, Codec} from './protocol/codec.js';
 export type {Outcome, SubscriptionEnd} from './outcome.js';
-import {buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, loadLanes, resolveBinding, sameWant, settle, storedAnswers, takeCalls, timeCall, inspectOutcomes,
+import {armDeadline, buildCallFrame, callDemand, copyWant, deadlineRefused, expired, owner, pendingFor, loadLanes, resolveBinding, settle, storedAnswers, takeCalls, timeCall, inspectOutcomes, waitingHttp,
   type Binding, type Completion, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
 import {credentialUsable, HttpAuthority, httpVerdict, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
@@ -177,9 +177,7 @@ export class Client implements EventTransport {
     this.state = state;
     this.httpAuthority.stateChanged(state);
     if (state !== 'CredentialNeeded' && !credentialUsable(state)) {
-      for (const call of this.calls) {
-        call.reject(new ClientError(state));
-      }
+      for (const call of this.calls) this.publications.reject(call, new ClientError(state));
       this.calls.clear();
     }
     this.options.onState?.(state);
@@ -464,21 +462,28 @@ export class Client implements EventTransport {
   }
   private queueCall(want: Want, args: Uint8Array, options?: CallOptions, http?: HttpRequest,
     validate?: (bytes: Uint8Array) => unknown): PendingCall<Outcome<Uint8Array>> {
-    const {signal, deadlineMs} = options ?? {};
+    const {signal} = options ?? {};
     const intent = this.intentPrefix | ++this.nextIntent;
     if (signal?.aborted) return Object.assign(Promise.reject(signal.reason), {intent});
+    if (!credentialUsable(this.state)) return Object.assign(Promise.reject(new ClientError(this.state)), {intent});
     const binding = http ? undefined : resolveBinding(this.wants, this.kinds, want);
+    if (!http && !binding) return Object.assign(Promise.reject(new ClientError('UnknownWant')), {intent});
+    const deadlineMs = options?.deadlineMs ?? (this.state === 'Ready' ? undefined : this.settings.deadlineMs);
+    if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 0 || deadlineMs > 4294967295))
+      return Object.assign(Promise.reject(new ClientError('InvalidDeadline')), {intent});
     const copied = binding ? this.wants[binding.slot] : copyWant(want), arg = new Uint8Array(args);
     const timing = this.options.onCallTiming && timeCall(this.clock, this.options.onCallTiming);
     const host = this.reduce({tag: 'Host', value: {tag: 'Call',
       values: [intentBytes(intent), copied, arg, deadlineMs ?? this.settings.deadlineMs]}});
-    if (this.state === 'Ready' && host.refusal.tag === 'Some')
-      return Object.assign(Promise.reject(new ClientError(host.refusal.value.tag)), {intent});
+    if (host.refusal.tag === 'Some') {
+      const code = host.refusal.value.tag === 'Capacity' ? 'CallQueueFull' : host.refusal.value.tag;
+      return Object.assign(Promise.reject(new ClientError(code)), {intent});
+    }
     const order = host.state.order;
-    const result = new Promise<Outcome<Uint8Array>>((resolve, reject) => {
-      let timer: unknown;
+    return Object.assign(new Promise<Outcome<Uint8Array>>((resolve, reject) => {
+      let cancelDeadline: (() => void) | undefined;
       const done = () => {
-        if (timer !== undefined) this.clock.clear(timer);
+        cancelDeadline?.();
         signal?.removeEventListener('abort', cancel);
         timing?.settle();
       };
@@ -488,33 +493,12 @@ export class Client implements EventTransport {
       signal?.addEventListener('abort', cancel, {once: true});
       if (deadlineMs !== undefined) {
         call.deadlineAt = this.clock.now() + deadlineMs;
-        timer = this.clock.set(() => void this.enqueue(() => this.drop(call, {})).catch(() => {}), deadlineMs);
+        cancelDeadline = armDeadline(this.clock, call.deadlineAt,
+          () => { void this.enqueue(() => this.drop(call, {})).catch(() => {}); });
       }
-      void this.enqueue(async () => {
-        if (this.state !== 'Ready') throw new ClientError(this.state);
-        if (!http && !binding) throw new ClientError('UnknownWant');
-        if (binding && this.absent.has(binding.slot)) {
-          this.publications.record({fate: {intent, outcome: gone}, call});
-          return;
-        }
-        const recovered = http && [...this.lanes.values()].find(({record: {pending}}) => pending?.http && sameWant(pending.want, copied)
-          && pending.http.path === http.path && pending.http.body === http.body);
-        if (recovered) {
-          if (recovered.call) throw new ClientError('AlreadySending');
-          recovered.call = call;
-          recovered.connectDenied = false;
-          timing?.admit();
-          await this.pump();
-          return;
-        }
-        this.calls.add(call);
-        this.schedulePump();
-      }).catch(error => {
-        this.publications.record({fate: {intent, outcome: {tag: 'LocallyUnknown'}}, detached: true});
-        call.reject(error);
-      });
-    });
-    return Object.assign(result, {intent});
+      this.calls.add(call);
+      this.schedulePump();
+    }), {intent});
   }
   // Ends one call by its own deadline (no `error`) or its signal; other calls and lanes go on.
   // A key nothing was stored under is dropped, so the call is refused and its position stays
@@ -569,11 +553,27 @@ export class Client implements EventTransport {
   private async pump(): Promise<void> {
     if (this.phase.tag !== 'Ready' || !this.window) return;
     const {epoch} = this.phase, window = this.window;
+    for (const call of this.calls) {
+      if (call.deadlineAt !== undefined && expired(call, this.clock.now())) {
+        await this.drop(call, {});
+      } else if (call.binding && this.absent.has(call.binding.slot)) {
+        this.calls.delete(call);
+        this.publications.record({fate: {intent: call.intent, outcome: gone}, call});
+      } else if (call.http) {
+        const recovered = waitingHttp(this.lanes.values(), call.want, call.http);
+        if (!recovered) continue;
+        this.calls.delete(call);
+        if (recovered.call) {
+          this.publications.reject(call, new ClientError('AlreadySending'));
+        } else {
+          recovered.call = call;
+          recovered.connectDenied = false;
+          call.timing?.admit();
+        }
+      }
+    }
     await this.sendLanes();
     if (!current(this.phase, {epoch})) return;
-    for (const call of this.calls) {
-      if (call.deadlineAt !== undefined && expired(call, this.clock.now())) await this.drop(call, {});
-    }
     const {stored: take, local} = takeCalls(this.calls, window);
     if (take.length > 0) {
       await this.installation(async state => {

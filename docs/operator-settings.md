@@ -1352,7 +1352,7 @@ The Swift runtime binds this `Int` at startup. Default: 1024. Maximum queued eve
 
 ## `client.call.deadline_ms`
 
-The TypeScript client binds this `number` at startup. Default: 30000. Accepts integers from 1 through `4294967295`. Milliseconds sent in the u32 wire deadline. A local timeout after possible execution reports LocallyUnknown.
+The TypeScript client binds this `number` at startup. Default: 30000. Accepts integers from 1 through `4294967295`. Milliseconds sent in the u32 wire deadline and the default time a call can wait when submitted before Ready. A local timeout after possible execution reports LocallyUnknown.
 
 <a id="host-sdk-room-check-ms"></a>
 

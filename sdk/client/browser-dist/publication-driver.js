@@ -219,6 +219,10 @@ export class PublicationDriver {
         else
             this.publishBatch(undefined, [], [], [delivery]);
     }
+    reject(call, error) {
+        this.record({ fate: { intent: call.intent, outcome: { tag: 'LocallyUnknown' } }, detached: true });
+        call.reject(error);
+    }
     localOutcomes(rows, version) {
         for (const { id, outcome } of rows) {
             if (outcome.tag === 'Abandoned')

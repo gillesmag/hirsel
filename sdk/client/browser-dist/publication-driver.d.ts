@@ -53,6 +53,7 @@ export declare class PublicationDriver {
     receiveAdjacent(frames: readonly BatchFrame[], epoch: number): Promise<void>;
     receive(frame: Update, epoch: number): Promise<void>;
     record(delivery: Delivery): void;
+    reject(call: Waiter, error: unknown): void;
     private localOutcomes;
     private takeDeliveries;
     private publishBatch;

@@ -332,7 +332,7 @@ export function step(state: KernelState, input: KernelEvent): Transition {
         }
         case 'Call': {
           const [intent, entry, args] = command.values;
-          if (state.phase.tag !== 'Ready' || state.order === maxU64) return result(state, [], [], none, some({tag: 'Malformed'}));
+          if (state.order === maxU64) return result(state, [], [], none, some({tag: 'Malformed'}));
           return enqueueIntent(state, {intent: intent.slice(), entry: copyWant(entry), arguments: args.slice(),
             order: state.order + 1n, phase: {tag: 'Queued'}});
         }

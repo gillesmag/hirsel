@@ -22,8 +22,8 @@ fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
     Ok(Tables(notes: store.finish(mut declaration, take table)?))
 }
 
-fn put_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, edit: Edit) -> Result[
-    u32, EditError] {
+fn put_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, edit: Edit) -> Result[u32,
+    EditError] {
     if !auth.can_edit(caller) {
         return Error(Forbidden)
     }
@@ -31,8 +31,8 @@ fn put_note(mut tx: store.Tx, tables: Tables, caller: runner.Caller, edit: Edit)
         edit.text) > 16384u64 {
         return Error(Invalid)
     }
-    store.put(mut tx, tables.notes, edit.id, Note(owner: "local", text: clone(edit.text))) ?=> |_|
-        Store
+    store.put(mut tx, tables.notes, edit.id, Note(owner: "local", text: clone(
+        edit.text))) ?=> |_| Store
     Ok(edit.id)
 }
 
@@ -44,8 +44,8 @@ fn notes(tx: store.Tx, tables: Tables, take _input: ()) -> Result[runner.Answer[
     runner.table_answer("notes", tables.notes, Unbounded, Unbounded)
 }
 
-fn note_edits(_tx: store.Tx, _tables: Tables, caller: runner.Caller, take _topic: ()) ->
-    Result[runner.Access[()], Capacity] {
+fn note_edits(_tx: store.Tx, _tables: Tables, caller: runner.Caller, take _topic: ()) -> Result[
+    runner.Access[()], Capacity] {
     if !auth.can_edit(caller) {
         return Ok(Deny)
     }
@@ -65,9 +65,10 @@ fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, tak
     Ok(id)
 }
 
-fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(), runner.RegisterError] {
-    runner.transact_emitting_recovered(mut entries, code.describe(write_note),
-        runner.EventLimits(count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
+fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(),
+    runner.RegisterError] {
+    runner.transact_emitting_recovered(mut entries, code.describe(write_note), runner.EventLimits(
+        count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut entries, edit_feed(), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
@@ -86,8 +87,8 @@ fn bind(grant: jwtbind.Grant, credential: Bytes) -> Result[runner.BoundCaller, r
 }
 
 fn grants(verifier: jwtbind.Verifier) -> runner.Grants[jwtbind.Grant, Tables, jwtbind.Grant] {
-    let for_bind = runner.Mint(seed: jwtbind.grant(verifier), mint: mint,
-        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+    let for_bind = runner.Mint(seed: jwtbind.grant(verifier), mint: mint, mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS)
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
@@ -95,7 +96,7 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
         return Some(std.wsock.Asset(name: "index.html", content_type: "text/html; charset=utf-8"))
     }
-    let assets = ["app.js", "session.js", "SDK_MODULES"]
+    let assets =["app.js", "session.js"]
     for name in assets {
         let mut route = string.from("/")
         string.push(mut route, name)
@@ -118,16 +119,16 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         let selected = runner.launch_selection(args) ?=> Usage
         let verifier = auth.local_verifier(net, clock, random, tasks)
         let mut session = runner.wire_defaults(65536u64)
-        session.site = Some(std.wsock.Site(dir: web, find: asset))
-        let config = runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
-            selection: take selected, place: code.describe(register), n_place: PLACE_BYTES,
-            on_migrate: None, schema: code.describe(schema), session: take session,
-            max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
-            Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net, tasks: tasks, clock: clock,
-            random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)), grants: Some(
-            grants(verifier)), triggers: None, idle: None)
-        Ok(runner.operate_report(take config, take stop, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start)
+        session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
+        let config = runner.PlaceConfig(backing: runner.disk_backing(directory),
+            sizes: store.default_settings(), selection: take selected, place: code.describe(
+            register), n_place: PLACE_BYTES, on_migrate: None, schema: code.describe(schema),
+            session: take session, max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(
+            8388608u64), listen: Tcp(Addr(ip: V4(0x7f000001u32), port: 0u16)), net: net,
+            tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64,
+            grace_ms: 1000u64), wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES,
+            jwtbind.BIND_STEPS)), grants: Some(grants(verifier)), triggers: None, idle: None)
+        Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
+            errors) ?=> Start)
     })
 }

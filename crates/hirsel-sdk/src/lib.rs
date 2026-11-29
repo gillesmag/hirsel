@@ -10,7 +10,6 @@ const CLIENT_PACKAGE: &str = include_str!("../../../sdk/client/package.json");
 
 pub mod binding;
 mod browser;
-pub use browser::browser_module_paths;
 pub mod compute;
 pub mod contract;
 mod protocol;
@@ -698,7 +697,7 @@ fn generate_with_frame(
         ("Transport", "")
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from './client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\nexport function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
@@ -730,7 +729,6 @@ fn generate_with_frame(
         "place.d.ts".into(),
         format!("{http_type}\n{}", include_str!("sdk_place.d.ts")),
     );
-    browser::emit(&mut files);
     files.insert("manifest.json".into(), manifest::render(&ir)?);
     let schema = contract::ClientSchema::from_frame(frame_schema)?;
     let package: Value = serde_json::from_str(CLIENT_PACKAGE)?;
@@ -744,6 +742,7 @@ fn generate_with_frame(
         ),
     );
     protocol::emit_http_outcome(&schema, &mut files)?;
+    browser::manifest(&mut files)?;
     Ok(files)
 }
 /// Generate the shared TypeScript protocol sources independently of any Place.
@@ -753,16 +752,40 @@ pub fn write_ts_protocol(frame_schema: &[u8], out: &Path) -> Result<(), Error> {
         ("codec.d.ts".into(), DECLARATIONS.into()),
     ]);
     protocol::emit(frame_schema, &mut files)?;
-    write_files(files, out)
+    write_files(&files, out)
 }
 
 pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
     let files = generate(describe)?;
-    write_files(files, out)
+    write_place(&files, out)
 }
 
 pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) -> Result<(), Error> {
     let files = generate_with_frame(describe, frame_schema)?;
+    write_place(&files, out)
+}
+
+fn write_place(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
+    let name = out
+        .file_name()
+        .ok_or("SDK output must name a Place directory")?;
+    if name == "client" {
+        return Err(
+            "SDK output directory name 'client' is reserved for the shared browser client".into(),
+        );
+    }
+    if out.join("client").try_exists()? {
+        return Err(format!(
+            "{} contains an old SDK client tree; generate into a fresh Place directory",
+            out.display()
+        )
+        .into());
+    }
+    let parent = out
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    browser::write_client(parent)?;
     write_files(files, out)
 }
 
@@ -775,7 +798,7 @@ pub fn write_swift_remote(
     swift::remote::write(&BindingIr::from_describe(describe)?, frame_schema, out)
 }
 
-fn write_files(files: BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
+fn write_files(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(out)?;
     for (name, content) in files {
         let path = out.join(name);

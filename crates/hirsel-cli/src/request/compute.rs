@@ -68,6 +68,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         None if sdk => return Err("sdk ts requires --output DIR".into()),
         None => "program.wasm".into(),
     };
+    let kit = kit(&installed()?)?;
     let dir = Path::new(directory.as_deref().unwrap_or("."));
     let workspace = Workspace::discover(dir)?;
     if roots.is_empty()
@@ -101,7 +102,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         request,
         &package,
         &resolved,
-        &kit(&installed()?)?,
+        &kit,
         &mut Meter::new(false),
     )?;
     if sdk {
@@ -112,15 +113,29 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
 }
 
 type Installation = hirsel_core_driver::installation::Installed;
+const COMPUTE_KIT_PROVIDER: &str = "install a Hirsel toolchain with the wasm32 compute kit";
 
 fn installed() -> Result<Installation, Error> {
     let executable = hirsel_host_tools::compiler_executable()?;
-    Installation::discover(&executable)?
-        .ok_or_else(|| "wasm32 compute requires an installed Hirsel toolchain".into())
+    Installation::discover(&executable)?.ok_or_else(|| {
+        let expected = executable.with_file_name("compute");
+        format!(
+            "wasm32 compute kit unavailable at {}; {COMPUTE_KIT_PROVIDER}",
+            expected.display()
+        )
+        .into()
+    })
 }
 
 fn kit(installed: &Installation) -> Result<ComputeKit, Error> {
-    Ok(ComputeKit::open(&installed.root.join("compute"))?)
+    let path = installed.root.join("compute");
+    ComputeKit::open(&path).map_err(|error| {
+        format!(
+            "wasm32 compute kit at {}: {error}; {COMPUTE_KIT_PROVIDER}",
+            path.display()
+        )
+        .into()
+    })
 }
 
 type PendingLock = Option<(Lock, Workspace)>;

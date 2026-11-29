@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Client} from './client/live.js';
+import {Client} from '../client/live.js';
 import {bind, want} from './entries.js';
 import {openPlace} from './place.js';
 
@@ -18,8 +18,16 @@ const connection = {
   observe() {},
   async close() {},
 };
-Client.open = async () => connection;
-const place = await openPlace('/hirsel');
+await assert.rejects(openPlace('/hirsel'), {code: 'CredentialNeeded'});
+await assert.rejects(openPlace('/hirsel', {profile: 'dev'}), {code: 'InvalidPlaceOrigin'});
+Client.open = async ({url, credential}) => {
+  assert.equal(url, 'wss://place.test/hirsel');
+  assert.equal(new TextDecoder().decode(await credential()), 'Bearer example');
+  return connection;
+};
+const place = await openPlace('/hirsel', {
+  refreshToken: async () => ({authorization: 'Bearer example', expiresAtMs: Date.now() + 1000}),
+});
 
 assert.equal(place.room?.berths.admit(17n), membership);
 

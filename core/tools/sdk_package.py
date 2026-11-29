@@ -90,8 +90,8 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     expected = {p.relative_to(dist): p.read_bytes() for p in dist.rglob('*')
                 if p.is_file() and p.name.endswith(('.js', '.d.ts'))
                 and p.name not in ('node.js', 'node.d.ts')}
-    emitted = consumer / 'generated/client'
-    actual = {p.relative_to(emitted): p.read_bytes() for p in emitted.rglob('*') if p.is_file()}
+    emitted = consumer / 'client'
+    actual = {p.relative_to(emitted): p.read_bytes() for p in emitted.rglob('*') if p.is_file() and p.name.endswith(('.js', '.d.ts'))}
     if expected != actual:
         changed = sorted(str(p) for p in expected.keys() | actual.keys()
                          if expected.get(p) != actual.get(p))
@@ -158,6 +158,7 @@ def check(root, compiler, runtime, node_dist, tool_tarballs, *, packed_stdout=No
                         'consumer.ts', 'generated/place.d.ts'],
                        cwd=standalone, env=node_env, check=True)
         shutil.copytree(standalone / 'generated', compiled / 'generated', dirs_exist_ok=True)
+        shutil.copytree(standalone / 'client', compiled / 'client', dirs_exist_ok=True)
         shutil.copyfile(fixture.with_name('open-place.js'), compiled / 'open-place.js')
         subprocess.run([*standalone_node, 'open-place.js'], cwd=compiled, env=node_env, check=True)
         shutil.copyfile(consumer / 'payload.bin', compiled / 'payload.bin')

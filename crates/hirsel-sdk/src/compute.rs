@@ -143,8 +143,12 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
         calls.render(),
         raw.render()
     )?;
-    Ok(BTreeMap::from([
+    let mut files = BTreeMap::from([
         ("package.json", "{\"type\":\"module\",\"exports\":{\"types\":\"./index.d.ts\",\"default\":\"./index.js\"}}\n".into()),
         ("index.js", js), ("codec.js", RUNTIME.to_owned()), ("index.d.ts", ts),
-    ]))
+    ]);
+    let names = files.keys().copied().chain(std::iter::once("compute.wasm"));
+    let inventory = crate::browser::module_manifest(names)?;
+    files.insert("modules.json", inventory);
+    Ok(files)
 }
