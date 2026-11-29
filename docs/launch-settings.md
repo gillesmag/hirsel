@@ -446,7 +446,7 @@ Bounds the wait for the next byte of a registry response.
 
 ## `build.recording`
 
-Accepts a boolean and defaults to false. Binds when building an artifact. True requires a recording runtime and does not activate a tape.
+Accepts a boolean and defaults to false. Binds when building an executable from source or from a recipe. True requires a recording runtime and does not activate a tape. Emitting a recipe or static library refuses true.
 
 <a id="host-lifecycle"></a>
 

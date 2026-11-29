@@ -337,7 +337,6 @@ fn run_compiler_request(
             || explicit_target
             || root_limit.is_some()
             || n_place.is_some()
-            || recording_build.is_some()
             || !grants.is_empty()
         {
             return Err("--recipe supplies source, target, limits and grants".into());
