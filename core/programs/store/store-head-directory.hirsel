@@ -1,5 +1,5 @@
-pub opaque type Bank: shareable + send = EmptyBank | NarrowBank(Arc[BankColumns[u32]]) | WideBank(
-    Arc[BankColumns[u64]])
+pub opaque type Bank: shareable + send = EmptyBank | NarrowBank(Arc[BankColumns[u32]])
+    | NarrowBlocks(Arc[BlockBank[u32]]) | WideBlocks(Arc[BlockBank[u64]])
 
 type BankColumns[I: plain + shareable + send]: shareable + send {
     buckets: List[I],
@@ -256,7 +256,15 @@ pub type Shape {
 }
 
 pub fn shape_bytes(shape: Shape) -> Option[u64] {
-    bank_bytes(capacity_for(shape.rows)?, shape.leaves)
+    let capacity = capacity_for(shape.rows)?
+    if capacity <= SLOT_GROUP {
+        return bank_bytes(capacity, shape.leaves)
+    }
+    if narrow_capacity(capacity) {
+        block_price(new_block_bank(0u32), capacity, shape.leaves)
+    } else {
+        block_price(new_block_bank(0u64), capacity, shape.leaves)
+    }
 }
 
 pub fn measure(root: Arc[std.page.Page]) -> Option[Shape] {
@@ -284,16 +292,16 @@ fn build_measured(root: Arc[std.page.Page], shape: Shape, hash_key: fn(u32, Byte
     if rows == 0 {
         return Some(EmptyBank)
     }
-    let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     let capacity = capacity_for(rows)?
-    let _ = bank_bytes(capacity, leaves)?
-    if narrow_capacity(capacity) {
-        let columns = build_columns(root, mut stack, capacity, leaves, hash_key, narrow_index)?
-        Some(NarrowBank(take columns))
-    } else {
-        let columns = build_columns(root, mut stack, capacity, leaves, hash_key, wide_index)?
-        Some(WideBank(take columns))
+    if capacity > SLOT_GROUP {
+        if narrow_capacity(capacity) {
+            return Some(NarrowBlocks(build_blocks(root, shape, capacity, hash_key, narrow_index)?))
+        }
+        return Some(WideBlocks(build_blocks(root, shape, capacity, hash_key, wide_index)?))
     }
+    let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
+    let _ = bank_bytes(capacity, leaves)?
+    Some(NarrowBank(build_columns(root, mut stack, capacity, leaves, hash_key, narrow_index)?))
 }
 
 fn probe[I: plain + shareable + send](bank: BankColumns[I], collection: u32, key: Bytes, hash: u64,
@@ -341,7 +349,8 @@ pub fn binding_number(bank: Bank, collection: u32, key: Bytes) -> Option[u64] {
     let found: Option[(u64, u64)] = match bank {
         EmptyBank => None,
         NarrowBank(columns) => probe(columns, collection, key, hash, widen_index),
-        WideBank(columns) => probe(columns, collection, key, hash, wide_index),
+        NarrowBlocks(b) => block_probe(b, collection, key, hash, widen_index),
+        WideBlocks(b) => block_probe(b, collection, key, hash, wide_index),
     }
     let (number, _) = found?
     Some(number)
@@ -351,23 +360,44 @@ pub fn exclusive(mut bank: Bank) -> bool {
     match bank {
         EmptyBank => true,
         NarrowBank(mut columns) => arc.with_unique(mut columns, scoped fn(mut _columns) {}) != None,
-        WideBank(mut columns) => arc.with_unique(mut columns, scoped fn(mut _columns) {}) != None,
+        NarrowBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut _b) {}) != None,
+        WideBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut _b) {}) != None,
     }
 }
 
-pub type Bindings = List[Option[Arc[std.page.Page]]]
-
-pub fn edit_bindings[T](mut bank: Bank, work: scoped fn(mut Bindings) -> T) -> T {
+pub fn binding_unique(mut bank: Bank, n: u64) -> bool {
     match bank {
-        EmptyBank => fail("head directory has no bindings"),
-        NarrowBank(mut columns) => option.unwrap(arc.with_unique(mut columns, scoped fn(
-            mut c: BankColumns[u32]) -> T {
-            work(mut c.leaves)
+        NarrowBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u32]) -> bool {
+            directory_blocks.unique(mut held.leaves, n / SLOT_GROUP)
+        }) == Some(true),
+        WideBlocks(mut b) => arc.with_unique(mut b, scoped fn(mut held: BlockBank[u64]) -> bool {
+            directory_blocks.unique(mut held.leaves, n / SLOT_GROUP)
+        }) == Some(true),
+        _ => true,
+    }
+}
+
+fn set_block_binding[I: plain + shareable + send](mut b: Arc[BlockBank[I]], n: u64, page: Option[
+    Arc[std.page.Page]]) {
+    let _ = option.unwrap(arc.with_unique(mut b, scoped fn(mut held: BlockBank[I]) {
+        directory_blocks.edit(mut held.leaves, n / SLOT_GROUP, scoped fn(mut group: LeafGroup) {
+            group.leaves[n % SLOT_GROUP] = match page {
+                Some(leaf) => Occupied(arc.share(leaf)),
+                None => Vacant(0),
+            }
+        })
+    }))
+}
+
+pub fn set_binding(mut bank: Bank, n: u64, page: Option[Arc[std.page.Page]]) {
+    match bank {
+        EmptyBank => fail("empty directory binding"),
+        NarrowBank(mut b) => option.unwrap(arc.with_unique(mut b, scoped fn(mut held: BankColumns[
+            u32]) {
+            held.leaves[n] = clone(page)
         })),
-        WideBank(mut columns) => option.unwrap(arc.with_unique(mut columns, scoped fn(
-            mut c: BankColumns[u64]) -> T {
-            work(mut c.leaves)
-        })),
+        NarrowBlocks(mut b) => set_block_binding(mut b, n, page),
+        WideBlocks(mut b) => set_block_binding(mut b, n, page),
     }
 }
 
@@ -376,7 +406,8 @@ pub fn lookup_hashed(bank: Bank, collection: u32, key: Bytes, hash: u64) -> Opti
     match bank {
         EmptyBank => None,
         NarrowBank(columns) => probe_value(columns, collection, key, hash, widen_index),
-        WideBank(columns) => probe_value(columns, collection, key, hash, wide_index),
+        NarrowBlocks(b) => block_value(b, collection, key, hash, widen_index),
+        WideBlocks(b) => block_value(b, collection, key, hash, wide_index),
     }
 }
 
@@ -391,20 +422,22 @@ pub fn empty() -> Bank {
 
 pub fn reserved(bank: Bank) -> u64 {
     match bank {
+        NarrowBlocks(b) => option.unwrap(credit(b.row_count)),
+        WideBlocks(b) => option.unwrap(credit(b.row_count)),
         EmptyBank => 0,
         NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets), list.len(
-            columns.buckets))),
-        WideBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets), list.len(
             columns.buckets))),
     }
 }
 
 pub fn allocated(bank: Bank) -> u64 {
     match bank {
+        NarrowBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP,
+            b.leaf_count)),
+        WideBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP,
+            b.leaf_count)),
         EmptyBank => 0,
         NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets),
-            columns.leaf_count)),
-        WideBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets),
             columns.leaf_count)),
     }
 }

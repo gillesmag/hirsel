@@ -652,3 +652,128 @@ fn store_setting_refusals() -> Result[(), ()] {
     }
     Ok(())
 }
+
+@test
+fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
+    let mut db = raw_test_db(c, 134217728)
+    let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
+        for i in 0u64 .. 10230 {
+            put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = seeded {} else {
+        return Error(Missing("directory seed"))
+    }
+    let sibling_head = snapshot(db)
+    let _ = fork(mut db, "unchanged", sibling_head)?
+    // 64 independent commits cross a bucket group and split resident leaves.
+    // Rehashing the eight key bytes of every existing row at every commit
+    // alone takes 5,237,760 byte visits, before locating or linking any row.
+    let owned = take db
+    let measured = bound steps 7680000 {
+        let mut active = take owned
+        let mut committed = true
+        for i in 0u64 .. 64 {
+            let key = i * 2 + 1
+            let outcome = execute(mut active, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(),
+                Error] {
+                put_bytes(mut tx, 1, types.key_word(key), types.key_word(key + 9))
+            })
+            if let Ok(Committed(_)) = outcome {} else {
+                committed = false
+            }
+        }
+        (take active, committed)
+    }
+    let Ok((take loaded, committed)) = take measured else {
+        return Error(Missing("64 structural inserts exceeded the directory work bound"))
+    }
+    if !committed {
+        return Error(Missing("structural insert refused within the directory work bound"))
+    }
+    let mut inspected = take loaded
+    for head in 0u64 .. 2 {
+        let bank = pages.holder_heads(inspected.holders)[head].bank
+        for i in 0u64 .. 10230 {
+            let key = types.key_word(2 * i)
+            let Some((leaf, slot, _)) = head_directory.lookup(bank, 1, key) else {
+                return Error(Missing("unchanged even key missing"))
+            }
+            let expected = types.key_word(i + 1)
+            if std.page.value_at(leaf, slot) != Some(view expected) {
+                return Error(Missing("unchanged even key value"))
+            }
+        }
+        for i in 0u64 .. 64 {
+            let key = i * 2 + 1
+            let row = head_directory.lookup(bank, 1, types.key_word(key))
+            if head == 0 {
+                let Some((leaf, slot, _)) = row else {
+                    return Error(Missing("inserted odd key"))
+                }
+                let expected = types.key_word(key + 9)
+                if std.page.value_at(leaf, slot) != Some(view expected) {
+                    return Error(Missing("inserted odd key value"))
+                }
+            } else if let Some(_) = row {
+                return Error(Missing("sibling acquired an inserted key"))
+            }
+        }
+    }
+    // Retire whole leaves on the edited head and reuse their numbers for keys at
+    // the opposite end. The sibling retains the old bindings throughout.
+    let moved = execute(mut inspected, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
+        for key in 0u64 .. 96 {
+            if !delete_bytes(mut tx, 1, types.key_word(key))? {
+                return Error(Missing("move source"))
+            }
+            put_bytes(mut tx, 1, types.key_word(30000 + key), types.key_word(key + 100))?
+        }
+        Ok(())
+    })?
+    if let Committed(_) = moved {} else {
+        return Error(Missing("move transaction"))
+    }
+    for head in 0u64 .. 2 {
+        let bank = pages.holder_heads(inspected.holders)[head].bank
+        for k in 0u64 .. 96 {
+            for key in[k, k + 30000] {
+                let encoded = types.key_word(key)
+                let entry = head_directory.lookup(bank, 1, encoded)
+                let expected = if key >= 30000 && head == 0 {
+                    Some(k + 100)
+                } else if key < 96 && head == 1 && k % 2 == 0 {
+                    Some(k / 2 + 1)
+                } else {
+                    None
+                }
+                let actual = match entry {
+                    Some((leaf, slot, _)) => match std.page.value_at(leaf, slot) {
+                        Some(raw) => Some(decode_word(raw)),
+                        None => None,
+                    },
+                    None => None,
+                }
+                if actual != expected {
+                    return Error(Missing("moved row across fork"))
+                }
+            }
+        }
+    }
+    // Drop the diverged versions while both page trees remain live. The allocator
+    // must return exactly the distinct directory storage paid by the writer.
+    let charged = pages.directory_allocated(inspected.holders)
+    let before = writer_law_room()
+    pages.retire_bank(mut inspected.holders, 1)
+    if pages.directory_allocated(inspected.holders) != head_directory.allocated(pages.holder_heads(
+        inspected.holders)[0].bank) + option.unwrap(pages.registry_increment(list.capacity(
+        pages.holder_heads(inspected.holders)))) {
+        return Error(Missing("directory storage after releasing the sibling"))
+    }
+    pages.retire_bank(mut inspected.holders, 0)
+    if writer_law_room() - before != charged - pages.directory_allocated(inspected.holders) {
+        return Error(Missing("directory releases differ from physical allocations"))
+    }
+    Ok(())
+}

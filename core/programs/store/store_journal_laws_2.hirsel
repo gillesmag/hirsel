@@ -619,10 +619,17 @@ fn journal_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, s
     // journal-group is a serving writer's shape (§3.3): each commit writes two
     // rows, and three commits share one durable before any is acknowledged.
     let pair = scenario == "journal-group"
+    let large = scenario == "journal" || scenario == "journal-rotate"
     for k in 0u64 .. 6 {
-        let committed = run(mut db, None, (copy_env(t), copy_env(k), pair), fn(mut tx, call_env) ->
-            Result[(), Error] {
+        let committed = run(mut db, None, (copy_env(t), copy_env(k), pair, large), fn(mut tx,
+            call_env) -> Result[(), Error] {
             put(mut tx, call_env.0, call_env.1, call_env.1 + 10)?
+            if call_env.3 && call_env.1 == 0 {
+                // Subsequent commits edit a published bank with more than one bucket group.
+                for key in 1000u64 .. 1280 {
+                    put(mut tx, call_env.0, key, key + 10)?
+                }
+            }
             if call_env.2 {
                 put(mut tx, call_env.0, call_env.1 + 100, call_env.1 + 110)?
             }
@@ -803,6 +810,17 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
     Ok(true)
 }
 
+fn journal_bank_value(db: Db, rows: Table[u64, u64], key: u64) -> Result[Option[u64], Error] {
+    let bank = pages.holder_heads(db.holders)[0].bank
+    let Some((leaf, slot, _)) = head_directory.lookup(bank, rows.id, types.key_word(key)) else {
+        return Ok(None)
+    }
+    let Some(raw) = std.page.value_at(leaf, slot) else {
+        return Error(Missing("directory value"))
+    }
+    Ok(Some(row_value(rows.readers, rows.id, raw)?))
+}
+
 fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, scenario: String) ->
     Result[bool, Error] waits {
     let mut options = journal_crash_options()
@@ -872,6 +890,29 @@ fn journal_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, minimum: u64, s
         }
         if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k + 100)? != paired {
             return Ok(false)
+        }
+    }
+    if scenario == "journal" || scenario == "journal-rotate" {
+        for key in 0u64 .. 6 {
+            let expected = if key + 1 < head {
+                Some(key + 10)
+            } else {
+                None
+            }
+            if journal_bank_value(db, sh, key)? != expected {
+                return Ok(false)
+            }
+        }
+        for key in 1000u64 .. 1280 {
+            let expected = if head >= 2 {
+                Some(key + 10)
+            } else {
+                None
+            }
+            if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, key)? != expected ||
+                journal_bank_value(db, sh, key)? != expected {
+                return Ok(false)
+            }
         }
     }
     close(take db)?

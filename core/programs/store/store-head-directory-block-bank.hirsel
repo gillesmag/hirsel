@@ -1,0 +1,216 @@
+// Groups of 256 keep the logical bucket number and row number stable as the
+// table grows. A candidate shares its parent's untouched radix nodes.
+type RowGroup[I: plain + shareable + send]: shareable + send {
+    buckets: Inline[I, 256],
+    links: Inline[I, 256],
+    row_leaves: Inline[I, 256],
+    slots: Inline[u16, 256],
+    marks: Inline[u16, 256]
+}
+
+type Binding: shareable + send = Occupied(Arc[std.page.Page]) | Vacant(u64)
+
+type LeafGroup: shareable + send {
+    leaves: List[Binding],
+    collections: Inline[u32, 256]
+}
+
+type BlockBank[I: plain + shareable + send]: shareable + send {
+    rows: directory_blocks.Blocks[RowGroup[I]],
+    leaves: directory_blocks.Blocks[LeafGroup],
+    row_count: u64,
+    leaf_count: u64,
+    free_row: u64,
+    free_leaf: u64,
+    next_row: u64,
+    mask: u64,
+    introduced: u64
+}
+
+fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] {
+    RowGroup(buckets: [zero; 256], links: [zero; 256], row_leaves: [zero; 256], slots: [0; 256],
+        marks: [0; 256])
+}
+
+fn leaf_group() -> LeafGroup {
+    let mut leaves: List[Binding] = list.with_capacity(SLOT_GROUP)
+    for _i in 0u64 .. SLOT_GROUP {
+        list.push(mut leaves, Vacant(0))
+    }
+    LeafGroup(leaves: take leaves, collections: [0; 256])
+}
+
+fn leaf_group_bytes() -> u64 {
+    option.unwrap(charge.counted(bytes[LeafGroup])) + option.unwrap(charge.seq(bytes[Binding],
+        SLOT_GROUP))
+}
+
+fn block_price[I: plain + shareable + send](bank: BlockBank[I], capacity: u64, leaves: u64) ->
+    Option[u64] {
+    let row_bytes = charge.counted(bytes[RowGroup[I]])?
+    let height = directory_blocks.height_for(capacity / SLOT_GROUP)
+    let rows = directory_blocks.storage(capacity / SLOT_GROUP, height, directory_blocks.node_width(
+        bank.rows), row_bytes)?
+    let refs = directory_blocks.storage(int.div_ceil(leaves, SLOT_GROUP), height,
+        directory_blocks.node_width(bank.leaves), leaf_group_bytes())?
+    int.checked_add(charge.counted(bytes[BlockBank[I]])?, int.checked_add(rows, refs)?)
+}
+
+fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] {
+    BlockBank(rows: directory_blocks.empty(), leaves: directory_blocks.empty(), row_count: 0,
+        leaf_count: 0, free_row: 0, free_leaf: 0, next_row: 1, mask: 0, introduced: 0)
+}
+
+fn block_binding[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> View[Arc[
+    std.page.Page]] in bank {
+    let group = directory_blocks.get(bank.leaves, n / SLOT_GROUP)
+    bound_page(group, n)
+}
+
+fn bound_page(group: LeafGroup, n: u64) -> View[Arc[std.page.Page]] in group {
+    let Occupied(page) = view group.leaves[n % SLOT_GROUP] else {
+        fail("vacant directory binding")
+    }
+    view page
+}
+
+fn bind_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, collection: u32,
+    leaf: Arc[std.page.Page]) {
+    if n / SLOT_GROUP == directory_blocks.count(bank.leaves) {
+        directory_blocks.push(mut bank.leaves, leaf_group())
+    }
+    directory_blocks.edit(mut bank.leaves, n / SLOT_GROUP, scoped fn(mut group: LeafGroup) {
+        group.leaves[n % SLOT_GROUP] = Occupied(arc.share(leaf))
+        group.collections[n % SLOT_GROUP] = collection
+    })
+}
+
+fn block_bucket[I: plain + shareable + send](bank: BlockBank[I], hash: u64) -> u64 {
+    bucket_number(hash, bank.mask, directory_blocks.count(bank.rows) * SLOT_GROUP)
+}
+
+fn link_block_row[I: plain + shareable + send](mut bank: BlockBank[I], row: u64, previous: u64,
+    bucket: u64, leaf_number: u64, slot: u64, hash: u64, encode: fn(u64) -> I) {
+    let encoded = encode(row)
+    let next = if previous == 0 {
+        directory_blocks.edit(mut bank.rows, bucket / SLOT_GROUP, scoped fn(mut group: RowGroup[
+            I]) -> I {
+            let old = group.buckets[bucket % SLOT_GROUP]
+            group.buckets[bucket % SLOT_GROUP] = encoded
+            old
+        })
+    } else {
+        let at = previous - 1
+        directory_blocks.edit(mut bank.rows, at / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) ->
+            I {
+            let old = group.links[at % SLOT_GROUP]
+            group.links[at % SLOT_GROUP] = encoded
+            old
+        })
+    }
+    let i = row - 1
+    directory_blocks.edit(mut bank.rows, i / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
+        group.links[i % SLOT_GROUP] = next
+        group.row_leaves[i % SLOT_GROUP] = encode(leaf_number + 1)
+        group.slots[i % SLOT_GROUP] = int.truncate(slot)
+        group.marks[i % SLOT_GROUP] = fingerprint(hash)
+    })
+    bank.row_count += 1
+}
+
+fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Shape, capacity: u64,
+    hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) -> I) -> Option[Arc[BlockBank[I]]] {
+    let zero = encode(0)
+    let mut bank = new_block_bank(zero)
+    for _i in 0u64 .. capacity / SLOT_GROUP {
+        directory_blocks.push(mut bank.rows, row_group(zero))
+    }
+    directory_blocks.raise(mut bank.leaves, directory_blocks.height_for(capacity / SLOT_GROUP))
+    bank.mask = int.next_power_of_two(capacity) - 1
+    let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
+    walk_leaves(root, mut stack, scoped fn(leaf, collection, _route) {
+        let n = bank.leaf_count
+        bind_block_leaf(mut bank, n, collection, leaf)
+        bank.leaf_count += 1
+        let image = std.page.image_of(leaf)
+        let mut slot = std.page.count(image)
+        while slot > 0 {
+            slot -= 1
+            let (prefix, suffix) = std.page_inline.leaf_key_parts(image, slot)
+            let hash = hash_key(collection, prefix, suffix)
+            let bucket = block_bucket(bank, hash)
+            let row = bank.next_row
+            bank.next_row += 1
+            link_block_row(mut bank, row, 0, bucket, n, slot, hash, encode)
+        }
+        Some(())
+    })?
+    bank.introduced = block_price(bank, capacity, shape.leaves)?
+    Some(arc.new(take bank))
+}
+
+fn block_probe[I: plain + shareable + send](bank: BlockBank[I], collection: u32, key: Bytes,
+    hash: u64, decode: fn(I) -> u64) -> Option[(u64, u64)] {
+    let bucket = block_bucket(bank, hash)
+    let mark = fingerprint(hash)
+    let mut row = decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket %
+        SLOT_GROUP])
+    while row != 0 {
+        let at = row - 1
+        let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
+        let i = at % SLOT_GROUP
+        if group.marks[i] == mark {
+            let leaf_number = decode(group.row_leaves[i]) - 1
+            let leaves = directory_blocks.get(bank.leaves, leaf_number / SLOT_GROUP)
+            if leaves.collections[leaf_number % SLOT_GROUP] == collection {
+                let leaf = bound_page(leaves, leaf_number)
+                let slot: u64 = int.widen(group.slots[i])
+                if std.page.leaf_key_matches(std.page.image_of(leaf), slot, key) {
+                    return Some((leaf_number, slot))
+                }
+            }
+        }
+        row = decode(group.links[i])
+    }
+    None
+}
+
+fn block_value[I: plain + shareable + send](bank: BlockBank[I], collection: u32, key: Bytes,
+    hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[std.page.Page]], u64, Location)] in bank {
+    let (number, slot) = block_probe(bank, collection, key, hash, decode)?
+    Some((block_binding(bank, number), slot, Location(leaf: number, path: std.page_inline.row_path(
+        0, slot))))
+}
+
+fn release_blocks[I: plain + shareable + send](take counted: Arc[BlockBank[I]]) -> u64 {
+    let Ok(take owned) = arc.try_unwrap(take counted) else {
+        return 0
+    }
+    let BlockBank(rows: take rows, leaves: take leaves, ..) = take owned
+    option.unwrap(charge.counted(bytes[BlockBank[I]])) + directory_blocks.release(take rows,
+        option.unwrap(charge.counted(bytes[RowGroup[I]]))) + directory_blocks.release(take leaves,
+        leaf_group_bytes())
+}
+
+pub fn release(take bank: Bank) -> u64 {
+    match take bank {
+        NarrowBlocks(take b) => release_blocks(take b),
+        WideBlocks(take b) => release_blocks(take b),
+        take other => {
+            let mut flat = take other
+            if exclusive(mut flat) {
+                allocated(flat)
+            } else {
+                0u64
+            }
+        },
+    }
+}
+
+pub fn introduced(bank: Bank) -> u64 {
+    match bank {
+        NarrowBlocks(b) => b.introduced,
+        WideBlocks(b) => b.introduced,
+        _ => allocated(bank),
+    }
+}

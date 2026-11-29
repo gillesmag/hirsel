@@ -273,16 +273,14 @@ pub fn directory_allocated(held: HolderTable) -> u64 {
 }
 
 pub fn retire_bank(mut held: HolderTable, slot: u64) {
-    let mut bank = replace(mut held.heads[slot].bank, head_directory.empty())
+    let bank = replace(mut held.heads[slot].bank, head_directory.empty())
     held.bank_credits -= head_directory.reserved(bank)
-    if head_directory.exclusive(mut bank) {
-        held.allocated_banks -= head_directory.allocated(bank)
-    }
+    held.allocated_banks -= head_directory.release(take bank)
 }
 
 pub fn install_bank(mut held: HolderTable, slot: u64, take bank: head_directory.Bank) {
     retire_bank(mut held, slot)
-    held.allocated_banks += head_directory.allocated(bank)
+    held.allocated_banks += head_directory.introduced(bank)
     held.bank_credits += head_directory.reserved(bank)
     held.heads[slot].bank = take bank
 }

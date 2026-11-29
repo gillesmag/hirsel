@@ -78,9 +78,9 @@ fn inline_bindings(bank: head_directory.Bank, tree: pages.PageTree, plan: std.pa
     }))
 }
 
-fn release_bindings(mut leaves: head_directory.Bindings, numbers: txn.BindingNumbers) {
+fn release_bindings(mut bank: head_directory.Bank, numbers: txn.BindingNumbers) {
     for i in 0u64 .. numbers.count {
-        leaves[binding_number_at(numbers, i)] = None
+        head_directory.set_binding(mut bank, binding_number_at(numbers, i), None)
     }
 }
 
@@ -91,21 +91,20 @@ fn reserve_bound_leaves(mut holders: pages.HolderTable, i: u64, mut plan: std.pa
         if numbers.count == 0 {
             return txn.reserve_inline_tree(mut tree, mut plan)
         }
-        head_directory.edit_bindings(mut bank, scoped fn(mut leaves: head_directory.Bindings) ->
-            Result[(), Capacity] {
-            release_bindings(mut leaves, numbers)
-            let result = txn.reserve_inline_tree(mut tree, mut plan)
-            let mut at = 0u64
-            std.page.visit_inline_bindings(tree.root, plan, scoped fn(leaf, _operation) {
-                leaves[binding_number_at(numbers, at)] = Some(arc.share(leaf))
-                at += 1
-            })
-            take result
+        release_bindings(mut bank, numbers)
+        let result = txn.reserve_inline_tree(mut tree, mut plan)
+        let mut at = 0u64
+        std.page.visit_inline_bindings(tree.root, plan, scoped fn(leaf, _operation) {
+            head_directory.set_binding(mut bank, binding_number_at(numbers, at), Some(arc.share(
+                leaf)))
+            at += 1
         })
+        take result
     })
 }
 
-fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Result[(), Error] {
+fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], matching_base: bool) ->
+    Result[(), Error] {
     let needs_candidate = if let Some(plan) = draft.inline_plan {
         let carried = carried_bindings(draft.edits, draft.order)
         let touched = match carried {
@@ -139,8 +138,19 @@ fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
             None
         }
         if let Some(take numbers) = take edits {
-            draft.directory = RebindDirectory(take numbers)
-            false
+            let unique = numbers.count == 0 || pages.edit_head_bank(mut db.holders, i, scoped fn(
+                mut bank: head_directory.Bank, mut _tree: pages.PageTree) -> bool {
+                for j in 0u64 .. numbers.count {
+                    if !head_directory.binding_unique(mut bank, binding_number_at(numbers, j)) {
+                        return false
+                    }
+                }
+                true
+            })
+            if unique {
+                draft.directory = RebindDirectory(take numbers)
+            }
+            !unique
         } else {
             true
         }
@@ -153,7 +163,8 @@ fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
     if let Some(roots) = draft.roots {
         // The final roots may contain same-stamp relocated bodies.
         if pages.data_row_count(draft.edits) != 0 {
-            draft.directory = RebuildDirectory(prepare_root_bank(db, i, roots.collections.root)?)
+            draft.directory = RebuildDirectory(prepare_edited_bank(db, i, roots.collections.root,
+                draft.edits, draft.first_stamp, matching_base)?)
         }
     }
     if let Some(mut plan) = draft.inline_plan {
@@ -186,7 +197,7 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
             Error(take problem) => return Error(take problem),
         }
     }
-    match prepare_draft_directory(mut db, i, mut draft) {
+    match prepare_draft_directory(mut db, i, mut draft, true) {
         Ok(()) => (),
         Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
         Error(take problem) => return Error(take problem),
@@ -261,15 +272,13 @@ fn commit_prepared[R, A](mut db: Db, i: u64, take ran: Ran[R, A], take publicati
         pages.edit_head_bank(mut db.holders, i, scoped fn(mut bank: head_directory.Bank,
             mut tree: pages.PageTree) {
             if numbers.count != 0 {
-                head_directory.edit_bindings(mut bank, scoped fn(
-                    mut leaves: head_directory.Bindings) {
-                    release_bindings(mut leaves, numbers)
-                    let mut at = 0u64
-                    txn.install_inline_tree(mut tree, mut plan.data, ready.edits, ready.order,
-                        scoped fn(leaf) {
-                        leaves[binding_number_at(numbers, at)] = Some(arc.share(leaf))
-                        at += 1
-                    })
+                release_bindings(mut bank, numbers)
+                let mut at = 0u64
+                txn.install_inline_tree(mut tree, mut plan.data, ready.edits, ready.order,
+                    scoped fn(leaf) {
+                    head_directory.set_binding(mut bank, binding_number_at(numbers, at), Some(
+                        arc.share(leaf)))
+                    at += 1
                 })
             }
         })
@@ -492,7 +501,7 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
             }
             draft.frame = Some(Detached(take raw))
         }
-        match prepare_draft_directory(mut db, i, mut draft) {
+        match prepare_draft_directory(mut db, i, mut draft, false) {
             Ok(()) => (),
             Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
             Error(take problem) => return Error(take problem),
