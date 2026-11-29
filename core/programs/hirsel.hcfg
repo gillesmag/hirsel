@@ -5,6 +5,7 @@ pkg_v1.Workspace(
         "checkbox",
         "cli",
         "compute",
+        "doc",
         "dtls",
         "effect",
         "ffi_laws",
