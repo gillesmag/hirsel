@@ -1,15 +1,16 @@
 type Player: key + send = North | South
 
-type VisibilityInput: codec {
-    player: String
+type VisibilityInput: codec + send {
+    player: String,
+    zoom: u32
 }
 
 type Visibility: send {
     player: Player,
-    calls: Sender[Player]
+    calls: Sender[(Player, u32)]
 }
 
-fn verify_player(token: Option[String], calls: Sender[Player]) -> Option[Visibility] {
+fn verify_player(token: Option[String], calls: Sender[(Player, u32)]) -> Option[Visibility] {
     let player: Player = if token == Some("north-key") {
         North
     } else if token == Some("south-key") {
@@ -20,10 +21,10 @@ fn verify_player(token: Option[String], calls: Sender[Player]) -> Option[Visibil
     Some(Visibility(player, calls: channel.sender(calls)))
 }
 
-fn visibility(mut call: server.Call, clock: Clock, caller: server.Caller[Visibility]) ->
-    server.Step {
+fn visibility(arguments: VisibilityInput, mut call: server.Call, clock: Clock,
+    caller: server.Caller[Visibility]) -> server.Step {
     let ctx = server.context(caller)
-    result.unwrap(channel.try_send(ctx.calls, ctx.player))
+    result.unwrap(channel.try_send(ctx.calls, (ctx.player, arguments.zoom)))
     match ctx.player {
         North => Text("north private map"),
         South => Text("south private map"),
@@ -31,7 +32,7 @@ fn visibility(mut call: server.Call, clock: Clock, caller: server.Caller[Visibil
 }
 
 type GameConnection: send {
-    mcp: server.Endpoint[Sender[Player], Visibility],
+    mcp: server.Endpoint[Sender[(Player, u32)], Visibility],
     title: String
 }
 
@@ -59,18 +60,22 @@ fn game_socket(req: std.http.Request, scratch: Region, mut resp: std.http.Respon
     std.http.websocket_upgrade(req, None, 4096, Encoded(list.new(), accept_socket))
 }
 
-fn serve_game(take job: (LiveServer, Sender[Player])) waits {
+fn game_tools() -> List[server.Tool[Visibility]] {
+    let mut tools: List[server.Tool[Visibility]] = list.new()
+    let format: std.json.Format[VisibilityInput] = result.unwrap(std.json.interop())
+    list.push(mut tools, result.unwrap(server.tool("visibility", "My map", take format, list.new(),
+        Streamed(visibility))))
+    take tools
+}
+
+fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
     let (take live, take calls) = take job
     let LiveServer(listener: take listener, clock, tasks, registry: take registry,
         stop: take stop) = take live
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
-    let mut tools: List[server.Tool[Visibility]] = list.new()
-    let shape: std.json.Format[VisibilityInput] = result.unwrap(std.json.interop())
-    list.push(mut tools, server.Tool(name: "visibility", description: "My map",
-        input_schema: result.unwrap(server.schema(shape, list.new())), call: Streamed(visibility)))
     let state = arc.new(server.Server(identity: rpc.Identity(name: "ExampleServer",
-        version: "1.0.0"), origins: list.new(), tools: Fixed(take tools), resources: list.new(),
+        version: "1.0.0"), origins: list.new(), tools: Fixed(game_tools), resources: list.new(),
         event_max: 4096, producer_bytes: 65536, producer_steps: 1000000))
     let mut routes: std.router.Builder[GameConnection] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, mcp_route))
@@ -145,7 +150,7 @@ fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] 
     let (take registry, owner) = result.unwrap(sessions.start(tasks, c, provide.random(17), 1,
         60000))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let (calls, seen): (Sender[Player], Receiver[Player]) = channel.new(8)
+    let (calls, seen): (Sender[(Player, u32)], Receiver[(Player, u32)]) = channel.new(8)
     let live = LiveServer(listener: take listener, clock: c, tasks, registry: take registry,
         stop: take stopping)
     let running = task.spawn(tasks, bytes 16777216, (take live, take calls), serve_game)
@@ -154,12 +159,25 @@ fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] 
     if wire_request(peer, "POST", LEGACY_INITIALIZED, version, session, false).status != 202 {
         fail("session did not become ready")
     }
+    let malformed =
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\",\"zoom\":\"2\"}}}"
+    let bad_arguments = wire_request(peer, "POST", malformed, version, session, false)
+    if let Ok(_) = channel.try_receive(seen) {
+        fail("invalid arguments ran the tool")
+    }
+    if bad_arguments.status != 400 || bad_arguments.media != Some("application/json") ||
+        bad_arguments.body !=
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid tool arguments at /zoom: ExpectedValue\"}}" {
+        fail(string.from(bad_arguments.body))
+    }
     let request =
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\"}}}"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\",\"zoom\":2}}}"
     expect_tool_text(wire_request(peer, "POST", request, version, session, false), false,
         "north private map", false)
     peer.authorization = Some("Bearer south-key")
-    expect_tool_text(wire_request(peer, "POST", request, version, session, false), false,
+    let south_request =
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\",\"zoom\":5}}}"
+    expect_tool_text(wire_request(peer, "POST", south_request, version, session, false), false,
         "south private map", false)
     peer.authorization = Some("Bearer wrong")
     if wire_request(peer, "POST", request, version, session, false).status != 401 {
@@ -197,9 +215,10 @@ fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] 
     result.unwrap(channel.send(stop, end))
     result.unwrap(task.join(take running))
     result.unwrap(task.join(take owner))
-    for player in[North, South, North] {
-        if result.unwrap(channel.try_receive(seen)) != player {
-            fail("wrong tool caller")
+    for (player, expected_zoom) in[(North, 2u32), (South, 5u32), (North, 2u32)] {
+        let (actual, zoom) = result.unwrap(channel.try_receive(seen))
+        if actual != player || zoom != expected_zoom {
+            fail("wrong tool caller or decoded zoom")
         }
     }
     if let Ok(_) = channel.try_receive(seen) {

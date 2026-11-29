@@ -44,8 +44,16 @@ endpoint may admit an anonymous caller. Malformed or multiple credentials and
 a verifier refusal return HTTP 401 with a Bearer challenge. Session IDs and progress tokens play no
 part in verification. Use verified HTTPS when sending credentials.
 
-A tool takes `(mut server.Call, Clock, server.Caller[Ctx])`. Only the server
-can construct a Caller. `server.context(caller)` borrows the verifier's result,
+Build a tool with `server.tool(name, description, format, annotations, handler)`.
+Supply a `std.json.Format[A]`, such as one from `std.json.interop()`. The format
+produces the advertised input schema and decodes each call. An omitted
+`arguments` member is decoded as an empty object. If decoding fails, the
+server returns JSON-RPC `-32602` with the decoder's path and reason before
+running the handler.
+
+A `Streamed` handler takes `(A, mut server.Call, Clock, server.Caller[Ctx])`.
+An `Immediate` handler takes `(A, server.Caller[Ctx])`. Only the server can
+construct a Caller. `server.context(caller)` borrows the verifier's result,
 which can include a player identity and the handles that player may use.
 Every progress step of the invocation receives the same caller. Keep mutable
 per-call state in `call.scratch`.
@@ -62,10 +70,9 @@ supply their own stream context and driver. HTTP owns stream admission,
 cancellation and backpressure. MCP-only listeners can pass the same routes
 and verifier to `server.serve`, which installs these hooks.
 
-Create tool input schemas from external-API `std.json.Format` values using
-`server.schema`. Handlers may yield progress steps before a final text result
-or tool error. Resource handlers return text. A dynamic catalog reloads through
-a caller-provided function and directory grant.
+Streamed handlers may yield progress steps before a final text result or tool
+error. Resource handlers return text. A fixed catalog takes a function returning
+its tools. A dynamic catalog reloads through a function and directory grant.
 A `subscriptions/listen` client can opt into changes to that catalog.
 
 Use `client.call` for discovery, listing and resource reads. Read tool

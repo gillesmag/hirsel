@@ -1,50 +1,52 @@
 const MEMORY: u64 = 1048576
 
-type EchoInput: codec {
+type EchoInput: codec + send {
     text: Option[String]
 }
 
-type ProgressInput: codec {
+type ProgressInput: codec + send {
     cancel: Option[bool]
 }
 
-type EmptyInput: codec {}
+type EmptyInput: codec + send {}
 
-fn input_schema[T: codec](format: std.json.Format[T]) -> server.InputSchema {
-    result.unwrap(server.schema(format, list.new()))
-}
-
-fn echo(mut call: server.Call, clock: Clock, _caller: server.Caller[()]) -> server.Step {
-    let values = result.unwrap(rpc.object(call.arguments))
-    match rpc.field_text(values, "text") {
-        Some(take value) => Text(take value),
+fn echo(arguments: EchoInput, mut call: server.Call, clock: Clock, _caller: server.Caller[()]) ->
+    server.Step {
+    match arguments.text {
+        Some(value) => Text(string.from(value)),
         None => ToolError(string.from("missing text")),
     }
 }
 
-fn progress(mut call: server.Call, clock: Clock, _caller: server.Caller[()]) -> server.Step waits {
+fn progress(arguments: ProgressInput, mut call: server.Call, clock: Clock, _caller: server.Caller[
+    ()]) -> server.Step waits {
     if list.len(call.scratch) == 0 {
         list.push(mut call.scratch, 1u8)
         return Progress(1, Some(2), Some(string.from("started")))
     }
-    if call.arguments == "{\"cancel\":true}" {
+    if arguments.cancel == Some(true) {
         host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 10000))
     }
     Text(string.from("complete"))
 }
 
+fn added(_arguments: EmptyInput, mut call: server.Call, clock: Clock, _caller: server.Caller[()]) ->
+    server.Step {
+    ToolError("missing text")
+}
+
 fn loader(directory: Dir, marker: String) -> List[server.Tool[()]] waits {
     let mut tools: List[server.Tool[()]] = list.new()
-    list.push(mut tools, server.Tool(name: string.from("echo"), description: string.from(
-        "Echo text"), input_schema: input_schema((result.unwrap(
-        std.json.interop()) : std.json.Format[EchoInput])), call: Streamed(echo)))
-    list.push(mut tools, server.Tool(name: string.from("progress"), description: string.from(
-        "Report progress"), input_schema: input_schema((result.unwrap(
-        std.json.interop()) : std.json.Format[ProgressInput])), call: Streamed(progress)))
+    let echo_format: std.json.Format[EchoInput] = result.unwrap(std.json.interop())
+    let progress_format: std.json.Format[ProgressInput] = result.unwrap(std.json.interop())
+    list.push(mut tools, result.unwrap(server.tool("echo", "Echo text", take echo_format,
+        list.new(), Streamed(echo))))
+    list.push(mut tools, result.unwrap(server.tool("progress", "Report progress",
+        take progress_format, list.new(), Streamed(progress))))
     if let Ok(_) = std.file.read_string(directory, marker) {
-        list.push(mut tools, server.Tool(name: string.from("added"), description: string.from(
-            "Added by the test"), input_schema: input_schema((result.unwrap(
-            std.json.interop()) : std.json.Format[EmptyInput])), call: Streamed(echo)))
+        let added_format: std.json.Format[EmptyInput] = result.unwrap(std.json.interop())
+        list.push(mut tools, result.unwrap(server.tool("added", "Added by the test",
+            take added_format, list.new(), Streamed(added))))
     }
     take tools
 }

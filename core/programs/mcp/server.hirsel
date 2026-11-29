@@ -1,25 +1,26 @@
-pub type Tool[Ctx: send]: shareable + send {
+pub opaque type Tool[Ctx: send]: send {
     name: String,
     description: String,
-    input_schema: InputSchema,
-    call: Handler[Ctx]
+    schema_document: String,
+    decode: own[send] fn(String) -> Result[Prepared[Ctx], std.json.TypedError]
 }
 
-pub type Handler[Ctx: send]: shareable + send = Streamed(fn(mut Call, Clock, Caller[Ctx]) ->
-    Step waits) | Immediate(fn(String, Caller[Ctx]) -> ToolReply waits)
+pub type Handler[A: codec + send, Ctx: send]: send = Streamed(fn(A, mut Call, Clock, Caller[Ctx]) ->
+    Step waits) | Immediate(fn(A, Caller[Ctx]) -> ToolReply waits)
+
+type Prepared[Ctx: send]: send = StreamedCall(own[send] fn(mut Call, Clock, Caller[Ctx]) ->
+    Step waits) | ImmediateCall(own[send] fn(Caller[Ctx]) -> ToolReply waits)
 
 /// A tool with no progress events can reply with JSON and set request refusals
 /// before committing the HTTP response headers.
 pub type ToolReply: send = Value(String) | Failed(String) | Refused(String)
 
-pub opaque type InputSchema: shareable + send {
-    document: String
-}
-
 pub type SchemaError = Encode(std.json.SchemaWriteError) | Shape
 
-pub fn schema[T](format: std.json.Format[T], annotations: List[(String, String)]) -> Result[
-    InputSchema, SchemaError] {
+/// Uses one format to advertise the tool's input schema and decode calls.
+pub fn tool[A: codec + send, Ctx: send](name: String, description: String,
+    take format: std.json.Format[A], annotations: List[(String, String)], take handler: Handler[A,
+    Ctx]) -> Result[Tool[Ctx], SchemaError] {
     let mut document: Bytes = list.new()
     if let Error(take issue) = std.json.schema(format, annotations, mut document) {
         return Error(Encode(take issue))
@@ -32,11 +33,24 @@ pub fn schema[T](format: std.json.Format[T], annotations: List[(String, String)]
     if kind != "object" {
         return Error(Shape)
     }
-    Ok(InputSchema(document: take text))
+    let decode: own[send] fn(String) -> Result[Prepared[Ctx], std.json.TypedError] = fn(
+        raw: String) -> Result[Prepared[Ctx], std.json.TypedError] {
+        let arguments = std.json.from_string_in_scope(format, raw)?
+        match handler {
+            Streamed(step) => Ok(StreamedCall(fn(mut call: Call, clock: Clock, caller: Caller[
+                Ctx]) -> Step waits {
+                step(arguments, mut call, clock, caller)
+            })),
+            Immediate(run) => Ok(ImmediateCall(fn(caller: Caller[Ctx]) -> ToolReply waits {
+                run(arguments, caller)
+            })),
+        }
+    }
+    Ok(Tool(name: string.from(name), description: string.from(description),
+        schema_document: take text, decode: take decode))
 }
 
 pub type Call: send {
-    arguments: String,
     scratch: Bytes
 }
 
@@ -53,8 +67,8 @@ pub type ResourceHandler: shareable + send {
     read: fn() -> Result[String, String] waits
 }
 
-pub type Catalog[Ctx: send]: shareable + send = Fixed(List[Tool[Ctx]]) | Dynamic(Dir, String, u64,
-    fn(Dir, String) -> List[Tool[Ctx]] waits)
+pub type Catalog[Ctx: send]: shareable + send = Fixed(fn() -> List[Tool[Ctx]]) | Dynamic(Dir,
+    String, u64, fn(Dir, String) -> List[Tool[Ctx]] waits)
 
 pub type Server[Ctx: send]: shareable + send {
     identity: rpc.Identity,
@@ -281,15 +295,15 @@ fn tools_json[Ctx: send](tools: List[Tool[Ctx]]) -> String {
     let mut encoded = string.new()
     std.json.write(mut encoded, false, fn(w) {
         std.json.array(w, 0, fn(array_writer, mut rows) {
-            for tool in tools {
+            for entry in tools {
                 std.json.element(array_writer, mut rows)
                 std.json.object(array_writer, 1, fn(tool_writer, mut fields) {
                     std.json.write_member(tool_writer, mut fields, "name")
-                    std.json.write_string_value(tool_writer, tool.name)
+                    std.json.write_string_value(tool_writer, entry.name)
                     std.json.write_member(tool_writer, mut fields, "description")
-                    std.json.write_string_value(tool_writer, tool.description)
+                    std.json.write_string_value(tool_writer, entry.description)
                     std.json.write_member(tool_writer, mut fields, "inputSchema")
-                    result.unwrap(std.json.write_raw(tool_writer, tool.input_schema.document))
+                    result.unwrap(std.json.write_raw(tool_writer, entry.schema_document))
                 })
             }
         })
@@ -340,12 +354,12 @@ fn tool_response(state_info: String, id: rpc.Id, text: String, failed: bool) -> 
     Ok(Reply(take reply))
 }
 
-fn immediate_tool[Ctx: send](state: Server[Ctx], id: rpc.Id, arguments: String, caller: Caller[Ctx],
-    handler: fn(String, Caller[Ctx]) -> ToolReply waits) -> Result[std.http.Outcome,
+fn immediate_tool[Ctx: send](state: Server[Ctx], id: rpc.Id, caller: Caller[Ctx],
+    handler: own[send] fn(Caller[Ctx]) -> ToolReply waits) -> Result[std.http.Outcome,
     std.http.HandlerError] waits {
     let answered = bound steps state.producer_steps {
         bound bytes state.event_max {
-            match handler(arguments, caller) {
+            match handler(caller) {
                 Value(text) => tool_response(server_info(state), id, text, false),
                 Failed(text) => tool_response(server_info(state), id, text, true),
                 Refused(text) => failure(400, id, -32602, text),
@@ -361,7 +375,7 @@ fn immediate_tool[Ctx: send](state: Server[Ctx], id: rpc.Id, arguments: String, 
 pub opaque type Invocation[Ctx: send]: send {
     caller: Caller[Ctx],
     call: Call,
-    handler: fn(mut Call, Clock, Caller[Ctx]) -> Step waits,
+    handler: own[send] fn(mut Call, Clock, Caller[Ctx]) -> Step waits,
     id: rpc.Id,
     token: String,
     info: String
@@ -378,9 +392,12 @@ fn next_tool[Ctx: send](mut job: ToolRun[Ctx]) -> Result[Option[Bytes], std.sse.
     if job.done {
         return Ok(None)
     }
-    let handler = job.invocation.handler
     loop {
-        match handler(mut job.invocation.call, job.clock, job.invocation.caller) {
+        let step = {
+            let handler = view job.invocation.handler
+            handler(mut job.invocation.call, job.clock, job.invocation.caller)
+        }
+        match take step {
             Progress(progress, total, take message) => {
                 if job.invocation.token == "" {
                     continue
@@ -427,12 +444,53 @@ pub fn drive[Ctx: send](take work: std.stream.Work, take invocation: Invocation[
 fn with_tools[Ctx: send, R](catalog: Catalog[Ctx], visit: scoped fn(List[Tool[Ctx]]) -> R) ->
     R waits {
     match catalog {
-        Fixed(tools) => visit(tools),
+        Fixed(load) => visit(load()),
         Dynamic(dir, path, _, loader) => {
             let tools = loader(dir, path)
             visit(tools)
         },
     }
+}
+
+fn argument_message(error: std.json.TypedError) -> String {
+    let mut message = string.from("Invalid tool arguments")
+    if let Input(_, path, issue) = error {
+        string.push(mut message, " at ")
+        if path == "" {
+            string.push(mut message, "<root>")
+        } else {
+            string.push(mut message, path)
+        }
+        string.push(mut message, ": ")
+        string.push(mut message, match issue {
+            InvalidUtf8 => "InvalidUtf8",
+            ExpectedValue => "ExpectedValue",
+            InvalidNumber => "InvalidNumber",
+            InvalidBase64 => "InvalidBase64",
+            UnknownMember => "UnknownMember",
+            DuplicateMember => "DuplicateMember",
+            MissingMember => "MissingMember",
+            DepthLimit => "DepthLimit",
+            CodecValue(e) => match e {
+                Truncated(_) => "CodecValue(Truncated)",
+                Invalid(_) => "CodecValue(Invalid)",
+                Utf8(_) => "CodecValue(Utf8)",
+                Duplicate(_) => "CodecValue(Duplicate)",
+                Trailing(_) => "CodecValue(Trailing)",
+                Schema(_) => "CodecValue(Schema)",
+                Value(_) => "CodecValue(Value)",
+            },
+        })
+    } else {
+        string.push(mut message, match error {
+            Schema(_, _) => ": Schema",
+            CodecFormat(_) => ": CodecFormat",
+            LengthOverflow => ": LengthOverflow",
+            Capacity(_) => ": Capacity",
+            Input(_, _, _) => "",
+        })
+    }
+    take message
 }
 
 fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, params: rpc.Fields,
@@ -445,31 +503,32 @@ fn call_tool[Ctx: send](req: std.http.Request, state: Server[Ctx], id: rpc.Id, p
         Some(raw) => string.from(raw),
         None => string.from("{}"),
     }
-    if let Error(_) = rpc.object(arguments) {
-        return failure(400, id, -32602, "Invalid tool arguments")
-    }
-    let selected = with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Option[Handler[Ctx]] {
-        for tool in tools {
-            if tool.name == name {
-                return Some(clone(tool.call))
+    let selected = with_tools(state.tools, fn(tools: List[Tool[Ctx]]) -> Option[Result[Prepared[
+        Ctx], std.json.TypedError]] {
+        for entry in tools {
+            if entry.name == name {
+                let decode = view entry.decode
+                return Some(decode(arguments))
             }
         }
         None
     })
-    let Some(delivery) = selected else {
+    let Some(take decoded) = take selected else {
         return failure(400, id, -32602, "Unknown tool")
     }
-    let handler = match delivery {
-        Immediate(call) => return immediate_tool(state, id, arguments, caller, call),
-        Streamed(call) => call,
+    let handler = match take decoded {
+        Error(issue) => return failure(400, id, -32602, argument_message(issue)),
+        Ok(ImmediateCall(call)) => return immediate_tool(state, id, caller, call),
+        Ok(StreamedCall(take call)) => take call,
     }
     let room = stream_bounds(state)
     let mut spec = std.stream.spec_contextual(req, 200, room)?
     std.stream.header(mut spec, b"Content-Type", b"text/event-stream")?
     std.stream.header(mut spec, b"Cache-Control", b"no-store")?
-    let call = Call(arguments: take arguments, scratch: list.new())
-    let invocation = Invocation(caller: take caller, call: take call, handler, id: option.unwrap(
-        rpc.id_value(id_json(id))), token: progress_token(params), info: server_info(state))
+    let call = Call(scratch: list.new())
+    let invocation = Invocation(caller: take caller, call: take call, handler: take handler,
+        id: option.unwrap(rpc.id_value(id_json(id))), token: progress_token(params),
+        info: server_info(state))
     if let Error(_) = channel.try_send(handoff, take invocation) {
         return Error(InvalidStream)
     }

@@ -34,7 +34,8 @@ enter the byte bound. A refused allocation inside the bound raises Capacity.
 `LengthOverflow` reports a count that the codec cannot represent.
 
 `from_string(format, input, byte_limit)` applies the same bound to a borrowed
-String.
+String. `from_string_in_scope(format, input)` uses the caller's current
+allocation budget and raises Capacity if that budget refuses an allocation.
 
 `encode_typed` writes T's codec bytes into reusable caller-owned scratch.
 It measures the JSON, calls the supplied length callback, then streams the JSON

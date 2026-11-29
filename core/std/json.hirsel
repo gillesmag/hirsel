@@ -1529,21 +1529,20 @@ pub fn from_string[T](format: Format[T], input: String, byte_limit: u64) -> Resu
     }
     // Recheck keys in input order before reporting a JSON, codec or byte-bound
     // error. The successful fast pass uses the codec's map for this check.
-    let decoded = bound bytes byte_limit {
-        decode_profile(format, input, DiagnoseInput)
-    }
-    match take decoded {
-        Ok(take result) => take result,
-        Error(e) => Error(Capacity(e)),
-    }
+    let decoded = (bound bytes byte_limit {
+        from_string_in_scope(format, input)
+    }) ?=> Capacity
+    take decoded
+}
+
+/// Decodes under the caller's current allocation budget.
+pub fn from_string_in_scope[T](format: Format[T], input: String) -> Result[T, TypedError] {
+    decode_profile(format, input, DiagnoseInput)
 }
 
 fn decode_profile[T](format: Format[T], s: String, mode: ReadMode) -> Result[T, TypedError] {
     let (take out, take d, start) = read_wire(format.plan, s, mode)?
-    match codec.decode(format.binary, out) {
-        Ok(take value) => Ok(take value),
-        Error(e) => codec_input_error(s, d, start, e),
-    }
+    Ok(codec.decode(format.binary, out) ?=> |e| codec_input_error(s, d, start, e))
 }
 
 /// Transcodes B-4 JSON into codec bytes without invoking the entry decoder.
@@ -1571,21 +1570,20 @@ fn read_wire(plan: JsonPlan, s: String, mode: ReadMode) -> Result[(Bytes, TypedL
         marks: take marks), start))
 }
 
-fn codec_input_error[T](s: String, d: TypedLocations, start: u64, e: codec.DecodeError) -> Result[T,
-    TypedError] {
+fn codec_input_error(s: String, d: TypedLocations, start: u64, e: codec.DecodeError) -> TypedError {
     let (pos, key) = match e {
         Duplicate(p) => (p, true),
         Value(p) => (p, false),
-        _ => return Error(Input(start, string.new(), CodecValue(e))),
+        _ => return Input(start, string.new(), CodecValue(e)),
     }
     for mark in d.marks {
         if mark.pos == pos && mark.key == key {
             let path = render_pointer(s, d.declarations, list.slice(d.mark_tokens, mark.path_start,
                 mark.path_end))
-            return Error(Input(mark.source, take path, CodecValue(e)))
+            return Input(mark.source, take path, CodecValue(e))
         }
     }
-    Error(Input(start, string.new(), CodecValue(e)))
+    Input(start, string.new(), CodecValue(e))
 }
 
 fn typed_input_issue(s: String, d: ReadTyped, pos: u64, issue: InputIssue) -> TypedError {
