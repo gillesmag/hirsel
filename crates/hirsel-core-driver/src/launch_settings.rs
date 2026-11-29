@@ -53,7 +53,9 @@ pub(crate) fn merge<T>(
     manifest: Option<T>,
 ) -> Result<Option<T>, String> {
     match (cli, manifest) {
-        (Some(_), Some(_)) => Err(format!("{key}: set on the command line and in hirsel.hcfg")),
+        (Some(_), Some(_)) => Err(format!(
+            "{key}: set on the command line and in the configuration file"
+        )),
         (cli, manifest) => Ok(cli.or(manifest)),
     }
 }
@@ -89,4 +91,82 @@ pub(crate) fn forward_approved(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HostPolicy {
+    pub admission_ms: u64,
+    pub cutover_pause_ms: u64,
+    pub source_bytes: u64,
+    pub manifest_bytes: u64,
+    pub diagnostics_bytes: u64,
+    pub reply_bytes: u64,
+    pub backoff_first: u64,
+    pub max: u64,
+    pub healthy_reset: u64,
+    pub interval: u64,
+    pub publication_grace: u64,
+}
+impl HostPolicy {
+    pub fn resolve(
+        cli: &mut Assignments,
+        file: Option<&hirsel_config_schema::host_v1::Host>,
+    ) -> Result<Self, String> {
+        let mut number = |field: Number, from_file: Option<u64>| -> Result<u64, String> {
+            let value = merge(field.key, cli.number(field)?, from_file)?
+                .or(field.default)
+                .unwrap();
+            field.check(value)
+        };
+        let operator = file.and_then(|f| f.operator.as_ref());
+        let restart = file.and_then(|f| f.restart.as_ref());
+        let gc = file.and_then(|f| f.gc.as_ref());
+        let policy = Self {
+            admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
+            cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
+            source_bytes: number(SOURCE_BYTES, operator.and_then(|s| s.source_bytes))?,
+            manifest_bytes: number(MANIFEST_BYTES, operator.and_then(|s| s.manifest_bytes))?,
+            diagnostics_bytes: number(
+                DIAGNOSTICS_BYTES,
+                operator.and_then(|s| s.diagnostics_bytes),
+            )?,
+            reply_bytes: number(REPLY_BYTES, operator.and_then(|s| s.reply_bytes))?,
+            backoff_first: number(BACKOFF_FIRST, restart.and_then(|s| s.backoff_first))?,
+            max: number(MAX, restart.and_then(|s| s.max))?,
+            healthy_reset: number(HEALTHY_RESET, restart.and_then(|s| s.healthy_reset))?,
+            interval: number(INTERVAL, gc.and_then(|s| s.interval))?,
+            publication_grace: number(PUBLICATION_GRACE, gc.and_then(|s| s.publication_grace))?,
+        };
+        if policy.backoff_first > policy.max {
+            return Err("host.restart.backoff_first exceeds host.restart.max".into());
+        }
+        if policy.source_bytes + policy.manifest_bytes
+            > crate::launcher::admit::protocol::MAX_FRAME as u64
+        {
+            return Err("host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame".into());
+        }
+        Ok(policy)
+    }
+
+    pub fn bootstrap_arguments(self) -> [u64; 11] {
+        [
+            self.admission_ms,
+            self.cutover_pause_ms,
+            self.source_bytes,
+            self.manifest_bytes,
+            self.diagnostics_bytes,
+            self.reply_bytes,
+            self.backoff_first,
+            self.max,
+            self.healthy_reset,
+            self.interval,
+            self.publication_grace,
+        ]
+    }
+}
+#[cfg(test)]
+impl Default for HostPolicy {
+    fn default() -> Self {
+        Self::resolve(&mut Assignments::default(), None).unwrap()
+    }
 }

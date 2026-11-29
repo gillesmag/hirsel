@@ -80,11 +80,12 @@ fn start_local_with(dir: Dir, take dir_name: String, make: fn(take local.Supplie
     LocalRun waits {
     let (watch, changes): (Sender[local.Change], Receiver[local.Change]) = channel.new(16u64)
     let making: local.Factory[()] = local.factory(make)
-    let config = local.Config(root: dir, backing: DiskBacking, options: take options,
-        factory: take making, seed: (), max_places: 1u64, idle_ms: idle_ms,
-        place_bytes: place_bytes, units: 1u64, sessions: 1u64, tasks: tasks, clock: clock,
-        random: random, net: net, watch: Some(take watch), journal: None)
-    let made = match local.local(local.doorway(), take config) {
+    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(place_bytes),
+        units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
+        Some(1u64), Some(idle_ms)))
+    let config = local.Config(root: dir, options: take options, factory: take making, seed: (),
+        tasks: tasks, clock: clock, random: random, net: net, watch: Some(take watch))
+    let made = match local.local(local.doorway(), take settings, take config) {
         Ok(take made) => take made,
         Error(Full) => fail("local: refused a valid configuration (Full)"),
         Error(Failed(take why)) => fail(take why),
@@ -858,11 +859,12 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let making: local.Factory[()] = local.factory(quick_place)
-    let config = local.Config(root: dir, backing: DiskBacking, options: disk_options(),
-        factory: take making, seed: (), max_places: CREATES, idle_ms: 60000u64,
-        place_bytes: 1048576u64, units: 1u64, sessions: 1u64, tasks: tasks, clock: clock,
-        random: random, net: net, watch: None, journal: None)
-    let made = match local.local(local.doorway(), take config) {
+    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(1048576u64),
+        units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
+        Some(CREATES), Some(60000u64)))
+    let config = local.Config(root: dir, options: disk_options(), factory: take making, seed: (),
+        tasks: tasks, clock: clock, random: random, net: net, watch: None)
+    let made = match local.local(local.doorway(), take settings, take config) {
         Ok(take made) => take made,
         Error(_) => return Error("local: refused a valid configuration")
     }
@@ -895,12 +897,28 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
     }
     let listed = list.len(local.listing(door))
     let _ = local.stop(take made)
+    let smaller = local.Settings(backing: Some(DiskBacking), place_bytes: Some(1048576u64),
+        units: Some(1), sessions: Some(1), journal: Some(Standalone), host: platform.settings(Some(
+        CREATES - 1), None))
+    let reopen = local.Config(root: dir, options: disk_options(), factory: local.factory(
+        quick_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+    let capped = match local.local(local.doorway(), take smaller, take reopen) {
+        Error(Failed(why)) => why == "host.max_places is below the number of catalog sessions",
+        Ok(take running) => {
+            let _ = local.stop(take running)
+            false
+        },
+        _ => false,
+    }
     result.unwrap(std.dir.remove_all(parent, dir_name))
     if let Some(take why) = refused {
         return Error(take why)
     }
     if listed != CREATES {
         return Error("local: the host lists fewer sessions than it created")
+    }
+    if !capped {
+        return Error("local: reopened more catalog sessions than the host funded")
     }
     Ok(())
 }
@@ -926,12 +944,13 @@ fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: N
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let (events, reports): (Client[ProgressEvent], Inbox[ProgressEvent]) = result.unwrap(conn.new(
         4u64, bytes 128u64))
-    let cfg = local.Config(root: root, backing: DiskBacking, options: disk_options(),
-        factory: local.seeded_factory(progress_settings, copy_progress), seed: Progress(
-        events: conn.client(events)), max_places: 2u64, idle_ms: 60000u64,
-        place_bytes: 134217728u64, units: 2u64, sessions: 1u64, tasks: tasks, clock: c, random: r,
-        net: n, watch: None, journal: None)
-    let host = result.unwrap(local.local(local.doorway(), take cfg))
+    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(134217728u64),
+        units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
+        Some(2u64), Some(60000u64)))
+    let cfg = local.Config(root: root, options: disk_options(), factory: local.seeded_factory(
+        progress_settings, copy_progress), seed: Progress(events: conn.client(events)),
+        tasks: tasks, clock: c, random: r, net: n, watch: None)
+    let host = result.unwrap(local.local(local.doorway(), take settings, take cfg))
     let d = local.door(host)
     let b = result.unwrap(local.route(d, create_shard_session(d, b"b")))
     let a = result.unwrap(local.route(d, create_shard_session(d, b"a")))
@@ -987,11 +1006,12 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     String] waits {
     let mut path = string.with_capacity(32u64)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
-    let cfg = local.Config(root: root, backing: DiskBacking, options: disk_options(),
-        factory: local.factory(sized_shard_place), seed: (), max_places: 2u64, idle_ms: 60000u64,
-        place_bytes: 2u64 * SHARD_SHARE, units: 2u64, sessions: 1u64, tasks: tasks, clock: c,
-        random: r, net: n, watch: None, journal: None)
-    let made = result.unwrap(local.local(local.doorway(), take cfg))
+    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(2u64 * SHARD_SHARE),
+        units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
+        Some(2u64), Some(60000u64)))
+    let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(
+        sized_shard_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+    let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))
     let d = local.door(made)
     let large = create_shard_session(d, b"large")
     let small = create_shard_session(d, b"small")
@@ -1013,25 +1033,59 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
 
 fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let cfg = local.Config(root: parent, backing: DiskBacking, options: disk_options(),
-        factory: local.factory(quick_place), seed: (), max_places: 1u64, idle_ms: 60000u64,
-        place_bytes: SHARD_SHARE, units: 0u64, sessions: 1u64, tasks: tasks, clock: c, random: r,
-        net: n, watch: None, journal: None)
-    match local.local(local.doorway(), take cfg) {
-        Error(Configuration) => (),
-        _ => return Error("local: zero units must be refused as Configuration"),
+    for expected in["host.max_places", "host.place_bytes", "host.units", "host.sessions",
+        "host.backing", "host.journal"] {
+        let mut missing = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
+            units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
+            host: platform.settings(Some(1u64), None))
+        if expected == "host.max_places" {
+            missing.host.max_places = None
+        }
+        if expected == "host.place_bytes" {
+            missing.place_bytes = None
+        }
+        if expected == "host.units" {
+            missing.units = None
+        }
+        if expected == "host.sessions" {
+            missing.sessions = None
+        }
+        if expected == "host.backing" {
+            missing.backing = None
+        }
+        if expected == "host.journal" {
+            missing.journal = None
+        }
+        let cfg_missing = local.Config(root: parent, options: disk_options(),
+            factory: local.factory(quick_place), seed: (), tasks: tasks, clock: c, random: r,
+            net: n, watch: None)
+        match local.local(local.doorway(), take missing, take cfg_missing) {
+            Error(Failed(named)) if named == expected => (),
+            _ => return Error(string.from(expected)),
+        }
+    }
+    let settings = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
+        units: Some(0u64), sessions: Some(1u64), journal: Some(Standalone), host: platform.settings(
+        Some(1u64), Some(60000u64)))
+    let cfg = local.Config(root: parent, options: disk_options(), factory: local.factory(
+        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+    match local.local(local.doorway(), take settings, take cfg) {
+        Error(Failed(field)) if field == "host.units" => (),
+        _ => return Error("local: zero units must name host.units"),
     }
     let limits = store.StreamLimits(max_slots: 512, max_pins: 4096, hold_ms: 2000,
         idle_poll_ms: 1000, index_every: 512, pin_ttl_s: 86400, slot_bytes: 65536)
     let plan = store.StreamPlan(sid: store.HostStreamId(hi: 1, lo: 2), prefix: string.from(
         "streams"), batching: store.Batching(max_wait_ms: 0, max_batch_bytes: 16781312), limits)
-    let cfg_stream = local.Config(root: parent, backing: DiskBacking, options: disk_options(),
-        factory: local.factory(quick_place), seed: (), max_places: 1u64, idle_ms: 60000u64,
-        place_bytes: SHARD_SHARE, units: 1u64, sessions: 1u64, tasks: tasks, clock: c, random: r,
-        net: n, watch: None, journal: Some(take plan))
-    match local.local(local.doorway(), take cfg_stream) {
-        Error(Configuration) => Ok(()),
-        _ => Error("local: a Disk host stream must be refused as Configuration"),
+    let streamed = local.Settings(backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE),
+        units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
+        host: platform.settings(Some(1u64), Some(60000u64)))
+    let cfg_stream = local.Config(root: parent, options: disk_options(), factory: local.factory(
+        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+    match local.local(local.doorway(), take streamed, take cfg_stream) {
+        Error(Failed(field)) if field == "host.journal requires Bucket backing for Streamed" => Ok(
+            ()),
+        _ => Error("local: a Disk host stream must name host.journal"),
     }
 }
 

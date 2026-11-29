@@ -213,6 +213,16 @@ fn command_schemas_keep_documented_flag_ownership_and_defaults() {
 #[test]
 fn slice3_rejects_retired_commands_and_declares_their_replacements() {
     let parse = |args: &[&str]| crate::cli::parse(args.iter().map(|word| (*word).to_owned()));
+    for (flag, key, value) in [
+        ("--idle-ms", "host.idle_ms", "1"),
+        ("--max-places", "host.max_places", "1"),
+        ("--lifecycle", "host.lifecycle", "leader"),
+    ] {
+        for command in ["host", "launcher"] {
+            assert!(parse(&[command, flag, value]).is_err());
+            assert!(parse(&[command, flag, value, "--set", &format!("{key}={value}")]).is_err());
+        }
+    }
     for args in [
         &["publish", "--help"][..],
         &["dry-run", "--help"],

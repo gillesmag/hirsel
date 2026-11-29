@@ -72,19 +72,49 @@ fn decision() -> Decision {
     }
 }
 
-// The two endpoints share the frame and reassembly limits of the operator protocol.
+// The two endpoints share the frame ceiling of the operator protocol.
 #[test]
 fn protocol_constants_agree_with_hirsel() {
     let source = include_str!("../../../../core/programs/platform/operator.hirsel");
-    for (name, rust) in [("MAX_FRAME", MAX_FRAME as u64), ("REPLY_BYTES", MAX_REPLY)] {
-        let prefix = format!("pub const {name}: u64 = ");
-        let hirsel = source
+    assert!(
+        source
             .lines()
-            .find_map(|line| line.strip_prefix(&prefix))
-            .and_then(|value| value.strip_suffix("u64"))
-            .and_then(|value| value.parse::<u64>().ok());
-        assert_eq!(hirsel, Some(rust), "{name}");
-    }
+            .any(|line| line == format!("pub const MAX_FRAME: u64 = {MAX_FRAME}u64"))
+    );
+    let answer = Answer::Error(Class::Invalid, "x".repeat(128));
+    let bytes = answer.encode();
+    let total = bytes.len() as u64;
+    let first = Answer::Part(total, 0, bytes[..7].to_vec());
+    let last = Answer::Part(total, 7, bytes[7..].to_vec());
+    let read = |cap, frames: &[Answer]| {
+        let (mut sender, stream) = UnixStream::pair().unwrap();
+        for frame in frames {
+            let body = frame.encode();
+            sender
+                .write_all(&(body.len() as u32).to_le_bytes())
+                .unwrap();
+            sender.write_all(&body).unwrap();
+        }
+        drop(sender);
+        Connection {
+            stream,
+            reply_bytes: cap,
+            observer: None,
+        }
+        .recv()
+    };
+    assert_eq!(
+        read(total, std::slice::from_ref(&answer)).unwrap(),
+        Some(answer.clone())
+    );
+    assert!(read(total - 1, std::slice::from_ref(&answer)).is_err());
+    assert_eq!(
+        read(512, &[first.clone(), last.clone()]).unwrap(),
+        Some(answer)
+    );
+    assert!(read(total - 1, &[first.clone(), last]).is_err());
+    assert!(read(512, std::slice::from_ref(&first)).is_err());
+    assert!(read(512, &[first, Answer::Part(total, 8, bytes[7..].to_vec())]).is_err());
 }
 
 // The expected bytes are shared with core/programs/platform/operator_wire.hirsel. They were

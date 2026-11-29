@@ -41,16 +41,25 @@ pub(super) fn scratch(state: &Path, tree: &Tree) -> io::Result<tempfile::TempDir
     Ok(dir)
 }
 
+pub(super) fn omission(cap: usize) -> &'static str {
+    if cap >= "[omitted]".len() {
+        "[omitted]"
+    } else {
+        "~"
+    }
+}
+
 /// Wait for a child started in its own process group and keep at most `cap` bytes of each
 /// pipe, marking a cut. `None` is a cancelled run; a run still going at `deadline` is
 /// killed and is a `TimedOut` error.
-pub(super) fn collect(
+pub(in crate::launcher) fn collect(
     mut child: Child,
     cancel: &AtomicBool,
     deadline: Option<Instant>,
-    cap: usize,
+    stdout_cap: usize,
+    stderr_cap: usize,
 ) -> Option<io::Result<(ExitStatus, Vec<u8>, Vec<u8>)>> {
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
+    let read = |pipe: Option<Box<dyn Read + Send>>, cap: usize| {
         std::thread::spawn(move || {
             let mut kept = Vec::new();
             if let Some(mut pipe) = pipe {
@@ -62,9 +71,9 @@ pub(super) fn collect(
                     cut |= n > room;
                 }
                 if cut {
-                    kept.extend_from_slice(
-                        format!("\n[output cut at {} KiB]\n", cap >> 10).as_bytes(),
-                    );
+                    let marker = omission(cap).as_bytes();
+                    kept.truncate(cap - marker.len());
+                    kept.extend_from_slice(marker);
                 }
             }
             kept
@@ -75,12 +84,14 @@ pub(super) fn collect(
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        stdout_cap,
     );
     let stderr = read(
         child
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        stderr_cap,
     );
     let status = wait_for_compile(&mut child, cancel, deadline);
     let stdout = stdout.join().unwrap_or_default();
@@ -229,7 +240,13 @@ pub(crate) fn gate(
             .stdout(report.map_or_else(Stdio::piped, Stdio::from))
             .stderr(Stdio::piped());
         match command.spawn() {
-            Ok(child) => collect(child, cancel, Some(deadline), DIAGNOSTIC_BYTES),
+            Ok(child) => collect(
+                child,
+                cancel,
+                Some(deadline),
+                DIAGNOSTIC_BYTES,
+                DIAGNOSTIC_BYTES,
+            ),
             Err(e) => Some(Err(e)),
         }
     };

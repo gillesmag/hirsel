@@ -103,10 +103,12 @@ impl Admissions {
             },
             Input::Attested(r) => root(&r).map(admit::Source::Attested),
             Input::Publication(r) => root(&r).map(admit::Source::Publication),
-            Input::Source(bytes, gated) => match admit::source(&bytes, gated) {
-                Ok(source) => Some(source),
-                Err(why) => return Some(Event::AdmissionFailed(attempt, why)),
-            },
+            Input::Source(bytes, gated) => {
+                match admit::source(&bytes, gated, self.admission.tree_limits) {
+                    Ok(source) => Some(source),
+                    Err(why) => return Some(Event::AdmissionFailed(attempt, why)),
+                }
+            }
         };
         let Some(source) = source else {
             return Some(invalid(attempt, "the recipe root is not 32 bytes"));

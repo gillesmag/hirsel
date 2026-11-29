@@ -60,21 +60,18 @@ fn session_maps_bytes(max_places: u64) -> Option[u64] {
 
 // What a host spends: its places' budget, its catalog store, the store a create seeds,
 // any host stream service, and its own task, whose session maps grow to `max_places`.
-pub fn host_bytes(options: store.Opening, max_places: u64, place_bytes: u64, units: u64) -> Result[
-    u64, Refused] {
-    host_bytes_for(DiskBacking, options, max_places, place_bytes, units, None)
+pub fn host_bytes(options: store.Opening, take input: Settings) -> Result[u64, Refused] {
+    let partition = resolve_partition(take input)?
+    partition_bytes(options, partition)
 }
 
-pub fn host_bytes_for(backing: PlaceBacking, options: store.Opening, max_places: u64,
-    place_bytes: u64, units: u64, journal: Option[store.StreamPlan]) -> Result[u64, Refused] {
-    if units == 0u64 {
-        return Error(Configuration)
-    }
+fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, Refused] {
+    let max_places = platform.max_places_of(partition.host)
     let Some(catalog) = catalog_options(options, max_places) else {
         return Error(Full)
     }
     let catalog_plan = store.writer_plan(Directory, catalog) ?=> |_| Full
-    let session_kind: store.Kind = match backing {
+    let session_kind: store.Kind = match partition.backing {
         DiskBacking => Directory,
         BucketBacking(b) => Bucket(bucket_lane_config(b)),
     }
@@ -87,8 +84,8 @@ pub fn host_bytes_for(backing: PlaceBacking, options: store.Opening, max_places:
         return Error(Full)
     }
     let mut stream_extra = 0u64
-    if let BucketBacking(b) = backing {
-        if let Some(plan) = journal {
+    if let BucketBacking(b) = partition.backing {
+        if let Some(plan) = partition.journal {
             let Some(lanes) = std.object.lane_reservation(bucket_lane_config(b)) else {
                 return Error(Full)
             }
@@ -114,10 +111,10 @@ pub fn host_bytes_for(backing: PlaceBacking, options: store.Opening, max_places:
     let Some(owned) = int.checked_add(with_stream, own) else {
         return Error(Full)
     }
-    let Some(need) = int.checked_add(place_bytes, owned) else {
+    let Some(need) = int.checked_add(partition.place_bytes, owned) else {
         return Error(Full)
     }
-    let Some(helpers) = int.checked_mul(shard_overhead(max_places)?, units) else {
+    let Some(helpers) = int.checked_mul(shard_overhead(max_places)?, partition.units) else {
         return Error(Full)
     }
     let Some(total) = int.checked_add(need, helpers) else {
@@ -135,29 +132,56 @@ pub fn door_of(w: Doorway) -> Door {
     Door(to: channel.sender(w.to))
 }
 
-pub fn local[T: cross](take way: Doorway, take config: Config[T]) -> Result[Local, Refused] waits {
-    if config.units == 0u64 {
-        return Error(Configuration)
-    }
-    // Disk streams are refused (STORE-SPEC §12.11.0). Bucket hosts support both
-    // standalone (`journal: None`) and streamed (`journal: Some(plan)`) backing.
-    if let DiskBacking = config.backing {
-        if let Some(_) = config.journal {
-            return Error(Configuration)
+fn required_positive(input: Option[u64], take field: String) -> Result[u64, Refused] {
+    if let Some(n) = input {
+        if n > 0 {
+            return Ok(n)
         }
     }
-    if config.max_places == 0u64 || config.idle_ms == 0u64 || config.place_bytes == 0u64 ||
-        config.sessions == 0u64 {
-        return Error(Full)
+    Error(Failed(take field))
+}
+
+fn resolve_partition(take input: Settings) -> Result[Partition, Refused] {
+    if let Some(_) = input.host.operator {
+        return Error(Failed("host.operator requires a launched host"))
     }
+    if let Some(_) = input.host.gc {
+        return Error(Failed("host.gc requires a launched host"))
+    }
+    let host = platform.resolve(input.host) ?=> |field| Failed(take field)
+    let place_bytes = required_positive(input.place_bytes, "host.place_bytes")?
+    let units = required_positive(input.units, "host.units")?
+    let sessions = required_positive(input.sessions, "host.sessions")?
+    let Settings(backing: take supplied_backing, journal: take supplied_journal, ..) = take input
+    let Some(take backing) = take supplied_backing else {
+        return Error(Failed("host.backing"))
+    }
+    let Some(take binding) = take supplied_journal else {
+        return Error(Failed("host.journal"))
+    }
+    let journal: Option[store.StreamPlan] = match take binding {
+        Standalone => None,
+        Streamed(take plan) => {
+            if let DiskBacking = backing {
+                return Error(Failed("host.journal requires Bucket backing for Streamed"))
+            }
+            Some(take plan)
+        },
+    }
+    Ok(Partition(place_bytes: place_bytes, units: units, sessions: sessions, backing: take backing,
+        journal: take journal, host: host))
+}
+
+pub fn local[T: cross](take way: Doorway, take settings: Settings, take config: Config[T]) ->
+    Result[Local, Refused] waits {
+    let partition = resolve_partition(take settings)?
     let tasks = config.tasks
-    let need = host_bytes_for(config.backing, config.options, config.max_places, config.place_bytes,
-        config.units, config.journal)?
+    let need = partition_bytes(config.options, partition)?
     let Doorway(to: take to, inbox: take inbox) = take way
     let (ready, started): (Sender[Result[(), Refused]], Receiver[Result[(), Refused]]) =
         channel.new(1u64)
-    let begin = Begin(config: take config, inbox: take inbox, me: channel.sender(to),
-        ready: take ready)
+    let begin = Begin(config: take config, partition: take partition, inbox: take inbox,
+        me: channel.sender(to), ready: take ready)
     let run: fn(take Begin[T]) -> () waits = run_local
     let actor = match task.try_spawn(tasks, bytes need, take begin, run) {
         Ok(take spawned) => take spawned,

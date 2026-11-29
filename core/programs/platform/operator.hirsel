@@ -13,9 +13,6 @@
 // hash H is 32 bytes. A known D names the same group and input for its whole life.
 pub const MAX_FRAME: u64 = 16777216u64
 
-// The largest logical reply a client reassembles from `Part` chunks.
-pub const REPLY_BYTES: u64 = 67108864u64
-
 // The length prefix is outside the frame. A Part body adds its tag, total, offset
 // and byte count to the chunk.
 const FRAME_HEADER: u64 = 4u64
@@ -28,17 +25,12 @@ pub fn frame_bytes(body: Bytes) -> u64 {
     FRAME_HEADER + list.len(body)
 }
 
-pub fn reply_wire_bytes(body: Bytes) -> u64 {
-    let n = list.len(body)
+pub fn reply_wire_bytes(n: u64) -> u64 {
     if n <= MAX_FRAME {
         return FRAME_HEADER + n
     }
     n + ((n + PART_BYTES - 1u64) / PART_BYTES) * (FRAME_HEADER + PART_HEADER)
 }
-
-// The byte budget for a connection's unsent frames can hold one maximum-size reply.
-pub const QUEUE_BYTES: u64 = REPLY_BYTES + ((REPLY_BYTES + PART_BYTES - 1u64) / PART_BYTES) *
-    (FRAME_HEADER + PART_HEADER)
 
 // A recorded group's tapes: each serving start writes `dir`/<recording ID in hex>.tape,
 // and its pin lasts `retention_s` seconds from the start.
@@ -399,40 +391,56 @@ pub fn decode_ask(body: Bytes) -> Option[Ask] {
     }
 }
 
-pub fn encode_answer(a: Answer) -> Option[Bytes] {
+// Reserve the complete encoding before constructing a frame. A failed allocation
+// or a logical reply over the cap publishes no bytes to the connection.
+pub fn encode_answer(a: Answer, cap: u64) -> Option[Bytes] {
     let codec: std.codec.Codec[Answer] = std.codec.of()
-    let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, a, mut out) {
+    let Ok(n) = std.codec.encoded_len(codec, a) else {
         return None
     }
-    Some(out)
+    let mut out: Bytes = list.new()
+    if n > cap {
+        return None
+    }
+    if let Error(_) = list.try_reserve(mut out, n) {
+        return None
+    }
+    if let Error(_) = std.codec.encode_bounded(codec, a, mut out, n) {
+        return None
+    }
+    Some(take out)
 }
 
-// One encoded answer as the frames that carry it. A reply larger than one frame goes as
-// in-order `Part` chunks; one over REPLY_BYTES has no frames and its connection is dropped.
-pub fn answer_frames(take body: Bytes) -> List[Bytes] {
+pub fn answer_frames(take body: Bytes) -> Option[List[Bytes]] {
     let mut out: List[Bytes] = list.new()
     let total = list.len(body)
-    if total > REPLY_BYTES {
-        return out
+    let count = if total <= MAX_FRAME {
+        1u64
+    } else {
+        (total + PART_BYTES - 1) / PART_BYTES
+    }
+    if let Error(_) = list.try_reserve(mut out, count) {
+        return None
     }
     if total <= MAX_FRAME {
         list.push(mut out, take body)
-        return out
+        return Some(take out)
     }
     let mut at = 0u64
     while at < total {
-        let end: u64 = order.min(total, at + PART_BYTES)
-        let chunk: Bytes = clone(list.slice(body, at, end))
-        let codec: std.codec.Codec[Answer] = std.codec.of()
-        let mut frame: Bytes = list.new()
-        if let Error(_) = std.codec.encode(codec, PartAnswer(total, at, take chunk), mut frame) {
-            return list.new()
+        let end = order.min(total, at + PART_BYTES)
+        let mut chunk: Bytes = list.new()
+        if let Error(_) = list.try_reserve(mut chunk, end - at) {
+            return None
+        }
+        list.append(mut chunk, list.slice(body, at, end))
+        let Some(take frame) = encode_answer(PartAnswer(total, at, take chunk), MAX_FRAME) else {
+            return None
         }
         list.push(mut out, take frame)
         at = end
     }
-    out
+    Some(take out)
 }
 
 // The canonical bytes of a Begin: what a later Begin with the same D must equal.
@@ -453,9 +461,9 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, until: Until) -> bool wait
 
 // Open one operator exchange and read its first answer. Source Begin carries its whole
 // input, so a complete admission keeps running after this connection closes.
-pub fn exchange(n: Net, root: String, path: String, ask: Ask, until: Until) -> Option[
-    Answer] waits {
-    let Ok(take socket) = host.connect_unix(n, root, path, until) else {
+pub fn exchange(network: Net, root: String, path: String, ask: Ask, reply_bytes: u64,
+    until: Until) -> Option[Answer] waits {
+    let Ok(take socket) = host.connect_unix(network, root, path, until) else {
         return None
     }
     let (take rd, take wr) = net.split(take socket)
@@ -464,12 +472,45 @@ pub fn exchange(n: Net, root: String, path: String, ask: Ask, until: Until) -> O
         return None
     }
     let mut r = take rd
-    let Some(body) = read_frame(mut r, until) else {
-        return None
-    }
     let codec: std.codec.Codec[Answer] = std.codec.of()
-    match std.codec.decode(codec, body) {
-        Ok(take a) => Some(take a),
-        Error(_) => None,
+    let mut total: Option[u64] = None
+    let mut whole: Bytes = list.new()
+    loop {
+        let body = runner.read_frame(mut r, order.min(MAX_FRAME, reply_bytes), until)?
+        let Ok(take decoded) = std.codec.decode(codec, body) else {
+            return None
+        }
+        match take decoded {
+            PartAnswer(n, offset, take chunk) => {
+                if n > reply_bytes || offset != list.len(whole) || offset > n || list.len(chunk) ==
+                    0 || list.len(chunk) > n - offset {
+                    return None
+                }
+                if let Some(expected) = total {
+                    if n != expected {
+                        return None
+                    }
+                } else {
+                    if let Error(_) = list.try_reserve(mut whole, n) {
+                        return None
+                    }
+                    total = Some(n)
+                }
+                list.append(mut whole, list.slice(chunk, 0, list.len(chunk)))
+                if list.len(whole) == n {
+                    return match std.codec.decode(codec, whole) {
+                        Ok(PartAnswer(_, _, _)) => None,
+                        Ok(take complete) => Some(take complete),
+                        Error(_) => None,
+                    }
+                }
+            },
+            take answer => {
+                if let Some(_) = total {
+                    return None
+                }
+                return Some(take answer)
+            },
+        }
     }
 }

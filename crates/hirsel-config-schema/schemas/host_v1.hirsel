@@ -1,10 +1,20 @@
 pub type Admission {
+    host: Option[Host],
     recipe_bytes: u64,
     closure_objects: u64,
     object_bytes: u64,
     decoded_bytes: u64,
     members: u64,
     edges: u64,
+}
+
+pub type Host {
+    lifecycle: Option[String],
+    max_places: Option[u64],
+    idle_ms: Option[u64],
+    operator: Option[OperatorSettings],
+    restart: Option[RestartSettings],
+    gc: Option[GcSettings],
 }
 
 pub type Group {

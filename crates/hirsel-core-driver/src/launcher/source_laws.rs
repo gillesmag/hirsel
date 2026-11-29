@@ -45,59 +45,58 @@ fn source_tree_byte_and_content_limits_are_exact() {
         }
         .encode()
     };
+    let mut policy = crate::cli::launch_settings::HostPolicy::default();
+    policy.source_bytes = 17;
+    assert!(super::admit::source(&content_tree(17), false, policy.into()).is_ok());
+    assert!(
+        matches!(super::admit::source(&content_tree(18), false, policy.into()),
+        Err(Failure::Invalid(text)) if text.contains("content limit"))
+    );
+    let mut short = content_tree(17);
+    short.pop();
+    assert!(matches!(
+        super::admit::source(&short, false, policy.into()),
+        Err(Failure::Invalid(_))
+    ));
+    for (cap, expected) in [(1, "~"), (10, "x[omitted]")] {
+        let child = Command::new("sh")
+            .args(["-c", "printf xxxxxxxxxxxxxxxxxxxx >&2"])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (_, _, stderr) = super::admit::gate::collect(child, &Default::default(), None, 65, cap)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stderr, expected.as_bytes());
+    }
+    let bounds = crate::cli::launch_settings::HostPolicy::default().into();
     let exact_tree = padded_tree(5 << 20);
     let over_tree = padded_tree((5 << 20) + 1);
     assert_eq!(exact_tree.len(), 5 << 20);
     assert_eq!(over_tree.len(), (5 << 20) + 1);
-    assert!(super::admit::source(&exact_tree, false).is_ok());
+    assert!(super::admit::source(&exact_tree, false, bounds).is_ok());
     assert!(matches!(
-        super::admit::source(&over_tree, false),
+        super::admit::source(&over_tree, false, bounds),
         Err(Failure::Invalid(text)) if text == "source tree: over its byte limit"
     ));
-    assert!(super::admit::source(&content_tree(4 << 20), false).is_ok());
+    assert!(super::admit::source(&content_tree(4 << 20), false, bounds).is_ok());
     assert!(matches!(
-        super::admit::source(&content_tree((4 << 20) + 1), false),
+        super::admit::source(&content_tree((4 << 20) + 1), false, bounds),
         Err(Failure::Invalid(text)) if text == "source tree: its files are over the content limit"
     ));
 }
 
-/// The Rust launcher's tree limits are the platform's (`launcher.hirsel`), which has no
-/// generated Rust side: each `pub const` there, a literal or a sum of earlier ones, has the
-/// value of the constant of the same name in `launcher::protocol`.
 #[test]
 fn law_tree_limits_agree_with_launcher_hirsel() {
-    use super::admit::protocol::{MANIFEST_BYTES, MAX_FRAME, SOURCE_BYTES, TREE_BYTES};
+    let policy = crate::cli::launch_settings::HostPolicy::default();
+    assert_eq!(policy.source_bytes, 4 << 20);
+    assert_eq!(policy.manifest_bytes, 1 << 20);
     let source = include_str!("../../../../core/programs/platform/launcher.hirsel");
-    let mut values = std::collections::BTreeMap::<&str, u64>::new();
-    for line in source.lines() {
-        let Some((name, expr)) = line
-            .strip_prefix("pub const ")
-            .and_then(|rest| rest.split_once(": u64 = "))
-        else {
-            continue;
-        };
-        let value = expr
-            .split(" + ")
-            .map(|term| match term.trim().strip_suffix("u64") {
-                Some(digits) => digits.parse::<u64>().unwrap(),
-                None => *values
-                    .get(term.trim())
-                    .unwrap_or_else(|| panic!("{name} = {expr}: {term} is not an earlier u64")),
-            })
-            .sum();
-        values.insert(name, value);
-    }
-    for (name, rust) in [
-        ("SOURCE_BYTES", SOURCE_BYTES),
-        ("MANIFEST_BYTES", MANIFEST_BYTES),
-        ("TREE_BYTES", TREE_BYTES),
-        ("MAX_FRAME", MAX_FRAME),
-    ] {
-        let hirsel = values
-            .get(name)
-            .unwrap_or_else(|| panic!("launcher.hirsel has no `pub const {name}: u64`"));
-        assert_eq!(*hirsel, rust as u64, "launcher.{name}");
-    }
+    assert!(source.lines().any(|line| line
+        == format!(
+            "pub const MAX_FRAME: u64 = {}u64",
+            super::admit::protocol::MAX_FRAME
+        )));
 }
 
 /// Submitted source is published by the normal checker under the launcher's own stores
@@ -191,7 +190,7 @@ fn source_publishes_with_the_normal_checker() {
 
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();
-    let stores = Stores::open(&state).unwrap();
+    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
     let records = stores.records();
     let compile = Arc::clone(&child);
     let mode = Arc::new(Mutex::new(Compile::Normal));
@@ -241,9 +240,15 @@ fn source_publishes_with_the_normal_checker() {
             }
         }
     });
-    let admission = super::Admission::open(&state, records, super::limits(), 1 << 20)
-        .unwrap()
-        .compile_with(compiler);
+    let admission = super::Admission::open(
+        &state,
+        records,
+        super::limits(),
+        1 << 20,
+        Default::default(),
+    )
+    .unwrap()
+    .compile_with(compiler);
     let launcher = Launcher::new(&state, super::Lifecycle::Leader, || Ok(stores)).unwrap();
     let mut rig = Rig { dir, launcher };
     rig.launcher.admit_with(admission).unwrap();
@@ -448,7 +453,13 @@ fn source_vectors() {
         "010000000200000002000000aabb"
     ));
     assert_eq!(tree.encode(), bytes);
-    assert_eq!(super::admit::tree(&bytes), Ok(tree));
+    assert_eq!(
+        super::admit::tree(
+            &bytes,
+            crate::cli::launch_settings::HostPolicy::default().into()
+        ),
+        Ok(tree)
+    );
     for (failure, expected) in [
         (
             Failure::Uncompiled("no".into()),
@@ -496,7 +507,10 @@ fn source_trees_stay_inside_their_scratch() {
     ] {
         assert!(
             matches!(
-                super::admit::tree(&refused.encode()),
+                super::admit::tree(
+                    &refused.encode(),
+                    crate::cli::launch_settings::HostPolicy::default().into()
+                ),
                 Err(Failure::Invalid(_))
             ),
             "{case} was accepted"
@@ -506,7 +520,13 @@ fn source_trees_stay_inside_their_scratch() {
         "app",
         vec![file("app/hirsel.hcfg"), file("app-x/a"), file("app/src/a")],
     );
-    assert_eq!(super::admit::tree(&kept.encode()), Ok(kept));
+    assert_eq!(
+        super::admit::tree(
+            &kept.encode(),
+            crate::cli::launch_settings::HostPolicy::default().into()
+        ),
+        Ok(kept)
+    );
 }
 
 /// The law gate (launch.md "The law gate"), driven by a gated `Admit(Source(tree, true))`:
@@ -607,11 +627,17 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         .encode()
     };
     let toolchain = ContentHash([0x7c; 32]);
-    let stores = Stores::open(&state).unwrap();
-    let admission = super::Admission::open(&state, stores.records(), super::limits(), 1 << 20)
-        .unwrap()
-        .compile_with(compiler.clone())
-        .toolchain(toolchain);
+    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
+    let admission = super::Admission::open(
+        &state,
+        stores.records(),
+        super::limits(),
+        1 << 20,
+        Default::default(),
+    )
+    .unwrap()
+    .compile_with(compiler.clone())
+    .toolchain(toolchain);
     let launcher = Launcher::new(&state, super::Lifecycle::Leader, || Ok(stores)).unwrap();
     let mut rig = Rig { dir, launcher };
     rig.launcher.admit_with(admission).unwrap();

@@ -19,8 +19,7 @@ fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::er
         Some("managed") => Err("host.lifecycle=managed requires Linux cgroups".into()),
         Some("leader") => Ok(Lifecycle::Leader),
         Some(_) => Err("host.lifecycle requires managed or leader".into()),
-        None if hirsel_host_tools::CGROUPS => Err("host.lifecycle is required on Linux".into()),
-        None => Ok(Lifecycle::Leader),
+        None => Err("host.lifecycle is required".into()),
     }
 }
 
@@ -45,46 +44,56 @@ pub(crate) fn run(
     }
     let state_arg = state.ok_or("--state DIR is required")?;
     let control = control.ok_or("--control SOCKET is required")?;
-    let lifecycle = resolve_lifecycle(settings.take(settings::LIFECYCLE))?;
-    let max_places = settings.number(settings::MAX_PLACES)?;
-    let idle_ms = settings.number(settings::IDLE)?;
-    if let Some(ms) = idle_ms {
-        settings::duration(settings::IDLE, ms)?;
-    }
-    settings.finish()?;
+    let production = operator.is_some();
+    let (envelope, mut file) = launcher_envelope(production, admission_file)?;
+    let lifecycle = resolve_lifecycle(settings::merge(
+        settings::LIFECYCLE,
+        settings.take(settings::LIFECYCLE),
+        file.as_mut().and_then(|host| host.lifecycle.take()),
+    )?)?;
+    let policy = if production {
+        settings::HostPolicy::resolve(&mut settings, file.as_ref())?
+    } else {
+        settings::HostPolicy::resolve(&mut Default::default(), None)?
+    };
     let bootstrap_spec = match (operator, platform_host) {
-        (None, None) => {
-            if max_places.is_some() || idle_ms.is_some() {
-                return Err("host.max_places and host.idle_ms require --operator-listen".into());
-            }
-            None
-        }
+        (None, None) => None,
         (Some(operator), program) => {
-            let max_places = max_places.ok_or("host.max_places is required")?;
-            Some((
-                operator,
-                program,
-                max_places,
-                idle_ms.unwrap_or(settings::HOST_IDLE_MS),
-            ))
+            let max_places = settings::merge(
+                settings::MAX_PLACES.key,
+                settings.number(settings::MAX_PLACES)?,
+                file.as_ref().and_then(|s| s.max_places),
+            )?
+            .ok_or("host.max_places is required")?;
+            settings::MAX_PLACES.check(max_places)?;
+            let idle_ms = settings::merge(
+                settings::IDLE.key,
+                settings.number(settings::IDLE)?,
+                file.as_ref().and_then(|s| s.idle_ms),
+            )?
+            .unwrap_or(hirsel_config_schema::host_v1::DEFAULT_IDLE_MS);
+            settings::duration(settings::IDLE, idle_ms)?;
+            Some((operator, program, max_places, idle_ms))
         }
         _ => return Err("--platform-host requires --operator-listen".into()),
     };
-    let envelope = launcher_envelope(bootstrap_spec.is_some(), admission_file)?;
+    settings.finish()?;
     let state = private_dir(state_arg)?;
     let mut admission = None;
-    let production = bootstrap_spec.is_some();
     let mut launcher = Launcher::new(&state, lifecycle, || {
-        let stores = Stores::open(&state)?;
-        if production {
-            write_envelope(&state, &envelope)?;
-        }
-        admission = Some(Admission::open(
+        let stores = Stores::open(
             &state,
-            stores.records(),
-            envelope,
-            STAGING_BYTES,
-        )?);
+            std::time::Duration::from_secs(policy.publication_grace),
+        )?;
+        if production {
+            write_envelope(&state, &envelope, policy)?;
+        }
+        let mut opened =
+            Admission::open(&state, stores.records(), envelope, STAGING_BYTES, policy)?;
+        if production {
+            opened.tree_limits = super::admit::TreeLimits::admitted();
+        }
+        admission = Some(opened);
         Ok(stores)
     })?;
     launcher.admit_with(admission.expect("opened with the stores"))?;
@@ -120,13 +129,18 @@ pub(crate) fn run(
         let operator_name = operator
             .file_name()
             .ok_or("--operator-listen must name a socket")?;
-        let args = vec![
+        let mut args = vec![
             OsString::from("ctl"),
             name.to_owned(),
             OsString::from(max_places.to_string()),
             OsString::from(idle_ms.to_string()),
             operator_name.to_owned(),
         ];
+        args.extend(
+            policy
+                .bootstrap_arguments()
+                .map(|n| OsString::from(n.to_string())),
+        );
         // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
         std::fs::create_dir_all(state.join("catalog"))?;
         launcher.bootstrap = Some(bootstrap::Bootstrap::new(
@@ -134,6 +148,7 @@ pub(crate) fn run(
             args,
             state.clone(),
             bind_control(&operator)?,
+            policy,
         ));
     }
     loop {

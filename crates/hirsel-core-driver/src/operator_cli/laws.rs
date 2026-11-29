@@ -8,7 +8,16 @@ fn source_walk_manifest_approvals_and_refusals() {
     use std::os::unix::fs::symlink;
 
     let directory = tempfile::tempdir().unwrap();
-    let state = directory.path().join("no-host");
+    let state = directory.path().join("host");
+    std::fs::create_dir(&state).unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::launcher::admit::write_envelope(
+        &state,
+        &crate::launcher::admit::limits(),
+        Default::default(),
+    )
+    .unwrap();
     let root = directory.path().join("src");
     std::fs::create_dir_all(root.join("nested")).unwrap();
     std::fs::create_dir(root.join(".hidden")).unwrap();
@@ -28,12 +37,20 @@ fn source_walk_manifest_approvals_and_refusals() {
                 _ => unreachable!(),
             }
         }
-        super::submission(Some(source.into()), None, code, lines, &state).map(|_| ())
+        super::submission(Some(source.into()), None, code, lines, &state, None).map(|_| ())
     };
     let grants = ["Clock", "Foreign=app@1/main/I", "Exec=tools.hcfg build"].map(str::to_owned);
-    let (input, upload, source, approvals) =
-        super::submission(Some(root.clone()), None, None, grants.to_vec(), &root).unwrap();
+    let (input, upload, source, approvals) = super::submission(
+        Some(root.clone()),
+        None,
+        None,
+        grants.to_vec(),
+        &state,
+        None,
+    )
+    .unwrap();
     assert!(upload.is_none());
+    let saved = super::receipt::digest(&input);
     let crate::operator::Input::Source(manifest) = input else {
         panic!("--source did not submit a source manifest");
     };
@@ -134,11 +151,28 @@ fn source_walk_manifest_approvals_and_refusals() {
     std::fs::write(large.join("b"), b"b").unwrap();
     assert_eq!(
         invoke_source(&large, &[]).unwrap_err().to_string(),
-        format!(
-            "--source: {} holds 4194305 bytes of files, over the 4194304 a source may",
-            large.display()
-        )
+        "--source exceeds host.operator.source_bytes"
     );
+    let smaller = crate::cli::launch_settings::HostPolicy {
+        source_bytes: 1,
+        ..Default::default()
+    };
+    crate::launcher::admit::write_envelope(&state, &crate::launcher::admit::limits(), smaller)
+        .unwrap();
+    assert!(invoke_source(&root, &[]).is_err());
+    let reopen = || {
+        super::submission(
+            Some(root.clone()),
+            None,
+            None,
+            grants.to_vec(),
+            &state,
+            Some(&saved),
+        )
+    };
+    assert!(reopen().is_ok());
+    std::fs::write(root.join("z.txt"), b"changed").unwrap();
+    assert!(reopen().is_err());
 }
 
 #[test]

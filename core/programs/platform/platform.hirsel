@@ -80,6 +80,7 @@ pub type DeployRow: codec + send {
     old: u64,
     candidate: u64,
     outcome: DeployOutcome,
+    cutover_pause_ms: u64,
     // NEW's exact Describe bytes from the preview, which a retry's import names again.
     describe: Bytes,
     // A drift retry keeps the ID that OLD initially paused under until OLD takes the
@@ -148,7 +149,7 @@ type Usage: codec + send {
     live: u64
 }
 
-pub type Config: codec + send {
+type LiveLimits: codec + send {
     max_places: u64,
     idle_ms: u64
 }
@@ -326,6 +327,7 @@ type Collecting = Unfenced | Fencing
 
 pub opaque type Host {
     db: store.Db,
+    policy: Policy,
     t: Tables,
     vol: Map[String, Vol],
     queue: List[Queued],
@@ -357,14 +359,6 @@ pub opaque type Host {
     node: NodeRow,
 }
 
-const READY_RESET_NS: u64 = 300000000000u64
-
-const BACKOFF_FIRST_NS: u64 = 1000000000u64
-
-const BACKOFF_MAX_NS: u64 = 300000000000u64
-
-const CUTOVER_PAUSE_MS: u64 = 2000u64
-
 fn put_due(k: DueKey, out: std.codec.KeySink) {
     std.key_sink.write_u64(k.at, out)
     std.key_sink.write_string(k.name, out)
@@ -390,8 +384,9 @@ fn due_key() -> std.codec.Key[DueKey] {
 // The host's tables, declared into the caller's declaration: one store may hold the host
 // beside the caller's own tables, and the caller seals once before `open`.
 // A store holding only the host: declares its tables, seals, and opens.
-pub fn open(take opened: store.Db, first: Config) -> Result[(Host, List[launcher.Request]),
+pub fn open(take opened: store.Db, input: Settings) -> Result[(Host, List[launcher.Request]),
     Refused] waits {
+    let first = resolve(input) ?=> Missing
     let mut db = take opened
     let mut d = st(store.declare(db, Migrate))?
     let t = st(declare_tables(mut d))?
@@ -439,31 +434,29 @@ pub fn sync_failed(h: Host) -> bool {
 
 // Opens the host on its store: creates the catalog on first use, and returns the host
 // with the `Hello` that starts its control session.
-pub fn open_declared(take opened: store.Db, take t: Tables, first: Config) -> Result[(Host, List[
+pub fn open_declared(take opened: store.Db, take t: Tables, first: Policy) -> Result[(Host, List[
     launcher.Request]), Refused] waits {
-    if first.max_places == 0u64 {
-        return Error(Missing("max_places"))
-    }
-    if first.idle_ms == 0u64 {
-        return Error(Missing("idle_ms"))
-    }
     let mut db = take opened
-    let made = store.run(mut db, None, (store.copy_env(first), store.copy_env(t)), fn(mut tx,
+    let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
+    let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t)), fn(mut tx,
         call_env) -> Result[NodeRow, Refused] {
-        if let None = st(store.fetch(tx, call_env.1 .config, 0u64))? {
-            st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
-        }
-        if let None = st(store.fetch(tx, call_env.1 .meta, 0u64))? {
+        if let Some(counts) = st(store.fetch(tx, call_env.1 .meta, 0u64))? {
+            if counts.dirty > call_env.0 .max_places {
+                return Error(Busy(counts.dirty))
+            }
+        } else {
             st(store.put(mut tx, call_env.1 .meta, 0u64, Meta(dirty: 0u64, next_incarnation: 1u64,
                 next_attempt: 1u64)))?
         }
+        st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
         Ok(next_node(mut tx, call_env.1)?)
     })
-    let mut h = Host(db: take db, t: take t, vol: map.new(), queue: list.new(), probes: 0u64,
-        due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false, clock_s: 0u64, observed_ms: 0u64,
-        observed_mono_ns: 0u64, event_sequence: 0u64, events: list.new(), collecting: Unfenced,
-        owners: map.new(), shown: map.new(), outbox: list.new(), later: list.new(), unsynced: None,
-        failed: false, next_backup: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64))
+    let mut h = Host(db: take db, policy: first, t: take t, vol: map.new(), queue: list.new(),
+        probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false, clock_s: 0u64,
+        observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64, events: list.new(),
+        collecting: Unfenced, owners: map.new(), shown: map.new(), outbox: list.new(),
+        later: list.new(), unsynced: None, failed: false, next_backup: 1u64, node: NodeRow(
+        enrolled: None, incarnation: 0u64))
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -534,9 +527,9 @@ fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {
 // The one cutover command an attempt sends to OLD, first and on every re-send. A retry's
 // cutover keeps the deadline of OLD's original write pause.
 fn cutover_command(name: String, incarnation: u64, old: u64, attempt: launcher.Attempt,
-    digest: Bytes, retry: bool) -> launcher.Request {
+    digest: Bytes, pause_ms: u64, retry: bool) -> launcher.Request {
     Command(child_of(name, incarnation, old), HostCutover(attempt_bytes(attempt), clone(digest),
-        CUTOVER_PAUSE_MS, retry))
+        pause_ms, retry))
 }
 
 // The decision on the attempt is durable: the launcher forgets OLD's saved answer.
@@ -555,7 +548,7 @@ fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
     st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.groups, name))
 }
 
-fn host_config(h: Host) -> Result[Config, Refused] waits {
+fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
     match st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config,
         0u64))? {
         Some(c) => Ok(c),
@@ -648,7 +641,7 @@ fn meta_of(tx: store.Tx, t: Tables) -> Result[Meta, Refused] {
     }
 }
 
-fn config_of(tx: store.Tx, t: Tables) -> Result[Config, Refused] {
+fn config_of(tx: store.Tx, t: Tables) -> Result[LiveLimits, Refused] {
     match st(store.fetch(tx, t.config, 0u64))? {
         Some(c) => Ok(c),
         None => Error(Missing("config"))
@@ -892,22 +885,8 @@ fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
     }
 }
 
-fn backoff_ns(count: u64) -> u64 {
-    if count <= 1u64 {
-        return 0u64
-    }
-    let mut d = BACKOFF_FIRST_NS
-    for _ in 2u64 .. count {
-        d = int.saturating_mul(d, 2u64)
-        if d >= BACKOFF_MAX_NS {
-            return BACKOFF_MAX_NS
-        }
-    }
-    d
-}
-
 // An unsuccessful start (§14.5 "Failing and backoff"): retried at once the first time,
-// then after a doubling delay from 1 s up to 5 min. The row stays Dirty and keeps its slot.
+// then after the configured doubling delay. The row stays Dirty and keeps its slot.
 fn unsuccessful(mut h: Host, name: String, why: String, retry: bool, now: Now, mut out: List[
     launcher.Request]) waits {
     let mut v = vol_read(h, name)
@@ -917,7 +896,7 @@ fn unsuccessful(mut h: Host, name: String, why: String, retry: bool, now: Now, m
     v.failing = true
     v.retry_at = None
     let count = v.count
-    let delay = backoff_ns(count)
+    let delay = backoff_ns(h.policy, count)
     if retry && delay > 0u64 {
         v.retry_at = Some(int.saturating_add(now.mono_ns, delay))
     }
@@ -993,7 +972,7 @@ fn apply_end(mut h: Host, name: String, g: GroupRow, gen: u64, e: launcher.End, 
         },
         None => {
             let long = match ready_ns {
-                Some(at) => now.mono_ns >= at && now.mono_ns - at >= READY_RESET_NS,
+                Some(at) => now.mono_ns >= at && now.mono_ns - at >= h.policy.healthy_reset_ns,
                 None => false
             }
             if long {
@@ -1633,7 +1612,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
         }
         if let Some(_) = cut_of(h, name) {
             list.push(mut out, cutover_command(name, g.incarnation, d.old, d.attempt, d.digest,
-                !is_none(d.retry_of)))
+                d.cutover_pause_ms, !is_none(d.retry_of)))
         } else if run_gen(h, name) == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1645,7 +1624,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             list.push(mut out, serving_launch(name, g, d.candidate, d.activation, d.assembly,
                 cfg.idle_ms, Some(d.old), Some(d.activation)))
             list.push(mut out, cutover_command(name, g.incarnation, d.old, d.attempt, d.digest,
-                !is_none(d.retry_of)))
+                d.cutover_pause_ms, !is_none(d.retry_of)))
         } else {
             let made = {
                 let t = view h.t
@@ -1958,7 +1937,8 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(assembly),
             store.copy_env(attempt), store.copy_env(fetch_ns), store.copy_env(image_digest),
             store.copy_env(name), store.copy_env(request), store.copy_env(shown), store.copy_env(g),
-            store.copy_env(old), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
+            store.copy_env(old), store.copy_env(t), h.policy.cutover_pause_ms), fn(mut tx,
+            call_env) -> Result[(), Refused] {
             let Some(w) = st(store.fetch(tx, call_env.10 .wake, call_env.5))? else {
                 return Error(Unknown)
             }
@@ -1981,8 +1961,9 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
                 old_binding: None, old_claim: claim_for_generation(call_env.8, a), binding: None,
                 new_retained: retains(call_env.8, call_env.1), digest: list.new(),
                 release: list.new(), activation: 0u64, old: call_env.9, candidate: 0u64,
-                outcome: Preparing, describe: list.new(), retry_of: None, fetch_ns: Some(
-                call_env.3), assemble_ns: Some(call_env.0), preview: clone(call_env.7))
+                outcome: Preparing, cutover_pause_ms: call_env.11, describe: list.new(),
+                retry_of: None, fetch_ns: Some(call_env.3), assemble_ns: Some(call_env.0),
+                preview: clone(call_env.7))
             put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)
         })
     }
@@ -2005,7 +1986,9 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
 
 // The admission deadline starts at Begin and survives reattachment
 // (launch.md "The operator socket").
-const ADMISSION_MS: u64 = 600000u64
+fn admission_deadline(h: Host, now: Now) -> Option[u64] {
+    int.checked_add(now.wall_ms, h.policy.admission_ms)
+}
 
 fn sorted_unique(xs: List[String]) -> bool {
     let mut i = 1u64
@@ -2021,7 +2004,8 @@ fn sorted_unique(xs: List[String]) -> bool {
 
 // Why request d's admission cannot start now for group `name`, if it cannot.
 fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operator.Input,
-    foreign: List[String], exec: List[String]) -> Option[(operator.Class, String)] waits {
+    foreign: List[String], exec: List[String], recorded: bool) -> Option[(operator.Class,
+    String)] waits {
     if let Some(_) = g.retiring {
         return Some((UnknownGroupClass, "the group is retiring"))
     }
@@ -2032,7 +2016,12 @@ fn admission_refusal(h: Host, name: String, g: GroupRow, d: Bytes, input: operat
     // part of the recipe it publishes (launch.md "What an untrusted author submits").
     let manifest: Option[launcher.Manifest] = match input {
         SourceInput(b) => {
-            let Some(m) = launcher.manifest_of(b) else {
+            let checked = if recorded {
+                launcher.recorded_manifest(b)
+            } else {
+                launcher.manifest_of(b, h.policy.source_bytes, h.policy.manifest_bytes)
+            }
+            let Some(m) = take checked else {
                 return Some((InvalidClass, "the source is not a manifest within its limits"))
             }
             Some(take m)
@@ -2273,7 +2262,8 @@ fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator
         refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
         return
     }
-    if let Some((class, why)) = admission_refusal(h, g.name, row, d, requested, foreign, exec) {
+    if let Some((class, why)) = admission_refusal(h, g.name, row, d, requested, foreign, exec,
+        false) {
         refuse(mut h, conn, class, why)
         return
     }
@@ -2281,12 +2271,16 @@ fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator
         refuse(mut h, conn, BusyClass, "another deploy of the group is running")
         return
     }
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
     let made = {
         let t = view h.t
         let name = view g.name
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(g), store.copy_env(requested),
-            store.copy_env(now), store.copy_env(canonical), store.copy_env(t), store.copy_env(
-            name)), fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
+            deadline, store.copy_env(canonical), store.copy_env(t), store.copy_env(name)), fn(
+            mut tx, call_env) -> Result[launcher.Attempt, Refused] {
             if let Some(x) = st(store.fetch(tx, call_env.5 .active, call_env.6))? {
                 if x != call_env.0 {
                     return Error(Busy(0u64))
@@ -2295,10 +2289,9 @@ fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator
             let a = fresh_attempt(mut tx, call_env.5)?
             st(store.put(mut tx, call_env.5 .requests, call_env.0, RequestRow(begin: clone(
                 call_env.4), group: clone(call_env.1), input: clone(call_env.2), attempt: a,
-                deadline_ms: call_env.3 .wall_ms + ADMISSION_MS, status: Open,
-                approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
-                entries: None, approved_entries: None, fates: None, shown: list.new(),
-                gate: None)))?
+                deadline_ms: call_env.3, status: Open, approved: launcher.no_grants(),
+                admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
+                fates: None, shown: list.new(), gate: None)))?
             st(store.put(mut tx, call_env.5 .active, call_env.6, call_env.0))?
             Ok(a)
         })
@@ -2312,7 +2305,7 @@ fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator
     }
     map.insert(mut h.owners, clone(d), conn)
     open_input(mut h, g.name, row, d, a, requested, gate, foreign, exec, launcher.no_grants(),
-        now.wall_ms + ADMISSION_MS, now, mut out)
+        deadline, now, mut out)
 }
 
 // Wakes a cold group, then opens request d's admission; a wake that cannot start fails d.
@@ -2380,7 +2373,7 @@ fn reattach(mut h: Host, conn: u64, d: Bytes, r: RequestRow, now: Now, mut out: 
         fail_request(mut h, d, StoreClass, "the recorded request does not decode")
         return
     }
-    if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec) {
+    if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec, true) {
         let _ = map.remove(mut h.owners, d)
         refuse(mut h, conn, class, why)
         return
@@ -3100,7 +3093,7 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
         let q = view p
         store.run(mut h.db, None, (store.copy_env(digest), store.copy_env(name), store.copy_env(
             activation), store.copy_env(now_s), store.copy_env(t), store.copy_env(q)), fn(mut tx,
-            call_env) -> Result[(GroupRow, u64, bool), Refused] {
+            call_env) -> Result[(GroupRow, u64, bool, u64), Refused] {
             let Some(g) = st(store.fetch(tx, call_env.4 .groups, call_env.1))? else {
                 return Error(Unknown)
             }
@@ -3150,11 +3143,12 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
             d.preview = clone(call_env.5 .preview)
             pin_start(mut tx, call_env.4, g, c, d.assembly, call_env.3)?
             let retried = !is_none(d.retry_of)
+            let pause_ms = d.cutover_pause_ms
             put_deploy(mut tx, call_env.4, call_env.1, d, StoreClass)?
-            Ok((g, c, retried))
+            Ok((g, c, retried, pause_ms))
         })
     }
-    let (g, c, retried) = match decided(mut h, take made) {
+    let (g, c, retried, pause_ms) = match decided(mut h, take made) {
         Ok(found) => found,
         Error(_) => {
             prep_fail(mut h, name, take p, "the group changed before the cutover", true, mut out);
@@ -3173,7 +3167,8 @@ fn prep_pending(mut h: Host, name: String, take p: Prep, head: u64, digest: Byte
     vol_put(mut h, name, take v)
     list.push(mut out, serving_launch(name, g, c, activation, p.assembly, cfg.idle_ms, Some(p.old),
         Some(activation)))
-    list.push(mut out, cutover_command(name, g.incarnation, p.old, p.attempt, digest, retried))
+    list.push(mut out, cutover_command(name, g.incarnation, p.old, p.attempt, digest, pause_ms,
+        retried))
 }
 
 pub fn deploy_outcome(h: Host, name: String) -> Option[DeployOutcome] waits {

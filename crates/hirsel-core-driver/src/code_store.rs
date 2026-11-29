@@ -282,12 +282,16 @@ impl CodeStore {
         let path = self.path(kind, hash);
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent)?;
+        let fence = File::open(parent)?;
+        fence.lock_shared()?;
         let file = File::open(staged)?;
         file.set_permissions(Permissions::from_mode(0o400))?;
         file.sync_all()?;
         match fs::hard_link(staged, &path) {
             Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                File::open(&path)?.set_modified(std::time::SystemTime::now())?;
+            }
             Err(error) => return Err(error),
         }
         sync_dir(parent)?;
@@ -315,12 +319,13 @@ impl CodeStore {
             ObjectKind::Value,
         ] {
             let directory = self.root.join(kind.directory());
-            let rows = match fs::read_dir(&directory) {
-                Ok(rows) => rows,
+            let fence = match File::open(&directory) {
+                Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            for row in rows {
+            fence.lock()?;
+            for row in fs::read_dir(&directory)? {
                 let row = row?;
                 if let Some(name) = row.file_name().to_str()
                     && let Ok(hash) = crate::native::recipe_build::parse_root(name)
@@ -386,17 +391,16 @@ impl CodeStore {
             return Ok(object);
         }
         let path = self.path(kind, object.hash);
-        if path.try_exists()? {
-            // Published again: refresh it, so collection keeps it as long as a new object.
-            // A store this user does not own is not this user's to collect either.
-            match File::open(&path)?.set_modified(std::time::SystemTime::now()) {
-                Err(error) if error.kind() != io::ErrorKind::PermissionDenied => return Err(error),
-                _ => {}
-            }
-            return Ok(object);
-        }
         let parent = path.parent().expect("objects have a kind directory");
         fs::create_dir_all(parent)?;
+        // Collection checks age and unlinks under the exclusive side of this lock.
+        let fence = File::open(parent)?;
+        fence.lock_shared()?;
+        if path.try_exists()? {
+            // Published again: refresh it, so collection keeps it as long as a new object.
+            File::open(&path)?.set_modified(std::time::SystemTime::now())?;
+            return Ok(object);
+        }
         let mut staged = tempfile::NamedTempFile::new_in(parent)?;
         staged.write_all(bytes)?;
         staged

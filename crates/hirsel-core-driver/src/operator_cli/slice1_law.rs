@@ -41,6 +41,12 @@ fn send(socket: &mut UnixStream, reply: Answer) {
 fn listen(state: &Path) -> UnixListener {
     fs::create_dir_all(state).unwrap();
     fs::set_permissions(state, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::launcher::admit::write_envelope(
+        &state,
+        &crate::launcher::admit::limits(),
+        Default::default(),
+    )
+    .unwrap();
     let path = state.join("operator.sock");
     let socket = UnixListener::bind(&path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();

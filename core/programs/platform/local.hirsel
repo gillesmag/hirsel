@@ -53,29 +53,41 @@ pub type Change: send = Up(String) | Down(Unloaded)
 pub type Refused: send = Unknown | Exists | Full | Busy | Retiring | Denied | Failed(String)
     | Stopping | Configuration
 
-// `root` holds the host's catalog (`root/host`) and, for `DiskBacking`, every group's store
-// (`root/<name>`). `backing` selects `DiskBacking` or `BucketBacking` (standalone when
-// `journal: None`, streamed via `Config.journal` when `Some`). `place_bytes` is the budget
-// every live child shares; `max_places` bounds the sessions and is, with `idle_ms`, the
-// host's Config (§14.2, §14.4). `sessions` is the wire sessions every place admits at once
-// (`PlaceConfig.max_sessions`).
-pub type Config[T: cross]: send {
-    root: Dir,
-    backing: PlaceBacking,
-    options: store.Opening,
-    factory: Factory[T],
-    seed: T,
-    max_places: u64,
-    idle_ms: u64,
+pub type JournalBinding: send = Standalone | Streamed(store.StreamPlan)
+
+pub type Settings: send {
+    /// Required storage authority for session Places, DiskBacking or BucketBacking.
+    backing: Option[PlaceBacking],
+    /// Required bytes partitioned among the host's Place shards. Each Place and transport must fit one share.
+    place_bytes: Option[u64],
+    /// Required positive helper count. The host funds the control reservation of every helper.
+    units: Option[u64],
+    /// Required positive wire session count per Place. Each Place funds its transport before starting.
+    sessions: Option[u64],
+    /// Required explicit Standalone or Streamed journal. A stream plan requires Bucket authority.
+    journal: Option[JournalBinding],
+    host: platform.Settings,
+}
+
+type Partition: send {
     place_bytes: u64,
     units: u64,
     sessions: u64,
+    backing: PlaceBacking,
+    journal: Option[store.StreamPlan],
+    host: platform.Policy,
+}
+
+pub type Config[T: cross]: send {
+    root: Dir,
+    options: store.Opening,
+    factory: Factory[T],
+    seed: T,
     tasks: Tasks,
     clock: Clock,
     random: Random,
     net: Net,
     watch: Option[Sender[Change]],
-    journal: Option[store.StreamPlan],
 }
 
 pub opaque type Local {
@@ -237,6 +249,7 @@ type Actor {
 
 type Begin[T: cross]: send {
     config: Config[T],
+    partition: Partition,
     inbox: Receiver[In],
     me: Sender[In],
     ready: Sender[Result[(), Refused]]
@@ -824,7 +837,8 @@ fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K]
 }
 
 // The host store holds the session catalog beside the host's tables: one declaration.
-fn open_sessions(mut db: store.Db) -> Result[(Sessions, platform.Tables), store.Error] waits {
+fn open_sessions(mut db: store.Db, max_places: u64) -> Result[Option[(Sessions, platform.Tables)],
+    store.Error] waits {
     let mut d = store.declare(db, Migrate)?
     let catalog = Catalog(sessions: declared(mut d, "local.sessions", std.codec.key_u64(),
         std.codec.of())?, keys: declared(mut d, "local.keys", std.codec.key_bytes(),
@@ -842,29 +856,36 @@ fn open_sessions(mut db: store.Db) -> Result[(Sessions, platform.Tables), store.
     let mut rows = store.scan(result.unwrap(store.reader(db, 0u64)), snap, catalog.sessions,
         Unbounded, Unbounded)?
     while let Some((id, key)) = store.next(result.unwrap(store.reader(db, 0u64)), mut rows)? {
+        if map.len(by_id) == max_places {
+            return Ok(None)
+        }
         map.insert(mut by_key, clone(key), id)
         map.insert(mut by_id, id, clone(key))
     }
-    Ok((Sessions(catalog: take catalog, by_id: take by_id, by_key: take by_key, next_id: next_id),
-        take tables))
+    Ok(Some((Sessions(catalog: take catalog, by_id: take by_id, by_key: take by_key,
+        next_id: next_id), take tables)))
 }
 
 fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: store.Opening,
-    first: platform.Config) -> Result[(platform.Host, Sessions, List[launcher.Request]),
+    first: platform.Policy) -> Result[(platform.Host, Sessions, List[launcher.Request]),
     Refused] waits {
     let _ = std.dir.create_dir(root, "host")
     let Ok(dir) = std.dir.narrow(root, "host") else {
         return Error(Failed(string.from("host dir")))
     }
-    let Some(catalog) = catalog_options(options, first.max_places) else {
+    let Some(catalog) = catalog_options(options, platform.max_places_of(first)) else {
         return Error(Full)
     }
     let mut db = match store.open(tasks, dir, clock, random, take catalog) {
         Ok(take v) => take v,
         Error(_) => return Error(Failed(string.from("host store")))
     }
-    let (sessions, tables) = match open_sessions(mut db) {
-        Ok(take v) => take v,
+    let (sessions, tables) = match open_sessions(mut db, platform.max_places_of(first)) {
+        Ok(Some(take v)) => take v,
+        Ok(None) => {
+            let _ = store.close(take db);
+            return Error(Failed("host.max_places is below the number of catalog sessions"))
+        },
         Error(_) => {
             let _ = store.close(take db);
             return Error(Failed(string.from("host catalog")))
@@ -877,14 +898,15 @@ fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: sto
 }
 
 fn run_local[T: cross](take begin: Begin[T]) -> () waits {
-    let Begin(config: take config, inbox: take inbox, me: take me, ready: take ready) = take begin
-    let Config(root: root, backing: take backing, options: take options, factory: take making,
-        seed: take seed, max_places: max_places, idle_ms: idle_ms, place_bytes: place_bytes,
-        units: units, sessions: sessions, tasks: tasks, clock: clock, random: random, net: net,
-        watch: take watch, journal: take journal_plan) = take config
-    // A reopened host keeps its recorded Config; this one applies to a new catalog only.
+    let Begin(config: take config, partition: take partition, inbox: take inbox, me: take me,
+        ready: take ready) = take begin
+    let Config(root: root, options: take options, factory: take making, seed: take seed,
+        tasks: tasks, clock: clock, random: random, net: net, watch: take watch) = take config
+    let Partition(backing: take backing, journal: take journal_plan, host: host_policy,
+        place_bytes: place_bytes, units: units, sessions: sessions) = take partition
+    let max_places = platform.max_places_of(host_policy)
     let (opened_host, listed_sessions, hello) = match open_host(tasks, root, clock, random, options,
-        platform.Config(max_places: max_places, idle_ms: idle_ms)) {
+        host_policy) {
         Ok(take opened) => take opened,
         Error(take why) => {
             let _ = channel.send(ready, Error(take why));

@@ -185,7 +185,7 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure) waits {
 // Foreign and Exec lines. A publication's input is complete at once.
 fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
     input: launcher.Input, foreign: List[String], exec: List[String], approved: launcher.Grants,
-    genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) {
+    genesis: bool, deadline_ms: u64, mut out: List[launcher.Request]) waits {
     let complete = match input {
         Attested(_) => false,
         _ => true,
@@ -203,8 +203,17 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
     }
     let approvals = launcher.Approvals(recording: recording, foreign: clone(foreign), exec: clone(
         exec), workdir: string.from(g.workdir), old: take old, packages: clone(g.packages))
-    list.push(mut out, Admit(group_of(name, g.incarnation), a, clone(input), take approvals,
-        deadline_ms))
+    let request: launcher.Request = Admit(group_of(name, g.incarnation), a, clone(input),
+        take approvals, deadline_ms)
+    let codec: std.codec.Codec[launcher.Request] = std.codec.of()
+    match std.codec.encoded_len(codec, request) {
+        Ok(n) if n <= launcher.MAX_FRAME => list.push(mut out, take request),
+        _ => {
+            fail_request(mut h, d, InvalidClass,
+                "the complete admission exceeds the launcher frame")
+            return
+        },
+    }
     let mut w = vol_read(h, name)
     w.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
         approved: clone(approved), stage: Uploading(0u64, false), summary: None, ended: complete,

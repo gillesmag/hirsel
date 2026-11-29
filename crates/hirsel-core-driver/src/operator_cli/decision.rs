@@ -233,7 +233,9 @@ fn apply(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         && matches!(input, Input::Attested(_) | Input::Source(_))
     {
         if let Some(receipt) = loc.read()? {
-            let p = receipt.inputs.open(target.state()?)?;
+            let p = receipt
+                .inputs
+                .open(target.state()?, Some(&receipt.input_digest))?;
             if digest(&p.input) != hex::encode(&plan.input_digest)
                 || receipt.intent_digest != hex::encode(&plan.intent_digest)
             {

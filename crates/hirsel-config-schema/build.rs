@@ -15,15 +15,35 @@ fn main() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let base = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("schemas");
     let grants = fs::read_to_string(base.join("grants.hirsel")).unwrap();
+    let platform_schema = base.join("../../../core/programs/platform/host-settings.hirsel");
+    println!("cargo:rerun-if-changed={}", platform_schema.display());
+    let platform_source = fs::read_to_string(platform_schema).unwrap();
     let mut out = String::new();
     let mut entries = String::new();
     let mut catalog = Vec::new();
     for &(module, roots, with_grants) in MODULES {
         let mut source = fs::read_to_string(base.join(format!("{module}.hirsel"))).unwrap();
+        if module == "host_v1" {
+            source.push_str(&platform_source);
+        }
         if with_grants {
             source.push_str(&grants)
         }
         writeln!(out, "pub mod {module} {{use super::*;").unwrap();
+        if module == "host_v1" {
+            for decl in platform_source
+                .lines()
+                .filter_map(|line| line.strip_prefix("pub const "))
+            {
+                let (name, value) = decl.split_once(": u64 = ").expect("host setting default");
+                writeln!(
+                    out,
+                    "pub const {name}: u64 = {};",
+                    value.parse::<u64>().unwrap()
+                )
+                .unwrap();
+            }
+        }
         let mut seen = BTreeSet::new();
         for &name in roots {
             catalog.push(format!("<{module}::{name} as Config>::schema()"));

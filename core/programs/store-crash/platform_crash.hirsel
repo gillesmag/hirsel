@@ -14,8 +14,8 @@ fn crash_options() -> store.Opening {
     options
 }
 
-fn config() -> platform.Config {
-    platform.Config(max_places: 4u64, idle_ms: 1000u64)
+fn config() -> platform.Settings {
+    platform.settings(Some(4u64), Some(1000u64))
 }
 
 fn must[T](take r: Result[T, platform.Refused], take what: String) -> T {

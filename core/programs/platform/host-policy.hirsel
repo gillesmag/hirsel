@@ -1,0 +1,107 @@
+pub opaque type Policy: cross {
+    max_places: u64,
+    idle_ms: u64,
+    admission_ms: u64,
+    cutover_pause_ms: u64,
+    backoff_first_ns: u64,
+    backoff_max_ns: u64,
+    healthy_reset_ns: u64,
+    source_bytes: u64,
+    manifest_bytes: u64,
+    reply_bytes: u64,
+    interval_ns: u64,
+}
+
+pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
+    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, restart: None, gc: None)
+}
+
+fn policy_number(field: Option[u64], default_value: u64, maximum: u64, take name: String) -> Result[
+    u64, String] {
+    let n = match field {
+        Some(n) => n,
+        None => default_value,
+    }
+    if n == 0 || n > maximum {
+        return Error(take name)
+    }
+    Ok(n)
+}
+
+pub fn resolve(input: Settings) -> Result[Policy, String] {
+    let all = 18446744073709551615u64
+    let max_places = policy_number(input.max_places, 0, all, "host.max_places")?
+    let idle_ms = policy_number(input.idle_ms, DEFAULT_IDLE_MS, all / 1000000, "host.idle_ms")?
+    let operator = match input.operator {
+        Some(v) => v,
+        None => OperatorSettings(admission_ms: None, cutover_pause_ms: None, source_bytes: None,
+            manifest_bytes: None, diagnostics_bytes: None, reply_bytes: None),
+    }
+    let admission_ms = policy_number(operator.admission_ms, DEFAULT_ADMISSION_MS, all / 1000000,
+        "host.operator.admission_ms")?
+    let cutover_pause_ms = policy_number(operator.cutover_pause_ms, DEFAULT_CUTOVER_PAUSE_MS, all /
+        1000000, "host.operator.cutover_pause_ms")?
+    let source_bytes = policy_number(operator.source_bytes, DEFAULT_SOURCE_BYTES,
+        launcher.MAX_FRAME, "host.operator.source_bytes")?
+    let manifest_bytes = policy_number(operator.manifest_bytes, DEFAULT_MANIFEST_BYTES,
+        launcher.MAX_FRAME, "host.operator.manifest_bytes")?
+    let _ = policy_number(operator.diagnostics_bytes, DEFAULT_DIAGNOSTICS_BYTES,
+        launcher.MAX_FRAME - 28, "host.operator.diagnostics_bytes")?
+    let reply_bytes = policy_number(operator.reply_bytes, DEFAULT_REPLY_BYTES, 4294967295u64,
+        "host.operator.reply_bytes")?
+    let retry = match input.restart {
+        Some(v) => v,
+        None => RestartSettings(backoff_first: None, max: None, healthy_reset: None),
+    }
+    let backoff_first = policy_number(retry.backoff_first, DEFAULT_BACKOFF_FIRST, all / 1000000000,
+        "host.restart.backoff_first")?
+    let max = policy_number(retry.max, DEFAULT_MAX, all / 1000000000, "host.restart.max")?
+    let healthy_reset = policy_number(retry.healthy_reset, DEFAULT_HEALTHY_RESET, all / 1000000000,
+        "host.restart.healthy_reset")?
+    let gc = match input.gc {
+        Some(v) => v,
+        None => GcSettings(interval: None, publication_grace: None),
+    }
+    let interval = policy_number(gc.interval, DEFAULT_INTERVAL, all / 1000000000,
+        "host.gc.interval")?
+    let _ = policy_number(gc.publication_grace, DEFAULT_PUBLICATION_GRACE, all / 1000000000,
+        "host.gc.publication_grace")?
+    if backoff_first > max {
+        return Error("host.restart.backoff_first exceeds host.restart.max")
+    }
+    if source_bytes + manifest_bytes > launcher.MAX_FRAME {
+        return Error(
+            "host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame")
+    }
+    Ok(Policy(max_places: max_places, idle_ms: idle_ms, admission_ms: admission_ms,
+        cutover_pause_ms: cutover_pause_ms, backoff_first_ns: backoff_first * 1000000000,
+        backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
+        source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
+        interval_ns: interval * 1000000000))
+}
+
+pub fn max_places_of(policy: Policy) -> u64 {
+    policy.max_places
+}
+
+pub fn reply_limit_of(policy: Policy) -> u64 {
+    policy.reply_bytes
+}
+
+pub fn collection_interval_ns_of(policy: Policy) -> u64 {
+    policy.interval_ns
+}
+
+fn backoff_ns(policy: Policy, count: u64) -> u64 {
+    if count <= 1u64 {
+        return 0u64
+    }
+    let mut d = policy.backoff_first_ns
+    for _ in 2u64 .. count {
+        d = int.saturating_mul(d, 2u64)
+        if d >= policy.backoff_max_ns {
+            return policy.backoff_max_ns
+        }
+    }
+    d
+}

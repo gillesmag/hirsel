@@ -30,8 +30,6 @@ impl TryFrom<Input> for BeginInput {
 
 /// The largest frame either side accepts.
 pub(crate) const MAX_FRAME: usize = 16 << 20;
-/// The largest logical reply the CLI reassembles from `Part`s.
-const MAX_REPLY: u64 = 64 << 20;
 
 /// The fate of a held run (RUNNER-SPEC §14.6, `runner.fate.HeldFate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +232,7 @@ impl Wire for Vec<Needed> {
 
 /// One operator connection.
 pub(crate) struct Connection {
+    reply_bytes: u64,
     stream: UnixStream,
     observer: Option<crate::operator_cli::Observer>,
 }
@@ -268,7 +267,9 @@ pub(crate) fn connect(state: &Path) -> io::Result<Connection> {
             "the operator socket's listener is another user",
         ));
     }
+    let (_, policy) = crate::launcher::admit::read_envelope(state)?;
     Ok(Connection {
+        reply_bytes: policy.reply_bytes,
         stream,
         observer: None,
     })
@@ -277,6 +278,7 @@ pub(crate) fn connect(state: &Path) -> io::Result<Connection> {
 impl Connection {
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
+            reply_bytes: self.reply_bytes,
             stream: self.stream.try_clone()?,
             observer: self.observer,
         })
@@ -345,10 +347,14 @@ impl Connection {
         let Answer::Part(total, offset, chunk) = first else {
             return Ok(Some(first));
         };
-        if total > MAX_REPLY || offset != 0 {
+        if total > self.reply_bytes || offset != 0 || chunk.is_empty() || chunk.len() as u64 > total
+        {
             return Err(malformed("operator reply parts"));
         }
         let mut whole = Vec::new();
+        whole
+            .try_reserve_exact(total as usize)
+            .map_err(io::Error::other)?;
         let mut next = Some((total, offset, chunk));
         while let Some((t, at, chunk)) = next.take() {
             if t != total
@@ -357,13 +363,6 @@ impl Connection {
                 || chunk.len() as u64 > total - at
             {
                 return Err(malformed("operator reply parts"));
-            }
-            let needed = whole.len() + chunk.len();
-            if needed > whole.capacity() {
-                let capacity = needed.max(2 * whole.capacity()).min(total as usize);
-                whole
-                    .try_reserve_exact(capacity - whole.len())
-                    .map_err(io::Error::other)?;
             }
             whole.extend_from_slice(&chunk);
             if whole.len() as u64 == total {
@@ -392,7 +391,7 @@ impl Connection {
             }
         }
         let size = u32::from_le_bytes(size) as usize;
-        if size > MAX_FRAME {
+        if size > MAX_FRAME || size as u64 > self.reply_bytes {
             return Err(malformed("operator frame too large"));
         }
         let mut body = vec![0; size];

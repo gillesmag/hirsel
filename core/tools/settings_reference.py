@@ -79,6 +79,30 @@ def store_reference():
     return "".join(sections).encode()
 
 
+def local_reference():
+    source = (ROOT / "core/programs/platform/local.hirsel").read_text()
+    record = source.split("pub type Settings: send {", 1)[1].split("}", 1)[0]
+    rows = []
+    description = []
+    for line in map(str.strip, record.splitlines()):
+        if line.startswith("/// "):
+            description.append(line[4:])
+        elif line == "host: platform.Settings," or not line:
+            continue
+        else:
+            field = re.fullmatch(r"(\w+): Option\[(\w+)\],", line)
+            if not field or not description:
+                raise ValueError(f"undocumented Platform setting at {line}")
+            name, kind = field.groups()
+            key = f"host.{name}"
+            anchor = key.replace("_", "-").replace(".", "-")
+            rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                        f'Platform binds this `{kind}` when opening an in-process host. '
+                        f'{" ".join(description)} Omission refuses with `{key}`.\n')
+            description.clear()
+    return "".join(rows).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
@@ -88,7 +112,7 @@ def main():
     compiler = args.compiler.resolve()
     runtime = args.runtime.resolve() if args.runtime else None
     documents = (
-        (ROOT / "docs/operator-settings.md", generate(compiler, runtime) + store_reference()),
+        (ROOT / "docs/operator-settings.md", generate(compiler, runtime) + store_reference() + local_reference()),
         (ROOT / "docs/launch-settings.md",
          subprocess.check_output([compiler, "settings", "describe", "launch"])),
     )

@@ -54,7 +54,7 @@ fn blob_bound(incarnation: u64, fill: u8) -> Bytes {
 // The manifest a recorded source input names; none for another input.
 fn manifest_in(input: operator.Input) -> Option[launcher.Manifest] {
     match input {
-        SourceInput(b) => launcher.manifest_of(b),
+        SourceInput(b) => launcher.recorded_manifest(b),
         _ => None,
     }
 }
@@ -334,16 +334,17 @@ fn end_received(mut h: Host, name: String, d: Bytes, now: Now, mut out: List[
 }
 
 // The digests that request d's manifest names, added to `kept`.
-fn keep_named(mut kept: Map[Bytes, ()], take input: Option[Bytes]) {
+fn keep_named(mut kept: Map[Bytes, ()], take input: Option[Bytes]) -> Result[(), Refused] {
     let Some(b) = input else {
-        return
+        return Ok(())
     }
-    let Some(m) = launcher.manifest_of(b) else {
-        return
+    let Some(m) = launcher.recorded_manifest(b) else {
+        return Error(Missing("recorded source manifest"))
     }
     for f in m.files {
         map.insert(mut kept, clone(f.digest), ())
     }
+    Ok(())
 }
 
 // Deletes every blob of the group's incarnation whose digest `kept` lacks.
@@ -378,7 +379,7 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
     let mut kept: Map[Bytes, ()] = map.new()
     if let Some(g) = st(store.fetch(tx, t.groups, name))? {
         if g.incarnation == incarnation {
-            keep_named(mut kept, clone(g.source))
+            keep_named(mut kept, clone(g.source))?
         }
     }
     if let Some(other) = st(store.fetch(tx, t.active, name))? {
@@ -387,7 +388,7 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
                 match r.status {
                     Done(_) => (),
                     _ => if let SourceInput(b) = r.input {
-                        keep_named(mut kept, Some(clone(b)))
+                        keep_named(mut kept, Some(clone(b)))?
                     },
                 }
             }

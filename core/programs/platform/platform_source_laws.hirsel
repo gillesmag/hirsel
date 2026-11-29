@@ -174,7 +174,10 @@ fn admitted_tree(r: Rig) -> Option[launcher.Tree] {
     let mut out: Option[launcher.Tree] = None
     for q in r.asked {
         if let Admit(_, _, Source(b, _), _, _) = q {
-            out = launcher.tree_of(b)
+            let codec: std.codec.Codec[launcher.Tree] = std.codec.of()
+            if let Ok(take tree) = std.codec.decode(codec, b) {
+                out = Some(take tree)
+            }
         }
     }
     out
@@ -243,7 +246,7 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut files, file("b/d.hirsel", a_bytes))
     list.push(mut files, file("e.hirsel", list.new()))
     let input = manifest_input(list.new(), files)
-    let expires = r.now.wall_ms + ADMISSION_MS
+    let expires = r.now.wall_ms + 600000u64
     let first = begin_with(mut r, request_id(61u64), input)
     let (keys, done) = needed_on(r, first)
     expect(done && list.len(keys) == 2u64 && keys[0u64] == digest_of(a_bytes) && keys[1u64] ==
@@ -340,16 +343,28 @@ fn source_blobs_rooted_across_crash(c: Clock, rnd: Random) -> Result[(), ()] wai
     let (keys, _) = needed_on(r, conn)
     expect(list.len(keys) == 2u64, "crash: the second Begin was asked for a blob the set holds")
     upload(mut r, d_bytes, false)
-    let mut b = restart(take r, 4u64)
+    let mut lower = settings(Some(4u64), Some(1000u64))
+    lower.operator = Some(OperatorSettings(admission_ms: Some(1), cutover_pause_ms: None,
+        source_bytes: Some(1), manifest_bytes: Some(1), diagnostics_bytes: None, reply_bytes: None))
+    let mut b = restart_with(take r, lower)
+    b.now.wall_ms += 2
+    let resumed = begin_with(mut b, pending, input)
+    let (remaining, finished_need) = needed_on(b, resumed)
+    expect(finished_need && list.len(remaining) == 1 && remaining[0] == digest_of(e_bytes),
+        "crash: lowered source or time limits revoked the outstanding upload")
+    hang_up(mut b, resumed)
     expect(list.len(blob_keys(b.h, inc)) == 2u64,
         "crash: a received blob was lost or swept while its request was unfinished")
-    b.now.wall_ms += ADMISSION_MS + 1u64
+    b.now.wall_ms += 600000u64 + 1u64
     let late = begin_with(mut b, pending, input)
     expect(is_failed(phase_on(b, late), InvalidClass),
         "crash: the request did not fail past its deadline")
     let left = blob_keys(b.h, inc)
     expect(list.len(left) == 1u64 && list.slice(left[0u64], 8u64, 40u64) == digest_of(a_bytes),
         "crash: the failed request's blob outlived it, or the installed source's blob was swept")
+    let rejected = begin_with(mut b, request_id(68), input)
+    expect(errored(b, rejected, InvalidClass),
+        "crash: a new request exceeded the lowered source limits")
     unplug(mut b)
     Ok(())
 }

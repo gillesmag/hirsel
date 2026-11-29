@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 /// attested publishers.
 pub(super) const ENVELOPE_FILE: &str = "admission";
 
-fn parse_envelope(text: &str) -> Result<AdmissionLimits, String> {
+use crate::cli::launch_settings::HostPolicy;
+use hirsel_config_schema::host_v1::Host;
+
+fn parse_envelope(text: &str) -> Result<(AdmissionLimits, Option<Host>), String> {
     use hirsel_config_schema::{Config, host_v1::Admission};
     let v = Admission::read(text.as_bytes(), Default::default()).map_err(|e| e.to_string())?;
     let positive = |value: u64, field: &str| {
@@ -22,48 +25,63 @@ fn parse_envelope(text: &str) -> Result<AdmissionLimits, String> {
     if v.object_bytes == 0 {
         return Err("object_bytes must be positive".into());
     }
-    Ok(AdmissionLimits {
-        recipe_bytes: positive(v.recipe_bytes, "recipe_bytes")?,
-        closure_objects,
-        object_bytes: v.object_bytes,
-        decoded_bytes: positive(v.decoded_bytes, "decoded_bytes")?,
-        members: positive(v.members, "members")?,
-        edges: positive(v.edges, "edges")?,
-        nesting: DECODER_NESTING,
-        outstanding: closure_objects,
-        timeout: None,
-    })
+    Ok((
+        AdmissionLimits {
+            recipe_bytes: positive(v.recipe_bytes, "recipe_bytes")?,
+            closure_objects,
+            object_bytes: v.object_bytes,
+            decoded_bytes: positive(v.decoded_bytes, "decoded_bytes")?,
+            members: positive(v.members, "members")?,
+            edges: positive(v.edges, "edges")?,
+            nesting: DECODER_NESTING,
+            outstanding: closure_objects,
+            timeout: None,
+        },
+        v.host,
+    ))
 }
 
-pub(crate) fn envelope_text(limits: &AdmissionLimits) -> String {
+pub(crate) fn envelope_text(limits: &AdmissionLimits, policy: HostPolicy) -> String {
     format!(
-        "host_v1.Admission(recipe_bytes: {}, closure_objects: {}, object_bytes: {}, decoded_bytes: {}, members: {}, edges: {})\n",
+        "host_v1.Admission(recipe_bytes: {}, closure_objects: {}, object_bytes: {}, decoded_bytes: {}, members: {}, edges: {}, host: Some(Host(operator: Some(OperatorSettings(source_bytes: Some({}), manifest_bytes: Some({}), reply_bytes: Some({}))))))\n",
         limits.recipe_bytes,
         limits.closure_objects,
         limits.object_bytes,
         limits.decoded_bytes,
         limits.members,
-        limits.edges
+        limits.edges,
+        policy.source_bytes,
+        policy.manifest_bytes,
+        policy.reply_bytes
     )
 }
 
-pub(crate) fn write_envelope(state: &Path, limits: &AdmissionLimits) -> io::Result<()> {
+pub(crate) fn write_envelope(
+    state: &Path,
+    limits: &AdmissionLimits,
+    policy: HostPolicy,
+) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(state)?;
-    file.write_all(envelope_text(limits).as_bytes())?;
+    file.write_all(envelope_text(limits, policy).as_bytes())?;
     file.persist(state.join(ENVELOPE_FILE))?;
     Ok(())
 }
 
-pub(crate) fn read_envelope(state: &Path) -> io::Result<AdmissionLimits> {
+pub(crate) fn read_envelope(state: &Path) -> io::Result<(AdmissionLimits, HostPolicy)> {
     crate::operator::check_state(state)?;
     let path = state.join(ENVELOPE_FILE);
     let text = fs::read_to_string(&path)?;
-    parse_envelope(&text).map_err(|why| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{}: {why}", path.display()),
-        )
-    })
+    parse_envelope(&text)
+        .and_then(|(limits, file)| {
+            let policy = HostPolicy::resolve(&mut Default::default(), file.as_ref())?;
+            Ok((limits, policy))
+        })
+        .map_err(|why| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {why}", path.display()),
+            )
+        })
 }
 
 /// The envelope for this launcher invocation. A launcher with the platform host requires
@@ -71,12 +89,12 @@ pub(crate) fn read_envelope(state: &Path) -> io::Result<AdmissionLimits> {
 pub(crate) fn launcher_envelope(
     production: bool,
     file: Option<PathBuf>,
-) -> Result<AdmissionLimits, Box<dyn std::error::Error>> {
+) -> Result<(AdmissionLimits, Option<Host>), Box<dyn std::error::Error>> {
     if !production {
         if file.is_some() {
             return Err("--admission requires --operator-listen".into());
         }
-        return Ok(limits());
+        return Ok((limits(), None));
     }
     let file = file.ok_or("--admission FILE is required with a platform host")?;
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;

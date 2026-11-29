@@ -765,7 +765,7 @@ the attempt's one assembly record: the preview runs that record's image with the
 host accepts the import it checks that the prepared target's `Describe` and release record are
 the ones the preview reported for that record. OLD's first drift is retried once and keeps the
 record: the deploy row returns to `Preparing` at a fresh attempt, OLD exports again under its
-original write pause, the prepare child and import run again with the preview's `Describe` and
+original [`host.operator.cutover_pause_ms`](../launch-settings.md#host-operator-cutover-pause-ms), the prepare child and import run again with the preview's `Describe` and
 release, and once the discarded candidate has ended the new one starts at a new generation; that cutover keeps the original pause
 deadline. A drift of the retried attempt fails the deploy (`drift`). The row records that the
 retry is spent, so a host restarted after it re-sends the retry's cutover unchanged. The write pause keeps hot deploy's own checks (attempt and prepared
@@ -1394,12 +1394,13 @@ starts the platform host as its first and only bootstrap child. This mode requir
 `--admission` and [`host.max_places`](../launch-settings.md#host-max-places).
 The host startup accepts [`host.idle_ms`](../launch-settings.md#host-idle-ms) for
 passivation. The launcher requires [`host.lifecycle`](../launch-settings.md#host-lifecycle)
-on Linux. The launcher binds both sockets
+on every platform. Reopening a catalog refuses a live-group limit below its durable Dirty count.
+The launcher binds both sockets
 mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
 `platform_main` image in an ELF section on Linux and a signed Mach-O section on macOS.
 The launcher stages that image in a private temporary directory for its lifetime and
 starts it with working directory S and the program-visible argv
-`platform_main ctl launcher.sock N M operator.sock`. Direct launcher invocations can
+`platform_main ctl launcher.sock N M operator.sock` followed by the resolved operator, restart and collection bounds. Direct launcher invocations can
 select an external host with `--platform-host FILE`. The host's grants are compiled into the image.
 Its `Dir` is `/proc/self/cwd/catalog` on Linux and `./catalog` on macOS. Its Net root `ctl`
 is `/proc/self/cwd` on Linux and `.` on macOS, with `UnixConnect ctl launcher.sock` and
@@ -1416,7 +1417,9 @@ object-count reservation, while the decoder keeps its own hard nesting ceiling. 
 launcher refuses a missing, repeated or unknown key. Before it opens the operator socket
 it writes the effective envelope to `S/admission`, so an attested publisher reads the
 host's bounds before upload; the operator CLI uses that file for its local recipe read and
-object exchange. The envelope governs new admissions. Previously admitted releases keep
+object exchange. The optional `host: Some(Host(...))` record supplies the host settings at startup.
+The same key in FILE and on the command line refuses, even for equal values.
+The envelope governs new admissions. Previously admitted releases keep
 their assembly records and can still start, replay, or be collected after a grant changes.
 
 **The operator listener.** The launcher passes the operator listener as descriptor 3 and
@@ -1435,8 +1438,10 @@ closed before it can replace the session or end its fence.
 
 **Restart.** The launcher watches the host's pidfd in its one epoll set. When the host ends
 with 75, by a signal or with any status other than 64 and 74, the launcher reaps it and
-starts it again with the same argv: at once the first time, then after 1, 2, 4 ... s up to
-5 min. A run of 5 min or more resets the delay to immediate. Groups, listeners, retained
+starts it again with the same argv: at once the first time, then with a doubling delay from
+[`host.restart.backoff_first`](../launch-settings.md#host-restart-backoff-first)
+through [`host.restart.max`](../launch-settings.md#host-restart-max).
+A run lasting [`host.restart.healthy_reset`](../launch-settings.md#host-restart-healthy-reset) resets the delay. Groups, listeners, retained
 cutover replies and cgroups stay live across the restart, and the new host's `Hello`
 reconciles them. A host that ends 64 (usage) or 74 (catalog or installation) is not started
 again: the launcher ends with that status.
@@ -1444,10 +1449,12 @@ again: the launcher ends with that status.
 **Operator loop.** Beside the launcher reader and both alarms, an accept task posts each
 operator connection into the host's one queue, a reader task per connection posts its
 frames, and a writer task per connection sends its answers in order. A logical reply is
-bounded at 64 MiB. One larger than the 16 MiB frame limit is sent as ordered `Part` chunks
+bounded by [`host.operator.reply_bytes`](../launch-settings.md#host-operator-reply-bytes). One larger than the 16 MiB frame limit is sent as ordered `Part` chunks
 whose frames fit that limit. The host charges queued frames, including the frame being
 written, for their wire bytes. The connection's byte budget fits one maximum-size reply
-with all its frame headers. Each completed write releases its charge. The host detaches a
+with all its frame headers. The host funds the complete encoding and its frames before
+queueing any part. The client reserves the declared total and delivers only the complete
+ordered result. Each completed write releases its charge. The host detaches a
 connection on a reply over the logical bound, a queue over its byte budget, or a write
 failure. A `Begin` before the session's inventory is
 reconciled is answered `Error(Busy)`.
@@ -1522,7 +1529,7 @@ request); they are history, never collection roots.
 arrives, losing the owning connection makes progress impossible. The host sends
 `Release(A)`, drops the admission, and keeps D waiting for its input. An identical Begin
 takes the upload again under a fresh A and repeats admission and Need from byte zero, under
-the request's original deadline (600 s after its first Begin); a request that reaches its
+the request's original deadline ([`host.operator.admission_ms`](../launch-settings.md#host-operator-admission-ms) after its first Begin); a request that reaches its
 deadline without input fails durably `Invalid`. A complete input goes on without its
 connection: EOF only detaches the observer, and a later Begin or Status reads the outcome. A
 new launcher session (`Hello`) cancels every running admission; its owner is told
@@ -1568,8 +1575,7 @@ a recording image through `Approvals.recording`. Admission refuses a foreign cal
 `hirsel host --state S --admission FILE --set host.max_places=N --set host.lifecycle=MODE
 [--set host.idle_ms=M]` runs the launcher of "Starting the host" with `--control S/launcher.sock`,
 `--operator-listen S/operator.sock` and its embedded `platform_main` image.
-It requires `--admission` and `host.max_places`. Linux requires `host.lifecycle`. On macOS it
-defaults to `leader` and the launcher refuses `managed`. The state directory must be the
+It requires `--admission`, `host.max_places` and `host.lifecycle`. macOS accepts `leader`. The state directory must be the
 operator's and mode 0700.
 
 The clients below connect to `S/operator.sock` only after checking that S is owned by their
@@ -1979,8 +1985,7 @@ ManifestFile { path: String, digest: H, len: u64 }
 
 `package`, `grants`, `dirs` and `required_entries` are the Tree's fields. `files` is sorted
 by path with no repeats, and no path is a directory of another (`a` beside `a/b` is
-`Invalid`). Paths follow the Tree's rules, and the lengths add up to at most
-4 MiB. This one form replaces the inline `Source(tree)` on the operator and editor sockets.
+`Invalid`). Paths follow the Tree's rules, and the lengths add up to at most the content allowance. This one form replaces the inline `Source(tree)` on the operator and editor sockets.
 The launcher still receives a whole `launcher.Tree`, which the host assembles.
 
 - **The group's blob set.** Each group has one set of blobs, kept in a host catalog table
@@ -2018,9 +2023,13 @@ The launcher still receives a whole `launcher.Tree`, which the host assembles.
 
 What the host does where the rules above leave a choice, and why:
 
-- **Limits.** `launcher.SOURCE_BYTES` is 4 MiB of file content, `MANIFEST_BYTES` 1 MiB of
-  manifest codec bytes and `TREE_BYTES` 5 MiB of assembled tree codec bytes, so a source at
-  its content limit still assembles. The CLI refuses an oversized tree before it connects.
+- **Limits.** [`host.operator.source_bytes`](../launch-settings.md#host-operator-source-bytes) bounds file content and
+  [`host.operator.manifest_bytes`](../launch-settings.md#host-operator-manifest-bytes) bounds the encoded manifest.
+  Their sum must fit the launcher frame. The CLI prices each file before reading its contents.
+  A receipt binds a resumed upload to the original manifest digest. An admitted request keeps
+  its original input allowance and deadline when the host reopens with smaller limits.
+  The host checks the complete admission message including approvals before sending it.
+  A truncated tree refuses before the launcher allocates its file bodies.
 - **One key per digest.** Need names each digest once, at the first file that carries it,
   in parts of at most 4096 keys; the same bytes under two paths are sent once. A file of
   length 0 is never Needed, and its digest must be SHA-256 of no bytes, or the manifest is
@@ -2168,7 +2177,7 @@ the hash of its own content (above). Such a file is either complete or absent af
 so keeping it is caching, not state. Its operations are these:
 
 `hirsel launcher --control SOCKET --state DIR --set host.lifecycle=MODE` serves the control
-session of RUNNER-SPEC §14.5 (`host.lifecycle` is required on Linux). It holds the launcher lock and the groups' listeners, starts
+session of RUNNER-SPEC §14.5 (`host.lifecycle` is required). It holds the launcher lock and the groups' listeners, starts
 children, and collects unused objects. `Bind` names the group and its listener address.
 `Start` selects
 the child's mode, and a serving `Start` may name a recording (its 16-byte recording ID
@@ -2204,7 +2213,7 @@ platform's handling of Fleet moves are specified in [Fleet](fleet.md).
      whose recipe and objects the host relays from its client, or `Publication(root)`,
      whose objects the launcher reads from its own code store, or `Source(tree)`. A tree
      is the codec bytes of `launcher.Tree`: a package path, the grants and `--dir`
-     bindings to publish with, and the files (at most 4 MiB in all, plain relative paths,
+     bindings to publish with, and the files (within the admitted content allowance, plain relative paths,
      no repeats). The launcher writes the files to fresh scratch and runs its own
      `hirsel build PACKAGE --emit recipe --code-store DIR --frozen` there as a child, under the launcher's compiler
      store, package store and code store and the toolchain's memory limit, which it
@@ -2212,7 +2221,7 @@ platform's handling of Fleet moves are specified in [Fleet](fleet.md).
      only from packages the host already holds. A clean exit is a publication H in the
      launcher's code store, which the attempt then admits as `Publication(H)`: admission
      sees only publications. A refused check is `Uncompiled` with the checker's
-     diagnostics (at most 64 KiB); a compiler out of memory is `Exhausted`. Neither
+     diagnostics up to [`host.operator.diagnostics_bytes`](../launch-settings.md#host-operator-diagnostics-bytes), with an omission marker if truncated; a compiler out of memory is `Exhausted`. Neither
      records a recipe. The same tree always gives the same H as `hirsel build --emit recipe --code-store DIR` of the
      same files. A gated source (`Source(tree, gate: true)`) runs the law gate in the same
      scratch after the publish and before it records H's recipe ("Self-editing" below); a
@@ -2281,7 +2290,7 @@ platform's handling of Fleet moves are specified in [Fleet](fleet.md).
      assembly of each Preparing, Pending or Undecided deploy (OLD's is the group's current
      one, so an unresolved deploy keeps both choices), and each unexpired recording pin's.
      A Failed or Installed deploy row is history and roots nothing. The host starts a
-     collection every five minutes on a monotonic clock, after the session's inventory is
+     collection every [`host.gc.interval`](../launch-settings.md#host-gc-interval) seconds on a monotonic clock, after the session's inventory is
      reconciled. One collection runs at a time.
      If it cannot read the snapshot it sends `CollectAbort` instead: the launcher removes
      nothing, ends the fence at once, applies the releases it deferred and answers
@@ -2292,11 +2301,11 @@ platform's handling of Fleet moves are specified in [Fleet](fleet.md).
      annexes, foreign archives). The code store is collected under the admission lock: the
      launcher first applies the running admissions' notes, keeps every object an admission
      still holds, and an admission gives up its hold only after its assembly record is put.
-     Nor is any code object removed within 24 hours of its publication: a publish that
+     Nor is any code object removed within [`host.gc.publication_grace`](../launch-settings.md#host-gc-publication-grace) seconds of its publication: a publish that
      finds an object already stored refreshes its modification time, so every object of a
      publication's closure, shared ones included, outlives a collection that runs between
      the publish and the `Admit` that names it (git's `gc.pruneExpire`, for the same
-     reason). Only a publication left unadmitted for a day may be removed, and its admission
+     reason). Only a publication left unadmitted beyond that grace may be removed, and its admission
      then fails (`AdmissionFailed`) until it is published again.
 
   An object synced under a reservation is therefore either named by a pending row that was
@@ -2368,7 +2377,7 @@ from cgroup containment to leader-only tracking. Neither mode uses a pidfile.
   outlive it and can keep inherited descriptors open.
 
 **macOS** (macOS slice S12). macOS has no cgroups, so the macOS launcher runs in `leader`
-mode (`host.lifecycle` may be omitted or set to `leader`; `--set host.lifecycle=managed` fails startup).
+mode (`host.lifecycle` must be set to `leader`; `--set host.lifecycle=managed` fails startup).
 It starts each child with
 `posix_spawn` in a new session (`POSIX_SPAWN_SETSID`), never with `fork`, tracks it with
 `EVFILT_PROC` registered in its kqueue before it can be reaped, and kills its process group.

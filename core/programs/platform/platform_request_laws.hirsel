@@ -69,7 +69,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let db = result.unwrap(store.open(tasks, first, c, rnd, options))
     let original = store.identity(db)
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
-    let mut a = rig_on(take db, launcher.fake(), 4u64, now)
+    let mut a = rig_on(take db, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
     add(mut a, "g", "t")
     let Rig(h: take first_host, ..) = take a
     let _ = result.unwrap(store.close(close(take first_host)))
@@ -82,7 +82,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let other = result.unwrap(store.open(tasks, second, c, rnd, options))
     let replacement_id = store.identity(other)
     expect(replacement_id != original, "catalog replacement reused the authority")
-    let mut b = rig_on(take other, launcher.fake(), 4u64, now)
+    let mut b = rig_on(take other, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
     add(mut b, "g", "t")
     let target = must(subject_of(b.h, "g"), "group")
     let id = request_id(77u64)
@@ -434,7 +434,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(before.predecessor == Some(0u64) && before.generation == inc1 && !closed(b, "abandoned"),
         "abandoned creation expired before deadline")
     // Past deadline: ObserveGroupAsk expires d1 and frees name, quota, listener and store.
-    b.now = Now(wall_ms: b.now.wall_ms + ADMISSION_MS, mono_ns: b.now.mono_ns)
+    b.now = Now(wall_ms: b.now.wall_ms + 600000u64, mono_ns: b.now.mono_ns)
     let after = observe_group(mut b, "abandoned")
     expect(is_none(after.predecessor) && after.generation == inc1,
         "expired creation did not return absence at retained generation")
@@ -458,7 +458,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let stale_absence = observe_group(mut r2, "direct")
     let c3 = register_as(mut r2, d3, registration("direct", "s-direct"))
     hang_up(mut r2, c3)
-    r2.now = Now(wall_ms: r2.now.wall_ms + ADMISSION_MS, mono_ns: r2.now.mono_ns)
+    r2.now = Now(wall_ms: r2.now.wall_ms + 600000u64, mono_ns: r2.now.mono_ns)
     r2.conns += 1u64
     let stale_conn = r2.conns
     send(mut r2, stale_conn, RegisterAsk(request_id(104u64), registration("direct", "s-direct"),
@@ -480,7 +480,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "Net=tcp:example.org:443", "")), ""))
     feed(mut r3, take ev)
     hang_up(mut r3, c_held)
-    r3.now = Now(wall_ms: r3.now.wall_ms + ADMISSION_MS + 1000u64, mono_ns: r3.now.mono_ns)
+    r3.now = Now(wall_ms: r3.now.wall_ms + 600000u64 + 1000u64, mono_ns: r3.now.mono_ns)
     let still = observe_group(mut r3, "held-reg")
     expect(still.predecessor == Some(0u64) && awaits(status_of(mut r3, d_held),
         "Net=tcp:example.org:443", ""), "ObserveGroupAsk failed a Held registering request")
@@ -575,7 +575,12 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     expect(list.len(recent.events) >= 2u64 && !recent.gap,
         "the lifecycle page lost the install or stop")
     let position = operator.EventPosition(stream: recent.stream, sequence: recent.through)
-    let encoded = option.unwrap(operator.encode_answer(EventsAnswer(clone(recent))))
+    let encoded = option.unwrap(operator.encode_answer(EventsAnswer(clone(recent)), 67108864))
+    let page_bytes = list.len(encoded)
+    expect(is_none(operator.encode_answer(EventsAnswer(clone(recent)), page_bytes - 1)),
+        "reply_bytes below the complete event page refused before framing")
+    expect(operator.reply_wire_bytes(page_bytes) == page_bytes + 4 && operator.reply_wire_bytes(
+        67108864) == 67109004, "a single frame and five Part frames charge all wire headers")
     let token = b"slice3-diagnostic-must-stay-private"
     let size = list.len(token)
     for at in 0u64 .. list.len(encoded) - size + 1u64 {

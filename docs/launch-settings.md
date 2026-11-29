@@ -66,6 +66,94 @@ Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 30000
 
 Makes an idle Place eligible for passivation. Pending durable wake obligations still govern wakeup.
 
+<a id="host-operator-admission-ms"></a>
+
+## `host.operator.admission_ms`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 600000 milliseconds.
+
+Bounds a new admission from its first Begin. Reattachment keeps the recorded deadline.
+
+<a id="host-operator-cutover-pause-ms"></a>
+
+## `host.operator.cutover_pause_ms`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 2000 milliseconds.
+
+Binds the pause in the durable deploy row. A retry uses the same pause.
+
+<a id="host-operator-source-bytes"></a>
+
+## `host.operator.source_bytes`
+
+Accepts a `u64` in bytes from 1 through 16777216. Defaults to 4194304 bytes.
+
+Bounds the total file content of a new source tree. Source and manifest must fit the launcher frame together.
+
+<a id="host-operator-manifest-bytes"></a>
+
+## `host.operator.manifest_bytes`
+
+Accepts a `u64` in bytes from 1 through 16777216. Defaults to 1048576 bytes.
+
+Bounds the encoded source manifest before decoding. The complete request must also fit the catalog and transport.
+
+<a id="host-operator-diagnostics-bytes"></a>
+
+## `host.operator.diagnostics_bytes`
+
+Accepts a `u64` in bytes from 1 through 16777188. Defaults to 65536 bytes.
+
+Bounds compiler diagnostics, including their omission marker, inside the launcher frame. Omitted output is marked.
+
+<a id="host-operator-reply-bytes"></a>
+
+## `host.operator.reply_bytes`
+
+Accepts a `u64` in bytes from 1 through 4294967295. Defaults to 67108864 bytes.
+
+Bounds one complete logical reply. The host accounts for its wire headers and the client funds ordered reassembly.
+
+<a id="host-restart-backoff-first"></a>
+
+## `host.restart.backoff_first`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 1 seconds.
+
+Sets the first delayed retry after an immediate retry. It must fit host.restart.max.
+
+<a id="host-restart-max"></a>
+
+## `host.restart.max`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 300 seconds.
+
+Bounds the doubling delay between eligible retries. Deployment identity still gates every retry.
+
+<a id="host-restart-healthy-reset"></a>
+
+## `host.restart.healthy_reset`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 300 seconds.
+
+A healthy run of this length resets the next retry to immediate.
+
+<a id="host-gc-interval"></a>
+
+## `host.gc.interval`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 300 seconds.
+
+Schedules a collection after reconciliation. Roots and live reservations govern each deletion.
+
+<a id="host-gc-publication-grace"></a>
+
+## `host.gc.publication_grace`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 86400 seconds.
+
+Protects recently published code objects during collection. Reachable or reserved objects remain protected at any age.
+
 <a id="host-recording-retention-days"></a>
 
 ## `host.recording.retention_days`
@@ -84,4 +172,4 @@ Accepts a boolean and defaults to false. Binds when building an artifact. True r
 
 ## `host.lifecycle`
 
-Accepts `managed` or `leader` at launcher startup. Linux requires a choice. Other platforms default to leader and refuse managed. Managed requires delegated cgroup v2.
+Accepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.

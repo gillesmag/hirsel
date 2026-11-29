@@ -158,7 +158,7 @@ impl Upload {
         let root = parse_root(root.ok_or("expected a recipe hash")?)?;
         let store = CodeStore::new(store.ok_or("requires --code-store DIR")?);
         let limits = match crate::launcher::admit::read_envelope(state) {
-            Ok(limits) => limits,
+            Ok((limits, _)) => limits,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(NoHost(format!(
                     "no host has published admission bounds in {}",

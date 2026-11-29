@@ -1,11 +1,12 @@
 //! Launch settings bind before building an artifact or starting a child.
 
+#[derive(Clone, Copy)]
 pub struct Number {
     pub key: &'static str,
     unit: &'static str,
     min: u64,
     max: u64,
-    default: Option<u64>,
+    pub default: Option<u64>,
     omitted: &'static str,
     effect: &'static str,
 }
@@ -38,7 +39,7 @@ pub const TEST_DEFAULT_ROOT: u64 = 64 * 1024 * 1024;
 pub const PLACE_DEFAULT_BYTES: u64 = 16 * 1024 * 1024;
 pub const PLACE_TIMEOUT_MS: u64 = 10_000;
 pub const CALL_TIMEOUT_MS: u64 = 10_000;
-pub const HOST_IDLE_MS: u64 = 30_000;
+const TIME_S_MAX: u64 = u64::MAX / 1_000_000_000;
 
 pub const BUILD_ROOT: Number = Number {
     key: "build.root_limit",
@@ -100,7 +101,7 @@ pub const MAX_PLACES: Number = Number {
 };
 pub const IDLE: Number = Number {
     key: "host.idle_ms",
-    default: Some(HOST_IDLE_MS),
+    default: Some(crate::host_v1::DEFAULT_IDLE_MS),
     effect: "Makes an idle Place eligible for passivation. Pending durable wake obligations still govern wakeup.",
     ..PLACE_TIMEOUT
 };
@@ -114,6 +115,106 @@ pub const RETENTION: Number = Number {
     effect: "Sets the requested tape pin lifetime. The host verifies that the absolute expiry fits before starting a recording.",
 };
 
+pub const ADMISSION_MS: Number = Number {
+    key: "host.operator.admission_ms",
+    unit: "milliseconds",
+    min: 1,
+    max: TIME_MS_MAX,
+    default: Some(crate::host_v1::DEFAULT_ADMISSION_MS),
+    omitted: "",
+    effect: "Bounds a new admission from its first Begin. Reattachment keeps the recorded deadline.",
+};
+pub const CUTOVER_PAUSE_MS: Number = Number {
+    key: "host.operator.cutover_pause_ms",
+    unit: "milliseconds",
+    min: 1,
+    max: TIME_MS_MAX,
+    default: Some(crate::host_v1::DEFAULT_CUTOVER_PAUSE_MS),
+    omitted: "",
+    effect: "Binds the pause in the durable deploy row. A retry uses the same pause.",
+};
+pub const SOURCE_BYTES: Number = Number {
+    key: "host.operator.source_bytes",
+    unit: "bytes",
+    min: 1,
+    max: 16 << 20,
+    default: Some(crate::host_v1::DEFAULT_SOURCE_BYTES),
+    omitted: "",
+    effect: "Bounds the total file content of a new source tree. Source and manifest must fit the launcher frame together.",
+};
+pub const MANIFEST_BYTES: Number = Number {
+    key: "host.operator.manifest_bytes",
+    unit: "bytes",
+    min: 1,
+    max: 16 << 20,
+    default: Some(crate::host_v1::DEFAULT_MANIFEST_BYTES),
+    omitted: "",
+    effect: "Bounds the encoded source manifest before decoding. The complete request must also fit the catalog and transport.",
+};
+pub const DIAGNOSTICS_BYTES: Number = Number {
+    key: "host.operator.diagnostics_bytes",
+    unit: "bytes",
+    min: 1,
+    // AdmissionFailed carries a tag, attempt, failure tag and string length.
+    max: (16 << 20) - 28,
+    default: Some(crate::host_v1::DEFAULT_DIAGNOSTICS_BYTES),
+    omitted: "",
+    effect: "Bounds compiler diagnostics, including their omission marker, inside the launcher frame. Omitted output is marked.",
+};
+pub const REPLY_BYTES: Number = Number {
+    key: "host.operator.reply_bytes",
+    unit: "bytes",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_REPLY_BYTES),
+    omitted: "",
+    effect: "Bounds one complete logical reply. The host accounts for its wire headers and the client funds ordered reassembly.",
+};
+pub const BACKOFF_FIRST: Number = Number {
+    key: "host.restart.backoff_first",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_BACKOFF_FIRST),
+    omitted: "",
+    effect: "Sets the first delayed retry after an immediate retry. It must fit host.restart.max.",
+};
+pub const MAX: Number = Number {
+    key: "host.restart.max",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_MAX),
+    omitted: "",
+    effect: "Bounds the doubling delay between eligible retries. Deployment identity still gates every retry.",
+};
+pub const HEALTHY_RESET: Number = Number {
+    key: "host.restart.healthy_reset",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_HEALTHY_RESET),
+    omitted: "",
+    effect: "A healthy run of this length resets the next retry to immediate.",
+};
+pub const INTERVAL: Number = Number {
+    key: "host.gc.interval",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_INTERVAL),
+    omitted: "",
+    effect: "Schedules a collection after reconciliation. Roots and live reservations govern each deletion.",
+};
+pub const PUBLICATION_GRACE: Number = Number {
+    key: "host.gc.publication_grace",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(crate::host_v1::DEFAULT_PUBLICATION_GRACE),
+    omitted: "",
+    effect: "Protects recently published code objects during collection. Reachable or reserved objects remain protected at any age.",
+};
 pub const NUMERIC: &[Number] = &[
     BUILD_ROOT,
     TEST_ROOT,
@@ -123,6 +224,17 @@ pub const NUMERIC: &[Number] = &[
     CALL_TIMEOUT,
     MAX_PLACES,
     IDLE,
+    ADMISSION_MS,
+    CUTOVER_PAUSE_MS,
+    SOURCE_BYTES,
+    MANIFEST_BYTES,
+    DIAGNOSTICS_BYTES,
+    REPLY_BYTES,
+    BACKOFF_FIRST,
+    MAX,
+    HEALTHY_RESET,
+    INTERVAL,
+    PUBLICATION_GRACE,
     RETENTION,
 ];
 pub const RECORDING: &str = "build.recording";
@@ -184,6 +296,6 @@ pub fn reference() -> String {
         writeln!(out, "\n\n{}", setting.effect).unwrap();
     }
     writeln!(out, "\n<a id=\"build-recording\"></a>\n\n## `{RECORDING}`\n\nAccepts a boolean and defaults to false. Binds when building an artifact. True requires a recording runtime and does not activate a tape.").unwrap();
-    writeln!(out, "\n<a id=\"host-lifecycle\"></a>\n\n## `{LIFECYCLE}`\n\nAccepts `managed` or `leader` at launcher startup. Linux requires a choice. Other platforms default to leader and refuse managed. Managed requires delegated cgroup v2.").unwrap();
+    writeln!(out, "\n<a id=\"host-lifecycle\"></a>\n\n## `{LIFECYCLE}`\n\nAccepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.").unwrap();
     out
 }

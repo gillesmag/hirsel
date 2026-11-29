@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) struct Stores {
+    publication_grace: std::time::Duration,
     records: Arc<Records>,
     code: CodeStore,
 }
@@ -19,10 +20,11 @@ pub(crate) struct Stores {
 impl Stores {
     /// The objects under `state`: assembly records and images in `objects`, recipes in the
     /// code store `code`.
-    pub(crate) fn open(state: &Path) -> io::Result<Self> {
+    pub(crate) fn open(state: &Path, publication_grace: std::time::Duration) -> io::Result<Self> {
         let objects = state.join("objects");
         std::fs::create_dir_all(&objects)?;
         Ok(Self {
+            publication_grace,
             records: Arc::new(Records::open(&objects)?),
             code: CodeStore::new(state.join("code")),
         })
@@ -68,8 +70,10 @@ impl Images for Stores {
         let mut code = BTreeSet::new();
         for &root in keep {
             // A root that names no record keeps nothing more.
-            let Ok(record) = self.records.assembly(ContentHash(root)) else {
-                continue;
+            let record = match self.records.assembly(ContentHash(root)) {
+                Ok(record) => record,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
             };
             assemblies.insert(record.identity);
             images.insert(record.digest);
@@ -97,15 +101,11 @@ impl Images for Stores {
                 let object = key_of(kind, hash);
                 code.contains(&object) || reserved(object)
             },
-            PUBLISHED_FLOOR,
+            self.publication_grace,
         )?;
         Ok(removed + code_removed)
     }
 }
-
-/// How long a published code object outlives collection without a root: an operator may
-/// publish and admit it later, as git keeps unreachable objects for `gc.pruneExpire`.
-const PUBLISHED_FLOOR: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 fn key_of(kind: ObjectKind, hash: ContentHash) -> ObjectKey {
     ObjectKey { kind, hash }

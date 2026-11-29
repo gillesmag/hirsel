@@ -2,7 +2,8 @@
 // launch.md "The platform host"). The launcher starts it as its first group with its catalog
 // store as the granted Dir and the launcher's control socket as its one Unix endpoint.
 //
-// argv: the control socket's root label, its path beneath that root, max_places, idle_ms.
+// The launcher passes the control root and path, max_places, idle_ms, the operator socket,
+// and the resolved operator, restart and GC settings.
 // The host opens its catalog, connects, sends `Hello`, and then runs one loop: a reader
 // task posts each launcher event into the driver's queue, beside the driver's due-time and
 // backoff alarms, an accept task posts each operator connection on operator.sock (beside
@@ -12,8 +13,6 @@
 // status 75; the launcher starts it again, and the new session's inventory reconciles
 // (RUNNER-SPEC §14.5). The host never changes its working directory: its grants name the
 // state directory as /proc/self/cwd.
-const COLLECT_INTERVAL_NS: u64 = 300000000000u64
-
 type Reader: send {
     input: ReadHalf,
     to: Sender[platform.Input]
@@ -43,10 +42,10 @@ fn read_events(take seed: Reader) -> () waits {
     let _ = channel.send(to, Lost)
 }
 
-fn collect_periodically(take timer: (Clock, Sender[platform.Input])) waits {
-    let (c, take to) = take timer
+fn collect_periodically(take timer: (Clock, Sender[platform.Input], u64)) waits {
+    let (c, take to, interval_ns) = take timer
     loop {
-        std.clock.sleep_ns(c, COLLECT_INTERVAL_NS)
+        std.clock.sleep_ns(c, interval_ns)
         if let Error(_) = channel.send(to, CollectTick) {
             return
         }
@@ -161,16 +160,21 @@ fn send_pending(mut c: Conn) {
     }
 }
 
-fn queue_answer(mut c: Conn, take body: Bytes) -> bool {
-    if c.closing || list.len(body) > operator.REPLY_BYTES {
+fn queue_answer(mut c: Conn, reply: operator.Answer, reply_bytes: u64) -> bool {
+    if c.closing {
         return false
     }
-    let wire_bytes = operator.reply_wire_bytes(body)
-    if wire_bytes > operator.QUEUE_BYTES - c.queued_bytes {
+    let Some(take body) = operator.encode_answer(reply, reply_bytes) else {
         return false
     }
-    let frames = operator.answer_frames(take body)
-    if list.len(frames) == 0u64 {
+    let wire_bytes = operator.reply_wire_bytes(list.len(body))
+    if wire_bytes > operator.reply_wire_bytes(reply_bytes) - c.queued_bytes {
+        return false
+    }
+    let Some(take frames) = operator.answer_frames(take body) else {
+        return false
+    }
+    if let Error(_) = list.try_reserve(mut c.incoming, list.len(frames)) {
         return false
     }
     for take frame in frames {
@@ -183,7 +187,7 @@ fn queue_answer(mut c: Conn, take body: Bytes) -> bool {
 
 // A terminal answer closes the connection after the writer drains. A connection that
 // exceeds its byte budget is detached without blocking the host on its socket.
-fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64) -> List[
+fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64, reply_bytes: u64) -> List[
     launcher.Request] waits {
     let mut out: List[launcher.Request] = list.new()
     for sent in platform.outgoing(mut h, mono_ns) {
@@ -191,11 +195,7 @@ fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64) -> List
             continue
         }
         let mut live = take c
-        let queued = match operator.encode_answer(clone(sent.answer)) {
-            Some(take body) => queue_answer(mut live, take body),
-            None => false,
-        }
-        if !queued {
+        if !queue_answer(mut live, sent.answer, reply_bytes) {
             stop_reading(mut live)
             let Conn(writing: take writer, ..) = take live
             let _ = task.cancel_join(take writer)
@@ -264,7 +264,15 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let Some(operator_path) = args.get(argv, 4u64) else {
         return Error(Exit(status: 64u8))
     }
-    let config = platform.Config(max_places: number(argv, 2u64)?, idle_ms: number(argv, 3u64)?)
+    let config = platform.Settings(max_places: Some(number(argv, 2)?), idle_ms: Some(number(argv,
+        3)?), operator: Some(platform.OperatorSettings(admission_ms: Some(number(argv, 5)?),
+        cutover_pause_ms: Some(number(argv, 6)?), source_bytes: Some(number(argv, 7)?),
+        manifest_bytes: Some(number(argv, 8)?), diagnostics_bytes: Some(number(argv, 9)?),
+        reply_bytes: Some(number(argv, 10)?))), restart: Some(platform.RestartSettings(
+        backoff_first: Some(number(argv, 11)?), max: Some(number(argv, 12)?), healthy_reset: Some(
+        number(argv, 13)?))), gc: Some(platform.GcSettings(interval: Some(number(argv, 14)?),
+        publication_grace: Some(number(argv, 15)?))))
+    let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) {
         Ok(take db) => take db,
@@ -289,7 +297,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         to)), read_events)
     let accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take listener,
         to: channel.sender(to)), accept_operators)
-    let collecting = task.spawn(tasks, bytes 4096u64, (c, channel.sender(to)), collect_periodically)
+    let collecting = task.spawn(tasks, bytes 4096u64, (c, channel.sender(to),
+        platform.collection_interval_ns_of(policy)), collect_periodically)
     let operators = channel.sender(to)
     let mut conns: Map[u64, Conn] = map.new()
     let mut next_conn = 1u64
@@ -355,7 +364,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         for req in reqs {
             sent = sent && send_request(mut w, req)
         }
-        for req in answer(mut h, mut conns, host.mono_ns(c)) {
+        for req in answer(mut h, mut conns, host.mono_ns(c), platform.reply_limit_of(policy)) {
             sent = sent && send_request(mut w, req)
         }
         if platform.sync_failed(h) {

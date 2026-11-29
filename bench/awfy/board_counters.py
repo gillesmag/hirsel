@@ -219,10 +219,14 @@ def notes_source(out):
     source = out / "notes/main.hirsel"
     edit_notes(source, "pager_task_bytes: None, readers: None)",
                "pager_task_bytes: None, readers: None, limits: None)")
-    edit_notes(out / "harness/gateway.hirsel", "platform.local.Config(root: root, options:",
-               "platform.local.Config(root: root, backing: DiskBacking, options:")
-    edit_notes(out / "harness/gateway.hirsel", "net: net, watch: take watch)",
-               "net: net, watch: take watch, journal: None)")
+    gateway = out / "harness/gateway.hirsel"
+    edit_notes(gateway, "max_places: max_sessions, idle_ms: idle_ms, place_bytes: place_bytes, "
+               "units: units, sessions: PLACE_SESSIONS, tasks: tasks", "tasks: tasks")
+    edit_notes(gateway, "platform.local.local(take w, take lconfig)",
+               "platform.local.local(take w, platform.local.Settings(backing: Some(DiskBacking), "
+               "place_bytes: Some(place_bytes), units: Some(units), sessions: Some(PLACE_SESSIONS), "
+               "journal: Some(Standalone), host: platform.settings(Some(max_sessions), Some(idle_ms))), "
+               "take lconfig)")
 
 
 def edit_notes(source, old, new):

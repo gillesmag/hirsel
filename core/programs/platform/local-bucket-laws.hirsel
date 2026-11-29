@@ -99,11 +99,12 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
     }
     let mut dir_name = string.with_capacity(32u64)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    let cfg = local.Config(root: dir, backing: BucketBacking(take lb), options: bucket_law_options(
-        lanes), factory: local.factory(keeping_place), seed: (), max_places: 2u64,
-        idle_ms: 60000u64, place_bytes: 33554432u64, units: 1u64, sessions: 2u64, tasks: tasks,
-        clock: clock, random: random, net: net, watch: None, journal: take journal)
-    let made = match local.local(local.doorway(), take cfg) {
+    let settings = local.Settings(backing: Some(BucketBacking(take lb)), place_bytes: Some(
+        33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(stream_binding(
+        take journal)), host: platform.settings(Some(2u64), Some(60000u64)))
+    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
+        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+    let made = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take h) => take h,
         Error(Full) => {
             let _ = task.cancel_join(take s3_task)
@@ -340,4 +341,11 @@ fn test_bucket_fetch_need(parent: Dir, clock: Clock, random: Random, tasks: Task
         return Error("fetch: a missing object or a source blob was not refused")
     }
     Ok(())
+}
+
+fn stream_binding(take plan: Option[store.StreamPlan]) -> local.JournalBinding {
+    match take plan {
+        Some(take p) => Streamed(take p),
+        None => Standalone,
+    }
 }

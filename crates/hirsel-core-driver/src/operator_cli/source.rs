@@ -15,33 +15,34 @@ pub(super) struct Source {
 impl Source {
     /// The tree under `dir`: every regular file, by its `/`-joined path, except those under
     /// a component that starts with `.`; a symbolic link or any other kind of file refuses.
-    fn read(dir: &Path, package: &str, grants: Vec<String>) -> Result<(Self, Vec<u8>), Error> {
-        let mut files = Vec::new();
-        walk(dir, "", &mut files)?;
-        files.sort();
-        let content: usize = files.iter().map(|(_, bytes)| bytes.len()).sum();
-        if content > crate::launcher::admit::protocol::SOURCE_BYTES {
-            return Err(format!(
-                "--source: {} holds {content} bytes of files, over the {} a source may",
-                dir.display(),
-                crate::launcher::admit::protocol::SOURCE_BYTES
-            )
-            .into());
-        }
-        let blobs = files
-            .iter()
-            .map(|(_, bytes)| (Sha256::digest(bytes).into(), bytes.clone()))
-            .collect();
+    fn read(
+        dir: &Path,
+        package: &str,
+        grants: Vec<String>,
+        source_bytes: u64,
+        manifest_bytes: u64,
+    ) -> Result<(Self, Vec<u8>), Error> {
         let (dirs, grants): (Vec<_>, Vec<_>) =
             grants.into_iter().partition(|g| g.starts_with("Dir="));
-        let tree = crate::launcher::admit::Tree {
+        let mut tree = crate::launcher::admit::Tree {
             dirs: dirs.into_iter().map(|v| v[4..].to_owned()).collect(),
             package: package.to_owned(),
             grants,
-            files,
             ..Default::default()
         };
-        Ok((Self { blobs }, tree.manifest()))
+        let mut room = manifest_bytes
+            .checked_sub(tree.manifest().len() as u64)
+            .ok_or("--source exceeds host.operator.manifest_bytes")?;
+        let mut remaining = source_bytes;
+        walk(dir, "", &mut tree.files, &mut remaining, &mut room)?;
+        tree.files.sort_by(|a, b| a.0.cmp(&b.0));
+        let manifest = tree.manifest();
+        let blobs = tree
+            .files
+            .into_iter()
+            .map(|(_, bytes)| (Sha256::digest(&bytes).into(), bytes))
+            .collect();
+        Ok((Self { blobs }, manifest))
     }
 
     /// The blobs a `Need` named, in its order, as one byte stream.
@@ -60,7 +61,13 @@ impl Source {
     }
 }
 
-fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<(), Error> {
+fn walk(
+    dir: &Path,
+    prefix: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+    remaining: &mut u64,
+    manifest_room: &mut u64,
+) -> Result<(), Error> {
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let entry = entry?;
         let name = entry
@@ -77,9 +84,26 @@ fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<
         };
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            walk(&entry.path(), &path, files)?;
+            walk(&entry.path(), &path, files, remaining, manifest_room)?;
         } else if kind.is_file() {
-            files.push((path, std::fs::read(entry.path())?));
+            use std::io::Read as _;
+            // Path and digest each carry a u32 length. The digest is 32 bytes and the file length is a u64.
+            *manifest_room = manifest_room
+                .checked_sub(48 + path.len() as u64)
+                .ok_or("--source exceeds host.operator.manifest_bytes")?;
+            let mut file = std::fs::File::open(entry.path())?;
+            let len = file.metadata()?.len();
+            *remaining = remaining
+                .checked_sub(len)
+                .ok_or("--source exceeds host.operator.source_bytes")?;
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(len as usize)?;
+            bytes.resize(len as usize, 0);
+            file.read_exact(&mut bytes)?;
+            if file.read(&mut [0])? != 0 {
+                return Err(format!("--source: {path} grew while reading").into());
+            }
+            files.push((path, bytes));
         } else {
             return Err(format!("--source: {path} is not a regular file or directory").into());
         }
@@ -96,6 +120,7 @@ pub(super) fn submission(
     code: Option<PathBuf>,
     lines: Vec<String>,
     state: &Path,
+    saved_digest: Option<&str>,
 ) -> Result<(Input, Option<Upload>, Option<Source>, Approvals), Error> {
     let mut grants = crate::package_dir::Grants::default();
     let Some(dir) = source else {
@@ -114,11 +139,25 @@ pub(super) fn submission(
             grants.grant(line)?;
         }
     }
-    let (source, manifest) = Source::read(&dir, positional.unwrap_or("."), lines)?;
-    Ok((
-        Input::Source(manifest),
-        None,
-        Some(source),
-        approvals(grants),
-    ))
+    // A receipt reopens the original input. Its digest binds the files and grants;
+    // the host decides whether this request was durably admitted before a policy change.
+    let (content_limit, manifest_limit) = if saved_digest.is_some() {
+        let frame = crate::operator::MAX_FRAME as u64;
+        (frame, frame)
+    } else {
+        let (_, policy) = crate::launcher::admit::read_envelope(state)?;
+        (policy.source_bytes, policy.manifest_bytes)
+    };
+    let (source, manifest) = Source::read(
+        &dir,
+        positional.unwrap_or("."),
+        lines,
+        content_limit,
+        manifest_limit,
+    )?;
+    let input = Input::Source(manifest);
+    if saved_digest.is_some_and(|saved| super::receipt::digest(&input) != saved) {
+        return Err("local input differs from the recorded request".into());
+    }
+    Ok((input, None, Some(source), approvals(grants)))
 }

@@ -108,6 +108,8 @@ fn own_compiler() -> Compiler {
 /// The admission side of the launcher's stores: the code store with its staging, and the
 /// assembly records the image store shares with launches.
 pub(crate) struct Admission {
+    pub(super) tree_limits: TreeLimits,
+    diagnostics_bytes: u64,
     store: AdmissionStore,
     code: CodeStore,
     records: Arc<Records>,
@@ -127,6 +129,7 @@ impl Admission {
         records: Arc<Records>,
         limits: AdmissionLimits,
         staging: u64,
+        policy: crate::cli::launch_settings::HostPolicy,
     ) -> io::Result<Self> {
         // Scratch of attempts a lost launcher left behind.
         for scratch in ["assemble", "source"] {
@@ -138,6 +141,8 @@ impl Admission {
         }
         let code = state.join("code");
         Ok(Self {
+            tree_limits: TreeLimits::from(policy),
+            diagnostics_bytes: policy.diagnostics_bytes,
             store: AdmissionStore::open(&code, staging)?,
             code: CodeStore::new(code),
             records,
@@ -233,66 +238,11 @@ pub(super) fn fixture_deadline_ms() -> u64 {
 
 /// The source a submitted tree's codec `bytes` admit; a gated one carries the SHA-256 of
 /// the tree's manifest, the bytes the operator's Begin named it by, which a green gate names.
-pub(super) fn source(bytes: &[u8], gated: bool) -> Result<Source, Failure> {
+pub(super) fn source(bytes: &[u8], gated: bool, limits: TreeLimits) -> Result<Source, Failure> {
     use sha2::Digest as _;
-    let tree = tree(bytes)?;
+    let tree = submitted::tree(bytes, limits)?;
     let digest = gated.then(|| sha2::Sha256::digest(tree.manifest()).into());
     Ok(Source::Tree(tree, digest))
-}
-
-/// Most files in one submitted tree.
-const TREE_FILES: usize = 65_536;
-
-/// The submitted tree `bytes` encode, with every path plain and relative: no empty, `.`
-/// or `..` component, no repeat, and no file that is also another file's directory.
-pub(super) fn tree(bytes: &[u8]) -> Result<Tree, Failure> {
-    let invalid = |why: &str| Failure::Invalid(format!("source tree: {why}"));
-    if bytes.len() > TREE_BYTES {
-        return Err(invalid("over its byte limit"));
-    }
-    let tree = Tree::decode(bytes).map_err(|_| invalid("malformed"))?;
-    let plain = |path: &str| {
-        !path.is_empty()
-            && path
-                .split('/')
-                .all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains('\0'))
-    };
-    // The package is the child's one positional argument, so it never reads as an option.
-    if tree.package.starts_with('-') || tree.package != "." && !plain(&tree.package) {
-        return Err(invalid(
-            "the package directory is not a plain relative path",
-        ));
-    }
-    if tree.files.len() > TREE_FILES {
-        return Err(invalid("too many files"));
-    }
-    if tree
-        .files
-        .iter()
-        .map(|(_, bytes)| bytes.len())
-        .sum::<usize>()
-        > SOURCE_BYTES
-    {
-        return Err(invalid("its files are over the content limit"));
-    }
-    let mut paths = BTreeSet::new();
-    for (path, _) in &tree.files {
-        if !plain(path) {
-            return Err(invalid("a file path is not a plain relative path"));
-        }
-        if !paths.insert(path.as_str()) {
-            return Err(invalid("a file path repeats"));
-        }
-    }
-    // In sorted order a file's descendants follow it, before any later sibling.
-    let mut earlier: Option<&str> = None;
-    for path in &paths {
-        if earlier.is_some_and(|e| path.strip_prefix(e).is_some_and(|r| r.starts_with('/'))) {
-            return Err(invalid("a file path is also a directory"));
-        }
-        earlier = Some(path);
-    }
-    Ok(tree)
 }
 
 /// The loop's handle on one admitting attempt. Dropping it cancels the attempt: the worker
@@ -510,11 +460,13 @@ fn exchange_failure(error: AdmissionError) -> Failure {
 #[path = "tree.rs"]
 mod submitted;
 pub(crate) use submitted::Tree;
+pub(super) use submitted::TreeLimits;
 pub(super) use submitted::lock_roots_allowed;
+#[cfg(test)]
+pub(super) use submitted::tree;
 
 #[path = "protocol.rs"]
 pub(crate) mod protocol;
-use protocol::{SOURCE_BYTES, TREE_BYTES};
 
 #[path = "gate.rs"]
 pub(crate) mod gate;
@@ -524,7 +476,6 @@ mod envelope;
 pub(crate) use envelope::{launcher_envelope, read_envelope, write_envelope};
 
 /// The most diagnostic bytes a refused compile reports; the rest is cut and marked.
-const DIAGNOSTIC_BYTES: usize = 64 << 10;
 
 /// Leave the group leader waitable until the group is killed, so its PID cannot be
 /// reused between observing its exit and signalling the remaining processes.
@@ -680,36 +631,49 @@ fn publish(
         Ok(child) => child,
         Err(e) => return unrun(&e),
     };
-    let (status, stdout, stderr) =
-        match gate::collect(child, cancel, Some(deadline), DIAGNOSTIC_BYTES)? {
-            Ok(run) => run,
-            Err(e) => return unrun(&e),
-        };
-    let stdout = String::from_utf8_lossy(&stdout);
+    let (status, stdout, stderr) = match gate::collect(
+        child,
+        cancel,
+        Some(deadline),
+        65,
+        ad.diagnostics_bytes as usize,
+    )? {
+        Ok(run) => run,
+        Err(e) => return unrun(&e),
+    };
     let stderr = String::from_utf8_lossy(&stderr);
+    let diagnostic = |mut text: String| {
+        let cap = ad.diagnostics_bytes as usize;
+        if text.len() > cap {
+            let marker = gate::omission(cap);
+            text.truncate(text.floor_char_boundary(cap - marker.len()));
+            text.push_str(marker);
+        }
+        text
+    };
     match status.code() {
         Some(0) => {}
         Some(hirsel_guard::EXIT_STATUS) => {
-            return Some(Err(Failure::Exhausted(format!(
+            return Some(Err(Failure::Exhausted(diagnostic(format!(
                 "publish source {}: {stderr}",
                 source_unit(tree)
-            ))));
+            )))));
         }
-        Some(_) => return Some(Err(Failure::Uncompiled(stderr.into_owned()))),
+        Some(_) => return Some(Err(Failure::Uncompiled(diagnostic(stderr.into_owned())))),
         None => {
-            return Some(Err(Failure::Uncompiled(format!(
+            return Some(Err(Failure::Uncompiled(diagnostic(format!(
                 "the compiler ended by {status}\n{stderr}"
-            ))));
+            )))));
         }
     }
-    let Some(root) = stdout
-        .split_whitespace()
-        .last()
-        .and_then(|root| crate::native::recipe_build::parse_root(root).ok())
-    else {
-        return Some(Err(Failure::Invalid(format!(
-            "publish source printed no recipe: {stdout}"
-        ))));
+    let root = stdout
+        .strip_suffix(b"\n")
+        .and_then(|line| std::str::from_utf8(line).ok())
+        .and_then(|line| crate::native::recipe_build::parse_root(line).ok());
+    let Some(root) = root else {
+        return Some(Err(Failure::Invalid(
+            "publish source printed no recipe".into(),
+        )));
     };
     let green = match gate {
         None => None,

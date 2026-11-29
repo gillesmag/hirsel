@@ -223,6 +223,19 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.at == self.bytes.len()
+    }
+
+    pub(super) fn slice(&mut self) -> io::Result<&'a [u8]> {
+        let n = self.u32()? as usize;
+        self.take(n)
+    }
+
     fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
         let end = self
             .at
@@ -250,8 +263,7 @@ impl<'a> Reader<'a> {
         }
     }
     pub(crate) fn bytes(&mut self) -> io::Result<Vec<u8>> {
-        let n = self.u32()? as usize;
-        Ok(self.take(n)?.to_vec())
+        Ok(self.slice()?.to_vec())
     }
     pub(crate) fn string(&mut self) -> io::Result<String> {
         String::from_utf8(self.bytes()?).map_err(|_| malformed("session string"))

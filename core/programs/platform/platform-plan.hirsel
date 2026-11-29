@@ -180,7 +180,7 @@ fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.
         return
     }
     if let Some((class, why)) = admission_refusal(h, spec.name, registered_row(spec, 0u64), d,
-        requested, foreign, exec) {
+        requested, foreign, exec, false) {
         refuse(mut h, conn, class, why)
         return
     }
@@ -230,10 +230,14 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         return
     }
     let canonical = view proposal.begin
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
     let made = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), store.copy_env(
-            now), store.copy_env(spec), store.copy_env(canonical), store.copy_env(t)), fn(mut tx,
+        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
+            store.copy_env(spec), store.copy_env(canonical), store.copy_env(t)), fn(mut tx,
             call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
             if let Some(_) = st(store.fetch(tx, call_env.5 .groups, call_env.3 .name))? {
                 return Error(Exists)
@@ -267,10 +271,10 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             let a = fresh_attempt(mut tx, call_env.5)?
             st(store.put(mut tx, call_env.5 .requests, call_env.0, RequestRow(begin: clone(
                 call_env.4), group: group_of(call_env.3 .name, g.incarnation), input: clone(
-                call_env.1), attempt: a, deadline_ms: call_env.2 .wall_ms + ADMISSION_MS,
-                status: Open, approved: launcher.no_grants(), admission_plan: None,
-                prepared_plan: None, entries: None, approved_entries: None, fates: None,
-                shown: list.new(), gate: None)))?
+                call_env.1), attempt: a, deadline_ms: call_env.2, status: Open,
+                approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
+                entries: None, approved_entries: None, fates: None, shown: list.new(),
+                gate: None)))?
             st(store.put(mut tx, call_env.5 .active, call_env.3 .name, call_env.0))?
             Ok((g, a))
         })
@@ -286,5 +290,5 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
     map.insert(mut h.owners, clone(d), conn)
     list.push(mut out, bind_request(spec.name, g))
     open_input(mut h, spec.name, g, d, a, requested, false, foreign, exec, launcher.no_grants(),
-        now.wall_ms + ADMISSION_MS, now, mut out)
+        deadline, now, mut out)
 }

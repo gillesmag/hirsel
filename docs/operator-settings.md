@@ -369,3 +369,33 @@ Store binds this `u64` at admission or extension. Required absolute wall time in
 ## `archive.keep_from`
 
 Store binds this `ExpiryCutoff` when planning expiry. Required retained base ordinal or wall time in milliseconds. Round down to a verified base within the PITR window and protect each surviving hold. Erasure requires approval of the current plan and a published floor.
+
+<a id="host-backing"></a>
+
+## `host.backing`
+
+Platform binds this `PlaceBacking` when opening an in-process host. Required storage authority for session Places, DiskBacking or BucketBacking. Omission refuses with `host.backing`.
+
+<a id="host-place-bytes"></a>
+
+## `host.place_bytes`
+
+Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's Place shards. Each Place and transport must fit one share. Omission refuses with `host.place_bytes`.
+
+<a id="host-units"></a>
+
+## `host.units`
+
+Platform binds this `u64` when opening an in-process host. Required positive helper count. The host funds the control reservation of every helper. Omission refuses with `host.units`.
+
+<a id="host-sessions"></a>
+
+## `host.sessions`
+
+Platform binds this `u64` when opening an in-process host. Required positive wire session count per Place. Each Place funds its transport before starting. Omission refuses with `host.sessions`.
+
+<a id="host-journal"></a>
+
+## `host.journal`
+
+Platform binds this `JournalBinding` when opening an in-process host. Required explicit Standalone or Streamed journal. A stream plan requires Bucket authority. Omission refuses with `host.journal`.

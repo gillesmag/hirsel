@@ -8,7 +8,7 @@ impl PackageLaw {
         let base = root.path().canonicalize().unwrap();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
         let state = private_dir(base.join("state")).unwrap();
-        admit::write_envelope(&state, &admit::limits()).unwrap();
+        admit::write_envelope(&state, &admit::limits(), Default::default()).unwrap();
         let pin = base.join("job-context.hcfg");
         std::fs::write(
             &pin,

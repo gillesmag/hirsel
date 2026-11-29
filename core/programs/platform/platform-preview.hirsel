@@ -229,7 +229,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         fail_request(mut h, d, StoreClass, "the recorded request does not decode")
         return
     }
-    if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec) {
+    if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec, true) {
         let _ = map.remove(mut h.owners, d)
         refuse(mut h, conn, class, why)
         return
@@ -245,14 +245,18 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         given = Some(clone(fates))
     }
     let diff: launcher.Grants = clone(decision.grants)
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
     let made = {
         let t = view h.t
         let approved = view diff
         let gave = view given
         let saw = view shown
-        store.run(mut h.db, None, (store.copy_env(d), store.copy_env(now), store.copy_env(t),
-            store.copy_env(approved), store.copy_env(gave), store.copy_env(saw), store.copy_env(
-            decision)), fn(mut tx, call_env) -> Result[launcher.Attempt, Refused] {
+        store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
+            approved), store.copy_env(gave), store.copy_env(saw), store.copy_env(decision)), fn(
+            mut tx, call_env) -> Result[launcher.Attempt, Refused] {
             let Some(found) = st(store.fetch(tx, call_env.2 .requests, call_env.0))? else {
                 return Error(Missing("request"))
             }
@@ -264,7 +268,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
             let mut row = found
             let a = fresh_attempt(mut tx, call_env.2)?
             row.attempt = a
-            row.deadline_ms = call_env.1 .wall_ms + ADMISSION_MS
+            row.deadline_ms = call_env.1
             row.status = Open
             row.approved = clone(call_env.3)
             if let AdmissionStage = call_env.6 .stage {
@@ -294,8 +298,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
             return
         },
     }
-    open_input(mut h, name, g, d, a, input, gate, foreign, exec, diff, now.wall_ms + ADMISSION_MS,
-        now, mut out)
+    open_input(mut h, name, g, d, a, input, gate, foreign, exec, diff, deadline, now, mut out)
 }
 
 // The group's unresolved deploy row, if it runs request d.
@@ -421,7 +424,7 @@ fn deploy_required_entries(h: Host, d: Bytes) -> Result[List[launcher.RequiredEn
         return Error(Missing("deploy request"))
     }
     if let SourceInput(b) = row.input {
-        let Some(m) = launcher.manifest_of(b) else {
+        let Some(m) = launcher.recorded_manifest(b) else {
             return Error(Missing("deploy source manifest"))
         }
         return Ok(clone(m.required_entries))

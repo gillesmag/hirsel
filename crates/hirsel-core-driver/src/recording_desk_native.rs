@@ -132,6 +132,12 @@ fn desk_replays_retained_http_release() {
     };
     // The portable replay must work after the producing host goes away.
     let mut header = crate::tape_cli::header(&tape).unwrap();
+    crate::launcher::admit::write_envelope(
+        &work,
+        &crate::launcher::admit::limits(),
+        Default::default(),
+    )
+    .unwrap();
     let listener = std::os::unix::net::UnixListener::bind(work.join("operator.sock")).unwrap();
     let pin = assembly.identity.0;
     let id = header.tape_id;

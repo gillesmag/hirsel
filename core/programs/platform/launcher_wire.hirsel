@@ -126,9 +126,9 @@ fn vector_tree(take value: Tree, expected: String) -> bool {
         return false
     }
     let want = option.unwrap(std.hex.decode(string.as_bytes(expected)))
-    match tree_of(want) {
-        Some(_) => out == want,
-        None => false,
+    match std.codec.decode(c, want) {
+        Ok(_) => out == want,
+        Error(_) => false,
     }
 }
 
@@ -139,7 +139,7 @@ fn vector_manifest(take value: Manifest, expected: String) -> bool {
         return false
     }
     let want = option.unwrap(std.hex.decode(string.as_bytes(expected)))
-    match manifest_of(want) {
+    match manifest_of(want, 4194304, 1048576) {
         Some(_) => out == want,
         None => false,
     }

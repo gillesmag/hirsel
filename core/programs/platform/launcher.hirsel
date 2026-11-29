@@ -105,17 +105,6 @@ pub type SourceFile: codec + send {
     content: Bytes
 }
 
-// The most content a source's files may hold in all (launch.md "Source by content").
-pub const SOURCE_BYTES: u64 = 4194304u64
-
-// The most codec bytes a source `Manifest` may take. The host keeps it twice in a request's
-// row (in the Begin and as the input).
-pub const MANIFEST_BYTES: u64 = 1048576u64
-
-// The most codec bytes a `Tree` may take: a tree's fields cost no more than its manifest's
-// beyond the content, so every manifest within its limits assembles into a tree within this.
-pub const TREE_BYTES: u64 = SOURCE_BYTES + MANIFEST_BYTES
-
 // A source named by content (launch.md "Source by content"): the Tree's fields with each file
 // as its path, SHA-256 and length. `files` is sorted by path with no repeats.
 pub type Manifest: codec + send {
@@ -159,9 +148,9 @@ fn plain_path(path: String) -> bool {
 
 // The manifest `b` encodes, if it is one within its limits: files sorted by path with no
 // repeats, no file another's directory, every path plain, every digest 32 bytes, and the
-// lengths at most SOURCE_BYTES in all.
-pub fn manifest_of(b: Bytes) -> Option[Manifest] {
-    if list.len(b) > MANIFEST_BYTES {
+// lengths within the bound for a newly admitted tree.
+pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[Manifest] {
+    if list.len(b) > manifest_bytes {
         return None
     }
     let c: std.codec.Codec[Manifest] = std.codec.of()
@@ -174,7 +163,7 @@ pub fn manifest_of(b: Bytes) -> Option[Manifest] {
     let mut i = 0u64
     while i < list.len(m.files) {
         let f = m.files[i]
-        if !plain_path(f.path) || list.len(f.digest) != 32u64 || f.len > SOURCE_BYTES - total {
+        if !plain_path(f.path) || list.len(f.digest) != 32u64 || f.len > source_bytes - total {
             return None
         }
         // An empty file's digest is SHA-256 of nothing: its bytes are never sent.
@@ -213,15 +202,13 @@ pub fn manifest_of(b: Bytes) -> Option[Manifest] {
     Some(m)
 }
 
-// The tree `b` encodes, if it encodes one within `TREE_BYTES`.
-pub fn tree_of(b: Bytes) -> Option[Tree] {
-    if list.len(b) > TREE_BYTES {
-        return None
-    }
-    let c: std.codec.Codec[Tree] = std.codec.of()
+// The catalog stores only manifests checked at admission. Reopening or collecting
+// a retained manifest must preserve its contents across a policy change.
+pub fn recorded_manifest(b: Bytes) -> Option[Manifest] {
+    let c: std.codec.Codec[Manifest] = std.codec.of()
     match std.codec.decode(c, b) {
-        Ok(take t) => Some(take t),
-        _ => None,
+        Ok(take m) => Some(take m),
+        Error(_) => None,
     }
 }
 

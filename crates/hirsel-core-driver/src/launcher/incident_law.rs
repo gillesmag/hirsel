@@ -24,7 +24,7 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let source = work.join("source");
     fs::create_dir(&source).unwrap();
     let state = private_dir(source.join("state")).unwrap();
-    let stores = Stores::open(&state).unwrap();
+    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
     let mut options = native_options(Backend::Cranelift, &source);
     options.recording = true;
     options.runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -94,6 +94,12 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     drop(launcher);
     let limits = limits();
     let sender = OwnerPublications::open_with_tool(&sender, 1 << 29, tool.clone(), tool).unwrap();
+    crate::launcher::admit::write_envelope(
+        &state,
+        &crate::launcher::admit::limits(),
+        Default::default(),
+    )
+    .unwrap();
     let socket = UnixListener::bind(state.join("operator.sock")).unwrap();
     let resolver = std::thread::spawn(move || {
         reply_pin(&socket, id, &other);

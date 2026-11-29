@@ -13,7 +13,7 @@ pub opaque type Tables {
     pins: store.Table[Bytes, Pin],
     quotas: store.Table[String, Quota],
     usage: store.Table[String, Usage],
-    config: store.Table[u64, Config],
+    config: store.Table[u64, LiveLimits],
     meta: store.Table[u64, Meta],
     retired: store.Table[String, Retired],
     // Source blobs by group incarnation and SHA-256 (launch.md "Source by content").

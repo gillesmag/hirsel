@@ -24,7 +24,7 @@ pub(super) struct Prepared {
     pub approvals: Approvals,
 }
 impl Inputs {
-    pub fn open(&self, state: &Path) -> Result<Prepared, Failure> {
+    pub fn open(&self, state: &Path, saved_digest: Option<&str>) -> Result<Prepared, Failure> {
         let (registration, grants) = match &self.create {
             Some(path) => {
                 let (r, g) = config::group(path)?;
@@ -38,6 +38,7 @@ impl Inputs {
             self.code.clone(),
             grants,
             state,
+            saved_digest,
         )
         .map_err(|e| Failure::input("input", e))?;
         if let Some(u) = &upload {
@@ -228,7 +229,10 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             historical_subject = Some(subject);
         }
     }
-    let prepared = inputs.open(target.state()?)?;
+    let prepared = inputs.open(
+        target.state()?,
+        prior.as_ref().map(|r| r.input_digest.as_str()),
+    )?;
     let selected = name
         .as_deref()
         .or_else(|| prepared.registration.as_ref().map(|r| r.name.as_str()));
