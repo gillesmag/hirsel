@@ -23,6 +23,16 @@ struct Buffers {
     owned: AtomicBool,
 }
 
+impl Buffers {
+    fn write_range(&self, bytes: &[u8]) -> Option<(usize, usize)> {
+        self.maps.iter().enumerate().find_map(|(slot, map)| {
+            let offset = bytes.as_ptr().addr().checked_sub(map.base().addr())?;
+            let end = offset.checked_add(bytes.len())?;
+            (offset < map.len && end <= map.len).then_some((slot, end))
+        })
+    }
+}
+
 struct BufferMapping {
     allocation: Mapping,
     offset: usize,
@@ -147,12 +157,17 @@ impl FileRequest {
     }
 }
 
+struct RegisteredBuffers {
+    buffers: Arc<Buffers>,
+    lengths: [usize; 2],
+}
+
 struct State {
     slots: Box<[*const FileRequest]>,
     free: Vec<usize>,
     first: *const FileRequest,
     last: *const FileRequest,
-    registered: Option<Arc<Buffers>>,
+    registered: Option<RegisteredBuffers>,
 }
 
 pub struct FileRing {
@@ -262,7 +277,7 @@ impl FileRing {
             if state
                 .registered
                 .as_ref()
-                .is_some_and(|b| !b.owned.load(Ordering::Acquire))
+                .is_some_and(|b| !b.buffers.owned.load(Ordering::Acquire))
             {
                 self.ring.unregister_file_buffers()?;
                 state.registered = None;
@@ -302,15 +317,10 @@ impl FileRing {
     /// remainder) of either registered buffer, and WRITE for ordinary bytes.
     pub fn write_entry(&self, fd: RawFd, bytes: &[u8], offset: u64) -> squeue::Entry {
         self.check_owner();
-        let addr = bytes.as_ptr().addr();
         let len = u32::try_from(bytes.len()).expect("file write exceeds SQE length");
-        if let Some(buffers) = &self.state.borrow().registered
-            && let Some(slot) = buffers.maps.iter().position(|mapping| {
-                let start = mapping.base().addr();
-                addr.checked_sub(start).is_some_and(|offset| {
-                    offset < mapping.len && bytes.len() <= mapping.len - offset
-                })
-            })
+        if let Some(registered) = &self.state.borrow().registered
+            && let Some((slot, end)) = registered.buffers.write_range(bytes)
+            && end <= registered.lengths[slot]
         {
             return opcode::WriteFixed::new(types::Fd(fd), bytes.as_ptr(), len, slot as u16)
                 .offset(offset)
@@ -324,26 +334,54 @@ impl FileRing {
     /// Select this pair on the current issuer. Repeated writes use the same
     /// registration. A migrating writer can select its pair on the new issuer.
     pub fn register_buffers(&self, buffers: &FileBuffers) -> io::Result<()> {
+        self.register_prefixes(buffers, buffers.0.maps.each_ref().map(|m| m.len))
+    }
+
+    /// The Directory writer reserves two large mappings up front. Pin each
+    /// slot only through the last byte the issuer has been asked to write.
+    pub fn register_write(&self, buffers: &FileBuffers, bytes: &[u8]) -> io::Result<()> {
+        let (slot, end) = buffers
+            .0
+            .write_range(bytes)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let mut lengths = [0; 2];
+        lengths[slot] = end;
+        self.register_prefixes(buffers, lengths)
+    }
+
+    fn register_prefixes(&self, buffers: &FileBuffers, mut lengths: [usize; 2]) -> io::Result<()> {
         self.check_owner();
         let mut state = self.state.borrow_mut();
         if let Some(current) = &state.registered {
-            if Arc::ptr_eq(current, &buffers.0) {
-                return Ok(());
+            if Arc::ptr_eq(&current.buffers, &buffers.0) {
+                for (requested, pinned) in lengths.iter_mut().zip(current.lengths) {
+                    *requested = (*requested).max(pinned);
+                }
+                if lengths == current.lengths {
+                    return Ok(());
+                }
             }
-            // Queued WRITE_FIXED entries still name the old slot indices.
-            if state.free.len() != state.slots.len() {
+            // Queued and in-flight WRITE_FIXED entries still name the old slots.
+            if !state.first.is_null() || state.free.len() != state.slots.len() {
                 return Err(io::Error::from_raw_os_error(libc::EBUSY));
             }
             self.ring.unregister_file_buffers()?;
             state.registered = None;
         }
-        let iov = buffers.0.maps.each_ref().map(|m| libc::iovec {
-            iov_base: m.base().cast(),
-            iov_len: m.len,
+        let iov = std::array::from_fn::<_, 2, _>(|slot| libc::iovec {
+            iov_base: if lengths[slot] == 0 {
+                ptr::null_mut()
+            } else {
+                buffers.0.maps[slot].base().cast()
+            },
+            iov_len: lengths[slot],
         });
         // SAFETY: the issuer retains these mappings until replacement or close.
         unsafe { self.ring.register_file_buffers(&iov) }?;
-        state.registered = Some(buffers.0.clone());
+        state.registered = Some(RegisteredBuffers {
+            buffers: buffers.0.clone(),
+            lengths,
+        });
         Ok(())
     }
 

@@ -93,10 +93,35 @@ fn write_law() {
         if ring { 0 } else { 2 }
     );
     if ring {
+        registered_prefixes();
         fixed_writes(&mut f, file);
         batched_slots();
     }
     assert_eq!(f.simple(CLOSE, file, &[], 0).error, IoError::OK);
+}
+
+fn registered_prefixes() {
+    const LEN: usize = DIRECT_ALIGNMENT as usize;
+    let [mut left, mut right] = hirsel_core_net::file_ring::FileBuffers::new(2 * LEN)
+        .unwrap()
+        .split();
+    let pair = right.pair().clone();
+    with_ring(|issuer| {
+        let opcode = |bytes: &[u8]| issuer.write_entry(-1, bytes, 0).get_opcode();
+        let fixed = u32::from(io_uring::opcode::WriteFixed::CODE);
+        let ordinary = u32::from(io_uring::opcode::Write::CODE);
+        issuer.register_write(&pair, &right.bytes()[..LEN])?;
+        assert_eq!(opcode(&right.bytes()[3..LEN]), fixed);
+        assert_eq!(opcode(&right.bytes()[LEN - 1..=LEN]), ordinary);
+        assert_eq!(opcode(&left.bytes()[..LEN]), ordinary);
+        issuer.register_write(&pair, &left.bytes()[..LEN])?;
+        issuer.register_write(&pair, &right.bytes()[LEN..])?;
+        assert_eq!(opcode(&right.bytes()[LEN..]), fixed);
+        assert_eq!(opcode(&left.bytes()[3..LEN]), fixed);
+        assert_eq!(opcode(&left.bytes()[LEN..]), ordinary);
+        Ok(())
+    })
+    .unwrap();
 }
 
 fn fixed_writes(f: &mut Fixture, file: u64) {
@@ -208,7 +233,67 @@ fn fixed_writes(f: &mut Fixture, file: u64) {
         (FIXED_WRITES.get(), SYSCALL_WRITES.load(Ordering::Relaxed)),
         (2, 0)
     );
+    reserve_residency(fd);
     assert_eq!(f.simple(CLOSE, direct, &[], 0).error, IoError::OK);
+}
+
+fn resident_pages(data: std::ptr::NonNull<u8>, bytes: usize) -> usize {
+    let mut pages = vec![0; bytes.div_ceil(hirsel_rt_kernel::extent::page_bytes())];
+    // SAFETY: the caller owns the page-aligned range. mincore only observes it.
+    let rc = unsafe { libc::mincore(data.as_ptr().cast(), bytes, pages.as_mut_ptr()) };
+    assert_eq!(rc, 0, "mincore: {}", io::Error::last_os_error());
+    pages.iter().filter(|&&page| page & 1 != 0).count()
+}
+
+fn reserve_residency(fd: RawFd) {
+    use hirsel_rt_kernel::{block, extent::page_bytes};
+    use std::ptr::NonNull;
+
+    let context = crate::context::new(16 << 20);
+    let available = context.available();
+    for size in [2 * page_bytes() + 1, (2 << 20) + page_bytes()] {
+        let charge = size as u64;
+        // SAFETY: the task owns this context and the live first buffer.
+        let [first, second] = unsafe {
+            let first = crate::abi::hirsel_core_alloc_file_buffer(&context, size, charge, false);
+            let first = NonNull::new(first.pointer).unwrap();
+            let second = crate::abi::hirsel_core_alloc_file_partner(
+                &context,
+                first.as_ptr(),
+                size,
+                charge,
+                false,
+            );
+            [first, NonNull::new(second.pointer).unwrap()]
+        };
+        for slot in [first, second] {
+            assert_eq!(resident_pages(slot, size), 0);
+        }
+        let fixed = FIXED_WRITES.get();
+        for (index, slot) in [second, first].into_iter().enumerate() {
+            let len = DIRECT_ALIGNMENT as usize;
+            // SAFETY: the admitted slot exclusively owns at least len bytes.
+            let used = unsafe {
+                slot.as_ptr().write_bytes(0x5a, len);
+                std::slice::from_raw_parts(slot.as_ptr(), len)
+            };
+            assert_eq!(
+                write_part(fd, used, Some(0), true, DIRECT_ALIGNMENT).unwrap(),
+                len
+            );
+            assert_eq!(FIXED_WRITES.get(), fixed + index as u32 + 1);
+            assert_eq!(resident_pages(second, size), len.div_ceil(page_bytes()));
+            assert_eq!(
+                resident_pages(first, size),
+                index * len.div_ceil(page_bytes())
+            );
+        }
+        for slot in [first, second] {
+            // SAFETY: both writes completed and we return each slot's full charge.
+            unsafe { block::free_in(&context, slot, charge) };
+        }
+    }
+    assert_eq!(context.available(), available);
 }
 
 fn batched_slots() {

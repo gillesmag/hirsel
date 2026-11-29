@@ -111,16 +111,16 @@ pub(crate) fn write_part(
 ) -> io::Result<usize> {
     if ring {
         return with_ring(|issuer| {
+            let len = bytes.len().min(i32::MAX as usize & !(align as usize - 1));
+            let bytes = &bytes[..len];
             if align == crate::provider::DIRECT_ALIGNMENT
                 && let Some(pair) = hirsel_rt_kernel::host::file_buffers::registration(bytes)
             {
                 // Registration is an optimization. A busy issuer or a pin
                 // limit leaves the ordinary Direct write available.
-                let _ = issuer.register_buffers(&pair);
+                let _ = issuer.register_write(&pair, bytes);
             }
-            let len = bytes.len().min(i32::MAX as usize & !(align as usize - 1));
-            let entry =
-                issuer.write_entry(fd, &bytes[..len], offset.map_or(u64::MAX, |at| at as u64));
+            let entry = issuer.write_entry(fd, bytes, offset.map_or(u64::MAX, |at| at as u64));
             #[cfg(test)]
             let fixed = entry.get_opcode() == u32::from(io_uring::opcode::WriteFixed::CODE);
             // SAFETY: the provider pins fd and bytes until the CQE.
