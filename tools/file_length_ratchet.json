@@ -53,9 +53,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/page.hirsel": {
-    "lines": 4351,
-    "raise_revision": 25,
-    "reason": "run-perf-canary-lane1b-3793"
+    "lines": 4380,
+    "raise_revision": 26,
+    "reason": "store-r1-dev-cost-3-3835"
   },
   "core/std/regex.hirsel": {
     "lines": 14424,

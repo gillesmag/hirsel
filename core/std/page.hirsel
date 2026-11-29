@@ -264,6 +264,35 @@ pub fn child_slot(page: Arc[Page], slot: u64) -> Option[View[Slot]] in page {
     list.get(page.kids, slot)
 }
 
+/// Visit nonempty row leaves drawn at or above the watermark in key order.
+/// The caller supplies a resident tree whose fresh leaves have fresh ancestors.
+pub fn visit_recent_leaves(root: Arc[Page], first: u64, visit: scoped fn(Arc[Page])) {
+    if stamp(root.image) >= first {
+        walk_recent_leaves(root, first, visit)
+    }
+}
+
+fn walk_recent_leaves(root: Arc[Page], first: u64, visit: scoped fn(Arc[Page])) {
+    let head: u64 = list.word_le(root.image.raw, 0)
+    if head & 255 == 0 {
+        if (head >> 16) & 65535 != 0 {
+            visit(root)
+        }
+        return ()
+    }
+    for edge in root.kids {
+        match edge {
+            HotPage(kid) => {
+                let id: u64 = list.word_le(kid.image.raw, 8)
+                if id >= first {
+                    walk_recent_leaves(kid, first, visit)
+                }
+            },
+            ColdPage(_) => fail("page: cold child in a resident tree"),
+        }
+    }
+}
+
 pub fn blob_slot(page: Arc[Page], at: u16) -> Option[View[BlobSlot]] in page {
     list.get(page.blobs, int.widen(at))
 }

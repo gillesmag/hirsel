@@ -148,27 +148,6 @@ type NewLeaf: send {
     page: Arc[std.page.Page]
 }
 
-// Ordinary transaction page draws are newer than every published page. Walk
-// the changed branches only. A cut or relocation enters through the full builder.
-fn changed_leaves(page: Arc[std.page.Page], first: u64, id: u32, mut held: List[NewLeaf]) {
-    let image = std.page.image_of(page)
-    if std.page.stamp(image) < first {
-        return ()
-    }
-    if std.page.level(image) == 0 {
-        if std.page.count(image) != 0 {
-            list.push(mut held, NewLeaf(collection: id, page: arc.share(page)))
-        }
-        return ()
-    }
-    for i in 0u64 .. std.page.count(image) {
-        let Some(HotPage(kid)) = std.page.child_slot(page, i) else {
-            fail("cold page under a resident collection")
-        }
-        changed_leaves(kid, first, id, mut held)
-    }
-}
-
 fn take_leaf_number[I: plain + shareable + send](mut bank: BlockBank[I]) -> u64 {
     if bank.free_leaf != 0 {
         let n = bank.free_leaf - 1
@@ -384,27 +363,43 @@ fn block_delta[I: plain + shareable + send](base: BlockBank[I], root: Arc[std.pa
     let mut fresh: List[NewLeaf] = list.new()
     let mut collections: Map[u32, ()] = map.new()
     let mut old: Map[u64, ()] = map.new()
-    for i in 0u64 .. pages.data_row_count(rows) {
+    let ops_count = pages.data_row_count(rows)
+    let mut first_id = 0u32
+    for i in 0u64 .. ops_count {
         let op = pages.data_row(rows, i)
         if let Some(_) = op.trim {
             return None
         }
         let prefix = list.slice(op.key, 0, 4)
         let id: u32 = list.word_be(prefix, 0)
-        if !map.contains(collections, id) {
-            let (edge, raw) = std.page.collection_slot(root, prefix)?
-            let desc = result.unwrap(std.page_descriptor.collection_descriptor(raw))
-            if desc.residency == ResidentMemory {
+        let seen = if ops_count <= 2 {
+            i != 0 && id == first_id
+        } else {
+            map.contains(collections, id)
+        }
+        if !seen {
+            let (edge, residency) = std.page.collection_residency(root, prefix)?
+            if residency == 0 {
                 let HotPage(tree) = view edge else {
                     return None
                 }
-                changed_leaves(tree, first, id, mut fresh)
+                // Ordinary transaction draws are newer than all published pages.
+                std.page.visit_recent_leaves(tree, first, scoped fn(leaf) {
+                    list.push(mut fresh, NewLeaf(collection: id, page: arc.share(leaf)))
+                })
             }
-            map.insert(mut collections, id, ())
+            if ops_count <= 2 {
+                first_id = id
+            } else {
+                map.insert(mut collections, id, ())
+            }
         }
-        let key = list.slice(op.key, 4, list.len(op.key))
-        if let Some((n, _)) = block_probe(base, id, key, key_hash(id, key, b""), decode) {
-            map.insert(mut old, n, ())
+        // A zero prior establishes absence in this matching base.
+        if op.prior != Some(0) {
+            let key = list.slice(op.key, 4, list.len(op.key))
+            if let Some((n, _)) = block_probe(base, id, key, key_hash(id, key, b""), decode) {
+                map.insert(mut old, n, ())
+            }
         }
     }
     let before = directory_blocks.count(base.rows) * SLOT_GROUP

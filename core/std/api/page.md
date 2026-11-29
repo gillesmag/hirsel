@@ -15,3 +15,8 @@ one, with zero for an absent row. A prior mismatch refuses the batch
 before the root is replaced.
 
 `pop_edge_with_empty` removes the least or greatest encoded row of a resident row tree in one descent. It returns the owned key and a shared value, or `None` if the tree is empty. It uses the caller's stamp-zero leaf if the tree becomes empty.
+
+`visit_recent_leaves` walks a resident row tree and calls its scoped visitor for
+each nonempty leaf whose stamp meets the watermark, in key order. It skips
+older subtrees, so the caller supplies a tree whose ancestors of qualifying
+leaves also meet the watermark.
