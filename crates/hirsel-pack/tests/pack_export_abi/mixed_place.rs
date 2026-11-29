@@ -4,9 +4,11 @@ use std::process::{Command, Stdio};
 
 fn fixture(dir: &std::path::Path) -> PathBuf {
     let input = |name| {
-        PathBuf::from(std::env::var_os(name).unwrap())
-            .canonicalize()
-            .unwrap()
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(std::env::var_os(name).unwrap());
+        path.canonicalize()
+            .unwrap_or_else(|error| panic!("{name} {}: {error}", path.display()))
     };
     let prefix = dir.join("toolchain");
     let install = Command::new(input("HIRSEL_COMPILER_WORKER"))
