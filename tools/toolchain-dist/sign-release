@@ -25,6 +25,18 @@ WORKFLOW = ".github/workflows/release.yml"
 NIGHTLY = ".github/workflows/nightly.yml"
 TRUST = Path(__file__).resolve().parent / "release-trust"
 HOST_JOBS = {"aarch64-apple-darwin": "validate / darwin", "x86_64-unknown-linux-gnu": "validate / linux"}
+# Rebuilds the tag and compares it with the published Linux archive.
+REPRO_JOB = "validate / repro"
+
+
+def required_jobs(tag):
+    """The release run's jobs that must pass before `tag` is signed. A stable
+    release also needs its rebuild to match the published archive; a
+    prerelease is signed without waiting for it, and its repro result follows."""
+    jobs = {f"{host} qualification": name for host, name in HOST_JOBS.items()}
+    if not prerelease(tag):
+        jobs["reproducibility against the published archive"] = REPRO_JOB
+    return jobs
 
 
 def api(path):
@@ -65,10 +77,10 @@ def evidence(tag, commit, run_id):
     jobs = attempt_jobs(run)
     data = receipt(run_id, f"qualified-{tag}-attempt-{run['run_attempt']}")
     check(data["tag"] == tag and set(data["hosts"]) == HOST_JOBS.keys(), "missing host qualification receipt")
-    for host, job_name in HOST_JOBS.items():
+    for what, job_name in required_jobs(tag).items():
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
                   and job["head_sha"] == commit]
-        check(len(passed) == 1, f"{host} qualification job missing")
+        check(len(passed) == 1, f"{what} job ({job_name}) has not passed")
     return data["sums_sha256"], data["hosts"], data["record"]
 
 

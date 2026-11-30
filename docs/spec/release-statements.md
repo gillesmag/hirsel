@@ -187,7 +187,11 @@ through the rendered `install.sh` and the launcher under that root
 production root never accepts it.
 
 The command requires the exact-tag qualification artifact from the workflow attempt and both
-successful host jobs. It refuses unless the payload it is about to sign equals the qualified
+successful host jobs. For a stable tag (no `-` suffix in its version) it also requires the
+attempt's successful `validate / repro` job, which rebuilds the tag in a fresh checkout from the
+published profiles and compares the bundle with the published x86_64 Linux archive member by
+member (`tools/toolchain-dist/check-repro`). A prerelease is signed without that job; its repro
+result arrives after signing and does not block it. It refuses unless the payload it is about to sign equals the qualified
 payload in every field except `published_at`, and unless every host has a worker and a launcher. It downloads the published assets, checks them against GitHub's metadata
 and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
 repository, release workflow, tag ref and source commit. It checks each archive's source identity
@@ -247,7 +251,9 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
 ## Promote `v0.4.4-pre` and later releases
 
 1. Run the Release workflow for the exact tag. Wait for the host validation jobs and for
-   GitHub Releases to publish the complete asset inventory and its attestations.
+   GitHub Releases to publish the complete asset inventory and its attestations. For a stable
+   tag, also wait for `validate / repro` to pass: `sign-release` refuses a stable tag whose
+   rebuild does not match the published archive. A prerelease does not wait for it.
 2. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.

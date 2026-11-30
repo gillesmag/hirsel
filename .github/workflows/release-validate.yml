@@ -190,27 +190,28 @@ jobs:
         with:
           ref: refs/tags/${{ needs.linux.outputs.version }}
           persist-credentials: false
-      - name: Fetch the published profiles
+      - name: Fetch the published Linux archive and profiles
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir "$RUNNER_TEMP/profiles"
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --dir "$RUNNER_TEMP/profiles" -p '*.profdata' -p '*.fdata'
-      - name: Free runner disk for the reproducibility builds
+          mkdir "$RUNNER_TEMP/release"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
+            -p "hirsel-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz" -p '*.profdata' -p '*.fdata'
+      - name: Free runner disk for the reproducibility build
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-      - name: Check Linux reproducibility with the published profiles
+      - name: Rebuild the tag and compare it with the published Linux archive
         run: |
           docker run --rm --cpus 4 --memory 8g --memory-swap 8g \
             --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-            -w /src -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/profiles:/profiles:ro" \
+            -w /src -v "$GITHUB_WORKSPACE:/src" -v "$RUNNER_TEMP/release:/release:ro" \
             -e RELEASE_TAG quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53 \
             bash -euxo pipefail -c '
               . tools/toolchain-dist/linux-release-setup.sh
-              profdata=(/profiles/*.profdata)
-              fdata=(/profiles/*.fdata)
+              profdata=(/release/*.profdata)
+              fdata=(/release/*.fdata)
               [[ ${#profdata[@]} == 1 && ${#fdata[@]} == 1 ]]
-              tools/toolchain-dist/check-repro --output /tmp/repro --num-threads 4 \
+              tools/toolchain-dist/check-repro --output /tmp/repro --num-threads 4 --tag "$RELEASE_TAG" \
+                --archive "/release/hirsel-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz" \
                 --pgo "${profdata[0]}" --bolt "${fdata[0]}"
             '

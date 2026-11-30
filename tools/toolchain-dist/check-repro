@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Build HEAD twice in fresh checkouts and compare the bundles, then build the
-release std at several job counts with the first bundle and compare those.
+"""Rebuild a release tag once in a fresh checkout and compare the bundle with
+that tag's release archive, then build the release std at several job counts
+with the rebuilt bundle and compare those.
 
-With --pgo both builds use one pinned PGO profile, and with --bolt also one
-pinned BOLT profile: the given ones, or ones trained once in the first checkout.
-Training is not reproducible, so a release takes both profiles as inputs
-instead of training them."""
+The rebuild uses the release's own pinned PGO and BOLT profiles. Two rebuilds
+that agree with each other say nothing about the archive that ships, so the
+archive is always one side."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,31 +25,84 @@ STD_JOBS = (1, 2, 8)
 STD_TARGET = 'x86_64-unknown-linux-gnu'
 
 
-def build(revision, checkout, threads, arguments):
-    if not checkout.exists():
-        subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', ROOT, checkout], check=True)
-        subprocess.run(['git', 'checkout', '--quiet', '--detach', revision], cwd=checkout, check=True)
+def build(tag, checkout, threads, arguments):
+    subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', ROOT, checkout], check=True)
+    subprocess.run(['git', 'checkout', '--quiet', '--detach', f'refs/tags/{tag}^{{commit}}'],
+                   cwd=checkout, check=True)
     try:
         subprocess.run([checkout / 'tools/toolchain-dist/build', '--local',
                         '--num-threads', str(threads), *arguments],
-                       cwd=checkout, check=True)
+                       cwd=checkout, env=dict(os.environ, RELEASE_TAG=tag), check=True)
     finally:
         buck = checkout / '.buck2/bin/buck2'
         if buck.is_file():
             subprocess.run([buck, 'kill'], cwd=checkout, check=True)
 
 
-def first_difference(left, right):
+def first_difference(a, b):
     offset = 0
-    with left.open('rb') as a, right.open('rb') as b:
-        while True:
-            x, y = a.read(CHUNK), b.read(CHUNK)
-            if x != y:
-                return offset + next((i for i, (u, v) in enumerate(zip(x, y)) if u != v),
-                                     min(len(x), len(y)))
-            if not x:
-                return None
-            offset += len(x)
+    while True:
+        x, y = a.read(CHUNK), b.read(CHUNK)
+        if x != y:
+            return offset + next((i for i, (u, v) in enumerate(zip(x, y)) if u != v),
+                                 min(len(x), len(y)))
+        if not x:
+            return None
+        offset += len(x)
+
+
+def tree(root):
+    """Every non-directory path under `root` with its kind and permission bits."""
+    entries = {}
+    for path in root.rglob('*'):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        kind = 'symlink' if stat.S_ISLNK(info.st_mode) else 'file' if stat.S_ISREG(info.st_mode) else 'other'
+        entries[path.relative_to(root).as_posix()] = (kind, stat.S_IMODE(info.st_mode))
+    return entries
+
+
+def compare_archive(archive, rebuilt):
+    """Compare every member of the release archive with the rebuilt bundle:
+    the same paths, kinds, permission bits, link targets and bytes."""
+    print(f'check-repro: comparing {archive.name} with the rebuild', flush=True)
+    built = tree(rebuilt)
+    seen = set()
+    equal = True
+
+    def differ(name, why):
+        nonlocal equal
+        print(f'check-repro: {name}: {why}')
+        equal = False
+
+    with tarfile.open(archive, 'r:gz') as members:
+        for member in members:
+            name = os.path.normpath(member.name).removeprefix('./')
+            if member.isdir() or name == '.':
+                continue
+            seen.add(name)
+            kind = 'symlink' if member.issym() else 'file' if member.isfile() else 'other'
+            if name not in built:
+                differ(name, 'only in the archive')
+            elif built[name][0] != kind:
+                differ(name, f'{kind} in the archive, {built[name][0]} in the rebuild')
+            elif built[name][1] != member.mode & 0o7777:
+                differ(name, f'mode {member.mode & 0o7777:o} in the archive, {built[name][1]:o} in the rebuild')
+            elif kind == 'symlink':
+                if os.readlink(rebuilt / name) != member.linkname:
+                    differ(name, f'links to {member.linkname} in the archive, {os.readlink(rebuilt / name)} in the rebuild')
+            elif kind == 'file':
+                with members.extractfile(member) as a, (rebuilt / name).open('rb') as b:
+                    if (offset := first_difference(a, b)) is not None:
+                        differ(name, f'first differing byte at offset {offset}')
+            else:
+                differ(name, 'neither a file nor a symlink')
+    for name in sorted(built.keys() - seen):
+        differ(name, 'only in the rebuild')
+    if equal:
+        print(f'check-repro: {len(seen)} archive members match the rebuild byte for byte')
+    return equal
 
 
 def files(root):
@@ -63,9 +118,12 @@ def compare(left, right):
             missing = a if path not in left_files else b
             print(f'{a} <> {b}: missing {missing}')
             equal = False
-        elif (offset := first_difference(a, b)) is not None:
-            print(f'{a} <> {b}: first differing byte at offset {offset}')
-            equal = False
+        else:
+            with a.open('rb') as x, b.open('rb') as y:
+                offset = first_difference(x, y)
+            if offset is not None:
+                print(f'{a} <> {b}: first differing byte at offset {offset}')
+                equal = False
     if equal:
         print(f'check-repro: {len(left_files)} files match byte for byte')
     return equal
@@ -104,53 +162,40 @@ def check_std_jobs(source, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='fresh directory for the outputs')
-    parser.add_argument('--num-threads', type=int, default=2, help='Buck2 execution threads per build')
-    parser.add_argument('--pgo', nargs='?', const=True, type=Path, metavar='PROFILE',
-                        help='build both compilers with one pinned profile (<sha256>.profdata); '
-                             'without PROFILE, train it once first')
-    parser.add_argument('--bolt', nargs='?', const=True, type=Path, metavar='FDATA',
-                        help='rewrite both compilers with BOLT from one pinned profile (<sha256>.fdata, '
-                             'trained on the --pgo PROFILE compiler); without FDATA, use the one bare --pgo trains')
+    parser.add_argument('--tag', help='release tag to rebuild')
+    parser.add_argument('--archive', type=Path, help="the tag's x86_64 Linux release archive "
+                        '(hirsel-<tag>-x86_64-unknown-linux-gnu.tar.gz), as published or as the candidate')
+    parser.add_argument('--pgo', type=Path, metavar='PROFILE', help="the release's <sha256>.profdata")
+    parser.add_argument('--bolt', type=Path, metavar='FDATA', help="the release's <sha256>.fdata")
+    parser.add_argument('--num-threads', type=int, default=2, help='Buck2 execution threads for the rebuild')
     parser.add_argument('--std-jobs', type=Path, metavar='PREFIX_OR_COMPILER',
                         help='only compare std stores using this installed bundle or build-tree compiler')
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or output.exists():
         parser.error('output must be a fresh directory outside the checkout')
+    if args.std_jobs is not None:
+        if args.tag or args.archive or args.pgo or args.bolt:
+            parser.error('--std-jobs takes only --output')
+        output.mkdir(parents=True)
+        return 0 if check_std_jobs(args.std_jobs.resolve(), output) else 1
+    if not (args.tag and args.archive and args.pgo and args.bolt):
+        parser.error('give --tag, --archive, --pgo and --bolt, or --std-jobs')
     if args.num_threads < 1:
         parser.error('--num-threads must be positive')
-    if args.bolt and not args.pgo:
-        parser.error('--bolt requires --pgo')
-    if args.bolt and (args.bolt is True) != (args.pgo is True):
-        parser.error('give --pgo PROFILE and --bolt FDATA together, or bare --pgo --bolt to train both')
+    archive = args.archive.resolve()
+    if archive.name != f'hirsel-{args.tag}-{STD_TARGET}.tar.gz':
+        parser.error(f'expected the archive hirsel-{args.tag}-{STD_TARGET}.tar.gz')
     output.mkdir(parents=True)
-    if args.std_jobs is not None:
-        return 0 if check_std_jobs(args.std_jobs.resolve(), output) else 1
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    left, right = output / 'first', output / 'second'
+    rebuilt = output / 'rebuilt'
     with tempfile.TemporaryDirectory(prefix='hirsel-repro-', dir=output) as scratch:
-        # The second checkout's path differs in length too, so an embedded path shows.
-        first, second = Path(scratch) / 'checkout', Path(scratch) / 'second-checkout'
-        profile = args.pgo.resolve() if isinstance(args.pgo, Path) else None
-        fdata = args.bolt.resolve() if isinstance(args.bolt, Path) else None
-        if args.pgo is True:
-            print(f'check-repro: training one PGO and one BOLT profile at {revision}', flush=True)
-            build(revision, first, args.num_threads, ['--train-profile', output / 'profile',
-                                                      '--work', Path(scratch) / 'profile-work'])
-            shutil.rmtree(Path(scratch) / 'profile-work')
-            (profile,) = (output / 'profile').glob('*.profdata')
-            if args.bolt:
-                (fdata,) = (output / 'profile').glob('*.fdata')
-        flags = ['--pgo', profile] * bool(profile) + ['--bolt', fdata] * bool(fdata)
-        print(f'check-repro: building {revision} twice {" ".join(map(str, flags)) or "without PGO"}', flush=True)
-        # A checkout's Buck2 state is about 18 GB; keep only the bundles.
-        build(revision, first, args.num_threads, ['--output', left, *flags])
-        shutil.rmtree(first)
-        build(revision, second, args.num_threads, ['--output', right, *flags])
-        shutil.rmtree(second)
-    equal = compare(left, right)
+        print(f'check-repro: rebuilding {args.tag} with {args.pgo.name} and {args.bolt.name}', flush=True)
+        # A checkout's Buck2 state is about 18 GB; keep only the bundle.
+        build(args.tag, Path(scratch) / 'checkout', args.num_threads,
+              ['--output', rebuilt, '--pgo', args.pgo.resolve(), '--bolt', args.bolt.resolve()])
+    equal = compare_archive(archive, rebuilt)
     with tempfile.TemporaryDirectory(prefix='hirsel-std-jobs-', dir=output) as scratch:
-        equal &= check_std_jobs(left, Path(scratch))
+        equal &= check_std_jobs(rebuilt, Path(scratch))
     return 0 if equal else 1
 
 

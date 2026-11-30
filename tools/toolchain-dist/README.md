@@ -90,8 +90,9 @@ host targets. `build-darwin` takes the Darwin runtime archives from `build-linux
 `--bolt` with those pinned profile hashes inside the same warmed container, runs
 the glibc and fresh-root gates, and publishes `<sha256>.profdata` and
 `<sha256>.fdata` beside the archive; `release-validate.yml` (`repro`) separately
-rebuilds from those published profiles in clean checkouts at different paths to
-verify bit-for-bit reproducibility. A `workflow_dispatch` run builds a
+downloads the published x86_64 Linux archive and those profiles, rebuilds the tag
+once in a fresh checkout and compares the rebuild with the archive bit for bit.
+`sign-release` requires that job for a stable tag; a prerelease is signed without it. A `workflow_dispatch` run builds a
 `v0.4.3-dispatch.<run id>` version above the retained upgrade baseline. It
 publishes only when dispatched on a `v*` tag with `publish`.
 
@@ -237,17 +238,16 @@ unpacks it into an empty read-only prefix and runs the fresh-machine sequence ab
 under `env -i` (PATH holding only the prefix, `/usr/bin` and `/bin`), then builds
 the relocation program on both backends and checks every program it built.
 
-On Rust toolchain or LLVM bumps, run
-`RELEASE_TAG=v0.0.0-local tools/toolchain-dist/check-repro --output /tmp/hirsel-repro` from the commit
-to qualify. It builds that commit without PGO (or with `--pgo` and `--bolt`,
-as a release is built) in two fresh local checkouts at different paths, with
-separate Buck2 state, and keeps both bundles in the output directory.
-`--pgo PROFILE [--bolt FDATA]` builds both from those pinned profiles; bare
-`--pgo [--bolt]` first trains both in the first checkout and keeps them under
-`OUTPUT/profile/`.
-It compares every file and reports the first differing byte offset in each
-changed file, starting at zero. It then builds the x86_64 release std with the
-first bundle at 1, 2 and 8 jobs and compares the three stores the same way:
+`tools/toolchain-dist/check-repro --tag TAG --archive hirsel-TAG-x86_64-unknown-linux-gnu.tar.gz
+--pgo <sha256>.profdata --bolt <sha256>.fdata --output DIR` rebuilds the tag in a
+fresh local checkout with separate Buck2 state, from the release's own pinned
+profiles, and keeps the bundle under `DIR/rebuilt`. It compares every archive
+member with the rebuild: paths, kinds, permission bits, link targets and bytes,
+reporting the first differing byte offset in each changed file, starting at zero.
+Two rebuilds that agree with each other say nothing about what ships, so the
+archive is always one side. Run it inside the release image, as the `repro` job does.
+It then builds the x86_64 release std with the rebuilt bundle at 1, 2 and 8 jobs
+and compares the three stores the same way:
 programs key their parts on the release std's bytes, so they must not depend on
 `HIRSEL_JOBS`.
 `check-repro --output DIR --std-jobs PREFIX` runs only that comparison, on
