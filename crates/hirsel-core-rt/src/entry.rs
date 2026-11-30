@@ -6,8 +6,8 @@ use crate::host_file;
 mod config;
 pub use config::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
-    PROCESS, RANDOM, SECRET, STDERR, STDIN, STDOUT, TASKS, hirsel_core_entry_grant,
-    hirsel_core_entry_grants_present,
+    PROCESS, RANDOM, SECRET, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
+    hirsel_core_entry_grant, hirsel_core_entry_grants_present,
 };
 #[path = "entry_launch.rs"]
 mod launch_options;
@@ -90,17 +90,6 @@ pub use crate::host_ops::hirsel_core_stream_is_terminal;
 /// this table only when main can receive Process.
 pub struct ProcessOperations {
     pub(crate) install: fn() -> io::Result<StopSignals>,
-}
-
-/// Starts an OS Net grant and receives a launcher-owned listener.
-pub struct SocketActivation {
-    pub(crate) receive: unsafe fn() -> io::Result<Option<OwnedFd>>,
-    pub(crate) rules: unsafe fn(&[hirsel_core_net::RuleView]) -> Option<crate::net::RulesStorage>,
-    pub(crate) unix_probe: fn() -> io::Result<()>,
-    pub(crate) unix_roots:
-        unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
-    pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
-    pub(crate) receive_launch: fn() -> io::Result<LaunchChannels>,
 }
 
 pub(crate) use startup::{BindRecord, Bindings};
@@ -315,14 +304,13 @@ impl OsProcess {
                 && !dry_run
                 && input.grant_mask & (1 << NET) != 0
             {
-                ((activation.receive)()?, (activation.operator)()?)
+                let received = ((activation.receive)()?, (activation.operator)()?);
+                // SAFETY: startup is single-threaded until the workers below start.
+                unsafe { (activation.ingress)() }?;
+                received
             } else {
                 (None, None)
             };
-            if !installing && !dry_run {
-                // SAFETY: startup is single-threaded until the workers below start.
-                unsafe { crate::host::ingress::bootstrap() }?;
-            }
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
                 .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_launch))

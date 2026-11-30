@@ -1,14 +1,28 @@
 //! The process launch ABI emitted by the native linker.
 use super::{
-    CompilerOperations, EnvOperations, ProcessOperations, Requirement, SecretOperations,
-    SocketActivation, hirsel_core_os_env_ops,
+    CompilerOperations, EnvOperations, LaunchChannels, ProcessOperations, Requirement,
+    SecretOperations, StartupError, hirsel_core_os_env_ops,
 };
 use crate::{
-    os::{DirectoryOperations, hirsel_core_os_directory_ops},
+    os::{DirectoryOperations, OsProvider, hirsel_core_os_directory_ops},
     os_net::hirsel_core_os_socket_activation,
     stop_signals::hirsel_core_os_process_ops,
 };
 use hirsel_rt_kernel::process::{Config, View};
+use std::{io, os::fd::OwnedFd};
+
+/// Starts an OS Net grant and receives a launcher-owned listener.
+pub struct SocketActivation {
+    pub(crate) receive: unsafe fn() -> io::Result<Option<OwnedFd>>,
+    pub(crate) rules: unsafe fn(&[hirsel_core_net::RuleView]) -> Option<crate::net::RulesStorage>,
+    pub(crate) unix_probe: fn() -> io::Result<()>,
+    pub(crate) unix_roots:
+        unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
+    pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
+    pub(crate) receive_launch: fn() -> io::Result<LaunchChannels>,
+    /// Answers the launcher's ingress challenge; its rights are Net sockets.
+    pub(crate) ingress: unsafe fn() -> io::Result<()>,
+}
 
 pub const DIR: u8 = 0;
 pub const NET: u8 = 1;

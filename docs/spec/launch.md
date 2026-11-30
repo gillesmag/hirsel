@@ -2550,7 +2550,9 @@ and 4), named by `HIRSEL_INGRESS=PPID:3:4`. Before any guest code runs, the runt
 checks the variable against its parent, checks that descriptor 3 is an unnamed
 connected Unix datagram socket whose peer is its parent under its own UID, reads one
 challenge naming its own PID with a fresh 16-byte receiver number, and answers it. A
-failed check ends the process. The launcher sends no right before that answer.
+failed check ends the process. The launcher sends no right before that answer. The
+rights are Net sockets, so only a live run of an image granted Net answers. Any other
+image leaves the challenge unanswered and receives no right.
 
 One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bit
 transfer number, with exactly two rights in this order: a duplicate of the group's
