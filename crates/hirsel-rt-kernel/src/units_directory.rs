@@ -430,13 +430,12 @@ impl Unit {
     /// the directory can see the header only after publish_unit installs it.
     pub(crate) fn unpublished() -> Self {
         Self {
-            id: std::sync::atomic::AtomicU32::new(NONE),
             #[cfg(feature = "testing")]
             observed_queue_ns: AtomicU64::new(0),
             #[cfg(feature = "testing")]
             observed_queue_cpu: AtomicU32::new(u32::MAX),
             extensions: OnceBox::new(),
-            state: AtomicU64::new(0),
+            state: AtomicU32::new(PARKED),
             inside: AtomicBool::new(false),
             #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
             observations: Default::default(),
@@ -456,17 +455,10 @@ fn publish_unit(
 ) {
     // Only the spawner can initialize the unpublished record. The chunk lock
     // publishes all of these fields before the first lookup or enqueue.
-    assert_eq!(
-        unit.id.swap(key.slot(), Ordering::Relaxed),
-        NONE,
-        "Unit published twice"
-    );
+    unit.port().publish_key(key);
     unit.execution
         .store(ptr::from_ref(execution).cast_mut(), Ordering::Relaxed);
-    unit.state.store(
-        u64::from(key.generation()) << 32 | QUEUED,
-        Ordering::Relaxed,
-    );
+    unit.state.store(QUEUED, Ordering::Relaxed);
     unit.dispatch.set(dispatch);
     if xstats_enabled() {
         // SAFETY: this fresh Unit is unpublished.

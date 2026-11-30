@@ -109,6 +109,17 @@ impl<H: Send + Sync + 'static> PortOwner<H> {
     pub fn port(&self) -> PortRef {
         self.port.clone()
     }
+
+    /// # Safety
+    /// `record` is the header record of a live allocation of this type.
+    pub unsafe fn port_of(record: &H) -> &Port {
+        // SAFETY: the port is the offset-zero prefix of the record's header.
+        unsafe {
+            &*std::ptr::from_ref(record)
+                .byte_sub(std::mem::offset_of!(Header<H>, record))
+                .cast::<Port>()
+        }
+    }
     pub(super) fn into_port(self) -> PortRef {
         self.port
     }

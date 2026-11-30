@@ -110,6 +110,13 @@ impl SchedulerWake {
         self.bound.store(kind, Ordering::Release);
     }
 
+    /// The pool key of the allocation behind this port, written once before
+    /// its directory entry makes the port reachable.
+    pub(crate) fn publish_key(&self, unit: crate::unit::UnitKey) {
+        let unpublished = self.unit.swap(unit.0, Ordering::Relaxed);
+        debug_assert_eq!(unpublished, crate::unit::UnitKey::NONE.0);
+    }
+
     pub(crate) fn bind_direct(&self, unit: crate::unit::UnitKey) {
         self.bind(DIRECT, unit, None);
     }

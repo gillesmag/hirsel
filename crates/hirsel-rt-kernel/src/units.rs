@@ -141,11 +141,11 @@ const CONNECTION_SPINS: u64 = 16;
 const SLICE_NS: u64 = 500_000;
 const POLL_EVERY_NS: u64 = 100_000;
 
-pub const PARKED: u64 = 0;
-const QUEUED: u64 = 1;
-const RUNNING: u64 = 2;
-const NOTIFIED: u64 = 3;
-const DONE: u64 = 4;
+pub const PARKED: u32 = 0;
+const QUEUED: u32 = 1;
+const RUNNING: u32 = 2;
+const NOTIFIED: u32 = 3;
+const DONE: u32 = 4;
 
 #[derive(Clone, Copy)]
 enum After {
@@ -206,14 +206,13 @@ impl Default for UnitExtensions {
 }
 
 pub struct Unit {
-    pub id: std::sync::atomic::AtomicU32,
     #[cfg(feature = "testing")]
     observed_queue_ns: AtomicU64,
     #[cfg(feature = "testing")]
     observed_queue_cpu: AtomicU32,
     extensions: OnceBox<UnitExtensions>,
-    /// High word identifies the occupant. Wake claims both words with one CAS.
-    state: AtomicU64,
+    /// The scheduling phase. The port ahead of this record names the occupant.
+    state: AtomicU32,
     inside: AtomicBool,
     #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
@@ -483,7 +482,7 @@ impl Unit {
     #[cfg(feature = "unit-check")]
     fn checked_status(&self) -> (&'static str, bool) {
         let phase = ["PARKED", "QUEUED", "RUNNING", "NOTIFIED", "DONE"]
-            .get(self.state.raw() as u32 as usize)
+            .get(self.state.raw() as usize)
             .copied()
             .unwrap_or("?");
         (
@@ -492,16 +491,18 @@ impl Unit {
         )
     }
     #[cfg(feature = "unit-check")]
-    pub fn phase(&self) -> u64 {
-        self.state.load(Ordering::Acquire) & u64::from(u32::MAX)
+    pub fn phase(&self) -> u32 {
+        self.state.load(Ordering::Acquire)
     }
 
     pub fn id(&self) -> u32 {
-        self.id.load(Ordering::Relaxed)
+        self.key().slot()
     }
 
+    /// Assigned once, before the directory or a publisher can reach the record.
     fn key(&self) -> UnitKey {
-        UnitKey::new(self.id(), (self.state.load(Ordering::Acquire) >> 32) as u32)
+        // SAFETY: every Unit is the header record of its port allocation.
+        unsafe { UnitPin::port_of(self) }.key()
     }
 }
 
@@ -521,13 +522,9 @@ pub(crate) fn spin_connection(key: UnitKey, mut ready: impl FnMut() -> bool) -> 
     let Some(peer) = unit_ref(key.slot()) else {
         return false;
     };
-    let generation = u64::from(key.generation()) << 32;
-    let running = || {
-        let word = peer.state.load(Ordering::Relaxed);
-        word == generation | RUNNING || word == generation | NOTIFIED
-    };
+    let running = || matches!(peer.state.load(Ordering::Relaxed), RUNNING | NOTIFIED);
     let p = pool();
-    if p.w == 1 || !running() || ptr::eq(&*peer, cur()) {
+    if p.w == 1 || peer.key() != key || !running() || ptr::eq(&*peer, cur()) {
         return false;
     }
     let ix = worker_ix();
@@ -600,30 +597,29 @@ fn requeue_detached() {
 }
 
 /// Publish readiness to the next entry. Only a parked unit needs a queue item.
-fn mark_ready(u: &Unit, key: UnitKey) -> bool {
-    let generation = u64::from(key.generation()) << 32;
+fn mark_ready(u: &Unit) -> bool {
     u.state
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
-            match word ^ generation {
-                PARKED => Some(generation | QUEUED),
-                RUNNING => Some(generation | NOTIFIED),
-                QUEUED | NOTIFIED => Some(word),
-                _ => None,
-            }
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |phase| match phase {
+            PARKED => Some(QUEUED),
+            RUNNING => Some(NOTIFIED),
+            QUEUED | NOTIFIED => Some(phase),
+            _ => None,
         })
-        == Ok(generation | PARKED)
+        == Ok(PARKED)
 }
 
 // The caller holds the current occupant live, e.g. under timer or directory custody.
 pub fn wake(u: &Unit) {
-    if mark_ready(u, u.key()) {
+    if mark_ready(u) {
         enqueue(pool(), u);
     }
 }
 
 fn wake_unit(key: UnitKey) {
+    // A reused slot holds a later generation, which a stale key must not wake.
     if let Some(u) = unit_ref(key.slot())
-        && mark_ready(&u, key)
+        && u.key() == key
+        && mark_ready(&u)
     {
         enqueue(pool(), &u);
     }
@@ -770,16 +766,9 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         let entry_ns = if observe::enabled() { now() } else { 0 };
 
         // Acquire readiness published while this entry was already queued.
-        let key = u.key();
-        let generation = u64::from(key.generation()) << 32;
-        let _prior = u.state.swap(generation | RUNNING, Ordering::SeqCst);
+        let _prior = u.state.swap(RUNNING, Ordering::SeqCst);
         #[cfg(feature = "unit-check")]
-        assert_eq!(
-            _prior,
-            generation | QUEUED,
-            "unit {} dequeued twice",
-            u.id()
-        );
+        assert_eq!(_prior, QUEUED, "unit {} dequeued twice", u.id());
         // Law 1: never two workers inside one unit.
         if u.inside.swap(true, Ordering::Acquire) {
             eprintln!("untied: law 1 violated: unit {} entered twice", u.id());
@@ -797,7 +786,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         }
         // Any park this entry ends is over: its deadline no longer applies.
         clear_timer(p, u);
-        crate::unit::bind(up.0.cast_mut().cast(), key);
+        crate::unit::bind(up.0.cast_mut().cast(), u.key());
         // The worker's host stack does not move threads.
         let stop_fd = u
             .extensions
@@ -851,7 +840,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     // foreign publisher still pins the retired inbox.
                     drop(std::mem::take(&mut *ext.local.get()));
                 }
-                u.state.store(generation | DONE, Ordering::SeqCst);
+                u.state.store(DONE, Ordering::SeqCst);
                 if p.units.retire(up) {
                     host_calls::stop_pool(p);
                 }
@@ -859,7 +848,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             After::Yield => {
                 #[cfg(feature = "testing")]
                 observe::queued(u);
-                u.state.swap(generation | QUEUED, Ordering::SeqCst);
+                u.state.swap(QUEUED, Ordering::SeqCst);
                 p.work.push(None, up);
             }
             After::Wait(deadline) | After::Vacate(deadline) => {
@@ -867,19 +856,14 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     add_timer(p, ix, at, u);
                 }
                 if u.state
-                    .compare_exchange(
-                        generation | RUNNING,
-                        generation | PARKED,
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    )
+                    .compare_exchange(RUNNING, PARKED, Ordering::AcqRel, Ordering::Acquire)
                     .is_err()
                 {
                     // Woken while it ran: run it again.
                     bump_host(S_NOTIFIED_REQUEUE);
                     #[cfg(feature = "testing")]
                     observe::queued(u);
-                    u.state.swap(generation | QUEUED, Ordering::SeqCst);
+                    u.state.swap(QUEUED, Ordering::SeqCst);
                     p.work.push(Some(ix), up);
                 }
             }

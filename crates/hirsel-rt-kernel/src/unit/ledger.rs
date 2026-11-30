@@ -365,13 +365,18 @@ impl Port {
         self.wake.bind_direct(unit);
     }
 
-    fn receiver(&self) -> crate::unit::UnitKey {
+    /// The pool Unit a publish wakes. A pooled record's port carries its own key.
+    pub fn key(&self) -> crate::unit::UnitKey {
         self.wake.unit_key()
+    }
+
+    pub fn publish_key(&self, unit: crate::unit::UnitKey) {
+        self.wake.publish_key(unit);
     }
 
     pub fn spin_before_park(&self, settling_on: Option<&Self>) -> bool {
         let peer = match settling_on {
-            Some(port) => port.receiver(),
+            Some(port) => port.key(),
             None => crate::unit::UnitKey(self.last_waker.load(Ordering::Acquire)),
         };
         // A language wait normally leaves the port armed. Disarm only when
