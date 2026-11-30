@@ -216,9 +216,6 @@ pub struct Unit {
     inside: AtomicBool,
     #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
-    /// The execution this unit runs for: its entry, its base configuration
-    /// and the record a stop of it is written to (PACK-13).
-    execution: AtomicPtr<crate::run_stop::Execution>,
     dispatch: DispatchSlot,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
@@ -259,8 +256,21 @@ impl Unit {
 
     // Only the worker running this Unit borrows its owner. A pool launch joins
     // its workers before dropping its executions, and retirement clears the slot.
+    /// The execution this Unit runs for: its entry, its base configuration
+    /// and the record a stop of it is written to (PACK-13). Every Unit on
+    /// the port's view runs for the same one.
     fn execution(&self) -> &crate::run_stop::Execution {
-        unsafe { &*self.execution.load(Ordering::Acquire) }
+        // SAFETY: every Unit is the header record of its port allocation.
+        let view = unsafe { UnitPin::port_of(self) }.run_view();
+        let execution = view.expect("published Unit").execution();
+        unsafe { &*ptr::with_exposed_provenance(execution) }
+    }
+
+    fn view(&self) -> Arc<crate::readiness::quiescence::RunView> {
+        // SAFETY: as in execution.
+        unsafe { UnitPin::port_of(self) }
+            .run()
+            .expect("published Unit")
     }
 }
 pub fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {

@@ -105,8 +105,15 @@ impl SchedulerWake {
                 Some(posted::ProviderQueue::for_thread());
         }
         self.unit.store(unit.0, Ordering::Relaxed);
-        let run = run.map_or(std::ptr::null(), Arc::into_raw);
-        self.run.store(run.cast_mut(), Ordering::Relaxed);
+        if self.run.load(Ordering::Relaxed).is_null() {
+            let run = run.map_or(std::ptr::null(), Arc::into_raw);
+            self.run.store(run.cast_mut(), Ordering::Relaxed);
+        } else {
+            // A pooled record published its view with its key.
+            debug_assert!(
+                run.is_some_and(|run| std::ptr::eq(&*run, self.run.load(Ordering::Relaxed)))
+            );
+        }
         self.bound.store(kind, Ordering::Release);
     }
 
@@ -115,6 +122,14 @@ impl SchedulerWake {
     pub(crate) fn publish_key(&self, unit: crate::unit::UnitKey) {
         let unpublished = self.unit.swap(unit.0, Ordering::Relaxed);
         debug_assert_eq!(unpublished, crate::unit::UnitKey::NONE.0);
+    }
+
+    /// The view a pooled record runs in, published with its key.
+    pub(crate) fn publish_run(&self, run: Arc<RunView>) {
+        let unpublished = self
+            .run
+            .swap(Arc::into_raw(run).cast_mut(), Ordering::Relaxed);
+        debug_assert!(unpublished.is_null());
     }
 
     pub(crate) fn bind_direct(&self, unit: crate::unit::UnitKey) {

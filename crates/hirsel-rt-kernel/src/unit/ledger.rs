@@ -370,8 +370,22 @@ impl Port {
         self.wake.unit_key()
     }
 
-    pub fn publish_key(&self, unit: crate::unit::UnitKey) {
+    /// Before the directory publishes a pooled record: its key and its view.
+    pub fn publish_unit(
+        &self,
+        unit: crate::unit::UnitKey,
+        run: std::sync::Arc<crate::readiness::quiescence::RunView>,
+    ) {
         self.wake.publish_key(unit);
+        self.wake.publish_run(run);
+    }
+
+    pub fn run_view(&self) -> Option<&crate::readiness::quiescence::RunView> {
+        self.wake.run_view()
+    }
+
+    pub fn run(&self) -> Option<std::sync::Arc<crate::readiness::quiescence::RunView>> {
+        self.wake.run()
     }
 
     pub fn spin_before_park(&self, settling_on: Option<&Self>) -> bool {

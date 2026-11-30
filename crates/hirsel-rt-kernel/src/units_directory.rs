@@ -1,5 +1,6 @@
 //! Unit identity publication and reuse. Records outlive their registrations.
 use super::*;
+use crate::readiness::quiescence::RunView;
 
 const CHUNK: usize = 256;
 const CHUNKS_PER_GROUP: usize = 256;
@@ -163,7 +164,7 @@ impl UnitDirectory {
             .cast_mut();
         for id in 0..claims.next {
             if let Some(unit) = self.get(id)
-                && unit.execution.load(Ordering::Acquire) == owner
+                && ptr::eq(unit.execution(), owner)
             {
                 wake(&unit);
             }
@@ -175,10 +176,7 @@ impl UnitDirectory {
     pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
         let mut claims = self.claims.lock().unwrap();
         // SAFETY: retirement owns this live record until it publishes the spare.
-        let execution = unsafe { &*up.0 }
-            .execution
-            .swap(ptr::null_mut(), Ordering::AcqRel);
-        let key = execution.addr();
+        let key = ptr::from_ref(unsafe { &*up.0 }.execution()).addr();
         let last = claims.hosted.get_mut(&key).is_some_and(|owner| {
             owner.units -= 1;
             owner.units == 0
@@ -320,7 +318,8 @@ pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
     }
     let p = pool();
     // SAFETY: the caller is the running Unit until it yields.
-    let execution = unsafe { &*cur() }.execution();
+    let spawner = unsafe { &*cur() };
+    let execution = spawner.execution();
     let claim = {
         let mut claims = p.units.claims.lock().unwrap();
         if LIVE.load(Ordering::SeqCst) == 0 {
@@ -343,7 +342,7 @@ pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
             }
         }
     };
-    publish_job(p, claim, execution, job);
+    publish_job(p, claim, execution, job, || spawner.view());
     Ok(())
 }
 
@@ -377,16 +376,24 @@ pub fn admit_root(
         );
         claim
     };
-    publish_job(p, claim, &execution, job);
+    publish_job(p, claim, &execution, job, RunView::new);
     Ok(())
 }
 
-fn publish_job(p: &'static Pool, key: UnitKey, execution: &crate::run_stop::Execution, job: Job) {
-    let record = match &job {
-        Job::Helper(helper) => helper.directory_record(),
-        _ => UnitPin::dormant(Unit::unpublished()),
+/// A language helper runs in the view its spawner made it a member of. Any
+/// other job takes `beside`.
+fn publish_job(
+    p: &'static Pool,
+    key: UnitKey,
+    execution: &crate::run_stop::Execution,
+    job: Job,
+    beside: impl FnOnce() -> Arc<RunView>,
+) {
+    let (record, view) = match &job {
+        Job::Helper(helper) => (helper.directory_record(), helper.launch_view()),
+        _ => (UnitPin::dormant(Unit::unpublished()), beside()),
     };
-    publish_unit(p, record, key, execution, Dispatch::Job(job));
+    publish_unit(p, record, key, view, execution, Dispatch::Job(job));
 }
 
 pub fn spawn_language_job(job: Job) {
@@ -420,6 +427,7 @@ pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
         pool(),
         UnitPin::dormant(Unit::unpublished()),
         UnitKey::new(id, 0),
+        RunView::new(),
         execution,
         Dispatch::Root,
     );
@@ -439,7 +447,6 @@ impl Unit {
             inside: AtomicBool::new(false),
             #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
             observations: Default::default(),
-            execution: AtomicPtr::new(ptr::null_mut()),
             dispatch: DispatchSlot::default(),
             sanitizer: hirsel_stack::sanitizer::FiberState::new(),
         }
@@ -450,14 +457,14 @@ fn publish_unit(
     p: &'static Pool,
     unit: UnitPin,
     key: UnitKey,
+    view: Arc<RunView>,
     execution: &crate::run_stop::Execution,
     dispatch: Dispatch,
 ) {
     // Only the spawner can initialize the unpublished record. The chunk lock
     // publishes all of these fields before the first lookup or enqueue.
-    unit.port().publish_key(key);
-    unit.execution
-        .store(ptr::from_ref(execution).cast_mut(), Ordering::Relaxed);
+    view.adopt(ptr::from_ref(execution).expose_provenance());
+    unit.port().publish_unit(key, view);
     unit.state.store(QUEUED, Ordering::Relaxed);
     unit.dispatch.set(dispatch);
     if xstats_enabled() {

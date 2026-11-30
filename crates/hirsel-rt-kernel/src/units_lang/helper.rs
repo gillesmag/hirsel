@@ -260,6 +260,13 @@ impl HelperJob {
         };
         record.0.header().clone()
     }
+    /// The view the spawner made this unstarted helper a member of.
+    pub(crate) fn launch_view(&self) -> Arc<crate::readiness::quiescence::RunView> {
+        match self {
+            Self::Launch(launch) => launch.member.view(),
+            Self::Running(_) => unreachable!("published helper"),
+        }
+    }
     pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
         if crate::units::on_unit() {
             let stock = &crate::run_stop::current_execution().unwrap().helper_heaps;

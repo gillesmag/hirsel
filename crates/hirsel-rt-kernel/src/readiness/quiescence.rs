@@ -28,6 +28,8 @@ pub struct RunView {
     conn: AtomicUsize,
     /// One decision at a time; its readies are pushed before the next.
     deciding: Mutex<()>,
+    /// The address of the pool execution every Unit on this view runs for.
+    execution: AtomicUsize,
 }
 
 /// A member's state, on its `Readies`.
@@ -50,7 +52,21 @@ impl RunView {
             active: AtomicUsize::new(0),
             conn: AtomicUsize::new(0),
             deciding: Mutex::new(()),
+            execution: AtomicUsize::new(0),
         })
+    }
+
+    /// A pool Unit joins this view. A helper inherits both its spawner's
+    /// view and its execution, so all members name the same one.
+    pub fn adopt(&self, execution: usize) {
+        let previous = self
+            .execution
+            .swap(execution, std::sync::atomic::Ordering::Relaxed);
+        debug_assert!(previous == 0 || previous == execution);
+    }
+
+    pub fn execution(&self) -> usize {
+        self.execution.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn tag(&self) -> usize {
