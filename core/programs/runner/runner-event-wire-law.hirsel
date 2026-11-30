@@ -346,8 +346,52 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
         outcomes: take outcomes, exact: true)
 }
 
+fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
+    let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
+    config.socket.max_frame = 262144u64
+    let mut service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock,
+        tasks, config, string.new())
+    let reg = result.unwrap(placed(code.describe(subs_place), 1048576u64))
+    let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
+    let (to_pub, _inbox) = publisher_channel(1u64, RowsOnly)
+    let mut work = wire_work()
+    let _ = result.unwrap(wire_step(mut service.context, mut work, WAttach(V4(0x7f000001u32),
+        take owner, take to_pub)))
+    wire_law_open(mut service.context, law_caller(1u64))
+    wire_know(mut service.context, reg, query_key(code.describe(q1)))
+    let mut reply_max = REPLY_CEILING
+    while reply_max >= MIN_REPLY_MAX {
+        service.context.session_reply_max = reply_max
+        let sub: u32 = int.narrow(REPLY_CEILING - reply_max)
+        let plan = wire_service_allocate(mut service.context, reg, ValidateSubscribe(sub, 0u32,
+            no_arg(), None)) ?=> |_| string.from("Subscribe closed the session during admission")
+        // The frame leaves 262120 bytes after its envelope. Each of five
+        // outcome rows reserves reply_max + 48 bytes. An empty Complete is 16 bytes.
+        let available = 262120u64 - 5u64 * (reply_max + 48u64)
+        if available < 16u64 {
+            let _ = wire_step(mut service.context, mut work, WPrepared(box.new(
+                take plan))) ?=> |_| string.from(
+                "Subscribe closed the session instead of sending Ended")
+            if let Some(Ended(id, Refused(Budget(Room(requested: 16u64,
+                available: have))))) = transport_receive(mut service.context, mut work) {
+                if id != sub || have != available {
+                    return Error("Subscribe refusal reported the wrong id or available bytes")
+                }
+            } else {
+                return Error("Subscribe without room for an empty Complete needs a Room refusal")
+            }
+        } else if let PlannedSubscribe(..) = plan {} else {
+            return Error("Subscribe with room for an empty Complete was refused")
+        }
+        reply_max -= 1u64
+    }
+    Ok(())
+}
+
 @test
 fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
+    reply_ceiling_subscribe(clock, random, tasks)?
     let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let mut service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock,
         tasks, wire_defaults(1048576u64, std.http_origin.native_origin()), string.new())

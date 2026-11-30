@@ -94,7 +94,7 @@ fn pack_delta(changed: bool, value: Bytes, projected: List[Row], events: List[Or
 }
 
 fn complete_group(limit: u64, value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capacity] {
-    let available = int.saturating_sub(limit, 40u64)
+    let available = int.saturating_sub(limit, BATCH_HEADER_BYTES + COMPLETE_HEADER_BYTES)
     let requested = slot_payload_size(list.len(value), projected)
     if requested > available {
         return Error(Capacity(requested: requested, available: available))

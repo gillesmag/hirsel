@@ -25,8 +25,8 @@ fn owner_subscription_hold(mut held_quota: Option[SubscriptionRoom], config: Wir
     if let None = held_quota {
         let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(config) +
             config.n_granted)
-        match subscription_room(limit, config.max_subs, config.budget, int.saturating_sub(
-            config.socket.max_frame, done_frame_reserve(maximum))) {
+        match subscription_room(limit, config.max_subs, config.budget,
+            wire_subscription_frame_limit(config, maximum)) {
             Ok(take quota) => {
                 held_quota = Some(take quota)
             },
@@ -105,6 +105,11 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         return Error(1002u16)
     }
     s.next_sub = fresh + 1u64
+    let available = wire_group_allowance(s.config, s.session_reply_max)
+    if available < COMPLETE_HEADER_BYTES {
+        return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: COMPLETE_HEADER_BYTES,
+            available: available)))))
+    }
     if let Some(_) = resume {
         return Ok(ResumeReset)
     }

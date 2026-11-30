@@ -44,6 +44,8 @@ const WIRE_FRAME_MAX: u64 = 262144u64
 
 const BATCH_HEADER_BYTES: u64 = 24u64
 
+const COMPLETE_HEADER_BYTES: u64 = 16u64
+
 pub const WIRE_FRAME_FLOOR: u64 = WIRE_OWNER_INBOX * (DEFAULT_REPLY_MAX + REFUSAL_ROW_BYTES) +
     BATCH_HEADER_BYTES
 
@@ -241,7 +243,8 @@ fn unpack_group(packed: OwedGroup) -> Group {
 
 fn wire_group_size(group: Group) -> u64 {
     match group {
-        Complete(_, value, rows) => 16u64 + slot_payload_size(list.len(value), rows),
+        Complete(_, value, rows) => COMPLETE_HEADER_BYTES + slot_payload_size(list.len(value),
+            rows),
         Delta(_, value, rows, events) => {
             let mut size = 20u64 + slot_payload_size(wire_optional_bytes(value), rows)
             for occurrence in events {

@@ -6,6 +6,14 @@ fn done_frame_reserve(maximum: u64) -> u64 {
     WIRE_OWNER_INBOX * (maximum + REFUSAL_ROW_BYTES)
 }
 
+fn wire_subscription_frame_limit(config: WireConfig, maximum: u64) -> u64 {
+    int.saturating_sub(config.socket.max_frame, done_frame_reserve(maximum))
+}
+
+fn wire_group_allowance(config: WireConfig, maximum: u64) -> u64 {
+    int.saturating_sub(wire_subscription_frame_limit(config, maximum), BATCH_HEADER_BYTES)
+}
+
 pub const CALLS_MAX: u32 = 256u32
 
 pub type WindowWant: codec + shareable + send {
