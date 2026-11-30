@@ -154,6 +154,9 @@ pub struct CheckProduct {
     pub(crate) library: Option<Arc<hirsel_core_front::Library>>,
     native_entry: Option<native::EntryBinding>,
     test_entries: BTreeMap<DefPath, Result<native::EntryDecl, String>>,
+    /// Every tripwire of the checked program's own functions, lowered or not
+    /// (`hirsel_core_front::Program::tripwires`).
+    pub tripwires: Arc<hirsel_core_ir::law::Tripwires>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<ExportSelection, PackExportDecl>,
     serving_selection: Option<crate::program_exports::PlaceSelection>,

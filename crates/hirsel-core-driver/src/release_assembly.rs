@@ -324,6 +324,7 @@ fn object<'m>(
                 key,
                 instance,
                 &mut glue,
+                None,
             )
             .map_err(|message| NativeStop::Emit {
                 definition: instance.definition.clone(),

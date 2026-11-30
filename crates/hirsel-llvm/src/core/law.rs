@@ -59,6 +59,36 @@ impl FunctionEmitter<'_> {
         }
     }
 
+    /// What a build observes of the branch that ends `block`, before it.
+    pub(super) fn observe_branch(&mut self, block: usize, condition: &Value) {
+        self.law_reach(block, condition);
+        self.set_branch_flag(block, condition);
+    }
+
+    /// Count an evaluation of the tripwire that ends `block`, before its
+    /// branch. The site's index is the word the entry unit links.
+    fn law_reach(&mut self, block: usize, condition: &Value) {
+        let Some(reach) = hirsel_core_ir::law::reach(self.module, self.body, block) else {
+            return;
+        };
+        self.items.global(Global {
+            name: reach.symbol.clone().into(),
+            linkage: Linkage::External,
+            constant: true,
+            externally_initialized: false,
+            ty: Type::I64,
+            init: None,
+            align: 8,
+            absolute_symbol: false,
+            section: None,
+        });
+        let site = self.load(&Type::I64, &Value::global(reach.symbol), 8);
+        self.runtime_void(
+            hirsel_core_law_reach,
+            &[arg(Type::I64, site), arg(Type::I8, condition.clone())],
+        );
+    }
+
     pub(super) fn law_leave(&mut self, returned: bool) {
         if let Some(law) = self.law.take() {
             if law.callee.is_some() {

@@ -59,6 +59,7 @@ fn bind_entries(
         .transpose()?
         .flatten();
     result.native_entry = entry.map(|e| crate::native::bind_entry(p, e));
+    result.tripwires = Arc::new(p.tripwires());
     for f in p.fns.base_len()..p.fns.len() {
         if p.fns[f].is_test {
             let path = p.fns[f].path.clone();

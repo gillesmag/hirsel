@@ -104,18 +104,7 @@ pub fn selection(hash: ContentHash) -> String {
     hash.to_string()
 }
 pub(crate) use options::environment;
-use options::{emit_bound, emit_unit};
-/// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
-/// fields in order.
-fn environment_key(
-    domain: &str,
-    environment: &[u8],
-    rest: &impl Serialize,
-) -> io::Result<ContentHash> {
-    let mut bytes = environment.to_vec();
-    bytes.extend(encode(rest)?);
-    Ok(ContentHash::of_parts(domain, [&bytes[..]]))
-}
+use options::{emit_bound, emit_unit, environment_key};
 /// A build's native inputs: its toolchain and link recipe, and for a
 /// Cranelift development build the instance records its walk reads.
 pub(crate) struct NativeInputs {
@@ -375,6 +364,7 @@ impl CheckProduct {
                     object_key,
                     instance,
                     &mut glue,
+                    self.reach(options),
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: instance.definition.clone(),
@@ -493,6 +483,7 @@ impl CheckProduct {
                     object_key,
                     instance,
                     &mut glue,
+                    self.reach(options),
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: instance.definition.clone(),
@@ -730,6 +721,7 @@ impl CheckProduct {
         )?
         .with_place(self.reaches_place(instances), options)?
         .with_store_teardown(options.store_teardown, instances.iter())
+        .with_reach(self.reach(options).map(|sites| &**sites))
         .with_foreign(foreign_modules.values(), Some(&link_archives));
         let module_exports: Vec<&crate::PackExportDecl> =
             if options.output_kind == OutputKind::Module {

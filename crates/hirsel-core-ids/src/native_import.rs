@@ -167,6 +167,7 @@ macro_rules! native_imports {
             hirsel_core_launch_target Launch,
             hirsel_core_launch_word Launch,
             hirsel_core_law_observe Launch,
+            hirsel_core_law_reach Launch,
             hirsel_core_law_witness Launch,
             hirsel_core_lifecycle_session Provider Runner,
             hirsel_core_limit_enter Metered,

@@ -334,6 +334,7 @@ pub(super) fn emit_unit(
         object_key,
         instance,
         cache,
+        None,
     )
 }
 
@@ -344,11 +345,13 @@ pub(super) fn emit_bound(
     object_key: ContentHash,
     instance: &Identity,
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
+    reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     let _timing = crate::meter::law_report::span("codegen");
     // The compiler identity in the cache key covers slot sharing and verification.
     let mut shared = module.clone();
     shared.law_observation = options.recording;
+    shared.law_reach = reach.cloned();
     shared.store_teardown = options.store_teardown;
     shared.track_pack_owners = options.output_kind != OutputKind::Executable;
     shared.pack_module = options.output_kind == OutputKind::Module;
@@ -392,5 +395,30 @@ pub(super) fn emit_bound(
                 hirsel_llvm_lazy::core::finish_native_object(bytes, alias, true, coverage)
             })
         }
+    }
+}
+
+/// `domain` over the encoded `(environment, rest)`: a tuple encodes as its
+/// fields in order.
+pub(super) fn environment_key(
+    domain: &str,
+    environment: &[u8],
+    rest: &impl Serialize,
+) -> io::Result<ContentHash> {
+    let mut bytes = environment.to_vec();
+    bytes.extend(encode(rest)?);
+    Ok(ContentHash::of_parts(domain, [&bytes[..]]))
+}
+
+impl CheckProduct {
+    /// The tripwires an observed executable of development units reports
+    /// reach for: its units call the reach hook and its entry unit links
+    /// their site words. No other build has either half.
+    pub(super) fn reach(
+        &self,
+        options: &NativeOptions,
+    ) -> Option<&Arc<hirsel_core_ir::law::Tripwires>> {
+        (options.recording && options.output_kind == OutputKind::Executable)
+            .then_some(&self.tripwires)
     }
 }

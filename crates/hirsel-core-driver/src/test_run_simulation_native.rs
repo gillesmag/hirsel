@@ -305,3 +305,5 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
         serde_json::from_slice(&std::fs::read(&entries[0]).unwrap()).unwrap();
     assert_eq!(current["version"], 2);
 }
+
+include!("test_run_reach_native.rs");

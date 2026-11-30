@@ -2189,7 +2189,7 @@ impl FunctionEmitter<'_> {
             }
             Terminator::Branch { condition, yes, no } => {
                 let c = self.numeric(condition);
-                self.set_branch_flag(block, &c);
+                self.observe_branch(block, &c);
                 let y = self.edge_label(yes);
                 let n = self.edge_label(no);
                 // An edge into a block that makes a cold call is unlikely.

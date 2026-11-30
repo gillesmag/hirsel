@@ -51,6 +51,7 @@ impl CheckProduct {
             library: None,
             native_entry: None,
             test_entries: BTreeMap::new(),
+            tripwires: Default::default(),
             pack_exports: BTreeMap::new(),
             pack_schema: None,
             serving_selection: None,

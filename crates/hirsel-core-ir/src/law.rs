@@ -325,3 +325,152 @@ fn conformance_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Ve
     ));
     words
 }
+
+/// A tripwire kind (`docs/laws.md`, "Tripwire reach"). Each kind numbers its
+/// sites separately within a definition. A limited loop (`#loop<N>`) joins as
+/// a kind of its own when the language has the form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum Tripwire {
+    /// A direct call of core's `assert`.
+    Assert,
+}
+
+impl Tripwire {
+    /// The kind's word in a site key.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Assert => "assert",
+        }
+    }
+}
+
+/// One tripwire of a checked definition: its kind and the byte range, relative
+/// to the start of its item, of the source that wrote it. An `assert` site is
+/// the call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct TripwireSite {
+    pub kind: Tripwire,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The tripwires of a build's checked definitions, by definition and then in
+/// source order. The front's enumerator makes it from checked source, so a
+/// definition that is never lowered is here. A reach hook exists only for a
+/// site of this value ([`reach`]) and takes its number from it at link time
+/// ([`Self::symbols`]), so the report and the hook cannot number a site
+/// differently.
+///
+/// **Dense index.** A site's index is its row among every site here: the
+/// definitions in path order, each definition's sites in source order with the
+/// kinds interleaved. [`Self::keys`] gives every site's key in index order.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct Tripwires(std::collections::BTreeMap<DefPath, Vec<TripwireSite>>);
+
+impl Tripwires {
+    /// Add sites of a definition. Bodies that share a definition path share
+    /// its numbering, in source order.
+    pub fn define(&mut self, definition: DefPath, sites: Vec<TripwireSite>) {
+        if !sites.is_empty() {
+            let row = self.0.entry(definition).or_default();
+            row.extend(sites);
+            row.sort_by_key(|site| site.start);
+        }
+    }
+
+    /// The number of sites, which is one past the last dense index.
+    pub fn len(&self) -> usize {
+        self.0.values().map(Vec::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every site's key, `PATH#KINDN`, in dense index order: `N` numbers the
+    /// sites of that kind in the definition, from 1, in source order.
+    pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.iter().flat_map(|(definition, sites)| {
+            sites.iter().enumerate().map(move |(row, site)| {
+                let ordinal = sites[..=row]
+                    .iter()
+                    .filter(|earlier| earlier.kind == site.kind)
+                    .count();
+                format!("{definition}#{}{ordinal}", site.kind.word())
+            })
+        })
+    }
+
+    /// Every site's link symbol ([`reach_symbol`]), in dense index order. The
+    /// entry unit of an observed build defines each as a `u64` holding the
+    /// site's index.
+    pub fn symbols(&self) -> impl Iterator<Item = String> + '_ {
+        self.0.iter().flat_map(|(definition, sites)| {
+            sites
+                .iter()
+                .map(move |site| reach_symbol(definition, site.start))
+        })
+    }
+
+    fn has(&self, definition: &DefPath, kind: Tripwire, start: u32, end: u32) -> bool {
+        self.0.get(definition).is_some_and(|sites| {
+            sites
+                .iter()
+                .any(|site| site.kind == kind && site.start == start && site.end == end)
+        })
+    }
+}
+
+/// The data symbol that holds the dense index of the tripwire at `start` in
+/// `definition`. A native unit names its site by where the source wrote it, so
+/// a cached unit keeps its code when another definition gains or loses a site.
+pub fn reach_symbol(definition: &DefPath, start: u32) -> String {
+    use std::fmt::Write;
+    let mut symbol = String::from("hirsel_core_reach_");
+    for byte in definition.fingerprint().0 {
+        write!(symbol, "{byte:02x}").unwrap();
+    }
+    write!(symbol, "_{start}").unwrap();
+    symbol
+}
+
+/// The reach hook of a block: `hirsel_core_law_reach(site, condition)`, called
+/// before the block's branch, so an evaluation that fails is counted.
+pub struct Reach {
+    /// The `u64` data symbol that holds the site's dense index.
+    pub symbol: String,
+    /// The tripwire's condition, true when it holds.
+    pub condition: ValueId,
+}
+
+/// The reach hook of the terminator of `block`, when the build observes reach
+/// and the block is one of its tripwires. An `assert` is the branch the front
+/// anchors at the call, whose `no` arm raises `Fail` at the same call. A call
+/// of `assert` through a function value runs core's own body, which no site
+/// names, so it has no hook.
+pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
+    let sites = module.law_reach.as_deref()?;
+    let anchor = body.blocks[block].anchor?;
+    let Terminator::Branch { condition, no, .. } = body.terminators[block] else {
+        return None;
+    };
+    let failure = body.edges[no.index()].target.index();
+    if body.blocks[failure].anchor != Some(anchor)
+        || !matches!(
+            body.terminators[failure],
+            Terminator::Raise {
+                cause: crate::RaiseCause::Fail(_),
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let definition = &module.items[anchor.item.index()];
+    sites
+        .has(definition, Tripwire::Assert, anchor.start, anchor.end)
+        .then(|| Reach {
+            symbol: reach_symbol(definition, anchor.start),
+            condition,
+        })
+}

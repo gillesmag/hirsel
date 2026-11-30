@@ -253,6 +253,7 @@ impl Members {
                     unit.code.body.hash,
                     identity,
                     &mut cleanup,
+                    None,
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: identity.definition.clone(),

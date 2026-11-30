@@ -37,6 +37,21 @@ pub(super) fn emit(
     if plan.law_timing {
         f.void_call("hirsel_core_law_timing_init", &[])?;
     }
+    if let Some((keys, symbols)) = &plan.reach {
+        for (index, symbol) in symbols.iter().enumerate() {
+            let word = (index as u64).to_le_bytes().to_vec();
+            data::bytes(f.object, Some(symbol), word, 8)?;
+        }
+        let text: Vec<u8> = keys
+            .iter()
+            .flat_map(|key| key.bytes().chain([b'\n']))
+            .collect();
+        let len = f.constant(text.len() as u64);
+        let count = f.constant(keys.len() as u64);
+        let text = data::bytes(f.object, None, text, 1)?;
+        let text = f.address(text);
+        f.void_call("hirsel_core_law_reach_sites", &[text, len, count])?;
+    }
     if let Some(bytes) = plan.stack_reserve() {
         let bytes = f.constant(bytes);
         f.void_call("hirsel_core_stack_reserve", &[bytes])?;

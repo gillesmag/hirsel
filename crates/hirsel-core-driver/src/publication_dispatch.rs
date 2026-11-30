@@ -93,6 +93,7 @@ fn prepare_publication_call(
             publication.addresses[id],
             id,
             &mut cleanup,
+            None,
         )
         .map_err(|message| NativeStop::Emit {
             definition: id.definition.clone(),

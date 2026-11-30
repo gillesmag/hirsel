@@ -281,6 +281,7 @@ fn revision_cases() -> Vec<RevisionCase> {
     use Revision::*;
     vec![
         s("s01 newline subtraction", "fn entry() -> i64 { 1i64 - 2 }\n", "fn entry() -> i64 { 1i64\n - 2 }\n", WRAP_I64, Differ),
+        s("s02 reached assert", "fn entry() -> u64 { assert(1u64 < 2u64); 7 }\n", "fn entry() -> u64 { assert(1u64 < 2u64); 8 }\n", WRAP_7, Differ),
         s("s03 direct call", "fn helper() -> u64 { 7 }\nfn entry() -> u64 { helper() }\n", "fn helper() -> u64 { 8 }\nfn entry() -> u64 { helper() }\n", WRAP_7, Differ),
         s(
             "s04 transitive call",
@@ -369,15 +370,24 @@ fn revision_request(app: &str, std: Option<&Path>, dir: &Path) -> CheckRequest {
 /// A build configuration: backend, optimisation, root limit.
 type Config = (Backend, bool, u64);
 const CRANELIFT: Config = (Backend::Cranelift, false, 1_048_576);
+/// An emission switch a build turns on (`docs/coverage.md`, "The switch").
+#[derive(Clone, Copy, PartialEq)]
+enum Switch {
+    None,
+    /// Coverage of the app package.
+    Coverage,
+    /// Law observation, with its witness and reach hooks.
+    Observed,
+}
 /// Check and build `app` in `dir` (its stores primed by whatever was built
-/// there before), with coverage of the app package when `coverage`; the
-/// entry's revision and the executable's exit.
+/// there before) with `switch` on; the entry's revision and the executable's
+/// exit.
 fn revision_build(
     app: &str,
     std: Option<&Path>,
     dir: &Path,
     (backend, optimize, root_limit): Config,
-    coverage: bool,
+    switch: Switch,
 ) -> (ContentHash, Option<i32>) {
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(revision_request(app, std, dir), &mut Meter::new(false))
@@ -391,8 +401,16 @@ fn revision_build(
     let options = NativeOptions {
         optimize,
         root_limit,
-        coverage: coverage.then(|| [package("app")].into()),
+        coverage: (switch == Switch::Coverage).then(|| [package("app")].into()),
         ..native_options(backend, dir)
+    };
+    let options = match switch {
+        Switch::Observed => NativeOptions {
+            recording: true,
+            runtime: env_record_runtime(),
+            ..options
+        },
+        _ => options,
     };
     let built = product
         .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
@@ -478,8 +496,8 @@ fn revision_laws_and_reuse() {
         std::fs::create_dir_all(&b_dir).unwrap();
         let a_std = revision_std(case.std.0, dir.path(), "a");
         let b_std = revision_std(case.std.1, dir.path(), "b");
-        let a = revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, false);
-        let b = revision_build(case.b, b_std.as_deref(), &b_dir, CRANELIFT, false);
+        let a = revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, Switch::None);
+        let b = revision_build(case.b, b_std.as_deref(), &b_dir, CRANELIFT, Switch::None);
         let name = case.name;
         assert_eq!(a.1, Some(0), "{name}: A runs clean");
         match case.expect {
@@ -493,15 +511,35 @@ fn revision_laws_and_reuse() {
             }
         }
         // B into A's store (partly reused), then A again (wholly reused).
-        let primed_b = revision_build(case.b, b_std.as_deref(), &a_dir, CRANELIFT, false);
-        let primed_a = revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, false);
+        let primed_b = revision_build(case.b, b_std.as_deref(), &a_dir, CRANELIFT, Switch::None);
+        let primed_a = revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, Switch::None);
         assert_eq!(primed_b.0, b.0, "{name}: B in a primed store");
         assert_eq!(primed_a.0, a.0, "{name}: A again in a primed store");
         assert_eq!(
-            revision_build(case.a, a_std.as_deref(), &a_dir, CRANELIFT, true),
+            revision_build(
+                case.a,
+                a_std.as_deref(),
+                &a_dir,
+                CRANELIFT,
+                Switch::Coverage
+            ),
             a,
             "{name}: coverage Identity"
         );
+        // A build with no tripwire calls no reach hook.
+        if case.a.contains("assert(") {
+            assert_eq!(
+                revision_build(
+                    case.a,
+                    a_std.as_deref(),
+                    &a_dir,
+                    CRANELIFT,
+                    Switch::Observed
+                ),
+                a,
+                "{name}: observation Identity"
+            );
+        }
     }
     // L6: the root limit alone.
     let dir = tempfile::tempdir().unwrap();
@@ -509,8 +547,14 @@ fn revision_laws_and_reuse() {
     let (a_dir, b_dir) = (dir.path().join("a"), dir.path().join("b"));
     std::fs::create_dir_all(&a_dir).unwrap();
     std::fs::create_dir_all(&b_dir).unwrap();
-    let a = revision_build(&app, None, &a_dir, CRANELIFT, false);
-    let b = revision_build(&app, None, &b_dir, (Backend::Cranelift, false, 0), false);
+    let a = revision_build(&app, None, &a_dir, CRANELIFT, Switch::None);
+    let b = revision_build(
+        &app,
+        None,
+        &b_dir,
+        (Backend::Cranelift, false, 0),
+        Switch::None,
+    );
     assert_eq!(a.0, b.0, "s45: L6 a root limit is not a revision input");
     revision_warm_slot_order_is_current();
 }
@@ -586,7 +630,7 @@ fn revision_engines_agree() {
             .map(|(n, config)| {
                 let at = dir.path().join(format!("e{n}"));
                 std::fs::create_dir_all(&at).unwrap();
-                revision_build(app, std.as_deref(), &at, config, false)
+                revision_build(app, std.as_deref(), &at, config, Switch::None)
             })
             .collect();
             let name = case.name;

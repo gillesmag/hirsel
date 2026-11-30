@@ -43,6 +43,8 @@ pub mod host_ops;
 pub mod isa;
 #[cfg(feature = "record")]
 mod law;
+#[cfg(feature = "record")]
+pub mod law_reach;
 #[cfg(test)]
 mod limit;
 mod media;

@@ -54,6 +54,35 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
+    /// Count an evaluation of the tripwire that ends `block`, before its
+    /// branch. The site's index is the word the entry unit links.
+    pub(super) fn law_reach(&mut self, block: usize, condition: Value) -> Result<()> {
+        let Some(reach) = c::law::reach(self.input, self.body, block) else {
+            return Ok(());
+        };
+        let data = self
+            .object
+            .declare_data(&reach.symbol, Linkage::Import, false, false)
+            .map_err(error)?;
+        let global = self.object.declare_data_in_func(data, self.b.func);
+        let address = self.b.ins().symbol_value(types::I64, global);
+        let site = self.b.ins().load(
+            types::I64,
+            cranelift_codegen::ir::MemFlagsData::trusted().with_readonly(),
+            address,
+            0,
+        );
+        self.calls.c(
+            self.object,
+            &mut self.b,
+            hirsel_core_law_reach,
+            &[Ty::Scalar(Scalar::U64), Ty::Scalar(Scalar::Bool)],
+            &[],
+            &[site, condition],
+        )?;
+        Ok(())
+    }
+
     pub(super) fn law_leave(&mut self, returned: bool) -> Result<()> {
         if let Some(law) = self.law.take() {
             if law.callee.is_some() {

@@ -127,6 +127,12 @@ pub(crate) struct Plan<'a> {
     /// `store@1/store/verify_teardown` symbol registered at `@test` startup.
     #[serde(skip_serializing_if = "Option::is_none")]
     store_teardown_fn: Option<String>,
+    /// An observed development executable's tripwires in dense index order:
+    /// each site's key and the symbol of its index word
+    /// (`hirsel_core_ir::law::Tripwires`). Absent from every other plan's
+    /// encoding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reach: Option<(Vec<String>, Vec<String>)>,
     replay: Option<&'a crate::native::ReplayPlan>,
     foreign: Vec<foreign::Function<'a>>,
     /// The contained modules the foreign functions call into (FFI-15).
@@ -363,6 +369,7 @@ impl<'a> Plan<'a> {
             place_allowance: launch.place_allowance,
             backend: options.backend,
             store_teardown_fn: None,
+            reach: None,
             replay: options.replay.as_ref(),
             foreign: vec![],
             contained: vec![],
@@ -403,6 +410,13 @@ impl<'a> Plan<'a> {
                 .map_err(NativeStop::Entry)?;
         }
         Ok(self)
+    }
+
+    /// The entry defines each tripwire's index word and names the sites to
+    /// the reach table at startup.
+    pub(crate) fn with_reach(mut self, sites: Option<&hirsel_core_ir::law::Tripwires>) -> Self {
+        self.reach = sites.map(|sites| (sites.keys().collect(), sites.symbols().collect()));
+        self
     }
 
     /// Registers `store@1/store/verify_teardown` in `@test` builds when present.

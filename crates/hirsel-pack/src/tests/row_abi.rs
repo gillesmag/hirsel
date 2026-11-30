@@ -20,6 +20,9 @@ fn pack_rows_preserve_function_and_data_addresses() {
         (hirsel_core_law_observe) => {
             None
         };
+        (hirsel_core_law_reach) => {
+            None
+        };
         (hirsel_core_law_witness) => {
             None
         };

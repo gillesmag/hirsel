@@ -24,6 +24,7 @@ mod stack;
 pub use stack::{STACK_LEAF_SLOT_BYTES, frame_slot_bytes, specialize_stack_leaves};
 mod runtime_types;
 mod simd;
+pub use crate::step_contexts::StepFree;
 pub use allocation::*;
 pub use closed::CLOSED;
 pub use host_op::{HostOp, host_drop_symbol};
@@ -938,6 +939,10 @@ pub struct Module {
     /// Emission-only switches (recording observations, `@test` store `Db` teardown).
     #[serde(skip)]
     pub law_observation: bool,
+    /// The tripwires an observed build of item-anchored units reports reach
+    /// for ([`crate::law::reach`]). Absent, no unit calls the reach hook.
+    #[serde(skip)]
+    pub law_reach: Option<std::sync::Arc<crate::law::Tripwires>>,
     #[serde(skip)]
     pub store_teardown: bool,
     /// True when emitting a loadable PACK-2 `.hirsel-mod` unit rather than a linked executable.
@@ -968,16 +973,6 @@ pub struct Module {
     /// MEM-30 step-free bodies ([`crate::step_contexts`]): `step_free[f]` runs
     /// `f` while no step bound is current, a time no step can be observed.
     pub step_free: std::collections::BTreeMap<FuncId, StepFree>,
-}
-/// The body that runs a function while no step bound is current.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct StepFree {
-    /// A private code variant of the same instance and signature.
-    pub body: FuncId,
-    /// Code pointers, finalizers or the launcher may enter the function under a
-    /// bound or without one: its symbol selects this body or the checked one by
-    /// the current step window, and both bodies share one calling convention.
-    pub dispatch: bool,
 }
 impl Module {
     pub fn passes_caller_site(&self, function: FuncId) -> bool {

@@ -720,3 +720,14 @@ pub fn variants(module: &Module) -> BTreeMap<FuncId, FuncId> {
         .map(|(&canonical, free)| (free.body, canonical))
         .collect()
 }
+
+/// The body that runs a function while no step bound is current.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct StepFree {
+    /// A private code variant of the same instance and signature.
+    pub body: FuncId,
+    /// Code pointers, finalizers or the launcher may enter the function under a
+    /// bound or without one: its symbol selects this body or the checked one by
+    /// the current step window, and both bodies share one calling convention.
+    pub dispatch: bool,
+}

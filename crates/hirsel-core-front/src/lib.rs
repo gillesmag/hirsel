@@ -33,6 +33,7 @@ mod library;
 pub use library::{Library, Rows};
 mod own;
 mod test_functions;
+mod tripwires;
 mod type_limits;
 pub use type_limits::{LAYOUT_BYTES, TYPE_DEPTH, TYPE_NODES};
 mod types;
