@@ -379,16 +379,13 @@ fn bare_driver_names_link_recovery_options() {
             .unwrap();
         let err = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(2), "{err}");
-        assert!(
-            err.contains(&format!(
-                "{}: no link driver for {target}",
-                dir.path().display()
-            )),
-            "{err}"
-        );
-        assert!(
-            err.contains("--cc /path/to/clang") && err.contains("LLVM 23.1"),
-            "{err}"
+        assert_eq!(
+            err,
+            format!(
+                "hirsel: no link driver for {target}. \
+                Install the Hirsel toolchain with `curl -fsSL https://hirsel.ai/install.sh | sh`, \
+                pass --cc /path/to/clang, or set LLVM_SYS_231_PREFIX to an LLVM 23.1 installation with bin/clang.\n"
+            )
         );
     }
 }

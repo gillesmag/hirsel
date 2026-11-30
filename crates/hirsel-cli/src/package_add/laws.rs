@@ -736,9 +736,17 @@ fn forms_that_fetch_nothing() {
     let before = fs::read_to_string(&manifest).unwrap();
     let same = || assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
 
+    let compiler = hirsel_native_fixtures::process::harness();
+    let searched = hirsel_core_driver::installation::registration_paths(&compiler)
+        .map(|path| path.parent().unwrap().display().to_string())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let installer = hirsel_distribution::STANDALONE_INSTALLER;
     PackageLaw::refuse(
         invoke(&law, "work/apps/ui", &["std@2"]),
-        "the toolchain does not provide std@2",
+        &format!(
+            "no toolchain supplier for std@2 in {searched}. Install the Hirsel toolchain with `{installer}`."
+        ),
     );
     PackageLaw::refuse(
         invoke(&law, "work/apps/ui", &["std@1", "--root", PACKAGE_X]),

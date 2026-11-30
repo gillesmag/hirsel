@@ -1106,7 +1106,7 @@ hold verified entries):
 | add, inherited | `hirsel: <manifest>: dependencies.<alias> inherits the workspace binding; pass --workspace to change it for every member that inherits it, or remove { workspace = true } here first`, for a plain `add` of another source or root |
 | add, alias taken | `hirsel: <manifest>: dependencies.<alias> already binds <id>; pass --as to choose another alias` |
 | add, root absent | `hirsel: sha256:<P> is not in the package store` |
-| add, toolchain | `hirsel: the toolchain does not provide <id>` |
+| add, toolchain | ``hirsel: no toolchain supplier for <id> in <search>. Install the Hirsel toolchain with `<installer>`.`` The command is the [standalone installation command](../building.md#the-installation). The search names the installed prefix or searched prefixes and includes `toolchain_sha256` when a verified installation receipt is available. |
 | add, local | `hirsel: <id> has a local name; only a workspace member can have one` |
 | add, not a member | `hirsel: <dir> is not a member of the workspace at <root manifest>` |
 | add, bad git source | `hirsel: <SOURCE> is not git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]: <which part>`, for a scheme after `git+` other than `https`, a query other than one `dir=`, a `dir` or `DIR` that breaks the path rules, user information, an `OWNER` that is not `[A-Za-z0-9-]+`, a `REPO` that is not `[A-Za-z0-9._-]+` or is `.` or `..`, a `HOST` that is not lower case, or an empty `REF` |

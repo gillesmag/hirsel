@@ -71,6 +71,11 @@ fn missing_explicit_runtime_names_archive() {
     ];
     let (code, stdout, stderr) = hirsel_native_fixtures::process::tape_request(&args, dir.path());
     assert_eq!(code, Some(2), "{stdout}\n{stderr}");
-    assert!(stderr.contains(&missing.display().to_string()), "{stderr}");
-    assert!(stderr.contains("No such file or directory"), "{stderr}");
+    assert_eq!(
+        stderr,
+        format!(
+            "hirsel: the requested core runtime archive is missing at {}. Pass --runtime with an existing archive.\n",
+            missing.display()
+        )
+    );
 }
