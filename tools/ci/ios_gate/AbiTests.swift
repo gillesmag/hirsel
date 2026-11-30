@@ -186,7 +186,8 @@ final class AbiTests: XCTestCase {
                 entered.signal()
                 race.wait()
                 let (status, count) = pipe.receive(&data)
-                copied.withLock { $0 = (status, count, data) }
+                let result = (status, count, data)
+                copied.withLock { $0 = result }
             }
             XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
             race.signal()

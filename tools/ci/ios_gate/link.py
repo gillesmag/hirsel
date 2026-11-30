@@ -75,7 +75,14 @@ def check_archive(bundle, scratch):
             assert len(platforms) == 1 and platforms[0] in APPLE_SLICES[identifier], (archive, platforms)
             assert re.search(r"^\s*minos\s+26\.0(?:\.0)?$", build_record, re.MULTILINE), archive
 
-        inventory = run("xcrun", "nm", "-gU", "-j", archive, capture_output=True, text=True)
+        inventory = subprocess.run(["xcrun", "nm", "-gU", "-j", archive], capture_output=True, text=True)
+        # Rust static archives carry non-object members such as lib.rmeta; nm reports and
+        # skips them. Any other nm error, including one naming an object member, fails.
+        for line in inventory.stderr.splitlines():
+            print(f"nm: {line}", flush=True)
+            members = re.findall(r"\(([^()]+)\)", line)
+            assert members and not members[-1].endswith(".o"), (archive, line)
+        assert inventory.returncode == 0 or inventory.stderr, (archive, inventory.returncode)
         symbols = [line for line in inventory.stdout.splitlines() if line.startswith("_")]
         public = sorted(symbol for symbol in symbols if not symbol.startswith(private_prefix))
         print(f"{bundle.name}/{identifier} public symbols ({len(public)}):", *public, sep="\n", flush=True)
