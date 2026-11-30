@@ -3,7 +3,6 @@
 //! `hirsel store repair --release` on the store itself (STORE-SPEC §15.6).
 
 use hirsel_cli_args::{Request, StoreOption as Opt};
-use hirsel_core_driver::native_entry::launch_config;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
@@ -84,7 +83,7 @@ fn execute(
     }
     let executable = std::path::absolute(executable)?;
     let file = open_executable(&executable)?;
-    if !file.metadata()?.is_file() || !launch_config::is_place(&file) {
+    if !file.metadata()?.is_file() || !hirsel_launch::is_place(&file) {
         eprintln!("hirsel: {} is not a place", executable.display());
         return Ok(NOT_A_PLACE);
     }

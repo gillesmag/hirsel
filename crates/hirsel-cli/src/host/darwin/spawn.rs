@@ -310,12 +310,3 @@ impl Drop for Attributes {
         unsafe { libc::posix_spawnattr_destroy(&mut self.0) };
     }
 }
-
-pub(crate) fn guard_run_entry(command: &mut std::process::Command) {
-    command.env("HIRSEL_HOST_PID", std::process::id().to_string());
-}
-
-pub(crate) fn errno_ptr() -> *mut libc::c_int {
-    // SAFETY: libc returns this thread's errno cell.
-    unsafe { libc::__error() }
-}

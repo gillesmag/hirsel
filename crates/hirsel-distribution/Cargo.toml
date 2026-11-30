@@ -13,6 +13,7 @@ hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-http = { path = "../hirsel-http" }
+hirsel-launch = { path = "../hirsel-launch" }
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 semver = { version = "=1.0.28", features = ["serde"] }

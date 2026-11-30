@@ -1,0 +1,153 @@
+//! Running a built Hirsel executable with the host services its launch section
+//! declares. The compiler writes the section; this crate reads it and holds no
+//! compiler, evaluator or package code.
+use object::{Object as _, ObjectSection as _, read::ReadCache};
+use std::{
+    ffi::OsString,
+    io,
+    os::unix::process::ExitStatusExt,
+    path::Path,
+    process::{Command, ExitStatus},
+};
+
+pub mod resolver;
+mod signals;
+
+pub const ELF_SECTION: &str = ".hirsel_launch";
+pub const MACHO_SEGMENT_SECTION: &str = "__TEXT,__hirsel_launch";
+const MACHO_SECTION: &str = "__hirsel_launch";
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Services {
+    pub resolver: resolver::Ceiling,
+    pub compiler: bool,
+}
+
+impl Services {
+    /// The running executable, when the image designates a compiler worker.
+    /// Only a process that is the compiler may answer for one.
+    pub fn compiler_worker(&self) -> io::Result<Option<std::path::PathBuf>> {
+        self.compiler
+            .then(hirsel_host_tools::compiler_executable)
+            .transpose()
+    }
+
+    pub fn designate(&self, command: &mut Command) -> io::Result<()> {
+        let key = hirsel_core_ids::launch::COMPILER_WORKER_ENV;
+        if let Some(worker) = self.compiler_worker()? {
+            command.env(key, worker);
+        } else {
+            command.env_remove(key);
+        }
+        Ok(())
+    }
+
+    pub fn direct(&self, command: &mut Command) -> io::Result<()> {
+        self.designate(command)?;
+        self.resolver.direct(command)
+    }
+}
+
+pub fn is_executable(executable: &std::fs::File) -> bool {
+    place_word(executable).is_some()
+}
+
+pub fn is_place(executable: &std::fs::File) -> bool {
+    place_word(executable).is_some_and(|word| word != 0)
+}
+
+pub fn allowance(path: &Path) -> Option<u64> {
+    let word = place_word(&std::fs::File::open(path).ok()?)?;
+    (word > 1).then(|| word - 1)
+}
+
+fn place_word(executable: &std::fs::File) -> Option<u64> {
+    launch_data(executable, |data| {
+        Some(u64::from_le_bytes(data.get(..8)?.try_into().ok()?))
+    })
+    .ok()
+    .flatten()
+}
+
+pub fn services(path: &Path) -> io::Result<Services> {
+    read_services(&std::fs::File::open(path)?)
+}
+
+pub fn read_services(file: &std::fs::File) -> io::Result<Services> {
+    launch_data(file, |data| data.get(8..).map(<[u8]>::to_vec))?
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+fn launch_data<T>(
+    executable: &std::fs::File,
+    read: impl FnOnce(&[u8]) -> Option<T>,
+) -> io::Result<Option<T>> {
+    let cache = ReadCache::new(executable);
+    let Ok(image) = object::File::parse(&cache) else {
+        return Ok(None);
+    };
+    let section = match image.format() {
+        object::BinaryFormat::Elf => ELF_SECTION,
+        object::BinaryFormat::MachO => MACHO_SECTION,
+        _ => return Ok(None),
+    };
+    let Some(section) = image.section_by_name(section) else {
+        return Ok(None);
+    };
+    Ok(read(section.data().map_err(io::Error::other)?))
+}
+
+/// What a run's nonzero exit status means (PROG-3), for the driver's line on
+/// a run or test that did not succeed, after any line the run wrote for it.
+pub fn outcome_text(status: ExitStatus) -> String {
+    match (status.code(), status.signal()) {
+        (Some(code @ 1..=100), _) => format!("returned an error, exit status {code}"),
+        (Some(101), _) => "failed, exit status 101".into(),
+        (Some(102), _) => "stopped, exit status 102".into(),
+        (Some(103), _) => "did not start, exit status 103".into(),
+        (Some(code), _) => format!("ended with exit status {code}"),
+        (None, Some(signal)) => format!("was terminated by signal {signal}"),
+        (None, None) => "ended without an exit status".into(),
+    }
+}
+
+/// The entry's exit status, or 128 plus the signal number that ended it.
+pub fn guest_exit(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap())
+}
+
+/// Start `command`, which runs `image`, with the services `image` declares,
+/// and wait for it as the owner of this terminal's signals.
+pub fn execute(command: &mut Command, image: &Path) -> io::Result<ExitStatus> {
+    services(image)?.direct(command)?;
+    signals::status(command)
+}
+
+/// Wait for `command` as the owner of this terminal's signals.
+pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
+    signals::status(command)
+}
+
+/// `launcher run IMAGE [-- arguments...]`: the request's exit status.
+pub fn run(image: &Path, arguments: impl IntoIterator<Item = OsString>) -> io::Result<i32> {
+    let image = std::fs::canonicalize(image)?;
+    if !is_executable(&std::fs::File::open(&image)?) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "launcher run requires a built Hirsel executable",
+        ));
+    }
+    let mut command = Command::new(&image);
+    command.args(arguments);
+    let status = execute(&mut command, &image)
+        .map_err(|e| io::Error::new(e.kind(), format!("run execution {image:?}: {e}")))?;
+    if !status.success() {
+        eprintln!("hirsel: main {}", outcome_text(status));
+    }
+    Ok(guest_exit(status))
+}

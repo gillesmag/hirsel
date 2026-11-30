@@ -151,9 +151,86 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
 
 fn brokered_command(image: &Path) -> Command {
     let mut command = Command::new(image);
-    crate::native_entry::launch_config::services(image)
+    hirsel_launch::services(image)
         .unwrap()
         .direct(&mut command)
         .unwrap();
     command
+}
+
+/// LAUNCH "launcher run": the signed launcher alone runs a built image with its
+/// host services. No toolchain is on `PATH`, no manager home exists, and the
+/// image still resolves a granted name and reads its Secret. A run path that
+/// reaches for a toolchain fails to start here, and one that does not wire the
+/// resolver is refused at startup with 103. The MAC is Python's
+/// `hmac.new(KEY, b"x", "sha256")`.
+#[test]
+fn launcher_runs_built_image_without_toolchain() {
+    const KEY: &[u8] = b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    const MAC_OF_X: &str = "6601539f5439dea50305982bb16cb241bfde747c9db741797a9b913aa4c318d8";
+    let source = r#"
+pub fn main(n: Net, key: Secret, out: Stdout) -> Result[(), Exit] waits {
+    let mut ips: List[Ip] = list.with_capacity(4)
+    match host.resolve(n, "localhost", mut ips, Never) {
+        Ok(count) => if count == 0 { return Error(Exit(status: 41)) },
+        Error(_) => return Error(Exit(status: 43)),
+    }
+    let tag = result.unwrap(secret.hmac_sha256(key, string.as_bytes("x")))
+    let mut tag_data: Bytes = list.with_capacity(32)
+    if !bytebuf.append_inline(mut tag_data, tag, 0, 32) {
+        return Error(Exit(status: 5))
+    }
+    result.unwrap(stdout.write_bytes(out, tag_data))
+    Ok(())
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("key");
+    std::fs::write(&key, KEY).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] = PackageManifest::directory(&root, package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.grant_mask = (1 << grant_kind("Net").unwrap()) | (1 << grant_kind("Stdout").unwrap());
+    options
+        .net_rules
+        .push(hirsel_core_net::GrantRule::parse("Resolve localhost").unwrap());
+    options.secret_grants = vec![
+        hirsel_core_net::SecretGrant::new("key", &format!("file:{}", key.display()), "mac")
+            .unwrap(),
+    ];
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let build = product.build(&entry, &options).unwrap();
+
+    let launcher = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_RUNTIME_LAUNCHER").unwrap())
+        .canonicalize()
+        .unwrap();
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let output = Command::new(launcher)
+        .args(["launcher", "run"])
+        .arg(&build.executable)
+        .env_clear()
+        .env("PATH", &empty)
+        .current_dir(&empty)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(hirsel_core_ids::hex::encode(&output.stdout), MAC_OF_X);
 }

@@ -24,6 +24,7 @@ mimalloc = { version = "=0.1.52", default-features = false, features = ["overrid
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-launch = { path = "../hirsel-launch" }
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-sdk = { path = "../hirsel-sdk" }

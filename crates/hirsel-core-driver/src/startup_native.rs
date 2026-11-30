@@ -348,7 +348,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             );
             let file = std::fs::File::open(&executable).unwrap();
             assert_eq!(
-                crate::native_entry::launch_config::is_place(&file),
+                hirsel_launch::is_place(&file),
                 toolchain,
                 "{} toolchain {toolchain}",
                 executable.display()
@@ -428,7 +428,7 @@ fn a_user_package_named_runner_is_not_a_place() {
     options.grant_mask = 1 << grant_kind("Stderr").unwrap();
     options.output = dir.path().join("member");
     let member = product.build(&entry, &options).unwrap().executable;
-    assert!(!crate::native_entry::launch_config::is_place(
+    assert!(!hirsel_launch::is_place(
         &std::fs::File::open(&member).unwrap()
     ));
 }

@@ -6,17 +6,11 @@ use std::os::{
     unix::{fs::MetadataExt, process::ExitStatusExt},
 };
 
-#[path = "run_signals.rs"]
-mod signals;
 #[cfg(test)]
 #[path = "run_signals_law.rs"]
 mod signals_law;
 
-fn guest_exit(status: std::process::ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap())
-}
+use hirsel_launch::guest_exit;
 
 /// What a request leaves for its caller: an exit status, the program it
 /// built for `run` or `replay`, which the caller runs and whose status is the
@@ -65,19 +59,16 @@ impl Launch {
         command
             .args(&argv[1..])
             .envs(env.iter().map(|(name, value)| (name, value)));
-        hirsel_core_driver::native_entry::launch_config::services(image)?.direct(&mut command)?;
         let status = match mode {
-            crate::tape_cli::outputs::Mode::Run => signals::status(&mut command),
+            crate::tape_cli::outputs::Mode::Run => hirsel_launch::execute(&mut command, image),
             crate::tape_cli::outputs::Mode::Replay(dir) => {
+                hirsel_launch::services(image)?.direct(&mut command)?;
                 crate::tape_cli::outputs::execute(&mut command, dir.as_deref())
             }
         }
         .map_err(|e| format!("run execution {:?}: {e}", argv[0]))?;
         if !status.success() {
-            eprintln!(
-                "hirsel: main {}",
-                hirsel_test_runner::test_run::outcome_text(status)
-            );
+            eprintln!("hirsel: main {}", hirsel_launch::outcome_text(status));
         }
         Ok(match mode {
             crate::tape_cli::outputs::Mode::Run => guest_exit(status),
@@ -375,10 +366,7 @@ pub(super) fn finish(
             if let Some(profile) = profile {
                 let status = profile.capture(&path, &run_args, record_path, None)?;
                 if !status.success() {
-                    eprintln!(
-                        "hirsel: main {}",
-                        hirsel_test_runner::test_run::outcome_text(status)
-                    );
+                    eprintln!("hirsel: main {}", hirsel_launch::outcome_text(status));
                 }
                 Some(if command == "run" {
                     i32::from(!status.success())
@@ -504,8 +492,7 @@ fn structured_run(
         if let Some(path) = record_path {
             program.env("HIRSEL_RECORD", path);
         }
-        hirsel_core_driver::native_entry::launch_config::services(&path)?.direct(&mut program)?;
-        Ok(signals::status(&mut program)?)
+        Ok(hirsel_launch::execute(&mut program, &path)?)
     };
     launch().map(Some)
 }

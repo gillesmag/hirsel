@@ -71,7 +71,7 @@ fn check_elf(path: &Path, machine: elf::Machine) {
 fn check_place(image: &Path, revision: ContentHash) {
     crate::test_fixtures::assert_no_place_resolver(image);
     let file = std::fs::File::open(image).unwrap();
-    assert!(crate::native_entry::launch_config::is_place(&file));
+    assert!(hirsel_launch::is_place(&file));
     let bytes = std::fs::read(image).unwrap();
     let elf = object::File::parse(&*bytes).unwrap();
     let symbol = elf.symbol_by_name("hirsel_code_revision").unwrap();

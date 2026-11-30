@@ -32,7 +32,7 @@ impl Reporter for Output {
         let mut reason = if outcome.timed_out {
             "execution timed out".to_owned()
         } else {
-            hirsel_test_runner::test_run::outcome_text(outcome.output.status)
+            hirsel_launch::outcome_text(outcome.output.status)
         };
         if !outcome.output.stderr.is_empty() {
             reason.push_str(": ");

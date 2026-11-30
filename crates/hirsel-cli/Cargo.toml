@@ -28,6 +28,7 @@ hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-launch = { path = "../hirsel-launch" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-sdk = { path = "../hirsel-sdk" }

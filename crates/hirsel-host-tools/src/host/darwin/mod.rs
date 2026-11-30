@@ -84,6 +84,17 @@ pub fn private_descriptors() -> io::Result<()> {
 /// (`HIRSEL_HOST_PID`). Setting no pre-exec hook keeps `Command` on `posix_spawn`.
 pub fn die_with_parent(_command: &mut Command, _signal: i32) {}
 
+/// Tie a `run` entry to this process: the entry watches this process itself.
+pub fn guard_run_entry(command: &mut Command) {
+    command.env("HIRSEL_HOST_PID", std::process::id().to_string());
+}
+
+/// This thread's errno cell.
+pub fn errno_ptr() -> *mut libc::c_int {
+    // SAFETY: libc returns this thread's errno cell.
+    unsafe { libc::__error() }
+}
+
 const SOL_LOCAL: libc::c_int = 0;
 const LOCAL_PEERPID: libc::c_int = 0x002;
 

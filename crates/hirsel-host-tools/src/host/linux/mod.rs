@@ -105,6 +105,18 @@ pub fn die_with_parent(command: &mut Command, signal: i32) {
     }
 }
 
+/// Tie a `run` entry to this process: it is killed when this process dies.
+pub fn guard_run_entry(command: &mut Command) {
+    command.env_remove("HIRSEL_HOST_PID");
+    die_with_parent(command, libc::SIGKILL);
+}
+
+/// This thread's errno cell.
+pub fn errno_ptr() -> *mut libc::c_int {
+    // SAFETY: libc returns this thread's errno cell.
+    unsafe { libc::__errno_location() }
+}
+
 fn peer_credentials(stream: &UnixStream) -> io::Result<libc::ucred> {
     let mut cred = libc::ucred {
         pid: 0,

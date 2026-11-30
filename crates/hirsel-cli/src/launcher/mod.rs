@@ -96,7 +96,7 @@ pub(super) const STAGING_BYTES: u64 = 512 << 20;
 pub(crate) struct Image {
     pub(crate) path: PathBuf,
     executable: ImageFile,
-    services: hirsel_core_driver::native_entry::launch_config::Services,
+    services: hirsel_launch::Services,
     pub(crate) digest: [u8; 32],
     pub(crate) n_place: u64,
     recording: bool,

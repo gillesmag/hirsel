@@ -16,6 +16,7 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-launch = { path = "../hirsel-launch" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 libc = { version = "0.2", default-features = false }

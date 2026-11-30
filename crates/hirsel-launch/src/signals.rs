@@ -1,4 +1,4 @@
-//! Signal ownership while this CLI process runs one entry on its terminal.
+//! Signal ownership while this process runs one entry on its terminal.
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
@@ -15,7 +15,7 @@ const SIGNALS: [i32; 5] = [
     libc::SIGCHLD,
 ];
 
-// A handler already dispatched on a compiler thread can finish after its
+// A handler already dispatched on another thread can finish after its
 // disposition is restored. Its nonblocking writer lives until process exit.
 static ACTIVE: Mutex<()> = Mutex::new(());
 static CHANNEL: OnceLock<(UnixDatagram, UnixDatagram)> = OnceLock::new();
@@ -30,7 +30,7 @@ extern "C" fn notice(signal: i32) {
         // SAFETY: one byte on a process-lifetime, nonblocking descriptor.
         // A full socket already wakes the waiter. Preserve the interrupted errno.
         unsafe {
-            let errno = crate::host::spawn::errno_ptr();
+            let errno = hirsel_host_tools::errno_ptr();
             let saved = *errno;
             while libc::write(writer.as_raw_fd(), [1u8].as_ptr().cast(), 1) < 0
                 && *errno == libc::EINTR
@@ -51,7 +51,7 @@ impl Drop for Actions {
     }
 }
 
-pub(super) fn status(command: &mut Command) -> io::Result<ExitStatus> {
+pub(crate) fn status(command: &mut Command) -> io::Result<ExitStatus> {
     let _active = ACTIVE
         .lock()
         .map_err(|_| io::Error::other("run signal wait poisoned"))?;
@@ -78,7 +78,7 @@ pub(super) fn status(command: &mut Command) -> io::Result<ExitStatus> {
             actions.0.push((signal, previous));
         }
     }
-    crate::host::spawn::guard_run_entry(command);
+    hirsel_host_tools::guard_run_entry(command);
     // Block the terminal signals across fork. The entry takes any pending
     // group interrupt with its own dispositions, including before exec.
     // SAFETY: the child hook only uses signal syscalls and captured integers.

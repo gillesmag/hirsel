@@ -83,9 +83,7 @@ fn spawn_child(
         (above_launch_slots(stdout)?, 1),
     ];
     let mut front = None;
-    let services = hirsel_core_driver::native_entry::launch_config::services(Path::new(
-        command.get_program(),
-    ))?;
+    let services = hirsel_launch::services(Path::new(command.get_program()))?;
     services.designate(&mut command)?;
     let ceiling = services.resolver;
     if let Some(listener) = listener {

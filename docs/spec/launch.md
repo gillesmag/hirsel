@@ -2666,6 +2666,9 @@ resolver call receives its answer on a separate stream bound to that call. The
 launcher checks the child's instance and its Net or credential grant before lookup.
 
 `hirsel launcher run IMAGE [-- arguments...]` starts a built Hirsel executable with the resolver ceiling recorded in its launch section.
+The public `hirsel` command (the `hirsel-launcher-<host>` release asset) serves this command itself.
+It needs no installed toolchain and no manager home, so a host that only runs built programs ships that one file.
+An image that designates a compiler worker is the exception: it runs under the selected toolchain.
 `hirsel run`, `hirsel dev` and `hirsel test` also supply the resolver for programs
 with these grants. A raw `./image` whose grants need it does not start ("Launcher
 services"). See [NET-11](net.md#net-11-name-resolution).

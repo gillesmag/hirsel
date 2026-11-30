@@ -43,9 +43,7 @@ use crate::launch_settings as settings;
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {
         let server = invocation.positional.map(PathBuf::from);
-        let allowance = server
-            .as_deref()
-            .and_then(hirsel_core_driver::native_entry::launch_config::allowance);
+        let allowance = server.as_deref().and_then(hirsel_launch::allowance);
         let mut settings = settings::Assignments::default();
         let mut options = Self {
             server,

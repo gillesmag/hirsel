@@ -264,6 +264,12 @@ pub fn run_at(
     } else {
         setup.map_or("read", |(_, contract)| contract)
     };
+    if first == Some("launcher")
+        && args.get(1).is_some_and(|arg| arg == "run")
+        && let Some(code) = run_image(&invocation)?
+    {
+        return Ok(code);
+    }
     let result = home(executable).and_then(|home| {
         if first == Some("upgrade") {
             upgrade::run(&home, executable, &invocation, authority, contract)
@@ -285,6 +291,34 @@ pub fn run_at(
         }
         other => other,
     }
+}
+
+/// `launcher run IMAGE [-- arguments...]` needs no toolchain and no manager
+/// home: the launcher supplies the image's host services itself. `None` when
+/// the image designates a compiler worker, which only a selected toolchain is.
+fn run_image(invocation: &Invocation) -> Result<Option<i32>> {
+    let request = match parse(&invocation.arguments)? {
+        hirsel_cli_args::Action::Help(command) => {
+            print!("{}", hirsel_cli_args::help(command));
+            return Ok(Some(0));
+        }
+        hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Simple(request)) => request,
+        _ => return Err(Failure::input("arguments", "expected launcher run IMAGE")),
+    };
+    let image = request
+        .positional
+        .ok_or_else(|| Failure::input("image", "launcher run requires IMAGE"))?;
+    let image = invocation.directory.join(image);
+    let failure = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::InvalidInput => Failure::input("image", error.to_string()),
+        _ => Failure::filesystem("run image", error),
+    };
+    if hirsel_launch::services(&image).map_err(failure)?.compiler {
+        return Ok(None);
+    }
+    hirsel_launch::run(&image, request.arguments.into_iter().map(Into::into))
+        .map(Some)
+        .map_err(failure)
 }
 
 fn parse(arguments: &[std::ffi::OsString]) -> Result<hirsel_cli_args::Action> {

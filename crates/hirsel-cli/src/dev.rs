@@ -162,10 +162,8 @@ struct Image {
 
 impl Image {
     fn read(path: &Path, options: &Options, number: u64) -> Result<Self, Error> {
-        use hirsel_core_driver::native_entry::launch_config;
-
         let mut file = fs::File::open(path)?;
-        let (describe, identity) = if launch_config::is_place(&file) {
+        let (describe, identity) = if hirsel_launch::is_place(&file) {
             let response = crate::sdk_command::describe_at(
                 path,
                 options.n_place,
@@ -175,7 +173,7 @@ impl Image {
             let (describe, identity) = Describe::read_with_identity(&response)?;
             (Some(Arc::new(describe)), identity)
         } else {
-            if !launch_config::is_executable(&file) {
+            if !hirsel_launch::is_executable(&file) {
                 return Err("missing native launch metadata".into());
             }
             file.rewind()?;

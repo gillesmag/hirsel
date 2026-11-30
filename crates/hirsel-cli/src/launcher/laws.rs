@@ -30,7 +30,7 @@ impl Images for Scripts {
             .clone();
         Ok(Image {
             path,
-            services: hirsel_core_driver::native_entry::launch_config::Services {
+            services: hirsel_launch::Services {
                 compiler: self.compiler == Some(assembly[0]),
                 ..Default::default()
             },

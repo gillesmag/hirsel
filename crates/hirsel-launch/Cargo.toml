@@ -1,0 +1,19 @@
+[package]
+name = "hirsel-launch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+test = false
+
+[dependencies]
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+libc = { version = "0.2", default-features = false }
+object = { version = "=0.40.0", default-features = false, features = ["elf", "macho", "read_core", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

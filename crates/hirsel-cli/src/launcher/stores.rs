@@ -58,9 +58,9 @@ impl Images for Stores {
             .map_err(|e| format!("image: {e}"))?;
         Ok(Image {
             path: self.records.image_path(record.digest),
-            services: hirsel_core_driver::native_entry::launch_config::Services {
-                resolver: hirsel_core_driver::native_entry::resolver::Ceiling::from_recipe(&recipe),
-                compiler: hirsel_core_driver::native_entry::launch_config::read_services(&verified)
+            services: hirsel_launch::Services {
+                resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),
+                compiler: hirsel_launch::read_services(&verified)
                     .map_err(|error| format!("image launch config: {error}"))?
                     .compiler,
             },

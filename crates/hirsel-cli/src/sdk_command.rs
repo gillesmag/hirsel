@@ -87,7 +87,7 @@ impl Options {
             Default::default()
         };
         let n_place = settings::merge(settings::PLACE_BYTES.key, cli_place, manifest.n_place)?
-            .or_else(|| hirsel_core_driver::native_entry::launch_config::allowance(&program))
+            .or_else(|| hirsel_launch::allowance(&program))
             .unwrap_or(settings::PLACE_DEFAULT_BYTES);
         let root = settings.number(settings::BUILD_ROOT)?;
         settings.finish()?;
