@@ -36,12 +36,8 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
                     )
                 };
                 assert!(grant_live(&provider, handle));
-                current.push((
-                    port.value,
-                    port.written,
-                    registry.file_provider(port.written),
-                    registry.file_handle(port.written),
-                ));
+                let (provider, handle) = registry.resolve(port.written);
+                current.push((port.value, port.written, provider, handle));
             }
         }
         let cells = Cells::for_run(registry.run_grants());
@@ -51,7 +47,7 @@ fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
             assert!(retired(unsafe {
                 &*hirsel_core_capability_provider(&context, word)
             }));
-            assert!(retired(&registry.file_provider(served)));
+            assert!(retired(&registry.resolve(served).0));
             assert!(!grant_live(&provider, generation));
             let mut next = empty_request(PORT_NEXT, generation, 0);
             // SAFETY: the run pins the reused slot. This is the previous

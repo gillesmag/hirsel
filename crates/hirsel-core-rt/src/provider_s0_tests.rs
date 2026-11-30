@@ -121,6 +121,7 @@ const ABORTED: u64 = 0xab07;
 const TIMED_OUT: u64 = 0x7173;
 mod answers;
 pub(crate) mod port_wait;
+mod slots;
 use answers::{done, done0, never, pending, ready};
 impl Rec {
     fn new(wait: Answer<Wait>, issue: Answer<Step>, resume: Answer<Step>) -> Self {
@@ -1161,7 +1162,6 @@ fn s0_cancel_after_taken_wake_allows_issue() {
 }
 
 // ---- what a cancelled operation consumed ----
-
 const FILE_SITE: u64 = 77;
 fn park_file_op(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
     if site == FILE_SITE && nth == 0 {

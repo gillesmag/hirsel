@@ -229,12 +229,12 @@ pub unsafe extern "C" fn hirsel_core_udp_fill_packets(
 ) -> Outcome {
     // SAFETY: as above. The port lock pins the unsettled caller.
     unsafe {
-        let (port, id) = call_of(context, call_key);
-        let registry = &files(context).registry;
+        let (port, id, state) = call_of(context, call_key);
+        let (own, root) = files(context).registry.resolve(served_key);
         let mut p = lock(port);
         let call = &p.calls[&id];
-        if registry.file_provider(served_key).state != registry.file_provider(call_key).state
-            || registry.file_handle(served_key) != p.root
+        if own.state != state
+            || root != p.root
             || call.finished
             || call.answer.is_some()
             || call.words[0] != RECV

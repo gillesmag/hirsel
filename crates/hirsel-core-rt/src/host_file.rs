@@ -8,6 +8,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
+mod slots;
+use slots::Slots;
+
 #[derive(Clone, Copy)]
 struct File {
     provider: Provider,
@@ -108,8 +111,7 @@ unsafe impl Sync for DynamicGrant {}
 
 #[derive(Default)]
 struct Entries {
-    next: u64,
-    live: Option<Resources<File>>,
+    live: Option<Resources>,
 }
 
 #[derive(Default)]
@@ -119,24 +121,25 @@ struct Designations {
     #[cfg(feature = "record")]
     vectors: BTreeMap<u64, Vector>,
 }
+
 /// Install cleanup together with the first owned resource. A run that never
-/// publishes this kind carries neither its close path nor its map destructor.
-struct Resources<T> {
-    values: Installed<BTreeMap<u64, T>>,
-    close: unsafe fn(&mut BTreeMap<u64, T>, *mut Context),
+/// publishes this kind carries neither its close path nor its slot destructor.
+struct Resources {
+    files: Installed<Slots>,
+    close: unsafe fn(&mut Slots, *mut Context),
 }
 
-impl<T> Resources<T> {
-    fn new(close: unsafe fn(&mut BTreeMap<u64, T>, *mut Context)) -> Self {
+impl Resources {
+    fn new() -> Self {
         Self {
-            values: Installed::new(BTreeMap::new()),
-            close,
+            files: Installed::new(Slots::default()),
+            close: close_files,
         }
     }
 
     unsafe fn close(&mut self, context: *mut Context) {
         // SAFETY: the run owns the registry and pins the context through cleanup.
-        unsafe { (self.close)(&mut self.values, context) }
+        unsafe { (self.close)(&mut self.files, context) }
     }
 }
 
@@ -239,9 +242,9 @@ impl CellWords {
         }
         if self.held != 0
             && let Some(owned) = self.owned.upgrade()
-            && let Some(files) = owned.lock().unwrap().live.as_mut()
+            && let Some(live) = owned.lock().unwrap().live.as_mut()
         {
-            files.values.remove(&self.held);
+            live.files.take(self.held);
         }
     }
 }
@@ -389,7 +392,7 @@ impl Registry {
     #[cfg(feature = "testing")]
     pub(crate) fn owned_count(&self) -> usize {
         self.owned.existing().map_or(0, |owned| {
-            owned.live.as_ref().map_or(0, |files| files.values.len())
+            owned.live.as_ref().map_or(0, |live| live.files.len())
         })
     }
 
@@ -450,20 +453,20 @@ impl Registry {
             hirsel_rt_kernel::run_stop::raise(stop);
         }
         let mut registry = self.owned.publish();
-        let id = match next_id(&mut registry.next) {
-            Ok(id) => id,
+        let key = registry
+            .live
+            .get_or_insert_with(Resources::new)
+            .files
+            .insert(file);
+        match key {
+            Ok(key) => key,
             Err(stop) => {
                 drop(registry);
                 hirsel_rt_kernel::run_stop::raise(stop);
             }
-        };
-        registry
-            .live
-            .get_or_insert_with(|| Resources::new(close_files))
-            .values
-            .insert(id, file);
-        id
+        }
     }
+    /// The live file `key` designates, or the retired file once it is gone.
     fn file(&self, key: u64) -> File {
         let Some(owned) = self.owned.existing() else {
             return RETIRED_FILE;
@@ -471,7 +474,7 @@ impl Registry {
         owned
             .live
             .as_ref()
-            .and_then(|l| l.values.get(&key).copied())
+            .and_then(|live| live.files.get(key))
             .unwrap_or(RETIRED_FILE)
     }
     fn take_file(&self, key: u64) -> File {
@@ -481,7 +484,7 @@ impl Registry {
         owned
             .live
             .as_mut()
-            .and_then(|l| l.values.remove(&key))
+            .and_then(|live| live.files.take(key))
             .unwrap_or(RETIRED_FILE)
     }
     pub(crate) fn cell_words(&self, grant: u64, held: u64) -> CellWords {
@@ -570,11 +573,11 @@ impl Registry {
             close_op,
         })
     }
-    pub(crate) fn file_handle(&self, key: u64) -> u64 {
-        self.file(key).handle
-    }
-    pub(crate) fn file_provider(&self, key: u64) -> Provider {
-        self.file(key).provider
+    /// A live hand, trigger, `Served` end or `Call`: its provider and handle,
+    /// or the retired provider once it is gone.
+    pub(crate) fn resolve(&self, key: u64) -> (Provider, u64) {
+        let file = self.file(key);
+        (file.provider, file.handle)
     }
     /// Consume a live StopTrigger or Call without closing it: its provider
     /// and handle.
@@ -768,8 +771,8 @@ impl Files {
     }
 }
 
-unsafe fn close_files(files: &mut BTreeMap<u64, File>, context: *mut Context) {
-    while let Some((_, file)) = files.pop_last() {
+unsafe fn close_files(files: &mut Slots, context: *mut Context) {
+    for file in files.drain_newest_first() {
         // SAFETY: removed sole ownership before calling the pinned provider.
         unsafe { close(context, file) };
     }

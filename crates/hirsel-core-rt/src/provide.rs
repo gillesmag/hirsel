@@ -1104,9 +1104,9 @@ unsafe fn files<'a>(context: *mut Context) -> &'a host_file::Files {
 unsafe fn held<'a>(context: *mut Context, key: u64) -> Option<(&'a Cell, *mut u8, u64)> {
     // SAFETY: source typing supplies a live ClockHand or StopTrigger.
     unsafe {
-        let registry = &files(context).registry;
-        let state = registry.file_provider(key).state;
-        (!state.is_null()).then(|| (cell(state), state, registry.file_handle(key)))
+        let (provider, handle) = files(context).registry.resolve(key);
+        let state = provider.state;
+        (!state.is_null()).then(|| (cell(state), state, handle))
     }
 }
 
@@ -1211,11 +1211,11 @@ pub unsafe extern "C" fn hirsel_core_clock_idle(
 ) -> Outcome {
     // SAFETY: forwarded; the hand's provider is pinned for the run.
     unsafe {
-        let provider = files(context).registry.file_provider(hand);
+        let (provider, handle) = files(context).registry.resolve(hand);
         let mut request = Request {
             operation: CLOCK_IDLE,
             mode: 0,
-            handle: files(context).registry.file_handle(hand),
+            handle,
             path: ptr::null(),
             path_len: 0,
             buffer: Buffer {
@@ -1358,8 +1358,8 @@ pub unsafe extern "C" fn hirsel_core_port_next(
     // SAFETY: forwarded; the port is pinned for the run.
     unsafe {
         let registry = &files(context).registry;
-        let provider = registry.file_provider(served);
-        let mut request = empty_request(PORT_NEXT, registry.file_handle(served), site);
+        let (provider, handle) = registry.resolve(served);
+        let mut request = empty_request(PORT_NEXT, handle, site);
         let mut outcome = drive(context, &provider, &mut request, None);
         if outcome.status == 0 && outcome.written == 1 {
             outcome.value = registry.held(provider, outcome.value, CLOSE_CALL);
@@ -1368,15 +1368,15 @@ pub unsafe extern "C" fn hirsel_core_port_next(
     }
 }
 
-/// The port and call id a live `Call` key designates.
-unsafe fn call_of<'a>(context: *mut Context, call: u64) -> (&'a Mutex<Port>, u64) {
+/// The port, call id and port provider state a live `Call` key designates.
+unsafe fn call_of<'a>(context: *mut Context, call: u64) -> (&'a Mutex<Port>, u64, *mut u8) {
     // SAFETY: source typing supplies a live Call.
     unsafe {
-        let registry = &files(context).registry;
-        let Cell::Port(port) = cell(registry.file_provider(call).state) else {
+        let (provider, id) = files(context).registry.resolve(call);
+        let Cell::Port(port) = cell(provider.state) else {
             unreachable!("a Call designates a port")
         };
-        (port, registry.file_handle(call))
+        (port, id, provider.state)
     }
 }
 
@@ -1391,7 +1391,7 @@ pub unsafe extern "C" fn hirsel_core_call_word(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded.
-    let (port, id) = unsafe { call_of(context, call) };
+    let (port, id, _) = unsafe { call_of(context, call) };
     Outcome {
         value: lock(port).calls[&id]
             .words
@@ -1417,7 +1417,7 @@ pub unsafe extern "C" fn hirsel_core_call_secret(
 ) -> Outcome {
     // SAFETY: forwarded.
     unsafe {
-        let (port, id) = call_of(context, call);
+        let (port, id, _) = call_of(context, call);
         let secret = lock(port).calls[&id]
             .secret
             .as_ref()
@@ -1457,17 +1457,12 @@ pub unsafe extern "C" fn hirsel_core_port_fill(
 ) -> Outcome {
     // SAFETY: forwarded.
     unsafe {
-        let (port, id) = call_of(context, call);
-        let registry = &files(context).registry;
-        let own = registry.file_provider(served);
+        let (port, id, state) = call_of(context, call);
+        let (own, root) = files(context).registry.resolve(served);
         let mut p = lock(port);
         let vocab = p.vocab;
         let c = &p.calls[&id];
-        if own.state != registry.file_provider(call).state
-            || registry.file_handle(served) != p.root
-            || c.finished
-            || c.answer.is_some()
-        {
+        if own.state != state || root != p.root || c.finished || c.answer.is_some() {
             return Outcome::default();
         }
         let bytes = request_bytes((*b).data, (*b).len);
@@ -1540,10 +1535,8 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
     if let Some(call) = p.calls.get_mut(&id) {
         call.held = false;
     }
-    let foreign = registry.file_provider(served).state != provider.state
-        || registry.file_handle(served) != p.root
-        || id < p.first_call
-        || p.withdrawn;
+    let (own, root) = registry.resolve(served);
+    let foreign = own.state != provider.state || root != p.root || id < p.first_call || p.withdrawn;
     let notice = !foreign && is_notice(p.vocab, p.calls[&id].words[0]);
     if notice {
         // A Released notice needs no reply; `Done` acknowledges it.

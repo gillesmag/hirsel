@@ -36,7 +36,7 @@ pub unsafe extern "C" fn hirsel_core_call_payload_prefix(
     // SAFETY: forwarded; an unsettled call's caller is parked, so its request
     // and the bytes it borrows are pinned.
     unsafe {
-        let (port, id) = call_of(context, call);
+        let (port, id, _) = call_of(context, call);
         let port = lock(port);
         let c = &port.calls[&id];
         if c.finished || c.answer.is_some() {

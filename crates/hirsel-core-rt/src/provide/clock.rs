@@ -3,7 +3,7 @@ use super::*;
 #[cfg(all(test, feature = "record"))]
 pub(crate) unsafe fn next_call_id(context: *mut Context, served: u64) -> u64 {
     // SAFETY: the deadline fixture borrows a live Served word.
-    let provider = unsafe { files(context) }.registry.file_provider(served);
+    let (provider, _) = unsafe { files(context) }.registry.resolve(served);
     let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
         unreachable!("a Served word names a port")
     };
