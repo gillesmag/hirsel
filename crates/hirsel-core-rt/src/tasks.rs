@@ -2348,22 +2348,10 @@ pub(crate) unsafe fn park_for(
     }
 }
 
-/// Whether the running task's waits may park with its stack given back: it
-/// runs a returnable root (`FrameRecord`) and is not replaying a tape, whose
-/// boundaries a park that returns has not been audited against.
+/// A represented root resumes from its pinned homes in both live and recorded turns.
 pub(crate) fn returnable_waits() -> bool {
-    let task = crate::tasks::current_task();
-    // SAFETY: CURRENT pins the task while this fiber is executing.
-    unsafe {
-        let Some(task) = task.as_ref() else {
-            return false;
-        };
-        #[cfg(feature = "record")]
-        if task.running.replay {
-            return false;
-        }
-        task.frame.is_some()
-    }
+    // SAFETY: CURRENT pins the executing task for this check.
+    unsafe { crate::tasks::current_task().as_ref() }.is_some_and(|task| task.frame.is_some())
 }
 
 /// Record a waking event for the running task and wake `queue`.

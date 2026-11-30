@@ -428,3 +428,125 @@ fn shared_receive_replays_each_socket_in_order() {
     assert_eq!(result, Ok(()));
     assert_eq!(replayed, recorded);
 }
+
+/// The sender waits for each receive to enter before publishing. A recorded
+/// task must return its stack at the same two empty polls during replay.
+#[test]
+fn returnable_receives_rearm_on_the_recorded_turn() {
+    struct Run {
+        receiver: *mut Channel,
+        sender: *mut Channel,
+        entered: usize,
+        parks: usize,
+        seen: Vec<u64>,
+    }
+
+    unsafe extern "C" fn transfer(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: the represented entry owns its input and transfers it once.
+        unsafe {
+            hirsel_core_frame_record(context, 8, 0, 0);
+            assert_eq!(
+                hirsel_core_transfer(
+                    context,
+                    input,
+                    size_of::<*mut Run>() as u64,
+                    receive,
+                    None,
+                    0
+                ),
+                1
+            );
+        }
+        0
+    }
+
+    unsafe extern "C" fn receive(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: the root keeps Run and both endpoints through the join.
+        unsafe {
+            let run = input.cast::<*mut Run>().read();
+            let word = hirsel_core_frame_record(context, 8, 0, 0).cast::<u64>();
+            while (*run).seen.len() < 2 {
+                (*run).entered = (*run).seen.len() + 1;
+                let mut item = 0u64;
+                let result = hirsel_core_receive_rec(
+                    context,
+                    word,
+                    (*run).receiver,
+                    (&raw mut item).cast(),
+                    0,
+                );
+                if *word != 0 {
+                    (*run).parks += 1;
+                    return 0;
+                }
+                assert!(result.transferred && result.status == 0);
+                (*run).seen.push(item);
+            }
+            0
+        }
+    }
+
+    unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: one serial dispatcher owns the run for these two tasks.
+        unsafe {
+            let run = input.cast::<*mut Run>().read();
+            let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+            (*run).sender = queue.sender;
+            (*run).receiver = queue.receiver;
+            let child = hirsel_core_spawn(context, 0, 0, input, transfer, layout::<*mut Run>(), 0);
+            assert!(!child.task.is_null());
+            for (index, mut value) in [31u64, 47].into_iter().enumerate() {
+                while (*run).entered <= index {
+                    checkpoint();
+                }
+                assert_eq!(
+                    hirsel_core_try_send((*run).sender, (&raw mut value).cast()),
+                    0
+                );
+            }
+            let joined = hirsel_core_join(context, child.task, ptr::null_mut(), 0);
+            assert_eq!((joined.status, joined.kind), (0, 0));
+            hirsel_core_sender_drop(queue.sender);
+            hirsel_core_receiver_drop(context, queue.receiver);
+            0
+        }
+    }
+
+    let mut store = Store::default();
+    let mut h = header(REVISION);
+    h.kind = KIND_RUN;
+    h.chooser = format::CHOOSER_FIFO;
+    for mode in [Mode::Record, Mode::Replay] {
+        let mut run = Run {
+            receiver: ptr::null_mut(),
+            sender: ptr::null_mut(),
+            entered: 0,
+            parks: 0,
+            seen: Vec::new(),
+        };
+        let mut input = &raw mut run;
+        let mut context = context::new(1 << 20);
+        causes::task_start(&mut context).unwrap();
+        // SAFETY: the store and two-task fixture stay pinned through tape end.
+        unsafe {
+            let (tape, _) = Tape::open(REVISION, store.dir(), b"t", mode, &h, &expect()).unwrap();
+            let status = run_root_with_unit_contained(
+                &mut context,
+                root,
+                (&raw mut input).cast(),
+                ptr::null_mut(),
+                size_of::<*mut Run>(),
+                0,
+                SchedulerProvider::default(),
+                None,
+                Some(tape.group()),
+                None,
+            )
+            .unwrap();
+            assert_eq!(status, 0);
+            assert_eq!(tape.end(&ending()), Ok(()));
+        }
+        assert_eq!(run.seen, [31, 47]);
+        assert_eq!(run.parks, 2);
+    }
+}

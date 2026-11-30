@@ -55,7 +55,7 @@ impl Drop for ZeroBlock {
 /// job once it has parked: `start` frees the new input at that first park and
 /// resumes the root through `resume`, which reads only the code word.
 /// It declines, leaving the job where it is, when the task waits stackfully:
-/// it has no frame record, or it is replaying (`returnable_waits`).
+/// its current root has no frame record.
 /// # Safety
 /// Called by a represented transfer site, with `input` holding `bytes`.
 #[unsafe(no_mangle)]

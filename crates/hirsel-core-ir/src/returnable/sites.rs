@@ -11,7 +11,7 @@ pub(super) enum Site {
     Callee(FuncId),
     /// A tail call of `g` that hands the task to `g`'s own root
     /// (`RtOp::Transfer`): the caller's frames return at once, and the record
-    /// they held is freed before `g` runs. Declined (stackfully, in replay) it
+    /// they held is freed before `g` runs. In a stackful caller it
     /// is a plain call of `g`.
     Transfer(FuncId),
 }
