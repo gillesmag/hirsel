@@ -118,7 +118,7 @@ fn settings(a: Args) -> Result[Settings, Exit] {
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
-        if name == "--hirsel-install" || std.string.starts_with(name, "--hirsel-activation=") {
+        if runner.is_selection_arg(name) {
             i += 1u64
             continue
         }

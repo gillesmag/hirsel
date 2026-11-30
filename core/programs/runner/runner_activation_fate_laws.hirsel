@@ -90,12 +90,14 @@ fn fate_law_two(take a: String, take b: String) -> List[String] {
 }
 
 fn fate_law_flags(flags: List[String]) -> fate.Fates {
-    let mut f = fate.none()
+    let mut s = selecting()
     for flag in flags {
-        if !result.unwrap(fate.parse_option(mut f, flag)) {
+        if !is_selection_arg(flag) {
             fail("L70: flag is not a held option")
         }
+        result.unwrap(select_arg(mut s, flag))
     }
+    let Selecting(fates: take f, ..) = take s
     take f
 }
 
@@ -467,5 +469,109 @@ fn resident_install_releases_cold_held_run(d: Dir, c: Clock, r: Random, tasks: T
         fail("Cold held run was not released at the staged binding")
     }
     result.unwrap(store.close(take db))
+    Ok(())
+}
+
+// RUNNER-SPEC §6 "Restart and rebuild" and §14.6 "Who supplies a fate":
+// `is_selection_arg` recognises exactly the arguments `launch_selection` reads,
+// malformed values included, and nothing else. Each expectation is written from
+// the four option names alone.
+fn selection_law_argv(text: String) -> List[String] {
+    let mut out: List[String] = list.new()
+    let mut at = 0u64
+    while let Some((part, next)) = std.string.next_split(text, at, " ") {
+        list.push(mut out, clone(part))
+        at = next
+    }
+    take out
+}
+
+fn selection_law_args(text: String) -> Result[Selection, Exit] {
+    let mut s = selecting()
+    for name in selection_law_argv(text) {
+        select_arg(mut s, name)?
+    }
+    selection_of(take s)
+}
+
+fn selection_law_case(name: String, option: bool, refused: bool) -> Result[(), String] {
+    if is_selection_arg(name) != option {
+        return Error(string.from("selection: is_selection_arg misclassifies an argument"))
+    }
+    let mut s = selecting()
+    let failed = match select_arg(mut s, name) {
+        Error(_) => true,
+        Ok(()) => false,
+    }
+    let read = failed || s.held || match s.selected {
+        Some(_) => true,
+        None => false,
+    }
+    if failed != refused || read != option {
+        return Error(string.from(
+            "selection: launch_selection reads an argument the predicate does not"))
+    }
+    Ok(())
+}
+
+fn selection_law_fates(text: String) -> Result[(), String] {
+    let Ok(Install(take f)) = selection_law_args(text) else {
+        return Error(string.from("selection: held options did not join the install"))
+    }
+    let all = match f.all {
+        Some(Release) => true,
+        _ => false,
+    }
+    let entry = list.len(f.entries) == 1u64 && f.entries[0u64].path == b"p" &&
+        match f.entries[0u64].fate {
+        Cancel => true,
+        Release => false,
+    }
+    if !all || !entry {
+        return Error(string.from("selection: the install's fates depend on argument position"))
+    }
+    Ok(())
+}
+
+@test
+fn selection_args_share_one_classifier() -> Result[(), String] {
+    selection_law_case("--hirsel-install", true, false)?
+    selection_law_case("--hirsel-activation=3", true, false)?
+    selection_law_case("--hirsel-activation=three", true, true)?
+    selection_law_case("--hirsel-held=release", true, false)?
+    selection_law_case("--hirsel-held=cancel", true, false)?
+    selection_law_case("--hirsel-held=sometimes", true, true)?
+    selection_law_case("--hirsel-held-entry=runner@1/runner/a=cancel", true, false)?
+    selection_law_case("--hirsel-held-entry=nofate", true, true)?
+    selection_law_case("--hirsel-hel=release", false, false)?
+    selection_law_case("--hirsel-held", false, false)?
+    selection_law_case("--hirsel-activation", false, false)?
+    selection_law_case("--hirsel-installed", false, false)?
+    selection_law_case("--hirsel-install-child=2", false, false)?
+    selection_law_case("--listen", false, false)?
+    // Replay order: the place's own arguments keep their order around the options in
+    // `Args`, and the options select the same install wherever they stand.
+    let argv =
+        "--listen 127.0.0.1:1 --hirsel-held=release --hirsel-install --hirsel-held-entry=p=cancel --ingress x"
+    let mut own: List[String] = list.new()
+    for name in selection_law_argv(argv) {
+        if !is_selection_arg(name) {
+            list.push(mut own, clone(name))
+        }
+    }
+    if own != selection_law_argv("--listen 127.0.0.1:1 --ingress x") {
+        return Error(string.from("selection: the place's own arguments lost their order"))
+    }
+    selection_law_fates(argv)?
+    selection_law_fates(
+        "--hirsel-install --hirsel-held-entry=p=cancel --listen --hirsel-held=release")?
+    // Held options belong to an install, and each selection is read once.
+    for incompatible in["--hirsel-held=release", "--hirsel-held=release --hirsel-activation=3",
+        "--hirsel-install --hirsel-activation=3",
+        "--hirsel-install --hirsel-held=release --hirsel-held=cancel"] {
+        if let Ok(_) = selection_law_args(incompatible) {
+            return Error(string.from("selection: an incompatible selection was accepted"))
+        }
+    }
     Ok(())
 }

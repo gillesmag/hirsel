@@ -55,23 +55,22 @@ fn parse_fate(text: String) -> Option[HeldFate] {
     None
 }
 
-/// Adds one `--hirsel-held=` or `--hirsel-held-entry=` option to `f`. Returns
-/// false when `name` is neither; refuses a bad value, a repeated
-/// `--hirsel-held` and a repeated entry path.
-pub fn parse_option(mut f: Fates, name: String) -> Result[bool, ()] {
-    if let Some(value) = std.string.strip_prefix(name, "--hirsel-held=") {
-        if let Some(_) = f.all {
-            return Error(())
-        }
-        let Some(chosen) = parse_fate(value) else {
-            return Error(())
-        }
-        f.all = Some(chosen)
-        return Ok(true)
+/// Adds the value of one `--hirsel-held=` option to `f`. Refuses a bad value
+/// and a repeated `--hirsel-held`.
+pub fn add_held(mut f: Fates, value: String) -> Result[(), ()] {
+    if let Some(_) = f.all {
+        return Error(())
     }
-    let Some(spec) = std.string.strip_prefix(name, "--hirsel-held-entry=") else {
-        return Ok(false)
+    let Some(chosen) = parse_fate(value) else {
+        return Error(())
     }
+    f.all = Some(chosen)
+    Ok(())
+}
+
+/// Adds the `PATH=FATE` value of one `--hirsel-held-entry=` option to `f`.
+/// Refuses a bad value and a repeated entry path.
+pub fn add_held_entry(mut f: Fates, spec: String) -> Result[(), ()] {
     // A path never holds '=', so the fate follows the last one.
     let raw = string.as_bytes(spec)
     let mut cut = list.len(raw)
@@ -100,7 +99,7 @@ pub fn parse_option(mut f: Fates, name: String) -> Result[bool, ()] {
         }
     }
     list.insert(mut f.entries, at, EntryFate(path: take path, fate: chosen))
-    Ok(true)
+    Ok(())
 }
 
 /// The held class of the prepare scan: not cancelling, and held on start

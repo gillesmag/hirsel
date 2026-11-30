@@ -289,38 +289,86 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
     }
 }
 
-// Keep these options in Args so they are also present during Run tape replay.
-pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
-    let mut selected: Option[Selection] = None
-    let mut fates = fate.none()
-    let mut held = false
-    for i in 0u64 .. args.len(a) {
-        let name = option.unwrap(args.get(a, i))
-        match fate.parse_option(mut fates, name) {
-            Ok(true) => {
-                held = true
-                continue
-            },
-            Ok(false) => {},
-            Error(_) => return Error(Exit(status: 1u8)),
+// The launch-selection options a place reads from `Args` (RUNNER-SPEC §6
+// "Restart and rebuild", §14.6 "Who supplies a fate"), each recognised by its
+// name with the text after its `=`. Recognition only: `select_arg` judges the value.
+type SelectionArg = InstallOption | ActivationOption | HeldOption | HeldEntryOption
+
+fn selection_arg(name: String) -> Option[(SelectionArg, View[String])] in name {
+    if let Some(rest) = std.string.strip_prefix(name, "--hirsel-install") {
+        if rest == "" {
+            return Some((InstallOption, rest))
         }
-        let choice = if name == "--hirsel-install" {
-            Install(fate.none())
-        } else if let Some(value) = std.string.strip_prefix(name, "--hirsel-activation=") {
+        return None
+    }
+    if let Some(value) = std.string.strip_prefix(name, "--hirsel-activation=") {
+        return Some((ActivationOption, value))
+    }
+    if let Some(value) = std.string.strip_prefix(name, "--hirsel-held=") {
+        return Some((HeldOption, value))
+    }
+    if let Some(value) = std.string.strip_prefix(name, "--hirsel-held-entry=") {
+        return Some((HeldEntryOption, value))
+    }
+    None
+}
+
+/// True when `arg` is a launch-selection option that `launch_selection` reads
+/// from `Args`: `--hirsel-install`, `--hirsel-activation=`, `--hirsel-held=` or
+/// `--hirsel-held-entry=`. Recognition only: an option with a malformed value is
+/// still one, and `launch_selection` refuses it.
+pub fn is_selection_arg(arg: String) -> bool {
+    match selection_arg(arg) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+type Selecting: send {
+    selected: Option[Selection],
+    fates: fate.Fates,
+    held: bool,
+}
+
+fn selecting() -> Selecting {
+    Selecting(selected: None, fates: fate.none(), held: false)
+}
+
+// Reads one argument; any argument that is not a selection option is the place's own.
+fn select_arg(mut s: Selecting, name: String) -> Result[(), Exit] {
+    let Some((arg, value)) = selection_arg(name) else {
+        return Ok(())
+    }
+    let choice = match arg {
+        HeldOption => {
+            fate.add_held(mut s.fates, value) ?=> |_| Exit(status: 1u8)
+            s.held = true
+            return Ok(())
+        },
+        HeldEntryOption => {
+            fate.add_held_entry(mut s.fates, value) ?=> |_| Exit(status: 1u8)
+            s.held = true
+            return Ok(())
+        },
+        InstallOption => Install(fate.none()),
+        ActivationOption => {
             let Ok(v) = (int.parse(value) : Result[u64, ParseError]) else {
                 return Error(Exit(status: 1u8))
             }
             Current(v)
-        } else {
-            continue
-        }
-        if let Some(_) = selected {
-            return Error(Exit(status: 1u8))
-        }
-        selected = Some(choice)
+        },
     }
+    if let Some(_) = s.selected {
+        return Error(Exit(status: 1u8))
+    }
+    s.selected = Some(choice)
+    Ok(())
+}
+
+fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
+    let Selecting(selected: take chosen, fates: take fates, held: held) = take s
     // Held fates are install options (RUNNER-SPEC §14.6 "Who supplies a fate").
-    Ok(match take selected {
+    Ok(match take chosen {
         Some(Install(_)) => Install(take fates),
         Some(take choice) => {
             if held {
@@ -335,6 +383,16 @@ pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
             Reopen
         },
     })
+}
+
+// Keep these options in Args so they are also present during Run tape replay.
+pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
+    let mut s = selecting()
+    for i in 0u64 .. args.len(a) {
+        let name = option.unwrap(args.get(a, i))
+        select_arg(mut s, name)?
+    }
+    selection_of(take s)
 }
 
 // Installation shares the serving head's open and activation, then closes the store
