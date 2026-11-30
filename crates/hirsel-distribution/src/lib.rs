@@ -7,6 +7,7 @@ mod install;
 mod inventory;
 mod path;
 mod release;
+pub mod statements;
 mod transaction;
 mod transport;
 mod tree;

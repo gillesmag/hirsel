@@ -1,0 +1,262 @@
+[
+  {
+    "name": "frozen exact payload",
+    "op": "record",
+    "input": "release",
+    "expect": "ok",
+    "pin": "988988a35a4c9702583939ddbba810e54efb87c750e9c5f14985f84871baa790"
+  },
+  {
+    "name": "rotation before authorization",
+    "op": "record",
+    "input": "next-release",
+    "expect": "unauthorized signer"
+  },
+  {
+    "name": "rotation overlap old",
+    "op": "record",
+    "input": "release",
+    "expect": "ok",
+    "trust": "keys2",
+    "pin": "988988a35a4c9702583939ddbba810e54efb87c750e9c5f14985f84871baa790"
+  },
+  {
+    "name": "rotation overlap new, same digest",
+    "op": "record",
+    "input": "next-release",
+    "expect": "ok",
+    "trust": "keys2",
+    "pin": "988988a35a4c9702583939ddbba810e54efb87c750e9c5f14985f84871baa790"
+  },
+  {
+    "name": "revoked old",
+    "op": "record",
+    "input": "release",
+    "expect": "unauthorized signer",
+    "trust": "keys3"
+  },
+  {
+    "name": "fresh authorization",
+    "op": "keys",
+    "input": "keys2",
+    "expect": "ok",
+    "previous": 1
+  },
+  {
+    "name": "replayed authorization",
+    "op": "keys",
+    "input": "keys2",
+    "expect": "stale or unsupported",
+    "previous": 2
+  },
+  {
+    "name": "lower authorization",
+    "op": "keys",
+    "input": "keys1",
+    "expect": "stale or unsupported",
+    "previous": 2
+  },
+  {
+    "name": "wrong root",
+    "op": "keys",
+    "input": "foreign-root",
+    "expect": "wrong signing key"
+  },
+  {
+    "name": "wrong digest",
+    "op": "record",
+    "input": "release",
+    "expect": "record digest mismatch",
+    "pin": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+    "name": "wrong lookup tag",
+    "op": "record",
+    "input": "release",
+    "expect": "record tag mismatch",
+    "tag": "v3.0.0"
+  },
+  {
+    "name": "wrong signer",
+    "op": "record",
+    "input": "untrusted",
+    "expect": "unauthorized signer"
+  },
+  {
+    "name": "key outside tag scope",
+    "op": "record",
+    "input": "limited",
+    "expect": "unauthorized signer"
+  },
+  {
+    "name": "wrong role",
+    "op": "record",
+    "input": "wrong-role",
+    "expect": "unauthorized signer"
+  },
+  {
+    "name": "wrong signing domain",
+    "op": "record",
+    "input": "domain",
+    "expect": "invalid release signature"
+  },
+  {
+    "name": "duplicate host",
+    "op": "record",
+    "input": "duplicate host",
+    "expect": "invalid or duplicate host"
+  },
+  {
+    "name": "foreign archive origin",
+    "op": "record",
+    "input": "foreign archive origin",
+    "expect": "archive name or size"
+  },
+  {
+    "name": "foreign asset host",
+    "op": "record",
+    "input": "foreign asset host",
+    "expect": "helper identity"
+  },
+  {
+    "name": "unsafe helper basename",
+    "op": "record",
+    "input": "unsafe helper basename",
+    "expect": "helper identity"
+  },
+  {
+    "name": "wrong tag in name",
+    "op": "record",
+    "input": "wrong tag in name",
+    "expect": "record tag mismatch"
+  },
+  {
+    "name": "bad commit",
+    "op": "record",
+    "input": "bad commit",
+    "expect": "invalid release identity"
+  },
+  {
+    "name": "wrong class",
+    "op": "record",
+    "input": "wrong class",
+    "expect": "class mismatch"
+  },
+  {
+    "name": "positional host",
+    "op": "record",
+    "input": "positional host",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "unknown field",
+    "op": "record",
+    "input": "unknown field",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "bad digest",
+    "op": "record",
+    "input": "bad digest",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "duplicate payload field",
+    "op": "record",
+    "input": "duplicate",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "signature",
+    "op": "record",
+    "input": "envelope-signature",
+    "expect": "base64"
+  },
+  {
+    "name": "payload",
+    "op": "record",
+    "input": "envelope-payload",
+    "expect": "base64"
+  },
+  {
+    "name": "extra",
+    "op": "record",
+    "input": "envelope-extra",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "duplicate envelope field",
+    "op": "record",
+    "input": "duplicate-envelope",
+    "expect": "invalid release JSON"
+  },
+  {
+    "name": "oversize envelope",
+    "op": "record",
+    "input": "release",
+    "expect": "oversize",
+    "pad": 131073
+  },
+  {
+    "name": "pointer lookup",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "ok"
+  },
+  {
+    "name": "expired",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "outside validity",
+    "now": 200
+  },
+  {
+    "name": "future",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "outside validity",
+    "now": 99
+  },
+  {
+    "name": "pointer sequence 8",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "replayed pointer",
+    "previous": 8
+  },
+  {
+    "name": "pointer sequence 9",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "replayed pointer",
+    "previous": 9
+  },
+  {
+    "name": "selector substitution",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "selector or tag",
+    "selector": "pre"
+  },
+  {
+    "name": "commit substitution",
+    "op": "pointer",
+    "input": "wrong-commit",
+    "expect": "pointer commit mismatch",
+    "selector": "commit:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "name": "verified worker",
+    "op": "worker",
+    "input": "release",
+    "expect": "ok",
+    "body": "fixture worker"
+  },
+  {
+    "name": "substituted worker",
+    "op": "worker",
+    "input": "release",
+    "expect": "helper digest mismatch",
+    "body": "substituted worker"
+  }
+]
