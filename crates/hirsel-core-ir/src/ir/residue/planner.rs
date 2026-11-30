@@ -145,6 +145,35 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
         }
     }
     edits.retain(|_, edit| !matches!(edit, Rewrite::Element(address) if checked.contains(address)));
+    // Keep base + index * stride + displacement as one address. A checked
+    // addition may be distributed only after its exact sum was proved. Both
+    // terms are unsigned words, so neither intermediate leaves the array.
+    let constants = failure::constants(b);
+    let offsets: BTreeMap<_, _> = edits
+        .values()
+        .filter_map(|edit| {
+            let Rewrite::Arithmetic {
+                result,
+                op: ArithOp::Add,
+                left,
+                right,
+                ..
+            } = *edit
+            else {
+                return None;
+            };
+            if b.values[result.index()] != Ty::Scalar(Scalar::U64) {
+                return None;
+            }
+            [(left, right), (right, left)]
+                .into_iter()
+                .find_map(|(index, displacement)| {
+                    (constants[index.index()].is_none()
+                        && constants[displacement.index()].is_some())
+                    .then_some((result, (index, displacement)))
+                })
+        })
+        .collect();
     for &address in candidates.difference(&checked) {
         let addr = &mut b.addresses[address.index()];
         let mut steps = addr.steps.get(&b.pools.steps).unwrap().to_vec();
@@ -152,7 +181,12 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
         let Step::Element(index) = *last else {
             unreachable!()
         };
-        *last = Step::Index(index);
+        if let Some(&(base, displacement)) = offsets.get(&index) {
+            *last = Step::Index(base);
+            steps.push(Step::Index(displacement));
+        } else {
+            *last = Step::Index(index);
+        }
         addr.steps = PoolRange::push(&mut b.pools.steps, steps);
     }
     let mut old = std::mem::take(&mut b.insts)
