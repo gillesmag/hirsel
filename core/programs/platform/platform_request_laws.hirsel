@@ -625,3 +625,36 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
     unplug(mut reopened)
     Ok(())
 }
+
+// `ps` and `status` project a parked Place from the host catalog (launch.md "Observing
+// workloads"): observing a group whose place stopped clean sends the launcher nothing, leaves
+// its wake row Clean (no wake, no Dirty lease) and still reports the group, as Cold.
+@test
+fn observing_a_parked_place_leaves_it_parked(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "p", "t")
+    op_wake(mut r, "p")
+    answer_opened(mut r, "p", 1u64)
+    idle_stop(mut r, "p", None)
+    expect(is_clean(r, "p"), "the place did not park")
+    let requests = list.len(r.asked)
+    let WorkloadsAnswer(rows, _) = observe_answer(mut r, WorkloadsAsk(None)) else {
+        fail("expected a workload page")
+    }
+    let WorkloadAnswer(row) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("expected the parked workload")
+    }
+    expect(list.len(rows) == 1u64 && rows[0u64].group.name == "p", "ps dropped the parked place")
+    expect(match rows[0u64].health {
+        ColdHealth => true,
+        _ => false
+    }, "ps did not report a parked place Cold")
+    expect(match row.health {
+        ColdHealth => true,
+        _ => false
+    }, "status did not report a parked place Cold")
+    expect(list.len(r.asked) == requests && launches(r, "p") == 1u64 && is_clean(r, "p"),
+        "observing a parked place woke it or took its lease")
+    unplug(mut r)
+    Ok(())
+}

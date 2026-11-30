@@ -54,8 +54,8 @@ fn desk_replays_retained_http_release() {
             "code",
             "--backend",
             "cranelift",
-            "--limit",
-            "67108864",
+            "--set",
+            "build.root_limit=67108864",
             "--grant",
             "Clock",
             "--grant",
@@ -226,6 +226,10 @@ fn desk_replays_retained_http_release() {
         ),
     )
     .unwrap();
+    let cc = match &options.link {
+        Link::Driver(cc) => cc.to_str().unwrap(),
+        Link::Installed(_) => unreachable!(),
+    };
     let mut args = vec![
         "tape",
         "replay",
@@ -235,18 +239,59 @@ fn desk_replays_retained_http_release() {
         "--entry",
         std::str::from_utf8(&header.identity).unwrap(),
         "--cc",
-        match &options.link {
-            Link::Driver(cc) => cc.to_str().unwrap(),
-            Link::Installed(_) => unreachable!(),
-        },
+        cc,
         "--runtime",
         options.runtime.to_str().unwrap(),
     ];
     args.extend(compile.iter().map(String::as_str));
     let verdict = &invoke(&args, 1)["result"]["verdict"];
+    let diverged = serde_json::json!({"kind":"Different","reason":"Arg","unit":"root","record":send.to_string()});
+    assert_eq!(verdict, &diverged);
+    // The same candidate, built: an image replays to the same first divergence.
+    let built = Command::new(&driver)
+        .current_dir(work)
+        .arg("build")
+        .arg(&app)
+        .args(&compile)
+        .args([
+            "--backend",
+            "cranelift",
+            "--set",
+            "build.recording=true",
+            "--cc",
+            cc,
+        ])
+        .args([
+            "--set",
+            "build.root_limit=67108864",
+            "--grant",
+            "Clock",
+            "--grant",
+            "Tasks",
+        ])
+        .args(["--grant", "Stdout", "--grant"])
+        .arg("Net=Listen 127.0.0.0/8 0-65535;Listen 127.0.0.1/32 0-65535")
+        .arg("--runtime")
+        .arg(&options.runtime)
+        .args(["-o", "candidate"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let replayed = invoke(
+        &["tape", "replay", "incident", "--candidate", "candidate"],
+        1,
+    );
+    assert_eq!(replayed["result"]["verdict"], diverged);
+    // An image for another target (no recording host is RISC-V) is refused before it runs.
+    let foreign = object::write::Object::new(
+        object::BinaryFormat::Elf,
+        object::Architecture::Riscv64,
+        object::Endianness::Little,
+    );
+    std::fs::write(work.join("foreign"), foreign.write().unwrap()).unwrap();
     assert_eq!(
-        verdict,
-        &serde_json::json!({"kind":"Different","reason":"Arg","unit":"root","record":send.to_string()})
+        invoke(&["tape", "replay", "incident", "--candidate", "foreign"], 2)["result"]["verdict"],
+        serde_json::json!({"kind":"Refused","reason":"Mismatch(target)"})
     );
 
     std::fs::remove_file(objects.join("assemblies").join(other.identity.to_string())).unwrap();

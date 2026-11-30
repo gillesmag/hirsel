@@ -77,7 +77,7 @@ flags! {
     GroupName ["--group"] "NAME" => "Select a workload by name or by name and incarnation where supported.";
     RequestId ["--request-id"] "HEX" => "Resend this request instead of starting a new one; for decide, the request to decide.";
     Tape ["--tape"] "TAPE" => "Replay this tape without host grants.";
-    Candidate ["--candidate"] "DIR" => "Compare the candidate package against the recorded run.";
+    Candidate ["--candidate"] "DIR|IMAGE" => "Compare a candidate package or built recording image against the recorded run.";
     ReplayOutputs ["--outputs"] "DIR" => "Export committed standard streams and plaintext socket sends after a sealed replay.";
     ReplayUnit ["--unit"] "NAME" => "Replay this unit's stream alone (root) and read no other stream.";
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";

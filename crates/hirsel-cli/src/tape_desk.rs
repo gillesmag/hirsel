@@ -102,6 +102,16 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         }
     };
     if let Some(candidate) = candidate {
+        if Path::new(&candidate).is_file() {
+            if entry.is_some() || !build.is_empty() {
+                return Err(Failure::input(
+                    "arguments",
+                    "a built candidate image takes no entry or build options",
+                ));
+            }
+            let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
+            return image(&candidate, &tape, &header, env);
+        }
         let name = String::from_utf8(header.identity)
             .map_err(|_| Failure::input("entry", "invalid recorded entry"))?;
         return compare(
@@ -168,6 +178,59 @@ fn compare(
         env.result["units"] = units.clone();
     }
     Ok(())
+}
+
+/// Replay the tape on a built candidate image. The image must be a recording
+/// build for the recorded target (PACK-10 `Mismatch(target)`); it replays with
+/// across-revision admission, as a candidate package does.
+fn image(
+    candidate: &Path,
+    tape: &Path,
+    header: &Header,
+    env: &mut Envelope<'_>,
+) -> Result<(), Failure> {
+    use hirsel_core_layout::{Arch, ObjectFormat, Target};
+    use object::{Object, ObjectSymbol};
+    let (launch, _, _) = hirsel_tape_format::launch::read_launch(&header.arg, header.revision)
+        .map_err(|_| Failure::negative("TapeUnreadable", "corrupt run launch snapshot"))?;
+    let recorded = Target::from_triple(launch.target())
+        .ok_or_else(|| Failure::negative("TapeUnreadable", "the tape names no known target"))?;
+    let bytes = std::fs::read(candidate).map_err(Failure::io)?;
+    let file = object::File::parse(bytes.as_slice())
+        .map_err(|_| Failure::input("candidate", "the candidate is not a package or an image"))?;
+    let format = match recorded.object_format() {
+        ObjectFormat::Elf => object::BinaryFormat::Elf,
+        ObjectFormat::MachO => object::BinaryFormat::MachO,
+    };
+    let arch = match recorded.arch() {
+        Arch::X86_64 => object::Architecture::X86_64,
+        Arch::Aarch64 => object::Architecture::Aarch64,
+    };
+    if file.format() != format || file.architecture() != arch {
+        env.exit = 2;
+        env.outcome = json!({"kind":"Refused","effect":"none"});
+        env.result = json!({"verdict":{"kind":"Refused","reason":"Mismatch(target)"}});
+        return Ok(());
+    }
+    let entry = format!("{}hirsel_core_os_run_recording", recorded.symbol_prefix());
+    if !file
+        .symbols()
+        .any(|symbol| symbol.is_definition() && symbol.name() == Ok(entry.as_str()))
+    {
+        return Err(Failure::negative(
+            "ReleaseMismatch",
+            "the candidate image is not a recording build",
+        ));
+    }
+    drop(file);
+    drop(bytes);
+    let mut command = Command::new(candidate);
+    command
+        .args(["--hirsel-replay-recording", "diagnose"])
+        .arg(tape)
+        .env_remove("HIRSEL_TAPE_KEY_FILE")
+        .stdout(Stdio::null());
+    tape_cli::verdict::execute(&mut command, None, false, env).map_err(Failure::io)
 }
 
 fn store(state: Option<PathBuf>) -> Result<PathBuf, Failure> {

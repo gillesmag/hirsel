@@ -744,7 +744,8 @@ when the session starts.
 `hirsel ps [--context NAME|/FILE] [--after NAME] [--json]` lists groups in the selected
 authority. A page includes the current activation, health and observation age. The host
 computes that age from its monotonic clock when it writes the answer. The `observed_at`
-field records the observation's wall-clock timestamp. Reads leave cold groups parked.
+field records the observation's wall-clock timestamp. `ps` and `status` read the host catalog
+only: they send a parked group's place no wake, take no lease on it and report it `Cold`.
 
 `hirsel host show [--context NAME|/FILE] [--json]` reads the selected host's Fleet node
 ledger (RUNNER-SPEC §14.12): its enrolled node ID and incarnation, `max_places`, the slots
@@ -784,7 +785,7 @@ the current predecessor and store.
 |---|---|
 | `hirsel tape export TAPE --out FILE [--state DIR]` | Creates a [sealed tape](../recording.md#credentials). |
 | `hirsel tape inspect TAPE --include-credentials --out FILE` | Writes credential-bearing frame details to a private file. |
-| `hirsel tape replay FILE [--candidate DIR] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). |
+| `hirsel tape replay FILE [--candidate DIR\|IMAGE] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). |
 
 ## Store commands
 

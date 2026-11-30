@@ -323,8 +323,13 @@ the pin. A standalone tape without a pin needs a unique retained assembly for it
 An optional `--entry NAME` must match the recorded entry.
 
 `--candidate DIR` builds a replay of the candidate package from the recorded entry or
-the full definition named by `--entry NAME`. Candidate comparison uses across-revision
-admission. Recorded-release replay requires the recorded code revision and build digest. A matching replay gives
+the full definition named by `--entry NAME`. `--candidate IMAGE` replays an already
+built recording image instead and takes no `--entry` or build options. An image whose
+object format or architecture is not the recorded target's is `Refused` with
+`Mismatch(target)` ([PACK-10](spec/packing.md#pack-10-refusals)) before it runs, and an
+image without the recording entry is `ReleaseMismatch`. An image carries no runtime ABI
+digest: its own runtime refuses a tape format it does not read. Candidate comparison uses
+across-revision admission. Recorded-release replay requires the recorded code revision and build digest. A matching replay gives
 `Sealed`. Each diverging stream gives `Different` with the mismatch kind and first
 diverging record in that stream. The result lists affected streams in verdict order.
 `Refused` carries the admission reason. The remaining stream and file verdicts are
