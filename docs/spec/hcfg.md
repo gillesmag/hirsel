@@ -38,6 +38,150 @@ The reader also refuses when a decoding limit is exceeded. Limits cover input
 bytes, syntax nodes, nesting, collection length, decoded bytes, key comparisons,
 and diagnostics. A rejected document returns a bounded report. Issues carry schema paths and byte origins. Duplicate keys identify both spellings. An omitted field points to the enclosing record's closing delimiter. [UTF-8 and parser checks][input], [reader][data-reader], and [limits and diagnostics][data-limits].
 
+## HCFG-VALIDATE-1. Witnessed document validation
+
+A structural nominal declaration may attach one `@validate(function)` in its
+declaring module. The witness binds the concrete type, its document alias,
+descriptor and the closed specialization of that function and its helpers.
+The function reads the constructed value, borrows a scoped `data.Check[T]`
+issue sink and returns unit. A hook can neither replace the candidate nor
+retain its occurrence handles. A change to reachable code or constants, the
+report ABI or the cost schedule changes the validation artifact's identity.
+
+**Admission.** Parse one document through EOF and check the whole root's
+structure. After a bad slot, continue only at a known sibling boundary.
+A present malformed field receives its own error once. Fatal syntax, a wrong
+root, a structural error or a hard refusal prevents all hooks. On a valid
+root, visit each concrete occurrence once, children before parent. Visit record
+fields in declaration order, tuple and active sum payloads in slot order, the
+present payload of an option, and list elements and map entries in document
+order. Equal values at different locations have separate occurrences. Execute
+each hook's emissions in program order. Publish the ordinary `T` only after
+the last applicable check succeeds. A later mutation or a separate constructor
+has its ordinary language semantics.
+
+**Result.** The validation ABI is `Result[T, data.Report]`. A report has
+`outcome`, an ordered list of `issues`, and `truncated: bool`. The outcomes are
+`Invalid`, `Limit(kind)` and `ValidatorFault(ruleSite)`. Each issue contains a
+schema-owned code, a safe message, a schema path, a primary origin and an
+optional related origin with its role. A document site identifies the input
+revision and half-open UTF-8 byte offsets. Field names in a path come from
+the schema. A numeric occurrence ordinal can distinguish equal elements.
+Map keys, excerpts, secret handles and other input text stay private. A rule
+site identifies the declaration or instruction in the matching schema source
+map. A fault such as arithmetic failure, a failed assertion or selecting an
+out-of-range occurrence ends validation at that site. A rule rejects data
+by emitting an issue.
+
+**Origins.** Distinguish a written field label, its value, a map key and its
+value, and each list or payload slot. For a duplicate key, blame the later
+written key and relate the first, even when their escapes differ. An explicit
+`None` has its own written value span. An implicit `None` has origin
+`Omitted`. An absent scalar filled by a schema default has origin
+`DeclaredDefault`, even if a written value could have the same bits. Anchor
+either missing occurrence at the start of the nearest written record's closing
+delimiter, with a zero-length span. A default may also refer to its schema site.
+Prefer the written operand as primary when a rule relates it to a default.
+
+**Ordering and completeness.** At a record, emit unknown labels in lexical key
+order, with source order for ties. Establish that order before applying the
+output cap, charging comparisons even for a late key. Then check declared
+fields in declaration order, including missing fields at their declared slot
+and duplicate occurrences in source order. Process other collections in
+occurrence order. Retain issues lazily, up to the document-wide diagnostic cap
+K. Completing with exactly K issues yields `Invalid` with `truncated=false`.
+Observing issue K+1 ends validation through an uncatchable stop and yields
+`Invalid` with the first K issues and `truncated=true`. At K=0 a valid root
+succeeds. Its first issue yields `Limit(diagnostics)`, an empty list and
+`truncated=true`. A hard work or storage refusal before overflow preserves
+the retained prefix and reports its own `Limit(kind)`. The outcome records
+incompleteness even when no issue was dropped.
+
+**Settings.** A document hook may check a relation whose supplied operands
+already determine the answer. The owner checks the effective values after it
+selects the active Place and merges the file, CLI, template, designated values
+and defaults. For example, a file specifying only an upload frame size leaves
+the frame-versus-total check to the resolver when a CLI assignment may supply
+the total. A resolution report identifies each winning source and its role.
+The activation owner checks authority, funds and clock-dependent calculations
+before opening resources. A semantic setting in an inactive Place cannot
+refuse activation of the selected Place. [Settings binding](settings.md)
+
+**Resource boundary.** All hooks on the document share `validation_steps`,
+`validation_bytes` and a bounded activation stack. With sufficient enclosing
+resources, the same witness, bytes and limits give the same report on every
+consumer. Account for argument transfer, occurrence lookup, comparisons,
+stack frames, scratch and retained output before performing the work or
+allocating storage. Charge variable-width operations for their input or
+output length. Native addresses, platform word sizes, randomized hash
+iteration and wall time cannot enter the logical charge. A witness with no
+rules needs no validation executor when the caller requests no origins.
+
+**Price schedule 1.** The validation artifact records the schedule version.
+A change to any price or rule below changes that version.
+
+*Steps.* Entering a block charges one step for its terminator. Each
+instruction, a constant included, charges one step before it runs. Entering
+an activation enters its first block. Charge one additional step per byte
+transferred across the invocation boundary or visited by a variable-width
+intrinsic. For a byte comparison, charge the equal prefix and the first
+unequal byte pair once per pair examined. For copying, charge once per byte
+copied. Apply the charge before reading or writing the next byte. Scalar
+operations have fixed width. Zero steps cannot enter a hook.
+
+*Bytes.* Count sizes in octets. `validation_bytes` bounds the sum of the
+four live quantities below at every point of the invocation.
+
+| Quantity | Price | Reserved | Released |
+|---|---|---|---|
+| Argument image | Its canonical size. | Before the transfer copies its first byte. | When the invocation ends. |
+| Activation | `64 + 8 × values + 16 × addresses + slots` for the entered function. | When the entry is admitted, before the frame is built. | When the activation returns or fails, or when the invocation stops. |
+| Cleanup workspace | `32` per pending traversal item of a drop. | Before the item is recorded. A drop keeps its high-water reservation. | When that drop finishes, or when the invocation stops. |
+| Hook storage | The logical bytes of each allocation. | Before the allocation. | When the storage is freed, or when the invocation ends. |
+
+In the activation price, `values` counts the SSA values of the function's
+closed IR body: parameters, block parameters, constants and results.
+`addresses` counts its declared addresses. `slots` sums its declared slots'
+sizes in the fixed logical layout. The price covers the frame's registers,
+slots, return continuation and call scratch. It depends on neither the
+arguments nor the target. In the canonical argument image a list or map has
+an eight-byte count. Store each list element or map pair in visitation order.
+A string has an eight-byte length followed by its UTF-8 bytes. An integer of
+type `u64` takes eight bytes in little-endian order, even on a 32-bit caller.
+The executor keeps suspended activations in this priced workspace and runs
+on its caller's thread. It reserves no host stack of its own, and its host
+stack use does not grow with the activation count.
+
+*Activations.* A document's hooks may have at most 64 live activations,
+including the root. A call may enter fewer when its step or byte allowance
+runs out first.
+
+For example, a rule sums a two-element `List[u64]` and the values of a
+two-entry `Map[String, u64]` with one-byte keys, then calls a comparison
+helper. The image takes `8 + 8 + 2 × 8 + 2 × (8 + 1 + 8) = 66` bytes and
+66 transfer steps. The rule body has 28 values and 5 addresses, so its
+activation costs `64 + 224 + 80 = 368`. The helper has 4 values, 1 address
+and one eight-byte slot, so it costs `64 + 32 + 16 + 8 = 120`. Both are live
+during the call. The invocation needs exactly `66 + 368 + 120 = 554` bytes
+and 2 activations. The rule charges 60 steps for its instructions and block
+terminators and the helper charges 7. The invocation needs exactly
+`66 + 67 = 133` steps. One fewer of any of the three refuses.
+
+**Stops.** An operation can need several admissions. The transfer needs
+steps and bytes. An activation entry needs the step for its first block's
+terminator, the activation's bytes and one activation. An allocation needs
+bytes. Apply the enclosing task's ordinary step and capacity rules first.
+Validator-local stops then take precedence in the order steps, bytes,
+activations, followed by executing the operation, including an issue emission
+or a fault. A refused operation has no partial effects and keeps no
+reservation. Preserve a previously observed terminal outcome. Return unused
+outer reservations and discard unpublished values and scratch on every exit.
+A stop is a typed result on every target. It never unwinds or ends the
+process, and the same caller can validate again afterwards with its full
+allowance. An outer task failure or host failure keeps its existing channel.
+A validator-local resource stop returns `Limit(validation_steps)`,
+`Limit(validation_bytes)` or `Limit(activations)`.
+
 ## Editing
 
 Manifest edits preserve bytes outside the edited span, including comments and
