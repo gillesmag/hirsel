@@ -1208,7 +1208,7 @@ embedded program sees exactly what a standalone program started without activati
 | `Dir` grants | provided by the macOS kernel path (EMB-2), with the embedded grant sources of EMB-3 | [launch](launch.md#launcher-resolved-directories) |
 | `Trust.System` | provided by Apple's platform verifier (below). `Trust.Roots(pem)` is provided as on every target. | [tls](tls.md) |
 | Launch digest | the embedder's value (EMB-3), else `Unavailable`. Never `_NSGetExecutablePath` or `proc_pidinfo`. | [launch](launch.md) |
-| DNS resolution | provided. An iOS app has no launcher, so the runtime resolves an authorized hostname in-process with `getaddrinfo`. | [net](net.md#net-11-name-resolution) |
+| DNS resolution | provided, as in an embedding macOS app. An app has no launcher, so the embedded runtime resolves an authorized hostname in-process with `getaddrinfo`. | [net](net.md#net-11-name-resolution) |
 | TCP connect and listen, UDP, clocks, files under granted directories, the store | provided, by the Darwin providers. They use only public BSD and Mach interfaces. The device gate qualifies each. | none |
 
 **`Trust.System` on iOS.** iOS gives an app no readable system root store; its public route

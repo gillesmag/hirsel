@@ -26,3 +26,19 @@ pub(super) fn next_lookup(
     assert_eq!(spelling, name.as_bytes());
     reply
 }
+
+/// NET-11: without a launcher, only an Apple app that embeds the runtime
+/// resolves, in-process. A raw executable has no resolver on any target.
+#[test]
+fn only_an_apple_embed_resolves_without_a_launcher() {
+    use crate::host::resolver::Resolver;
+    assert!(Resolver::without_channel().unwrap().net().is_none());
+    let embedded = Resolver::embedded().net();
+    #[cfg(target_vendor = "apple")]
+    assert_eq!(
+        embedded.unwrap()("127.0.0.1", 1),
+        Ok(vec![std::net::IpAddr::from([127, 0, 0, 1])])
+    );
+    #[cfg(not(target_vendor = "apple"))]
+    assert!(embedded.is_none());
+}

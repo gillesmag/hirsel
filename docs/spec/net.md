@@ -242,9 +242,11 @@ returns `NeedsHirselLauncher` at the call. Run the program under a Hirsel launch
 resolve the name. An STS credential uses the same channel under the bound `Cred`
 source. The launcher takes the STS endpoint from that source.
 
-iOS has no launcher. On an iOS target the embedded runtime makes the same
-`getaddrinfo` call in-process, for a `Resolve`-authorized name and for the STS endpoint
-of a bound `Cred` source, and never returns `NeedsHirselLauncher`.
+An Apple app that embeds the runtime ([embed](embed.md)) has no launcher. On macOS and iOS
+the embedded runtime makes the same `getaddrinfo` call in-process, for a
+`Resolve`-authorized name and for the STS endpoint of a bound `Cred` source, and never
+returns `NeedsHirselLauncher`. The embedded launch selects this, not the absence of a
+channel: a raw macOS executable still has no resolver.
 
 A lookup is a cancellation point at issue and while it waits
 ([CONC-7](tasks.md#conc-7-cancellation-points)). Cancellation gives `Aborted` and a

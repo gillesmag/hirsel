@@ -323,6 +323,7 @@ fn build_embed_process(
     bridge: Arc<LifecycleBridge>,
 ) -> Result<Box<EmbedProcessState>, String> {
     let mut os = Box::new(OsProvider::from_streams(None, None));
+    os.resolver = crate::host::resolver::Resolver::embedded();
     let dir_ops = &hirsel_core_os_directory_ops;
 
     let mut dir_handles = Vec::with_capacity(1 + resolved.extra_dirs.len());
