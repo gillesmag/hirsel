@@ -322,7 +322,7 @@ fn missing_grant_is_a_named_not_started_refusal() {
 #[test]
 fn path_grant_startup_refusals_name_the_absolute_path() {
     let fixture = Fixture::new();
-    let missing = b"npb-1621-no-such-directory";
+    let missing = b"npb-1621-no-such-directory/.data";
     let status = fixture.run_in(
         &[DIR],
         &[missing],
@@ -334,14 +334,15 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     assert_eq!(status, 103);
     let resolved = std::env::current_dir()
         .unwrap()
-        .join("npb-1621-no-such-directory");
+        .join("npb-1621-no-such-directory/.data");
     assert_eq!(
         String::from_utf8(fixture.stderr()).unwrap(),
         format!(
-            "not started: directory grant `npb-1621-no-such-directory` ({}): No such file or directory (os error 2)\n",
+            "not started: directory grant `npb-1621-no-such-directory/.data` ({}): directory does not exist. Create it before starting the program.\n",
             resolved.display()
         )
     );
+    assert!(!resolved.exists());
     assert!(!fixture.root.path().join("main-ran").exists());
 
     let mut fixture = Fixture::new();

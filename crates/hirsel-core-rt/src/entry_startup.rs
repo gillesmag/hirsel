@@ -306,9 +306,19 @@ fn grant_directory(
         return Ok(DirectoryGrant::Resolved(path));
     }
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(slot));
-    os.grant(path)
-        .map(DirectoryGrant::Open)
-        .map_err(|error| directory_error(path, error))
+    os.grant(path).map(DirectoryGrant::Open).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            let reason = path_grant_refusal(
+                "directory grant",
+                path,
+                Path::new(""),
+                "directory does not exist. Create it before starting the program.",
+            );
+            StartupError::PathGrant(reason, error)
+        } else {
+            directory_error(path, error)
+        }
+    })
 }
 
 /// Each existing component of a resolved directory, symlinks followed, is a
