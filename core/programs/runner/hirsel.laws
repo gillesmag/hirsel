@@ -114,7 +114,7 @@ runner@1/runner/promise_resumes_once src=0c78c6f4fc891e7f sig=e3970417bd9d9f0d r
 runner@1/runner/quiet_reopen_recovers_bound_claims_once src=463f848375d29564 sig=03fa0eec03ef202e run=52846919a3decb1f bug=- oracle=- rows=pending
 runner@1/runner/recovery_queue_runs_each_claim_once src=544b3a1a912c90ca sig=9e1bd1e3d490aeb3 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/refused_duplicate_preserves_argument_budget src=a6d2319c9933bb7e sig=c111020c1d4e3f6a run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-runner@1/runner/refused_front_fails_after_recover_max src=3e8c0b41af53ab8b sig=7ffa56745adbc3a1 run=9f1f0df1049a5f8f bug=- oracle=- rows=pending
+runner@1/runner/refused_front_fails_after_recover_max src=f866ec904867fd58 sig=c89e308c8d774210 run=9f1f0df1049a5f8f bug=95ae1b97a472b160 oracle=da23ac74abaa15ff rows=pending
 runner@1/runner/relay_handler_expiry_leaves_ask_queued src=9f38376587c1a1c3 sig=2f1474b34c13d6ef run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/reply_at_done_max_survives_claim_reopen src=4d129e96f5d140a2 sig=a4ece2e5b4263549 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/resident_install_settles_held_at_staged_binding src=ad6021eec8c54a8d sig=1f007436b2d39581 run=ea720f3846592392 bug=- oracle=- rows=pending

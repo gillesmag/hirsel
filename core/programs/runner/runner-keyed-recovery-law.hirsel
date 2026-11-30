@@ -303,13 +303,28 @@ fn front_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError]
         keys_max: 4, principal_keys_max: 4))
 }
 
-// The front's client retry; the drive checks its status and flags.
-fn front_retry_post(take job: (Net, Clock, Addr, store.StreamId)) -> (u16, bool, bool,
-    Bytes) waits {
-    let (net, time, address, stream) = take job
-    let reply = http_law_post(net, time, address, "/old", b"token", stream, 0u64,
-        b"{\"name\":\"big\"}", 1000u32)
-    (reply.status, reply.committed, reply.replayed, clone(reply.body))
+// Read the framed reply before advancing the manual recovery clock. The HTTP
+// server can still be waiting for its linger deadline after the response.
+fn front_retry_post(take job: (Net, Clock, Addr)) waits {
+    let (net, time, address) = take job
+    let body = b"{\"name\":\"big\"}"
+    let mut request = l15_request(0u32, 0u64, true)
+    request.body = Fixed(list.len(body))
+    let mut client = result.unwrap(std.http_client.dial(net, address, "a", time, request,
+        std.clock.deadline_after_ms(host.mono_ns(time), 4000u64)))
+    result.unwrap(std.http_client.write(mut client, body))
+    result.unwrap(std.http_client.finish_request(mut client, 4096u64))
+    let reply = std.http_client.head(client)
+    if std.http_client.status(reply) != 503u16 {
+        fail("the client retry of the refused front did not return 503")
+    }
+    for i in 0u64 .. std.http_client.field_count(reply) {
+        let (name, value) = option.unwrap(std.http_client.field_at(reply, i))
+        if (std.http1.equal_ascii(name, b"Idempotent-Outcome") && value == b"committed") ||
+            (std.http1.equal_ascii(name, b"Idempotent-Replayed") && value == b"true") {
+            fail("the client retry of the refused front was marked committed or replayed")
+        }
+    }
 }
 
 // Each step advances the manual clock to one recovery tick and lets the head
@@ -323,7 +338,6 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let KeyedHorizonDrive(head: take head, publisher: take pub_to, clock: time,
         hand: take clock_hand, random, tasks, net) = take job
     let mut ticks = take clock_hand
-    let birth = host.wall_ms(time)
     // `clock.idle` waits for every other task to wait, which a live listener
     // never reports, so the ticks run with no HTTP tasks alive. Tick 1 runs
     // the front ("one" sorts before "other"): refusal 1, and it goes behind
@@ -337,7 +351,7 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
         tasks, RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 2u64, arg_max: 1024u64)))
     let (take listener, address) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
         port: 0u16), 8u16))
-    let (take http_front, take _front_owner) = http_law_front(take listener, tasks, time,
+    let (take http_front, take front_owner) = http_law_front(take listener, tasks, time,
         http_op_config())
     let server_job = HttpOpListener(relay: take relay, front: take http_front,
         publisher: take pub_to, clock: time, random, tasks, place: definition, previous: None,
@@ -345,30 +359,17 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
     // The client's retry runs the same body: refusal 2, answered 503, and the
     // front goes behind "other" again.
-    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address, http_law_stream(birth,
-        0u32)), front_retry_post)
+    let retry = task.spawn(tasks, bytes 1048576u64, (net, time, address), front_retry_post)
     result.unwrap(channel.send(head, l15_head_request(waiting)))
-    let Ok((status, committed, replayed, body)) = task.join(take retry) else {
-        fail("the client retry of the refused front failed")
-    }
-    if status != 503u16 || committed || replayed {
-        let mut text = string.from(
-            "a client retry of the refused front was not an uncommitted 503: ")
-        string.push_uint(mut text, int.widen(status), 10u32, 0u64, '0')
-        if committed {
-            string.push(mut text, " committed")
-        }
-        if replayed {
-            string.push(mut text, " replayed")
-        }
-        string.push(mut text, " ")
-        if let Ok(shown) = string.from_utf8(take body) {
-            string.push(mut text, shown)
-        }
-        fail(take text)
+    match task.join(take retry) {
+        Ok(()) => (),
+        Error(Failed(causes)) => fail(http_law_cause(causes)),
+        Error(Cancelled(causes)) => fail(http_law_cause(causes)),
     }
     let _ = std.task.cancel_join(take server)
     let _ = std.task.cancel_join(take relay_task)
+    // The Front owns the listening task. End its host accept before clock.idle.
+    let _ = take front_owner
     // Tick 2 recovers "other"; tick 3 takes refusal 3, which concludes the
     // front Failed(OutOfBytes).
     front_tick(mut ticks, 2000000000u64)
@@ -405,14 +406,11 @@ fn front_reply(mut db: store.Db, entry: Bytes, key: Bytes, name: String) -> Outc
     result.unwrap(std.codec.decode(outcomes, reply_bytes))
 }
 
-// L21r refused front (http.md H9, K-8): two Admitted claims found at a quiet
-// reopen. The front's commit can never fit, so it is refused on tick 1 and
-// again by a client retry in the same open, which leaves it behind "other";
-// "other" recovers on tick 2, and tick 3's refusal is the front's third, so
-// the head commits its reserved Failed(OutOfBytes). With "other" replied, the
-// front is the only Admitted claim, so K-7 tests its commit against
-// resident_limit - (R_t - R_t) = FRONT_LIMIT, and the third refusal's Room
-// names exactly that as available.
+/// bug: A refused queue front can starve the next claim or lose the refusal counted by a client retry.
+/// oracle: RUNNER-SPEC §2 and http.md K-8. Tick 1 and an uncommitted 503 retry move the front
+/// behind the other claim. Tick 2 runs that claim once. Tick 3 commits the front's reserved
+/// Failed(OutOfBytes) with the third refusal's capacity. Only the front remains, so K-7 gives
+/// it the full resident limit.
 @test
 fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
     (), ()] waits {
