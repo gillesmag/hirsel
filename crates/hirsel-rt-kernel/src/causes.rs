@@ -460,6 +460,25 @@ impl Drop for Causes {
 /// fixed charge stays with the original payer through task retirement.
 pub(crate) struct RootRecord(Payer);
 
+impl RootRecord {
+    /// A parked root can identify its fixed charge by its live funding handle
+    /// when both still name the original slot. A nested bound keeps its own payer.
+    pub(crate) fn park(self, current: Payer) -> Result<(), Self> {
+        if self.0 != current {
+            return Err(self);
+        }
+        std::mem::forget(self);
+        Ok(())
+    }
+
+    /// # Safety
+    /// This is the original payer of one record transferred by a successful
+    /// park. The caller takes the charge back exactly once.
+    pub(crate) unsafe fn remount(payer: Payer) -> Self {
+        Self(payer)
+    }
+}
+
 impl Drop for RootRecord {
     fn drop(&mut self) {
         self.0.settle(charge::TASK_RECORD);

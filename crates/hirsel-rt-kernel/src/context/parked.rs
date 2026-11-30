@@ -71,17 +71,18 @@ unsafe impl Sync for HelperBindings {}
 struct Custody {
     current: Funding,
     steps: i64,
-    site_owner: *const crate::cause_data::CauseData,
+    record_on_current: bool,
     allocation_custody: u8,
     cancel_requested: bool,
     primary: Option<causes::OwnedCell>,
-    task_record: Option<causes::RootRecord>,
     scopes: Option<Box<Scopes>>,
 }
 
 /// Only a helper with outstanding scope or cleanup state retains this storage.
 #[derive(Default)]
 struct Scopes {
+    site_owner: *const crate::cause_data::CauseData,
+    record: Option<causes::RootRecord>,
     host_files: Option<crate::unit::files::HostFiles>,
     bindings: Option<Arc<HelperBindings>>,
     step_slice_tail: Option<u64>,
@@ -159,7 +160,16 @@ impl Context {
         let bindings = (!files.launch.matches(&c, c.root_limit))
             .then(|| c.helper_bindings(c.root_limit, files.launch.grants.clone(), None));
         let step_slice_tail = (c.step_slice_tail != steps::SLICE).then_some(c.step_slice_tail);
-        let has_scopes = host_files.is_some()
+        let (record_on_current, record) = match c.task_record.take() {
+            Some(record) => match record.park(unsafe { c.current.payer() }) {
+                Ok(()) => (true, None),
+                Err(record) => (false, Some(record)),
+            },
+            None => (false, None),
+        };
+        let has_scopes = record.is_some()
+            || !c.site_owner.is_null()
+            || host_files.is_some()
             || bindings.is_some()
             || step_slice_tail.is_some()
             || c.cancel_shield != 0
@@ -180,6 +190,8 @@ impl Context {
         let has_scopes = has_scopes || c.step_observation.is_some();
         let scopes = has_scopes.then(|| {
             Box::new(Scopes {
+                record,
+                site_owner: c.site_owner,
                 host_files,
                 bindings,
                 step_slice_tail,
@@ -209,11 +221,10 @@ impl Context {
             // This is the single move of the non-optional funding handle.
             current: unsafe { ptr::read(&c.current) },
             steps: c.steps,
-            site_owner: c.site_owner,
+            record_on_current,
             allocation_custody: c.allocation_custody,
             cancel_requested: *c.cancel_requested.get_mut(),
             primary: c.primary.take(),
-            task_record: c.task_record.take(),
             scopes,
         }
     }
@@ -241,6 +252,13 @@ impl Custody {
             ),
             ..Default::default()
         });
+        let task_record = if self.record_on_current {
+            // SAFETY: park compared this exact slot before transferring its
+            // charge. The unmounted funding handle has not been rebound.
+            Some(unsafe { causes::RootRecord::remount(self.current.payer()) })
+        } else {
+            scopes.record
+        };
         Context {
             current: self.current,
             events: 0,
@@ -251,7 +269,7 @@ impl Custody {
             execution,
             map_hash_key,
             map_strong_key,
-            site_owner: self.site_owner,
+            site_owner: scopes.site_owner,
             allocation_custody: self.allocation_custody,
             run,
             stack_floor: 0,
@@ -263,7 +281,7 @@ impl Custody {
             unwind_bounds: scopes.unwind_bounds,
             primary: self.primary,
             causes: scopes.causes,
-            task_record: self.task_record,
+            task_record,
             active_resource: scopes.active_resource,
             host_files: scopes
                 .host_files

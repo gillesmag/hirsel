@@ -125,3 +125,67 @@ fn unit_take_releases_the_retired_payers_last_page() {
     payer.settle_at_unit(23);
     assert!(observer.upgrade().is_none());
 }
+
+#[test]
+fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
+    use hirsel_rt_kernel::{HelperAbi, cause_data::CauseData, causes, unit::files::HostFiles};
+
+    struct Detached(Box<HelperAbi>);
+    // SAFETY: the spawning worker detaches the heap and transfers sole custody.
+    unsafe impl Send for Detached {}
+
+    impl Detached {
+        fn finish(self, abandon: bool, nested: bool, site: usize) {
+            if !abandon {
+                let mut context = self.0.mount().unwrap();
+                context.current.bind();
+                assert_eq!(context.site_owner.addr(), site);
+                if nested {
+                    assert_eq!(context.available(), 128);
+                    context.limit_exit();
+                }
+                drop(context);
+            }
+            drop(self);
+            Funding::unbind();
+        }
+    }
+
+    let sites = hirsel_core_layout::source_positions::encode_source_table(&[]);
+    let owner = CauseData::new(b"park", &sites).unwrap();
+    for nested in [false, true] {
+        for abandon in [false, true] {
+            let mut context = crate::context::new(4096);
+            context.current.native();
+            let original = context.current.clone();
+            causes::task_start(&mut context).unwrap();
+            if nested {
+                context.limit_enter(128).unwrap();
+                context.site_owner = owner.as_ptr();
+            }
+            let site = context.site_owner.addr();
+            let bindings = context.helper_bindings(4096, None, None);
+            let abi = Box::new(HelperAbi::new(bindings));
+            context.host_files = HostFiles::Helper(&abi.files);
+            // SAFETY: no guest runs and the file slot stays pinned in abi.
+            unsafe {
+                context.share_heap(crate::task_heap::new_heap());
+                context.detach_shared_heap();
+                abi.park(context);
+            }
+            Funding::unbind();
+            let parked = Detached(abi);
+            std::thread::spawn(move || parked.finish(abandon, nested, site))
+                .join()
+                .unwrap();
+            original.bind();
+            original.drain_at_bind();
+            assert_eq!(
+                original.available(),
+                4096,
+                "nested={nested}, abandon={abandon}"
+            );
+            Funding::unbind();
+        }
+    }
+}
