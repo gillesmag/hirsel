@@ -94,6 +94,7 @@ impl VerifiedRelease {
             ..Default::default()
         };
         let mut objects = Vec::with_capacity(publication.units.len());
+        let mut glue = super::super::glue::Transient::default();
         for (identity, unit) in &publication.units {
             let module = unit.module();
             activation::collect_bindings(module, &mut table)?;
@@ -103,6 +104,7 @@ impl VerifiedRelease {
                 &options,
                 unit.code.body.hash,
                 identity,
+                &mut glue,
             )
             .map_err(|message| NativeStop::Emit {
                 definition: identity.definition.clone(),
@@ -208,6 +210,7 @@ impl VerifiedRelease {
         let mut inputs = vec![support.as_slice(), wrapper.as_slice()];
         inputs.extend(baseline_fma(target));
         inputs.extend(objects.iter().map(Vec::as_slice));
+        inputs.extend(glue.0.values().filter_map(Option::as_deref));
         let image = module_link::link(header, &inputs, &roots, sites, Some(table))
             .map_err(NativeStop::Module)?
             .encode();
