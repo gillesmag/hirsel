@@ -226,10 +226,10 @@ pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
             let source = source.get(&original.inst_anchors).unwrap();
             body.inst_anchors[target..target + source.len()].copy_from_slice(source);
         }
-        for (call, &old) in body.calls.iter_mut().zip(&order.calls.numbers.order) {
+        for (call, &old) in body.calls.iter_mut().zip(&order.calls.order) {
             call.cold = original.calls[old].cold;
         }
-        for (edge, &old) in body.edges.iter_mut().zip(&order.edges.numbers.order) {
+        for (edge, &old) in body.edges.iter_mut().zip(&order.edges.order) {
             edge.cold = original.edges[old].cold;
         }
         body.callable_parameters = original

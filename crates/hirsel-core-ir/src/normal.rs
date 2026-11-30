@@ -60,7 +60,6 @@ const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod plan;
 pub use plan::RetainedReach;
-use plan::{plan, plan_metered};
 mod results;
 use results::results;
 mod charge;
@@ -437,17 +436,13 @@ struct BodyOrder<'m> {
     body: &'m Body,
     blocks: Numbers,
     values: Numbers,
-    slots: Table,
-    addresses: Table,
-    calls: Table,
-    edges: Table,
+    slots: Numbers,
+    addresses: Numbers,
+    calls: Numbers,
+    edges: Numbers,
 }
 
 impl<'m> BodyOrder<'m> {
-    fn new(body: &'m Body) -> Self {
-        Self::metered(body, None)
-    }
-
     fn metered(body: &'m Body, meter: Option<&PlanMeter<'_>>) -> Self {
         let mut blocks = Numbers::default();
         let mut values = Numbers::default();
@@ -481,14 +476,14 @@ impl<'m> BodyOrder<'m> {
             body,
             blocks,
             values,
-            slots: Table::default(),
-            addresses: Table::default(),
-            calls: Table::default(),
-            edges: Table::default(),
+            slots: Numbers::default(),
+            addresses: Numbers::default(),
+            calls: Numbers::default(),
+            edges: Numbers::default(),
         }
     }
 
-    fn table(&mut self, row: LocalRow) -> &mut Table {
+    fn table(&mut self, row: LocalRow) -> &mut Numbers {
         match row {
             LocalRow::Slot => &mut self.slots,
             LocalRow::Address => &mut self.addresses,
@@ -544,15 +539,13 @@ fn encode_with_orders<'m>(
     root: FuncId,
     mut collect: impl FnMut(Option<BodyOrder<'m>>),
 ) -> EncodedBody {
-    let mut order = plan(module, root);
-
-    let reachable = order.functions.order.clone();
-    let mut functions = Vec::new();
-    for row in reachable {
-        let body = order.live_functions[row]
-            .then_some(&module.functions[row].body)
-            .and_then(Option::as_ref)
-            .map(BodyOrder::new);
+    let mut bodies = Vec::new();
+    let mut order = plan::plan_metered(module, root, None, |_, body| bodies.push(body));
+    // The planner appends signature-only declarations after visiting live rows.
+    bodies.resize_with(order.functions.order.len(), || None);
+    let mut functions = Vec::with_capacity(bodies.len());
+    for (index, body) in bodies.into_iter().enumerate() {
+        let row = order.functions.order[index];
         let (bytes, body) = write_function(&mut order, row, body);
         functions.push(bytes);
         collect(body);
@@ -679,26 +672,33 @@ fn write_function<'m>(
         roots.dedup();
         roots.write(&mut out);
     }
-    let local = out.local.take().unwrap();
+    let local = out.local();
     if out.module.planning {
-        out.module.canonical_locals &= local.blocks.is_canonical(body.blocks.len())
+        let canonical = local.blocks.is_canonical(body.blocks.len())
             && local.values.is_canonical(body.values.len())
-            && local.slots.numbers.is_canonical(body.slots.len())
-            && local.addresses.numbers.is_canonical(body.addresses.len())
-            && local.calls.numbers.is_canonical(body.calls.len())
-            && local.edges.numbers.is_canonical(body.edges.len());
+            && local.slots.is_canonical(body.slots.len())
+            && local.addresses.is_canonical(body.addresses.len())
+            && local.calls.is_canonical(body.calls.len())
+            && local.edges.is_canonical(body.edges.len());
+        out.module.canonical_locals &= canonical;
     }
-    out.count(local.values.order.len());
-    for &row in &local.values.order {
-        body.values[row].write(&mut out);
+    let values = out.local().values.order.len();
+    out.count(values);
+    for i in 0..values {
+        body.values[out.local().values.order[i]].write(&mut out);
     }
     if !out.module.planning {
-        local.slots.append(&mut out.bytes);
-        local.addresses.append(&mut out.bytes);
-        local.calls.append(&mut out.bytes);
-        local.edges.append(&mut out.bytes);
+        use LocalRow::{Address, Call, Edge, Slot};
+        for kind in [Slot, Address, Call, Edge] {
+            let len = out.local_mut().table(kind).order.len();
+            out.count(len);
+            for i in 0..len {
+                let row = out.local_mut().table(kind).order[i];
+                out.write_local_row(kind, row);
+            }
+        }
     }
-    (out.bytes, Some(local))
+    (out.bytes, out.local)
 }
 
 fn function_annex(
@@ -711,8 +711,8 @@ fn function_annex(
         order.body,
         order.blocks.order.iter().copied(),
         |value| order.values.get(value),
-        order.calls.numbers.order.iter().copied(),
-        order.edges.numbers.order.iter().copied(),
+        order.calls.order.iter().copied(),
+        order.edges.order.iter().copied(),
         sources,
     )
 }
@@ -844,7 +844,7 @@ pub fn decode(bytes: &[u8], budget: &Debit<'_>) -> DecodeResult<DecodedBody> {
     // slots, whose payers outlive it.
     let meter = PlanMeter::new(budget);
     let (canonical, live_functions, builtins, constant_slots) = {
-        let plan = plan_metered(&module, FuncId(0), Some(&meter), |_, _, _| {});
+        let plan = plan::plan_metered(&module, FuncId(0), Some(&meter), |_, _| {});
         let canonical = plan.canonical_locals
             && plan.functions.is_canonical(module.functions.len())
             && plan.types.numbers.is_canonical(module.types.len())

@@ -70,22 +70,22 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
     }
 
     fn local_row(&mut self, kind: LocalRow, row: usize) {
+        if !self.module.planning {
+            let number = self.local_mut().table(kind).get(row);
+            self.count(number as usize);
+            return;
+        }
         let meter = self.module.meter;
-        let (number, fresh) = self.local_mut().table(kind).discover(row, meter);
-        self.count(number as usize);
-        if fresh {
+        if self.local_mut().table(kind).number_metered(row, meter).1 {
             if let Some(meter) = meter {
                 meter.descend(|| self.write_local_row(kind, row));
             } else {
-                let prior = std::mem::take(&mut self.bytes);
                 self.write_local_row(kind, row);
-                let bytes = std::mem::replace(&mut self.bytes, prior);
-                self.local_mut().table(kind).bytes[number as usize] = bytes;
             }
         }
     }
 
-    fn write_local_row(&mut self, kind: LocalRow, row: usize) {
+    pub(super) fn write_local_row(&mut self, kind: LocalRow, row: usize) {
         let body = self.local().body;
         match kind {
             LocalRow::Slot => body.slots[row].write(self),

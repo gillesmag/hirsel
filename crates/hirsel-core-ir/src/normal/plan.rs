@@ -8,9 +8,13 @@ impl<'m> RetainedReach<'m> {
     pub fn visit(
         module: &'m Module,
         root: FuncId,
-        body: impl FnMut(FuncId, &Body, &[usize]),
+        mut body: impl FnMut(FuncId, &Body, &[usize]),
     ) -> Self {
-        Self(plan_metered(module, root, None, body))
+        Self(plan_metered(module, root, None, |id, order| {
+            if let Some(order) = order {
+                body(id, order.body, &order.blocks.order);
+            }
+        }))
     }
 
     pub fn external_functions(&self) -> impl Iterator<Item = FuncId> + '_ {
@@ -40,15 +44,11 @@ impl ModuleOrder<'_> {
     }
 }
 
-pub(super) fn plan(module: &Module, root: FuncId) -> ModuleOrder<'_> {
-    plan_metered(module, root, None, |_, _, _| {})
-}
-
 pub(super) fn plan_metered<'m>(
     module: &'m Module,
     root: FuncId,
     meter: Option<&'m PlanMeter<'m>>,
-    mut visit: impl FnMut(FuncId, &Body, &[usize]),
+    mut visit: impl FnMut(FuncId, Option<BodyOrder<'m>>),
 ) -> ModuleOrder<'m> {
     let mut order = ModuleOrder::metered(module, meter);
     order.planning = true;
@@ -61,10 +61,8 @@ pub(super) fn plan_metered<'m>(
                 .body
                 .as_ref()
                 .map(|body| BodyOrder::metered(body, meter));
-            if let Some(body) = &body {
-                visit(FuncId(row as u32), body.body, &body.blocks.order);
-            }
-            write_function(&mut order, row, body);
+            let (_, body) = write_function(&mut order, row, body);
+            visit(FuncId(row as u32), body);
             next += 1;
         }
         let mut finalizers = Vec::new();
