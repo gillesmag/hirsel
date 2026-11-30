@@ -15,6 +15,9 @@ SUITES = {
     "hirsel-guard": ("--lib", (
         "tests::an_eight_mib_limit_cannot_allow_a_nine_mib_allocation",
     )),
+    "hirsel-core-net": ("--lib", (
+        "reactor::socket_send::tests::socket_send_buffer_law",
+    )),
     "hirsel-core-rt": ("--lib", (
         "tls::tests::platform::system_trust_laws",
     )),

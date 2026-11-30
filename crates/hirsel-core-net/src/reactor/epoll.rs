@@ -167,6 +167,7 @@ impl Poller {
             backend: Backend::Epoll {
                 epoll: selector()?,
                 wake: eventfd()?,
+                sends: Mutex::default(),
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
@@ -224,7 +225,12 @@ impl Poller {
         let Backend::Epoll { epoll, .. } = &self.backend else {
             unreachable!()
         };
-        events.clear();
+        let timeout_ns = if self.readiness_sends_due() {
+            Some(0)
+        } else {
+            timeout_ns
+        };
+        events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
         crate::note_poll_wait();
         // SAFETY: epoll owns its descriptor and events has POLL_BATCH spare
         // slots; Event is a transparent epoll_event.
@@ -240,9 +246,7 @@ impl Poller {
             return Ok(None);
         }
         let len = checked(count)? as usize;
-        // SAFETY: epoll_wait initialized exactly this prefix of the buffer.
-        unsafe { events.set_len(len) };
-        let visible = self.dispatch_udp_slot(&mut events);
+        let visible = self.finish_readiness_turn(&mut events, len);
         Ok(Some(PollEvents(events, visible)))
     }
 

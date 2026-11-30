@@ -270,7 +270,10 @@ impl Poller {
         let kq = selector()?;
         apply(kq.as_raw_fd(), &mut [user_event(libc::EV_CLEAR, WAKE)], &[])?;
         Ok(Arc::new(Self {
-            backend: Backend::Kqueue { kq },
+            backend: Backend::Kqueue {
+                kq,
+                sends: Mutex::default(),
+            },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
                 turn_plan.udp_batch,
@@ -291,7 +294,7 @@ impl Poller {
     }
 
     fn kq(&self) -> RawFd {
-        let Backend::Kqueue { kq } = &self.backend;
+        let Backend::Kqueue { kq, .. } = &self.backend;
         kq.as_raw_fd()
     }
 
@@ -315,7 +318,12 @@ impl Poller {
         mut events: Turn<'a>,
         timeout_ns: Option<u64>,
     ) -> io::Result<Option<PollEvents<'a>>> {
-        events.clear();
+        let timeout_ns = if self.readiness_sends_due() {
+            Some(0)
+        } else {
+            timeout_ns
+        };
+        events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
         crate::note_poll_wait();
         let count = wait_raw(
             self.kq(),
@@ -327,9 +335,7 @@ impl Poller {
             return Ok(None);
         }
         let len = checked(count)? as usize;
-        // SAFETY: kevent initialized exactly this prefix of the buffer.
-        unsafe { events.set_len(len) };
-        let visible = self.dispatch_udp_slot(&mut events);
+        let visible = self.finish_readiness_turn(&mut events, len);
         Ok(Some(PollEvents(events, visible)))
     }
 
@@ -347,15 +353,19 @@ impl Poller {
     /// all). Returns the events written.
     pub fn wait_slot(&self, out: &mut [Event], timeout_ns: Option<u64>) -> io::Result<usize> {
         let _turn = self.events.lock().unwrap_or_else(|e| e.into_inner());
-        let timeout_ns = if self.udp_due() { Some(0) } else { timeout_ns };
+        let timeout_ns = if self.udp_due() || self.readiness_sends_due() {
+            Some(0)
+        } else {
+            timeout_ns
+        };
         let len = wait(self.kq(), out, timeout_ns)?;
-        Ok(self.dispatch_udp_slot(&mut out[..len]))
+        Ok(self.finish_readiness_turn(out, len))
     }
 
     /// Whether the owner has anything to take now without waiting: only
     /// deferred UDP work, since kqueue queues nothing in user space.
     pub fn due(&self) -> bool {
-        self.udp_due()
+        self.udp_due() || self.readiness_sends_due()
     }
 
     pub fn drain_files(&self) -> io::Result<()> {

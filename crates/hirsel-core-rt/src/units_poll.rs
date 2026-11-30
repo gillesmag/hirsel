@@ -42,7 +42,7 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
             }
         }
     } else {
-        let timeout_ns = if slot.poller.udp_due() {
+        let timeout_ns = if slot.poller.udp_due() || slot.poller.readiness_sends_due() {
             Some(0)
         } else {
             timeout_ns
@@ -53,7 +53,7 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
             timeout_ns,
         );
         slot.last_poll.store(now(), Ordering::Relaxed);
-        slot.poller.dispatch_udp_slot(&mut evs[..n])
+        slot.poller.finish_readiness_turn(evs, n)
     };
     let mut published = 0;
     // A wake carries nothing; epoll's eventfd is edge-triggered and never read.
@@ -131,7 +131,8 @@ pub(super) fn check_slot(p: &Pool, ix: usize) {
     let due = if p.uring {
         p.slots[ix].poller.due()
     } else {
-        p.slots[ix].poller.udp_due()
+        p.slots[ix].poller.readiness_sends_due()
+            || p.slots[ix].poller.udp_due()
             || p.net_used.load(Ordering::Relaxed)
                 && now().saturating_sub(p.slots[ix].last_poll.load(Ordering::Relaxed))
                     > super::POLL_EVERY_NS
