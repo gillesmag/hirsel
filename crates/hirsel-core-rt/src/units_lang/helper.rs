@@ -6,7 +6,6 @@ use super::*;
 pub(crate) struct Helper {
     _pins: Vec<hirsel_rt_kernel::code::CodePin>,
     parked: Option<hirsel_rt_kernel::ParkedContext>,
-    lu: Box<LangUnit>,
     run: tasks::RootRun,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
     result: Vec<u8>,
@@ -40,38 +39,51 @@ pub(crate) enum HelperJob {
     Running(HelperRecord),
 }
 
-/// The profiled allocation owns the root run and the helper resources
-/// together. A run on a dedicated stack keeps its own root state on that stack.
-pub(crate) struct HelperRecord(Option<Box<Helper>>);
+/// The dispatcher's language pointer and the ABI's file slot remain valid
+/// across claims. The current worker may borrow the run without reborrowing either.
+struct HelperAllocation {
+    state: std::cell::UnsafeCell<Option<Helper>>,
+    language: std::cell::UnsafeCell<Option<LangUnit>>,
+    directory: tasks::Continuations,
+    files: hirsel_rt_kernel::unit::files::UnitFiles,
+    _pinned: std::marker::PhantomPinned,
+}
+
+pub(crate) struct HelperRecord(std::pin::Pin<Box<HelperAllocation>>);
 
 impl HelperRecord {
-    fn new(helper: Helper) -> Self {
-        let owner = Box::new(helper);
+    fn new(language: LangUnit, registry: hirsel_rt_kernel::unit::files::Grants) -> Self {
+        let owner = Box::pin(HelperAllocation {
+            state: std::cell::UnsafeCell::new(None),
+            language: std::cell::UnsafeCell::new(Some(language)),
+            directory: tasks::Continuations::default(),
+            files: hirsel_rt_kernel::unit::files::UnitFiles::new(registry),
+            _pinned: std::marker::PhantomPinned,
+        });
         crate::backing_observation::observe!(
             allocate,
             std::ptr::from_ref(&*owner).cast(),
-            size_of::<Helper>(),
+            size_of::<HelperAllocation>(),
             TaskStorage,
         );
-        Self(Some(owner))
+        Self(owner)
     }
 
-    fn release(&mut self) -> Box<Helper> {
-        let helper = self.0.take().expect("live helper record");
-        crate::backing_observation::observe!(
-            free,
-            std::ptr::from_ref(&*helper).cast(),
-            size_of::<Helper>(),
-        );
-        helper
+    fn state(&mut self) -> &mut Option<Helper> {
+        // SAFETY: the worker claim grants exclusive access to this field.
+        unsafe { &mut *self.0.state.get() }
     }
 }
 
 impl Drop for HelperRecord {
     fn drop(&mut self) {
-        if self.0.is_some() {
-            drop(self.release());
-        }
+        // An abandoned parked context settles its journals with the file slot live.
+        drop(self.state().take());
+        crate::backing_observation::observe!(
+            free,
+            std::ptr::from_ref(&*self.0).cast(),
+            size_of::<HelperAllocation>(),
+        );
     }
 }
 
@@ -146,14 +158,14 @@ impl HelperJob {
         let (mut record, mut context) = match self {
             Self::Launch(launch) => helper_begin(*launch, heap)?,
             Self::Running(mut record) => {
-                let helper = record.0.as_mut().unwrap();
+                let helper = record.state().as_mut().unwrap();
                 // SAFETY: the previous worker released the Unit after detaching its heap.
                 let mut context = helper.parked.take().expect("claimed helper").mount();
                 unsafe { helper.run.bind_helper_heap(&mut context, heap) };
                 (record, context)
             }
         };
-        let helper = record.0.as_mut().unwrap();
+        let helper = record.state().as_mut().unwrap();
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
         let turn = unsafe {
             if heap.is_some() {
@@ -171,7 +183,7 @@ impl HelperJob {
                 Some((Self::Running(record), deadline))
             }
             tasks::Turn::Done => {
-                helper_end(*record.release(), context);
+                helper_end(record, context);
                 None
             }
         }
@@ -213,10 +225,9 @@ fn helper_begin(
         let grant = crate::steps::install_grant(&mut context, steps);
         context.run = run;
         context.foreign = foreign;
-        let mut lu = LangUnit::new(hctx, Some(member));
-        lu.helper_files = Some(hirsel_rt_kernel::unit::files::UnitFiles::new(registry));
-        let files =
-            hirsel_rt_kernel::unit::files::HostFiles::Helper(lu.helper_files.as_ref().unwrap());
+        let mut record = HelperRecord::new(LangUnit::new(hctx, Some(member)), registry);
+        let lu = (*record.0.language.get()).as_mut().unwrap();
+        let files = hirsel_rt_kernel::unit::files::HostFiles::Helper(&record.0.files);
         #[cfg(feature = "record")]
         tape.iter().for_each(|tape| tape.bind_files(files.open()));
         context.host_files = files;
@@ -250,7 +261,11 @@ fn helper_begin(
         } else {
             (*run).scheduler
         };
+        // The directory is a field of the pinned allocation and remains in place
+        // until every wait and the run have finished.
+        let directory = record.0.as_ref().map_unchecked(|owner| &owner.directory);
         let run = match tasks::RootRun::begin(
+            directory,
             &raw mut context,
             body,
             input.as_mut_ptr(),
@@ -258,7 +273,7 @@ fn helper_begin(
             layout.input.bytes,
             layout.result.bytes,
             provider,
-            Some(&mut lu),
+            Some(lu),
             tape_group(&tape),
         ) {
             Ok(run) => run,
@@ -266,37 +281,33 @@ fn helper_begin(
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                lu.helper_files.as_ref().unwrap().close(&mut context);
+                record.0.files.close(&mut context);
                 return None;
             }
         };
-        Some((
-            HelperRecord::new(Helper {
-                _pins: pins,
-                parked: None,
-                lu,
-                run,
-                grant,
-                result,
-                terms,
-                tape,
-            }),
-            context,
-        ))
+        *record.state() = Some(Helper {
+            _pins: pins,
+            parked: None,
+            run,
+            grant,
+            result,
+            terms,
+            tape,
+        });
+        Some((record, context))
     }
 }
 
-fn helper_end(helper: Helper, mut context: Context) {
+fn helper_end(mut record: HelperRecord, mut context: Context) {
     let Helper {
         _pins,
         parked: _,
-        mut lu,
         run,
         grant,
         result,
         terms,
         tape,
-    } = helper;
+    } = record.state().take().unwrap();
     // SAFETY: the run's last turn ended; this Unit still owns its context.
     unsafe {
         // FAIL-17: the root task's stack is gone; code the run's teardown runs
@@ -310,12 +321,13 @@ fn helper_end(helper: Helper, mut context: Context) {
                 if let hirsel_rt_kernel::run_stop::EndReason::RunStop(stop) = end {
                     hirsel_rt_kernel::run_stop::record(stop);
                 }
-                lu.helper_files.as_ref().unwrap().close(&mut context);
+                record.0.files.close(&mut context);
                 return;
             }
         };
         // The owner carries the surviving connection and Shared node charges
         // until their last release.
+        let lu = (*record.0.language.get()).as_mut().unwrap();
         let mut kept = lu
             .charges
             .take()
@@ -328,10 +340,7 @@ fn helper_end(helper: Helper, mut context: Context) {
             .chain(kept.homed.drain())
             .collect();
         let payer = context.current.payer();
-        let charges = hirsel_rt_kernel::unit::files::hand_over(
-            &lu.helper_files.as_ref().unwrap().grants,
-            payer,
-        );
+        let charges = hirsel_rt_kernel::unit::files::hand_over(&record.0.files.grants, payer);
         let residual = grant.as_deref().map_or(0, crate::steps::residual);
         let rb = terms.result.bytes;
         let ro = &terms.result.owners;
@@ -382,7 +391,7 @@ fn helper_end(helper: Helper, mut context: Context) {
             ret.set_item(data, sockets);
             free_owners(None, result.as_ptr(), &rl);
         }
-        lu.helper_files.as_ref().unwrap().close(&mut context);
+        record.0.files.close(&mut context);
         #[cfg(feature = "record")]
         hirsel_rt_kernel::recording::units::replay::drain_survivors(lu.tape);
         // Its registry designated through the helper's sources until here.
@@ -390,7 +399,8 @@ fn helper_end(helper: Helper, mut context: Context) {
         let tape_group_replaying = tape_group(&tape).is_some_and(|group| group.replaying());
         drop(tape);
         drop(context);
-        let LangUnit { ctx, .. } = *lu; // its helper stays active to the end
+        let language = (*record.0.language.get()).take().unwrap();
+        let LangUnit { ctx, .. } = language; // active until publication
         // A replayed stand-alone stream has no joining guest. Its parent
         // reproduces the end independently at its recorded take.
         #[cfg(feature = "record")]

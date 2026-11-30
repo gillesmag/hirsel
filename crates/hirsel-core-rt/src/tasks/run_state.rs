@@ -17,7 +17,7 @@ pub(super) struct RunState {
     pub(super) net: *mut hirsel_core_net::Sockets,
     pub(super) shared: hirsel_rt_kernel::tasks::shared_receives::Slot,
     pub(super) probes_left: u32,
-    pub(super) tasks: Box<Continuations>,
+    pub(super) tasks: MountedDirectory,
     pub(super) parked: WaitArms<TaskKey>,
     pub(super) lang: *mut crate::units_lang::LangUnit,
     pub(super) lang_owned: bool,

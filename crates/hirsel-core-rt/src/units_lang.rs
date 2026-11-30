@@ -107,7 +107,6 @@ pub(crate) struct LangUnit {
     /// The run's root task, cancelled by a cancel arrival (helpers).
     pub(crate) root: *mut tasks::Task,
     member: Option<Member>,
-    helper_files: Option<hirsel_rt_kernel::unit::files::UnitFiles>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
     tape: Option<hirsel_rt_kernel::recording::group::Group>,
@@ -156,8 +155,8 @@ impl LangUnit {
         unsafe { ((*unit).hooks.drop_root)(unit) }
     }
 
-    fn new(ctx: UnitCtx, member: Option<Member>) -> Box<Self> {
-        Box::new(LangUnit {
+    fn new(ctx: UnitCtx, member: Option<Member>) -> Self {
+        Self {
             hooks: &SCHEDULER_HOOKS,
             ctx,
             socket_registry: ptr::null_mut(),
@@ -166,7 +165,6 @@ impl LangUnit {
             waits: 0,
             root: ptr::null_mut(),
             member,
-            helper_files: None,
             #[cfg(feature = "record")]
             tape: None,
             #[cfg(feature = "record")]
@@ -177,13 +175,13 @@ impl LangUnit {
             files: ptr::null_mut(),
             #[cfg(feature = "record")]
             last_released: None,
-        })
+        }
     }
 }
 
 /// A root unit, made at the first unit operation of a run that is not a helper.
 pub(crate) fn root_unit(readies: &Arc<Readies>) -> *mut LangUnit {
-    let unit = LangUnit::new(UnitCtx::unfunded(), None);
+    let unit = Box::new(LangUnit::new(UnitCtx::unfunded(), None));
     unit.attach(readies);
     Box::into_raw(unit)
 }

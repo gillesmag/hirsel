@@ -40,10 +40,11 @@ struct RootContinuation {
 impl RootRun {
     /// Make the run and ready its root.
     /// # Safety
-    /// As for [`run_root`]. The caller pins the host registry and result destination through
+    /// As for [`run_root`]. The caller owns the pinned directory, host registry and result destination through
     /// [`RootRun::finish`]. This call copies the argument into root storage.
     #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn begin(
+        directory: std::pin::Pin<&Continuations>,
         context: *mut Context,
         body: Body,
         argument: *mut u8,
@@ -85,7 +86,8 @@ impl RootRun {
             net: ptr::null_mut(),
             shared: Default::default(),
             probes_left: LIVE_PROBE_INTERVAL,
-            tasks: Box::default(),
+            // SAFETY: the caller owns the pinned directory until this run ends.
+            tasks: unsafe { MountedDirectory::bind(directory) },
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
@@ -451,7 +453,9 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
     let mut entered = 0usize;
     // SAFETY: the context and result stay live through the final turn.
     unsafe {
+        let directory = std::pin::pin!(Continuations::default());
         let mut run = RootRun::begin(
+            directory.as_ref(),
             &raw mut context,
             body,
             ptr::dangling_mut(),

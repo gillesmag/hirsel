@@ -1,7 +1,7 @@
 //! The serial dispatcher's task identities. A wait belongs to its directory even
 //! when a different worker runs the next turn. Child slots can be reused after
 //! retirement; keys kept by an earlier arm never resolve to the new task.
-use super::{Task, WaitTimer};
+use super::{Positions, Task, Timer, WaitTimer};
 use hirsel_rt_kernel::limit::SlotPages;
 use std::cell::UnsafeCell;
 use std::{mem::ManuallyDrop, num::NonZeroU32, ptr};
@@ -105,31 +105,55 @@ impl Default for ProfileId {
 }
 
 #[derive(Default)]
-pub(super) struct Continuations {
+pub(crate) struct Continuations {
     #[cfg(feature = "prof")]
     pub(super) profile: ProfileId,
     root: UnsafeCell<Slot>,
-    children: Option<ManuallyDrop<Box<Children>>>,
+    children: UnsafeCell<Option<ManuallyDrop<Box<Children>>>>,
+    _pinned: std::marker::PhantomPinned,
 }
 
 impl Drop for Continuations {
     fn drop(&mut self) {
-        if let Some(children) = self.children.take() {
+        if let Some(children) = self.children.get_mut().take() {
             let children = ManuallyDrop::into_inner(children);
             (children.operations.release)(children);
         }
     }
 }
 
-impl Continuations {
+/// The exclusive dispatcher claim supplies mutation rights. Wait FIFOs keep a
+/// shared pointer to the directory and resolve generation-checked slots through it.
+pub(super) struct MountedDirectory(ptr::NonNull<Continuations>);
+
+impl std::ops::Deref for MountedDirectory {
+    type Target = Continuations;
+    fn deref(&self) -> &Continuations {
+        // SAFETY: bind requires the owning allocation to outlive the run.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl MountedDirectory {
+    /// The caller holds the only dispatcher's claim and pins this directory
+    /// for all its turns and for every queue containing keys from this run.
+    pub(super) unsafe fn bind(directory: std::pin::Pin<&Continuations>) -> Self {
+        Self(ptr::NonNull::from(directory.get_ref()))
+    }
+
     pub(super) fn mount_root(&mut self, task: *mut Task) {
-        self.root.get_mut().task.0 = task;
-        self.root.get_mut().generation = Some(TaskKey::ROOT.generation);
+        // SAFETY: only the worker with the claim mounts the descriptor.
+        // A queued wait can still designate the disjoint record in this slot.
+        unsafe {
+            (*self.root.get()).task.0 = task;
+            (*self.root.get()).generation = Some(TaskKey::ROOT.generation);
+        }
     }
 
     pub(super) fn insert(&mut self, task: *mut Task) -> TaskKey {
         let older = self.newest();
-        let children = self.children.get_or_insert_with(Children::open);
+        // SAFETY: only the dispatcher can add child slots.
+        let children = unsafe { &mut *self.children.get() }.get_or_insert_with(Children::open);
         let (index, slot) = match children.free {
             Some(index) => {
                 let slot = children.slots.get(index.get() as usize).unwrap().get();
@@ -169,12 +193,20 @@ impl Continuations {
         }
         key
     }
+}
+
+impl Continuations {
+    fn child_slots(&self) -> Option<&Children> {
+        // SAFETY: readers run in the serial dispatcher. The owning field is
+        // modified only when children are added or retired.
+        unsafe { (&*self.children.get()).as_deref().map(|owned| &**owned) }
+    }
 
     fn slot(&self, key: TaskKey) -> Option<ptr::NonNull<Slot>> {
         let cell = if key.slot == 0 {
             &self.root
         } else {
-            let children = self.children.as_ref()?;
+            let children = self.child_slots()?;
             (children.operations.slot)(children, key.slot as usize)?
         };
         // SAFETY: the directory's single dispatcher checks identity before use.
@@ -191,7 +223,7 @@ impl Continuations {
     /// Visit live children while their dispatcher's lease is changing.
     /// This walk uses only the directory, even with every run pointer unbound.
     pub(super) fn children(&self, mut visit: impl FnMut(*mut Task)) {
-        let mut next = self.children.as_ref().and_then(|children| children.newest);
+        let mut next = self.child_slots().and_then(|children| children.newest);
         while let Some(key) = next.filter(|key| *key != TaskKey::ROOT) {
             let slot = self.slot(key).expect("child in creation order");
             // SAFETY: the worker owns this Unit. The visitor only changes the
@@ -204,8 +236,7 @@ impl Continuations {
     }
 
     fn newest(&self) -> Option<TaskKey> {
-        self.children
-            .as_ref()
+        self.child_slots()
             .and_then(|children| children.newest)
             .or_else(|| self.slot(TaskKey::ROOT).map(|_| TaskKey::ROOT))
     }
@@ -240,19 +271,20 @@ impl Continuations {
         // SAFETY: the slot is pinned and registration ends before reuse.
         unsafe { &raw mut (*slot).record }
     }
+}
 
+impl MountedDirectory {
     pub(super) fn take_timer(&mut self, key: TaskKey, arm: u64) -> Option<ptr::NonNull<Task>> {
-        let mut slot = self.slot(key)?;
+        let slot = self.slot(key)?.as_ptr();
         // SAFETY: the serial dispatcher has the slot's only scheduling turn.
-        let slot = unsafe { slot.as_mut() };
-        let WaitTimer::Host(timer) = &mut slot.record.timer else {
+        let WaitTimer::Host(timer) = (unsafe { &mut (*slot).record.timer }) else {
             return None;
         };
         if timer.arm != arm {
             return None;
         }
         timer.arm = 0;
-        ptr::NonNull::new(slot.task.0)
+        unsafe { ptr::NonNull::new((*slot).task.0) }
     }
 
     pub(super) fn retire(&mut self, key: TaskKey) {
@@ -264,13 +296,15 @@ impl Continuations {
             if let Some(newer) = newer {
                 (*self.slot(newer).unwrap().as_ptr()).older = older;
             } else {
-                self.children.as_mut().unwrap().newest = older.filter(|&k| k != TaskKey::ROOT);
+                (&mut *self.children.get()).as_mut().unwrap().newest =
+                    older.filter(|&k| k != TaskKey::ROOT);
             }
             if let Some(older) = older {
                 (*self.slot(older).unwrap().as_ptr()).newer = newer;
             }
         }
-        let children = self.children.as_mut().unwrap();
+        // SAFETY: retirement holds the dispatcher claim.
+        let children = unsafe { &mut *self.children.get() }.as_mut().unwrap();
         // SAFETY: the dispatcher has drained the child's wait and consumed its handle.
         unsafe {
             (*slot).task.0 = ptr::null_mut();
@@ -282,7 +316,18 @@ impl Continuations {
     }
 }
 
-impl hirsel_rt_kernel::tasks::queue::ReadyLinks<TaskKey> for Continuations {
+impl Positions<TaskKey> for MountedDirectory {
+    fn timer(&mut self, task: TaskKey) -> &mut Timer {
+        // SAFETY: the dispatcher holds sole custody of this task and timer.
+        let slot = unsafe { &mut (*self.record(task)).timer };
+        let WaitTimer::Host(timer) = slot else {
+            unreachable!("host timer")
+        };
+        timer
+    }
+}
+
+impl hirsel_rt_kernel::tasks::queue::ReadyLinks<TaskKey> for MountedDirectory {
     fn next(&self, key: TaskKey) -> Option<TaskKey> {
         // SAFETY: every queued key is live until the dispatcher removes it.
         unsafe { (*self.record(key)).ready_next }
@@ -328,7 +373,7 @@ impl Waiters {
         // SAFETY: the active task owns the queue. An occupied queue belongs to this run.
         unsafe {
             let key = (*task).key;
-            (*queue).directory = &raw const *(*(*task).run).tasks;
+            (*queue).directory = (*(*task).run).tasks.0.as_ptr();
             let record = Task::continuation(task);
             (*record).waiting_on = queue;
             let last = (*queue).last.replace(key).unwrap_or(key);

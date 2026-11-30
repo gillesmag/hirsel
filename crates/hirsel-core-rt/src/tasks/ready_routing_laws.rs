@@ -58,6 +58,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             },
             site: 0,
         };
+        let directory = std::pin::pin!(Continuations::default());
         let mut run = Scheduler {
             share_heap: false,
             shared: Default::default(),
@@ -80,7 +81,8 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             tape: None,
             net: ptr::null_mut(),
             probes_left: LIVE_PROBE_INTERVAL,
-            tasks: Box::default(),
+            // SAFETY: directory stays pinned for all of this run's tasks.
+            tasks: unsafe { MountedDirectory::bind(directory.as_ref()) },
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
@@ -299,13 +301,13 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
 fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<Task>]) {
     let [first, rearmed, retired] = std::array::from_fn(|i| tasks[i].key);
     for key in [first, rearmed, retired] {
-        run.timers.insert(&mut *run.tasks, key, 10);
+        run.timers.insert(&mut run.tasks, key, 10);
     }
     run.parked.insert(99, retired);
     let mut ready = Vec::new();
     run.parked.capture([99], &mut ready);
     hirsel_rt_kernel::tasks::clock::with_sample(10, || {
-        let count = run.timers.capture_due(&mut *run.tasks, TimerSample::now());
+        let count = run.timers.capture_due(&mut run.tasks, TimerSample::now());
         assert_eq!(count, 3);
         let (key, arm) = run.timers.captured(0);
         assert_eq!(key, first);
@@ -313,14 +315,14 @@ fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<T
             run.tasks.take_timer(key, arm).unwrap().as_ptr(),
             &mut *tasks[0] as *mut Task
         );
-        run.timers.remove(&mut *run.tasks, rearmed);
-        run.timers.insert(&mut *run.tasks, rearmed, 10);
-        run.timers.remove(&mut *run.tasks, retired);
+        run.timers.remove(&mut run.tasks, rearmed);
+        run.timers.insert(&mut run.tasks, rearmed, 10);
+        run.timers.remove(&mut run.tasks, retired);
         run.tasks.retire(retired);
         let successor = run.tasks.insert(&mut *tasks[2]);
         tasks[2].key = successor;
         assert_ne!(retired, successor);
-        run.timers.insert(&mut *run.tasks, successor, 10);
+        run.timers.insert(&mut run.tasks, successor, 10);
         let before = ROUTE_WAKES.get();
         unsafe { run.apply_ready(ready.pop().unwrap()) };
         assert_eq!(ROUTE_WAKES.get(), before);
@@ -329,7 +331,7 @@ fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<T
             assert!(run.tasks.take_timer(key, arm).is_none());
         }
         assert_eq!(
-            run.timers.capture_due(&mut *run.tasks, TimerSample::now()),
+            run.timers.capture_due(&mut run.tasks, TimerSample::now()),
             2
         );
         for (i, expected) in [rearmed, successor].into_iter().enumerate() {

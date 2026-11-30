@@ -26,9 +26,10 @@ use std::{
 };
 
 mod continuations;
+pub(crate) use continuations::Continuations;
 pub use continuations::TaskHandle;
 pub(crate) use continuations::Waiters;
-use continuations::{Continuations, TaskKey};
+use continuations::{MountedDirectory, TaskKey};
 pub(crate) mod frame;
 #[path = "host_input/mod.rs"]
 pub(crate) mod host_input;
@@ -177,16 +178,6 @@ impl Default for WaitTimer {
     }
 }
 
-impl Positions<TaskKey> for Continuations {
-    fn timer(&mut self, task: TaskKey) -> &mut Timer {
-        // SAFETY: the dispatcher holds sole custody of this task and timer.
-        let slot = unsafe { &mut (*self.record(task)).timer };
-        let WaitTimer::Host(timer) = slot else {
-            unreachable!("host timer")
-        };
-        timer
-    }
-}
 use hirsel_rt_kernel::readiness::arms::{CHANNEL_TOKEN_TAG, ReadyArm, WaitArms};
 #[cfg(test)]
 thread_local! {
@@ -250,7 +241,7 @@ struct Scheduler {
     shared: hirsel_rt_kernel::tasks::shared_receives::Slot,
     /// Events left before a live run's next in-task kernel probe.
     probes_left: u32,
-    tasks: Box<Continuations>,
+    tasks: MountedDirectory,
     parked: WaitArms<TaskKey>,
     /// The unit beside this run (units_lang): null until the first unit
     /// operation; a helper's comes with the run and its thread owns it.
@@ -368,7 +359,7 @@ impl Scheduler {
             #[cfg(feature = "prof")]
             prof_state(task, State::Ready, reason, 0);
             (*task).state = State::Ready;
-            self.runnable.push(&mut *self.tasks, (*task).key, false);
+            self.runnable.push(&mut self.tasks, (*task).key, false);
         }
     }
     /// A pending request moves only its registered target, and only if the
@@ -456,7 +447,7 @@ impl Scheduler {
     unsafe fn take_timers_at(&mut self, sample: TimerSample) {
         // SAFETY: this turn owns the timer heap and pinned operation frames.
         unsafe {
-            let count = self.timers.capture_due(&mut *self.tasks, sample);
+            let count = self.timers.capture_due(&mut self.tasks, sample);
             for i in 0..count {
                 let (key, arm) = self.timers.captured(i);
                 let Some(task) = self.tasks.take_timer(key, arm) else {
@@ -477,7 +468,7 @@ impl Scheduler {
         unsafe {
             match &(*Task::continuation(task)).timer {
                 WaitTimer::Host(timer) if timer.arm != 0 => {
-                    self.timers.remove(&mut *self.tasks, (*task).key)
+                    self.timers.remove(&mut self.tasks, (*task).key)
                 }
                 WaitTimer::Cell(_) => {
                     let WaitTimer::Cell(arm) =
@@ -732,7 +723,7 @@ impl Scheduler {
                 prof_wake(task, source, ptr::null_mut(), op.token);
             }
             self.parked.remove((*(*task).operation).token);
-            self.timers.remove(&mut *self.tasks, (*task).key);
+            self.timers.remove(&mut self.tasks, (*task).key);
             (*(*task).operation).state = state;
             self.ready(task);
         }
@@ -828,11 +819,11 @@ impl Scheduler {
                             return false;
                         }
                         WAIT_UNTIL => {
-                            self.timers.remove(&mut *self.tasks, (*task).key);
+                            self.timers.remove(&mut self.tasks, (*task).key);
                             self.timers
-                                .insert(&mut *self.tasks, (*task).key, w.deadline_ns);
+                                .insert(&mut self.tasks, (*task).key, w.deadline_ns);
                         }
-                        WAIT_PARK => self.timers.remove(&mut *self.tasks, (*task).key),
+                        WAIT_PARK => self.timers.remove(&mut self.tasks, (*task).key),
                         _ => {
                             stop::record_static(b"Provider");
                             return false;
@@ -909,13 +900,13 @@ impl Scheduler {
                         (*(*task).operation).prof_pending = prof::timing_start();
                     }
                     self.parked.insert((*(*task).operation).token, (*task).key);
-                    self.timers.remove(&mut *self.tasks, (*task).key);
+                    self.timers.remove(&mut self.tasks, (*task).key);
                     (*(*task).operation).state = OperationState::Issued {
                         deadline: step.deadline_ns,
                     };
                     if step.deadline_ns != 0 {
                         self.timers
-                            .insert(&mut *self.tasks, (*task).key, step.deadline_ns);
+                            .insert(&mut self.tasks, (*task).key, step.deadline_ns);
                     }
                 }
                 _ => stop::record_static(b"Provider"),
@@ -936,7 +927,7 @@ impl Scheduler {
                 && deadline != 0
                 && matches!(&(*Task::continuation(task)).timer, WaitTimer::Host(timer) if timer.arm == 0)
             {
-                self.timers.insert(&mut *self.tasks, (*task).key, deadline);
+                self.timers.insert(&mut self.tasks, (*task).key, deadline);
             }
         }
     }
@@ -1898,7 +1889,7 @@ unsafe fn poll_turn(task: *mut Task) {
             (*task).state = State::Ready;
             #[cfg(feature = "prof")]
             prof_state(task, State::Ready, Reason::None, 0);
-            (*run).runnable.push(&mut *(*run).tasks, (*task).key, true);
+            (*run).runnable.push(&mut (*run).tasks, (*task).key, true);
             switch_to_idle(task);
         }
     }
@@ -1921,7 +1912,7 @@ unsafe fn prof_key(task: *mut Task) -> [u64; 2] {
         return [0, 0];
     }
     // SAFETY: caller pins the task and its scheduler. Both keys are immutable.
-    unsafe { [(*(*task).run).tasks.profile.0, (*task).running.id] }
+    unsafe { [(&(*(*task).run).tasks).profile.0, (*task).running.id] }
 }
 
 #[cfg(feature = "prof")]
@@ -2271,7 +2262,7 @@ pub(crate) unsafe fn park_channel(
             (*Task::continuation(task)).timer = WaitTimer::Cell(arm);
         }
         if let ChannelDeadline::Host(at) = deadline {
-            (*run).timers.insert(&mut *(*run).tasks, (*task).key, at);
+            (*run).timers.insert(&mut (*run).tasks, (*task).key, at);
         }
         record_event(task, RECEIVE, id, hirsel_core_layout::event::CHANNEL_PARKED);
         #[cfg(feature = "record")]
@@ -2621,7 +2612,9 @@ unsafe fn run_root_scheduler(
         hirsel_rt_kernel::fiber::Alternate::install_if_needed().map_err(EndReason::RunStop)?;
     // SAFETY: forwarded caller contract; the run stays on this stack's turn.
     unsafe {
+        let directory = std::pin::pin!(Continuations::default());
         let mut run = RootRun::begin(
+            directory.as_ref(),
             context,
             body,
             argument,
