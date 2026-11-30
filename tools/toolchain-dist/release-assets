@@ -8,6 +8,9 @@ manifest=$(python3 "$tools/product.py" assets "$tag")
 mapfile -t checksummed <<< "$manifest"
 checksummed+=(install.sh)
 expected=("${checksummed[@]}" "$2.profdata" "$3.fdata")
+if [[ -e SHA256SUMS || -L SHA256SUMS ]]; then
+    expected+=(SHA256SUMS)
+fi
 present=(*)
 if (( ${#present[@]} != ${#expected[@]} )); then
     printf 'Unexpected release directory inventory: %s\n' "${present[*]}" >&2
@@ -19,6 +22,13 @@ for asset in "${expected[@]}"; do
         exit 1
     fi
 done
-sha256sum -- "${checksummed[@]}" > SHA256SUMS
-sha256sum --check --strict SHA256SUMS >&2
-printf '%s\n' "${expected[@]}" SHA256SUMS
+sums=$(sha256sum -- "${checksummed[@]}")
+if [[ ! -e SHA256SUMS ]]; then
+    printf '%s\n' "$sums" > SHA256SUMS
+    expected+=(SHA256SUMS)
+fi
+if ! cmp -s SHA256SUMS <(printf '%s\n' "$sums"); then
+    echo 'Release assets differ from the sealed SHA256SUMS' >&2
+    exit 1
+fi
+printf '%s\n' "${expected[@]}"

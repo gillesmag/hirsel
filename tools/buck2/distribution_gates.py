@@ -272,9 +272,10 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="check-installer", script="//tools/toolchain-dist:check-installer",
+                            args=["sh"],
                             files_env={"HIRSEL_CONFIG_EXPORTER":"//:hirsel-config-export-bin-hirsel-config-export"},
                             data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
-                                  "//tools/toolchain-dist:product.hcfg", "//tools/toolchain-dist:validate-install", "tools/native-toolchain/apple-targets.json"]))
+                                  "//tools/toolchain-dist:product.hcfg", "tools/native-toolchain/apple-targets.json"]))
     out.append("\n" + call("hirsel_script_test", name="gate-distribution-notices", script="tools/tests/distribution_notices.py",
                             args=["--present", *adapted_citations_present(reads)],
                             data=["tools/tests/distribution_notices.py", TOOLCHAIN_MANIFEST, "//tools/toolchain-dist:build",

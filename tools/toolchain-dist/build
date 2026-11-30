@@ -74,7 +74,7 @@ def floor_link_host(local):
     return None
 
 
-def check_glibc(prefix):
+def check_glibc(prefix, worker=None):
     floor = glibc_floor()
     ceiling = (*map(int, floor.split('.')), 0)
     required = {'hirsel', LINUX_LLVM, 'bin/ld.lld'}
@@ -87,6 +87,11 @@ def check_glibc(prefix):
         with path.open('rb') as candidate:
             if candidate.read(4) == b'\x7fELF':
                 elfs.append((path.relative_to(prefix).as_posix(), path))
+    if worker is not None:
+        required.add(worker.name)
+        with worker.open('rb') as candidate:
+            if candidate.read(4) == b'\x7fELF':
+                elfs.append((worker.name, worker))
     env = dict(os.environ, LC_ALL='C')
 
     def read_versions(item):
@@ -463,6 +468,8 @@ def main():
                         help='check the glibc floor and fresh-machine behavior (requires readelf and bwrap)')
     action.add_argument('--check-glibc', type=Path, metavar='PREFIX',
                         help='check the glibc floor on an existing bundle (requires readelf)')
+    parser.add_argument('--check-worker', type=Path, metavar='WORKER',
+                        help='also check the installer worker against the Linux glibc floor')
     parser.add_argument('--host', choices=[darwin_host.TARGET],
                         help='build or check natively on this host instead of with Buck2 on Linux')
     parser.add_argument('--runtime-archives', type=Path, metavar='DIR',
@@ -515,10 +522,10 @@ def main():
         darwin_host.check(output, FRESH_SEQUENCE, accept, relocation_witness)
         return
     if args.check_glibc is not None:
-        check_glibc(args.check_glibc.resolve())
+        check_glibc(args.check_glibc.resolve(), args.check_worker)
         return
     if args.check_fresh is not None:
-        check_glibc(args.check_fresh.resolve())
+        check_glibc(args.check_fresh.resolve(), args.check_worker)
         fresh_witness(args.check_fresh.resolve())
         return
     profile = pinned_profile(args.pgo.resolve(), '.profdata') if args.pgo else None

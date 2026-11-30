@@ -104,7 +104,7 @@ LLVM_RPATH = [
 # A resident compiler is named by its linker build ID (reuse.rs
 # executable_identity); without the note it hashes the whole executable on
 # every load. The bootstrap clang does not pass --build-id by default.
-EXECUTABLE_LINK_FLAGS = LLVM_RPATH + [
+EXECUTABLE_LINK_FLAGS = [
     "-Clink-arg=-Wl,--compress-debug-sections=zlib",
     "-Clink-arg=-Wl,--build-id=sha1",
 ]
@@ -262,6 +262,7 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
         ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
         "DEFAULT": [],
     }) if name == "hirsel-cli-bin-hirsel" else []
+    rpath = [] if package_name == "hirsel-distribution" else LLVM_RPATH
     env = selects.apply(
         _compile_env(package_name, crate, version, build_script),
         lambda env: env | {"CARGO_BIN_NAME": bin_name},
@@ -276,7 +277,7 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
         deps = deps,
         edition = edition,
         env = env,
-        rustc_flags = _flags(manifest_dir, EXECUTABLE_LINK_FLAGS + link_flags, target = name),
+        rustc_flags = _flags(manifest_dir, rpath + EXECUTABLE_LINK_FLAGS + link_flags, target = name),
         exec_compatible_with = _compile_constraints(name),
         visibility = ["PUBLIC"],
     )
@@ -325,7 +326,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         deps = deps,
         edition = edition,
         env = _compile_env(package_name, crate, version, build_script),
-        rustc_flags = _flags(manifest_dir, ["--test", _env_set("CARGO_TARGET_TMPDIR", _from_package(manifest_dir, TEST_TMPDIR))] + exes + EXECUTABLE_LINK_FLAGS, target = harness) + _test_crate_flags(crate_root),
+        rustc_flags = _flags(manifest_dir, ["--test", _env_set("CARGO_TARGET_TMPDIR", _from_package(manifest_dir, TEST_TMPDIR))] + exes + LLVM_RPATH + EXECUTABLE_LINK_FLAGS, target = harness) + _test_crate_flags(crate_root),
         exec_compatible_with = _compile_constraints(harness),
         visibility = ["PUBLIC"],
     )
@@ -365,7 +366,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             edition = edition,
             env = _compile_env(package_name, crate, version, build_script),
             # Line tables (after the profile's -Cdebuginfo=0) name each counter's reader line.
-            rustc_flags = _flags(manifest_dir, ["--test", "--cfg=fuzzing", _env_set("CARGO_TARGET_TMPDIR", _from_package(manifest_dir, TEST_TMPDIR))] + exes + DECODER_FUZZ_COVERAGE + EXECUTABLE_LINK_FLAGS, target = harness) + ["-Cdebuginfo=line-tables-only"],
+            rustc_flags = _flags(manifest_dir, ["--test", "--cfg=fuzzing", _env_set("CARGO_TARGET_TMPDIR", _from_package(manifest_dir, TEST_TMPDIR))] + exes + DECODER_FUZZ_COVERAGE + LLVM_RPATH + EXECUTABLE_LINK_FLAGS, target = harness) + ["-Cdebuginfo=line-tables-only"],
             exec_compatible_with = _compile_constraints(harness),
             labels = ["gate"],
             visibility = ["PUBLIC"],

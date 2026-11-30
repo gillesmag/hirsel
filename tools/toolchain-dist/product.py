@@ -2,18 +2,22 @@
 """Render release workflow and standalone installer inputs from product.hcfg."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
+from urllib.parse import quote
 import hcfg
 
 PRODUCT = Path(__file__).with_suffix('.hcfg')
 APPLE_TARGETS = PRODUCT.parents[1] / 'native-toolchain/apple-targets.json'
 ASSET = 'hirsel-{tag}-{target}.tar.gz'
 FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
+WORKER_ASSET = 'hirsel-install-{target}'
 
 
 def load():
@@ -75,18 +79,30 @@ def host_target(hosts):
     raise SystemExit(f'no published Hirsel host for {name}')
 
 
-def installer(hosts):
+def installer(hosts, tag, release):
+    number = r'(?:0|[1-9][0-9]*)'
+    identifiers = r'[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*'
+    match = re.fullmatch(rf'v{number}\.{number}\.{number}(?:-({identifiers}))?(?:\+{identifiers})?', tag)
+    if not match or any(part.isdigit() and len(part) > 1 and part.startswith('0')
+                        for part in (match[1] or '').split('.')):
+        raise ValueError(f'invalid bootstrap release tag: {tag}')
     template = PRODUCT.with_name('install.sh.in').read_text()
     macos = json.loads(APPLE_TARGETS.read_text())['targets']['macos']
     cases = []
     for target, host in hosts.items():
-        cases.append(f"    {shlex.quote(host['platform'])})\n"
-                     f"        target={shlex.quote(target)}\n"
-                     f"        llvm_library={shlex.quote(host['llvm_library'])}\n"
-                     '        ;;')
+        worker = release / WORKER_ASSET.format(target=target)
+        if worker.is_symlink() or not worker.is_file() or worker.stat().st_size == 0:
+            raise ValueError(f'missing, empty or non-regular bootstrap worker: {worker}')
+        with worker.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        cases.append(f"        {shlex.quote(host['platform'])})\n"
+                     f"            target={shlex.quote(target)}\n"
+                     f"            worker_sha256={digest}\n"
+                     '            ;;')
     return (template.replace('@HOSTS@', '\n'.join(cases))
             .replace('@MACOS_FLOOR@', shlex.quote(macos['floor']))
-            .replace('@ARCHIVE@', ASSET.format(tag='v$version', target='$target')))
+            .replace('@BOOTSTRAP_TAG@', shlex.quote(tag))
+            .replace('@BOOTSTRAP_SEGMENT@', quote(tag, safe='')))
 
 
 def main():
@@ -95,7 +111,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest='command', required=True)
     subcommands.add_parser('matrix')
-    subcommands.add_parser('installer')
+    render = subcommands.add_parser('installer')
+    render.add_argument('tag')
+    render.add_argument('release', type=Path, help='directory holding both finished bootstrap workers')
     subcommands.add_parser('target')
     subcommands.add_parser('assets').add_argument('tag')
     for name in ('asset', 'fixture-asset'):
@@ -116,13 +134,17 @@ def main():
             print(json.dumps({'include': [dict(target=target, runner=host['runner'])
                                           for target, host in hosts.items()]}))
         case 'installer':
-            print(installer(hosts), end='')
+            try:
+                print(installer(hosts, args.tag, args.release), end='')
+            except (OSError, ValueError) as error:
+                raise SystemExit(str(error)) from error
         case 'target':
             print(host_target(hosts))
         case 'assets':
             for target in hosts:
                 print(ASSET.format(tag=args.tag, target=target))
                 print(FIXTURE_ASSET.format(tag=args.tag, target=target))
+                print(WORKER_ASSET.format(target=target))
         case 'asset' | 'fixture-asset':
             pattern = ASSET if args.command == 'asset' else FIXTURE_ASSET
             print(pattern.format(tag=args.tag, target=args.target or host_target(hosts)))

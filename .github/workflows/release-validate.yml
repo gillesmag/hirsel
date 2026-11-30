@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Exact release tag (leave blank to validate latest)
+        description: Exact release tag (leave blank to validate the served installer default)
         type: string
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.install.outputs.version }}
+      receipt: ${{ steps.install.outputs.receipt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,14 +30,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
           export HOME="$RUNNER_TEMP/install-home"
           mkdir "$HOME"
+          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/linux-validation.json"
           version=$(dash tools/toolchain-dist/validate-install "$REQUESTED_TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
+          fi
       - name: Run the Linux smoke and cross-build the Mac witness
         env:
           RELEASE_TAG: ${{ steps.install.outputs.version }}
@@ -53,69 +54,78 @@ jobs:
             ${{ runner.temp }}/witness/libhirsel_core_rt.a
           if-no-files-found: error
 
-  installer:
-    needs: linux
-    if: ${{ !cancelled() && needs.linux.outputs.version != '' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Verify the published installer checksum
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.linux.outputs.version }}
-        run: |
-          mkdir "$RUNNER_TEMP/witness"
-          cd "$RUNNER_TEMP/witness"
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p install.sh -p SHA256SUMS
-          awk '$2 == "install.sh" {print}' SHA256SUMS | sha256sum --check --strict -
-      - name: Compare the served installer with the latest release
-        if: inputs.tag == ''
-        run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://hirsel.ai/install.sh -o "$RUNNER_TEMP/served-installer"
-          cmp "$RUNNER_TEMP/witness/install.sh" "$RUNNER_TEMP/served-installer"
-
   darwin:
     needs: linux
-    if: ${{ !cancelled() && needs.linux.outputs.version != '' }}
     runs-on: macos-26
+    outputs:
+      receipt: ${{ steps.install.outputs.receipt }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install and verify the release on macOS
+      - name: Install and verify the same release on macOS
+        id: install
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.linux.outputs.version }}
+        run: |
+          export HOME="$RUNNER_TEMP/install-home"
+          mkdir "$HOME"
+          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/darwin-validation.json"
+          test "$(sh tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
+          echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-witness
+          path: ${{ runner.temp }}/witness
+      - name: Run the macOS release smoke
+        env:
           RELEASE_TAG: ${{ needs.linux.outputs.version }}
         run: |
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           rustup toolchain install --no-self-update
           cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          export HIRSEL_CONFIG_EXPORTER
           export HOME="$RUNNER_TEMP/install-home"
-          mkdir "$HOME"
-          sh tools/toolchain-dist/validate-install "$RELEASE_TAG"
-      - if: needs.linux.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: release-witness
-          path: ${{ runner.temp }}/witness
-      - name: Run the macOS release smoke
-        if: needs.linux.result == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.linux.outputs.version }}
-        run: |
-          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          mkdir "$RUNNER_TEMP/release"
-          export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-          cd "$RUNNER_TEMP/release"
-          asset=$(python3 "$GITHUB_WORKSPACE/tools/toolchain-dist/product.py" asset "$RELEASE_TAG")
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            -p install.sh -p SHA256SUMS -p "$asset"
-          unset GH_TOKEN
-          awk '$2 == "install.sh" {print}' SHA256SUMS | shasum -a 256 --check --strict
           chmod +x "$RUNNER_TEMP/witness/app-mac"
-          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke-darwin" "$RELEASE_TAG" "$PWD" "$RUNNER_TEMP/witness"
+          tools/toolchain-dist/smoke-darwin "$RELEASE_TAG" "" "$RUNNER_TEMP/witness"
+
+  qualified:
+    needs: [linux, darwin]
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record successful explicit-tag validation
+        env:
+          RELEASE_TAG: ${{ needs.linux.outputs.version }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          LINUX_RECEIPT: ${{ needs.linux.outputs.receipt }}
+          DARWIN_RECEIPT: ${{ needs.darwin.outputs.receipt }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          tag = "v" + os.environ["REQUESTED_TAG"].removeprefix("v")
+          expected = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "DARWIN_RECEIPT")]
+          if (tag != os.environ["RELEASE_TAG"] or {row["tag"] for row in rows} != {tag}
+                  or {row["target"] for row in rows} != expected
+                  or len({row["sums_sha256"] for row in rows}) != 1):
+              raise SystemExit("The validation jobs observed different releases")
+          evidence = dict(v=1, tag=tag, sums_sha256=rows[0]["sums_sha256"],
+                          hosts={row["target"]: row["archive_sha256"] for row in rows},
+                          managed=all(row["managed"] for row in rows))
+          (Path(os.environ["RUNNER_TEMP"]) / "qualified.json").write_text(json.dumps(evidence) + "\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-${{ needs.linux.outputs.version }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified.json
+          if-no-files-found: error
 
   repro:
     needs: linux

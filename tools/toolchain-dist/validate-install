@@ -7,24 +7,101 @@ fail() {
     exit 1
 }
 
-requested_tag=$1
+requested_tag=${1-}
+if [ -n "$requested_tag" ]; then requested_tag=v${requested_tag#v}; fi
 prefix=$HOME/.hirsel
-tools=$(dirname -- "$0")
-installer=$(mktemp "${TMPDIR:-/tmp}/hirsel-validate.XXXXXXXX")
-trap 'rm -f "$installer"' EXIT
-python3 "$tools/product.py" installer > "$installer"
-HIRSEL_VERSION=$requested_tag HIRSEL_INSTALL_DIR=$prefix HIRSEL_DOWNLOAD_BASE='' \
-    sh "$installer" --no-modify-path >&2
+umask 077
+private=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-validate.XXXXXXXX")
+trap 'rm -rf "$private"' 0
+trap 'exit 1' HUP INT TERM
 
+bootstrap=$requested_tag
+if [ -z "$requested_tag" ]; then
+    curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 -fsSL \
+        -D "$private/headers" -o "$private/served-installer" https://hirsel.ai/install.sh
+    bootstrap=$(awk 'tolower($1) == "x-hirsel-bootstrap-tag:" {gsub("\\r", "", $2); print $2}' "$private/headers")
+fi
+case "$bootstrap" in
+    v[0-9]*) ;;
+    *) fail 'expected a published bootstrap tag' ;;
+esac
+case "$bootstrap" in
+    *[!0-9A-Za-z.+-]*) fail 'invalid bootstrap tag' ;;
+esac
+gh release download "$bootstrap" --repo hirsel-lang/hirsel --dir "$private" -p install.sh -p SHA256SUMS
+python3 - "$private" <<'PY'
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+directory = Path(sys.argv[1])
+sums = (directory / "SHA256SUMS").read_bytes()
+rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == b"install.sh"]
+match = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]install\.sh", rows[0]) if len(rows) == 1 else None
+digest = hashlib.sha256((directory / "install.sh").read_bytes()).hexdigest().encode()
+if not sums.endswith(b"\n") or not match or match[1].lower() != digest:
+    sys.exit("release validation: published install.sh differs from SHA256SUMS")
+print("verified installer " + digest.decode(), file=sys.stderr)
+PY
+
+if [ -z "$requested_tag" ]; then
+    cmp "$private/install.sh" "$private/served-installer" >&2 ||
+        fail "served installer differs from $bootstrap"
+fi
+unset GH_TOKEN GITHUB_TOKEN HIRSEL_VERSION HIRSEL_DOWNLOAD_BASE
+export HIRSEL_INSTALL_DIR="$prefix"
+if [ -n "$requested_tag" ]; then
+    HIRSEL_VERSION=$requested_tag sh "$private/install.sh" --no-modify-path >&2
+else
+    sh "$private/install.sh" --no-modify-path >&2
+fi
 current=$(readlink "$prefix/current") || fail 'installation has no current version link'
 case "$current" in
     versions/*) tag=v${current#versions/} ;;
     *) fail "unexpected current version link: $current" ;;
 esac
-if [ -n "$requested_tag" ] && [ "$tag" != "v${requested_tag#v}" ]; then
+if [ -n "$requested_tag" ] && [ "$tag" != "$requested_tag" ]; then
     fail "requested $requested_tag but installed $tag"
 fi
 reported=$("$prefix/bin/hirsel" --version) || fail "cannot read the installed Hirsel version for $tag"
 version_line=$(printf '%s\n' "$reported" | sed -n '1p')
 [ "$version_line" = "hirsel ${tag#v}" ] || fail "expected hirsel ${tag#v}, got $version_line"
+if grep -q '^# bootstrap_tag=' "$private/install.sh"; then
+    [ "$(readlink "$prefix/bin/hirsel")" = ../current/hirsel ] || fail 'unexpected public link'
+    [ -f "$prefix/current/install-receipt.json" ] || fail 'managed current tree has no receipt'
+    cat "$prefix/current/install-receipt.json" >&2
+fi
+if [ -n "$requested_tag" ] && [ -n "${HIRSEL_VALIDATION_RECEIPT-}" ]; then
+    python3 - "$private/SHA256SUMS" "$prefix/current" "$tag" "$HIRSEL_VALIDATION_RECEIPT" <<'PYQUALIFY'
+import hashlib
+import json
+from pathlib import Path
+import platform
+import re
+import sys
+
+sums_path, current, tag, destination = sys.argv[1:]
+target = {
+    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+    ("Darwin", "arm64"): "aarch64-apple-darwin",
+}[platform.system(), platform.machine()]
+sums = Path(sums_path).read_bytes()
+asset = f"hirsel-{tag}-{target}.tar.gz".encode()
+rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
+row = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if len(rows) == 1 else None
+if not row:
+    sys.exit("release validation: unexpected checksum inventory for the installed host")
+archive_sha256 = row[1].decode().lower()
+path = Path(current) / "install-receipt.json"
+managed = path.is_file()
+if managed:
+    receipt = json.loads(path.read_text())
+    if (receipt["version"], receipt["target"], receipt["archive_sha256"]) != (tag[1:], target, archive_sha256):
+        sys.exit("release validation: installed receipt differs from the published manifest")
+Path(destination).write_text(json.dumps(dict(tag=tag, target=target, archive_sha256=archive_sha256,
+                                             sums_sha256=hashlib.sha256(sums).hexdigest(), managed=managed),
+                                        separators=(",", ":")) + "\n")
+PYQUALIFY
+fi
 printf '%s\n' "$tag"

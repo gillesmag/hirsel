@@ -1,224 +1,225 @@
 #!/bin/sh
+# Exercise the bootstrap boundary with an independently controlled worker.
 set -eu
+tools=$(cd "$(dirname "$0")" && pwd)
+if [ "$1" = --qualify ]; then
+    tag=$2
+    release=$3
+    work=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-release-inputs.XXXXXXXX")
+    work=$(cd "$work" && pwd -P)
+    trap 'rm -rf "$work"' 0
+    trap 'exit 1' HUP INT TERM
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+        Darwin-arm64) target=aarch64-apple-darwin ;;
+        *) printf '%s\n' 'Expected a native release host' >&2; exit 1 ;;
+    esac
+    for pin in v0.4.2-pre v0.4.1-pre; do
+        mkdir "$work/$pin"
+        gh release download "$pin" --repo hirsel-lang/hirsel --dir "$work/$pin" \
+            -p "hirsel-$pin-$target.tar.gz" -p SHA256SUMS -p install.sh
+    done
+    unset GH_TOKEN GITHUB_TOKEN
+    python3 "$tools/../tests/upgrade_release.py" "$tag" "$release" \
+        "$work/v0.4.2-pre" "$work/v0.4.1-pre"
+    exit
+fi
+shell=$(command -v "$1")
+work=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-installer.XXXXXXXX")
+work=$(cd "$work" && pwd -P)
+trap 'rm -rf "$work"' 0
+trap 'exit 1' HUP INT TERM
+mkdir "$work/bin" "$work/release" "$work/home"
+export HOME="$work/home" HIRSEL_INSTALL_DIR="$work/a hirsel's prefix"
+export HIRSEL_VERSION=v1.2.3 HIRSEL_DOWNLOAD_BASE="file://$work/release"
+export TRACE="$work/trace" EXPECTED_PREFIX="$HIRSEL_INSTALL_DIR"
+export HOST_OS=Linux HOST_ARCH=x86_64 LIBC='glibc 2.28' MACOS=26.0 TRANSLATED=0
+driver_path=$PATH
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-mkdir "$work/bin" "$work/home"
-python3 "$root/tools/toolchain-dist/product.py" installer > "$work/install.sh"
-export HOME="$work/home" PATH="$work/bin:$PATH"
-export HIRSEL_INSTALL_DIR="$work/home/.hirsel" HIRSEL_DOWNLOAD_BASE='' HIRSEL_VERSION=''
-export GH_TOKEN='' GITHUB_TOKEN='' EXPECTED_API_AUTH=''
-export RELEASES="$work/releases" NEXT_RELEASES="$work/next-releases" EXPECTED_TAG=''
-export RELEASE_ASSETS='' FETCH_LOG="$work/requests"
-export HOST_OS=Linux HOST_ARCH=x86_64 HOST_GLIBC=2.28 HOST_MACOS=26.0 TRANSLATED=0
-
-cat > "$work/bin/uname" <<'EOF'
+cat > "$work/bin/uname" <<'SH'
 #!/bin/sh
-case "$*" in
+case "$1" in
     -s) printf '%s\n' "$HOST_OS" ;;
     -m) printf '%s\n' "$HOST_ARCH" ;;
     *) exit 1 ;;
 esac
-EOF
-cat > "$work/bin/getconf" <<'EOF'
+SH
+cat > "$work/bin/getconf" <<'SH'
 #!/bin/sh
-[ "$HOST_OS:$*" = Linux:GNU_LIBC_VERSION ] || exit 1
-printf 'glibc %s\n' "$HOST_GLIBC"
-EOF
-cat > "$work/bin/sw_vers" <<'EOF'
+printf '%s\n' "$LIBC"
+SH
+cat > "$work/bin/sw_vers" <<'SH'
 #!/bin/sh
-[ "$HOST_OS:$*" = Darwin:-productVersion ] || exit 1
-printf '%s\n' "$HOST_MACOS"
-EOF
-cat > "$work/bin/sysctl" <<'EOF'
+printf '%s\n' "$MACOS"
+SH
+cat > "$work/bin/sysctl" <<'SH'
 #!/bin/sh
-[ "$HOST_OS:$*" = 'Darwin:-n sysctl.proc_translated' ] || exit 1
 printf '%s\n' "$TRANSLATED"
-EOF
-
-cat > "$work/bin/curl" <<'EOF'
+SH
+cat > "$work/bin/curl" <<'SH'
 #!/bin/sh
-auth=''
-prev=''
-for arg do
-    if [ "$prev" = '-H' ]; then
-        case "$arg" in
-            'Authorization: '*) auth=$arg ;;
-        esac
-    fi
-    case "$arg" in
-        --header='Authorization: '*) auth=${arg#--header=} ;;
-    esac
-    prev=$arg
-    url=$arg
-done
-printf '%s\n' "$url" >> "$FETCH_LOG"
-case "$url" in
-    'https://api.github.com/repos/hirsel-lang/hirsel/releases?per_page=100&page=1')
-        [ "$auth" = "${EXPECTED_API_AUTH:-}" ] || exit 1
-        cat "$RELEASES" ;;
-    'https://api.github.com/repos/hirsel-lang/hirsel/releases?per_page=100&page=2')
-        [ "$auth" = "${EXPECTED_API_AUTH:-}" ] || exit 1
-        cat "$NEXT_RELEASES" ;;
-    "https://github.com/hirsel-lang/hirsel/releases/download/$EXPECTED_TAG/"*)
-        [ -z "$auth" ] || exit 1
-        asset=${url##*/}
-        if [ -n "$RELEASE_ASSETS" ]; then
-            [ -f "$RELEASE_ASSETS/$asset" ] || exit 22
-            cat "$RELEASE_ASSETS/$asset"
-        else
-            [ "$asset" = SHA256SUMS ] || exit 22
-            printf '%064d  hirsel-%s-x86_64-unknown-linux-gnu.tar.gz\n' 0 "$EXPECTED_TAG"
-        fi ;;
-    *) exit 1 ;;
+[ "$1" = -q ] || exit 99
+shift
+[ "$*" = "--proto =https --proto-redir =https --tlsv1.2 --max-redirs 5 --connect-timeout 10 --speed-limit 1 --speed-time 60 -fsSL https://github.com/hirsel-lang/hirsel/releases/download/v2.0.0/hirsel-install-x86_64-unknown-linux-gnu" ] || exit 99
+printf '%s\n' 'TLS failed' >> "$TRACE"
+if [ -n "${CANCEL_READY-}" ]; then
+    : > "$CANCEL_READY"
+    sleep 1
+fi
+exit 60
+SH
+cat > "$work/bin/worker" <<'SH'
+#!/bin/sh
+set -eu
+verb=$1
+shift
+if [ "$verb" = prepare ] || [ "$verb" = apply ]; then
+    test "$1" = --dir
+    dir=$2
+    shift 2
+fi
+printf '%s\n' "$verb" "$@" >> "$TRACE"
+case "$verb" in
+    prepare)
+        case " $* " in *' --check '*) exit 1 ;; esac
+        case " $* " in *' --dry-run '*) exit 0 ;; esac
+        printf '%s' 'test archive' > "$dir/archive.tar.gz"
+        printf '%s\n' "${ARCHIVE_DIGEST:-b26c06c3a26f58106e6dbd4a44c89e88d673e20ec2a716baf632696af05144fa}" > "$dir/expected-sha256"
+        : > "$dir/ready"
+        ;;
+    apply) test "$#" = 0 ;;
+    prune|uninstall) test "$1" = --quiesced ;;
+    *) exit 98 ;;
 esac
-EOF
-chmod +x "$work/bin/uname" "$work/bin/getconf" "$work/bin/sw_vers" "$work/bin/sysctl" "$work/bin/curl"
-ln -s curl "$work/bin/wget"
+SH
+chmod +x "$work/bin/"*
+linux="$work/release/hirsel-install-x86_64-unknown-linux-gnu"
+darwin="$work/release/hirsel-install-aarch64-apple-darwin"
+cp "$work/bin/worker" "$linux"
+cp "$work/bin/worker" "$darwin"
+printf '%s\n' '# Darwin fixture' >> "$darwin"
+python3 "$tools/product.py" installer v2.0.0 "$work/release" > "$work/install.sh"
+"$shell" -n "$work/install.sh"
+export PATH="$work/bin:$driver_path"
+export ARCHIVE_DIGEST
+ARCHIVE_DIGEST=$(printf '%s' 'test archive' | openssl dgst -sha256)
+ARCHIVE_DIGEST=${ARCHIVE_DIGEST##* }
 
-run_installer() {
-    dash "$work/install.sh" --no-modify-path
+run() {
+    "$shell" "$work/install.sh" "$@" > "$work/stdout" 2> "$work/stderr"
 }
 
-check_error() {
-    if run_installer > "$work/stdout" 2> "$work/stderr"; then
-        printf '%s\n' 'installer unexpectedly succeeded' >&2
+expect() {
+    expected=$1
+    shift
+    actual=0
+    run "$@" || actual=$?
+    if [ "$actual" != "$expected" ]; then
+        cat "$work/stdout" "$work/stderr" >&2
+        printf 'Expected exit %s, got %s for %s (pin %s)\n' "$expected" "$actual" "$*" "${HIRSEL_VERSION-unset}" >&2
         exit 1
     fi
-    if [ "$(cat "$work/stderr")" != "hirsel installer: $1" ]; then
-        printf 'Expected: %s\n' "$1" >&2
-        cat "$work/stderr" >&2
-        exit 1
-    fi
 }
 
-check_tag() {
-    EXPECTED_TAG=$1
-    check_error "cannot download https://github.com/hirsel-lang/hirsel/releases/download/$EXPECTED_TAG/hirsel-$EXPECTED_TAG-x86_64-unknown-linux-gnu.tar.gz"
-}
+expect 0 --help
+expect 2 --unknown
+expect 2 --check --dry-run
+expect 2 --check --check
+expect 2 --prerelease
+expect 2 --uninstall
+expect 2 --prune --quiesced
+(HIRSEL_VERSION='1.2.3-01' expect 2)
+(HIRSEL_VERSION='1.2.3/other' expect 2)
+(HIRSEL_VERSION='1.2.3+' expect 2)
+(HIRSEL_VERSION='' expect 2)
+(LIBC='musl' expect 1)
+(LIBC='glibc 2.27' expect 1)
+(HOST_ARCH=aarch64 expect 1)
+(HOST_OS=Darwin MACOS=25.9 expect 1)
+(HOST_OS=Darwin expect 1)
+test ! -e "$TRACE"
+mkdir "$work/minimal"
+for utility in cat grep; do ln -s "$(command -v "$utility")" "$work/minimal/$utility"; done
+(PATH="$work/bin:$work/minimal" expect 1)
+grep -F 'install sha256sum, shasum or openssl' "$work/stderr"
+test ! -e "$TRACE"
 
-# The public releases list on 2026-11-22, reduced to the fields relevant here.
-cat > "$RELEASES" <<'EOF'
-[
-  {"tag_name": "toolchain-llvm-23.1.5", "prerelease": false, "draft": false}
-]
-EOF
-check_error 'no Hirsel release published yet'
+expect 1 --check
+grep -Fx -- '--check' "$TRACE"
+if grep -Fx apply "$TRACE"; then exit 1; fi
+: > "$TRACE"
+expect 0 --dry-run
+grep -Fx -- '--dry-run' "$TRACE"
+if grep -Fx apply "$TRACE"; then exit 1; fi
+: > "$TRACE"
+expect 0 --no-modify-path
+grep -Fx -- "$EXPECTED_PREFIX" "$TRACE"
+grep -Fx -- '--no-modify-path' "$TRACE"
+grep -Fx apply "$TRACE"
 
-cat > "$RELEASES" <<'EOF'
-[
-  {"tag_name": "v1.10.0-rc.9"},
-  {"tag_name": "toolchain-llvm-23.1.5", "assets": [{"tag_name": "v99.0.0"}]},
-  {"tag_name": "v1.9.99-rc.20"},
-  {"tag_name": "v1.10.0-rc.10+linux"},
-  {"tag_name": "vnext"}
-]
-EOF
-check_tag v1.10.0-rc.10+linux
+: > "$TRACE"
+(ARCHIVE_DIGEST=broken expect 1)
+grep -F 'archive checksum mismatch' "$work/stderr"
+if grep -Fx apply "$TRACE"; then exit 1; fi
 
-# Fill the first page to exercise a stable release on the next page.
-awk 'BEGIN {
-    print "[ {\"tag_name\":\"v1.9.99\"}, {\"tag_name\":\"v2.0.0-rc.1\"}"
-    for (i = 1; i <= 98; i++) printf ", {\"tag_name\":\"toolchain-llvm-23.1.%d\"}\n", i
-    print "]"
-}' > "$RELEASES"
-printf '%s\n' '[{"tag_name":"v1.10.0"}, {"tag_name":"v1.2.3"}]' > "$NEXT_RELEASES"
-GH_TOKEN='' GITHUB_TOKEN='' EXPECTED_API_AUTH='' check_tag v1.10.0
-GH_TOKEN='gh-secret-token' GITHUB_TOKEN='gha-ignored' EXPECTED_API_AUTH='Authorization: Bearer gh-secret-token' check_tag v1.10.0
-GH_TOKEN='' GITHUB_TOKEN='gha-secret-token' EXPECTED_API_AUTH='Authorization: Bearer gha-secret-token' check_tag v1.10.0
+: > "$TRACE"
+printf '\n: > "%s"\n' "$work/worker-executed" >> "$linux"
+expect 1
+grep -F 'worker checksum mismatch' "$work/stderr"
+test ! -e "$work/worker-executed"
+cp "$work/bin/worker" "$linux"
+test ! -s "$TRACE"
 
-rm "$RELEASES"
-HIRSEL_VERSION=1.2.3 check_tag v1.2.3
-HOST_GLIBC=2.27 check_error 'Hirsel requires glibc 2.28 or later (found 2.27)'
-HOST_ARCH=aarch64 check_error 'Hirsel requires an x86_64 host'
+(HOST_OS=Darwin TRANSLATED=1 expect 0)
+grep -Fx apply "$TRACE"
 
-export HIRSEL_VERSION=v1.2.3 HIRSEL_DOWNLOAD_BASE="file://$work"
-linux_asset=hirsel-$HIRSEL_VERSION-x86_64-unknown-linux-gnu.tar.gz
-darwin_asset=hirsel-$HIRSEL_VERSION-aarch64-apple-darwin.tar.gz
-make_bundle() {
-    touch "$work/bundle/$2"
-    tar -czf "$work/$1" -C "$work/bundle" .
-    rm "$work/bundle/$2"
-    (cd "$work" && sha256sum "$1") > "$work/SHA256SUMS"
-}
+: > "$TRACE"
+(
+    unset HIRSEL_VERSION
+    expect 2 --prune --quiesced --no-modify-path
+    expect 0 --prune --quiesced
+    expect 0 --uninstall --quiesced --no-modify-path
+)
+grep -Fx prune "$TRACE"
+grep -Fx uninstall "$TRACE"
 
-mkdir -p "$work/bundle/bin" "$work/bundle/lib" "$work/bundle/link/kit"
-mkdir -p "$work/bundle/compute/bin"
-touch "$work/bundle/compute/bin/clang" "$work/bundle/compute/bin/wasm-ld" "$work/bundle/compute/compute-rt.a"
-chmod +x "$work/bundle/compute/bin/clang" "$work/bundle/compute/bin/wasm-ld"
-touch "$work/bundle/bin/ld.lld" "$work/bundle/hirsel-core-toolchain.json"
-printf '%s\n' '#!/bin/sh' 'printf "%s\n" "bundle v1.2.3"' > "$work/bundle/hirsel"
-chmod +x "$work/bundle/hirsel" "$work/bundle/bin/ld.lld"
-linux_llvm=$(python3 "$root/tools/toolchain-dist/product.py" llvm-path x86_64-unknown-linux-gnu)
-darwin_llvm=$(python3 "$root/tools/toolchain-dist/product.py" llvm-path aarch64-apple-darwin)
-make_bundle "$linux_asset" "$linux_llvm"
-run_installer
-[ "$("$HIRSEL_INSTALL_DIR/bin/hirsel")" = 'bundle v1.2.3' ]
+: > "$TRACE"
+(HIRSEL_DOWNLOAD_BASE='' expect 1)
+grep -Fx 'TLS failed' "$TRACE"
+grep -F 'cannot download pinned bootstrap worker' "$work/stderr"
 
-export HOST_OS=Darwin HOST_ARCH=arm64 HIRSEL_INSTALL_DIR="$work/home/darwin"
-HOST_MACOS=15.7.2 check_error 'Hirsel requires macOS 26.0 or later (found 15.7.2)'
-HOST_MACOS=25.99 check_error 'Hirsel requires macOS 26.0 or later (found 25.99)'
-HOST_ARCH=x86_64 check_error 'Hirsel requires x86_64 Linux or an Apple silicon Mac'
-check_error 'v1.2.3 has no aarch64-apple-darwin build in this release'
-printf 'invalid  %s\n' "$darwin_asset" > "$work/SHA256SUMS"
-check_error "SHA256SUMS must list exactly one valid digest for $darwin_asset"
-make_bundle "$darwin_asset" "$linux_llvm"
-check_error 'release bundle is incomplete'
-make_bundle "$darwin_asset" "$darwin_llvm"
-run_installer
-[ "$("$HIRSEL_INSTALL_DIR/bin/hirsel")" = 'bundle v1.2.3' ]
-HOST_ARCH=x86_64 TRANSLATED=1 HOST_MACOS=26.0.1 run_installer
+python3 - "$work" "$shell" <<'PYTEST'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
 
-validate_install() {
-    HOME="$work/home/$2"
-    export HOME
-    mkdir "$HOME"
-    sh "$root/tools/toolchain-dist/validate-install" "$1"
-}
+root, shell = Path(sys.argv[1]), sys.argv[2]
+ready = root / "fetching"
+env = dict(os.environ, HIRSEL_DOWNLOAD_BASE="", CANCEL_READY=str(ready), TMPDIR=str(root))
+with subprocess.Popen([shell, root / "install.sh"], env=env,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    deadline = time.monotonic() + 5
+    while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ready.is_file(), "worker fetch did not start"
+    process.terminate()
+    process.communicate(timeout=5)
+    assert process.returncode == 1, process.returncode
+    assert not list(root.glob("hirsel-install.*")), "cancellation leaked the private directory"
 
-# Model a published prerelease alongside an older stable release.
-export HOST_OS=Linux HOST_ARCH=x86_64 RELEASE_ASSETS="$work"
-printf '%s\n' '[{"tag_name":"v0.4.0-pre"}, {"tag_name":"v0.3.0"}]' > "$RELEASES"
-EXPECTED_TAG=v0.4.0-pre
-asset=hirsel-v0.4.0-pre-x86_64-unknown-linux-gnu.tar.gz
-asset_base=https://github.com/hirsel-lang/hirsel/releases/download/v0.4.0-pre
-printf '%s\n' '#!/bin/sh' 'printf "%s\n" "hirsel 0.4.0-pre" "compiler fixture"' > "$work/bundle/hirsel"
-make_bundle "$asset" "$linux_llvm"
-: > "$FETCH_LOG"
-tag=$(validate_install v0.4.0-pre pinned-linux)
-[ "$tag" = v0.4.0-pre ]
-printf '%s\n' "$asset_base/SHA256SUMS" "$asset_base/$asset" | cmp - "$FETCH_LOG"
+# Test every partial invocation. A bare function name at EOF is valid sh.
+script = (root / "install.sh").read_bytes()
+start = script.rfind(b'main "$@"')
+assert start >= 0
+trace = Path(os.environ["TRACE"])
+trace.write_bytes(b"")
+for end in range(start, len(script.rstrip(b"\n"))):
+    subprocess.run([shell], input=script[:end], stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, timeout=5)
+    assert not trace.read_bytes(), f"truncated bootstrap ran at byte {end}"
+assert not Path(os.environ["HIRSEL_INSTALL_DIR"]).exists()
+PYTEST
 
-make_bundle hirsel-v0.4.0-pre-aarch64-apple-darwin.tar.gz "$darwin_llvm"
-tag=$(HOST_OS=Darwin HOST_ARCH=arm64 validate_install v0.4.0-pre pinned-darwin)
-[ "$tag" = v0.4.0-pre ]
-
-# Keep the manifest but remove its archive. Only the exact URL may be tried.
-make_bundle "$asset" "$linux_llvm"
-rm "$work/$asset"
-: > "$FETCH_LOG"
-if (validate_install v0.4.0-pre missing) > "$work/stdout" 2> "$work/stderr"; then
-    printf '%s\n' 'validation accepted a missing prerelease archive' >&2
-    exit 1
-fi
-[ ! -e "$work/home/missing/.hirsel/current" ]
-grep -Fx "hirsel installer: cannot download $asset_base/$asset" "$work/stderr"
-printf '%s\n' "$asset_base/SHA256SUMS" "$asset_base/$asset" "$asset_base/$asset" | cmp - "$FETCH_LOG"
-
-# A valid archive checksum and current link cannot pass with a stale executable.
-printf '%s\n' '#!/bin/sh' 'printf "%s\n" "hirsel 0.3.0" "compiler fixture"' > "$work/bundle/hirsel"
-make_bundle "$asset" "$linux_llvm"
-if (validate_install v0.4.0-pre mismatch) > "$work/stdout" 2> "$work/stderr"; then
-    printf '%s\n' 'validation accepted a mismatched executable version' >&2
-    exit 1
-fi
-grep -Fx 'release validation: expected hirsel 0.4.0-pre, got hirsel 0.3.0' "$work/stderr"
-[ ! -s "$work/stdout" ]
-
-EXPECTED_TAG=v0.3.0
-make_bundle hirsel-v0.3.0-x86_64-unknown-linux-gnu.tar.gz "$linux_llvm"
-tag=$(validate_install '' latest)
-[ "$tag" = v0.3.0 ]
-
-printf '%s\n' 'Installer release resolution and platform checks passed.'
+printf '%s\n' 'Installer bootstrap passed.'

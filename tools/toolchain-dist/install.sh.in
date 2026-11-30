@@ -1,374 +1,242 @@
 #!/bin/sh
-set -u
+set -eu
+umask 077
 
 # tools/toolchain-dist/build reads this assignment for the release gate.
 glibc_floor=2.28
 macos_floor=@MACOS_FLOOR@
-release_url=https://github.com/hirsel-lang/hirsel/releases
-release_api=https://api.github.com/repos/hirsel-lang/hirsel/releases
-modify_path=true
-uninstall=false
-download_dir=
-stage=
-pending=
+# bootstrap_tag=@BOOTSTRAP_TAG@
+bootstrap_url=https://github.com/hirsel-lang/hirsel/releases/download/@BOOTSTRAP_SEGMENT@
 
 fail() {
     printf 'hirsel installer: %s\n' "$*" >&2
     exit 1
 }
 
-for arg do
-    case "$arg" in
-        --no-modify-path) modify_path=false ;;
-        --uninstall) uninstall=true ;;
-        -h|--help)
-            printf '%s\n' 'Usage: install.sh [--no-modify-path] [--uninstall]' \
-                'Environment: HIRSEL_VERSION, HIRSEL_INSTALL_DIR, HIRSEL_DOWNLOAD_BASE'
-            exit 0 ;;
-        *) fail "unknown option $arg" ;;
+invalid() {
+    printf 'hirsel installer: %s\n' "$*" >&2
+    exit 2
+}
+
+check_version() (
+    export LC_ALL=C
+    number='(0|[1-9][0-9]*)'
+    identifiers='[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+    case "$1" in *[!0-9A-Za-z.+-]*) exit 1 ;; esac
+    printf '%s\n' "$1" |
+        grep -Eq "^v?$number\.$number\.$number(-$identifiers)?([+]$identifiers)?$" || exit 1
+    version=${1%%+*}
+    case "$version" in
+        *-*) prerelease=${version#*-} ;;
+        *) exit 0 ;;
     esac
-done
+    set -f
+    IFS=.
+    for identifier in $prerelease; do
+        case "$identifier" in
+            *[!0-9]*) ;;
+            0[0-9]*) exit 1 ;;
+        esac
+    done
+)
 
-: "${HOME:?set HOME before running the installer}"
-prefix=${HIRSEL_INSTALL_DIR:-"$HOME/.hirsel"}
-while [ "$prefix" != "${prefix%/}" ]; do
-    prefix=${prefix%/}
-done
-case "$prefix" in
-    /*) ;;
-    *) fail 'HIRSEL_INSTALL_DIR must be an absolute path below /' ;;
-esac
-case "$prefix" in
-    *:*|*'
-'*) fail 'HIRSEL_INSTALL_DIR cannot contain a colon or newline' ;;
-esac
-# Quote literal paths for the shell startup files.
-sh_quote() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+version_at_least() (
+    case "$1" in ''|*[!0-9.]*) exit 1 ;; esac
+    major=${1%%.*}
+    tail=${1#*.}
+    minor=${tail%%.*}
+    [ "$1" != "$tail" ] && [ -n "$major" ] && [ -n "$minor" ] || exit 1
+    case "$tail" in
+        *.) exit 1 ;;
+        *.*.*) exit 1 ;;
+    esac
+    [ "$major" -gt "${2%%.*}" ] ||
+        { [ "$major" -eq "${2%%.*}" ] && [ "$minor" -ge "${2#*.}" ]; }
+)
+
+select_host() {
+    platform=$(uname -s)-$(uname -m)
+    # A translated shell reports x86_64 on Apple silicon.
+    if [ "$platform" = Darwin-x86_64 ] &&
+        [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+        platform=Darwin-arm64
+    fi
+    case "$platform" in
+@HOSTS@
+        Linux-*) fail 'Hirsel requires an x86_64 host' ;;
+        *) fail 'Hirsel requires x86_64 Linux or an Apple silicon Mac' ;;
+    esac
+    case "${platform%%-*}" in
+        Linux)
+            libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || libc=
+            case "$libc" in
+                'glibc '*) glibc=${libc#glibc } ;;
+                *) fail "Hirsel requires glibc $glibc_floor or later (musl is unsupported)" ;;
+            esac
+            version_at_least "$glibc" "$glibc_floor" ||
+                fail "Hirsel requires glibc $glibc_floor or later (found $glibc)"
+            ;;
+        Darwin)
+            macos=$(sw_vers -productVersion 2>/dev/null) || fail 'cannot determine macOS version'
+            version_at_least "$macos" "$macos_floor" ||
+                fail "Hirsel requires macOS $macos_floor or later (found $macos)"
+            ;;
+    esac
 }
 
-fish_quote() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/[\\\\']/\\\\&/g")"
+hash_file() {
+    case "$hash_tool" in
+        sha256sum) digest=$(sha256sum < "$1") && printf '%s\n' "${digest%% *}" ;;
+        shasum) digest=$(shasum -a 256 < "$1") && printf '%s\n' "${digest%% *}" ;;
+        openssl) digest=$(openssl dgst -sha256 < "$1") && printf '%s\n' "${digest##* }" ;;
+    esac
 }
 
-if [ "$prefix" = "$HOME/.hirsel" ]; then
-    # shellcheck disable=SC2016 # Expand HOME when the startup file is sourced.
-    rc_line='[ -f "$HOME/.hirsel/env" ] && . "$HOME/.hirsel/env"'
-else
-    env_path=$(sh_quote "$prefix/env")
-    rc_line="[ -f $env_path ] && . $env_path"
-fi
-fish_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/fish/conf.d
-zsh_rc=${ZDOTDIR:-"$HOME"}/.zshrc
+run_worker() {
+    code=0
+    "$worker" "$@" || code=$?
+    case "$code" in
+        126|127) fail 'cannot execute pinned bootstrap worker; choose an executable private TMPDIR' ;;
+        *) return "$code" ;;
+    esac
+}
 
 cleanup() {
-    for directory in "$stage" "$pending" "$download_dir"; do
-        if [ -n "$directory" ]; then rm -rf "$directory"; fi
-    done
-}
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
-
-remove_rc_line() {
-    [ -f "$1" ] || return 0
-    if grep -Fxq -- "$rc_line" "$1"; then
-        RC_LINE=$rc_line awk '$0 != ENVIRON["RC_LINE"]' "$1" > "$pending/rc" || fail "cannot read $1"
-        cat "$pending/rc" > "$1" || fail "cannot update $1"
-        rm "$pending/rc" || fail 'cannot remove temporary configuration'
-    fi
+    rm -rf "$private"
 }
 
-if "$uninstall"; then
-    if [ -L "$prefix/bin/hirsel" ] && [ "$(readlink "$prefix/bin/hirsel")" = '../current/hirsel' ]; then
-        pending=$(mktemp -d "$prefix/.uninstall.XXXXXXXX") || fail 'cannot create uninstall directory'
-        if "$modify_path"; then
-            remove_rc_line "$HOME/.bashrc"
-            remove_rc_line "$HOME/.profile"
-            remove_rc_line "$zsh_rc"
-            if [ -f "$fish_dir/hirsel.fish" ] && [ -f "$prefix/env.fish" ] &&
-                cmp -s "$fish_dir/hirsel.fish" "$prefix/env.fish"; then
-                rm -f "$fish_dir/hirsel.fish" || fail 'cannot remove fish configuration'
-            fi
-        fi
-        if [ -L "$prefix/current" ]; then
-            rm "$prefix/current" || fail 'cannot remove current version link'
-        fi
-        rm -f "$prefix/env" "$prefix/env.fish" || fail 'cannot remove environment files'
-        rm -rf "$prefix/versions" || fail 'cannot remove installed versions'
-        rm "$prefix/bin/hirsel" || fail 'cannot remove hirsel link'
-        rmdir "$prefix/bin" "$pending" "$prefix" 2>/dev/null || :
-    fi
-    printf '%s\n' 'Hirsel uninstalled.'
-    exit 0
-fi
-
-version_at_least() {
-    awk -v host="$1" -v floor="$2" 'BEGIN {
-        if (host !~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/) exit 1
-        split(host, a, "."); split(floor, b, ".")
-        exit !(a[1]+0 > b[1]+0 || (a[1]+0 == b[1]+0 && a[2]+0 >= b[2]+0))
-    }'
-}
-
-platform=$(uname -s)-$(uname -m)
-# A translated shell reports x86_64 on Apple silicon.
-if [ "$platform" = Darwin-x86_64 ] &&
-    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
-    platform=Darwin-arm64
-fi
-case "$platform" in
-@HOSTS@
-    Linux-*) fail 'Hirsel requires an x86_64 host' ;;
-    *) fail 'Hirsel requires x86_64 Linux or an Apple silicon Mac' ;;
-esac
-case "${platform%%-*}" in
-    Linux)
-        libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || libc=
-        case "$libc" in
-            'glibc '*) glibc=${libc#glibc } ;;
-            *) fail "Hirsel requires glibc $glibc_floor or later (musl is unsupported)" ;;
+main() {
+    mode=prepare
+    intent=
+    prerelease=
+    no_modify=
+    quiesced=
+    seen=' '
+    for arg do
+        case "$seen" in *" $arg "*) invalid "repeated option $arg" ;; esac
+        seen="$seen$arg "
+        case "$arg" in
+            --no-modify-path) no_modify=$arg ;;
+            --uninstall|--prune)
+                [ "$mode" = prepare ] || invalid '--uninstall and --prune are mutually exclusive'
+                mode=${arg#--}
+                ;;
+            --quiesced) quiesced=$arg ;;
+            --check|--dry-run)
+                [ -z "$intent" ] || invalid '--check and --dry-run are mutually exclusive'
+                intent=$arg
+                ;;
+            --prerelease) prerelease=$arg ;;
+            -h|--help)
+                printf '%s\n' \
+                    'Usage: install.sh [--check | --dry-run] [--prerelease] [--no-modify-path]' \
+                    '       install.sh --uninstall --quiesced [--no-modify-path]' \
+                    '       install.sh --prune --quiesced' \
+                    'Set HIRSEL_VERSION for an exact pin and HIRSEL_INSTALL_DIR to choose the prefix.' \
+                    'Before maintenance, stop all Hirsel processes that use the prefix.' \
+                    'The installer lock does not stop running Hirsel processes.'
+                return 0
+                ;;
+            *) invalid "unknown option $arg" ;;
         esac
-        version_at_least "$glibc" "$glibc_floor" ||
-            fail "Hirsel requires glibc $glibc_floor or later (found $glibc)"
-        ;;
-    Darwin)
-        macos=$(sw_vers -productVersion 2>/dev/null) || fail 'cannot determine macOS version'
-        version_at_least "$macos" "$macos_floor" ||
-            fail "Hirsel requires macOS $macos_floor or later (found $macos)"
-        ;;
-esac
-
-fetch() {
-    auth_token=
-    case "$1" in
-        https://api.github.com/*) auth_token=${GH_TOKEN:-${GITHUB_TOKEN:-}} ;;
-    esac
-    case "$1" in
-        # Stream to the calling shell so snap curl never opens a file itself.
-        https://*)
-            if command -v curl >/dev/null 2>&1; then
-                if [ -n "$auth_token" ]; then
-                    curl --proto '=https' --tlsv1.2 --retry 3 -fsSL \
-                        -H "Authorization: Bearer $auth_token" "$1" > "$2" && return 0
-                else
-                    curl --proto '=https' --tlsv1.2 --retry 3 -fsSL "$1" > "$2" && return 0
-                fi
-            fi
-            if command -v wget >/dev/null 2>&1; then
-                if [ -n "$auth_token" ]; then
-                    wget --https-only -qO- --header="Authorization: Bearer $auth_token" "$1" > "$2"
-                else
-                    wget --https-only -qO- "$1" > "$2"
-                fi
-            else
-                return 1
-            fi ;;
-        file:///*) cat "${1#file://}" > "$2" ;;
-        *) return 1 ;;
-    esac
-}
-
-release_page() {
-    LC_ALL=C awk -v best="$1" '
-        function compare_text(a, b) {
-            return "x" a == "x" b ? 0 : ("x" a > "x" b ? 1 : -1)
-        }
-        function compare_number(a, b) {
-            if (length(a) != length(b)) return length(a) - length(b)
-            return compare_text(a, b)
-        }
-        function precedence(a, b,    a_pre, b_pre, av, bv, an, bn, i, order) {
-            sub(/\+.*/, "", a); sub(/\+.*/, "", b)
-            a_pre = index(a, "-"); b_pre = index(b, "-")
-            # Once a stable release exists, only stable releases are eligible.
-            if ((a_pre == 0) != (b_pre == 0)) return a_pre ? -1 : 1
-            split(substr(a, 2), av, /[.-]/)
-            split(substr(b, 2), bv, /[.-]/)
-            for (i = 1; i <= 3; i++) {
-                order = compare_number(av[i], bv[i])
-                if (order) return order
-            }
-            if (!a_pre) return 0
-            an = split(substr(a, a_pre + 1), av, /\./)
-            bn = split(substr(b, b_pre + 1), bv, /\./)
-            for (i = 1; i <= an && i <= bn; i++) {
-                if (av[i] ~ digits && bv[i] ~ digits) order = compare_number(av[i], bv[i])
-                else if (av[i] ~ digits) order = -1
-                else if (bv[i] ~ digits) order = 1
-                else order = compare_text(av[i], bv[i])
-                if (order) return order
-            }
-            return an - bn
-        }
-        BEGIN {
-            digits = "^[0-9]+$"
-            number = "(0|[1-9][0-9]*)"
-            pre = "(" number "|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-            build = "[0-9A-Za-z-]+"
-            semver = "^v" number "\\." number "\\." number \
-                "(-" pre "(\\." pre ")*)?([+]" build "(\\." build ")*)?$"
-        }
-        # Scan JSON strings whole so that only keys of a release object count.
-        {
-            while (match($0, /[^[:space:]]/)) {
-                $0 = substr($0, RSTART)
-                if (!match($0, /^("([^"\\]|\\.)*"|[][{}:,]|-?[0-9][0-9.eE+-]*|true|false|null)/)) {
-                    invalid = 1; exit
-                }
-                token = substr($0, 1, RLENGTH)
-                $0 = substr($0, RLENGTH + 1)
-                if (closed || (!depth && token != "[") ||
-                    (depth == 1 && token != "{" && token != "]" && token != ",")) {
-                    invalid = 1; exit
-                }
-                if (depth == 1 && token == "{") count++
-                if (depth == 2 && key == "\"tag_name\"" && previous == ":") {
-                    tag = substr(token, 2, length(token) - 2)
-                    if (token ~ /^"/ && tag ~ semver) {
-                        order = best == "" ? 1 : precedence(tag, best)
-                        if (order > 0 || (order == 0 && compare_text(tag, best) > 0)) best = tag
-                    }
-                }
-                if (token == "[" || token == "{") depth++
-                if (token == "]" || token == "}") depth--
-                if (!depth) closed = 1
-                key = previous
-                previous = token
-            }
-        }
-        END {
-            if (invalid || !closed) exit 1
-            printf "%d %s\n", count, best
-        }
-    ' "$download_dir/releases"
-}
-
-download_dir=$(mktemp -d "${TMPDIR:-/tmp}/hirsel-install.XXXXXXXX") || fail 'cannot create download directory'
-version=${HIRSEL_VERSION:-}
-if [ -z "$version" ]; then
-    case ${HIRSEL_DOWNLOAD_BASE:-} in
-        file://*) fail 'set HIRSEL_VERSION for local release artifacts' ;;
-    esac
-    page=1
-    while :; do
-        fetch "$release_api?per_page=100&page=$page" "$download_dir/releases" || fail 'cannot list GitHub releases'
-        result=$(release_page "$version") || fail 'cannot read the GitHub releases list'
-        version=${result#* }
-        [ "${result%% *}" -eq 100 ] || break
-        page=$((page + 1))
     done
-    [ -n "$version" ] || fail 'no Hirsel release published yet'
-fi
-version=${version#v}
-printf '%s\n' "$version" |
-    LC_ALL=C awk 'NR != 1 || $0 !~ /^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$/ { exit 1 }' ||
-    fail 'expected a release version such as v1.2.3'
-base=${HIRSEL_DOWNLOAD_BASE:-"$release_url/download/v$version"}
-archive=@ARCHIVE@
-fetch "${base%/}/SHA256SUMS" "$download_dir/SHA256SUMS" || fail "cannot download ${base%/}/SHA256SUMS"
-expected=$(LC_ALL=C awk -v asset="$archive" '
-    $2 == asset || $2 == "*" asset {
-        if (NF != 2 || $1 !~ /^[0-9a-fA-F]+$/ || length($1) != 64) { invalid = 1; exit }
-        digest = tolower($1); n++
-    }
-    END {
-        if (invalid || n > 1) exit 1
-        if (n == 0) exit 3
-        print digest
-    }
-' "$download_dir/SHA256SUMS") || {
-    if [ "$?" -eq 3 ] && [ "${platform%%-*}" = Darwin ]; then
-        fail "v$version has no $target build in this release"
+
+    pin=${HIRSEL_VERSION-}
+    base=${HIRSEL_DOWNLOAD_BASE-}
+    if [ "${HIRSEL_VERSION+x}" = x ]; then
+        check_version "$pin" || invalid 'HIRSEL_VERSION must be an exact SemVer version'
     fi
-    fail "SHA256SUMS must list exactly one valid digest for $archive"
-}
-
-if command -v sha256sum >/dev/null 2>&1; then
-    hash_command() { sha256sum < "$1"; }
-elif command -v shasum >/dev/null 2>&1; then
-    hash_command() { shasum -a 256 < "$1"; }
-elif command -v openssl >/dev/null 2>&1; then
-    hash_command() { openssl dgst -sha256 -r < "$1"; }
-else
-    fail 'install sha256sum, shasum, or openssl to verify the release'
-fi
-fetch "${base%/}/$archive" "$download_dir/$archive" || fail "cannot download ${base%/}/$archive"
-actual=$(hash_command "$download_dir/$archive") || fail 'cannot compute SHA-256'
-[ "${actual%% *}" = "$expected" ] || fail "SHA-256 mismatch for $archive"
-
-has_bundle() {
-    [ -x "$1/hirsel" ] && [ -x "$1/bin/ld.lld" ] &&
-        [ -d "$1/link/kit" ] &&
-        [ -x "$1/compute/bin/clang" ] && [ -x "$1/compute/bin/wasm-ld" ] &&
-        [ -f "$1/compute/compute-rt.a" ] &&
-        [ -f "$1/$llvm_library" ] && [ -f "$1/hirsel-core-toolchain.json" ]
-}
-
-if [ -L "$prefix/versions" ] || [ -L "$prefix/bin" ]; then
-    fail 'versions and bin must be directories'
-fi
-mkdir -p "$prefix/versions" "$prefix/bin" || fail "cannot create $prefix"
-mkdir "$prefix/versions/$version.tmp.$$" || fail 'cannot create staging directory'
-stage=$prefix/versions/$version.tmp.$$
-tar -xzf "$download_dir/$archive" -C "$stage" || fail 'cannot extract the release'
-has_bundle "$stage" || fail 'release bundle is incomplete'
-destination=$prefix/versions/$version
-if [ ! -d "$destination" ]; then
-    if ! mv -T "$stage" "$destination" 2>/dev/null; then
-        if [ ! -d "$destination" ]; then
-            mv "$stage" "$destination" || fail 'cannot publish the version directory'
-            # If another installer won the race, plain mv can move inside its directory.
-            stage=$destination/${stage##*/}
-        fi
+    if [ "$mode" = prepare ]; then
+        [ -z "$quiesced" ] || invalid '--quiesced requires --uninstall or --prune'
+        [ -z "$pin" ] || [ -z "$prerelease" ] || invalid 'HIRSEL_VERSION conflicts with --prerelease'
+        [ -z "$base" ] || [ -n "$pin" ] || invalid 'HIRSEL_DOWNLOAD_BASE requires an exact version'
+    else
+        [ -n "$quiesced" ] || invalid 'maintenance requires --quiesced'
+        [ -z "$intent$prerelease$pin" ] || invalid 'maintenance conflicts with version, channel, check or dry-run'
+        [ "$mode" != prune ] || [ -z "$no_modify" ] || invalid '--no-modify-path is for install or uninstall'
     fi
-fi
-has_bundle "$destination" || fail "existing version at $destination is incomplete"
 
-pending=$(mktemp -d "$prefix/.install.XXXXXXXX") || fail 'cannot create publication directory'
-[ ! -e "$prefix/current" ] || [ -L "$prefix/current" ] || fail 'current exists and is not a symbolic link'
-# Keep ld.lld and the rest of the installation out of command lookup.
-if ! ln -s ../current/hirsel "$prefix/bin" 2>/dev/null; then
-    [ "$(readlink "$prefix/bin/hirsel")" = '../current/hirsel' ] || fail 'bin/hirsel points outside the installation'
-fi
-
-bin_path=$(sh_quote "$prefix/bin")
-cat > "$pending/env" <<EOF
-case ":\${PATH:-}:" in
-    *:$bin_path:*) ;;
-    *) export PATH=$bin_path\${PATH:+":\$PATH"} ;;
-esac
-EOF
-[ ! -d "$prefix/env" ] || fail 'env is a directory'
-mv -f "$pending/env" "$prefix/env" || fail 'cannot publish the environment file'
-login_shell=${SHELL:-sh}
-source_command=". $(sh_quote "$prefix/env")"
-if [ "${login_shell##*/}" = fish ]; then
-    printf 'fish_add_path --path %s\n' "$(fish_quote "$prefix/bin")" > "$prefix/env.fish" ||
-        fail 'cannot write fish environment'
-    source_command="source $(fish_quote "$prefix/env.fish")"
-fi
-ln -s "versions/$version" "$pending/current" || fail 'cannot stage current version link'
-if ! mv -Tf "$pending/current" "$prefix/current" 2>/dev/null; then
-    ln -sfn "versions/$version" "$prefix/current" || fail 'cannot set current version'
-fi
-
-if "$modify_path"; then
-    case "${login_shell##*/}" in
-        fish)
-            mkdir -p "$fish_dir" || fail 'cannot create fish configuration directory'
-            cp "$prefix/env.fish" "$fish_dir/hirsel.fish" || fail 'cannot configure fish'
-            rc= ;;
-        zsh) rc=$zsh_rc ;;
-        bash) rc=$HOME/.bashrc ;;
-        *) rc=$HOME/.profile ;;
+    case "$base" in
+        ''|https://*) ;;
+        file:///*)
+            local_release=${base#file://}
+            if [ ! -d "$local_release" ] || [ -L "$local_release" ]; then
+                invalid 'local release must name an absolute real directory'
+            fi
+            # Use the physical directory only if the caller named that directory.
+            physical=$(CDPATH='' cd -P "$local_release" && pwd -P) ||
+                invalid 'cannot open local release directory'
+            [ "$physical" = "${local_release%/}" ] ||
+                invalid 'local release must name an absolute real directory'
+            ;;
+        *) invalid 'HIRSEL_DOWNLOAD_BASE must be HTTPS or an absolute file URL' ;;
     esac
-    if [ -n "$rc" ]; then
-        if [ ! -f "$rc" ] || ! grep -Fqx -- "$rc_line" "$rc"; then
-            printf '\n%s\n' "$rc_line" >> "$rc" || fail "cannot update $rc"
+
+    select_host
+    hash_tool=
+    for tool in sha256sum shasum openssl; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            hash_tool=$tool
+            break
         fi
+    done
+    [ -n "$hash_tool" ] || fail 'install sha256sum, shasum or openssl to verify the bootstrap'
+
+    temp=${TMPDIR:-/tmp}
+    temp=$(CDPATH='' cd -P "$temp" && pwd -P) || fail 'cannot access TMPDIR'
+    private=$(mktemp -d "$temp/hirsel-install.XXXXXXXX") || fail 'cannot create private download directory'
+    trap cleanup 0
+    trap 'exit 1' HUP INT TERM
+    worker="$private/hirsel-install-$target"
+    case "$base" in
+        file://*)
+            asset="$physical/hirsel-install-$target"
+            if [ ! -f "$asset" ] || [ -L "$asset" ]; then
+                fail 'local bootstrap worker is not a regular file'
+            fi
+            cat "$asset" > "$worker" || fail 'cannot read pinned worker from local release'
+            ;;
+        *)
+            # Stream to the calling shell so snap curl never opens the file.
+            command -v curl >/dev/null 2>&1 || fail 'curl is required to download the bootstrap worker'
+            curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 \
+                --max-redirs 5 --connect-timeout 10 --speed-limit 1 --speed-time 60 \
+                -fsSL "$bootstrap_url/hirsel-install-$target" > "$worker" ||
+                fail 'cannot download pinned bootstrap worker'
+            ;;
+    esac
+    actual=$(hash_file "$worker") || fail 'cannot hash pinned bootstrap worker'
+    [ "$actual" = "$worker_sha256" ] || fail 'worker checksum mismatch'
+    chmod 700 "$worker" || fail 'cannot make pinned bootstrap worker executable'
+
+    if [ "$mode" = prepare ]; then
+        set -- prepare --dir "$private"
+    else
+        set -- "$mode" --quiesced
     fi
-    if [ -n "${GITHUB_PATH:-}" ]; then
-        printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH" || fail 'cannot update GITHUB_PATH'
+    if [ -n "${HIRSEL_INSTALL_DIR-}" ]; then set -- "$@" --prefix "$HIRSEL_INSTALL_DIR"; fi
+    if [ -n "$no_modify" ]; then set -- "$@" "$no_modify"; fi
+    if [ "$mode" != prepare ]; then
+        run_worker "$@"
+        return
     fi
-fi
-printf 'Installed Hirsel v%s. To use it now, run %s\n' "$version" "$source_command"
+    if [ -n "$pin" ]; then set -- "$@" --version "$pin"; fi
+    if [ -n "$base" ]; then set -- "$@" --asset-base "$base"; fi
+    if [ -n "$prerelease" ]; then set -- "$@" "$prerelease"; fi
+    if [ -n "$intent" ]; then set -- "$@" "$intent"; fi
+    run_worker "$@" || return "$?"
+    [ -z "$intent" ] && [ -f "$private/ready" ] || return 0
+
+    archive=$private/archive.tar.gz
+    if [ ! -f "$archive" ] || [ -L "$archive" ]; then
+        fail 'prepared archive is not a regular file'
+    fi
+    IFS= read -r expected < "$private/expected-sha256" || fail 'cannot read prepared digest'
+    actual=$(hash_file "$archive") || fail 'cannot hash prepared archive'
+    [ "$actual" = "$expected" ] || fail 'archive checksum mismatch'
+    run_worker apply --dir "$private"
+}
+
+{
+    main "$@"
+}

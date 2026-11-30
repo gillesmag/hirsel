@@ -2,9 +2,11 @@
 
 `product.hcfg` declares the published hosts and their LLVM library paths, the
 supported runtime targets and feature variants, and the installed helper
-entries and socket names. To render the standalone installer from this checkout,
-run `python3 tools/toolchain-dist/product.py installer > install.sh`.
-This reads the checkout's config projections. For an explicitly local release
+entries and socket names. Stage the two `hirsel-install-<target>` workers in the
+release directory, then run `python3 tools/toolchain-dist/product.py installer
+"$RELEASE_TAG" "$RELEASE_DIR" > "$RELEASE_DIR/install.sh"`. The generated script
+pins the bootstrap tag and both worker digests. This reads the checkout's config
+projections. For an explicitly local release
 build, set `HIRSEL_CONFIG_EXPORTER` to the path printed by
 `python3 tools/buck2/bootstrap_config_exporter.py` before running the release
 tools.
@@ -87,8 +89,14 @@ the glibc and fresh-root gates, and publishes `<sha256>.profdata` and
 `<sha256>.fdata` beside the archive; `release-validate.yml` (`repro`) separately
 rebuilds from those published profiles in clean checkouts at different paths to
 verify bit-for-bit reproducibility. A `workflow_dispatch` run builds a
-`v0.0.0-dispatch.<run id>` version and publishes nothing unless dispatched on a
-`v*` tag with `publish`.
+`v0.4.3-dispatch.<run id>` version above the retained upgrade baseline. It
+publishes only when dispatched on a `v*` tag with `publish`.
+
+The `assemble` job renders `install.sh` after both native workers are staged
+and seals the release inventory. Both hosts test those same script bytes before
+publication. Post-publication validation fetches the published installer and
+its sums. Scheduled validation also compares the served bytes with the published
+asset named by the site's `X-Hirsel-Bootstrap-Tag` response header.
 
 `NOTICES.md` at the repository root is the distribution's notice inventory. It is
 generated, never edited: `tools/toolchain-dist/notices.py --write [--bundle DIR]`

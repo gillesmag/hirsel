@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Public read-path laws with an isolated, counted TLS release fixture."""
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -119,8 +119,15 @@ def answer(server, tls, host):
     elif framing == "oversized":
         parts.append(f"Content-Length: {3 << 30}\r\n")
     else:
-        parts.append(f"Content-Length: {len(body)}\r\n")
-    tls.sendall("".join(parts).encode() + b"\r\n" + body)
+        length = body.stat().st_size if isinstance(body, Path) else len(body)
+        parts.append(f"Content-Length: {length}\r\n")
+    tls.sendall("".join(parts).encode() + b"\r\n")
+    if isinstance(body, Path):
+        with body.open("rb") as archive:
+            while block := archive.read(1 << 20):
+                tls.sendall(block)
+    else:
+        tls.sendall(body)
     # Deliver a close_notify so a truncated HTTP body reaches the framing check.
     try:
         tls.unwrap()
@@ -232,7 +239,8 @@ def snapshot(prefix):
             return ("link", os.readlink(path))
         if path.is_dir():
             return ("dir", path.stat().st_mode)
-        return ("file", path.stat().st_mode, sha256(path.read_bytes()).hexdigest())
+        with path.open("rb") as stream:
+            return ("file", path.stat().st_mode, file_digest(stream, "sha256").hexdigest())
     return {str(path.relative_to(prefix)): entry(path) for path in prefix.rglob("*")}
 
 
