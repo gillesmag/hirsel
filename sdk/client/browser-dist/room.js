@@ -160,6 +160,31 @@ class PeerPlayout {
  * @template {Record<keyof Slots, unknown>} [Keys=Record<keyof Slots, Uint8Array>]
  * @typedef {Subscription<V, Slots, Keys> & { readonly self: PeerId | undefined; readonly full: boolean; readonly incarnation: string | undefined; readonly revision: bigint | undefined; playout(options: RoomPlayout<S>): void; sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined; peers(): ReadonlyMap<PeerId, RoomPeer<S>>; set(state: S | undefined): void; send(message: M, to?: PeerId): void; leave(): void }} LiveRoom
  */
+// A session's room send credit (RUNNER-SPEC §4 "Send credit"): the `Send` frames it may
+// write, and those it has written. Both begin again with each session.
+export class SendCredit {
+    total = 0n;
+    sent = 0n;
+    /**
+     * @param {bigint} total
+     * @returns {void}
+     */
+    raise(total) { if (total > this.total)
+        this.total = total; }
+    /**
+     * @returns {boolean}
+     */
+    take() {
+        if (this.sent >= this.total)
+            return false;
+        this.sent += 1n;
+        return true;
+    }
+    /**
+     * @returns {void}
+     */
+    reset() { this.total = this.sent = 0n; }
+}
 /**
  * @typedef {{ ready(): boolean; backlog(): number; pacing: RoomPacing; write(frame: Frame): void; clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'> }} LiveLink
  */
@@ -186,6 +211,7 @@ export class RoomMember {
     handlers;
     link;
     sub;
+    credit;
     /**
      * @type {(number) | undefined}
      */
@@ -233,12 +259,14 @@ export class RoomMember {
      * @param {RoomHandlers<unknown, unknown>} handlers
      * @param {LiveLink} link
      * @param {{readonly wireId?: number; readonly handle: number; readonly active: boolean}} sub
+     * @param {SendCredit} credit
      */
-    constructor(codec, handlers, link, sub) {
+    constructor(codec, handlers, link, sub, credit) {
         this.codec = codec;
         this.handlers = handlers;
         this.link = link;
         this.sub = sub;
+        this.credit = credit;
     }
     // Throws when a state or message does not decode; nothing is applied then.
     /**
@@ -479,7 +507,8 @@ export class RoomMember {
         const raw = this.codec.message.encode(message), max = this.codec.messageMax;
         if (raw.length > max)
             throw new RangeError(`room message is ${raw.length} bytes; the room allows ${max}`);
-        if (this.self === undefined || this.sub.wireId === undefined || !this.link.ready() || this.link.backlog() > this.link.pacing.threshold) {
+        if (this.self === undefined || this.sub.wireId === undefined || !this.link.ready()
+            || this.link.backlog() > this.link.pacing.threshold || !this.credit.take()) {
             this.handlers.onLost?.(1);
             return;
         }

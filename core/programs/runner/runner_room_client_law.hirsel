@@ -282,7 +282,7 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
     if room_law_count(other, 1u32, payload, marker, true) != Some(1u64) {
         return Error(8u64)
     }
-    wire_client.send_frame(other, Send(0u32, Some(1u32), room_law_bytes(3u64, 0x43u8)))
+    result.unwrap(wire_client.room_send(other, 0u32, Some(1u32), room_law_bytes(3u64, 0x43u8)))
     wire_client.send_frame(other, Unsubscribe(0u32))
     if !client_until(mut joined_room, mut into, one_peer(1u32), 4u64) || !saw(into, Message(2u32,
         true, b"CCC")) || !saw(into, Left(2u32)) {
@@ -366,7 +366,7 @@ fn note_peer(take p: NotePeer) waits {
     }
     wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
     if let Some(_) = room_law_you(peer) {
-        wire_client.send_frame(peer, Send(0u32, None, take message))
+        let _ = wire_client.room_send(peer, 0u32, None, take message)
     }
     let _ = channel.receive(hold)
     let _ = wire_client.close(take peer)
@@ -435,8 +435,8 @@ fn settled_alone(mut joined_room: room_client.Membership[List[Bytes], Bytes], mu
 // with a far deadline, and a peer that joins and broadcasts afterwards wakes it before the
 // deadline with the frames that carry the broadcast.
 @test
-fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] waits {
+fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true),
         5000u64) ?=> |_| 1u64
     let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
@@ -465,8 +465,8 @@ fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, 
 // The registration survives rejoin: notify on the first session, rejoin, and a peer's
 // broadcast on the new session still wakes the parked waiter.
 @test
-fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), u64] waits {
+fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    u64] waits {
     let running = fixture.start(room_law_settings(c, random, tasks, net, true),
         5000u64) ?=> |_| 1u64
     let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
@@ -492,6 +492,299 @@ fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net:
     let _ = fixture.end(take running, 5000u64)
     if !woke {
         return Error(7u64)
+    }
+    Ok(())
+}
+
+// Send credit (RUNNER-SPEC §4 "Send credit"): a sender that calls `send` as fast as it
+// returns loses none of its own messages. The watcher reads nothing during the burst. Every
+// message is then either delivered to it or counted in its `gap`, and the sender is told of
+// no drop. The small final broadcast always fits beside one maximal message in the ring.
+@test
+fn room_sender_burst_loses_nothing(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+        5000u64) ?=> |_| 1u64
+    let mut sender: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(tasks,
+        net, c, random, running)) ?=> |_| 2u64
+    let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
+    if !client_until(mut sender, mut into, one_peer(1u32), 2u64) {
+        return Error(3u64)
+    }
+    let watcher = room_law_socket(tasks, net, c, random, running, true)
+    let mut both = one_peer(1u32)
+    list.push(mut both, 2u32)
+    if room_law_you(watcher) != Some(2u32) || !client_until(mut sender, mut into, both, 3u64) {
+        return Error(4u64)
+    }
+    let burst = 4u64 * wire_defaults(0u64, std.http_origin.native_origin()).room_policy.blocks
+    let mut payload: Bytes = list.with_capacity(32764u64)
+    for _ in 0u64 .. 32764u64 {
+        list.push(mut payload, 0x51u8)
+    }
+    for _ in 0u64 .. burst {
+        room_client.send(mut sender, ToRoom(clone(payload))) ?=> |_| 5u64
+    }
+    room_client.send(mut sender, ToRoom(b"M")) ?=> |_| 6u64
+    let mut delivered = 0u64
+    let mut gap = 0u64
+    let mut marked = false
+    for _ in 0u64 .. 8u64 * burst {
+        match wire_client.next(watcher) {
+            Ok(Live(parts)) => {
+                for part in parts {
+                    gap += int.widen(part.gap)
+                    for (from, direct, message) in part.msgs {
+                        if from != 1u32 || direct {
+                            return Error(7u64)
+                        }
+                        if message == room_law_bytes(1u64, 0x4du8) {
+                            marked = true
+                        } else if message == room_law_bytes(32764u64, 0x51u8) && !marked {
+                            delivered += 1u64
+                        } else {
+                            return Error(8u64)
+                        }
+                    }
+                }
+            },
+            Ok(_) => (),
+            Error(_) => return Error(9u64),
+        }
+        if marked {
+            break
+        }
+    }
+    if !marked || delivered + gap != burst {
+        return Error(10u64)
+    }
+    // The watcher's direct reply follows everything the relay took from the sender.
+    result.unwrap(wire_client.room_send(watcher, 0u32, Some(1u32), room_law_bytes(1u64, 0x42u8)))
+    let mut replied = false
+    for _ in 0u64 .. 8u64 * burst {
+        if saw(into, Message(2u32, true, b"B")) {
+            replied = true
+            break
+        }
+        match room_client.next(mut sender, mut into) {
+            Ok(true) => (),
+            _ => break,
+        }
+    }
+    let mut dropped = false
+    for entry in into {
+        if let Dropped(_) = entry {
+            dropped = true
+        }
+    }
+    let _ = room_client.leave(take sender)
+    let _ = wire_client.close(take watcher)
+    let _ = fixture.end(take running, 5000u64)
+    if !replied {
+        return Error(11u64)
+    }
+    if dropped {
+        return Error(12u64)
+    }
+    Ok(())
+}
+
+// Joins `owner` to the room named by `arg` on its next free sub, and steps the relay.
+fn room_law_join(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomOwner,
+    relay_in: Receiver[RoomRelayIn], take named: (Bytes, u32), settings: (u32, u64, Grant)) {
+    let (peers, _, grant) = settings
+    let (take arg, message) = take named
+    let mut free = 0u64
+    while !none(owner.pens[free]) {
+        free += 1u64
+    }
+    let sub: u32 = int.narrow(free)
+    let instance = free + 1u64
+    let check = fn(raw: Bytes) -> RoomCodecCheck {
+        ValidRoomValue
+    }
+    let req = RoomRequest(key: RoomKey(entry: 0u32, arg: take arg), codec: RoomCodecs(state: check,
+        message: check), bounds: RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message))
+    let caller = store.Caller(issuer: 2u8, subject: b"member")
+    result.unwrap(room_owner_join(mut owner, sub, instance, take req, take caller))
+    let mut grants: RoomGrantSet = clone(latest.read(owner.grants))
+    grants.latest[free] = Some(RoomGrant(sub, instance, grant, member_epoch: 0u32,
+        publish_epoch: 0u32))
+    grants.seq += 1u64
+    latest.publish(owner.grants, arc.new(take grants))
+    while let Ok(take received_event) = channel.try_receive(relay_in) {
+        room_relay_event(mut relay, rounds, take received_event)
+    }
+}
+
+// Lets `owner` accept every Part the relay has for it, so its memberships can send.
+fn credit_law_settle(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: RoomOwner) {
+    loop {
+        room_desk_flush(mut relay, rounds, owner.id)
+        room_owner_drain(mut owner)
+        let Some(take filled) = room_owner_live(mut owner) else {
+            return
+        }
+        room_relay_event(mut relay, rounds, Back(owner.id, take filled))
+    }
+}
+
+// One session's rooms share one credit pool. A burst in room A spends it all. Until the
+// relay returns a block the owner announces no credit and refuses a Send in room B, so a
+// client must wait. The returned credit carries B's message, the owner never has more
+// than `blocks` messages out, and nothing is counted lost.
+@test
+fn room_credit_is_shared_across_rooms() -> Result[(), u64] {
+    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
+        policy.relay_tokens)
+    let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
+    let seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
+    let mut sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to,
+        inbox, wire_port(channel.sender(owner)), seat)
+    room_law_join(mut relay, rounds, mut sender, inbox, (b"B", MESSAGE_MAX), seat)
+    let mut receiver = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
+        round_read: latest.handle(rounds), max_message: 32768u64, live_limit: 65536u64,
+        hooks: room_hooks), RoomSession(low: 2u64, high: 0u64), wire_port(channel.sender(owner))))
+    room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", MESSAGE_MAX), seat)
+    credit_law_settle(mut relay, rounds, mut sender)
+    credit_law_settle(mut relay, rounds, mut receiver)
+    if room_owner_credit(mut sender) != Some(policy.blocks) {
+        return Error(1u64)
+    }
+    let payload = room_law_bytes(32764u64, 0x51u8)
+    for _ in 0u64 .. policy.blocks {
+        room_owner_send(mut sender, Some(0u32), None, payload) ?=> |_| 2u64
+    }
+    if room_owner_credit(mut sender) != None || list.len(sender.messages) != 0u64 {
+        return Error(3u64)
+    }
+    if room_owner_send(mut sender, Some(1u32), None, b"in B") != Error(1002u16) {
+        return Error(4u64)
+    }
+    let Ok(take first) = channel.try_receive(inbox) else {
+        return Error(5u64)
+    }
+    room_relay_round(mut relay, rounds, take first)
+    room_owner_drain(mut sender)
+    if room_owner_credit(mut sender) != Some(policy.blocks + 1u64) {
+        return Error(6u64)
+    }
+    room_owner_send(mut sender, Some(1u32), None, b"in B") ?=> |_| 7u64
+    if list.len(sender.messages) != 0u64 {
+        return Error(8u64)
+    }
+    let mut blocks_out = 0u64
+    while let Ok(take next) = channel.try_receive(inbox) {
+        if let RoomMessage(..) = next {
+            blocks_out += 1u64
+        }
+        room_relay_round(mut relay, rounds, take next)
+    }
+    if blocks_out != policy.blocks {
+        return Error(9u64)
+    }
+    room_owner_drain(mut sender)
+    if room_owner_credit(mut sender) != Some(2u64 * policy.blocks + 1u64) || list.len(
+        sender.messages) != policy.blocks {
+        return Error(10u64)
+    }
+    for i in 0u64 .. ROOMS_PER_SESSION {
+        if let Some(pen) = sender.pens[i] {
+            if pen.lost != 0u32 {
+                return Error(11u64)
+            }
+        }
+    }
+    let Some(part) = room_law_part(mut relay, rounds, mut receiver, None) else {
+        return Error(12u64)
+    }
+    if part.gap != 0u32 || list.len(part.msgs) != 1u64 || part.msgs[0u64].1 || part.msgs[0u64].2 !=
+        b"in B" {
+        return Error(13u64)
+    }
+    Ok(())
+}
+
+@test
+fn independent_room_sender_progress() -> Result[(), u64] {
+    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(4u64 *
+        policy.relay_tokens)
+    let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
+    let mut desks: List[RoomOwner] = list.with_capacity(4u64)
+    for i in 0u64 .. 4u64 {
+        let desk = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64), to, inbox,
+            wire_port(channel.sender(owner)), (4u32, 65536u64, Join))
+        list.push(mut desks, take desk)
+    }
+    for i in 0u64 .. 4u64 {
+        let Some(part) = room_law_part(mut relay, rounds, mut desks[i], None) else {
+            return Error(1u64)
+        }
+        if part.kind != Complete(Some(int.narrow(i + 1u64))) || !part.snapshot {
+            return Error(2u64)
+        }
+    }
+    // Peer 2 stops reading. Peer 1 spends its whole send credit; one more Send is refused.
+    let payload = room_law_bytes(32764u64, 0x51u8)
+    for _ in 0u64 .. policy.blocks {
+        room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) ?=> |_| 3u64
+    }
+    if room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) != Error(1002u16) {
+        return Error(13u64)
+    }
+    let mut copies = 0u64
+    let mut lost = 0u32
+    let warmup = policy.blocks + 4u64
+    for turn in 0u64 .. warmup + policy.blocks + 1u64 {
+        if turn == warmup {
+            let seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u8))
+            if copies != warmup || lost != 0u32 || seat.member.gap == 0u32 {
+                return Error(4u64)
+            }
+            // Only the flood's outstanding blocks can be ahead of this independent pair.
+            room_owner_send(mut desks[2u64], Some(0u32), Some(4u32), b"marker") ?=> |_| 5u64
+        }
+        let Ok(take received_event) = channel.try_receive(inbox) else {
+            return Error(6u64)
+        }
+        let flood_block = match received_event {
+            RoomMessage(id, _) => id == desks[0u64].id,
+            RoomPost(_, carrier) => {
+                lost += carrier.lost;
+                false
+            },
+            _ => false,
+        }
+        if list.len(desks[0u64].messages) != 0u64 {
+            return Error(7u64)
+        }
+        room_relay_round(mut relay, rounds, take received_event)
+        room_owner_drain(mut desks[0u64])
+        if flood_block {
+            copies += 1u64
+            if list.len(desks[0u64].messages) != 1u64 {
+                return Error(8u64)
+            }
+            room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) ?=> |_| 9u64
+        }
+    }
+    room_owner_drain(mut desks[3u64])
+    let Some(take filled) = room_owner_live(mut desks[3u64]) else {
+        return Error(10u64)
+    }
+    let formats: std.codec.Codec[Frame] = std.codec.of()
+    let Ok(Live(parts)) = std.codec.decode(formats, filled.data) else {
+        return Error(11u64)
+    }
+    if list.len(parts) != 1u64 || parts[0u64].gap != 0u32 || list.len(parts[0u64].msgs) != 1u64 ||
+        parts[0u64].msgs[0u64] != (3u32, true, b"marker") {
+        return Error(12u64)
     }
     Ok(())
 }
@@ -595,7 +888,8 @@ fn room_wait_reasons() -> Result[(), u64] {
             },
             _ => {
                 seated = Some(room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64,
-                    high: 0u64), to, inbox, wire_port(channel.sender(owner)), (peers, 65536u64, Join)))
+                    high: 0u64), to, inbox, wire_port(channel.sender(owner)), (peers, 65536u64,
+                    Join)))
                 if reason == PeerIds {
                     relay.rooms[0].next_peer = 4294967295u64
                 }

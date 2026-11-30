@@ -2,7 +2,7 @@ import type { DecodePayload, Occurrence } from './event.js';
 import { stageImageValue, type BatchFrame, type Sub, type Subscription, type SubscriptionCodec } from './image.js';
 import { type FindWant } from './bindings.js';
 import type { Content } from './publication.js';
-import { RoomMember, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
+import { RoomMember, SendCredit, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
 import type { Frame, Group, Part, Want } from './protocol/frame.js';
 import type { StepEffect } from './protocol/step.js';
 export declare class Subscriptions {
@@ -15,6 +15,7 @@ export declare class Subscriptions {
     private readonly instances;
     private nextHandle;
     private nextWire;
+    readonly credit: SendCredit;
     constructor(findWant: FindWant, link: LiveLink, schedule: () => void, removed: (id: number) => void);
     stage(frame: BatchFrame): {
         edits: {

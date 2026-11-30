@@ -40,6 +40,7 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
             c, Never)) else {
             fail("missing room subscription")
         }
+        event_client_send(mut w, mut out, c, SendCredit(1u64))
         let Send(0u32, None, payload) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c,
             Never)) else {
             fail("missing room message")

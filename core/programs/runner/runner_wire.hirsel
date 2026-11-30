@@ -108,6 +108,12 @@ fn wire(out: std.wsock.Outbound, x: runner.Frame, expected: Bytes) -> bool {
     }
 }
 
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
+}
+
 pub fn law_frame_vectors() -> bool {
     let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
@@ -693,6 +699,14 @@ pub fn law_frame_vectors() -> bool {
         "827e007f0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000210000000000102030405060708090a0b0c0d0e0f01000000090000000100000002000000aabb01000000090000000102000000cafe010000000a0000000b0000000c000000")) {
         return false
     }
+    // send_credit: SendCredit tag and the session total as a little-endian u64
+    let c_send_credit: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_send_credit, SendCredit(0x0102030405060708u64), b("100000000807060504030201")) {
+        return false
+    }
+    if !wire(out, SendCredit(0x0102030405060708u64), b("820c100000000807060504030201")) {
+        return false
+    }
     true
 }
 
@@ -703,10 +717,4 @@ fn test_frame_vectors() -> Result[(), ()] {
     } else {
         Error(())
     }
-}
-
-fn hex_bytes(text: Bytes) -> Bytes {
-    let mut out: Bytes = list.new()
-    assert(std.hex.decode(mut out, text))
-    out
 }

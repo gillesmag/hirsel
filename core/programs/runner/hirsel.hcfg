@@ -281,6 +281,7 @@ pkg_v1.Package(
             ("runner@1/runner/room_client_keeps_quiet_link", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/room_client_note_wakes_parked_waiter", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/room_client_note_survives_rejoin", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/room_sender_burst_loses_nothing", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/dev_identity_vectors", TestRun(grant_change: Some(ReplaceNonDir([Stdout])))),
             // L21r: the front's run holds n_e = 192 MiB beside a 36,000,000 B store and the
             // HTTP listener, relay and client tasks.

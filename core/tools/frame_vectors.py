@@ -209,6 +209,8 @@ def vectors():
                  'left: one(10u32), gap: 11u32, lost: 12u32)')
     frame('live_all_fields', f'Live(one({part_expr}))', u32(11) + seq([part]),
           'Live tag and one Part, with 16 incarnation bytes, a little-endian u64 revision and a snapshot byte after you', True)
+    frame('send_credit', f'SendCredit({HV})', pack('<IQ', 16, V),
+          'SendCredit tag and the session total as a little-endian u64', True)
     return cases
 
 

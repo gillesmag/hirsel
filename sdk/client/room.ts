@@ -132,6 +132,20 @@ export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<nu
   leave(): void;
 }
 
+// A session's room send credit (RUNNER-SPEC §4 "Send credit"): the `Send` frames it may
+// write, and those it has written. Both begin again with each session.
+export class SendCredit {
+  private total = 0n;
+  private sent = 0n;
+  raise(total: bigint): void { if (total > this.total) this.total = total; }
+  take(): boolean {
+    if (this.sent >= this.total) return false;
+    this.sent += 1n;
+    return true;
+  }
+  reset(): void { this.total = this.sent = 0n; }
+}
+
 // What a room borrows from its client's session.
 export interface LiveLink {
   ready(): boolean;
@@ -169,7 +183,8 @@ export class RoomMember {
   private timer?: unknown;
   constructor(private readonly codec: RoomCodec<unknown, unknown>,
     private readonly handlers: RoomHandlers<unknown, unknown>,
-    private readonly link: LiveLink, private readonly sub: {readonly wireId?: number; readonly handle: number; readonly active: boolean}) {}
+    private readonly link: LiveLink, private readonly sub: {readonly wireId?: number; readonly handle: number; readonly active: boolean},
+    private readonly credit: SendCredit) {}
 
   // Throws when a state or message does not decode; nothing is applied then.
   decode(part: Part): Decoded {
@@ -310,7 +325,8 @@ export class RoomMember {
     if (!this.sub.active) return;
     const raw = this.codec.message.encode(message), max = this.codec.messageMax;
     if (raw.length > max) throw new RangeError(`room message is ${raw.length} bytes; the room allows ${max}`);
-    if (this.self === undefined || this.sub.wireId === undefined || !this.link.ready() || this.link.backlog() > this.link.pacing.threshold) {
+    if (this.self === undefined || this.sub.wireId === undefined || !this.link.ready()
+      || this.link.backlog() > this.link.pacing.threshold || !this.credit.take()) {
       this.handlers.onLost?.(1); return;
     }
     this.link.write({tag: 'Send', values: [this.sub.handle, to === undefined ? {tag: 'None'} : {tag: 'Some', value: to}, raw]});

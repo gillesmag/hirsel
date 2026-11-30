@@ -11,7 +11,7 @@ import {current, type Event, type Phase} from './state.js';
 import type {Subscriptions} from './subscriptions.js';
 
 const maxU64 = 0xffffffffffffffffn;
-type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>;
+type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit'}>;
 
 export function intentBytes(intent: bigint): Uint8Array {
   const bytes = new Uint8Array(16), view = new DataView(bytes.buffer);
@@ -104,6 +104,7 @@ export class PublicationDriver {
   invalidate(): void {
     const after = this.version;
     const {handles, events} = this.subscriptions.clear();
+    this.subscriptions.credit.reset();
     this.version = undefined;
     if (handles.length) this.emit({tag: 'Gap', after, handles, events, fates: []});
   }
@@ -208,6 +209,8 @@ export class PublicationDriver {
       const incoming = this.subscriptions.receiveLive(frame.value);
       if ('code' in incoming) await this.session.incompatible(incoming.code, epoch);
       else this.emit({tag: 'Room', parts: incoming.parts}, frame);
+    } else if (frame.tag === 'SendCredit') {
+      this.subscriptions.credit.raise(frame.value);
     } else if (frame.tag === 'Ended') {
       const [id, reason] = frame.values;
       const sub = this.subscriptions.find(id);

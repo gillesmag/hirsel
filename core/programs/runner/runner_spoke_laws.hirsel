@@ -103,7 +103,7 @@ fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
     let width: u64 = int.widen(message)
     let payload = room_law_bytes(width - 4u64, 0x57u8)
     for _ in 0u64 .. 8u64 {
-        room_owner_send(mut sender, 0u32, None, payload) ?=> |_| 4u64
+        room_owner_send(mut sender, Some(0u32), None, payload) ?=> |_| 4u64
     }
     while let Ok(take received_event) = channel.try_receive(relay_in) {
         room_relay_event(mut relay, rounds, take received_event)
@@ -300,7 +300,7 @@ fn spoke_told_only_to_join() -> Result[(), u64] {
     if !room_law_quiet(mut relay, rounds, mut a) || !room_law_quiet(mut relay, rounds, mut w) {
         return Error(10u64)
     }
-    room_owner_send(mut h, 0u32, None, b"hub") ?=> |_| 11u64
+    room_owner_send(mut h, Some(0u32), None, b"hub") ?=> |_| 11u64
     room_law_pump(mut relay, rounds, inbox)
     let Some(later) = room_law_part(mut relay, rounds, mut a, None) else {
         return Error(12u64)
@@ -351,7 +351,7 @@ fn spoke_reaches_join_only() -> Result[(), u64] {
             return Error(3u64)
         }
     }
-    room_owner_send(mut a, 0u32, None, b"one") ?=> |_| 4u64
+    room_owner_send(mut a, Some(0u32), None, b"one") ?=> |_| 4u64
     room_law_pump(mut relay, rounds, inbox)
     if room_law_msg(mut relay, rounds, mut h) != Some((2u32, false, b"one")) {
         return Error(5u64)
@@ -359,24 +359,24 @@ fn spoke_reaches_join_only() -> Result[(), u64] {
     if !room_law_quiet(mut relay, rounds, mut b) || !room_law_quiet(mut relay, rounds, mut w) {
         return Error(6u64)
     }
-    room_owner_send(mut a, 0u32, Some(1u32), b"two") ?=> |_| 7u64
+    room_owner_send(mut a, Some(0u32), Some(1u32), b"two") ?=> |_| 7u64
     room_law_pump(mut relay, rounds, inbox)
     if room_law_msg(mut relay, rounds, mut h) != Some((2u32, true, b"two")) {
         return Error(8u64)
     }
-    room_owner_send(mut a, 0u32, Some(3u32), b"three") ?=> |_| 9u64
+    room_owner_send(mut a, Some(0u32), Some(3u32), b"three") ?=> |_| 9u64
     room_law_pump(mut relay, rounds, inbox)
     if !room_law_quiet(mut relay, rounds, mut b) || !room_law_quiet(mut relay, rounds, mut h) {
         return Error(10u64)
     }
-    room_owner_send(mut h, 0u32, Some(2u32), b"four") ?=> |_| 11u64
+    room_owner_send(mut h, Some(0u32), Some(2u32), b"four") ?=> |_| 11u64
     room_law_pump(mut relay, rounds, inbox)
     if room_law_msg(mut relay, rounds, mut a) != Some((1u32, true, b"four")) || !room_law_quiet(
         mut relay, rounds, mut b) {
         return Error(12u64)
     }
     // room_law_msgs answers an empty list when the Part reports a gap or a loss.
-    room_owner_send(mut h, 0u32, None, b"five") ?=> |_| 13u64
+    room_owner_send(mut h, Some(0u32), None, b"five") ?=> |_| 13u64
     room_law_pump(mut relay, rounds, inbox)
     {
         if room_law_msg(mut relay, rounds, mut a) != Some((1u32, false, b"five")) {
@@ -444,7 +444,7 @@ fn join_seat_survives_full_spokes() -> Result[(), u64] {
             return Error(5u64)
         }
     }
-    room_owner_send(mut a, 0u32, None, b"alone") ?=> |_| 6u64
+    room_owner_send(mut a, Some(0u32), None, b"alone") ?=> |_| 6u64
     room_law_pump(mut relay, rounds, inbox)
     if !room_law_quiet(mut relay, rounds, mut b) || !room_law_quiet(mut relay, rounds, mut c) {
         return Error(7u64)
@@ -482,7 +482,7 @@ fn join_seat_survives_full_spokes() -> Result[(), u64] {
             return Error(12u64)
         }
     }
-    room_owner_send(mut a, 0u32, None, b"again") ?=> |_| 13u64
+    room_owner_send(mut a, Some(0u32), None, b"again") ?=> |_| 13u64
     room_law_pump(mut relay, rounds, inbox)
     if room_law_msg(mut relay, rounds, mut back) != Some((2u32, false, b"again")) {
         return Error(14u64)

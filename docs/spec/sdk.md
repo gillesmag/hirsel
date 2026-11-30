@@ -193,8 +193,9 @@ the State and Message types the room registered. The room's live part adds:
   The SDK writes a `Set` only under a `Join` grant. Under another grant the
   value is stored and sent when a `Join` membership begins.
 - `send(message, to?)`: writes one `Send` at once, to the whole room or to
-  peer `to`. Messages are never coalesced. Before membership, or with more
-  unsent bytes than the threshold, the message is dropped and `onLost(1)` fires.
+  peer `to`. Messages are never coalesced. Each `Send` spends one of the session's
+  [send credits](../../core/programs/runner/RUNNER-SPEC.md#send-credit). Before membership, with no credit left, or
+  with more unsent bytes than the threshold, the message is not written and `onLost(1)` fires.
   Under `Spoke`, a send to the room reaches the `Join` members, and a send to
   `to` reaches it only if `to` is a `Join` member. Anything else is dropped by
   the server without `onLost`.
@@ -236,6 +237,12 @@ and `set(mut room, None)` clears it. The writer reads the newest pending value w
 takes its turn. Admission after a join or rejoin publishes the last local value.
 After `next` or `try_next`, `peers(room)` borrows the current peer ids, callers and
 optional decoded states. A `Message` event carries the sender, direct flag and message.
+`send(mut room, out)` writes one `Send` under the session's send credit. With no credit
+left it waits for the place to return one, so a sender that calls `send` as fast as it
+returns loses none of its own messages. Frames that arrive during the wait are kept in
+order for the next `next` or `try_next`. `send` returns `Closed` when the session or the
+membership ends first. The TypeScript `send` cannot wait, so it drops the message and
+reports `onLost(1)` instead.
 
 `next` waits for a frame while holding `mut room`, so a task that also publishes state or
 waits on other sources does not block in it. It registers a note instead:

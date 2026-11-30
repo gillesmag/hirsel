@@ -52,7 +52,8 @@ type RoomHooks {
     join: fn(mut RoomOwner, u32, u64, take RoomRequest, take Caller) -> Result[(), Refusal],
     sync: fn(mut RoomOwner, Option[u32], List[(u32, u64)]),
     set: fn(mut RoomOwner, u32, Option[Bytes]) -> Result[(), u16],
-    send: fn(mut RoomOwner, u32, Option[u32], Bytes) -> Result[(), u16],
+    send: fn(mut RoomOwner, Option[u32], Option[u32], Bytes) -> Result[(), u16],
+    credit: fn(mut RoomOwner) -> Option[u64],
     drain: fn(mut RoomOwner),
     ring: fn(RoomOwner, RoomBell),
     live: fn(mut RoomOwner) -> Option[Box[RoomLiveBuffer]],
@@ -66,9 +67,10 @@ fn room_hooks() -> RoomHooks {
     RoomHooks(fold: fold_room_plan, close: close_room_plan, shortage: room_shortage,
         schema: encode_room_schema, start: spawn_room_relay, open: room_owner,
         join: room_owner_join, sync: room_owner_sync, set: room_owner_set_input,
-        send: room_owner_send_input, drain: room_owner_pass, ring: room_owner_ring,
-        live: room_owner_frame, finish: room_owner_finish, reserve: reserve_room_grants,
-        stage: stage_joiner_room_grants, revoke: revoke_joiner_room_grants)
+        send: room_owner_send, credit: room_owner_credit, drain: room_owner_pass,
+        ring: room_owner_ring, live: room_owner_frame, finish: room_owner_finish,
+        reserve: reserve_room_grants, stage: stage_joiner_room_grants,
+        revoke: revoke_joiner_room_grants)
 }
 
 pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](mut r: Registry[G,

@@ -56,10 +56,17 @@ type RoomOwner: send {
     messages: List[Box[RoomMsgBlock]],
     fills: List[Box[RoomLiveBuffer]],
     marked: Option[(u64, bool)],
+    // Send credit (§4 "Message blocks"): `taken` counts the session's Send frames,
+    // `granted` is the blocks plus every finished Send, and `told` is the last
+    // `granted` the client was sent.
+    taken: u64,
+    granted: u64,
+    told: u64,
 }
 
 fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[RoomOwner,
     Capacity] {
+    let blocks = link.policy.blocks
     let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(link.policy.owner_tokens)
     let grants = latest.new(arc.new(empty_room_grants()))
     let mut free: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
@@ -86,7 +93,8 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[R
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     let _ = channel.try_send(link.relay, Desk(box.new(take desk)))
     Ok(RoomOwner(link: take link, lease: take lease, grants: take grants, inbox: take inbox, id,
-        pens: take pens, messages: take messages, fills: take fills, marked: None))
+        pens: take pens, messages: take messages, fills: take fills, marked: None, taken: 0u64,
+        granted: blocks, told: 0u64))
 }
 
 fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
@@ -241,7 +249,10 @@ fn room_owner_drain(mut owner: RoomOwner) {
                     room_owner_post(mut owner, index)
                 }
             },
-            Spent(take message) => list.push(mut owner.messages, take message),
+            Spent(take message) => {
+                list.push(mut owner.messages, take message)
+                owner.granted += 1u64
+            },
             Freed(seat) => {
                 let index: u64 = int.widen(seat.member.room_slot)
                 if let Some(take reserved) = list.set(mut owner.pens, index, None) {
@@ -345,21 +356,40 @@ fn room_owner_set(mut owner: RoomOwner, sub: u32, state: Option[Bytes]) -> Resul
     Ok(())
 }
 
-fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Bytes) -> Result[(),
-    u16] {
-    let Some(index) = room_owner_slot(owner, sub) else {
-        return Ok(())
+// Every Send takes one credit, and one sent without credit closes the session. A Send
+// that takes no block returns its credit here. The relay returns the others (Spent).
+fn room_owner_send(mut owner: RoomOwner, sub: Option[u32], to: Option[u32], message: Bytes) ->
+    Result[(), u16] {
+    if owner.taken == owner.granted {
+        return Error(1002u16)
+    }
+    owner.taken += 1u64
+    let relayed = room_owner_relay(mut owner, sub, to, message)?
+    if !relayed {
+        owner.granted += 1u64
+    }
+    Ok(())
+}
+
+// Whether the message went to the relay in a block. `sub` is None for a retired id.
+fn room_owner_relay(mut owner: RoomOwner, sub: Option[u32], to: Option[u32], message: Bytes) ->
+    Result[bool, u16] {
+    let Some(named) = sub else {
+        return Ok(false)
+    }
+    let Some(index) = room_owner_slot(owner, named) else {
+        return Error(1002u16)
     }
     if let Some(0u32) = to {
-        return Ok(())
+        return Ok(false)
     }
     let (current, adm, validation) = {
         let pen = option.unwrap(list.get(owner.pens, index))
         let Some(pending) = pen else {
-            return Ok(())
+            return Ok(false)
         }
         let Some((grant, adm)) = room_pen_grant(owner, pending, room_seated) else {
-            return Ok(())
+            return Ok(false)
         }
         if list.len(message) > int.widen(pending.bounds.message) {
             return Error(1002u16)
@@ -370,15 +400,11 @@ fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Byt
         MalformedRoomValue => return Error(1002u16),
         RoomDecodeCapacity => {
             room_count_loss(mut owner, index);
-            return Ok(())
+            return Ok(false)
         },
         ValidRoomValue => (),
     }
-    let Some(take token) = list.pop(mut owner.messages) else {
-        room_count_loss(mut owner, index)
-        return Ok(())
-    }
-    let mut block = take token
+    let mut block = option.unwrap(list.pop(mut owner.messages))
     block.instance = current.instance
     block.admission = adm
     block.member_epoch = current.member_epoch
@@ -391,7 +417,16 @@ fn room_owner_send(mut owner: RoomOwner, sub: u32, to: Option[u32], message: Byt
     list.clear(mut block.data)
     list.append(mut block.data, message)
     let _ = channel.try_send(owner.link.relay, RoomMessage(owner.id, take block))
-    Ok(())
+    Ok(true)
+}
+
+// The client's next credit, once per change, when the owner's writer is free.
+fn room_owner_credit(mut owner: RoomOwner) -> Option[u64] {
+    if owner.told == owner.granted {
+        return None
+    }
+    owner.told = owner.granted
+    Some(owner.granted)
 }
 
 // The waiter guarantee is decided here: a pen gains its membership token only
@@ -542,25 +577,33 @@ fn room_owner_set_input(mut rooms: RoomOwner, sub: u32, value: Option[Bytes]) ->
 
 fn wire_room_message[G: send](s: WireSession[G], mut work: WireWork, sub: u32, to: Option[u32],
     value: Bytes) -> Result[(), u16] {
-    if let None = sub_generation(s.subs, sub) {
-        return wire_check_room_input(s, sub)
-    }
+    // A session without a room owner holds no send credit.
     let Some(take previous) = replace(mut work.state.rooms, None) else {
         return Error(1002u16)
     }
     let mut rooms = take previous
-    let hooks = (rooms.link.hooks)()
-    let handled = (hooks.send)(mut rooms, sub, to, value)
+    let mut named = Some(sub)
+    let mut handled: Result[(), u16] = Ok(())
+    if none(sub_generation(s.subs, sub)) {
+        named = None
+        handled = wire_check_room_input(s, sub)
+    }
+    if let Ok(()) = handled {
+        let hooks = (rooms.link.hooks)()
+        handled = (hooks.send)(mut rooms, named, to, value)
+    }
     work.state.rooms = Some(take rooms)
     handled
 }
 
-fn room_owner_send_input(mut rooms: RoomOwner, sub: u32, to: Option[u32], value: Bytes) -> Result[
-    (), u16] {
-    if let None = room_owner_slot(rooms, sub) {
-        return Error(1002u16)
+fn wire_room_credit(mut work: WireWork) -> Option[Frame] {
+    if let Some(mut rooms) = work.state.rooms {
+        let hooks = (rooms.link.hooks)()
+        if let Some(total) = (hooks.credit)(mut rooms) {
+            return Some(SendCredit(total))
+        }
     }
-    room_owner_send(mut rooms, sub, to, value)
+    None
 }
 
 fn copy_configured_room_link(link: Option[RoomLink]) -> Option[RoomLink] {

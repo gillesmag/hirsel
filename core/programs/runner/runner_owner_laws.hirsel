@@ -362,8 +362,8 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
     }
     let payload = b"\x11\x00\x00\x00"
     let marker = b"\x12\x00\x00\x00"
-    wire_client.send_frame(sender, Send(0u32, None, clone(payload)))
-    wire_client.send_frame(sender, Send(0u32, None, clone(marker)))
+    result.unwrap(wire_client.room_send(sender, 0u32, None, clone(payload)))
+    result.unwrap(wire_client.room_send(sender, 0u32, None, clone(marker)))
     if room_law_count(receiver, author, payload, marker, false) != Some(1u64) {
         return Error(5u64)
     }
@@ -378,8 +378,8 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
     if promoted != 3u32 {
         return Error(8u64)
     }
-    wire_client.send_frame(waiter, Send(0u32, None, clone(payload)))
-    wire_client.send_frame(waiter, Send(0u32, None, clone(marker)))
+    result.unwrap(wire_client.room_send(waiter, 0u32, None, clone(payload)))
+    result.unwrap(wire_client.room_send(waiter, 0u32, None, clone(marker)))
     let observed = room_law_count(receiver, promoted, payload, marker, false)
     let _ = wire_client.close(take sender)
     let _ = wire_client.close(take receiver)
@@ -486,13 +486,13 @@ fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks
     }
     let msg = room_law_bytes(32764u64, 0x55u8)
     let marker = room_law_bytes(1u64, 0x66u8)
-    wire_client.send_frame(sender, Send(0u32, Some(p2), clone(msg)))
-    wire_client.send_frame(sender, Send(0u32, Some(p3), clone(msg)))
+    result.unwrap(wire_client.room_send(sender, 0u32, Some(p2), clone(msg)))
+    result.unwrap(wire_client.room_send(sender, 0u32, Some(p3), clone(msg)))
     // Peer 0 is the relay's broadcast sentinel and peer 9 is not in the room:
     // both destination sets are empty, so neither send may reach anyone.
-    wire_client.send_frame(sender, Send(0u32, Some(0u32), clone(msg)))
-    wire_client.send_frame(sender, Send(0u32, Some(9u32), clone(msg)))
-    wire_client.send_frame(sender, Send(0u32, None, clone(marker)))
+    result.unwrap(wire_client.room_send(sender, 0u32, Some(0u32), clone(msg)))
+    result.unwrap(wire_client.room_send(sender, 0u32, Some(9u32), clone(msg)))
+    result.unwrap(wire_client.room_send(sender, 0u32, None, clone(marker)))
     let recipients = (room_law_count(first, author, msg, marker, true), room_law_count(second,
         author, msg, marker, true), room_law_count(other, author, msg, marker, true))
     let _ = wire_client.close(take sender)
@@ -663,7 +663,7 @@ fn room_law_watch() -> Result[(), u64] {
         return Error(3u64)
     }
     let payload = b"room message"
-    room_owner_send(mut watcher, 0u32, Some(peer), payload) ?=> |_| 4u64
+    room_owner_send(mut watcher, Some(0u32), Some(peer), payload) ?=> |_| 4u64
     if let Ok(_) = channel.try_receive(relay_in) {
         return Error(5u64)
     }
@@ -671,7 +671,7 @@ fn room_law_watch() -> Result[(), u64] {
         list.len(snapshot.joined) != 1u64 || snapshot.joined[0u64].0 != 1u32 {
         return Error(6u64)
     }
-    room_owner_send(mut member, 0u32, None, payload) ?=> |_| 7u64
+    room_owner_send(mut member, Some(0u32), None, payload) ?=> |_| 7u64
     let Ok(take received_event) = channel.try_receive(relay_in) else {
         return Error(8u64)
     }
@@ -681,84 +681,6 @@ fn room_law_watch() -> Result[(), u64] {
     }
     if list.len(delivered.msgs) != 1u64 || delivered.msgs[0u64] != (1u32, false, payload) {
         return Error(10u64)
-    }
-    Ok(())
-}
-
-@test
-fn independent_room_sender_progress() -> Result[(), u64] {
-    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)
-    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
-    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(4u64 *
-        policy.relay_tokens)
-    let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
-    let mut desks: List[RoomOwner] = list.with_capacity(4u64)
-    for i in 0u64 .. 4u64 {
-        let desk = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64), to, inbox,
-            wire_port(channel.sender(owner)), (4u32, 65536u64, Join))
-        list.push(mut desks, take desk)
-    }
-    for i in 0u64 .. 4u64 {
-        let Some(part) = room_law_part(mut relay, rounds, mut desks[i], None) else {
-            return Error(1u64)
-        }
-        if part.kind != Complete(Some(int.narrow(i + 1u64))) || !part.snapshot {
-            return Error(2u64)
-        }
-    }
-    // Peer 2 stops reading. Peer 1 spends every block and attempts one extra Send.
-    let payload = room_law_bytes(32764u64, 0x51u8)
-    for _ in 0u64 .. policy.blocks + 1u64 {
-        room_owner_send(mut desks[0u64], 0u32, Some(2u32), payload) ?=> |_| 3u64
-    }
-    let mut copies = 0u64
-    let mut lost = 0u32
-    let warmup = policy.blocks + 4u64
-    for turn in 0u64 .. warmup + policy.blocks + 1u64 {
-        if turn == warmup {
-            let seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u8))
-            if copies != warmup - 1u64 || lost != 1u32 || seat.member.gap == 0u32 {
-                return Error(4u64)
-            }
-            // Only the flood's outstanding blocks can be ahead of this independent pair.
-            room_owner_send(mut desks[2u64], 0u32, Some(4u32), b"marker") ?=> |_| 5u64
-        }
-        let Ok(take received_event) = channel.try_receive(inbox) else {
-            return Error(6u64)
-        }
-        let flood_block = match received_event {
-            RoomMessage(id, _) => id == desks[0u64].id,
-            RoomPost(_, carrier) => {
-                lost += carrier.lost;
-                false
-            },
-            _ => false,
-        }
-        if list.len(desks[0u64].messages) != 0u64 {
-            return Error(7u64)
-        }
-        room_relay_round(mut relay, rounds, take received_event)
-        room_owner_drain(mut desks[0u64])
-        if flood_block {
-            copies += 1u64
-            if list.len(desks[0u64].messages) != 1u64 {
-                return Error(8u64)
-            }
-            room_owner_send(mut desks[0u64], 0u32, Some(2u32), payload) ?=> |_| 9u64
-        }
-    }
-    room_owner_drain(mut desks[3u64])
-    let Some(take filled) = room_owner_live(mut desks[3u64]) else {
-        return Error(10u64)
-    }
-    let formats: std.codec.Codec[Frame] = std.codec.of()
-    let Ok(Live(parts)) = std.codec.decode(formats, filled.data) else {
-        return Error(11u64)
-    }
-    if list.len(parts) != 1u64 || parts[0u64].gap != 0u32 || list.len(parts[0u64].msgs) != 1u64 ||
-        parts[0u64].msgs[0u64] != (3u32, true, b"marker") {
-        return Error(12u64)
     }
     Ok(())
 }

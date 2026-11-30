@@ -16,7 +16,7 @@ import { copyWant } from './bindings.js';
 /**
  * @import {Decoded, LiveLink, LiveRoom, RoomCodec, RoomHandlers} from './room.js'
  */
-import { RoomMember } from './room.js';
+import { RoomMember, SendCredit } from './room.js';
 /**
  * @import {Frame, Group, Part, Want} from './protocol/frame.js'
  */
@@ -42,6 +42,7 @@ export class Subscriptions {
     (new Map()));
     nextHandle = 0;
     nextWire = 0;
+    credit = new SendCredit();
     /**
      * @param {FindWant} findWant
      * @param {LiveLink} link
@@ -290,7 +291,7 @@ export class Subscriptions {
         (live)), (/**
          * @type {RoomHandlers<unknown, unknown>}
          */
-        (handlers)), this.link, sub);
+        (handlers)), this.link, sub, this.credit);
         this.rooms.set(sub, room);
         return (/**
          * @type {LiveRoom<S, M, V, Slots, Keys>}

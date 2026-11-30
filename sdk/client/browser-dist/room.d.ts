@@ -62,6 +62,13 @@ export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<nu
     send(message: M, to?: PeerId): void;
     leave(): void;
 }
+export declare class SendCredit {
+    private total;
+    private sent;
+    raise(total: bigint): void;
+    take(): boolean;
+    reset(): void;
+}
 export interface LiveLink {
     ready(): boolean;
     backlog(): number;
@@ -80,6 +87,7 @@ export declare class RoomMember {
     private readonly handlers;
     private readonly link;
     private readonly sub;
+    private readonly credit;
     self?: number;
     full: boolean;
     incarnation?: string;
@@ -96,7 +104,7 @@ export declare class RoomMember {
         readonly wireId?: number;
         readonly handle: number;
         readonly active: boolean;
-    });
+    }, credit: SendCredit);
     decode(part: Part): Decoded;
     apply(part: Part, [states, msgs]: Decoded): void;
     end(): void;

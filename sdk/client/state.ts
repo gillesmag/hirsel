@@ -1,7 +1,7 @@
 import type {Frame} from './protocol/frame.js';
 
 type Welcome = Extract<Frame, {tag: 'Welcome'}>;
-type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>;
+type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit'}>;
 type Credential = {bytes: Uint8Array; refused?: Uint8Array};
 
 interface Epoch { readonly epoch: number }
@@ -271,6 +271,7 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
             return change(phase, {tag: 'Update', frame}, {tag: 'ContinueFrame'});
           case 'Live':
           case 'Ended':
+          case 'SendCredit':
             return change(phase, {tag: 'Update', frame}, {tag: 'ContinueFrame'});
         }
       }

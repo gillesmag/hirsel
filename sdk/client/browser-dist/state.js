@@ -5,7 +5,7 @@
  * @typedef {Extract<Frame, {tag: 'Welcome'}>} Welcome
  */
 /**
- * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>} Update
+ * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit'}>} Update
  */
 /**
  * @typedef {{bytes: Uint8Array; refused?: Uint8Array}} Credential
@@ -371,6 +371,7 @@ export function transition(phase, event, ctx) {
                         return change(phase, { tag: 'Update', frame }, { tag: 'ContinueFrame' });
                     case 'Live':
                     case 'Ended':
+                    case 'SendCredit':
                         return change(phase, { tag: 'Update', frame }, { tag: 'ContinueFrame' });
                 }
             }

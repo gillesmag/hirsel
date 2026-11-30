@@ -716,7 +716,7 @@ Fleet binds this `u64` at controller open. Defaults to 6000 milliseconds. A posi
 
 ## `place.room_msg_blocks`
 
-Runner binds this `u64` at relay creation. Defaults to four message blocks per owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
+Runner binds this `u64` at relay creation. Defaults to four message blocks per owner. The count is also each session's room send window: a session may have that many `Send` frames unfinished, and the owner returns one [send credit](../core/programs/runner/RUNNER-SPEC.md#send-credit) as the relay copies each message. A larger count lets a sender burst further ahead of the relay and costs one largest message per block in every owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
 
 <a id="place-room-ring-bytes"></a>
 

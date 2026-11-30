@@ -1040,6 +1040,10 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
                 frame = Some(take credit)
                 return Ok(())
             }
+            if let Some(take credit) = wire_room_credit(mut work) {
+                frame = Some(take credit)
+                return Ok(())
+            }
             frame = wire_take_output(s, mut work)?
             return Ok(())
         },

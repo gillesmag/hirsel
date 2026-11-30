@@ -32,7 +32,7 @@ pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Ca
     List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[Done], List[
     LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
     | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32, u32)
-    | SubjectTooLong(u64, u64)
+    | SubjectTooLong(u64, u64) | SendCredit(u64)
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
@@ -200,6 +200,7 @@ fn wire_output_size(f: Frame) -> u64 {
         Credit(..) => 40u64,
         WindowRefused(..) => 20u64,
         SubjectTooLong(..) => 20u64,
+        SendCredit(_) => 12u64,
     }
 }
 

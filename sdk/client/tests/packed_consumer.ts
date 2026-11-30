@@ -355,6 +355,7 @@ const roomSocket = (): Socket => {
         if (frame.tag === 'Subscribe') {
           const [id, slot] = frame.values;
           assert.equal(slot, 2);
+          emit({tag: 'SendCredit', value: 1n});
           emit({tag: 'Batch', values: [1n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), []]}], [], []]});
         }
       }
@@ -437,6 +438,14 @@ try {
   assert.deepEqual(sent.at(-1), {tag: 'Set', values: [first, {tag: 'Some', value: codec.State2.encode({x: 4, y: 5})}]});
   room.send({tag: 'Text', value: 'hi'}, 7);
   assert.deepEqual(sent.at(-1), {tag: 'Send', values: [first, {tag: 'Some', value: 7}, codec.Message2.encode({tag: 'Text', value: 'hi'})]});
+  // The session's one send credit is spent, so the next message is not written until the server returns it.
+  room.send({tag: 'Text', value: 'no'}, 7);
+  assert.deepEqual(lost, [1, 1, 1]);
+  assert.equal(sent.at(-1)!.tag, 'Send');
+  assert.equal(sent.filter(frame => frame.tag === 'Send').length, 1);
+  await deliver({tag: 'SendCredit', value: 2n});
+  room.send({tag: 'Text', value: 'ok'}, 7);
+  assert.equal(sent.filter(frame => frame.tag === 'Send').length, 2);
   await deliver(live({sub: first, joined: [[7, caller]], states: [[7, {tag: 'Some', value: codec.State2.encode({x: 8, y: 9})}]],
     msgs: [[7, true, codec.Message2.encode({tag: 'Ping', value: 2n})]], left: [7]}));
   assert.deepEqual(heard, ['roster 5:-', '7 direct Ping 5:- 7:8,9', 'peers 5:-']);

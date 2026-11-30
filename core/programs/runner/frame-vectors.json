@@ -419,6 +419,14 @@
       "hex": "0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000210000000000102030405060708090a0b0c0d0e0f01000000090000000100000002000000aabb01000000090000000102000000cafe010000000a0000000b0000000c000000",
       "derivation": "Live tag and one Part, with 16 incarnation bytes, a little-endian u64 revision and a snapshot byte after you",
       "wire_bytes": 131
+    },
+    {
+      "name": "send_credit",
+      "type": "Frame",
+      "value": "SendCredit(0x0102030405060708u64)",
+      "hex": "100000000807060504030201",
+      "derivation": "SendCredit tag and the session total as a little-endian u64",
+      "wire_bytes": 14
     }
   ]
 }

@@ -5,8 +5,8 @@
 // One life of a room's roster: the 16 bytes the relay drew, in order.
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 
-// Gap counts missed inbound messages and Dropped counts refused outbound messages. Both
-// precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
+// Gap counts missed inbound messages. Dropped counts this member's values and messages
+// whose decode ran out of capacity at the place. Both precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
 pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
     store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(
     u32) | Full(runner.RoomFullReason) | Lost
@@ -370,7 +370,10 @@ pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> b
     true
 }
 
-// Sends one message. Closed when the session has ended; the next `next` then says Lost.
+// Sends one message under the session's send credit (RUNNER-SPEC §4 "Send credit"), so
+// the place never drops it for want of a block. With no credit left it waits for the
+// place to return one; frames that arrive meanwhile stay queued for `next` and `try_next`.
+// Closed when the session or the membership has ended; the next `next` then says Lost.
 pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S, M]) -> Result[(),
     RoomError] waits {
     let (to, take value) = match take out {
@@ -383,7 +386,7 @@ pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S,
     let Some(conn) = replace(mut room.conn, None) else {
         return Error(Closed)
     }
-    let sent = channel.send(conn.to, Send(Send(ROOM_SUB, to, take raw)))
+    let sent = wire_client.room_send(conn, ROOM_SUB, to, take raw)
     room.conn = Some(take conn)
     if let Error(_) = sent {
         return Error(Closed)

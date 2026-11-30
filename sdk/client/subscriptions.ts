@@ -4,7 +4,7 @@ import {commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionH
   type BatchFrame, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, type FindWant} from './bindings.js';
 import type {Content} from './publication.js';
-import {RoomMember, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
+import {RoomMember, SendCredit, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import type {Frame, Group, Part, Want} from './protocol/frame.js';
 import type {StepEffect} from './protocol/step.js';
 
@@ -14,6 +14,7 @@ export class Subscriptions {
   private readonly instances = new Map<number, Sub>();
   private nextHandle = 0;
   private nextWire = 0;
+  readonly credit = new SendCredit();
 
   constructor(private readonly findWant: FindWant, private readonly link: LiveLink,
     private readonly schedule: () => void, private readonly removed: (id: number) => void) {}
@@ -133,7 +134,7 @@ export class Subscriptions {
   room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
     const sub = this.add(want, args, decode);
-    const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as RoomHandlers<unknown, unknown>, this.link, sub);
+    const room = new RoomMember(live as RoomCodec<unknown, unknown>, handlers as RoomHandlers<unknown, unknown>, this.link, sub, this.credit);
     this.rooms.set(sub, room);
     return room.handle(this.reader<V, Slots, Keys>(sub)) as LiveRoom<S, M, V, Slots, Keys>;
   }

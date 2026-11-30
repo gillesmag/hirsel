@@ -33,7 +33,7 @@ import { current } from './state.js';
  */
 const maxU64 = 0xffffffffffffffffn;
 /**
- * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended'}>} Update
+ * @typedef {Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit'}>} Update
  */
 /**
  * @param {bigint} intent
@@ -177,6 +177,7 @@ export class PublicationDriver {
     invalidate() {
         const after = this.version;
         const { handles, events } = this.subscriptions.clear();
+        this.subscriptions.credit.reset();
         this.version = undefined;
         if (handles.length)
             this.emit({ tag: 'Gap', after, handles, events, fates: [] });
@@ -336,6 +337,9 @@ export class PublicationDriver {
                 await this.session.incompatible(incoming.code, epoch);
             else
                 this.emit({ tag: 'Room', parts: incoming.parts }, frame);
+        }
+        else if (frame.tag === 'SendCredit') {
+            this.subscriptions.credit.raise(frame.value);
         }
         else if (frame.tag === 'Ended') {
             const [id, reason] = frame.values;

@@ -36,7 +36,11 @@ pub type Conn {
     window: Cell[ClientWindow],
     eager: bool,
     read_pending: Cell[bool],
-    deferred: Cell[Deque[Incoming]]
+    deferred: Cell[Deque[Incoming]],
+    // Room send credit (RUNNER-SPEC §4 "Send credit"): the newest SendCredit total, and
+    // the Send frames written under it.
+    room_credit: Cell[u64],
+    room_sent: Cell[u64]
 }
 
 type Read: send {
@@ -498,7 +502,7 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
         stream: minted, reading: take reading, writing: take writing, shut: take shut,
         window: cell.new(window), eager, read_pending: cell.new(false), deferred: cell.new(
-        deque.new())))
+        deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64)))
 }
 
 // The code of the peer's Close, once the reader has seen it.
@@ -564,6 +568,36 @@ pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32,
     }
 }
 
+// One Room message under the session's send credit. With none left it waits for the place's
+// next SendCredit, keeping every other frame in wire order for next, try_next or wait. It
+// ends with Eof when the session ends or `sub` is Ended, which no credit follows.
+pub fn room_send(c: Conn, sub: u32, to: Option[u32], take message: Bytes) -> Result[(),
+    std.wsock.Error] waits {
+    while cell.get(c.room_sent) == cell.get(c.room_credit) {
+        match accept_wire(c, hear_wire(c)) {
+            Some(Gone) => return Error(Eof),
+            Some(take event) => {
+                let over = match event {
+                    Got(Ended(ended, _)) => ended == sub,
+                    _ => false,
+                }
+                cell.with(c.deferred, take event, fn(mut saved, take item) {
+                    deque.push_back(mut saved, take item)
+                })
+                if over {
+                    return Error(Eof)
+                }
+            },
+            None => (),
+        }
+    }
+    cell.set(c.room_sent, cell.get(c.room_sent) + 1u64)
+    match channel.send(c.to, Send(Send(sub, to, take message))) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Eof),
+    }
+}
+
 pub fn close(take cn: Conn) -> bool waits {
     let _ = channel.send(cn.to, Close)
     let Conn(to: _, from: _, wake: _, credit: _, caller: _, stream: _, reading: take reader_task,
@@ -613,33 +647,31 @@ fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Resu
         runner.wire_target_service(random, runner.copy_bind_grant(session_wire),
             runner.copy_call_grants(grants), head, c, tasks, config, "fixture")
     }
-    runner.serve_wire_sessions(take listener, sockets, tasks, c, post, config, 1u64, bind_term, make,
-        take allocate)
+    runner.serve_wire_sessions(take listener, sockets, tasks, c, post, config, 1u64, bind_term,
+        make, take allocate)
 }
 
-pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, c: Clock, random: Random,
-    take session_wire: Option[runner.BindGrant[G]], head: Sender[runner.HeadInput],
-    post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
-    runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64, n_session: u64) ->
-    Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+pub fn pair[G: send, H: shareable + inert + send](tasks: Tasks, n: Net, sockets: runner.WireSockets,
+    c: Clock, random: Random, take session_wire: Option[runner.BindGrant[G]], head: Sender[
+    runner.HeadInput], post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) ->
+    Result[(), runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], q: u64,
+    n_session: u64) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
-    pair_config(tasks, n, sockets, c, random, take session_wire, take no_grants, head, post, place, keys,
-        take token, config, n_session)
+    pair_config(tasks, n, sockets, c, random, take session_wire, take no_grants, head, post, place,
+        keys, take token, config, n_session)
 }
 
 // Cover retention needs one whole initial Batch of 1,954 rows. Its fixture
 // selects the frame bound explicitly, using the same listener and owner.
 pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
-    sockets: runner.WireSockets, c: Clock,
-    random: Random, take session_wire: Option[runner.BindGrant[G]], take grants: Option[
-    runner.CallGrant[G]], head: Sender[runner.HeadInput], post: runner.PublisherPost,
-    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]], keys: List[
-    Bytes], take token: Option[Bytes], config: runner.WireConfig, n_session: u64) -> Result[(Conn,
-    Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+    sockets: runner.WireSockets, c: Clock, random: Random, take session_wire: Option[
+    runner.BindGrant[G]], take grants: Option[runner.CallGrant[G]], head: Sender[runner.HeadInput],
+    post: runner.PublisherPost, place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(),
+    runner.RegisterError]], keys: List[Bytes], take token: Option[Bytes], config: runner.WireConfig,
+    n_session: u64) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let (l, address) = match host.listen(n, std.net.localhost(0u16), 16u16) {
         Ok(take listening) => take listening,
         Error(e) => return Error(Transport(Network(e)))
@@ -720,6 +752,12 @@ fn accept_wire(c: Conn, take event: Incoming) -> Option[Incoming] {
             let mut window = cell.get(c.window)
             grant(mut window, epoch, g)
             cell.set(c.window, window)
+            None
+        },
+        Got(SendCredit(total)) => {
+            if total > cell.get(c.room_credit) {
+                cell.set(c.room_credit, total)
+            }
             None
         },
         take other => Some(take other),
