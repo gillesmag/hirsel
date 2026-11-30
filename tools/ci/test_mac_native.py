@@ -46,6 +46,8 @@ else:
     assert os.environ["HIRSEL_JOBS"] == "1"
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_ARCHIVE"])
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"])
+    if case == os.environ.get("CLI_SUMMARY_CASE"):
+        print("test result: 1 passed, 0 failed, 0 timed out, 0 cached")
     passed = int(case != os.environ.get("SKIP_CASE"))
     print(f"test result: ok. {passed} passed; 0 failed; {1 - passed} ignored; "
           "0 measured; 2 filtered out; finished in 0.00s")
@@ -90,6 +92,11 @@ class NativeDriverTest(unittest.TestCase):
             self.assertTrue(mac_native.run_driver(self.binaries, self.inputs))
         self.assertIn("FAIL first (exit 0)", self.output.getvalue())
         self.assertIn("9/10 default driver tests passed (shard 1/1, inventory 10).", self.output.getvalue())
+
+    def test_cli_summary_does_not_count_as_a_libtest_summary(self):
+        with patch.dict(os.environ, CLI_SUMMARY_CASE="first"):
+            self.assertFalse(mac_native.run_driver(self.binaries, self.inputs))
+        self.assertIn("PASS first\n", self.output.getvalue())
 
     def test_case_timeout_stops_its_compiler_process_group(self):
         for case, timeout in (

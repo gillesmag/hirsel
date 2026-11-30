@@ -282,7 +282,7 @@ def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
                 status = "timeout"
         log.seek(0)
         output = log.read()
-    summary = re.findall(r"^test result: (.*)$", output, re.MULTILINE)
+    summary = re.findall(r"^test result: ((?:ok|FAILED)\. .*)$", output, re.MULTILINE)
     if status == 0 and len(summary) == 1 and re.fullmatch(
             r"ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;.*", summary[0]):
         return None
