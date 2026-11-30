@@ -329,6 +329,45 @@ final class AbiTests: XCTestCase {
         }
     }
 
+    // 2.7.10: suspension must neither lose a staged frame nor stretch a parked wait. EMB-4
+    // waits are relative monotonic, so time spent stopped counts: a 3 s waiter parked across
+    // a 6 s SIGSTOP from test.py returns TIMEOUT at once on resume, not 3 s later.
+    func testPipe10SuspendedHostKeepsFrameAndCountsTimeout() throws {
+        guard let directory = ProcessInfo.processInfo.environment["HIRSEL_SUSPEND_DIR"] else {
+            throw GateFailure("HIRSEL_SUSPEND_DIR is unset; test.py suspends this process")
+        }
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        let resumed = folder.appendingPathComponent("resumed")
+        try? FileManager.default.removeItem(at: resumed)
+        let runtime = try EmbeddedPlace.start(grants: baseGrants)
+        defer { _ = try? runtime.stop() }
+        let pipe = try dial(runtime)
+        try pipe.stageWelcome()
+        let staged = try pipe.ready(UInt32(HIRSEL_READY_RECV))
+        let results = OSAllocatedUnfairLock(initialState: Optional<(hirsel_status, UInt32)>.none)
+        let entered = DispatchSemaphore(value: 0)
+        let done = DispatchGroup()
+        DispatchQueue.global().async(group: done) {
+            entered.signal()
+            let wake = pipe.wait(UInt32(HIRSEL_READY_END), after: staged, milliseconds: 3_000)
+            results.withLock { $0 = (wake.status, wake.ready) }
+        }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(done.wait(timeout: .now() + .milliseconds(50)), .timedOut)
+        try Data("\(getpid())\n".utf8).write(to: folder.appendingPathComponent("request"), options: .atomic)
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !FileManager.default.fileExists(atPath: resumed.path) {
+            guard ContinuousClock.now < deadline else { throw GateFailure("test.py never resumed the host") }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(done.wait(timeout: .now() + 1), .success, "parked wait did not count suspended time")
+        let (status, ready) = try XCTUnwrap(results.withLock { $0 })
+        XCTAssertEqual(status, HIRSEL_TIMEOUT)
+        XCTAssertEqual(ready & UInt32(HIRSEL_READY_RECV | HIRSEL_READY_END), UInt32(HIRSEL_READY_RECV))
+        _ = try takeWelcome(pipe, count: 131_072)
+        XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+    }
+
     // 2.7.11: the caller's saved frame must survive both handle and runtime reclamation.
     func testPipe11CopiedBufferOutlivesHangupAndStop() throws {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)

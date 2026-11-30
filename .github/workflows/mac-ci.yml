@@ -217,7 +217,8 @@ jobs:
     needs: [plan, mac_driver_inputs]
     if: ${{ needs.plan.outputs.mac_driver_build_reason == '' }}
     runs-on: macos-26
-    timeout-minutes: 60
+    # The driver build alone took 58 min in run 46405104715, and the Swift client check 3 more.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:

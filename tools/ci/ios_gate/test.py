@@ -7,8 +7,11 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
+import time
 
 from tls_fixture import serve
 
@@ -68,6 +71,34 @@ def write_symbols(work):
     )
 
 
+@contextmanager
+def suspender(folder):
+    """Serve probe 10: SIGSTOP the requesting test host for 6 s, then resume it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    request, resumed = folder / "request", folder / "resumed"
+    finished = threading.Event()
+
+    def serve_requests():
+        while not finished.wait(0.02):
+            if not request.exists():
+                continue
+            pid = int(request.read_text())
+            request.unlink()
+            os.kill(pid, signal.SIGSTOP)
+            print(f"Probe 10: stopped test host {pid} for 6 s", flush=True)
+            time.sleep(6)
+            os.kill(pid, signal.SIGCONT)
+            resumed.write_text("resumed\n")
+
+    thread = threading.Thread(target=serve_requests, daemon=True)
+    thread.start()
+    try:
+        yield folder
+    finally:
+        finished.set()
+        thread.join()
+
+
 def test(work, logs, platform, destination, sanitizer=None):
     name = f"{platform}-{sanitizer}" if sanitizer else platform
     result = logs / f"{name}.xcresult"
@@ -79,8 +110,12 @@ def test(work, logs, platform, destination, sanitizer=None):
     ]
     if sanitizer is not None:
         command.extend([f"-enable{sanitizer}Sanitizer", "YES"])
-    with subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, errors="replace") as process, logfile.open("w") as stream:
+    folder = work / f"suspend-{name}"
+    # xcodebuild hands TEST_RUNNER_-prefixed variables to the test host without the prefix.
+    environment = {**os.environ, "TEST_RUNNER_HIRSEL_SUSPEND_DIR": str(folder)}
+    with suspender(folder), subprocess.Popen(
+            command, cwd=work, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace") as process, logfile.open("w") as stream:
         for line in process.stdout:
             print(line, end="", flush=True)
             stream.write(line)

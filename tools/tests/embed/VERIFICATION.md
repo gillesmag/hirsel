@@ -14,9 +14,11 @@ archives, headers and the symbol reference fixture. These are the qualification 
    tool is the independent oracle for the driver's assembly. Read the archive architecture
    with `lipo`, the export member's build record with `vtool` and `otool`, and compare the
    C ABI headers across the slices.
-2. **Check the symbol lists and two-library Swift link.** Probe 12 uses `nm -gU` to require
+2. **Check the symbol lists and two-library Swift link.** Probe 12 uses `nm --no-llvm-bc -gU` to require
    the eight EMB-4 operations and their product anchor as the complete unprefixed public
-   inventory. It also rejects obsolete ABI symbols and callback thunks. Link the EMB-6 symbol reference
+   inventory, read from the Mach-O symbol tables that ld links: Rust's compiler_builtins
+   members also embed LLVM bitcode newer than Xcode's reader. It also rejects obsolete ABI
+   symbols and callback thunks. Link the EMB-6 symbol reference
    fixture against the iOS SDK for the device and the simulator. Also compile two generated
    Swift packages with equal binding projections in release mode (`-O`) and link both
    against both lazy archives in both link orders (`A, B` and `B, A`), asserting a
@@ -65,7 +67,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
 | 7. Slow host | With a staged frame and 16 KiB of small frames behind it, reads pause, the Place sees backpressure and accounting stays bounded. | Pending |
 | 8. Close causes | Peer Close 1008, 1012 and 1013 beat EOF. Dial refusal, Place failure and decoder error each preserve their cause and code. | `testPipe08CloseCausesKeepPeerCode` covers connect refusal (4403) and a malformed Hello (protocol Close). Place-initiated 1012/1013, Place failure and decoder error are pending fixture controls. |
 | 9. Terminal progress | Hangup and stop deliver end readiness while the receive slot is full. | `testPipe09TerminalProgressAtCapacity` |
-| 10. Suspension | Suspend the process with a staged frame and parked waiter, then verify delivery and monotonic timeout behavior after resume. | Pending |
+| 10. Suspension | Suspend the process with a staged frame and parked waiter, then verify delivery and monotonic timeout behavior after resume. | `testPipe10SuspendedHostKeepsFrameAndCountsTimeout`: `test.py` stops the host for 6 s across a 3 s wait, which must return TIMEOUT within 1 s of resume with the frame still staged. Runs on macOS and the simulator; a signed device is not run. |
 | 11. Buffer lifetime | Caller-owned bytes remain readable after hangup and stop. | `testPipe11CopiedBufferOutlivesHangupAndStop` |
 | 12. Symbol inventory | Each archive has exactly the public v2 operations and anchor verified above. | `link.py` |
 | 13. Swift transport | Idle receives leave Swift cooperative workers available. Cancelling an awaiting task releases its reader. | `testPipe13IdleReadersReleaseOnCancellation` |
