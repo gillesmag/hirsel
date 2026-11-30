@@ -67,7 +67,9 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
             | Kernel::Env(_) => true,
             Kernel::Media(op) => op != HostOp::ScheduleQuicInitial,
             // `net.class` reads only its address (NET-18).
-            Kernel::Net(op) => op != HostOp::NetClass,
+            // `shared_receive` opens an empty reactor and reads only sockets
+            // added with their ReadHalf (NET-20).
+            Kernel::Net(op) => !matches!(op, HostOp::NetClass | HostOp::SharedReceive),
             // A virtual provider observes only run state the program made.
             Kernel::Provide(_)
             | Kernel::ReadOnlyDir
