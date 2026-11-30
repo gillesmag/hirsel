@@ -69,7 +69,9 @@ impl UnitCtx {
     /// Test hook: stop holding; every held arrival reaches the unit, in order.
     pub fn unhook(&mut self) {
         if let Some(held) = self.held.take() {
-            self.reached.extend(held);
+            for arrival in held {
+                self.reached.push_back(arrival);
+            }
         }
     }
 

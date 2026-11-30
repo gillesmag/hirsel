@@ -47,6 +47,7 @@ mod value;
 use crate::funding::{Funding, Payer};
 use crate::unit::atomics::AtomicPtr;
 use crate::unit::atomics::AtomicU64;
+mod reached;
 mod registrations;
 use conn::{ConnCore, Taken};
 use std::{
@@ -847,6 +848,8 @@ pub type Released = (Took, usize, TakeInfo);
 /// Storage surviving a connection cleanup or a resource finalizer.
 #[derive(Default)]
 struct UnitRetention {
+    settled: Vec<(u32, Value)>,
+    helpers: Vec<Option<Handle>>,
     rooms: Vec<Arc<ConnCore>>,
     run_lifetime: Vec<Charge>,
     fin_made: Vec<Option<Shared>>,
@@ -859,7 +862,7 @@ pub struct UnitCtx {
     funding: Option<Funding>,
     #[cfg(feature = "unit-check")]
     books: Vec<(String, Book)>,
-    reached: VecDeque<ArrivalRef>,
+    reached: reached::Queue,
     /// Pins connection slots until all their arrivals have been taken or dropped.
     connections: registrations::Connections,
     /// Test hook: arrivals published to the unit wait here until the harness
@@ -873,12 +876,10 @@ pub struct UnitCtx {
     /// A parked release was the owner's own: its take point follows.
     #[cfg(feature = "record")]
     pub released_own: bool,
-    helpers: Vec<Option<Handle>>,
     helper: Option<HelperInfo>,
     /// The ledger model reserves its own primary cell. Language tasks use Context.
     #[cfg(feature = "unit-check")]
     cell: Option<Charge>,
-    settled: Vec<(u32, Value)>,
     retained: Option<Box<UnitRetention>>,
     next_conn: u32,
     next_spawn: u32,

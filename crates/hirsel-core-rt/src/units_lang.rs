@@ -95,7 +95,7 @@ pub(crate) struct LangUnit {
     pub(crate) ctx: UnitCtx,
     pub(crate) cached_map_keys: Option<Arc<hirsel_rt_kernel::MapKeys>>,
     pub(crate) socket_registry: *mut hirsel_core_net::Sockets,
-    sends: Map<u32, *mut SendWait>,
+    sends: Option<Box<Map<u32, *mut SendWait>>>,
     charges: Option<Box<UnitCharges>>,
     /// Tasks waiting on something another unit settles: the scheduler does
     /// not call such a wait a deadlock.
@@ -123,6 +123,15 @@ pub(crate) struct LangUnit {
 }
 
 impl LangUnit {
+    fn take_send(&mut self, id: u32) -> Option<*mut SendWait> {
+        let sends = self.sends.as_mut()?;
+        let waiter = sends.remove(&id);
+        if sends.is_empty() {
+            self.sends = None;
+        }
+        waiter
+    }
+
     fn inbox_handle(&self, key: usize) -> Option<*mut InboxH> {
         Some(self.ctx.inbox_handle(key)?.cast::<InboxH>().as_ptr())
     }
@@ -153,7 +162,7 @@ impl LangUnit {
             ctx,
             cached_map_keys: None,
             socket_registry: ptr::null_mut(),
-            sends: map(),
+            sends: None,
             charges: None,
             waits: 0,
             root: ptr::null_mut(),
@@ -233,7 +242,7 @@ pub(crate) unsafe fn on_take(
                 {
                     u.ctx.drop_value(v);
                 }
-                if let Some(w) = u.sends.remove(&s) {
+                if let Some(w) = u.take_send(s) {
                     (*w).settled = Some(took);
                     Waiters::wake_all(
                         &raw mut (*w).waiters,
@@ -534,7 +543,10 @@ unsafe fn conn_send<const REC: bool>(
                 local.write(pending)
             };
             let unit = tasks::lang_unit_for(task);
-            (*unit).sends.insert(id, &raw mut (*state).frame);
+            (*unit)
+                .sends
+                .get_or_insert_with(|| Box::new(map()))
+                .insert(id, &raw mut (*state).frame);
             (*unit).waits += 1;
         }
         let unit = tasks::lang_unit_for(task);

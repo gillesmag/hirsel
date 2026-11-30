@@ -7,7 +7,7 @@ impl UnitCtx {
             funding: None,
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
-            reached: VecDeque::new(),
+            reached: Default::default(),
             connections: Default::default(),
             #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
             held: None,
@@ -15,11 +15,9 @@ impl UnitCtx {
             parking: false,
             #[cfg(feature = "record")]
             released_own: false,
-            helpers: Vec::new(),
             helper: None,
             #[cfg(feature = "unit-check")]
             cell: None,
-            settled: Vec::new(),
             retained: None,
             next_conn: 0,
             next_spawn: 0,
@@ -197,8 +195,9 @@ impl UnitCtx {
     }
 
     pub(super) fn new_helper(&mut self, charges: Option<[Charge; 2]>) -> (usize, Box<UnitCtx>) {
-        let k = self.helpers.len();
-        self.helpers.push(Some(Handle {
+        let helpers = &mut self.retention().helpers;
+        let k = helpers.len();
+        helpers.push(Some(Handle {
             charges,
             state: HState::Running,
         }));
@@ -307,7 +306,9 @@ impl UnitCtx {
         } = *unsafe { Box::from_raw(p.as_ptr()) };
         let info = h.helper.take().unwrap();
         if matches!(result, HelperResult::Ledger(_)) {
-            let hd = self.helpers[info.k].as_ref().unwrap();
+            let hd = self.retained.as_mut().unwrap().helpers[info.k]
+                .as_ref()
+                .unwrap();
             assert!(
                 matches!(hd.state, HState::Running),
                 "a helper end taken twice"
@@ -344,7 +345,7 @@ impl UnitCtx {
             rest.extend(held);
         }
         h.port.close_with(FORWARD, &mut rest);
-        for a in h.reached.drain(..) {
+        for a in h.reached.drain() {
             #[cfg(feature = "unit-check")]
             let mut a = a;
             if a.body.forwarded() {
@@ -367,7 +368,10 @@ impl UnitCtx {
         }
         match result {
             HelperResult::Ledger(value) => {
-                self.helpers[info.k].as_mut().unwrap().state = HState::Ended(value)
+                self.retained.as_mut().unwrap().helpers[info.k]
+                    .as_mut()
+                    .unwrap()
+                    .state = HState::Ended(value)
             }
             // SAFETY: end_join transfers this result with its live parent join.
             HelperResult::Join(result) => unsafe { result.deliver(info.k) },
@@ -377,7 +381,7 @@ impl UnitCtx {
     /// Join (`drop_result` false) or abandon a helper whose end was taken:
     /// releases its result slot and returns or drops the result.
     pub fn consume_helper(&mut self, k: usize, drop_result: bool) -> Option<Value> {
-        let hd = self.helpers[k].as_mut().unwrap();
+        let hd = self.retained.as_mut().unwrap().helpers[k].as_mut().unwrap();
         let HState::Ended(ret) = std::mem::replace(&mut hd.state, HState::Consumed) else {
             panic!("a helper consumed before its end was taken, or twice");
         };
@@ -552,7 +556,7 @@ impl UnitCtx {
                 (Took::Accepted(id), id as usize)
             }
             Body::Settlement(id, Settle::Closed(v)) => {
-                self.settled.push((id, v));
+                self.retention().settled.push((id, v));
                 (Took::Closed(id), id as usize)
             }
             Body::Settlement(id, Settle::Withdrawn(v)) => {
@@ -604,8 +608,9 @@ impl UnitCtx {
 
     /// The value of a waiting send settled `Closed`, back to its sender.
     pub fn closed_value(&mut self, id: u32) -> Option<Value> {
-        let i = self.settled.iter().position(|(s, _)| *s == id)?;
-        Some(self.settled.swap_remove(i).1)
+        let settled = &mut self.retained.as_mut()?.settled;
+        let i = settled.iter().position(|(s, _)| *s == id)?;
+        Some(settled.swap_remove(i).1)
     }
 
     /// End the run root: it retires with its run-lifetime storage, and
@@ -623,7 +628,7 @@ impl UnitCtx {
         if !matches!(self.port.head.load(Ordering::Acquire), DEAD | FORWARD) {
             self.port.close_with(DEAD, &mut VecDeque::new());
         }
-        self.reached.clear();
+        drop(self.reached.drain());
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
         {
             self.held = None;

@@ -160,7 +160,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit) -> bool {
                 SettlementOutcome::Closed => Took::Closed(id),
                 SettlementOutcome::Withdrawn => Took::Withdrawn(id),
             };
-            if let Some(w) = u.sends.remove(&id) {
+            if let Some(w) = u.take_send(id) {
                 // SAFETY: the waiting send pins its SendWait until settled.
                 unsafe {
                     (*w).settled = Some(took);
