@@ -20,6 +20,10 @@ def load():
     return hcfg.product(PRODUCT)
 
 
+def projected():
+    return hcfg.product_fields(hcfg.projected(PRODUCT, 'product_v1.Product')['value'])
+
+
 def llvm_engine(host):
     library = Path(host['llvm_library'])
     return Path(host.get('llvm_engine_dir', library.parent)) / library.name

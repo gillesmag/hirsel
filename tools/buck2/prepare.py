@@ -5,8 +5,9 @@ files, and the execution configuration.
     prepare.py           the remote-execution pool, or fail saying why
     prepare.py --local   every action on this host (`hirsel.execution = local`)
 
-Runs bootstrap.py, which also regenerates stale build files, then the
-remote-execution hook: the executable named by `$HIRSEL_BUCK2_REMOTE_CONFIG`, or
+Sets up the client and remote execution, then generates config projections
+and stale build files on RE before installing LLVM. The remote-execution
+hook is the executable named by `$HIRSEL_BUCK2_REMOTE_CONFIG`, or
 `~/.config/hirsel/buck2-remote-config` when that exists, called with the
 checkout's root. The hook writes the gitignored `.buckconfig.local` for a
 private pool: its endpoint, credentials and the platform properties its workers
@@ -27,6 +28,10 @@ import re
 import subprocess
 import sys
 
+import bootstrap
+import generated
+import merging
+import project_config
 import rust_environment
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,59 +78,82 @@ def configure_test_executor(root):
     return True
 
 
-def main():
-    local = ROOT / '.buckconfig.local'
-    before = local.read_bytes() if local.is_file() else None
-    status = configure()
-    if status == 0:
-        # The daemon launches executors outside the project root. The shared
-        # timeout stays in .buckconfig; only this checkout's path is local.
-        configure_test_executor(ROOT)
-        buck = ROOT / '.buck2/bin/buck2'
-        print(f'prepare: ready; Buck2 is {buck} (not on PATH), e.g. `{buck.relative_to(ROOT)} build //:hirsel-toolchain`',
-              file=sys.stderr)
-    if (local.read_bytes() if local.is_file() else None) != before:
-        subprocess.run([str(ROOT / '.buck2/bin/buck2'), 'kill'], cwd=ROOT, capture_output=True)
-    return status
-
-
-def configure():
-    arguments = sys.argv[1:]
+def main(arguments=None, *, projection_output=None):
+    arguments = sys.argv[1:] if arguments is None else arguments
     if arguments not in ([], ['--local']):
         print(__doc__, file=sys.stderr)
         return 2
+    state = ROOT / '.buck2'
     try:
-        env = rust_environment.environment(ROOT)
-    except ValueError as error:
+        with bootstrap.preparation_lock(state) as lock_fd:
+            configure(state, lock_fd, bool(arguments), projection_output)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f'prepare: {error}', file=sys.stderr)
         return 1
-    if arguments and not (env.get('HIRSEL_CONFIG_EXPORTER') or env.get('HIRSEL_CONFIG_PROJECTIONS')):
-        from bootstrap_config_exporter import bootstrap_exporter
+    if projection_output is None:
+        buck = state / 'bin/buck2'
+        print(f'prepare: ready; Buck2 is {buck} (not on PATH), e.g. `{buck.relative_to(ROOT)} build //:hirsel-toolchain`',
+              file=sys.stderr)
+    return 0
 
-        env['HIRSEL_CONFIG_EXPORTER'] = str(bootstrap_exporter())
-    subprocess.run([sys.executable, str(HERE / 'bootstrap.py')], check=True, cwd=ROOT,
-                   stdout=subprocess.DEVNULL, env=env)
+
+def configure(state, lock_fd, local_execution, projection_output):
+    env = rust_environment.environment(ROOT)
+    executable = bootstrap.prepare_client(state, lock_fd)
     local = ROOT / '.buckconfig.local'
-    if arguments:
+    before = local.read_bytes() if local.is_file() else None
+    configure_execution(local, local_execution, env)
+    configure_test_executor(ROOT)
+    prelude_replaced = bootstrap.prepare_prelude(executable, lock_fd)
+    if local.read_bytes() != before or prelude_replaced:
+        subprocess.run([executable, 'kill'], cwd=ROOT, capture_output=True)
+
+    rust_replaced = bootstrap.prepare_tool('bootstrap_rust_toolchain.py', lock_fd, env)
+    full = projection_output is None
+    destination = ROOT / project_config.PROJECTIONS if full else projection_output
+    sync = ['--if-stale'] if full and generated.stale(ROOT) else None
+    if sync is not None or local_execution:
+        bootstrap.prepare_tool('bootstrap_reindeer.py', lock_fd, env)
+    if local_execution:
+        from bootstrap_config_exporter import write_projections
+
+        write_projections(destination)
+    else:
+        import remote_prepare
+
+        remote_prepare.run(executable, env, destination=destination, sync=sync)
+    if not full:
+        return
+    env.pop('HIRSEL_CONFIG_EXPORTER', None)
+    env['HIRSEL_CONFIG_PROJECTIONS'] = str(destination)
+    llvm_replaced = bootstrap.prepare_tool('bootstrap_llvm.py', lock_fd, env)
+    if local_execution:
+        subprocess.run([sys.executable, str(HERE / 'sync.py'), '--if-stale'], check=True, cwd=ROOT,
+                       env=env, pass_fds=(lock_fd,))
+    if rust_replaced or llvm_replaced:
+        # A daemon's watcher can miss files in a replaced toolchain tree.
+        subprocess.run([executable, 'kill'], cwd=ROOT, capture_output=True)
+    merging.install(ROOT)
+
+
+def configure_execution(local, local_execution, env):
+    if local_execution:
         if not local.is_file() or local.read_text() != LOCAL_CONFIG:
             local.write_text(LOCAL_CONFIG)
         print('prepare: every action runs on this host (--local)', file=sys.stderr)
-        return 0
+        return
     hook = remote_hook()
     reason = ('no remote-execution hook ($HIRSEL_BUCK2_REMOTE_CONFIG or '
               '~/.config/hirsel/buck2-remote-config)')
     if hook:
         remote = subprocess.run([str(hook), str(ROOT)], cwd=ROOT, capture_output=True, text=True, env=env)
-        if remote.returncode == 0:
-            return 0
+        if remote.returncode == 0 and is_remote(local):
+            return
         reason = f'{hook} exited {remote.returncode}' + (f': {remote.stderr.strip()}' if remote.stderr.strip() else '')
     if is_remote(local):
         print(f'prepare: kept {local.name}; {reason}', file=sys.stderr)
-        return 0
-    print(f'prepare: no remote-execution configuration: {reason}.\n'
-          f'Install the hook, or run `{Path(sys.argv[0]).name} --local` to run every action on this host.',
-          file=sys.stderr)
-    return 1
+        return
+    raise ValueError(f'no remote-execution configuration: {reason}')
 
 
 if __name__ == '__main__':

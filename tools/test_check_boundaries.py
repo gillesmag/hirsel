@@ -20,7 +20,7 @@ def write_projections(root, packages):
     for directory, (name, sources, tests) in packages.items():
         schema = 'pkg_v1.Package'
         manifest = root / 'core/programs' / directory / 'hirsel.hcfg'
-        key = hcfg.projection_key(schema, manifest.read_bytes())
+        key = hcfg.projection_key('--auto', manifest.read_bytes())
         data = {'version': 1, 'root': schema, 'value': {
             'name': name, 'sources': sources,
             'tests': {'case': 'Some', 'fields': [{'sources': tests}]} if tests else {'case': 'None'},
@@ -61,7 +61,7 @@ class ProductionBoundaries(unittest.TestCase):
 
             hook = run_hook()
             self.assertEqual(hook.returncode, 1, hook.stderr)
-            self.assertIn('python3 tools/buck2/project_config.py --staged', hook.stderr)
+            self.assertIn('Run `python3 tools/buck2/project_config.py`.', hook.stderr)
 
             write_projections(root, {'fixture': ('fixture', [], [])})
             hook = run_hook()
@@ -73,8 +73,8 @@ class ProductionBoundaries(unittest.TestCase):
             subprocess.run(['git', 'add', 'core/programs'], cwd=root, check=True)
             hook = run_hook()
             self.assertEqual(hook.returncode, 1, hook.stderr)
-            self.assertIn('no RE config projection for these bytes', hook.stderr)
-            self.assertIn('python3 tools/buck2/project_config.py --staged', hook.stderr)
+            self.assertIn('no config projection for these bytes', hook.stderr)
+            self.assertIn('Run `python3 tools/buck2/project_config.py`.', hook.stderr)
 
     def test_manifest_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:

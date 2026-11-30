@@ -45,8 +45,11 @@ def explain_llvm_bootstrap_failure(llvm, wanted):
 
 def main():
     if command(sys.argv[1:]) in ('build', 'test'):
-        import bootstrap_llvm
         import generated
+        try:
+            import bootstrap_llvm
+        except (OSError, ValueError) as error:
+            sys.exit(f'buck2: {error}')
         problem = None
         try:
             wanted = bootstrap_llvm.identity()

@@ -7,12 +7,18 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from llvm_projection_fixture import install
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'buck2'
 sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location('bootstrap_llvm', SCRIPTS / 'bootstrap_llvm.py')
-llvm = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(llvm)
+
+
+def setUpModule():
+    install()
+    global llvm
+    llvm = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(llvm)
 
 
 class LlvmWrappers(unittest.TestCase):

@@ -128,18 +128,25 @@ def build_exporter(root, env):
                      and msg['target']['name'] == EXPORTER))
 
 
+def write_projections(destination):
+    import generated
+    import project_config
+
+    override = os.environ.get('HIRSEL_CONFIG_EXPORTER')
+    exporter = Path(override).resolve() if override else bootstrap_exporter()
+    records = project_config.emit(exporter, project_config.inputs(project_config.ROOT))
+    generated.write(destination, json.dumps(records, sort_keys=True) + '\n')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--projections', action='store_true', help='emit config data for local worktree checks')
     args = parser.parse_args()
-    exporter = bootstrap_exporter()
     if args.projections:
-        import generated
         import project_config
 
-        root = project_config.ROOT
-        output = root / '.buck2/local-config-projections.json'
-        generated.write(output, json.dumps(project_config.emit(exporter, project_config.inputs(root))) + '\n')
+        output = project_config.ROOT / project_config.PROJECTIONS
+        write_projections(output)
         print(output)
     else:
-        print(exporter)
+        print(bootstrap_exporter())

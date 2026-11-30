@@ -255,11 +255,11 @@ def hirsel_problems(root, files):
     staged = {}
     for manifest in files:
         if manifest.name == 'hirsel.hcfg':
-            registered.update(hirsel_test_sources(manifest))
+            registered.update(hirsel_test_sources(manifest, root))
         elif manifest.name == 'test.hcfg' and manifest.parent.name == 'vectors':
             # The codec scripts stage these fragments into the package manifest.
             script = manifest.parent.parent / 'test-vectors.sh'
-            staged.update((path, script) for path in hirsel_test_sources(manifest))
+            staged.update((path, script) for path in hirsel_test_sources(manifest, root))
     for path in files:
         if path.suffix != '.hirsel' or path in registered or path.is_relative_to(root / 'core/front/cases'):
             continue
@@ -276,8 +276,8 @@ def hirsel_problems(root, files):
         yield f'{path.relative_to(root)} (@test outside [tests.sources])'
 
 
-def hirsel_test_sources(manifest):
-    data = hcfg.project(manifest)
+def hirsel_test_sources(manifest, root):
+    data = hcfg.projected(manifest, projections=hcfg.projection_path(root))
     value = data['value']
     if data['root'] == 'pkg_v1.VectorTests':
         tests = value['tests']
@@ -378,7 +378,11 @@ def problems(root):
 
 
 def check(root):
-    missing = problems(root)
+    try:
+        missing = problems(root)
+    except hcfg.ProjectionUnavailable as error:
+        print(f'runner-completeness: {error}', file=sys.stderr)
+        return False
     for problem in missing:
         print(f'runner-completeness: {problem}')
     return not missing

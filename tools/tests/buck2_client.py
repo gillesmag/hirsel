@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """The installed Buck entry point refuses stale inventories before invoking the pinned Buck client."""
-import argparse
-from contextlib import redirect_stdout
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / 'buck2'
 sys.path.insert(0, str(SCRIPTS))
 import bootstrap
 import generated
+from llvm_projection_fixture import install as setUpModule
 
 
 class BuckClient(unittest.TestCase):
@@ -46,8 +44,8 @@ class BuckClient(unittest.TestCase):
             file = state / 'bin' / name
             file.write_text(binary)
             file.chmod(0o755)
-        with patch.object(bootstrap, 'ROOT', self.root), patch.object(bootstrap, 'PIN', pin), redirect_stdout(io.StringIO()):
-            bootstrap.prepare_client(argparse.Namespace(client_only=True), state, -1)
+        with patch.object(bootstrap, 'ROOT', self.root), patch.object(bootstrap, 'PIN', pin):
+            bootstrap.prepare_client(state, -1)
         self.client = state / 'bin/buck2'
         self.called = state / 'bin/called'
         (self.root / 'source').mkdir()

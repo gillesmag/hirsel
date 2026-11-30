@@ -118,9 +118,10 @@ def members(compiler):
     return hcfg.read(WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace", compiler)["members"]
 
 
-def lock_packages(compiler):
+def lock_packages():
     """Workspace members and checked fixture projections."""
-    listed = set(members(compiler))
+    workspace = hcfg.projected(WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
+    listed = set(workspace["members"])
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "core/programs/**/hirsel.laws",
          "core/programs/**/vectors/test.hcfg"], cwd=ROOT, text=True)
@@ -544,7 +545,7 @@ def main():
         if args.mode == "s4":
             collect_s4(args.compiler, args.logs, compiler_scratch)
             return 0
-        selected = lock_packages(args.compiler) if args.mode == "check" else members(args.compiler)
+        selected = lock_packages() if args.mode == "check" else members(args.compiler)
         if args.packages is not None:
             requested = set(args.packages)
             unknown = sorted(requested.difference(selected))

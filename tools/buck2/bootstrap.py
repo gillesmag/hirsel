@@ -8,10 +8,7 @@ so the guard can only run the pinned release. The prelude at
 prelude_overlay.py's checksum-pinned patches. The Rust toolchain, the LLVM tree and
 Reindeer come from their own bootstrap scripts. Pinned inputs come from the
 shared store in bootstrap_store.py when it is usable, and are otherwise
-downloaded into this checkout alone. Then sync.py generates the gitignored
-build files when the tree changed since it last did (generated.py), and the
-clone's `hirsel` merge driver is installed (merging.py). Prints the client's
-path.
+downloaded into this checkout alone. Use prepare.py to set up the checkout.
 """
 import argparse
 from contextlib import contextmanager
@@ -28,13 +25,11 @@ import tempfile
 import urllib.request
 
 import bootstrap_store
-import merging
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS = json.loads(Path(__file__).with_name('pins.json').read_text())
 PIN = PINS['buck2']
 OVERLAY = ROOT / 'tools/buck2/prelude_overlay.py'
-TOOLS = ('bootstrap_rust_toolchain.py', 'bootstrap_llvm.py', 'bootstrap_reindeer.py')
 
 
 def digest(path):
@@ -79,22 +74,15 @@ def prepare_prelude(executable, lock_fd):
     return True
 
 
-def prepare_tools(executable, lock_fd):
-    replaced = prepare_prelude(executable, lock_fd)
-    for name in TOOLS:
-        script = [sys.executable, str(ROOT / 'tools/buck2' / name)]
-        if subprocess.run(script + ['--check'], cwd=ROOT, capture_output=True).returncode != 0:
-            subprocess.run(script, check=True, cwd=ROOT, stdout=subprocess.DEVNULL, pass_fds=(lock_fd,))
-            replaced = True
-    if replaced:
-        # A running daemon's file watcher can miss a replaced tree's new files.
-        subprocess.run([str(executable), 'kill'], cwd=ROOT, capture_output=True)
-    subprocess.run([sys.executable, str(ROOT / 'tools/buck2/sync.py'), '--if-stale'], check=True, cwd=ROOT,
-                   stdout=subprocess.DEVNULL, pass_fds=(lock_fd,))
-    merging.install(ROOT)
+def prepare_tool(name, lock_fd, env):
+    script = [sys.executable, str(ROOT / 'tools/buck2' / name)]
+    if subprocess.run(script + ['--check'], cwd=ROOT, env=env, capture_output=True).returncode == 0:
+        return False
+    subprocess.run(script, check=True, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, pass_fds=(lock_fd,))
+    return True
 
 
-def prepare_client(args, state, lock_fd):
+def prepare_client(state, lock_fd):
     destination = state / 'bin'
     if destination.is_symlink():
         raise SystemExit('Refusing a symlinked executable directory')
@@ -132,9 +120,7 @@ def prepare_client(args, state, lock_fd):
     pending.unlink(missing_ok=True)
     pending.symlink_to('../../tools/buck2/client.py')
     os.replace(pending, wrapper)
-    if not args.client_only:
-        prepare_tools(executable, lock_fd)
-    print(wrapper)
+    return executable
 
 
 def main():
@@ -148,9 +134,14 @@ def main():
         raise SystemExit(bootstrap_store.prune(args.unused_for))
     if args.verify_store:
         raise SystemExit(bootstrap_store.verify())
+    if not args.client_only:
+        import prepare
+
+        raise SystemExit(prepare.main([]))
     state = ROOT / '.buck2'
     with preparation_lock(state) as lock_fd:
-        prepare_client(args, state, lock_fd)
+        prepare_client(state, lock_fd)
+    print(state / 'bin/buck2')
 
 
 if __name__ == '__main__':

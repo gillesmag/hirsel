@@ -163,8 +163,8 @@ jobs:
           export "$deployment_env=$floor"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
-            python3 tools/buck2/bootstrap_llvm.py
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           clang=$(xcrun --sdk macosx --find clang)
           printf '#!/bin/bash\nexec %q -isysroot %q "$@"\n' "$clang" "$sdk" > "$RUNNER_TEMP/fixture-cc"
@@ -237,8 +237,8 @@ jobs:
           export "$deployment_env=$floor"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
-            python3 tools/buck2/bootstrap_llvm.py
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
           LLVM_SYS_231_PREFIX="$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files" \
@@ -286,8 +286,8 @@ jobs:
           echo "$deployment_env=$floor" >> "$GITHUB_ENV"
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
-            python3 tools/buck2/bootstrap_llvm.py
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          python3 tools/buck2/bootstrap_llvm.py
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > "$LLVM_SYS_231_PREFIX/bin/clang.cfg"
           ln -sf "$LLVM_SYS_231_PREFIX/bin/ld.lld" "$RUNNER_TEMP/driver-inputs/kit/ld.lld"
@@ -338,8 +338,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
-            python3 tools/buck2/bootstrap_llvm.py
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           # The compiler and harness left their Cargo profile directory, so they
@@ -394,8 +394,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)" \
-            python3 tools/buck2/bootstrap_llvm.py
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          python3 tools/buck2/bootstrap_llvm.py
           mkdir "$RUNNER_TEMP/driver-binaries"
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           sdk=$(xcrun --sdk macosx --show-sdk-path)

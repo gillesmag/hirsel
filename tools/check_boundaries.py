@@ -78,7 +78,7 @@ def violations(root, staged=False):
     source_paths = set()
     for path, data in sorted(package_manifests(root, staged).items()):
         manifest = hcfg.projected(path, 'pkg_v1.Package', projections=projections,
-                                  input_bytes=data, staged=staged)['value']
+                                  input_bytes=data)['value']
         package = manifest['name']
         sources = dict(manifest['sources'])
         test_sources = dict((hcfg.option(manifest['tests']) or {}).get('sources', []))

@@ -179,26 +179,30 @@ def law_lock_input_index(packages):
     return inputs
 
 
-def law_lock_members(compiler=None):
-    listed = set(hcfg.read(ROOT / PROGRAM_ROOT / 'hirsel.hcfg', 'pkg_v1.Workspace', compiler)['members'])
+def config_projection(path, schema='--auto'):
+    return hcfg.projected(ROOT / path, schema, projections=hcfg.projection_path(ROOT))
+
+
+def law_lock_members():
+    listed = set(config_projection(Path(PROGRAM_ROOT) / 'hirsel.hcfg', 'pkg_v1.Workspace')['value']['members'])
     tracked = git_output('ls-files', '-z', '--', 'core/programs/**/vectors/test.hcfg')
     listed.update(Path(path).parent.relative_to(PROGRAM_ROOT).as_posix()
                   for path in tracked.split('\0') if path)
     return sorted(listed)
 
 
-def law_lock_index(compiler=None):
+def law_lock_index():
     """Direct file owners and reverse-resolvable dependency edges for every lock."""
-    members = law_lock_members(compiler)
+    members = law_lock_members()
     member_set = set(members)
     packages = {}
     for member in members:
         if member.endswith('/vectors'):
             parent = posixpath.dirname(member)
-            base = hcfg.package(ROOT / PROGRAM_ROOT / parent, compiler)
+            base = hcfg.package_fields(config_projection(program_path(parent, 'hirsel.hcfg'), 'pkg_v1.Package')['value'])
             inputs = package_law_inputs(parent, base, include_tests=False, lock_member=member)
             vector_manifest = program_path(member, 'test.hcfg')
-            fragment = hcfg.read(ROOT / vector_manifest, 'pkg_v1.VectorTests', compiler)
+            fragment = config_projection(vector_manifest, 'pkg_v1.VectorTests')['value']
             inputs.add(vector_manifest)
             for source, _module in fragment['tests']['sources']:
                 inputs.add((Path(PROGRAM_ROOT) / member / source).as_posix())
@@ -207,7 +211,7 @@ def law_lock_index(compiler=None):
                             + dependency_rows(fragment['dependencies']))
             edges = path_dependencies(parent, dependencies, member_set)
         else:
-            manifest = hcfg.package(ROOT / PROGRAM_ROOT / member, compiler)
+            manifest = hcfg.package_fields(config_projection(program_path(member, 'hirsel.hcfg'), 'pkg_v1.Package')['value'])
             inputs = package_law_inputs(member, manifest)
             edges = path_dependencies(member, manifest['dependencies'], member_set)
         packages[member] = {'inputs': frozenset(inputs), 'dependencies': frozenset(edges)}
@@ -286,7 +290,7 @@ def select_law_lock_packages(paths, index):
     return affected, 'affected' if affected else 'no law-lock inputs changed'
 
 
-def law_lock_plan(changed_only, compiler=None):
+def law_lock_plan(changed_only):
     """Selected packages, their selection reason, and the workspace package count.
 
     A None selection means the full workspace. Failure to determine the input set
@@ -296,7 +300,9 @@ def law_lock_plan(changed_only, compiler=None):
         reason = '--full-tree' if '--full-tree' in sys.argv[1:] else 'not a merge-base check'
         return None, reason, None
     try:
-        index = law_lock_index(compiler)
+        index = law_lock_index()
+    except hcfg.ProjectionUnavailable:
+        raise
     except Exception as error:
         return None, f'lock input set unavailable: {error}', None
     selected, reason = select_law_lock_packages(changed_paths(), index)
@@ -337,7 +343,7 @@ def declared_foreign_sources():
     """Every source file its package manifest declares as a foreign module."""
     foreign = set()
     for manifest in manifest_paths():
-        projection = hcfg.project(ROOT / manifest)
+        projection = config_projection(manifest)
         document = projection['value']
         if projection['root'] == 'pkg_v1.Workspace':
             document = hcfg.option(document['root_package'])
@@ -433,7 +439,7 @@ def check_compiler_metadata(changed_only=False, deadline=float('inf')):
         cwd=ROOT)
     if recipes.returncode:
         return recipes.returncode, 'no laws', None
-    plan = law_lock_plan(changed_only, compiler)
+    plan = law_lock_plan(changed_only)
     selected = plan[0]
     print_law_lock_plan(plan)
     if selected is not None and not selected:
@@ -594,6 +600,9 @@ def run(argv, deadline):
         return status or check_cases(changed_cases()), laws, unchecked
     except subprocess.CalledProcessError as error:
         return error.returncode, laws, None
+    except hcfg.ProjectionUnavailable as error:
+        print(f'fmt: {error}', file=sys.stderr)
+        return 1, laws, None
 
 
 if __name__ == '__main__':

@@ -49,7 +49,7 @@ DEFAULT_OUTPUT = pathlib.Path(__file__).with_name("toolchains") / "llvm-files"
 RECEIPT = ".hirsel-llvm.json"
 LAYOUT = 10
 DARWIN = sys.platform == "darwin"
-HOSTS = product.load()["hosts"]
+HOSTS = product.projected()["hosts"]
 LINUX = HOSTS["x86_64-unknown-linux-gnu"]
 MACOS = HOSTS["aarch64-apple-darwin"]
 LINUX_ENGINE = product.llvm_engine(LINUX).as_posix()

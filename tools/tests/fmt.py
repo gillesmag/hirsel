@@ -96,7 +96,7 @@ sys.exit(index.read_text() != 'current')
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
                                check_spec_narration=lambda root, *, blocking: True,
-                               law_lock_plan=lambda changed_only, compiler=None: (set(), 'no law-lock inputs changed', 0),
+                               law_lock_plan=lambda changed_only: (set(), 'no law-lock inputs changed', 0),
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
         for active in [patch.multiple(fmt, **self.preflights),
                        patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]:
@@ -354,7 +354,7 @@ sys.exit(1)
 
     def test_modified_foreign_source_is_checked_in_signature_mode(self):
         path = 'core/programs/ffi_laws/native.hirsel'
-        self.write('core/programs/ffi_laws/hirsel.hcfg', '''pkg_v1.Package(
+        manifest = self.write('core/programs/ffi_laws/hirsel.hcfg', '''pkg_v1.Package(
     name: "hirsel.ai/ffi_laws",
     version: "1.0.0",
     charge: ChargeV1,
@@ -363,6 +363,14 @@ sys.exit(1)
     foreign: Some([("native", Native(symbols: "hfl_", archives: []))]),
 )
 ''')
+        projection = {'version': 1, 'root': 'pkg_v1.Package', 'value': {
+            'sources': [('native.hirsel', 'native')],
+            'foreign': {'case': 'Some', 'fields': [[('native', {})]]},
+        }}
+        key = fmt.hcfg.projection_key('--auto', manifest.read_bytes())
+        self.write(fmt.hcfg.PROJECTIONS, json.dumps({
+            key: {'status': 0, 'stdout': json.dumps(projection), 'stderr': ''},
+        }))
         self.write(path, 'pub  fn  f(x:u64)->u64\n')
         status, output = self.run_fmt_result('--check')
         self.assertEqual(status, 1)

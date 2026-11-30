@@ -50,20 +50,34 @@ class FreshWorktree(unittest.TestCase):
             self.buck2('kill')
             self.buck2('--isolation-dir', 'buck2-bootstrap', 'kill')
 
-    def script(self, name, *arguments):
+    def script(self, name, *arguments, env=None):
         result = subprocess.run([sys.executable, str(self.tree / 'tools/buck2' / name), *arguments], cwd=self.tree,
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, env=env)
+        return result
+
+    def must_run(self, name, *arguments, env=None):
+        result = self.script(name, *arguments, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_bootstrap_makes_a_fresh_tree_build_and_the_wrapper_refuses_missing_inputs(self):
+    def test_prepare_makes_a_fresh_tree_build_and_the_wrapper_refuses_missing_inputs(self):
         self.assertFalse(any((self.tree / path).exists() for path in generated.BUILD_INPUTS))
         # A daemon started before prepare.py writes `.buckconfig.local` (a query
         # run first) must not keep a remote-execution client with no engine.
-        self.script('bootstrap.py')
-        self.assertEqual(self.buck2('uquery', TARGET).returncode, 0)
-        self.script('prepare.py')
+        self.must_run('bootstrap.py', '--client-only')
+        self.buck2('uquery', TARGET)
+        projections = self.tree / '.buck2/config-projections.json'
+        self.assertFalse(projections.exists())
+        exporter = Path(self.temp.name) / 'exporter'
+        started = exporter.with_suffix('.started')
+        exporter.write_text('#!/bin/sh\ntouch "$0.started"\nexit 97\n')
+        exporter.chmod(0o755)
+        env = dict(os.environ, HIRSEL_CONFIG_EXPORTER=str(exporter))
+        env.pop('HIRSEL_CONFIG_PROJECTIONS', None)
+        self.must_run('prepare.py', env=env)
+        self.assertFalse(started.exists())
+        self.assertTrue(projections.is_file())
         self.assertTrue(generated.current(self.tree))
-        built = self.buck2('build', '-j4', '--materializations', 'none', TARGET)
+        built = self.buck2('build', '--remote-only', '-j4', '--materializations', 'none', TARGET)
         self.assertEqual(built.returncode, 0, built.stderr[-4000:])
         self.assertEqual(subprocess.run(['git', 'status', '--porcelain'], cwd=self.tree, capture_output=True,
                                         text=True, check=True).stdout, '')
@@ -73,7 +87,7 @@ class FreshWorktree(unittest.TestCase):
         self.assertEqual(stale.returncode, 1)
         self.assertEqual(stale.stderr.strip(),
                          'buck2: generated inputs are stale; run python3 tools/buck2/sync.py --if-stale')
-        self.script('sync.py', '--if-stale')
+        self.must_run('sync.py', '--if-stale')
         self.assertEqual(self.buck2('uquery', TARGET).returncode, 0)
 
 if __name__ == '__main__':

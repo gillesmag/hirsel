@@ -13,6 +13,10 @@ PROJECTIONS = Path('.buck2/config-projections.json')
 PROJECT = 'python3 tools/buck2/project_config.py'
 
 
+class ProjectionUnavailable(ValueError):
+    pass
+
+
 def projection_path(root=ROOT):
     return Path(os.environ.get('HIRSEL_CONFIG_PROJECTIONS', root / PROJECTIONS))
 
@@ -32,12 +36,11 @@ def validate(path, root, data):
     return data
 
 
-def projected(path, root='--auto', *, projections=None, input_bytes=None, staged=False):
+def projected(path, root='--auto', *, projections=None, input_bytes=None):
     """Read an RE projection for the exact input bytes, without executing any tool."""
     if projections is None:
         projections = projection_path()
     source = Path(path).read_bytes() if input_bytes is None else input_bytes
-    command = f'{PROJECT} --staged' if staged else PROJECT
     try:
         stat = projections.stat()
         records = load_records(projections, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
@@ -45,9 +48,10 @@ def projected(path, root='--auto', *, projections=None, input_bytes=None, staged
         if record is None and root != '--auto':
             record = records.get(projection_key('--auto', source))
     except (OSError, ValueError, AttributeError) as error:
-        raise ValueError(f'{path}: cannot read RE config projections in {projections}. Run `{command}`.') from error
+        raise ProjectionUnavailable(
+            f'{path}: cannot read config projections in {projections}. Run `{PROJECT}`.') from error
     if record is None:
-        raise ValueError(f'{path}: no RE config projection for these bytes. Run `{command}`.')
+        raise ProjectionUnavailable(f'{path}: no config projection for these bytes. Run `{PROJECT}`.')
     if record['status']:
         raise ValueError(f'{path}: config export failed on RE: {record["stderr"].strip()}')
     return validate(path, root, json.loads(record['stdout']))
@@ -72,7 +76,10 @@ def option(value):
 
 
 def product(path, compiler=None):
-    data = read(path, 'product_v1.Product', compiler)
+    return product_fields(read(path, 'product_v1.Product', compiler))
+
+
+def product_fields(data):
     for field in ('hosts', 'runtime_targets', 'runtime_slots', 'helpers'):
         data[field] = dict(data[field])
     for group, field in [('hosts', 'llvm_engine_dir'), ('runtime_targets', 'slots'),
@@ -91,7 +98,10 @@ def workspace(directory, members):
 
 def package(directory, compiler=None):
     """Index the checked fields used when assembling compiler inputs."""
-    data = read(directory / 'hirsel.hcfg', 'pkg_v1.Package', compiler)
+    return package_fields(read(directory / 'hirsel.hcfg', 'pkg_v1.Package', compiler))
+
+
+def package_fields(data):
     data['sources'] = dict(data['sources'])
     data['dependencies'] = {alias: dep['fields'] for alias, dep in data['dependencies']}
     tests = option(data['tests']) or {}

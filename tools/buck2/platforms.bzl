@@ -27,9 +27,7 @@ property, so it is not part of an action key.
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS", "POOL_BUDGETS", "SPECIAL_REQUESTS")
 load(":test_sizes.bzl", "TEST_REQUESTS", "TEST_GUARD_LIMITS")
 
-PRIORITY = int(read_root_config("hirsel", "priority", "50"))
-if PRIORITY < 0 or PRIORITY > 99:
-    fail("hirsel.priority must be from 0 to 99")
+load(":pool_execution.bzl", "PRIORITY", "pool_properties")
 
 # A pool test binary's request, `[cpu, memory_kb, cpu_class]`, is measured
 # from the workers' usage logs (TEST_REQUESTS, test_sizes_from_usage.py): one
@@ -135,27 +133,6 @@ LOCAL = read_root_config("hirsel", "execution", "remote") == "local"
 
 def budget_constraint(name):
     return "root//tools/buck2:" + name
-
-# The pool's own platform properties, `key=value` pairs separated by commas, from
-# the gitignored `.buckconfig.local` (tools/buck2/prepare.py).
-REMOTE_PROPERTIES = read_root_config("hirsel", "remote_properties", "")
-
-def pool_properties(cpu, memory_kb, cpu_class = ""):
-    properties = {
-        "cpu_count": str(cpu),
-        "memory_kb": str(memory_kb),
-        "cpu_arch": "x86_64",
-        "OSFamily": "linux",
-    }
-    for pair in REMOTE_PROPERTIES.split(","):
-        if pair.strip():
-            key, sep, value = pair.partition("=")
-            if not sep:
-                fail("hirsel.remote_properties must be key=value pairs: " + REMOTE_PROPERTIES)
-            properties[key.strip()] = value.strip()
-    if cpu_class:
-        properties["cpu_class"] = cpu_class
-    return properties
 
 def _platforms(ctx):
     base = {

@@ -239,6 +239,7 @@ jobs:
           fi
           cargo fetch --locked
           export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
           mkdir -p "$RUNNER_TEMP/darwin-xdg/hirsel/llvm-source"
           XDG_CACHE_HOME="$RUNNER_TEMP/darwin-xdg" \
             tools/toolchain-dist/build --host "$TARGET" \

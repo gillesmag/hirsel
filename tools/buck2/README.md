@@ -13,7 +13,7 @@ No lane commits a generated file, so no rebase can conflict on one
 - **Build inputs are gitignored and generated on demand.** `sync.py` writes the
   root and `third-party/` `BUCK`, `third-party/Cargo.{toml,lock}` and `lib.rs`,
   `exec_sizes.bzl`, `test_sizes.bzl`, `workspace-metadata.json` and
-  `tools/native-toolchain/pins.bzl`. `bootstrap.py` runs `sync.py --if-stale`.
+  `tools/native-toolchain/pins.bzl`. `prepare.py` generates stale inputs on RE.
   Generation has two parts, third-party dependencies
   (Cargo metadata, then Reindeer) and the first-party inventory (Cargo
   metadata, then source inspection), and a stamp in `.buck2/` records each
@@ -36,7 +36,7 @@ No lane commits a generated file, so no rebase can conflict on one
 ## Setup per checkout or worktree
 
 ```sh
-python3 tools/buck2/prepare.py        # bootstrap.py, then the remote-execution hook
+python3 tools/buck2/prepare.py        # pinned client, then projections and build files on RE
 python3 tools/buck2/prepare.py --local  # or: no pool, every action on this host
 ```
 
@@ -44,8 +44,11 @@ python3 tools/buck2/prepare.py --local  # or: no pool, every action on this host
 
 A new worktree needs `prepare.py`: unlike `sync.py`, it installs the pinned
 client, prelude, Rust, LLVM (including the hermetic C++ headers) and Reindeer,
-and configures execution. The wrapper also refuses a missing or stale LLVM
-receipt or required file with that command; it does not bootstrap automatically.
+and configures execution. On RE, the preparation action uses the pinned Rust
+toolchain and locked crate archives. If the Cargo registry is missing those
+inputs, run `cargo fetch --locked` once. Preparation writes the projections
+before installing LLVM. The wrapper directs you to preparation when the LLVM
+receipt or a required file is missing or stale.
 
 A pool's endpoint and credentials never enter the repository. `prepare.py`
 runs an optional hook, the executable named by `$HIRSEL_BUCK2_REMOTE_CONFIG`
@@ -69,13 +72,10 @@ result could not be uploaded (`allow_cache_uploads`) anyway.
 
 ## Formatting before a commit
 
-On an RE-prepared checkout, run `python3 tools/buck2/project_config.py` to
-refresh the worktree config projections. If the pre-commit hook needs a
-projection for a staged package manifest, run
-`python3 tools/buck2/project_config.py --staged`. The hook looks up the exact
-manifest bytes in the Git index. Both commands write
-`.buck2/config-projections.json` by default. For projections from an RE
-preparation job, set `HIRSEL_CONFIG_PROJECTIONS` to the JSON file it returned.
+`prepare.py` writes `.buck2/config-projections.json`. The formatter uses
+worktree manifest bytes and the hook uses the exact bytes in the Git index.
+Run `python3 tools/buck2/project_config.py` to refresh both after a manifest
+edit. The refresh command can run before the build graph has been generated.
 
 `python3 tools/buck2/fmt.py` formats Rust with the pinned rustfmt. `--check`
 checks changed first-party Rust files, and `--check --full-tree` checks every

@@ -49,7 +49,6 @@ import tomllib
 
 from action_sizes_from_log import CALIBRATED_CPUS, CPU_CLASSES, MAX_CPUS, compile_cpus
 import apple_records
-from bootstrap_llvm import parse_lock
 import generated
 from generated import write
 import prepare
@@ -66,6 +65,9 @@ from test_sizes_from_usage import requests_bzl
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/native-toolchain"))
+from llvm_lock import parse_lock
+
 HERE = ROOT / "tools/buck2"
 THIRD_PARTY = ROOT / "third-party"
 REINDEER = HERE / "bin/reindeer"
@@ -977,10 +979,13 @@ def main() -> int:
     parser.add_argument("--strict-production-features", action="store_true",
                         help="fail on every production test feature, including the explicitly recorded baseline leaks")
     args = parser.parse_args()
+    if prepare.is_remote(ROOT / ".buckconfig.local"):
+        from remote_prepare import sync
+        return sync(args, sys.argv[1:])
     apple_records.sync(ROOT, args.check)
     prepare.configure_test_executor(ROOT)
     if not REINDEER.is_file():
-        raise SystemExit("run tools/buck2/bootstrap.py first (Reindeer is missing)")
+        raise SystemExit("Reindeer is missing. Run `python3 tools/buck2/prepare.py`.")
     parts = generated.stale(ROOT) if args.if_stale or args.check else list(generated.PARTS)
     if parts:
         for part, reads in generate(ROOT, parts).items():
