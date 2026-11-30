@@ -1,12 +1,12 @@
 //! A closed target layout built by the compiler. Only the compiler supplies this
 //! input to FORM. The caller's document is always read separately by `decode`.
-use super::{DataError, Descriptor};
+use super::{Descriptor, ReadFault};
 mod wire;
 use hirsel_core_layout::Tag;
 
 pub struct Plan {
     pub nodes: Vec<Node>,
-    /// Root row of Result[T, DataError] in the construction plan.
+    /// Root row of Result[T, Report] in the construction plan.
     pub result: usize,
 }
 
@@ -52,7 +52,7 @@ impl Plan {
     }
 
     /// The caller funds this compiler-owned representation before opening it.
-    pub fn from_compiler(bytes: &[u8]) -> Result<(Descriptor, Self), DataError> {
+    pub fn from_compiler(bytes: &[u8]) -> Result<(Descriptor, Self), ReadFault> {
         wire::open(bytes)
     }
 }

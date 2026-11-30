@@ -525,8 +525,8 @@ fn call_window_removed_keys() -> Result[(), String] {
         b"operator.Settings(place_template: Some(Place(reclaim_delay: Some(30), call_window: Some(CallWindow(reclaim_delay_ms: Some(30))))))",
     ] {
         match window_settings(input, 0u64) {
-            Error(Data(detail: std.data.DataError(reason: Invalid(reason), ..), ..)) if reason ==
-                "unknown field" => (),
+            Error(Data(detail: report, ..)) if list.len(report.issues) > 0 &&
+                report.issues[0].code == "data.unknown_field" => (),
             _ => return Error("a retired spelling must be an unknown field"),
         }
     }

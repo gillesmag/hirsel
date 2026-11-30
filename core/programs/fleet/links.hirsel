@@ -47,7 +47,7 @@ type LinkPolicy: cross {
 }
 
 pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[TransportSettings] = std.data.witness("host_fleet")
     std.data.decode(witness, input, limits)
 }

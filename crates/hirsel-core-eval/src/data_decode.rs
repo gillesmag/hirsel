@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_data::{DataError, ErrorKind, Limits, guest::Plan, image::Image};
+use hirsel_data::{ErrorKind, Limits, ReadFault, guest::Plan, image::Image};
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn data_decode(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
@@ -43,7 +43,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         };
         let image = Image::prepare(&schema, &plan, source, limits, key, &mut |requested| {
             self.admit(&payer, requested).map_err(|available| {
-                DataError::resource(ErrorKind::Capacity {
+                ReadFault::resource(ErrorKind::Capacity {
                     requested,
                     available,
                 })

@@ -279,7 +279,7 @@ pub type ClientDiscards { malformed: u64, stray: u64, tampered: u64, unauthentic
 pub opaque type Client
 
 pub fn client_defaults() -> ClientConfig
-pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings, std.data.DataError]
+pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings, std.data.Report]
 pub fn client_config(settings: ClientSettings) -> ClientConfig
 pub fn client(c: ClientConfig, server: Addr, take username: Bytes, take password: Secret) -> Result[Client, TurnError]
 pub fn permit(mut c: Client, peer: Addr, now: Now) -> Result[(), TurnError]

@@ -119,11 +119,10 @@ fn launch_settings_law() {
                 r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "https://cache", trusted: [], {key}: 1{replacement})))"#
             );
             let error = user_v1::Config::read(doc.as_bytes(), Limits::default()).unwrap_err();
-            assert_eq!(error.kind, hirsel_data::ErrorKind::Invalid("unknown field"));
-            assert_eq!(
-                &doc[error.span.start as usize..error.span.end as usize],
-                format!("{key}: 1")
-            );
+            assert_eq!(error.outcome, hirsel_data::Outcome::Invalid);
+            assert_eq!(error.issues[0].message, "unknown field");
+            let span = error.issues[0].primary.span;
+            assert_eq!(&doc[span.start as usize..span.end as usize], key);
         }
     }
     let input = read("build:Some(Build(root_limit:Some(33554432)))").unwrap();

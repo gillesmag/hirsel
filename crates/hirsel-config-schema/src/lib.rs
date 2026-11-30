@@ -1,5 +1,5 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
-pub use hirsel_data::DataError;
+pub use hirsel_data::Report;
 pub mod launch;
 mod vector;
 pub use vector::{compose as vector_package, compose_static as vector_static_package};
@@ -13,7 +13,7 @@ hirsel_guard::install!();
 pub trait Config: Sized {
     fn schema() -> &'static Descriptor;
     fn from_value(value: &Value) -> Option<Self>;
-    fn read(bytes: &[u8], limits: Limits) -> Result<Self, DataError> {
+    fn read(bytes: &[u8], limits: Limits) -> Result<Self, Report> {
         let document = hirsel_data::decode(bytes, &[Self::schema()], limits)?;
         Ok(Self::from_value(&document.value).expect("schema-generated projection"))
     }
@@ -70,7 +70,7 @@ pub fn export(
 pub fn package_document(
     bytes: &[u8],
     is_workspace: &mut bool,
-) -> Result<Document<'static>, DataError> {
+) -> Result<Document<'static>, Report> {
     hirsel_data::decode_with_root(
         bytes,
         &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],
@@ -86,7 +86,7 @@ pub fn package_document(
 pub fn project_toolchain(
     bytes: &[u8],
     root_only: bool,
-) -> Result<(bool, Option<pkg_v1::ToolchainPin>), DataError> {
+) -> Result<(bool, Option<pkg_v1::ToolchainPin>), Report> {
     let (root, value) = hirsel_data::project_field(
         bytes,
         &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],

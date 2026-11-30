@@ -68,7 +68,7 @@ pub const DEFAULT: Profile = Profile(probe: ProbeTiming(start_ns: 2000000000, pa
     min_ns: 15000000, life_ns: 1000000000), max_debt_ns: 500000000, red: RedThresholds(rise_1: 3,
     rise_2: 13, hold_1: 1, hold_2: 3, dwell_ns: 2000000000), slow_rtt_ns: 100000000)
 
-pub type Error = Data(std.data.DataError) | Bound(String)
+pub type Error = Data(std.data.Report) | Bound(String)
 
 fn value[T: plain](selected: Option[T], default_value: T) -> T {
     match selected {

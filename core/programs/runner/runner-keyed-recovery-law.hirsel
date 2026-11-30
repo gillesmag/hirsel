@@ -583,21 +583,22 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
     let duplicate =
         b"operator.Settings(places: Some([(\"checkout\", Place()), (\"checkout\", Place())]))"
     match operator.read(duplicate, limits, document, place, declared_places, 0u64) {
-        Error(Data(detail: error, ..)) if !none(error.related) => (),
+        Error(Data(detail: error, ..)) if list.len(error.issues) > 0 && !none(
+            error.issues[0].related) => (),
         _ => fail("the repeated Place setting did not report both spans"),
     }
     for input in[b"operator.Settings(keyed: Some(Keyed()))", b"operator.Settings(windows: None)",
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_max: Some(256))))))",
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(Seconds(1)))))))"] {
         match operator.read(input, limits, document, place, declared_places, 0u64) {
-            Error(Data(detail: std.data.DataError(reason: Invalid(_), ..), ..)) => (),
+            Error(Data(detail: std.data.Report(outcome: Invalid, ..), ..)) => (),
             _ => fail("typed decode accepted an unsupported key, owner or value"),
         }
     }
     let mut underfunded = limits
     underfunded.input_bytes = 1u64
     match operator.read(one_ms, underfunded, document, place, declared_places, 0u64) {
-        Error(Data(detail: std.data.DataError(reason: Limit(_), ..), ..)) => (),
+        Error(Data(detail: std.data.Report(outcome: Limit(_), ..), ..)) => (),
         _ => fail("the settings decoder ignored its input budget"),
     }
     Ok(())

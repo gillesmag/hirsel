@@ -803,7 +803,7 @@ fn client_settings_before_transaction(tasks: Tasks) -> Result[(), turn.TurnError
         decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
     for input in[b"turn.ClientSettings(transport: Some(UnknownTransport))",
         b"turn.ClientSettings(family: Some(UnknownFamily))"] {
-        if let Error(std.data.DataError(reason: Invalid(_), ..)) = turn.read_client_settings(input,
+        if let Error(std.data.Report(outcome: Invalid, ..)) = turn.read_client_settings(input,
             doc_limits) {} else {
             fail("an unsupported transport or family must refuse at decode")
         }

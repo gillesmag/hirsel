@@ -62,10 +62,11 @@ fn checked_data_laws() {
     let duplicate = r#"orders_v1.Site(banner: "", labels: [("a", 1), ("\u{61}", 2)])"#;
     let error = read(duplicate).unwrap_err();
     assert_eq!(
-        &duplicate[error.span.start as usize..error.span.end as usize],
+        &duplicate[error.issues[0].primary.span.start as usize
+            ..error.issues[0].primary.span.end as usize],
         r#""\u{61}""#
     );
-    let first = error.related.unwrap();
+    let first = error.issues[0].related.unwrap().span;
     assert_eq!(
         &duplicate[first.start as usize..first.end as usize],
         r#""a""#
@@ -78,8 +79,8 @@ fn checked_data_laws() {
     assert_eq!(
         decode(b"not utf8\xff", &[&schema], limits)
             .unwrap_err()
-            .kind,
-        ErrorKind::Limit("input bytes")
+            .outcome,
+        Outcome::Limit("input bytes")
     );
 }
 
@@ -117,8 +118,10 @@ fn proposal_host_and_guest_values_and_error_spans_agree() {
         for (j, schema) in schemas.iter().enumerate() {
             let limits = Limits::default();
             let host = decode(doc, &[schema], limits).map(|d| d.value);
-            let guest = read::guest_with_budget(doc, schema, limits, &mut |_| Ok(()))
-                .map(Decoded::projection);
+            let guest =
+                read::guest_with_budget(doc, schema, limits, &mut |_| Ok(()), |value, _| {
+                    value.projection()
+                });
             assert_eq!(guest, host, "document {i}, schema {j}");
             assert_eq!(host.is_ok(), i == j);
         }
@@ -160,14 +163,19 @@ fn orders() -> Descriptor {
 /// refusal, which the guest projection of the same bytes must equal.
 fn observe(schema: &Descriptor, bytes: &[u8]) -> Observed {
     let host = decode(bytes, &[schema], REVIEWED_LIMITS).map(|document| document.value);
-    let guest = read::guest_with_budget(bytes, schema, REVIEWED_LIMITS, &mut |_| Ok(()))
-        .map(Decoded::projection);
+    let guest = read::guest_with_budget(
+        bytes,
+        schema,
+        REVIEWED_LIMITS,
+        &mut |_| Ok(()),
+        |value, _| value.projection(),
+    );
     assert_eq!(guest, host, "guest and host readings");
     match host {
         Ok(value) => Observed::Decoded(value),
-        Err(error) => match error.kind {
-            ErrorKind::Invalid(reason) => Observed::Invalid(reason.into()),
-            ErrorKind::Limit(limit) => Observed::Limit(limit.into()),
+        Err(error) => match error.outcome {
+            Outcome::Invalid => Observed::Invalid(error.issues[0].message.into()),
+            Outcome::Limit(limit) => Observed::Limit(limit.into()),
             resource => panic!("the reader ran out of {resource:?}"),
         },
     }
@@ -258,4 +266,164 @@ fn reviewed_hcfg() {
     }
     // A value, a semantic refusal and a budget refusal are separate cases.
     assert!(statuses.iter().all(|&count| count > 0), "{statuses:?}");
+}
+
+#[test]
+fn occurrence_reports_admit_only_complete_values() {
+    let schema = Descriptor::lower(
+        "app",
+        "pub type R: codec { n: u8, xs: List[u8], m: Map[String,u8], retry: u8 = 3, opt: Option[u8] }",
+        "R",
+    )
+    .unwrap();
+    let valid = r#"app.R(n: 1, xs: [2, 0x02], m: [("a", 7)])"#;
+    let field = |name: &str| PathPart::Field(name.to_owned());
+    let limits = Limits {
+        diagnostics: 0,
+        ..Limits::default()
+    };
+    let doc = decode(valid.as_bytes(), &[&schema], limits).unwrap();
+    let location = |spelling: &str, role| {
+        let start = valid.find(spelling).unwrap() as u32;
+        Origin {
+            role,
+            span: Span {
+                start,
+                end: start + spelling.len() as u32,
+            },
+        }
+    };
+    assert_eq!(
+        doc.key_origin(&[field("xs")]),
+        Some(location("xs", Role::Label))
+    );
+    assert_eq!(
+        doc.origin(&[field("xs"), PathPart::Index(0)]),
+        Some(location("2", Role::Value))
+    );
+    assert_eq!(
+        doc.origin(&[field("xs"), PathPart::Index(1)]),
+        Some(location("0x02", Role::Value))
+    );
+    assert_eq!(
+        doc.key_origin(&[field("m"), PathPart::Index(0)]),
+        Some(location("\"a\"", Role::MapKey))
+    );
+    assert_eq!(
+        doc.origin(&[field("m"), PathPart::Index(0)]),
+        Some(location("7", Role::Value))
+    );
+    let close = valid.rfind(')').unwrap() as u32;
+    for (name, role) in [("opt", Role::Omitted), ("retry", Role::DeclaredDefault)] {
+        assert_eq!(
+            doc.origin(&[field(name)]),
+            Some(Origin {
+                role,
+                span: Span {
+                    start: close,
+                    end: close
+                }
+            })
+        );
+        assert_eq!(doc.literal_span(&[field(name)]), None);
+    }
+    let admit = |bytes: &[u8], limits| {
+        read::guest_with_budget(bytes, &schema, limits, &mut |_| Ok(()), |value, _| {
+            value.projection()
+        })
+    };
+    assert_eq!(admit(valid.as_bytes(), limits).unwrap(), doc.value);
+    let bad = r#"app.R(z: 1, b: 9, a: 7, xs: [false, "x"], m: [("a", 2), ("\u{61}", 1)])"#;
+    let verify = |source: &str, limits| {
+        let report = decode(source.as_bytes(), &[&schema], limits).unwrap_err();
+        let guest = read::guest_with_budget(
+            source.as_bytes(),
+            &schema,
+            limits,
+            &mut |_| Ok(()),
+            |_, _| panic!("incomplete input reached typed admission"),
+        );
+        assert_eq!(guest, Err::<(), _>(report.clone()));
+        report
+    };
+    for cap in [0, 1, 2, 6, 7, 8] {
+        let report = verify(
+            bad,
+            Limits {
+                diagnostics: cap,
+                ..limits
+            },
+        );
+        let expected = [
+            ("data.unknown_field", "", Role::Label, "a", None),
+            ("data.unknown_field", "", Role::Label, "b", None),
+            ("data.unknown_field", "", Role::Label, "z", None),
+            ("data.missing_field", "n", Role::Omitted, "", None),
+            ("data.scalar", "xs", Role::Value, "false", None),
+            ("data.scalar", "xs", Role::Value, "\"x\"", None),
+            (
+                "data.duplicate_key",
+                "m",
+                Role::MapKey,
+                r#""\u{61}""#,
+                Some("\"a\""),
+            ),
+        ];
+        let slice = |span: Span| &bad[span.start as usize..span.end as usize];
+        let details: Vec<_> = report
+            .issues
+            .iter()
+            .map(|issue| {
+                (
+                    issue.code,
+                    issue.path.first().map_or("", String::as_str),
+                    issue.primary.role,
+                    slice(issue.primary.span),
+                    issue.related.map(|r| slice(r.span)),
+                )
+            })
+            .collect();
+        assert_eq!(details, expected[..cap.min(expected.len())]);
+        assert_eq!(report.truncated, cap < expected.len());
+        assert_eq!(
+            report.outcome,
+            if cap == 0 {
+                Outcome::Limit("diagnostics")
+            } else {
+                Outcome::Invalid
+            }
+        );
+        if let Some(issue) = report.issues.get(3) {
+            assert_eq!(issue.primary.span.start as usize, bad.len() - 1);
+        }
+    }
+    let hard = verify(
+        "app.R(n: false, xs: [1], m: [])",
+        Limits {
+            depth: 2,
+            diagnostics: 4,
+            ..limits
+        },
+    );
+    assert_eq!(hard.outcome, Outcome::Limit("depth"));
+    assert_eq!(
+        hard.issues
+            .iter()
+            .map(|i| (i.message, i.path.as_slice()))
+            .collect::<Vec<_>>(),
+        [("expected scalar literal", ["n".to_owned()].as_slice())]
+    );
+    let syntax = verify(
+        "app.R(n: @)",
+        Limits {
+            diagnostics: 1,
+            ..limits
+        },
+    );
+    assert_eq!(syntax.outcome, Outcome::Invalid);
+    assert_eq!(syntax.issues[0].code, "data.syntax");
+    assert_eq!(
+        verify("app.R(n: @)", limits).outcome,
+        Outcome::Limit("diagnostics")
+    );
 }

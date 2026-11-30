@@ -37,8 +37,7 @@ pub type FundingSettings {
     room_out: Option[u32],
 }
 
-pub fn read_funding(input: Bytes, envelope: std.data.Limits) -> Result[Funding,
-    std.data.DataError] {
+pub fn read_funding(input: Bytes, envelope: std.data.Limits) -> Result[Funding, std.data.Report] {
     let witness: std.data.Witness[FundingSettings] = std.data.witness("signal")
     let s = std.data.decode(witness, input, envelope)?
     let mut f = DEFAULT_FUNDING

@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use super::Reactor;
 use super::{Here, Poller, configured_plan, reactor_with, share};
-use hirsel_config_schema::{Config, DataError, Limits, host_v1};
+use hirsel_config_schema::{Config, Limits, Report, host_v1};
 use std::{
     fmt, io,
     sync::{Arc, OnceLock},
@@ -95,7 +95,7 @@ impl Eq for NetworkSettings {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SettingsRefusal {
-    Document(DataError),
+    Document(Report),
     Read(String),
     Range {
         field: &'static str,

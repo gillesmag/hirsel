@@ -4,7 +4,7 @@ use hirsel_config_schema::{
     Config, Descriptor, pkg_v1, product_v1, toolchain_v1, user_v1, workloads_v1,
 };
 use hirsel_core_syntax::ParseMode;
-use hirsel_data::{ErrorKind, Limits};
+use hirsel_data::{Limits, Outcome};
 use std::path::Path;
 
 pub(super) fn is_config(path: &Path) -> bool {
@@ -33,21 +33,41 @@ pub(super) fn check(path: &Path, text: &Text) -> Vec<Diagnostic> {
     let Err(error) = hirsel_data::decode(&text.bytes, &schemas(path), limits) else {
         return Vec::new();
     };
-    let message = match error.kind {
-        ErrorKind::Invalid("data syntax") => {
-            let syntax = diagnostics::syntax(path, text, ParseMode::Data);
-            if !syntax.is_empty() {
-                return syntax;
-            }
-            "Invalid data syntax".to_owned()
+    if error
+        .issues
+        .first()
+        .is_some_and(|issue| issue.message == "data syntax")
+    {
+        let syntax = diagnostics::syntax(path, text, ParseMode::Data);
+        if !syntax.is_empty() {
+            return syntax;
         }
-        ErrorKind::Invalid(message) if error.path.is_empty() => message.to_owned(),
-        ErrorKind::Invalid(message) => format!("{}: {message}", error.path.join(".")),
-        ErrorKind::Limit(limit) => format!("Configuration exceeded the {limit} limit"),
-        kind => format!("Configuration resource refusal: {kind:?}"),
+    }
+    let mut diagnostics: Vec<_> = error
+        .issues
+        .iter()
+        .map(|issue| {
+            let message = if issue.path.is_empty() {
+                issue.message.into()
+            } else {
+                format!("{}: {}", issue.path.join("."), issue.message)
+            };
+            Diagnostic::data(
+                path,
+                issue.primary.span,
+                message,
+                issue.related.map(|origin| origin.span),
+            )
+        })
+        .collect();
+    let status = match error.outcome {
+        Outcome::Invalid if error.truncated => Some("Additional diagnostics omitted".into()),
+        Outcome::Invalid => None,
+        Outcome::Limit(kind) => Some(format!("Configuration exceeded the {kind} limit")),
+        kind => Some(format!("Configuration resource refusal: {kind:?}")),
     };
-    std::iter::once(error.span)
-        .chain(error.additional)
-        .map(|span| Diagnostic::data(path, span, message.clone(), error.related))
-        .collect()
+    if let Some(message) = status {
+        diagnostics.push(Diagnostic::data(path, Default::default(), message, None));
+    }
+    diagnostics
 }

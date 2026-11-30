@@ -215,12 +215,15 @@ Before constructing a data witness, the compiler bounds source traversal by [dec
 A call to `std.data.decode` temporarily admits 16 bytes per byte of its compiler
 witness before opening it. If the input fits `input_bytes`, parsing admits 128
 bytes per input byte plus 128. Each record visited admits another 128 bytes per
-declared field. Construction admits each staged block's byte length plus a
+declared field and 48 per written argument. Each indexed child admits 96 bytes.
+A retained unknown-label candidate admits 64 bytes. A retained issue admits
+128 bytes plus 24 and the name length per schema path component. Construction
+admits each staged block's byte length plus a
 96-byte journal entry, including the inline result. These reservations stay
 with the current payer until the call returns or its task is torn down. Owned
 strings, lists and maps admit their normal collection charges before publication.
 On failure the operation refunds staged allocations and leaves the result slot
-uninitialized. A document error is an initialized `Error(DataError)` result.
+uninitialized. A document error is an initialized `Error(Report)` result.
 
 ### MEM-25: The bound scope
 

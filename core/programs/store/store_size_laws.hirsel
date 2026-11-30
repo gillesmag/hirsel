@@ -454,7 +454,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         b"store.Settings(diagnostic: Some(DiagnosticSettings(journal_timing: Some(1))))",
         b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))"] {
         match read_settings(source, budget) {
-            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("removed Store setting accepted or refused for a resource limit"),
         }
     }
@@ -462,7 +462,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings())",
         b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(), limits: StreamSettings(), stream: StreamSettings())"] {
         match read_stream_plan(source, budget) {
-            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("removed stream limits key accepted"),
         }
     }
@@ -663,7 +663,7 @@ fn store_setting_refusals() -> Result[(), ()] {
         b"store.Settings(streams_per_caller_max: Some(18446744073709551616))",
         b"store.Settings(streams_max: Some(18446744073709551616))"] {
         match read_settings(source, budget) {
-            Error(std.data.DataError(reason: Invalid(_), ..)) => (),
+            Error(std.data.Report(outcome: Invalid, ..)) => (),
             _ => fail("invalid Store policy was accepted"),
         }
     }

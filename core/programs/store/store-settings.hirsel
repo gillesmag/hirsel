@@ -185,8 +185,7 @@ const PROBE_BUDGET: u64 = 65536
 
 const COMPACT_PERMILLE: u64 = 500
 
-pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
-    std.data.DataError] {
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.Report] {
     let witness: std.data.Witness[Settings] = std.data.witness("store")
     std.data.decode(witness, input, limits)
 }

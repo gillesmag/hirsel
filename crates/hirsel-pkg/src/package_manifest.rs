@@ -204,14 +204,12 @@ impl Manifest {
     pub fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
         let mut workspace = false;
         let result = hirsel_config_schema::package_document(bytes, &mut workspace)
-            .map_err(|mut error| {
-                let mut message = error.to_string();
-                for span in std::mem::take(&mut error.additional) {
-                    error.span = span;
-                    use std::fmt::Write;
-                    write!(message, "\nhirsel: {}: {error}", path.display()).unwrap();
-                }
-                message
+            .map_err(|report| {
+                report
+                    .to_string()
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .join(&format!("\nhirsel: {}: ", path.display()))
             })
             .and_then(|document| {
                 if workspace {

@@ -53,7 +53,7 @@ pub opaque type RefreshSource: send {
 }
 
 pub fn read_refresh_settings(input: Bytes, limits: data.Limits) -> Result[RefreshSettings,
-    data.DataError] {
+    data.Report] {
     let witness: data.Witness[RefreshSettings] = data.witness("host_credentials")
     data.decode(witness, input, limits)
 }

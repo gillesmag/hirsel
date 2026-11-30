@@ -2,7 +2,7 @@ hirsel.laws 1
 rtp@1/bwe/acked_window_refusal_is_atomic src=d3ee85b9aba93df7 sig=aefcd25c603f6715 run=c2c0c6612d4cbb79 bug=a8d67f479bdfde86 oracle=250b87c8f62e64c2 rows=pending
 rtp@1/bwe/aimd_steps src=800d1c3377ab22de sig=a8e04e45cb5aaebb run=c2c0c6612d4cbb79 bug=c0320e00415bfaa3 oracle=d46f4d3dac0401fa rows=pending
 rtp@1/bwe/empty_feedback_batch_is_inert src=48becbe63cb2dd89 sig=f04e711637462da8 run=c2c0c6612d4cbb79 bug=7ea1d2eb376a109f oracle=7e95ed918b9cb146 rows=pending
-rtp@1/bwe/funded_estimator src=c640879a74ec1a70 sig=a24aed2dc9f88bb8 run=c2c0c6612d4cbb79 bug=861d6e3c0940f5b2 oracle=51b4e6311a8367e7 rows=pending
+rtp@1/bwe/funded_estimator src=c640879a74ec1a70 sig=c0240be206f1ae47 run=c2c0c6612d4cbb79 bug=861d6e3c0940f5b2 oracle=51b4e6311a8367e7 rows=pending
 rtp@1/bwe/loss_vector src=df4dd97d2beff49b sig=22baa22631b94ab6 run=c2c0c6612d4cbb79 bug=2cfdee5afd742e46 oracle=62ae96f395f1c541 rows=pending
 rtp@1/bwe/probe_result src=2059f6731afdb4a3 sig=3ed9c74e9f38abf9 run=c2c0c6612d4cbb79 bug=1e84d983070af68f oracle=e9265e89b2f13b42 rows=pending
 rtp@1/bwe/trendline_flat src=c31b4d6659172964 sig=b1fcbf371f54ab12 run=c2c0c6612d4cbb79 bug=c4d7d149fa80523a oracle=e571d6e10abcd9f1 rows=pending
@@ -33,7 +33,7 @@ rtp@1/laws/rewrite_late src=dc7fba0842ae26a2 sig=ffbbfbbf6b785f3a run=c2c0c6612d
 rtp@1/laws/rewrite_pad src=0d94a936c92d6e49 sig=6dc38fd7df41f262 run=c2c0c6612d4cbb79 bug=e06853a4c04f4dd1 oracle=0e512fa588cc47d4 rows=pending
 rtp@1/laws/rtcp_compound_rules src=91d1a7dd6e42ee06 sig=abd8379397a7a31c run=c2c0c6612d4cbb79 bug=6a02d1b8e07f938f oracle=0771bc557e68b3f5 rows=pending
 rtp@1/laws/rtcp_twcc_loss_totality_property src=ac59017c5132bb7a sig=92a0cbc66e1381c4 run=c2c0c6612d4cbb79 bug=845311ea3aa8c6be oracle=fb50639adf746ac7 rows=pending
-rtp@1/laws/rtp_operator_profile src=76a1a1671b8ae4f3 sig=878467f25be28c10 run=c2c0c6612d4cbb79 bug=af6dc411b0d837b6 oracle=6048c2043332fb12 rows=pending
+rtp@1/laws/rtp_operator_profile src=76a1a1671b8ae4f3 sig=26c8452255d772ff run=c2c0c6612d4cbb79 bug=af6dc411b0d837b6 oracle=6048c2043332fb12 rows=pending
 rtp@1/laws/rtp_totality_property src=0b816bef6dca9811 sig=5b1b21d2f38b99ac run=c2c0c6612d4cbb79 bug=f7bb26115cb5fbad oracle=56cc7c89dbf92b41 rows=pending
 rtp@1/laws/rtp_write_parse_properties src=5afc24e592cc7c42 sig=3c6983adcdf8d1a1 run=c2c0c6612d4cbb79 bug=d8429c2c7c8392b7 oracle=dd0197833445d9c6 rows=pending
 rtp@1/laws/rtt_example src=5e69e884ea7eacac sig=62a199229be78269 run=c2c0c6612d4cbb79 bug=6ea8d3b3d7c8f0fa oracle=87e941816295de87 rows=pending

@@ -124,20 +124,21 @@ fn duplicate_spans() -> bool {
         limits()) else {
         return false
     }
-    let duplicate = match e.reason {
-        Invalid(why) => why == "duplicate map key",
-        _ => false
-    }
-    let Some(first) = e.related else {
+    let Invalid = e.outcome else {
         return false
     }
-    duplicate && list.len(e.path) == 1 && e.path[0] == "labels" && e.primary.start == 29 &&
-        e.primary.end == 37 && first.start == 19 && first.end == 22
+    let issue = e.issues[0]
+    let Some(first) = issue.related else {
+        return false
+    }
+    issue.code == "data.duplicate_key" && list.len(issue.path) == 1 && issue.path[0] == "labels" &&
+        issue.primary.span.start == 29 && issue.primary.span.end == 37 && first.span.start == 19 &&
+        first.span.end == 22
 }
 
 fn refused(w: data.Witness[Keys], input: Bytes, l: data.Limits, why: String) -> bool {
     match data.decode(w, input, l) {
-        Error(e) => match e.reason {
+        Error(e) => match e.outcome {
             Limit(label) => label == why,
             _ => false
         },
@@ -165,9 +166,10 @@ fn explicit_limits() -> bool {
 
 fn wrong_root[T](w: data.Witness[T], source: Bytes, end: u64) -> bool {
     match data.decode(w, source, limits()) {
-        Error(e) => match e.reason {
-            Invalid(reason) => reason == "wrong nominal root" && e.primary.start == 0 &&
-                e.primary.end == end && list.len(e.path) == 0 && match e.related {
+        Error(e) => match e.outcome {
+            Invalid => e.issues[0].message == "wrong nominal root" &&
+                e.issues[0].primary.span.start == 0 && e.issues[0].primary.span.end == end &&
+                list.len(e.issues[0].path) == 0 && match e.issues[0].related {
                 None => true,
                 _ => false
             },

@@ -97,7 +97,7 @@ pub type RelaySettingsError: key = Lifetime | LifetimeMax | NonceLifetime | Cred
     | IdleTimeout | IdleTimeoutBelowLifetimeMax
 
 pub fn read_relay_settings(input: Bytes, limits: std.data.Limits) -> Result[RelaySettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[RelaySettings] = std.data.witness("turn")
     std.data.decode(witness, input, limits)
 }

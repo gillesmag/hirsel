@@ -93,7 +93,7 @@ fn hcfg_manifest_overlay_controls_workspace_checks_and_exact_diagnostics() {
     assert!(!has_rule(&checked, "LANG-11"), "{checked}");
 
     for (version, diagnostic, contents, needle) in [
-        (3, "unknown field", valid.replace("charge: ChargeV1", "extra: ChargeV1"), "extra: ChargeV1"),
+        (3, "unknown field", valid.replace("charge: ChargeV1", "extra: ChargeV1"), "extra"),
         (4, "expected scalar literal", valid.replace("\"1.0.0\"", "true"), "true"),
         (5, "expected scalar literal", valid.replace("dependencies: []", "dependencies: [(\"dep\", Toolchain(package: \"local/dep\", major: 4294967296, authority: []))]"), "4294967296"),
     ] {

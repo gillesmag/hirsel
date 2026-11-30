@@ -1059,7 +1059,7 @@ fn package_manifest_refusals_follow_workspace_member_and_key_order() {
     );
     law.write(
         "work/zeta/hirsel.hcfg",
-        "pkg_v1.Package(zzz: true, aaa: true)\n",
+        "pkg_v1.Package(zzz: true, aaa: true, name: \"local/zeta\", version: \"1.0.0\", charge: ChargeV1, sources: [], dependencies: [])\n",
     );
     law.library("work/alpha", "Alpha", "1.0.0", PACKAGE_X_SOURCE, "");
 
@@ -1067,8 +1067,8 @@ fn package_manifest_refusals_follow_workspace_member_and_key_order() {
         PackageLaw::refuse(
             law.run(&["lock", directory]),
             concat!(
-                "work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 26..35)\n",
-                "hirsel: work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 15..24)\n",
+                "work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 26..29)\n",
+                "hirsel: work/zeta/hirsel.hcfg: Invalid(\"unknown field\") at  (bytes 15..18)\n",
                 "hirsel: work/alpha/hirsel.hcfg: package.name: \"Alpha\" is not ",
                 "a scoped or local name",
             ),

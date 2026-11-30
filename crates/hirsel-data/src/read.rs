@@ -2,108 +2,249 @@ use super::*;
 use crate::decoded::{host_memory, storage};
 use hirsel_core_syntax::{DataParseError, parse_data, parse_data_file};
 
-#[derive(Debug, Default)]
-pub(super) struct Index {
-    pub span: Option<Span>,
-    pub children: Vec<(PathPart, Index)>,
+#[derive(Debug)]
+pub(super) struct Index<'s> {
+    pub origin: Origin,
+    pub key: Option<Origin>,
+    pub field: Option<&'s str>,
+    pub children: Vec<Index<'s>>,
     pub map: bool,
     pub record: bool,
     pub tagged: bool,
 }
-type Checked<'s> = (Decoded<'s>, Index);
-type Result<T> = std::result::Result<T, DataError>;
 
-pub fn decode<'s>(bytes: &[u8], roots: &[&'s Descriptor], limits: Limits) -> Result<Document<'s>> {
+impl Index<'_> {
+    fn leaf(role: Role, span: Span) -> Self {
+        Self {
+            origin: Origin { role, span },
+            key: None,
+            field: None,
+            children: Vec::new(),
+            map: false,
+            record: false,
+            tagged: false,
+        }
+    }
+    pub fn written(&self) -> bool {
+        !matches!(self.origin.role, Role::Omitted | Role::DeclaredDefault)
+    }
+}
+
+type Checked<'s> = (Decoded<'s>, Index<'s>);
+type Pay<'a> = dyn FnMut(u64) -> std::result::Result<(), ReadFault> + 'a;
+
+enum Stop {
+    Fault(ReadFault),
+    Full,
+}
+impl From<ReadFault> for Stop {
+    fn from(f: ReadFault) -> Self {
+        Self::Fault(f)
+    }
+}
+type Walk<T> = Result<T, Stop>;
+
+struct Collector<'a, 's> {
+    pay: &'a mut Pay<'a>,
+    cap: usize,
+    decoded_bytes: usize,
+    issues: Vec<Issue>,
+    path: Vec<&'s str>,
+}
+
+impl<'a, 's> Collector<'a, 's> {
+    fn new(limits: Limits, pay: &'a mut Pay<'a>) -> Self {
+        Self {
+            cap: limits.diagnostics,
+            decoded_bytes: limits.decoded_bytes,
+            pay,
+            issues: Vec::new(),
+            path: Vec::new(),
+        }
+    }
+    fn remaining(&self) -> usize {
+        self.cap - self.issues.len()
+    }
+    fn emit(
+        &mut self,
+        code: &'static str,
+        message: &'static str,
+        primary: Origin,
+        related: Option<Origin>,
+    ) -> Walk<()> {
+        if self.remaining() == 0 {
+            return Err(Stop::Full);
+        }
+        let size = self
+            .path
+            .iter()
+            .try_fold(128u64, |n, name| n.checked_add(24 + name.len() as u64))
+            .ok_or_else(host_memory)?;
+        self.decoded_bytes = self
+            .decoded_bytes
+            .checked_sub(usize::try_from(size).map_err(|_| host_memory())?)
+            .ok_or_else(|| error(ErrorKind::Limit("decoded bytes"), primary.span))?;
+        (self.pay)(size)?;
+        let mut path = storage(self.path.len())?;
+        for name in &self.path {
+            path.push(copy_name(name)?);
+        }
+        self.issues.try_reserve(1).map_err(|_| host_memory())?;
+        self.issues.push(Issue {
+            code,
+            message,
+            path,
+            primary,
+            related,
+        });
+        Ok(())
+    }
+    fn collect<T>(&mut self, result: Walk<Option<T>>) -> Walk<Option<T>> {
+        if let Err(Stop::Fault(ReadFault {
+            kind: ErrorKind::Invalid(message),
+            span,
+        })) = result
+        {
+            let code = match message {
+                "data syntax" => "data.syntax",
+                "expected scalar literal" => "data.scalar",
+                "wrong nominal root" | "ambiguous schema digest" => "data.root",
+                _ => "data.structure",
+            };
+            self.emit(
+                code,
+                message,
+                Origin {
+                    role: Role::Value,
+                    span,
+                },
+                None,
+            )?;
+            Ok(None)
+        } else {
+            result
+        }
+    }
+    fn finish<T>(mut self, result: Walk<Option<T>>) -> Result<T, Report> {
+        let result = self.collect(result);
+        let (outcome, truncated) = match result {
+            Ok(Some(value)) if self.issues.is_empty() => return Ok(value),
+            Ok(_) => (Outcome::Invalid, false),
+            Err(Stop::Full) if self.cap == 0 => (Outcome::Limit("diagnostics"), true),
+            Err(Stop::Full) => (Outcome::Invalid, true),
+            Err(Stop::Fault(fault)) => (Report::from(fault).outcome, false),
+        };
+        Err(Report {
+            outcome,
+            issues: self.issues,
+            truncated,
+        })
+    }
+}
+
+pub fn decode<'s>(
+    bytes: &[u8],
+    roots: &[&'s Descriptor],
+    limits: Limits,
+) -> Result<Document<'s>, Report> {
     decode_with_root(bytes, roots, limits, &mut |_| ())
 }
 
-/// Report the selected role even when one of the document's fields is invalid.
-/// Discovery uses this to retain a malformed workspace as the enclosing root.
 pub fn decode_with_root<'s>(
     bytes: &[u8],
     roots: &[&'s Descriptor],
     limits: Limits,
     selected: &mut dyn FnMut(&Descriptor),
-) -> Result<Document<'s>> {
+) -> Result<Document<'s>, Report> {
+    let mut pay = |_| Ok(());
+    let mut collector = Collector::new(limits, &mut pay);
+    let result = (|| {
+        input_limit(bytes, limits)?;
+        let syntax = parse_data_file(bytes).map_err(parse_error)?;
+        let checked = semantic(syntax.item(0), roots, limits, &mut collector, selected)?;
+        Ok(checked.map(|(schema, value, index)| (schema, syntax, value, index)))
+    })();
+    collector
+        .finish(result)
+        .map(|(schema, syntax, value, index)| Document {
+            schema,
+            syntax,
+            value: value.projection(),
+            index,
+        })
+}
+
+fn input_limit(bytes: &[u8], limits: Limits) -> Result<(), ReadFault> {
     if bytes.len() > limits.input_bytes {
         return Err(error(ErrorKind::Limit("input bytes"), Span::default()));
     }
-    let syntax = parse_data_file(bytes).map_err(|e| diagnostic(parse_error(e), limits))?;
-    let (schema, value, index) =
-        semantic::<true>(syntax.item(0), roots, limits, &mut |_| Ok(()), selected)
-            .map_err(|e| diagnostic(e, limits))?;
-    Ok(Document {
-        schema,
-        syntax,
-        value: value.projection(),
-        index,
-    })
+    Ok(())
 }
 
-fn parse_error(e: DataParseError) -> DataError {
+fn parse_error(e: DataParseError) -> ReadFault {
     match e {
         DataParseError::HostMemory => host_memory(),
         DataParseError::Syntax(at) => error(ErrorKind::Invalid("data syntax"), at),
         DataParseError::Resource(r) => error(ErrorKind::Limit("parser nesting"), r.site()),
     }
 }
-
-fn diagnostic(e: DataError, limits: Limits) -> DataError {
-    if limits.diagnostics == 0 && matches!(e.kind, ErrorKind::Invalid(_) | ErrorKind::Limit(_)) {
-        error(ErrorKind::Limit("diagnostics"), e.span)
-    } else {
-        e
-    }
-}
-
-pub(crate) fn guest_with_budget<'s>(
+pub(crate) fn guest_with_budget<'s, T>(
     bytes: &[u8],
     schema: &'s Descriptor,
     limits: Limits,
-    pay: &mut dyn FnMut(u64) -> Result<()>,
-) -> Result<Decoded<'s>> {
-    if bytes.len() > limits.input_bytes {
-        return Err(error(ErrorKind::Limit("input bytes"), Span::default()));
-    }
-    let mut read = || {
-        pay(128 * (bytes.len() as u64).saturating_add(1))?;
+    pay: &mut Pay<'_>,
+    admit: impl FnOnce(Decoded<'s>, Index<'s>) -> T,
+) -> Result<T, Report> {
+    let mut collector = Collector::new(limits, pay);
+    let result = (|| {
+        input_limit(bytes, limits)?;
+        (collector.pay)(128 * (bytes.len() as u64).saturating_add(1))?;
         let parsed = parse_data(bytes).map_err(parse_error)?;
-        Ok(semantic::<false>(parsed.item(), &[schema], limits, pay, &mut |_| ())?.1)
-    };
-    read().map_err(|e| diagnostic(e, limits))
+        Ok(semantic(
+            parsed.item(),
+            &[schema],
+            limits,
+            &mut collector,
+            &mut |_| (),
+        )?
+        .map(|(_, value, index)| (value, index)))
+    })();
+    collector
+        .finish(result)
+        .map(|(value, index)| admit(value, index))
 }
 
-fn semantic<'s, const EDIT: bool>(
+fn semantic<'s>(
     item: Item<'_>,
     roots: &[&'s Descriptor],
     limits: Limits,
-    pay: &mut dyn FnMut(u64) -> Result<()>,
+    collector: &mut Collector<'_, 's>,
     selected: &mut dyn FnMut(&Descriptor),
-) -> Result<(&'s Descriptor, Decoded<'s>, Index)> {
+) -> Walk<Option<(&'s Descriptor, Decoded<'s>, Index<'s>)>> {
     let root = Site(item, item.root);
     if item.tree.nodes.len() > limits.nodes {
-        return Err(error(ErrorKind::Limit("nodes"), root.span()));
+        return Err(error(ErrorKind::Limit("nodes"), root.span()).into());
     }
     let mut kids = root.kids();
     let schema = nominal(kids.next().unwrap(), roots)?;
     selected(schema);
-    let mut reader = Reader::<EDIT> {
+    let mut reader = Reader {
         schema,
         limits,
-        pay,
+        collector,
     };
     let Body::Record(fields) = &schema.types[0].body else {
         unreachable!()
     };
-    let (value, index) = reader.record(root, kids, fields, 1)?;
-    Ok((schema, value, index))
+    Ok(reader
+        .record(root, kids, fields, 1)?
+        .map(|(value, index)| (schema, value, index)))
 }
 
-fn nominal<'s>(head: Site<'_>, roots: &[&'s Descriptor]) -> Result<&'s Descriptor> {
+fn nominal<'s>(head: Site, roots: &[&'s Descriptor]) -> Result<&'s Descriptor, ReadFault> {
     let mut words = head.words();
     let module = words.next().unwrap();
     let name = words.nth(1).unwrap();
-    drop(words);
     let mut accepted = roots
         .iter()
         .copied()
@@ -117,135 +258,167 @@ fn nominal<'s>(head: Site<'_>, roots: &[&'s Descriptor]) -> Result<&'s Descripto
     Ok(schema)
 }
 
-/// Decode one named root field. Sibling values need only satisfy the bounded
-/// literal grammar, even when their labels or constructors postdate this reader.
+/// Bootstrap discovery only checks the requested field. Other fields can belong to a newer compiler.
 pub fn project_field<'s>(
     bytes: &[u8],
     roots: &[&'s Descriptor],
     name: Option<&str>,
     limits: Limits,
-) -> Result<(&'s Descriptor, Option<Value>)> {
-    if bytes.len() > limits.input_bytes {
-        return Err(error(ErrorKind::Limit("input bytes"), Span::default()));
-    }
-    let parsed = parse_data(bytes).map_err(parse_error)?;
-    let item = parsed.item();
-    let root = Site(item, item.root);
-    if item.tree.nodes.len() > limits.nodes {
-        return Err(error(ErrorKind::Limit("nodes"), root.span()));
-    }
-    let mut kids = root.kids();
-    let schema = nominal(kids.next().unwrap(), roots)?;
-    let Some(name) = name else {
-        return Ok((schema, None));
-    };
-    let Body::Record(fields) = &schema.types[0].body else {
-        unreachable!()
-    };
-    let field = fields
-        .iter()
-        .find(|f| f.name == name)
-        .ok_or_else(|| root.error("unknown projection field"))?;
-    let mut reader = Reader::<false> {
-        schema,
-        limits,
-        pay: &mut |_| Ok(()),
-    };
-    reader.length(kids.len(), root)?;
-    let mut value = None;
-    for arg in kids {
-        if arg.kind() != NodeKind::LabelledArgument {
-            return Err(arg.error("expected a labelled field"));
+) -> Result<(&'s Descriptor, Option<Value>), Report> {
+    let mut pay = |_| Ok(());
+    let mut collector = Collector::new(limits, &mut pay);
+    let result = (|| {
+        input_limit(bytes, limits)?;
+        let parsed = parse_data(bytes).map_err(parse_error)?;
+        let item = parsed.item();
+        let root = Site(item, item.root);
+        if item.tree.nodes.len() > limits.nodes {
+            return Err(error(ErrorKind::Limit("nodes"), root.span()).into());
         }
-        if arg.token() == Some(name) {
-            if value.is_some() {
-                return Err(arg.error("duplicate field"));
+        let mut kids = root.kids();
+        let schema = nominal(kids.next().unwrap(), roots)?;
+        let Some(name) = name else {
+            return Ok(Some((schema, None)));
+        };
+        let Body::Record(fields) = &schema.types[0].body else {
+            unreachable!()
+        };
+        let field = fields
+            .iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| root.error("unknown projection field"))?;
+        let mut reader = Reader {
+            schema,
+            limits,
+            collector: &mut collector,
+        };
+        reader.length(kids.len(), root)?;
+        let mut first = None;
+        let mut value = None;
+        for arg in kids {
+            if arg.kind() != NodeKind::LabelledArgument {
+                return Err(arg.error("expected a labelled field").into());
             }
-            value = Some(
-                reader
+            let label = arg.token().unwrap();
+            spend(
+                &mut reader.limits.comparison_bytes,
+                1 + label.len().min(name.len()),
+                "key comparisons",
+                arg,
+            )?;
+            if label != name {
+                continue;
+            }
+            reader
+                .collector
+                .path
+                .try_reserve(1)
+                .map_err(|_| host_memory())?;
+            reader.collector.path.push(&field.name);
+            let key = label_origin(arg);
+            if let Some(original) = first {
+                reader.collector.emit(
+                    "data.duplicate_field",
+                    "duplicate field",
+                    key,
+                    Some(original),
+                )?;
+            } else {
+                first = Some(key);
+                value = reader
                     .check(arg.kids().next().unwrap(), &field.shape, 2)?
-                    .0
-                    .projection(),
-            );
+                    .map(|(v, _)| v);
+            }
+            reader.collector.path.pop();
         }
-    }
-    Ok((schema, value))
+        Ok(Some((schema, value)))
+    })();
+    collector
+        .finish(result)
+        .map(|(schema, value)| (schema, value.map(Decoded::projection)))
 }
-struct Reader<'s, 'a, const EDIT: bool> {
-    pay: &'a mut dyn FnMut(u64) -> Result<()>,
+
+struct Reader<'s, 'a, 'p> {
     schema: &'s Descriptor,
     limits: Limits,
+    collector: &'a mut Collector<'p, 's>,
 }
-fn spend(budget: &mut usize, n: usize, label: &'static str, at: Site) -> Result<()> {
+fn spend(budget: &mut usize, n: usize, label: &'static str, at: Site) -> Walk<()> {
     *budget = budget
         .checked_sub(n)
         .ok_or_else(|| error(ErrorKind::Limit(label), at.span()))?;
     Ok(())
 }
-impl<'s, const EDIT: bool> Reader<'s, '_, EDIT> {
-    fn length(&self, n: usize, at: Site) -> Result<()> {
+impl<'s> Reader<'s, '_, '_> {
+    fn length(&self, n: usize, at: Site) -> Walk<()> {
         if n > self.limits.collection {
-            return Err(error(ErrorKind::Limit("collection length"), at.span()));
+            return Err(error(ErrorKind::Limit("collection length"), at.span()).into());
         }
         Ok(())
     }
-    fn check(&mut self, at: Site, shape: &Shape, depth: usize) -> Result<Checked<'s>> {
+
+    fn children(&mut self, at: Site, n: usize) -> Walk<Vec<Index<'s>>> {
+        spend(&mut self.limits.nodes, n, "nodes", at)?;
+        (self.collector.pay)((n as u64).checked_mul(96).ok_or_else(host_memory)?)?;
+        Ok(storage(n)?)
+    }
+
+    fn check(&mut self, at: Site, shape: &Shape, depth: usize) -> Walk<Option<Checked<'s>>> {
+        let result = self.value(at, shape, depth);
+        self.collector.collect(result)
+    }
+    fn value(&mut self, at: Site, shape: &Shape, depth: usize) -> Walk<Option<Checked<'s>>> {
         if depth > self.limits.depth {
-            return Err(error(ErrorKind::Limit("depth"), at.span()));
+            return Err(error(ErrorKind::Limit("depth"), at.span()).into());
         }
         let mut kids = at.kids();
         if at.kind() == NodeKind::Group {
-            let (value, mut index) = self.check(kids.next().unwrap(), shape, depth + 1)?;
-            index.span = Some(at.span());
-            return Ok((value, index));
+            let Some((value, mut index)) = self.check(kids.next().unwrap(), shape, depth + 1)?
+            else {
+                return Ok(None);
+            };
+            index.origin.span = at.span();
+            return Ok(Some((value, index)));
         }
-        let leaf = Index {
-            span: Some(at.span()),
-            ..Default::default()
-        };
+        let leaf = Index::leaf(Role::Value, at.span());
         match shape {
-            Shape::Unit if at.kind() == NodeKind::Unit => Ok((Decoded::Scalar(Value::Null), leaf)),
+            Shape::Unit if at.kind() == NodeKind::Unit => {
+                Ok(Some((Decoded::Scalar(Value::Null), leaf)))
+            }
             Shape::Scalar(s) => {
                 let (value, size) = s
                     .literal(at)?
                     .ok_or_else(|| at.error("expected scalar literal"))?;
-                spend(&mut self.limits.decoded_bytes, size, "decoded bytes", at)?;
-                Ok((value, leaf))
+                spend(&mut self.collector.decoded_bytes, size, "decoded bytes", at)?;
+                Ok(Some((value, leaf)))
             }
             Shape::Tuple(types) if at.kind() == NodeKind::Tuple => {
                 self.sequence(at, kids, types, depth)
             }
             Shape::List(shape) if at.kind() == NodeKind::Array => {
                 self.length(kids.len(), at)?;
-                let mut list = storage(kids.len())?;
-                let mut index = leaf;
-                for (i, kid) in kids.enumerate() {
-                    let (v, idx) = self.check(kid, shape, depth + 1)?;
-                    list.push(v);
-                    if EDIT {
-                        index.children.push((PathPart::Index(i), idx));
-                    }
-                }
-                Ok((Decoded::Members(Members::Positional(list)), index))
+                self.sequence_items(at, kids.map(|kid| (kid, shape.as_ref())), depth)
             }
             Shape::Map(shape) if at.kind() == NodeKind::Array => self.map(at, shape, depth),
             Shape::Option(shape) => {
                 let (name, arguments) = constructor(at)?;
-                let (values, mut index) = match (name, arguments.len(), at.kind()) {
+                let Some((values, mut index)) = (match (name, arguments.len(), at.kind()) {
                     ("None", 0, NodeKind::Path) => {
-                        (Decoded::Members(Members::Positional(Vec::new())), leaf)
+                        Some((Decoded::Members(Members::Positional(Vec::new())), leaf))
                     }
                     ("Some", 1, NodeKind::Call) => {
                         self.sequence(at, arguments, std::slice::from_ref(shape.as_ref()), depth)?
                     }
-                    _ => return Err(at.error("expected an option constructor")),
+                    _ => return Err(at.error("expected an option constructor").into()),
+                }) else {
+                    return Ok(None);
                 };
-                spend(&mut self.limits.decoded_bytes, 4, "decoded bytes", at)?;
+                spend(&mut self.collector.decoded_bytes, 4, "decoded bytes", at)?;
                 index.tagged = true;
-                Ok((
+                Ok(Some((
                     tag(if name == "None" { "None" } else { "Some" }, values),
                     index,
-                ))
+                )))
             }
             Shape::Named(i) => {
                 let (name, arguments) = constructor(at)?;
@@ -259,30 +432,32 @@ impl<'s, const EDIT: bool> Reader<'s, '_, EDIT> {
                             .iter()
                             .find(|c| c.name == name)
                             .ok_or_else(|| at.error("unexpected data case"))?;
-                        let (fields, mut index) = match &case.fields {
+                        let Some((fields, mut index)) = (match &case.fields {
                             Fields::Positional(types)
                                 if types.is_empty() && at.kind() != NodeKind::Path =>
                             {
-                                return Err(at.error("expected bare case"));
+                                return Err(at.error("expected bare case").into());
                             }
                             Fields::Positional(types) => {
                                 self.sequence(at, arguments, types, depth)?
                             }
                             Fields::Labelled(_) if at.kind() != NodeKind::Call => {
-                                return Err(at.error("expected labelled case arguments"));
+                                return Err(at.error("expected labelled case arguments").into());
                             }
                             Fields::Labelled(fields) => {
                                 self.record(at, arguments, fields, depth)?
                             }
+                        }) else {
+                            return Ok(None);
                         };
-                        spend(&mut self.limits.decoded_bytes, 4, "decoded bytes", at)?;
+                        spend(&mut self.collector.decoded_bytes, 4, "decoded bytes", at)?;
                         index.tagged = true;
-                        Ok((tag(&case.name, fields), index))
+                        Ok(Some((tag(&case.name, fields), index)))
                     }
-                    _ => Err(at.error("wrong record constructor")),
+                    _ => Err(at.error("wrong record constructor").into()),
                 }
             }
-            _ => Err(at.error("expected literal data")),
+            _ => Err(at.error("expected literal data").into()),
         }
     }
     fn sequence<'a>(
@@ -291,48 +466,57 @@ impl<'s, const EDIT: bool> Reader<'s, '_, EDIT> {
         kids: impl ExactSizeIterator<Item = Site<'a>>,
         types: &[Shape],
         depth: usize,
-    ) -> Result<Checked<'s>> {
+    ) -> Walk<Option<Checked<'s>>> {
         self.length(kids.len(), at)?;
         if kids.len() != types.len() {
-            return Err(at.error("wrong positional arity"));
+            return Err(at.error("wrong positional arity").into());
         }
-        let mut out = storage(kids.len())?;
-        let mut index = Index {
-            span: Some(at.span()),
-            ..Default::default()
-        };
-        for (kid, ty) in kids.zip(types) {
-            let (value, idx) = self.check(kid, ty, depth + 1)?;
-            if EDIT {
-                index.children.push((PathPart::Index(out.len()), idx));
-            }
-            out.push(value);
-        }
-        Ok((Decoded::Members(Members::Positional(out)), index))
+        self.sequence_items(at, kids.zip(types), depth)
     }
+    fn sequence_items<'a, 't>(
+        &mut self,
+        at: Site,
+        items: impl ExactSizeIterator<Item = (Site<'a>, &'t Shape)>,
+        depth: usize,
+    ) -> Walk<Option<Checked<'s>>> {
+        let mut index = Index::leaf(Role::Value, at.span());
+        index.children = self.children(at, items.len())?;
+        let mut out = storage(items.len())?;
+        let mut valid = true;
+        for (kid, ty) in items {
+            if let Some((value, child)) = self.check(kid, ty, depth + 1)? {
+                out.push(value);
+                index.children.push(child);
+            } else {
+                valid = false;
+            }
+        }
+        Ok(valid.then_some((Decoded::Members(Members::Positional(out)), index)))
+    }
+
     fn record<'a>(
         &mut self,
         at: Site,
         kids: impl ExactSizeIterator<Item = Site<'a>>,
         fields: &'s [Field],
         depth: usize,
-    ) -> Result<Checked<'s>> {
+    ) -> Walk<Option<Checked<'s>>> {
         if depth > self.limits.depth {
-            return Err(error(ErrorKind::Limit("depth"), at.span()));
+            return Err(error(ErrorKind::Limit("depth"), at.span()).into());
         }
         self.length(kids.len().max(fields.len()), at)?;
-        (self.pay)(fields.len() as u64 * 128)?;
+        (self.collector.pay)(fields.len() as u64 * 128 + kids.len() as u64 * 48)?;
         let mut slots = storage(fields.len())?;
-        slots.resize_with(fields.len(), || None);
-        let mut index = Index {
-            span: Some(at.span()),
-            record: true,
-            ..Default::default()
-        };
-        let mut unknown = Vec::new();
+        slots.resize_with(fields.len(), Vec::new);
+        let mut unknown = Unknowns::default();
+        let mut unlabelled = Vec::new();
+        let mut valid = true;
         for arg in kids {
             if arg.kind() != NodeKind::LabelledArgument {
-                return Err(arg.error("expected a labelled field"));
+                unlabelled.try_reserve(1).map_err(|_| host_memory())?;
+                unlabelled.push(arg.span());
+                valid = false;
+                continue;
             }
             let label = arg.token().unwrap();
             let mut found = None;
@@ -343,164 +527,302 @@ impl<'s, const EDIT: bool> Reader<'s, '_, EDIT> {
                     "key comparisons",
                     arg,
                 )?;
-                if field.name == label {
-                    found = Some((i, field));
+                if label == field.name {
+                    found = Some(i);
                     break;
                 }
             }
-            let Some((i, field)) = found else {
-                if !EDIT || self.limits.diagnostics <= 1 {
-                    return Err(arg.error("unknown field"));
-                }
-                if unknown.len() == self.limits.diagnostics {
-                    return Err(error(ErrorKind::Limit("diagnostics"), arg.span()));
-                }
-                unknown.try_reserve(1).map_err(|_| host_memory())?;
-                unknown.push((label, arg.span()));
-                continue;
-            };
-            if slots[i].is_some() {
-                return Err(arg.error("duplicate field"));
-            }
-            let (v, idx) = self
-                .check(arg.kids().next().unwrap(), &field.shape, depth + 1)
-                .map_err(|mut e| {
-                    if matches!(e.kind, ErrorKind::HostMemory | ErrorKind::Capacity { .. }) {
-                        return e;
-                    }
-                    if e.path.try_reserve(1).is_err() {
-                        return host_memory();
-                    }
-                    let Ok(name) = copy_name(&field.name) else {
-                        return host_memory();
-                    };
-                    e.path.insert(0, name);
-                    e
-                })?;
-            slots[i] = Some(v);
-            if EDIT {
-                index
-                    .children
-                    .push((PathPart::Field(field.name.clone()), idx));
+            if let Some(i) = found {
+                slots[i].try_reserve(1).map_err(|_| host_memory())?;
+                slots[i].push(arg);
+            } else {
+                valid = false;
+                unknown.insert(
+                    arg,
+                    self.collector.remaining(),
+                    &mut self.limits.comparison_bytes,
+                    self.collector.pay,
+                )?;
             }
         }
-        if !unknown.is_empty() {
-            let mut cost = 0usize;
-            unknown.sort_unstable_by(|(a, _), (b, _)| {
-                cost = cost.saturating_add(1 + a.len().min(b.len()));
-                a.cmp(b)
-            });
-            spend(
-                &mut self.limits.comparison_bytes,
-                cost,
-                "key comparisons",
-                at,
+        unknown.emit(self.collector, &mut self.limits.comparison_bytes)?;
+        for span in unlabelled {
+            self.collector.emit(
+                "data.field",
+                "expected a labelled field",
+                Origin {
+                    role: Role::Value,
+                    span,
+                },
+                None,
             )?;
-            let mut spans = unknown.into_iter().map(|(_, span)| span);
-            let mut failure = error(ErrorKind::Invalid("unknown field"), spans.next().unwrap());
-            failure.additional = storage(spans.len())?;
-            failure.additional.extend(spans);
-            return Err(failure);
         }
         let mut values = storage(fields.len())?;
-        for (field, slot) in fields.iter().zip(slots) {
-            if let Some(value) = slot {
-                values.push((field.name.as_str(), value));
-                continue;
-            }
-            let value = match (&field.shape, &field.default) {
-                (Shape::Option(_), _) => {
-                    spend(&mut self.limits.decoded_bytes, 4, "decoded bytes", at)?;
-                    Decoded::Case("None", Members::Positional(Vec::new()))
+        let mut index = Index::leaf(Role::Value, at.span());
+        index.record = true;
+        index.children = self.children(at, fields.len())?;
+        for (field, args) in fields.iter().zip(slots) {
+            self.collector
+                .path
+                .try_reserve(1)
+                .map_err(|_| host_memory())?;
+            self.collector.path.push(&field.name);
+            let child = if let Some((arg, repeats)) = args.split_first() {
+                let key = label_origin(*arg);
+                for repeat in repeats {
+                    self.collector.emit(
+                        "data.duplicate_field",
+                        "duplicate field",
+                        label_origin(*repeat),
+                        Some(key),
+                    )?;
+                    valid = false;
                 }
-                (Shape::Scalar(s), Some(default)) => {
-                    let size = match s {
-                        Scalar::String => default.as_str().unwrap().len(),
-                        Scalar::Bytes => default.as_array().unwrap().len(),
-                        Scalar::Bool | Scalar::U8 | Scalar::I8 => 1,
-                        Scalar::U16 | Scalar::I16 => 2,
-                        Scalar::U32 | Scalar::I32 | Scalar::Char | Scalar::F32 => 4,
-                        _ => 8,
-                    };
-                    spend(&mut self.limits.decoded_bytes, size, "decoded bytes", at)?;
-                    Decoded::Default(default)
-                }
-                _ => {
-                    let mut e = at.error("missing required field");
-                    e.path = storage(1)?;
-                    e.path.push(copy_name(&field.name)?);
-                    return Err(e);
+                self.check(arg.kids().next().unwrap(), &field.shape, depth + 1)?
+                    .map(|(value, mut child)| {
+                        child.key = Some(key);
+                        (value, child)
+                    })
+            } else {
+                let anchor = at.span().end - 1;
+                let span = Span {
+                    start: anchor,
+                    end: anchor,
+                };
+                match (&field.shape, &field.default) {
+                    (Shape::Option(_), _) => {
+                        spend(&mut self.collector.decoded_bytes, 4, "decoded bytes", at)?;
+                        Some((
+                            Decoded::Case("None", Members::Positional(Vec::new())),
+                            Index::leaf(Role::Omitted, span),
+                        ))
+                    }
+                    (Shape::Scalar(s), Some(default)) => {
+                        let size = match s {
+                            Scalar::String => default.as_str().unwrap().len(),
+                            Scalar::Bytes => default.as_array().unwrap().len(),
+                            Scalar::Bool | Scalar::U8 | Scalar::I8 => 1,
+                            Scalar::U16 | Scalar::I16 => 2,
+                            Scalar::U32 | Scalar::I32 | Scalar::Char | Scalar::F32 => 4,
+                            _ => 8,
+                        };
+                        spend(&mut self.collector.decoded_bytes, size, "decoded bytes", at)?;
+                        Some((
+                            Decoded::Default(default),
+                            Index::leaf(Role::DeclaredDefault, span),
+                        ))
+                    }
+                    _ => {
+                        self.collector.emit(
+                            "data.missing_field",
+                            "missing required field",
+                            Origin {
+                                role: Role::Omitted,
+                                span,
+                            },
+                            None,
+                        )?;
+                        None
+                    }
                 }
             };
-            values.push((field.name.as_str(), value));
+            self.collector.path.pop();
+            if let Some((value, mut child)) = child {
+                child.field = Some(&field.name);
+                values.push((field.name.as_str(), value));
+                index.children.push(child);
+            } else {
+                valid = false;
+            }
         }
-        Ok((Decoded::Members(Members::Labelled(values)), index))
+        Ok(valid.then_some((Decoded::Members(Members::Labelled(values)), index)))
     }
-    fn map(&mut self, at: Site, shape: &Shape, depth: usize) -> Result<Checked<'s>> {
+
+    fn map(&mut self, at: Site, shape: &Shape, depth: usize) -> Walk<Option<Checked<'s>>> {
         self.length(at.kids().len(), at)?;
         let mut trie = storage(1)?;
         trie.push(Trie::default());
         let mut pairs = storage(at.kids().len())?;
-        let mut index = Index {
-            span: Some(at.span()),
-            map: true,
-            ..Default::default()
-        };
+        let mut index = Index::leaf(Role::Value, at.span());
+        index.map = true;
+        index.children = self.children(at, at.kids().len())?;
+        let mut valid = true;
         for pair in at.kids() {
             if pair.kind() != NodeKind::Tuple || pair.kids().len() != 2 {
-                return Err(pair.error("expected a string-key pair"));
+                self.collector.emit(
+                    "data.map_pair",
+                    "expected a string-key pair",
+                    Origin {
+                        role: Role::Value,
+                        span: pair.span(),
+                    },
+                    None,
+                )?;
+                valid = false;
+                continue;
             }
             let mut kids = pair.kids();
             let key = kids.next().unwrap();
-            let (k, len) = Scalar::String
-                .literal(key)?
-                .ok_or_else(|| key.error("expected string key"))?;
-            spend(&mut self.limits.decoded_bytes, len, "decoded bytes", key)?;
-            spend(
-                &mut self.limits.comparison_bytes,
-                len + 1,
-                "key comparisons",
-                key,
-            )?;
-            let Decoded::Scalar(Value::String(text)) = k else {
-                unreachable!()
+            let origin = Origin {
+                role: Role::MapKey,
+                span: key.span(),
             };
-            let mut pos = 0;
-            for byte in text.bytes() {
-                let edges = &mut trie[pos].edges;
-                let next = match edges.binary_search_by_key(&byte, |&(b, _)| b) {
-                    Ok(i) => edges[i].1,
-                    Err(i) => {
-                        edges.try_reserve(1).map_err(|_| host_memory())?;
-                        let next = trie.len();
-                        trie[pos].edges.insert(i, (byte, next));
-                        trie.try_reserve(1).map_err(|_| host_memory())?;
-                        trie.push(Trie::default());
-                        next
-                    }
-                };
-                pos = next;
+            let text = if let Some((Decoded::Scalar(Value::String(text)), len)) =
+                Scalar::String.literal(key)?
+            {
+                spend(&mut self.collector.decoded_bytes, len, "decoded bytes", key)?;
+                spend(
+                    &mut self.limits.comparison_bytes,
+                    len + 1,
+                    "key comparisons",
+                    key,
+                )?;
+                let mut pos = 0;
+                for byte in text.bytes() {
+                    let edges = &mut trie[pos].edges;
+                    pos = match edges.binary_search_by_key(&byte, |&(b, _)| b) {
+                        Ok(i) => edges[i].1,
+                        Err(i) => {
+                            edges.try_reserve(1).map_err(|_| host_memory())?;
+                            let next = trie.len();
+                            trie[pos].edges.insert(i, (byte, next));
+                            trie.try_reserve(1).map_err(|_| host_memory())?;
+                            trie.push(Trie::default());
+                            next
+                        }
+                    };
+                }
+                if let Some(first) = trie[pos].first {
+                    self.collector.emit(
+                        "data.duplicate_key",
+                        "duplicate map key",
+                        origin,
+                        Some(first),
+                    )?;
+                    valid = false;
+                } else {
+                    trie[pos].first = Some(origin);
+                }
+                Some(text)
+            } else {
+                self.collector
+                    .emit("data.map_key", "expected string key", origin, None)?;
+                valid = false;
+                None
+            };
+            match (text, self.check(kids.next().unwrap(), shape, depth + 1)?) {
+                (Some(text), Some((value, mut child))) => {
+                    child.key = Some(origin);
+                    index.children.push(child);
+                    pairs.push((text, value));
+                }
+                _ => valid = false,
             }
-            if let Some(first) = trie[pos].first.replace(key.span()) {
-                let mut e = key.error("duplicate map key");
-                e.related = Some(first);
-                return Err(e);
-            }
-            let (v, idx) = self.check(kids.next().unwrap(), shape, depth + 1)?;
-            if EDIT {
-                index.children.push((PathPart::Key(text.clone()), idx));
-            }
-            pairs.push((text, v));
         }
-        Ok((Decoded::Map(pairs), index))
+        Ok(valid.then_some((Decoded::Map(pairs), index)))
+    }
+}
+
+fn label_origin(arg: Site) -> Origin {
+    let start = arg.span().start;
+    Origin {
+        role: Role::Label,
+        span: Span {
+            start,
+            end: start + arg.token().unwrap().len() as u32,
+        },
+    }
+}
+
+#[derive(Default)]
+struct Unknowns<'a> {
+    heap: Vec<Site<'a>>,
+    overflow: bool,
+}
+impl<'a> Unknowns<'a> {
+    fn greater(a: Site, b: Site, budget: &mut usize) -> Walk<bool> {
+        let (left, right) = (a.token().unwrap(), b.token().unwrap());
+        spend(
+            budget,
+            1 + left.len().min(right.len()),
+            "key comparisons",
+            a,
+        )?;
+        Ok((left, a.span().start) > (right, b.span().start))
+    }
+    fn sift(&mut self, end: usize, budget: &mut usize) -> Walk<()> {
+        let mut parent = 0;
+        while parent < end / 2 {
+            let mut child = parent * 2 + 1;
+            if child + 1 < end && Self::greater(self.heap[child + 1], self.heap[child], budget)? {
+                child += 1;
+            }
+            if !Self::greater(self.heap[child], self.heap[parent], budget)? {
+                break;
+            }
+            self.heap.swap(parent, child);
+            parent = child;
+        }
+        Ok(())
+    }
+    fn insert(
+        &mut self,
+        arg: Site<'a>,
+        cap: usize,
+        budget: &mut usize,
+        pay: &mut Pay<'_>,
+    ) -> Walk<()> {
+        if cap == 0 {
+            return Err(Stop::Full);
+        }
+        if self.heap.len() == cap {
+            self.overflow = true;
+            if Self::greater(self.heap[0], arg, budget)? {
+                self.heap[0] = arg;
+                self.sift(cap, budget)?;
+            }
+        } else {
+            pay(64)?;
+            self.heap.try_reserve(1).map_err(|_| host_memory())?;
+            let mut child = self.heap.len();
+            self.heap.push(arg);
+            while child > 0 {
+                let parent = (child - 1) / 2;
+                if !Self::greater(self.heap[child], self.heap[parent], budget)? {
+                    break;
+                }
+                self.heap.swap(parent, child);
+                child = parent;
+            }
+        }
+        Ok(())
+    }
+    fn emit(mut self, collector: &mut Collector, budget: &mut usize) -> Walk<()> {
+        for end in (1..self.heap.len()).rev() {
+            self.heap.swap(0, end);
+            self.sift(end, budget)?;
+        }
+        for arg in self.heap {
+            collector.emit(
+                "data.unknown_field",
+                "unknown field",
+                label_origin(arg),
+                None,
+            )?;
+        }
+        if self.overflow {
+            Err(Stop::Full)
+        } else {
+            Ok(())
+        }
     }
 }
 #[derive(Default)]
 struct Trie {
     edges: Vec<(u8, usize)>,
-    first: Option<Span>,
+    first: Option<Origin>,
 }
-fn constructor(at: Site<'_>) -> Result<(&str, impl ExactSizeIterator<Item = Site<'_>>)> {
+fn constructor(at: Site<'_>) -> Result<(&str, impl ExactSizeIterator<Item = Site<'_>>), ReadFault> {
     let mut args = at.kids();
     let head = match at.kind() {
         NodeKind::Call => args.next().unwrap(),
@@ -519,7 +841,7 @@ fn tag<'s>(name: &'s str, fields: Decoded<'s>) -> Decoded<'s> {
     };
     Decoded::Case(name, fields)
 }
-fn copy_name(name: &str) -> Result<String> {
+fn copy_name(name: &str) -> Result<String, ReadFault> {
     let mut out = String::new();
     out.try_reserve_exact(name.len())
         .map_err(|_| host_memory())?;

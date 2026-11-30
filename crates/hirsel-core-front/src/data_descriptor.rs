@@ -1,6 +1,6 @@
 //! Bind a data schema to the declarations selected by normal name resolution.
 use super::*;
-use hirsel_data::{DataError, Descriptor, ErrorKind, ResolvedType};
+use hirsel_data::{Descriptor, ErrorKind, ReadFault, ResolvedType};
 
 /// The authored syntax and original type-path bindings of a declaration.
 pub trait DataDeclarations: Sync {
@@ -21,9 +21,9 @@ impl DataDeclarations for Program<'_> {
 impl Program<'_> {
     /// Describe an authored concrete record in a checked program. The document
     /// uses the caller's module alias. Other modules retain their full identities.
-    pub fn data_descriptor(&self, root: &DefPath, alias: &str) -> Result<Descriptor, DataError> {
+    pub fn data_descriptor(&self, root: &DefPath, alias: &str) -> Result<Descriptor, ReadFault> {
         let Some(Def::Type(root_id)) = self.def(root) else {
-            return Err(DataError::resource(ErrorKind::Invalid(
+            return Err(ReadFault::resource(ErrorKind::Invalid(
                 "data root declaration is unavailable",
             )));
         };

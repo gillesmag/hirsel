@@ -22,38 +22,57 @@ impl Edit {
         out
     }
 }
-fn lookup<'a>(
-    mut index: &'a Index,
+fn members<'a>(index: &Index, value: &'a Value) -> &'a Value {
+    if index.tagged {
+        &value["fields"]
+    } else {
+        value
+    }
+}
+fn lookup<'a, 's>(
+    mut index: &'a Index<'s>,
     mut value: &'a Value,
     path: &[PathPart],
-) -> Option<(&'a Index, &'a Value)> {
+) -> Option<(&'a Index<'s>, &'a Value)> {
     for part in path {
-        let pos = index.children.iter().position(|(p, _)| p == part)?;
-        if index.tagged {
-            value = value.get("fields")?
-        }
+        value = members(index, value);
+        let pos = match part {
+            PathPart::Field(key) => index
+                .children
+                .iter()
+                .position(|child| child.field == Some(key))?,
+            PathPart::Index(i) => *i,
+            PathPart::Key(_) if !index.map => return None,
+            PathPart::Key(key) => value
+                .as_array()?
+                .iter()
+                .position(|pair| pair.get(0).and_then(Value::as_str) == Some(key))?,
+        };
         value = match part {
             PathPart::Field(key) => value.get(key)?,
-            PathPart::Index(i) => value.get(*i)?,
-            PathPart::Key(_) => value.get(pos)?.get(1)?,
+            _ if index.map => value.get(pos)?.get(1)?,
+            _ => value.get(pos)?,
         };
-        index = &index.children[pos].1;
+        index = index.children.get(pos)?;
     }
     Some((index, value))
 }
-
 impl Document<'_> {
     pub fn at(&self, path: &[PathPart]) -> Option<&Value> {
         lookup(&self.index, &self.value, path).map(|(_, v)| v)
     }
-
-    pub fn literal_span(&self, path: &[PathPart]) -> Option<Span> {
-        lookup(&self.index, &self.value, path)?.0.span
+    pub fn origin(&self, path: &[PathPart]) -> Option<Origin> {
+        Some(lookup(&self.index, &self.value, path)?.0.origin)
     }
-
+    pub fn key_origin(&self, path: &[PathPart]) -> Option<Origin> {
+        lookup(&self.index, &self.value, path)?.0.key
+    }
+    pub fn literal_span(&self, path: &[PathPart]) -> Option<Span> {
+        let index = lookup(&self.index, &self.value, path)?.0;
+        index.written().then_some(index.origin.span)
+    }
     pub fn literal(&self, path: &[PathPart]) -> Option<&str> {
-        let (index, _) = lookup(&self.index, &self.value, path)?;
-        let span = index.span?;
+        let span = self.literal_span(path)?;
         self.syntax
             .source
             .get(span.start as usize..span.end as usize)
@@ -66,18 +85,19 @@ impl Document<'_> {
         path: &[PathPart],
         key: &str,
         limits: Limits,
-    ) -> Result<Option<Edit>, DataError> {
+    ) -> Result<Option<Edit>, Report> {
         let (index, values) = lookup(&self.index, &self.value, path)
             .filter(|(i, _)| i.map)
             .ok_or_else(|| error(ErrorKind::Invalid("expected map"), Span::default()))?;
-        let Some(pos) = index
-            .children
+        let Some(pos) = values
+            .as_array()
+            .unwrap()
             .iter()
-            .position(|(part, _)| matches!(part,PathPart::Key(k) if k==key))
+            .position(|pair| pair[0].as_str() == Some(key))
         else {
             return Ok(None);
         };
-        let span = index.span.unwrap();
+        let span = index.origin.span;
         let item = self.syntax.item(0);
         let array = item
             .range
@@ -91,7 +111,7 @@ impl Document<'_> {
         let left = pos.checked_sub(1).map_or(span.start + 1, |i| pairs[i].end);
         let right = pairs.get(pos + 1).map_or(span.end - 1, |s| s.start);
         if self.has_comment(left, right) {
-            return Err(array.error("ambiguous comment attachment"));
+            return Err(array.error("ambiguous comment attachment").into());
         }
         let source = &self.syntax.source;
         let comma = source[current.end as usize..right as usize].find(',');
@@ -114,7 +134,7 @@ impl Document<'_> {
         let mut expected = values.clone();
         expected.as_array_mut().unwrap().remove(pos);
         if candidate.at(path) != Some(&expected) {
-            return Err(array.error("removal changed siblings"));
+            return Err(array.error("removal changed siblings").into());
         }
         Ok(Some(edit))
     }
@@ -126,10 +146,13 @@ impl Document<'_> {
         path: &[PathPart],
         literal: &str,
         limits: Limits,
-    ) -> Result<Option<Edit>, DataError> {
+    ) -> Result<Option<Edit>, Report> {
         let (index, old) = lookup(&self.index, &self.value, path)
             .ok_or_else(|| error(ErrorKind::Invalid("unknown edit path"), Span::default()))?;
-        let span = index.span.unwrap();
+        let span = index.origin.span;
+        if !index.written() {
+            return Err(error(ErrorKind::Invalid("expected written literal"), span).into());
+        }
         let edit = Edit {
             span,
             replacement: literal.into(),
@@ -147,11 +170,12 @@ impl Document<'_> {
                 + u32::try_from(literal.len())
                     .map_err(|_| error(ErrorKind::Limit("input bytes"), span))?,
         };
-        if changed.span != Some(supplied) {
+        if changed.origin.span != supplied {
             return Err(error(
                 ErrorKind::Invalid("expected one complete replacement literal"),
                 span,
-            ));
+            )
+            .into());
         }
         if old == new {
             return Ok(None);
@@ -166,7 +190,8 @@ impl Document<'_> {
             return Err(error(
                 ErrorKind::Invalid("replacement would remove comments"),
                 span,
-            ));
+            )
+            .into());
         }
         Ok(Some(edit))
     }
@@ -179,11 +204,13 @@ impl Document<'_> {
         part: PathPart,
         literal: &str,
         limits: Limits,
-    ) -> Result<Option<Edit>, DataError> {
-        let (index, _) = lookup(&self.index, &self.value, path)
+    ) -> Result<Option<Edit>, Report> {
+        let (index, value) = lookup(&self.index, &self.value, path)
             .ok_or_else(|| error(ErrorKind::Invalid("unknown edit path"), Span::default()))?;
-        let span = index.span.unwrap();
-        if index.children.iter().any(|(p, _)| p == &part) {
+        let span = index.origin.span;
+        if lookup(index, value, std::slice::from_ref(&part))
+            .is_some_and(|(child, _)| child.written())
+        {
             let mut target = path.to_vec();
             target.push(part);
             return self.replace(&target, literal, limits);
@@ -203,19 +230,14 @@ impl Document<'_> {
         let siblings: Vec<_> = entries.collect();
         let (entry, position) = match &part {
             PathPart::Key(key) if index.map => {
-                let keys: Vec<_> = index
-                    .children
+                let keys: Vec<_> = value
+                    .as_array()
+                    .unwrap()
                     .iter()
-                    .filter_map(|(p, _)| {
-                        if let PathPart::Key(k) = p {
-                            Some(k)
-                        } else {
-                            None
-                        }
-                    })
+                    .map(|pair| pair[0].as_str().unwrap())
                     .collect();
                 let pos = if keys.is_sorted() {
-                    keys.partition_point(|k| *k < key)
+                    keys.partition_point(|k| *k < key.as_str())
                 } else {
                     keys.len()
                 };
@@ -227,7 +249,7 @@ impl Document<'_> {
             {
                 (format!("{name}: {literal}"), siblings.len())
             }
-            _ => return Err(node.error("invalid insertion path")),
+            _ => return Err(node.error("invalid insertion path").into()),
         };
         let source = &self.syntax.source;
         let close = span.end - 1;
@@ -250,7 +272,7 @@ impl Document<'_> {
                     .next()
                     .unwrap();
                 if !line.trim().is_empty() {
-                    return Err(node.error("ambiguous comment attachment"));
+                    return Err(node.error("ambiguous comment attachment").into());
                 }
                 comment.span.start
             } else {
@@ -271,7 +293,7 @@ impl Document<'_> {
             let last = siblings.last().map(|n| n.span().end);
             let prev = last.unwrap_or(span.start);
             if self.has_comment(prev, close) {
-                return Err(node.error("ambiguous comment attachment"));
+                return Err(node.error("ambiguous comment attachment").into());
             }
             let at = last.unwrap_or(close);
             let multiline = source[prev as usize..close as usize].contains('\n');
@@ -296,22 +318,45 @@ impl Document<'_> {
             replacement,
         };
         let candidate = decode(edit.apply(source).as_bytes(), &[self.schema], limits)?;
-        let (parent, _) = lookup(&candidate.index, &candidate.value, path)
+        let (parent, after) = lookup(&candidate.index, &candidate.value, path)
             .ok_or_else(|| node.error("invalid insertion"))?;
-        let mut expected: Vec<_> = index.children.iter().map(|(p, _)| p).collect();
-        expected.insert(position, &part);
-        if !parent.children.iter().map(|(p, _)| p).eq(expected) {
-            return Err(node.error("insertion changed siblings"));
+        if index.map {
+            let mut keys: Vec<_> = value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pair| &pair[0])
+                .cloned()
+                .collect();
+            let PathPart::Key(key) = &part else {
+                unreachable!()
+            };
+            keys.insert(position, Value::String(key.clone()));
+            if !after
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pair| &pair[0])
+                .eq(&keys)
+            {
+                return Err(node.error("insertion changed siblings").into());
+            }
         }
-        let inserted = &parent.children[position].1;
-        let inner = inserted.span.unwrap();
+        let (inserted, _) = lookup(parent, after, std::slice::from_ref(&part))
+            .ok_or_else(|| node.error("invalid insertion"))?;
+        let inner = inserted.origin.span;
         if &candidate.syntax.source[inner.start as usize..inner.end as usize] != literal {
-            return Err(node.error("expected one complete inserted literal"));
+            return Err(node.error("expected one complete inserted literal").into());
         }
         if let PathPart::Field(name) = part {
             let (_, before) = lookup(&self.index, &self.value, path).unwrap();
             let (_, after) = lookup(&candidate.index, &candidate.value, path).unwrap();
-            if before == after && before.get(&name).is_some() {
+            let mut expected = members(index, before).clone();
+            expected[&name] = members(parent, after)[&name].clone();
+            if expected != *members(parent, after) {
+                return Err(node.error("insertion changed siblings").into());
+            }
+            if before == after && members(index, before).get(&name).is_some() {
                 return Ok(None);
             }
         }

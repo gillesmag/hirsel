@@ -106,7 +106,7 @@ pub type Limits: key {
     duplicate: DuplicatePolicy
 }
 pub opaque type DuplicatePolicy: key
-pub type SettingsError = Data(std.data.DataError) | Range(String)
+pub type SettingsError = Data(std.data.Report) | Range(String)
 pub type OpenError = Unbound | Setting(String) | Grant(Capacity)
 pub fn default_limits() -> Limits
 pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, SettingsError]

@@ -18,13 +18,58 @@ pub type Span {
     end: u64,
 }
 
-pub type Reason = Invalid(String) | Limit(String)
+pub type Role = Value | Label | MapKey | Omitted | DeclaredDefault
 
-pub type DataError {
-    reason: Reason,
+pub type Origin {
+    role: Role,
+    span: Span,
+}
+
+pub type Issue {
+    code: String,
+    message: String,
     path: List[String],
-    primary: Span,
-    related: Option[Span],
+    primary: Origin,
+    related: Option[Origin],
+}
+
+pub type RuleSite {
+    source: String,
+    span: Span,
+}
+
+pub type Outcome = Invalid | Limit(String) | ValidatorFault(RuleSite)
+
+pub type Report {
+    outcome: Outcome,
+    issues: List[Issue],
+    truncated: bool,
+}
+
+pub fn format(report: Report) -> String {
+    let mut text = string.from("")
+    match report.outcome {
+        Invalid => (),
+        Limit(kind) => {
+            string.push(mut text, "limit: ")
+            string.push(mut text, kind)
+        },
+        ValidatorFault(_) => string.push(mut text, "validator fault"),
+    }
+    for issue in report.issues {
+        if string.byte_len(text) != 0 {
+            string.push(mut text, "\n")
+        }
+        if list.len(issue.path) != 0 {
+            string.join_into(mut text, issue.path, ".")
+            string.push(mut text, ": ")
+        }
+        string.push(mut text, issue.message)
+    }
+    if report.truncated {
+        string.push(mut text, "\nadditional diagnostics omitted")
+    }
+    take text
 }
 
 /// Bind T to the literal module alias used by its documents.
@@ -33,6 +78,6 @@ pub fn witness[T](alias: String) -> Witness[T] {
 }
 
 /// Decode one document using the witness and the caller's limits.
-pub fn decode[T](w: Witness[T], input: Bytes, limits: Limits) -> Result[T, DataError] {
+pub fn decode[T](w: Witness[T], input: Bytes, limits: Limits) -> Result[T, Report] {
     decode(w, input, limits)
 }

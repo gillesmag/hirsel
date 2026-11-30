@@ -104,7 +104,7 @@ pub type DtlsError = Config | CookieSettings(CookieError) | TransportProfile(Tra
                    | Packet(packet.PacketError) | Capacity(Capacity)
 
 pub fn defaults() -> Config
-pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings, std.data.DataError]
+pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings, std.data.Report]
 pub fn bind_transport(settings: TransportSettings, datagram: u64, receive_budget: u64) -> Result[Transport, TransportError]
 pub fn config_for(transport: Transport) -> Config
 pub fn identity(take key: Secret, take certificate: Bytes, r: Random) -> Result[Identity, DtlsError]
@@ -114,7 +114,7 @@ pub fn fingerprint_text(f: Fingerprint, mut out: Bytes) -> u64
 pub fn parse_fingerprint(text: Bytes) -> Result[Fingerprint, DtlsError]
 pub fn negotiate_setup(offer: Setup, answer: Setup) -> Result[schedule.Side, DtlsError]
 
-pub fn read_host_settings(input: Bytes, limits: std.data.Limits) -> Result[HostSettings, std.data.DataError]
+pub fn read_host_settings(input: Bytes, limits: std.data.Limits) -> Result[HostSettings, std.data.Report]
 pub fn check_cookie_bucket(width: u64) -> Result[(), CookieError]
 pub fn cookie_listener(key: Inline[u8, 32], settings: HostSettings) -> Result[CookieListener, CookieError]
 pub fn bind_cookie(listener: CookieListener, handshake_ns: u64) -> Result[CookiePolicy, CookieError]

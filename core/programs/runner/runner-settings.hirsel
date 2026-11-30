@@ -59,7 +59,7 @@ pub type WindowOrigin: shareable + cross + send {
     item_bytes: Source,
 }
 
-pub type Refusal = Data(document: String, place: String, detail: std.data.DataError) | UnknownPlace(
+pub type Refusal = Data(document: String, place: String, detail: std.data.Report) | UnknownPlace(
     document: String, place: String) | Range(document: String, place: String, source: Source,
     key: String, value: u64, min: u64, max: u64) | Deadline(document: String, place: String,
     source: Source, key: String, period_ns: u64, now_ns: u64) | DuplicateJob(document: String,
@@ -233,7 +233,7 @@ pub fn read(input: Bytes, limits: std.data.Limits, document: String, place: Stri
     resolve(settings, document, place, declared_places, now_ns)
 }
 
-pub type StoreRefusal = StoreData(std.data.DataError) | RequiredOwner(binding: String, key: String)
+pub type StoreRefusal = StoreData(std.data.Report) | RequiredOwner(binding: String, key: String)
 
 /// Select the Store by its deployment binding before its opener binds the
 /// share, the recorded genesis settings and its authority.

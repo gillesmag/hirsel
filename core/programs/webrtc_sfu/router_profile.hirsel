@@ -28,8 +28,7 @@ pub fn room_profile(settings: RoomSettings) -> RoomProfile {
     p
 }
 
-pub fn read_room(input: Bytes, envelope: std.data.Limits) -> Result[RoomProfile,
-    std.data.DataError] {
+pub fn read_room(input: Bytes, envelope: std.data.Limits) -> Result[RoomProfile, std.data.Report] {
     let witness: std.data.Witness[RoomSettings] = std.data.witness("router")
     let settings = std.data.decode(witness, input, envelope)?
     Ok(room_profile(settings))

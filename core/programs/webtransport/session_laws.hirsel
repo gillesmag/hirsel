@@ -371,7 +371,7 @@ fn explicit_endpoint_settings(control: Bytes) {
     let profile_limits: webtransport.Limits = result.unwrap(webtransport.read_limits(
         settings_document(false, resource_fields, None), envelope, clone(origin)))
     list.push(mut resource_fields, "origins: [\"anything\"]")
-    if let Error(Data(std.data.DataError(reason: Invalid(_), ..))) = webtransport.read_limits(
+    if let Error(Data(std.data.Report(outcome: Invalid, ..))) = webtransport.read_limits(
         settings_document(false, resource_fields, None), envelope, take origin) {} else {
         fail("a resource document cannot set any origin policy")
     }

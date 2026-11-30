@@ -45,7 +45,7 @@ pub type Follow { generation: u64, bits: u8, step: u64, at: u64, forward: u8, fl
 pub type Limits { frame_bytes: u64, window: u64, keys: u64, ranges: u64, jump: u64, kept_steps: u8 }
 pub type Settings { frame_bytes: Option[u64], window: Option[u64], keys: Option[u64], ranges: Option[u64], jump: Option[u64], kept_steps: Option[u8] }
 pub fn limits() -> Limits
-pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.DataError]
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.Report]
 
 pub type SframeError = Invalid | Setting(String) | Framing | Unreserved | Exhausted | Keys | Schedule(schedule.ScheduleError) | Capacity(Capacity)
 pub type Discard: key = Malformed | Replayed | TooOld | TooFar | Tampered

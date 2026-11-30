@@ -3374,7 +3374,7 @@ pub type StreamPlan: cross { sid: HostStreamId, prefix: String, batching: Batchi
 pub opaque type JournalService                                   // not send: holds the service task's handle
 pub opaque type JournalSlot: cross                               // one Place's data connection client and its slot number
 pub type StreamRoot: cross { prefix: String }
-pub fn read_stream_plan(input: Bytes, limits: std.data.Limits) -> Result[StreamPlan, std.data.DataError]
+pub fn read_stream_plan(input: Bytes, limits: std.data.Limits) -> Result[StreamPlan, std.data.Report]
 pub fn stream_service_bytes(plan: StreamPlan, op_ms: u64) -> Result[u64, Error]
 pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget: u64, c: Clock, r: Random) -> Result[JournalService, Refusal] waits
 pub fn journal_slot(mut s: JournalService) -> Result[JournalSlot, Error] waits

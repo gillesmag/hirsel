@@ -19,7 +19,7 @@ pub fn cid_defaults() -> CidPolicy {
 }
 
 pub fn read_cid_settings(input: Bytes, limits: std.data.Limits) -> Result[CidSettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[CidSettings] = std.data.witness("quic")
     std.data.decode(witness, input, limits)
 }
@@ -70,7 +70,7 @@ pub fn flow_defaults() -> FlowPolicy {
 }
 
 pub fn read_flow_settings(input: Bytes, limits: std.data.Limits) -> Result[FlowSettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[FlowSettings] = std.data.witness("quic")
     std.data.decode(witness, input, limits)
 }

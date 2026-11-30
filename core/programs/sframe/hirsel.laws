@@ -12,7 +12,7 @@ sframe@1/laws/ranged_lengths src=ea7f8f817995e743 sig=3fb9ca9c84183a54 run=c2c0c
 sframe@1/laws/ratchet_atomic src=2235ff4c202dbf97 sig=bff1e00f93d83298 run=c2c0c6612d4cbb79 bug=45b242592b88d546 oracle=9c49b0361a63aea0 rows=pending
 sframe@1/laws/ratchet_resume src=faae6723cddbeff6 sig=14ca95850d6b285f run=c2c0c6612d4cbb79 bug=787c9a16fae0524b oracle=9fc3aa7662fd4daf rows=pending
 sframe@1/laws/ratchet_steps src=169a40d25fd0f888 sig=9f3374b986f778f4 run=c2c0c6612d4cbb79 bug=7d60d2685e0f36f0 oracle=92acf518f78bad79 rows=pending
-sframe@1/laws/receiver_operator_settings src=be027b3d95eb48bc sig=5f9318ac587967fc run=c2c0c6612d4cbb79 bug=4d736f2eea09ae7c oracle=b2566f4174f6aad8 rows=pending
+sframe@1/laws/receiver_operator_settings src=be027b3d95eb48bc sig=21d79f0e1853e3fe run=c2c0c6612d4cbb79 bug=4d736f2eea09ae7c oracle=b2566f4174f6aad8 rows=pending
 sframe@1/laws/replay_window src=f83102e357187521 sig=ca707d16b59e18be run=c2c0c6612d4cbb79 bug=4080c6d9d490eb3f oracle=140f9f047f08f10f rows=pending
 sframe@1/laws/rfc_c3 src=6d94d8d40d1e261a sig=432d8f6fdee9cd6a run=c2c0c6612d4cbb79 bug=ab62d442a3e3392e oracle=38c01c7580e6479f rows=pending
 sframe@1/laws/round_trip src=3a09a94b43e9050f sig=0a204829a71180f2 run=c2c0c6612d4cbb79 bug=a7c3f085a796200c oracle=1ec086d3d033ef4b rows=pending

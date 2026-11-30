@@ -85,7 +85,7 @@ pub type RepairSettings {
     repair_feedback_ns: Option[u64],
 }
 
-pub type RepairSettingsError = Data(std.data.DataError) | Range(String)
+pub type RepairSettingsError = Data(std.data.Report) | Range(String)
 
 pub fn repair_profile(settings: RepairSettings) -> Result[RepairProfile, RepairSettingsError] {
     let mut p = DEFAULT_REPAIR

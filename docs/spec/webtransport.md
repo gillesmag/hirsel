@@ -60,7 +60,7 @@ pub type Settings {
     cert_rotate: Option[u32],
 }
 pub type SettingsError: cross = EarlyExpiry | CertRotate | StreamsBidi | StreamsUni | DataWindow | Budget(Capacity)
-pub type ReadError = Missing(String) | Data(std.data.DataError)
+pub type ReadError = Missing(String) | Data(std.data.Report)
 pub type TransportGrant {
     connections: u32,
     memory_bytes: u64,
@@ -78,7 +78,7 @@ pub type Event = Requested(SessionHandle, Request) | Ready(s: SessionHandle, pro
 pub type WtError = UnknownSession | State | Url | Blocked | Quic(quic.QuicError)
 
 pub fn default_settings() -> Settings
-pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.DataError]
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.Report]
 pub fn read_admission(input: Bytes, envelope: std.data.Limits) -> Result[Admission, ReadError]
 pub fn read_limits(input: Bytes, envelope: std.data.Limits, take origin: std.http_origin.OriginPolicy) -> Result[Limits, ReadError]
 pub fn endpoint(take admission: Admission, take limits: Limits, settings: Settings, grant: TransportGrant) -> Result[Endpoint, SettingsError]

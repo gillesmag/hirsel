@@ -96,7 +96,7 @@ pub opaque type LinkHub
 pub opaque type CascadeAdapter
 pub type CascadeError = Term(u64) | Router(router.RouterError)
 
-pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.DataError]
+pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.Report]
 pub fn hub_bytes(limits: LinkLimits, max_connections: u32) -> u64
 pub fn link_hub(local_node: NodeId, r: Random, limits: LinkLimits, take identity: quic.handshake.Identity, take bindings: List[PeerPins], max_connections: u32, grant: u64) -> Result[LinkHub, LinkError]
 pub fn cascade_adapter(clock: Clock, unit: u16, local_node: NodeId, limits: LinkLimits) -> CascadeAdapter

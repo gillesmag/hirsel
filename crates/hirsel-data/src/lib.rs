@@ -6,6 +6,8 @@ mod edit;
 pub mod guest;
 pub mod image;
 mod read;
+mod report;
+pub use report::{Issue, Origin, Outcome, Report, Role, RuleSite};
 mod scalar;
 
 pub use hirsel_core_syntax::Span;
@@ -72,29 +74,21 @@ pub enum ErrorKind {
     Limit(&'static str),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataError {
+pub struct ReadFault {
     pub kind: ErrorKind,
-    /// Only names supplied by the schema appear here. Map keys and input excerpts are private.
-    pub path: Vec<String>,
     pub span: Span,
-    pub related: Option<Span>,
-    /// Other unknown fields in the same record, ordered by field name.
-    pub additional: Vec<Span>,
 }
-impl std::fmt::Display for DataError {
+impl std::fmt::Display for ReadFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{:?} at {} (bytes {}..{})",
-            self.kind,
-            self.path.join("."),
-            self.span.start,
-            self.span.end
+            "{:?} (bytes {}..{})",
+            self.kind, self.span.start, self.span.end
         )
     }
 }
-impl std::error::Error for DataError {}
-impl DataError {
+impl std::error::Error for ReadFault {}
+impl ReadFault {
     pub fn resource(kind: ErrorKind) -> Self {
         error(kind, Span::default())
     }
@@ -184,7 +178,7 @@ pub struct Document<'s> {
     pub schema: &'s Descriptor,
     pub value: Value,
     syntax: SyntaxFile,
-    index: read::Index,
+    index: read::Index<'s>,
 }
 impl Document<'_> {
     pub fn syntax(&self) -> &SyntaxFile {
@@ -233,18 +227,12 @@ impl<'a> Site<'a> {
             .filter(move |&i| !self.0.tree.tokens[i as usize].kind.is_trivia())
             .map(move |i| self.0.tree.token_text(self.0.text, TokenId(i)))
     }
-    fn error(self, msg: &'static str) -> DataError {
+    fn error(self, msg: &'static str) -> ReadFault {
         error(ErrorKind::Invalid(msg), self.span())
     }
 }
-fn error(kind: ErrorKind, span: Span) -> DataError {
-    DataError {
-        kind,
-        span,
-        related: None,
-        additional: Vec::new(),
-        path: Vec::new(),
-    }
+fn error(kind: ErrorKind, span: Span) -> ReadFault {
+    ReadFault { kind, span }
 }
 #[cfg(test)]
 mod tests;

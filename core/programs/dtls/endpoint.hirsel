@@ -53,7 +53,7 @@ pub type TransportError = Mtu | StartRto | RtoOrder | HandshakeNs | Message | Re
     requested: u64, available: u64)
 
 pub fn read_transport_settings(input: Bytes, limits: std.data.Limits) -> Result[TransportSettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[TransportSettings] = std.data.witness("dtls")
     std.data.decode(witness, input, limits)
 }

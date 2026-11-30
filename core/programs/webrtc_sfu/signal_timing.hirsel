@@ -60,7 +60,7 @@ pub type TimingSettings {
 
 pub type TimingError: cross + send = Range(String) | Relation(String)
 
-pub type TimingReadError = Data(std.data.DataError) | InvalidTiming(TimingError)
+pub type TimingReadError = Data(std.data.Report) | InvalidTiming(TimingError)
 
 fn speaker_value(s: TimingSettings) -> router.SpeakerProfile {
     let mut p = router.DEFAULT_SPEAKER

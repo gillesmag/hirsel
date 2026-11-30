@@ -8,6 +8,8 @@ This specification defines the [session protocol](#sessions), [place lifecycle](
 
 ## Settings
 
+A malformed settings document returns `Refusal.Data(document, place, detail)`. The detail is a `std.data.Report` with the reader outcome, ordered issues and truncation flag.
+
 Runner constructors take settings such as the publication budget directly. The
 [launch declarations](../../../docs/launch-settings.md) cover the registration
 allowance and Describe deadline. The table gives the remaining bounds used below.

@@ -4,14 +4,14 @@ use hirsel_core_syntax::{TokenKind, byte_value, character_value, quoted_into};
 use serde_json::json;
 use std::fmt::Write;
 
-fn text(raw: &str) -> Result<String, DataError> {
+fn text(raw: &str) -> Result<String, ReadFault> {
     let mut s = String::new();
     s.try_reserve_exact(raw.len()).map_err(|_| host_memory())?;
     s.extend(raw.chars().filter(|&c| c != '_'));
     Ok(s)
 }
 
-fn display(n: impl std::fmt::Display, capacity: usize) -> Result<Value, DataError> {
+fn display(n: impl std::fmt::Display, capacity: usize) -> Result<Value, ReadFault> {
     let mut s = String::new();
     s.try_reserve_exact(capacity).map_err(|_| host_memory())?;
     write!(s, "{n}").expect("writing to String");
@@ -32,7 +32,7 @@ scalars!("String"=>String,"Bytes"=>Bytes,"bool"=>Bool,"char"=>Char,"u8"=>U8,"u16
          "u32"=>U32,"u64"=>U64,"i8"=>I8,"i16"=>I16,"i32"=>I32,"i64"=>I64,"f32"=>F32,"f64"=>F64);
 
 impl Scalar {
-    pub(crate) fn literal(self, at: Site) -> Result<Option<(Decoded<'static>, usize)>, DataError> {
+    pub(crate) fn literal(self, at: Site) -> Result<Option<(Decoded<'static>, usize)>, ReadFault> {
         let negative = at.kind() == NodeKind::Unary && at.token() == Some("-");
         let leaf = if negative {
             at.kids().next().unwrap()

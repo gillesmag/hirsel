@@ -20,8 +20,7 @@ pub type LinkSettings {
     congestion_recover_ms: Option[u32],
 }
 
-pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits,
-    std.data.DataError] {
+pub fn read_link(input: Bytes, envelope: std.data.Limits) -> Result[LinkLimits, std.data.Report] {
     let witness: std.data.Witness[LinkSettings] = std.data.witness("cascade")
     let settings = std.data.decode(witness, input, envelope)?
     let mut limits = default_link_limits()

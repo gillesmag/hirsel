@@ -9,7 +9,7 @@ use hirsel_core_layout::{Encoding, Tag};
 use serde_json::Value;
 use std::fmt::Write;
 
-type Result<T> = std::result::Result<T, data::DataError>;
+type Result<T> = std::result::Result<T, data::ReadFault>;
 
 struct Reader<'a>(&'a str);
 impl<'a> Reader<'a> {

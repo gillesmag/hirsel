@@ -37,7 +37,7 @@ impl Default for SchemaLimits {
 }
 
 impl Descriptor {
-    pub fn lower(module: &str, source: &str, root: &str) -> Result<Self, DataError> {
+    pub fn lower(module: &str, source: &str, root: &str) -> Result<Self, ReadFault> {
         Self::lower_with_limits(module, source, root, SchemaLimits::default())
     }
 
@@ -46,7 +46,7 @@ impl Descriptor {
         source: &str,
         root: &str,
         limits: SchemaLimits,
-    ) -> Result<Self, DataError> {
+    ) -> Result<Self, ReadFault> {
         if source.len() > 1 << 20 {
             return Err(error(ErrorKind::Limit("schema bytes"), Span::default()));
         }
@@ -65,7 +65,7 @@ impl Descriptor {
         items: impl Iterator<Item = Item<'a>>,
         root: &str,
         limits: SchemaLimits,
-    ) -> Result<Self, DataError> {
+    ) -> Result<Self, ReadFault> {
         let mut declarations = BTreeMap::new();
         for item in items {
             let decl = Site(item, item.root);
@@ -112,7 +112,7 @@ impl Descriptor {
         limits: SchemaLimits,
         item: impl Fn(D) -> Item<'a>,
         resolve: impl Fn(D, NodeId) -> Option<ResolvedType<'a, D>>,
-    ) -> Result<Self, DataError> {
+    ) -> Result<Self, ReadFault> {
         let mut cx = Lower {
             item: &item,
             resolve: &resolve,
@@ -149,7 +149,7 @@ struct Lower<'a, 'm, D> {
 }
 type Params<'a> = BTreeMap<&'a str, Shape>;
 impl<'a, D: Copy> Lower<'a, '_, D> {
-    fn charge(&mut self, at: Site, depth: usize) -> Result<(), DataError> {
+    fn charge(&mut self, at: Site, depth: usize) -> Result<(), ReadFault> {
         if depth >= self.depth {
             return Err(error(ErrorKind::Limit("host.data.schema_depth"), at.span()));
         }
@@ -165,7 +165,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
         module: &str,
         args: Vec<Shape>,
         depth: usize,
-    ) -> Result<Shape, DataError> {
+    ) -> Result<Shape, ReadFault> {
         let item = (self.item)(owner);
         let decl = Site(item, item.root);
         self.charge(decl, depth)?;
@@ -262,7 +262,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
         params: &Params<'a>,
         depth: usize,
         codec: bool,
-    ) -> Result<Vec<Field>, DataError> {
+    ) -> Result<Vec<Field>, ReadFault> {
         let mut fields = Vec::new();
         let mut seen = BTreeSet::new();
         for field in node.kids() {
@@ -302,7 +302,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
         at: Site<'a>,
         params: &Params<'a>,
         depth: usize,
-    ) -> Result<Shape, DataError> {
+    ) -> Result<Shape, ReadFault> {
         self.charge(at, depth)?;
         let mut kids = at.kids();
         let head = match at.kind() {
@@ -362,7 +362,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
 impl Descriptor {
     /// Reconstitute a descriptor emitted by the build-time lowerer. The bytes
     /// and digest are pinned by the consumer together in its binary.
-    pub fn embedded(bytes: &'static [u8], digest: &'static str) -> Result<Self, DataError> {
+    pub fn embedded(bytes: &'static [u8], digest: &'static str) -> Result<Self, ReadFault> {
         let invalid = || {
             error(
                 ErrorKind::Invalid("invalid embedded descriptor"),

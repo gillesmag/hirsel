@@ -36,8 +36,7 @@ an unaccepted root, unknown or duplicate fields, a missing required field,
 a duplicate map key, or a value of the wrong type, constructor or arity.
 The reader also refuses when a decoding limit is exceeded. Limits cover input
 bytes, syntax nodes, nesting, collection length, decoded bytes, key comparisons,
-and diagnostics. Decoder errors carry byte spans and use schema names for field
-paths. Duplicate map keys also carry the first key's span. [UTF-8 and parser checks][input], [reader][data-reader], and [limits and diagnostics][data-limits].
+and diagnostics. A rejected document returns a bounded report. Issues carry schema paths and byte origins. Duplicate keys identify both spellings. An omitted field points to the enclosing record's closing delimiter. [UTF-8 and parser checks][input], [reader][data-reader], and [limits and diagnostics][data-limits].
 
 ## Editing
 

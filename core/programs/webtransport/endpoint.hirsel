@@ -48,7 +48,7 @@ pub type Settings {
 pub type SettingsError: cross = EarlyExpiry | CertRotate | StreamsBidi | StreamsUni | DataWindow
     | Budget(Capacity)
 
-pub type ReadError = Missing(String) | Data(std.data.DataError)
+pub type ReadError = Missing(String) | Data(std.data.Report)
 
 /// The transport owner's allowance for the configured connection count.
 pub type TransportGrant {
@@ -68,17 +68,17 @@ pub fn default_settings() -> Settings {
     Settings(early_expiry: None, cert_rotate: None)
 }
 
-pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings,
-    std.data.DataError] {
+pub fn read_settings(input: Bytes, limits: std.data.Limits) -> Result[Settings, std.data.Report] {
     let witness: std.data.Witness[Settings] = std.data.witness("webtransport")
     std.data.decode(witness, input, limits)
 }
 
-fn settings_read_error(take error: std.data.DataError) -> ReadError {
-    if let Invalid(reason) = error.reason {
-        if reason == "missing required field" && list.len(error.path) == 1 {
+fn settings_read_error(take error: std.data.Report) -> ReadError {
+    if let Invalid = error.outcome {
+        if !error.truncated && list.len(error.issues) == 1 && error.issues[0].code ==
+            "data.missing_field" && list.len(error.issues[0].path) == 1 {
             let mut name = string.from("place.webtransport.")
-            string.push(mut name, error.path[0])
+            string.push(mut name, error.issues[0].path[0])
             return Missing(take name)
         }
     }

@@ -111,7 +111,7 @@ pub fn bound_name(which: SessionBound) -> String {
     }
 }
 
-pub type SessionSettingsError = Data(std.data.DataError) | Range(String)
+pub type SessionSettingsError = Data(std.data.Report) | Range(String)
 
 /// Refuse a profile the session cannot honour, naming the setting.
 pub fn check_session(p: SessionProfile) -> Result[(), SessionBound] {

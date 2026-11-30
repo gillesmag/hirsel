@@ -56,7 +56,7 @@ pub fn stream_service_bytes(plan: StreamPlan, op_ms: u64) -> Result[u64, Error] 
 }
 
 pub fn read_stream_plan(input: Bytes, limits: std.data.Limits) -> Result[StreamPlan,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[StreamPlan] = std.data.witness("store")
     std.data.decode(witness, input, limits)
 }

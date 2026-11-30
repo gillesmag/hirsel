@@ -19,7 +19,7 @@ pub struct Image {
     pub blocks: Vec<BlockImage>,
 }
 
-type Result<T> = std::result::Result<T, DataError>;
+type Result<T> = std::result::Result<T, ReadFault>;
 type Pay<'a> = dyn FnMut(u64) -> Result<()> + 'a;
 type Place = (usize, usize);
 
@@ -40,17 +40,28 @@ impl Image {
             pay,
         };
         out.block(None, root.size, root.align, Some(0), false)?;
-        match crate::read::guest_with_budget(bytes, descriptor, limits, out.pay) {
+        match crate::read::guest_with_budget(bytes, descriptor, limits, out.pay, |value, _| value) {
             Ok(value) => {
                 let fields = out.case((0, 0), plan.result, "Ok");
                 out.value((0, fields[0].offset as usize), fields[0].node, &value)?;
             }
-            Err(e) if matches!(e.kind, ErrorKind::HostMemory | ErrorKind::Capacity { .. }) => {
-                return Err(e);
+            Err(report) if report.outcome == Outcome::HostMemory => return Err(host_memory()),
+            Err(Report {
+                outcome:
+                    Outcome::Capacity {
+                        requested,
+                        available,
+                    },
+                ..
+            }) => {
+                return Err(ReadFault::resource(ErrorKind::Capacity {
+                    requested,
+                    available,
+                }));
             }
             Err(e) => {
                 let field = &out.case((0, 0), plan.result, "Error")[0];
-                out.error((0, field.offset as usize), field.node, &e)?;
+                out.report((0, field.offset as usize), field.node, &e)?;
             }
         }
         Ok(out.image)
@@ -268,30 +279,61 @@ impl<'s> Builder<'s, '_> {
         }
         Ok(())
     }
-    fn error(&mut self, at: Place, node: usize, e: &DataError) -> Result<()> {
+    fn record_fields(&self, node: usize) -> &'s [Field] {
         let Construction::Record(fields) = &self.plan.nodes[node].body else {
             unreachable!()
         };
-        for f in fields {
+        fields
+    }
+    fn report(&mut self, at: Place, node: usize, report: &Report) -> Result<()> {
+        for f in self.record_fields(node) {
             let dest = add(at, f.offset);
             match f.name.as_str() {
-                "reason" => {
-                    let (case, why) = match e.kind {
-                        ErrorKind::Invalid(s) => ("Invalid", s),
-                        ErrorKind::Limit(s) => ("Limit", s),
-                        _ => unreachable!(),
-                    };
-                    let arg = &self.case(dest, f.node, case)[0];
-                    self.bytes(add(dest, arg.offset), why.as_bytes())?;
-                }
-                "path" => self.seq(dest, f.node, e.path.len(), |b, at, _, i| {
-                    b.bytes(at, e.path[i].as_bytes())
+                "outcome" => match &report.outcome {
+                    Outcome::Invalid => {
+                        self.case(dest, f.node, "Invalid");
+                    }
+                    Outcome::Limit(label) => {
+                        let arg = &self.case(dest, f.node, "Limit")[0];
+                        self.bytes(add(dest, arg.offset), label.as_bytes())?;
+                    }
+                    Outcome::ValidatorFault(site) => {
+                        let arg = &self.case(dest, f.node, "ValidatorFault")[0];
+                        let dest = add(dest, arg.offset);
+                        for field in self.record_fields(arg.node) {
+                            let slot = add(dest, field.offset);
+                            match field.name.as_str() {
+                                "source" => self.bytes(slot, site.source.as_bytes())?,
+                                "span" => self.span(slot, field.node, site.span),
+                                _ => unreachable!(),
+                            }
+                        }
+                    }
+                    _ => unreachable!("outer refusal"),
+                },
+                "issues" => self.seq(dest, f.node, report.issues.len(), |b, at, node, i| {
+                    b.issue(at, node, &report.issues[i])
                 })?,
-                "primary" => self.span(dest, f.node, e.span),
+                "truncated" => self.word(dest, 1, report.truncated as u64),
+                _ => unreachable!(),
+            }
+        }
+        Ok(())
+    }
+    fn issue(&mut self, at: Place, node: usize, issue: &Issue) -> Result<()> {
+        for f in self.record_fields(node) {
+            let dest = add(at, f.offset);
+            match f.name.as_str() {
+                "code" => self.bytes(dest, issue.code.as_bytes())?,
+                "message" => self.bytes(dest, issue.message.as_bytes())?,
+                "path" => self.seq(dest, f.node, issue.path.len(), |b, at, _, i| {
+                    b.bytes(at, issue.path[i].as_bytes())
+                })?,
+                "primary" => self.origin(dest, f.node, issue.primary),
                 "related" => {
-                    if let Some(span) = e.related {
+                    if let Some(origin) = issue.related {
                         let arg = &self.case(dest, f.node, "Some")[0];
-                        self.span(add(dest, arg.offset), arg.node, span);
+                        self.origin(add(dest, arg.offset), arg.node, origin);
                     } else {
                         self.case(dest, f.node, "None");
                     }
@@ -300,6 +342,28 @@ impl<'s> Builder<'s, '_> {
             }
         }
         Ok(())
+    }
+    fn origin(&mut self, at: Place, node: usize, origin: Origin) {
+        for f in self.record_fields(node) {
+            let dest = add(at, f.offset);
+            match f.name.as_str() {
+                "role" => {
+                    self.case(
+                        dest,
+                        f.node,
+                        match origin.role {
+                            Role::Value => "Value",
+                            Role::Label => "Label",
+                            Role::MapKey => "MapKey",
+                            Role::Omitted => "Omitted",
+                            Role::DeclaredDefault => "DeclaredDefault",
+                        },
+                    );
+                }
+                "span" => self.span(dest, f.node, origin.span),
+                _ => unreachable!(),
+            }
+        }
     }
     fn span(&mut self, at: Place, node: usize, span: Span) {
         let Construction::Record(fs) = &self.plan.nodes[node].body else {

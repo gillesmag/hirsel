@@ -56,7 +56,7 @@ pub type ClientSettingsError: key = InitialRto | RetryCount | RetryTail | Stream
     | PayloadMax | RetryDuration | RefreshMargin
 
 pub fn read_client_settings(input: Bytes, limits: std.data.Limits) -> Result[ClientSettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[ClientSettings] = std.data.witness("turn")
     std.data.decode(witness, input, limits)
 }

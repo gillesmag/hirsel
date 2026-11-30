@@ -48,11 +48,11 @@ impl Decoded<'_> {
     }
 }
 
-pub(crate) fn host_memory() -> DataError {
+pub(crate) fn host_memory() -> ReadFault {
     error(ErrorKind::HostMemory, Span::default())
 }
 
-pub(crate) fn storage<T>(n: usize) -> Result<Vec<T>, DataError> {
+pub(crate) fn storage<T>(n: usize) -> Result<Vec<T>, ReadFault> {
     let mut values = Vec::new();
     values.try_reserve_exact(n).map_err(|_| host_memory())?;
     Ok(values)

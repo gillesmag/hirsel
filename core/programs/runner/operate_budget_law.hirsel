@@ -508,8 +508,7 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
     cfg.sizes = match operator.read_store(data, input_limits, "orders") {
         Ok(take selected) => take selected,
         Error(RequiredOwner(key: take field, ..)) => fail(take field),
-        Error(StoreData(std.data.DataError(reason: Invalid(take reason), ..))) => fail(take reason),
-        Error(StoreData(std.data.DataError(reason: Limit(take reason), ..))) => fail(take reason),
+        Error(StoreData(report)) => fail(std.data.format(report)),
     }
     let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg, None,
         true, true))

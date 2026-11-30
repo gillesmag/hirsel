@@ -46,7 +46,7 @@ fn resolve_limits(settings: Settings) -> Limits {
         settings.kept_steps, 0))
 }
 
-pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.DataError] {
+pub fn read_limits(input: Bytes, envelope: std.data.Limits) -> Result[Limits, std.data.Report] {
     let witness: std.data.Witness[Settings] = std.data.witness("sframe")
     Ok(resolve_limits(std.data.decode(witness, input, envelope)?))
 }

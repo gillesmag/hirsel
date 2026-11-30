@@ -169,9 +169,11 @@ fn cfg_limits(knob: u64, value: u64) -> std.data.Limits {
   l
 }
 
-fn cfg_reason(r: std.data.Reason) -> u64 {
-  match r {
-    Invalid(why) => {
+fn cfg_reason(r: std.data.Report) -> u64 {
+  match r.outcome {
+    ValidatorFault(_) => 399u64,
+    Invalid => {
+      let why = r.issues[0].message
       if why == "unknown field" { 101u64 } else if why == "duplicate field" { 102u64 }
       else if why == "missing required field" { 103u64 } else if why == "wrong nominal root" { 104u64 }
       else if why == "data syntax" { 105u64 } else if why == "expected scalar literal" { 106u64 }
@@ -204,7 +206,7 @@ fn cfg_decode(input: Bytes, l: std.data.Limits) -> (u64, u64) {
   let w: std.data.Witness[CfgDoc] = std.data.witness("cfg")
   match std.data.decode(w, input, l) {
     Ok(d) => (cfg_digest(d) + 1000000u64, 0u64),
-    Error(e) => (cfg_reason(e.reason), list.len(e.path) * 1000000u64 + e.primary.start * 1000u64 + e.primary.end),
+    Error(e) => (cfg_reason(e), if list.len(e.issues) == 0 { 0u64 } else { list.len(e.issues[0].path) * 1000000u64 + e.issues[0].primary.span.start * 1000u64 + e.issues[0].primary.span.end }),
   }
 }
 
@@ -221,7 +223,7 @@ fn cfg_held(input: Bytes) -> u64 {
         },
       }
     },
-    Error(e) => cfg_reason(e.reason),
+    Error(e) => cfg_reason(e),
   }
 }
 '''

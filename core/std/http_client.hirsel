@@ -969,8 +969,7 @@ pub type LimitError: key = BodyMax | Window | Connections
 
 pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize
 
-pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings,
-    data.DataError] {
+pub fn read_pool_settings(input: Bytes, budget: data.Limits) -> Result[PoolSettings, data.Report] {
     let witness: data.Witness[PoolSettings] = data.witness("host_http_client")
     data.decode(witness, input, budget)
 }

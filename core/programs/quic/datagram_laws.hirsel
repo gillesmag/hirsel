@@ -67,7 +67,7 @@ fn datagram_path_settings() -> Result[(), ()] {
     }
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
         decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1)
-    if let Error(std.data.DataError(reason: Invalid(_), ..)) = quic.read_path_settings(
+    if let Error(std.data.Report(outcome: Invalid, ..)) = quic.read_path_settings(
         b"quic.PathSettings(stream_tie_order: Some(UnknownOrder))", limits) {} else {
         fail("an unsupported stream tie order must refuse at decode")
     }

@@ -1,5 +1,5 @@
 hirsel.laws 1
-dtls@1/laws/atk_cookie_expires_after_two_buckets src=709dab6abda0def1 sig=c34844fe3733c430 run=c2c0c6612d4cbb79 bug=ec4af648c1abd35f oracle=9607288b17235e14 rows=pending
+dtls@1/laws/atk_cookie_expires_after_two_buckets src=709dab6abda0def1 sig=f2b79511a08cb56f run=c2c0c6612d4cbb79 bug=ec4af648c1abd35f oracle=9607288b17235e14 rows=pending
 dtls@1/laws/atk_cookie_seq_overflow src=ffc29b97bf498e63 sig=7d4a06ad7a2b2631 run=c2c0c6612d4cbb79 bug=27df01656d630bc2 oracle=1e93ce2f47e5f29e rows=pending
 dtls@1/laws/atk_early_epoch0_alert_dropped src=cda5415c8f181612 sig=d73168f3b3ab6a99 run=c2c0c6612d4cbb79 bug=81e7b7e8cff5720f oracle=452cad2d621c01f3 rows=pending
 dtls@1/laws/atk_epoch0_hello_after_ccs_seals src=1579b9a6bc046cc3 sig=fa75cbc5ba85d36a run=c2c0c6612d4cbb79 bug=3331fde1e0647704 oracle=e71b85ffd6cd1d9d rows=pending
@@ -24,6 +24,6 @@ dtls@1/laws/record_replay_and_discards src=8ec929e93b333310 sig=fc86bbe405915a9a
 dtls@1/laws/refusals src=89dee623c4da492d sig=56f8ff154a488653 run=c2c0c6612d4cbb79 bug=af06dd6b7710fec1 oracle=7fd526a5d29273c3 rows=pending
 dtls@1/laws/reviewed_dtls_record src=03bac8cac2605d95 sig=8b3401f0cb1976cf run=c2c0c6612d4cbb79 bug=360a1eabd8ac55d6 oracle=bd01bd26f16da3b6 rows=pending
 dtls@1/laws/setup_roles src=7de8597eb9c2b5cf sig=acdbc8bd66e74a41 run=c2c0c6612d4cbb79 bug=6fea91f438e18822 oracle=c4f02c85cf20cb2e rows=pending
-dtls@1/laws/transport_settings_bind_before_flight src=4521ecf9c9b41903 sig=44d52f65cb134374 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
+dtls@1/laws/transport_settings_bind_before_flight src=4521ecf9c9b41903 sig=5c0203604d66324f run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 dtls@1/laws/vopr_attacker_never_interferes src=e27a620e1c05254c sig=82eb38e27bc49de2 run=4e2c39d888a20f27 bug=48d1899beff9707a oracle=5f4b645284408f47 rows=pending
 dtls@1/laws/vopr_handshake_under_loss src=20965d70cc621425 sig=77b009a11f5dd873 run=4e2c39d888a20f27 bug=ac51100699e780b5 oracle=16b46a876b74bcef rows=pending

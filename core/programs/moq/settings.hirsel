@@ -36,7 +36,7 @@ pub opaque type DuplicatePolicy: key = DuplicatePolicy(u32)
 
 pub const DEFAULT_DUPLICATES: DuplicatePolicy = DuplicatePolicy(1024)
 
-pub type SettingsError = Data(std.data.DataError) | Range(String)
+pub type SettingsError = Data(std.data.Report) | Range(String)
 
 /// Why a session could not be opened. No session state exists after a refusal.
 pub type OpenError = Unbound | Setting(String) | Grant(Capacity)

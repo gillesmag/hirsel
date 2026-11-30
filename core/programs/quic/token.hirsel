@@ -8,7 +8,7 @@ pub fn retry_defaults(policy: RetryPolicy) -> Retry {
 }
 
 pub fn read_retry_settings(input: Bytes, limits: std.data.Limits) -> Result[RetrySettings,
-    std.data.DataError] {
+    std.data.Report] {
     let witness: std.data.Witness[RetrySettings] = std.data.witness("quic")
     std.data.decode(witness, input, limits)
 }

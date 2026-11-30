@@ -1,7 +1,7 @@
 //! FORM data_decode. A task owns its uncommitted decode image across step
 //! checkpoints and task-heap allocations, either of which can abandon a fiber.
 use crate::steps;
-use hirsel_data::{DataError, ErrorKind, Limits, guest::Plan, image::Image};
+use hirsel_data::{ErrorKind, Limits, ReadFault, guest::Plan, image::Image};
 use hirsel_rt_kernel::{Context, block, causes};
 use std::{mem::ManuallyDrop, ptr::NonNull};
 
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
             || {
                 let mut pay = |n| {
                     payer.admit(Some(n)).map_err(|c| {
-                        DataError::resource(ErrorKind::Capacity {
+                        ReadFault::resource(ErrorKind::Capacity {
                             requested: c.requested,
                             available: c.available,
                         })
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
                 let (schema, plan) = Plan::from_compiler(witness)?;
                 let image = Image::prepare(&schema, &plan, bytes, limits, key, &mut pay)?;
                 journal(context).as_mut().unwrap().image = image;
-                Ok::<_, DataError>(())
+                Ok::<_, ReadFault>(())
             },
         )
     };

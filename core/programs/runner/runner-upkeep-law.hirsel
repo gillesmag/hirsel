@@ -208,8 +208,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         "store.scrub.slice_bytes")] {
         match operator.read_store(template, store_limits, "orders") {
             Error(RequiredOwner(binding, key: field)) if binding == "orders" && field == key => (),
-            Error(StoreData(std.data.DataError(reason: Invalid(take why), ..))) => fail(take why),
-            Error(StoreData(std.data.DataError(reason: Limit(take why), ..))) => fail(take why),
+            Error(StoreData(report)) => fail(std.data.format(report)),
             _ => fail("a host template supplied an owner-required pacing setting"),
         }
     }
@@ -227,8 +226,8 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
             match window_settings(string.as_bytes(doc), 0) {
                 Error(Range(key: refused, source: HostTemplate, value: 0, min: 1, ..)) if value ==
                     "0" && refused == key => (),
-                Error(Data(detail: std.data.DataError(reason: Invalid(_), ..), ..)) if value ==
-                    "-1" => (),
+                Error(Data(detail: std.data.Report(outcome: Invalid, ..), ..)) if value == "-1" =>
+                    (),
                 _ => fail(clone(doc)),
             }
         }
@@ -238,7 +237,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(idle_pack_scrub: Some(false), jobs: Some([]))))))",
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([Unknown]))))))"] {
         match window_settings(removed, 0) {
-            Error(Data(detail: std.data.DataError(reason: Invalid(_), ..), ..)) => (),
+            Error(Data(detail: std.data.Report(outcome: Invalid, ..), ..)) => (),
             _ => fail("removed scrub switch or unknown job was accepted"),
         }
     }
