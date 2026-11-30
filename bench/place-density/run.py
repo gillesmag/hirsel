@@ -108,6 +108,20 @@ def served_children(launcher):
     return children
 
 
+def live_children(launcher):
+    children = []
+    for pid in Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split():
+        try:
+            stat = (Path("/proc") / pid / "stat").read_bytes().rsplit(b") ", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        # Fields 3, 4 and 9 are state, parent and flags. Linux sets PF_EXITING
+        # before dropping the mm, while the task can still report state R.
+        if int(stat[1]) == launcher and stat[0] not in (b"Z", b"X") and not (int(stat[6]) & 0x4):
+            children.append(int(pid))
+    return children
+
+
 def stop(process, names, sig):
     if process.poll() is not None:
         return
@@ -327,20 +341,26 @@ def churn(compiler, scratch, *, cycles=CHURN_CYCLES,
     work, = addresses
     port = addresses[work]
     with host(compiler, state, scratch / "churn.log", places=1, idle_ms=CHURN_IDLE_MS) as launcher:
-        def cold():
-            return not served_children(launcher)
+        # Only the platform can be running before the first wake.
+        platform = wait_until(lambda: live_children(launcher), "platform did not start")
+        if len(platform) != 1:
+            raise RuntimeError("churn requires one platform child before the first wake")
+        pids = [launcher, *platform]
 
         def host_pids():
-            children = Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split()
-            if not children or not cold():
-                raise RuntimeError("churn snapshot requires the platform host and a cold Place")
-            return [launcher, *map(int, children)]
+            return [launcher, *live_children(launcher)]
+
+        def cold():
+            return host_pids() == pids
+
+        def serving():
+            places = [pid for pid in live_children(launcher) if pid not in platform]
+            return len(places) == 1 and Path(f"/proc/{places[0]}/cwd").resolve() == work
 
         # Warm up once so lazy startup does not count as resource growth.
         if ready(port)[2] != digest:
             raise RuntimeError("churn warmup woke the wrong image")
         wait_until(cold, "Place did not idle after warmup")
-        pids = host_pids()
         start = [resource_counts(pid) for pid in pids]
 
         def collect(cycle):
@@ -361,7 +381,7 @@ def churn(compiler, scratch, *, cycles=CHURN_CYCLES,
                 response.read()
                 if response.status != 400:
                     raise RuntimeError(f"cycle {cycle}: expected upgrade refusal 400, got {response.status}")
-                if ready(port)[2] != digest or cold():
+                if ready(port)[2] != digest or not serving():
                     raise RuntimeError(f"cycle {cycle}: woke the wrong image")
             finally:
                 connection.close()
