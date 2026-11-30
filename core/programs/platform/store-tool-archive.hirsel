@@ -39,17 +39,19 @@ fn archive_failure(err: Stderr, e: store.Error) -> Result[(), Exit] waits {
     }
 }
 
-fn archive_holds(obj: std.json.Writer, mut fields: std.json.Items, name: String, holds: List[
-    store.PreviewHoldRow]) {
-    std.json.write_member(obj, mut fields, name)
-    std.json.array(obj, 1, scoped fn(a: std.json.Writer, mut items: std.json.Items) {
+fn archive_holds(obj: std.json.Writer, mut out: String, mut fields: std.json.Items, name: String,
+    holds: List[store.PreviewHoldRow]) {
+    std.json.write_member(obj, mut out, mut fields, name)
+    std.json.array(obj, mut out, 1, scoped fn(a: std.json.Writer, mut a_out: String,
+        mut items: std.json.Items) {
         for hold in holds {
-            std.json.element(a, mut items)
-            std.json.object(a, 2, scoped fn(row: std.json.Writer, mut f: std.json.Items) {
-                text_field(row, mut f, "child", id_hex(hold.child.hi, hold.child.lo))
-                counter_field(row, mut f, "base", hold.boundary.base_ordinal)
-                counter_field(row, mut f, "until_ms", hold.until_ms)
-                counter_field(row, mut f, "stamp", hold.stamp)
+            std.json.element(a, mut a_out, mut items)
+            std.json.object(a, mut a_out, 2, scoped fn(row: std.json.Writer, mut row_out: String,
+                mut f: std.json.Items) {
+                text_field(row, mut row_out, mut f, "child", id_hex(hold.child.hi, hold.child.lo))
+                counter_field(row, mut row_out, mut f, "base", hold.boundary.base_ordinal)
+                counter_field(row, mut row_out, mut f, "until_ms", hold.until_ms)
+                counter_field(row, mut row_out, mut f, "stamp", hold.stamp)
             })
         }
     })
@@ -57,39 +59,47 @@ fn archive_holds(obj: std.json.Writer, mut fields: std.json.Items, name: String,
 
 fn review_text(v: store.ArchiveReview) -> String {
     let mut text = string.new()
-    std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
-        std.json.object(w, 0, scoped fn(obj: std.json.Writer, mut fields: std.json.Items) {
-            text_field(obj, mut fields, "parent", id_hex(v.head.store.hi, v.head.store.lo))
-            text_field(obj, mut fields, "etag", std.hex.encode(std.object.tag_value(v.tag)))
+    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
+        std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
+            mut fields: std.json.Items) {
+            text_field(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
+                v.head.store.lo))
+            text_field(obj, mut obj_out, mut fields, "etag", std.hex.encode(std.object.tag_value(
+                v.tag)))
             let mut incarnation: Bytes = list.with_capacity(16)
             for byte in v.head.incarnation {
                 list.push(mut incarnation, byte)
             }
-            text_field(obj, mut fields, "incarnation", std.hex.encode(incarnation))
-            counter_field(obj, mut fields, "revision", v.head.rev)
-            counter_field(obj, mut fields, "binding_id", v.head.binding_id)
-            counter_field(obj, mut fields, "holder_epoch", v.head.holder_epoch)
-            std.json.write_member(obj, mut fields, "open_gap")
-            std.json.write_bool(obj, v.head.open_gap)
+            text_field(obj, mut obj_out, mut fields, "incarnation", std.hex.encode(incarnation))
+            counter_field(obj, mut obj_out, mut fields, "revision", v.head.rev)
+            counter_field(obj, mut obj_out, mut fields, "binding_id", v.head.binding_id)
+            counter_field(obj, mut obj_out, mut fields, "holder_epoch", v.head.holder_epoch)
+            std.json.write_member(obj, mut obj_out, mut fields, "open_gap")
+            std.json.write_bool(obj, mut obj_out, v.head.open_gap)
             if let Some(floor) = view v.head.floor_base {
-                counter_field(obj, mut fields, "floor_base", floor.base_ordinal)
+                counter_field(obj, mut obj_out, mut fields, "floor_base", floor.base_ordinal)
             }
-            archive_holds(obj, mut fields, "holds", v.head.holds)
-            std.json.write_member(obj, mut fields, "intervals")
-            std.json.array(obj, 1, scoped fn(a: std.json.Writer, mut items: std.json.Items) {
+            archive_holds(obj, mut obj_out, mut fields, "holds", v.head.holds)
+            std.json.write_member(obj, mut obj_out, mut fields, "intervals")
+            std.json.array(obj, mut obj_out, 1, scoped fn(a: std.json.Writer, mut a_out: String,
+                mut items: std.json.Items) {
                 for iv in v.intervals {
-                    std.json.element(a, mut items)
-                    std.json.object(a, 2, scoped fn(row: std.json.Writer, mut f: std.json.Items) {
-                        counter_field(row, mut f, "first_base", iv.first_base.base_ordinal)
-                        counter_field(row, mut f, "first_version", iv.first_base.main_version)
-                        counter_field(row, mut f, "first_ms", iv.first_base.main_at)
-                        counter_field(row, mut f, "through_base", iv.through.gen)
-                        counter_field(row, mut f, "through_unit", iv.through.ordinal)
-                        counter_field(row, mut f, "through_offset", iv.through.sub)
-                        counter_field(row, mut f, "through_version", iv.through.main_version)
-                        counter_field(row, mut f, "through_ms", iv.through.main_at)
-                        std.json.write_member(row, mut f, "closed_by_gap")
-                        std.json.write_bool(row, iv.closed_by_gap)
+                    std.json.element(a, mut a_out, mut items)
+                    std.json.object(a, mut a_out, 2, scoped fn(row: std.json.Writer,
+                        mut row_out: String, mut f: std.json.Items) {
+                        counter_field(row, mut row_out, mut f, "first_base",
+                            iv.first_base.base_ordinal)
+                        counter_field(row, mut row_out, mut f, "first_version",
+                            iv.first_base.main_version)
+                        counter_field(row, mut row_out, mut f, "first_ms", iv.first_base.main_at)
+                        counter_field(row, mut row_out, mut f, "through_base", iv.through.gen)
+                        counter_field(row, mut row_out, mut f, "through_unit", iv.through.ordinal)
+                        counter_field(row, mut row_out, mut f, "through_offset", iv.through.sub)
+                        counter_field(row, mut row_out, mut f, "through_version",
+                            iv.through.main_version)
+                        counter_field(row, mut row_out, mut f, "through_ms", iv.through.main_at)
+                        std.json.write_member(row, mut row_out, mut f, "closed_by_gap")
+                        std.json.write_bool(row, mut row_out, iv.closed_by_gap)
                     })
                 }
             })
@@ -206,17 +216,19 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     let floor = store.encode_restore_token(answer.plan.floor) ?=> |_| Exit(status: 1u8)
     let previous = store.encode_restore_token(answer.plan.previous) ?=> |_| Exit(status: 1u8)
     let mut text = string.new()
-    std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
-        std.json.object(w, 0, scoped fn(obj: std.json.Writer, mut fields: std.json.Items) {
-            text_field(obj, mut fields, "etag", std.hex.encode(std.object.tag_value(
+    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
+        std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
+            mut fields: std.json.Items) {
+            text_field(obj, mut obj_out, mut fields, "etag", std.hex.encode(std.object.tag_value(
                 answer.plan.head)))
-            text_field(obj, mut fields, "previous", previous)
-            text_field(obj, mut fields, "floor", floor)
-            counter_field(obj, mut fields, "previous_base",
+            text_field(obj, mut obj_out, mut fields, "previous", previous)
+            text_field(obj, mut obj_out, mut fields, "floor", floor)
+            counter_field(obj, mut obj_out, mut fields, "previous_base",
                 answer.plan.previous.boundary.base_ordinal)
-            counter_field(obj, mut fields, "proposed_base", answer.plan.floor.boundary.base_ordinal)
-            archive_holds(obj, mut fields, "limiting_holds", answer.limiting_holds)
-            counter_field(obj, mut fields, "deleted", answer.deleted)
+            counter_field(obj, mut obj_out, mut fields, "proposed_base",
+                answer.plan.floor.boundary.base_ordinal)
+            archive_holds(obj, mut obj_out, mut fields, "limiting_holds", answer.limiting_holds)
+            counter_field(obj, mut obj_out, mut fields, "deleted", answer.deleted)
         })
     })
     say(out, text)

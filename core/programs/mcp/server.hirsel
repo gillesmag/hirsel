@@ -212,8 +212,8 @@ fn failure(status: u16, id: rpc.Id, code: i64, message: String) -> Result[std.ht
 
 fn id_json(id: rpc.Id) -> String {
     let mut encoded = string.new()
-    std.json.write(mut encoded, false, fn(w) {
-        rpc.write_id(w, id)
+    std.json.write(mut encoded, false, fn(w, mut w_out) {
+        rpc.write_id(w, mut w_out, id)
     })
     take encoded
 }
@@ -271,17 +271,21 @@ fn server_info[Ctx: send](state: Server[Ctx]) -> String {
 
 fn tools_json[Ctx: send](tools: List[Tool[Ctx]]) -> String {
     let mut encoded = string.new()
-    std.json.write(mut encoded, false, fn(w) {
-        std.json.array(w, 0, fn(array_writer, mut rows) {
+    std.json.write(mut encoded, false, fn(w, mut w_out) {
+        std.json.array(w, mut w_out, 0, fn(array_writer, mut array_writer_out, mut rows) {
             for entry in tools {
-                std.json.element(array_writer, mut rows)
-                std.json.object(array_writer, 1, fn(tool_writer, mut fields) {
-                    std.json.write_member(tool_writer, mut fields, "name")
-                    std.json.write_string_value(tool_writer, entry.name)
-                    std.json.write_member(tool_writer, mut fields, "description")
-                    std.json.write_string_value(tool_writer, entry.description)
-                    std.json.write_member(tool_writer, mut fields, "inputSchema")
-                    result.unwrap(std.json.write_raw(tool_writer, entry.schema_document))
+                std.json.element(array_writer, mut array_writer_out, mut rows)
+                std.json.object(array_writer, mut array_writer_out, 1, fn(tool_writer,
+                    mut tool_writer_out, mut fields) {
+                    std.json.write_member(tool_writer, mut tool_writer_out, mut fields, "name")
+                    std.json.write_string_value(tool_writer, mut tool_writer_out, entry.name)
+                    std.json.write_member(tool_writer, mut tool_writer_out, mut fields,
+                        "description")
+                    std.json.write_string_value(tool_writer, mut tool_writer_out, entry.description)
+                    std.json.write_member(tool_writer, mut tool_writer_out, mut fields,
+                        "inputSchema")
+                    result.unwrap(std.json.write_raw(tool_writer, mut tool_writer_out,
+                        entry.schema_document))
                 })
             }
         })

@@ -283,8 +283,8 @@ fn post(n: Net, clock: Clock, peer: Endpoint, session: Session, take bearer: Opt
     let body = match id {
         Some(call_id) => {
             let mut encoded_id = string.new()
-            std.json.write(mut encoded_id, false, fn(w) {
-                rpc.write_id(w, call_id)
+            std.json.write(mut encoded_id, false, fn(w, mut w_out) {
+                rpc.write_id(w, mut w_out, call_id)
             })
             let Some(take copied) = rpc.id_value(encoded_id) else {
                 return Error(InvalidRequest)

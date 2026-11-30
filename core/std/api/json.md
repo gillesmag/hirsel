@@ -133,7 +133,8 @@ limit before `parse` admits or writes the document. The threshold follows
 [serde_json's default recursion limit](https://github.com/serde-rs/json/blob/f51fa15a7015c7d02817a46d2db44c899a0016e8/src/de.rs#L63).
 
 Use `write` to serialize one value directly into a caller-owned `String`.
-The scoped callback writes scalars or opens an object or array. Call
+The callback receives the formatting state and the output as a `mut String`
+parameter. Pass both to each writer operation and nested callback. Call
 `write_member` before each object value and `element` before each array
 value. Pretty mode indents two spaces for each level.
 

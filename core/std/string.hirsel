@@ -31,12 +31,13 @@ pub fn is_boundary(s: String, i: u64) -> bool {
 pub fn push_i64(mut s: String, n: i64) {
     // The magnitude in u64: two's complement negation of the same bits, exact for MIN.
     let bits: u64 = int.truncate(n)
-    if n < 0 {
+    let magnitude = if n < 0 {
         string.push_char(mut s, '-')
-        string.push_u64(mut s, int.wrapping_neg(bits))
+        int.wrapping_neg(bits)
     } else {
-        string.push_u64(mut s, bits)
+        bits
     }
+    string.push_u64(mut s, magnitude)
 }
 
 /// Appends n in `base` (2 to 36, lower-case), left-padded with `pad` to at least `width`
@@ -107,9 +108,12 @@ pub fn clear(mut s: String) {
 /// Ex: `let Some(colon) = string.find(line, 0, ":") else { return Error(Malformed) }`
 pub fn find(s: String, start: u64, pat: String) -> Option[u64] {
     let n = string.byte_len(s)
-    let hay = list.slice(string.as_bytes(s), start, n)
     let needle = string.as_bytes(pat)
     let m = list.len(needle)
+    if m == 1 {
+        return list.find_byte(string.as_bytes(s), start, n, needle[0])
+    }
+    let hay = list.slice(string.as_bytes(s), start, n)
     let rest = list.len(hay)
     if m > rest {
         return None

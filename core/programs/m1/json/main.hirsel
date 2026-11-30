@@ -27,32 +27,32 @@ fn parse_error(e: std.json.Error, n: u64) -> Result[m1.support.Error, m1.support
     Ok(m1.support.error(take label))
 }
 
-fn write_tree(w: std.json.Writer, j: Json, depth: u64) {
+fn write_tree(w: std.json.Writer, mut out: String, j: Json, depth: u64) {
     match j {
-        Null => std.json.write_null(w),
-        Bool(b) => std.json.write_bool(w, b),
-        Num(s) => std.json.write_number_spelling(w, s),
-        Str(s) => std.json.write_string_value(w, s),
-        Arr(xs) => std.json.array(w, depth, scoped fn(child: std.json.Writer,
-            mut items: std.json.Items) {
+        Null => std.json.write_null(w, mut out),
+        Bool(b) => std.json.write_bool(w, mut out, b),
+        Num(s) => std.json.write_number_spelling(w, mut out, s),
+        Str(s) => std.json.write_string_value(w, mut out, s),
+        Arr(xs) => std.json.array(w, mut out, depth, scoped fn(child: std.json.Writer,
+            mut child_out: String, mut items: std.json.Items) {
             for x in xs {
-                std.json.element(child, mut items)
-                write_tree(child, x, items.depth)
+                std.json.element(child, mut child_out, mut items)
+                write_tree(child, mut child_out, x, items.depth)
             }
         }),
-        Obj(fields) => std.json.object(w, depth, scoped fn(child: std.json.Writer,
-            mut items: std.json.Items) {
+        Obj(fields) => std.json.object(w, mut out, depth, scoped fn(child: std.json.Writer,
+            mut child_out: String, mut items: std.json.Items) {
             for (key, value) in fields {
-                std.json.write_member(child, mut items, key)
-                write_tree(child, value, items.depth)
+                std.json.write_member(child, mut child_out, mut items, key)
+                write_tree(child, mut child_out, value, items.depth)
             }
         }),
     }
 }
 
 fn render(mut out: String, j: Json) {
-    std.json.write(mut out, true, scoped fn(w: std.json.Writer) {
-        write_tree(w, j, 0)
+    std.json.write(mut out, true, scoped fn(w: std.json.Writer, mut w_out: String) {
+        write_tree(w, mut w_out, j, 0)
     })
 }
 

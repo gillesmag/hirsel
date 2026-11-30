@@ -246,17 +246,18 @@ pub fn incoming(source: String) -> Result[Incoming, ()] {
     }
 }
 
-pub fn write_id(writer: std.json.Writer, id: Id) {
+pub fn write_id(writer: std.json.Writer, mut out: String, id: Id) {
     match id {
-        TextId(s) => std.json.write_string_value(writer, s),
-        IntegerId(s) => std.json.write_number_spelling(writer, s),
+        TextId(s) => std.json.write_string_value(writer, mut out, s),
+        IntegerId(s) => std.json.write_number_spelling(writer, mut out, s),
     }
 }
 
-pub fn write_fields(writer: std.json.Writer, mut items: std.json.Items, fields: Fields) {
+pub fn write_fields(writer: std.json.Writer, mut out: String, mut items: std.json.Items,
+    fields: Fields) {
     for (key, raw) in fields {
-        std.json.write_member(writer, mut items, key)
-        let _ = std.json.write_raw(writer, raw)
+        std.json.write_member(writer, mut out, mut items, key)
+        let _ = std.json.write_raw(writer, mut out, raw)
     }
 }
 
@@ -270,19 +271,21 @@ pub fn encode_initialize_result(id: Id, fields: Fields) -> String {
 
 fn encode_result_body(id: Id, fields: Fields, complete: bool) -> String {
     let mut out = string.from("")
-    std.json.write(mut out, false, fn(document) {
-        std.json.object(document, 0, fn(w, mut items) {
-            std.json.write_member(w, mut items, "jsonrpc")
-            std.json.write_string_value(w, "2.0")
-            std.json.write_member(w, mut items, "id")
-            write_id(w, id)
-            std.json.write_member(w, mut items, "result")
-            std.json.object(w, 1, fn(result_writer, mut result_items) {
+    std.json.write(mut out, false, fn(document, mut document_out) {
+        std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
+            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
+            std.json.write_string_value(w, mut w_out, "2.0")
+            std.json.write_member(w, mut w_out, mut items, "id")
+            write_id(w, mut w_out, id)
+            std.json.write_member(w, mut w_out, mut items, "result")
+            std.json.object(w, mut w_out, 1, fn(result_writer, mut result_writer_out,
+                mut result_items) {
                 if complete {
-                    std.json.write_member(result_writer, mut result_items, "resultType")
-                    std.json.write_string_value(result_writer, "complete")
+                    std.json.write_member(result_writer, mut result_writer_out, mut result_items,
+                        "resultType")
+                    std.json.write_string_value(result_writer, mut result_writer_out, "complete")
                 }
-                write_fields(result_writer, mut result_items, fields)
+                write_fields(result_writer, mut result_writer_out, mut result_items, fields)
             })
         })
     })
@@ -291,23 +294,23 @@ fn encode_result_body(id: Id, fields: Fields, complete: bool) -> String {
 
 pub fn encode_fault(error: Fault) -> String {
     let mut out = string.from("")
-    std.json.write(mut out, false, fn(document) {
-        std.json.object(document, 0, fn(w, mut items) {
-            std.json.write_member(w, mut items, "jsonrpc")
-            std.json.write_string_value(w, "2.0")
+    std.json.write(mut out, false, fn(document, mut document_out) {
+        std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
+            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
+            std.json.write_string_value(w, mut w_out, "2.0")
             if let Some(id) = error.id {
-                std.json.write_member(w, mut items, "id")
-                write_id(w, id)
+                std.json.write_member(w, mut w_out, mut items, "id")
+                write_id(w, mut w_out, id)
             }
-            std.json.write_member(w, mut items, "error")
-            std.json.object(w, 1, fn(detail_writer, mut detail) {
-                std.json.write_member(detail_writer, mut detail, "code")
-                std.json.write_i64(detail_writer, error.code)
-                std.json.write_member(detail_writer, mut detail, "message")
-                std.json.write_string_value(detail_writer, error.message)
+            std.json.write_member(w, mut w_out, mut items, "error")
+            std.json.object(w, mut w_out, 1, fn(detail_writer, mut detail_writer_out, mut detail) {
+                std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "code")
+                std.json.write_i64(detail_writer, mut detail_writer_out, error.code)
+                std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "message")
+                std.json.write_string_value(detail_writer, mut detail_writer_out, error.message)
                 if let Some(data) = error.data {
-                    std.json.write_member(detail_writer, mut detail, "data")
-                    let _ = std.json.write_raw(detail_writer, data)
+                    std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "data")
+                    let _ = std.json.write_raw(detail_writer, mut detail_writer_out, data)
                 }
             })
         })
@@ -338,9 +341,9 @@ pub fn put(mut fields: Fields, key: String, take raw: String) {
 
 pub fn encode_object(fields: Fields) -> String {
     let mut out = string.new()
-    std.json.write(mut out, false, fn(document) {
-        std.json.object(document, 0, fn(w, mut items) {
-            write_fields(w, mut items, fields)
+    std.json.write(mut out, false, fn(document, mut document_out) {
+        std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
+            write_fields(w, mut w_out, mut items, fields)
         })
     })
     take out
@@ -348,19 +351,20 @@ pub fn encode_object(fields: Fields) -> String {
 
 pub fn encode_call(id: Option[Id], method: String, params_fields: Fields) -> String {
     let mut out = string.new()
-    std.json.write(mut out, false, fn(document) {
-        std.json.object(document, 0, fn(w, mut items) {
-            std.json.write_member(w, mut items, "jsonrpc")
-            std.json.write_string_value(w, "2.0")
+    std.json.write(mut out, false, fn(document, mut document_out) {
+        std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
+            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
+            std.json.write_string_value(w, mut w_out, "2.0")
             if let Some(call_id) = id {
-                std.json.write_member(w, mut items, "id")
-                write_id(w, call_id)
+                std.json.write_member(w, mut w_out, mut items, "id")
+                write_id(w, mut w_out, call_id)
             }
-            std.json.write_member(w, mut items, "method")
-            std.json.write_string_value(w, method)
-            std.json.write_member(w, mut items, "params")
-            std.json.object(w, 1, fn(params_writer, mut params_items) {
-                write_fields(params_writer, mut params_items, params_fields)
+            std.json.write_member(w, mut w_out, mut items, "method")
+            std.json.write_string_value(w, mut w_out, method)
+            std.json.write_member(w, mut w_out, mut items, "params")
+            std.json.object(w, mut w_out, 1, fn(params_writer, mut params_writer_out,
+                mut params_items) {
+                write_fields(params_writer, mut params_writer_out, mut params_items, params_fields)
             })
         })
     })

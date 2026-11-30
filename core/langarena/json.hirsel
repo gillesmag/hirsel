@@ -36,51 +36,54 @@ fn prepare(n: u64) -> Result[Document, helper.Error] {
     Ok(Document(coordinates: take coordinates, info: "some info"))
 }
 
-fn write_options(w: std.json.Writer, depth: u64, opts: Map[String, (i32, bool)]) {
-    std.json.object(w, depth, scoped fn(object: std.json.Writer, mut fields: std.json.Items) {
+fn write_options(w: std.json.Writer, mut out: String, depth: u64, opts: Map[String, (i32, bool)]) {
+    std.json.object(w, mut out, depth, scoped fn(object: std.json.Writer, mut object_out: String,
+        mut fields: std.json.Items) {
         for (key, opt) in opts {
             let (count, enabled) = opt
-            std.json.write_member(object, mut fields, key)
-            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer,
-                mut values: std.json.Items) {
-                std.json.element(array, mut values)
-                std.json.write_i64(array, int.widen(count))
-                std.json.element(array, mut values)
-                std.json.write_bool(array, enabled)
+            std.json.write_member(object, mut object_out, mut fields, key)
+            std.json.array(object, mut object_out, fields.depth, scoped fn(array: std.json.Writer,
+                mut array_out: String, mut values: std.json.Items) {
+                std.json.element(array, mut array_out, mut values)
+                std.json.write_i64(array, mut array_out, int.widen(count))
+                std.json.element(array, mut array_out, mut values)
+                std.json.write_bool(array, mut array_out, enabled)
             })
         }
     })
 }
 
-fn write_coordinate(w: std.json.Writer, depth: u64, row: NamedCoordinate) {
-    std.json.object(w, depth, scoped fn(object: std.json.Writer, mut fields: std.json.Items) {
-        std.json.write_member(object, mut fields, "x")
-        std.json.write_f64(object, row.point.x)
-        std.json.write_member(object, mut fields, "y")
-        std.json.write_f64(object, row.point.y)
-        std.json.write_member(object, mut fields, "z")
-        std.json.write_f64(object, row.point.z)
-        std.json.write_member(object, mut fields, "name")
-        std.json.write_string_value(object, row.name)
-        std.json.write_member(object, mut fields, "opts")
-        write_options(object, fields.depth, row.opts)
+fn write_coordinate(w: std.json.Writer, mut out: String, depth: u64, row: NamedCoordinate) {
+    std.json.object(w, mut out, depth, scoped fn(object: std.json.Writer, mut object_out: String,
+        mut fields: std.json.Items) {
+        std.json.write_member(object, mut object_out, mut fields, "x")
+        std.json.write_f64(object, mut object_out, row.point.x)
+        std.json.write_member(object, mut object_out, mut fields, "y")
+        std.json.write_f64(object, mut object_out, row.point.y)
+        std.json.write_member(object, mut object_out, mut fields, "z")
+        std.json.write_f64(object, mut object_out, row.point.z)
+        std.json.write_member(object, mut object_out, mut fields, "name")
+        std.json.write_string_value(object, mut object_out, row.name)
+        std.json.write_member(object, mut object_out, mut fields, "opts")
+        write_options(object, mut object_out, fields.depth, row.opts)
     })
 }
 
 fn render(data: Document) -> Result[String, helper.Error] {
     let mut out = string.new()
-    std.json.write(mut out, false, scoped fn(w: std.json.Writer) {
-        std.json.object(w, 0, scoped fn(object: std.json.Writer, mut fields: std.json.Items) {
-            std.json.write_member(object, mut fields, "coordinates")
-            std.json.array(object, fields.depth, scoped fn(array: std.json.Writer,
-                mut values: std.json.Items) {
+    std.json.write(mut out, false, scoped fn(w: std.json.Writer, mut w_out: String) {
+        std.json.object(w, mut w_out, 0, scoped fn(object: std.json.Writer, mut object_out: String,
+            mut fields: std.json.Items) {
+            std.json.write_member(object, mut object_out, mut fields, "coordinates")
+            std.json.array(object, mut object_out, fields.depth, scoped fn(array: std.json.Writer,
+                mut array_out: String, mut values: std.json.Items) {
                 for c in data.coordinates {
-                    std.json.element(array, mut values)
-                    write_coordinate(array, values.depth, c)
+                    std.json.element(array, mut array_out, mut values)
+                    write_coordinate(array, mut array_out, values.depth, c)
                 }
             })
-            std.json.write_member(object, mut fields, "info")
-            std.json.write_string_value(object, data.info)
+            std.json.write_member(object, mut object_out, mut fields, "info")
+            std.json.write_string_value(object, mut object_out, data.info)
         })
     })
     Ok(take out)

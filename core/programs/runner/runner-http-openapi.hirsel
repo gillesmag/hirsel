@@ -1,9 +1,3 @@
-fn openapi_text(mut doc: String, value: String) {
-    std.json.write(mut doc, false, scoped fn(writer: std.json.Writer) {
-        std.json.write_string_value(writer, value)
-    })
-}
-
 fn openapi_schema(mut doc: String, plan: std.json.JsonPlan, root: u64, index: u64, role: String) {
     let mut schema_plan: std.json.JsonPlan = clone(plan)
     schema_plan.root = root
@@ -32,7 +26,7 @@ fn openapi_binding(mut doc: String, op: HttpOperation, queries: List[HttpQueryPl
     if transactional && !op.alias {
         string.push(mut operation_id, ".route")
     }
-    openapi_text(mut doc, operation_id)
+    std.json.push_quoted(mut doc, operation_id)
     if let Some(retention) = op.retention_ms {
         string.push(mut doc, ",\"x-hirsel-retention-ms\":")
         string.push_u64(mut doc, retention)
@@ -51,7 +45,7 @@ fn openapi_binding(mut doc: String, op: HttpOperation, queries: List[HttpQueryPl
         }
         first_parameter = false
         string.push(mut doc, "{\"name\":")
-        openapi_text(mut doc, name)
+        std.json.push_quoted(mut doc, name)
         string.push(mut doc, ",\"in\":\"header\",\"schema\":{\"type\":\"string\"}}")
     }
     if binding.mode == Stream {
@@ -74,7 +68,7 @@ fn openapi_binding(mut doc: String, op: HttpOperation, queries: List[HttpQueryPl
             }
             first_parameter = false
             string.push(mut doc, "{\"name\":")
-            openapi_text(mut doc, field.name)
+            std.json.push_quoted(mut doc, field.name)
             string.push(mut doc, if source == Path {
                 ",\"in\":\"path\",\"required\":true,\"schema\":"
             } else {
@@ -132,7 +126,7 @@ fn openapi_binding(mut doc: String, op: HttpOperation, queries: List[HttpQueryPl
         string.push(mut doc, ",\"")
         string.push_u64(mut doc, int.widen(status))
         string.push(mut doc, "\":{\"description\":")
-        openapi_text(mut doc, description)
+        std.json.push_quoted(mut doc, description)
         if status == 409u16 || status == 503u16 {
             string.push(mut doc,
                 ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"minimum\":0")
@@ -152,7 +146,7 @@ fn openapi_reply(mut doc: String, op: HttpOperation, queries: List[HttpQueryPlan
     string.push(mut doc, "\"")
     string.push_u64(mut doc, int.widen(status))
     string.push(mut doc, "\":{\"description\":")
-    openapi_text(mut doc, if role == "ok" {
+    std.json.push_quoted(mut doc, if role == "ok" {
         "Result"
     } else {
         "Application error or protocol refusal"
@@ -252,7 +246,7 @@ fn http_openapi(ops: List[HttpOperation], queries: List[HttpQueryPlan],
             string.push(mut doc, ",")
         }
         first_path = false
-        openapi_text(mut doc, path)
+        std.json.push_quoted(mut doc, path)
         string.push(mut doc, ":{")
         let mut first = true
         for index in indices {
@@ -261,7 +255,7 @@ fn http_openapi(ops: List[HttpOperation], queries: List[HttpQueryPlan],
                 string.push(mut doc, ",")
             }
             first = false
-            openapi_text(mut doc, if op.alias {
+            std.json.push_quoted(mut doc, if op.alias {
                 "post"
             } else {
                 string.to_lower(http_method(op.binding.method))

@@ -43,8 +43,8 @@ fn sim_reply(status: u16, reason: String, fields: String, body: String) -> Bytes
 
 fn sim_id(id: rpc.Id) -> String {
     let mut out = string.new()
-    std.json.write(mut out, false, fn(w) {
-        rpc.write_id(w, id)
+    std.json.write(mut out, false, fn(w, mut w_out) {
+        rpc.write_id(w, mut w_out, id)
     })
     take out
 }

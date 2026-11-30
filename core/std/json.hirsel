@@ -360,14 +360,8 @@ fn decode_string(s: String, start: u64) -> Result[String, Error] {
     Ok(take key)
 }
 
-/// Holds the writer's scoped borrow of its destination.
-pub opaque scoped type WriterOutput {
-    append: scoped fn(scoped fn(mut String))
-}
-
-/// A scoped serializer that appends directly to the caller's String.
-pub scoped type Writer {
-    output: WriterOutput,
+/// Formatting state for a JSON writer. Each operation borrows its output for the call.
+pub type Writer {
     pretty: bool
 }
 
@@ -377,130 +371,109 @@ pub type Items {
     first: bool
 }
 
-/// Appends one value through build. Pretty uses two spaces per level.
-/// A refusal raises Capacity, leaving the prefix of completed appends in out.
+/// Builds one value with optional two-space indentation. Capacity preserves completed appends.
 /// Alloc: GROWTH of out and allocations made by build. Cost: O(output bytes).
-pub fn write(mut out: String, pretty: bool, build: scoped fn(json.Writer)) {
-    let output = WriterOutput(append: scoped fn(piece: scoped fn(mut String)) {
-        piece(mut out)
-    })
-    build(Writer(output, pretty))
-}
-
-fn append_raw(w: json.Writer, s: String) {
-    (w.output.append)(scoped fn(mut out: String) {
-        string.push(mut out, s)
-    })
+pub fn write(mut out: String, pretty: bool, build: scoped fn(json.Writer, mut String)) {
+    build(Writer(pretty), mut out)
 }
 
 /// Appends a quoted and escaped string.
-pub fn write_string_value(w: json.Writer, s: String) {
-    (w.output.append)(scoped fn(mut out: String) {
-        push_quoted(mut out, s)
-    })
+pub fn write_string_value(_w: json.Writer, mut out: String, s: String) {
+    push_quoted(mut out, s)
 }
 
 /// Appends the original spelling of a number accepted by the JSON reader.
-pub fn write_number_spelling(w: json.Writer, spelling: String) {
-    append_raw(w, spelling)
+pub fn write_number_spelling(_w: json.Writer, mut out: String, spelling: String) {
+    string.push(mut out, spelling)
 }
 
 /// Appends a signed integer as JSON.
-pub fn write_i64(w: json.Writer, n: i64) {
-    (w.output.append)(scoped fn(mut out: String) {
-        string.push_i64(mut out, n)
-    })
+pub fn write_i64(_w: json.Writer, mut out: String, n: i64) {
+    string.push_i64(mut out, n)
 }
 
 /// Appends an unsigned integer as JSON.
-pub fn write_u64(w: json.Writer, value: u64) -> Result[(), Error] {
-    (w.output.append)(scoped fn(mut out: String) {
-        string.push_u64(mut out, value)
-    })
+pub fn write_u64(_w: json.Writer, mut out: String, value: u64) -> Result[(), Error] {
+    string.push_u64(mut out, value)
     Ok(())
 }
 
 /// Appends raw only after checking that it contains one complete JSON value.
-pub fn write_raw(w: json.Writer, raw: String) -> Result[(), Error] {
+pub fn write_raw(_w: json.Writer, mut out: String, raw: String) -> Result[(), Error] {
     let _ = size(raw)?
-    append_raw(w, raw)
+    string.push(mut out, raw)
     Ok(())
 }
 
 /// Appends a binary64 using float.push_json_f64, including null for nonfinite.
-pub fn write_f64(w: json.Writer, n: f64) {
-    (w.output.append)(scoped fn(mut out: String) {
-        float.push_json_f64(mut out, n)
-    })
+pub fn write_f64(_w: json.Writer, mut out: String, n: f64) {
+    float.push_json_f64(mut out, n)
 }
 
 /// Appends the JSON spelling of a boolean.
-pub fn write_bool(w: json.Writer, b: bool) {
-    append_raw(w, if b {
-        "true"
+pub fn write_bool(_w: json.Writer, mut out: String, b: bool) {
+    if b {
+        string.push(mut out, "true")
     } else {
-        "false"
-    })
+        string.push(mut out, "false")
+    }
 }
 
 /// Appends JSON null.
-pub fn write_null(w: json.Writer) {
-    append_raw(w, "null")
+pub fn write_null(_w: json.Writer, mut out: String) {
+    string.push(mut out, "null")
 }
 
-fn indent_line(w: json.Writer, depth: u64) {
-    append_raw(w, "\n")
+cold fn indent_line(mut out: String, depth: u64) {
+    string.push(mut out, "\n")
     for _ in 0u64 .. depth {
-        append_raw(w, "  ")
+        string.push(mut out, "  ")
     }
 }
 
-fn container(w: json.Writer, depth: u64, open: String, close: String, body: scoped fn(json.Writer,
-    mut Items)) {
-    append_raw(w, open)
+fn container(w: json.Writer, mut out: String, depth: u64, open: String, close: String,
+    body: scoped fn(json.Writer, mut String, mut Items)) {
+    string.push(mut out, open)
     let mut items = Items(depth: depth + 1, first: true)
-    body(w, mut items)
+    body(w, mut out, mut items)
     if w.pretty && !items.first {
-        indent_line(w, depth)
+        indent_line(mut out, depth)
     }
-    append_raw(w, close)
+    string.push(mut out, close)
 }
 
-/// Appends an array. The root depth is zero. The body calls element
-/// before each value and uses items.depth for nested containers.
-pub fn array(w: json.Writer, depth: u64, body: scoped fn(json.Writer, mut Items)) {
-    container(w, depth, "[", "]", body)
+/// At root depth zero or a parent's items.depth, calls body to emit elements.
+pub fn array(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
+    mut Items)) {
+    container(w, mut out, depth, "[", "]", body)
 }
 
-/// Appends an object with the same depth convention as array.
-/// The body calls write_member before each value.
-pub fn object(w: json.Writer, depth: u64, body: scoped fn(json.Writer, mut Items)) {
-    container(w, depth, "{", "}", body)
+/// Uses array's depth convention. Call write_member before each value.
+pub fn object(w: json.Writer, mut out: String, depth: u64, body: scoped fn(json.Writer, mut String,
+    mut Items)) {
+    container(w, mut out, depth, "{", "}", body)
 }
 
 /// Writes the separator and any indentation before the next array value.
-pub fn element(w: json.Writer, mut items: Items) {
+pub fn element(w: json.Writer, mut out: String, mut items: Items) {
     if !items.first {
-        append_raw(w, ",")
+        string.push(mut out, ",")
     }
     if w.pretty {
-        indent_line(w, items.depth)
+        indent_line(mut out, items.depth)
     }
     items.first = false
 }
 
 /// Writes the separator, escaped key, and colon before the next member value.
-pub fn write_member(w: json.Writer, mut items: Items, key: String) {
-    element(w, mut items)
-    let pretty = w.pretty
-    (w.output.append)(scoped fn(mut out: String) {
-        push_quoted(mut out, key)
-        string.push(mut out, if pretty {
-            ": "
-        } else {
-            ":"
-        })
-    })
+pub fn write_member(w: json.Writer, mut out: String, mut items: Items, key: String) {
+    element(w, mut out, mut items)
+    push_quoted(mut out, key)
+    if w.pretty {
+        string.push(mut out, ": ")
+    } else {
+        string.push(mut out, ":")
+    }
 }
 
 /// Appends compact JSON, with members and duplicates in document order. Numbers keep
@@ -509,48 +482,47 @@ pub fn write_member(w: json.Writer, mut items: Items, key: String) {
 /// in s, possibly an unfinished JSON value; the refused append changes nothing.
 /// Alloc: GROWTH of s. Cost: O(encoded bytes). Ex: std.json.push_json(mut s, doc)
 pub fn push_json(mut s: String, x: Json) {
-    write(mut s, false, scoped fn(w: json.Writer) {
-        write_document(w, x, 0, false)
+    write(mut s, false, scoped fn(w: json.Writer, mut w_out: String) {
+        write_document(w, mut w_out, x, 0, false)
     })
 }
 
-/// Appends JSON with two-space indentation and the ObjectIndex duplicate policy.
-/// Fails: Capacity, preserving all completed appends. Alloc: GROWTH of s and
-/// a temporary index for each object. Cost: O(encoded bytes) plus indexing.
+/// Indents two spaces with the ObjectIndex duplicate policy. Capacity preserves completed appends.
+/// Alloc: GROWTH of s plus an index per object. Cost: O(encoded bytes) plus indexing.
 pub fn push_pretty(mut s: String, x: Json) {
-    write(mut s, true, scoped fn(w: json.Writer) {
-        write_document(w, x, 0, true)
+    write(mut s, true, scoped fn(w: json.Writer, mut w_out: String) {
+        write_document(w, mut w_out, x, 0, true)
     })
 }
 
-fn write_document(w: json.Writer, x: Json, depth: u64, unique: bool) {
+fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: bool) {
     match x {
-        Null => write_null(w),
-        False => write_bool(w, false),
-        True => write_bool(w, true),
-        Num(t) => write_number_spelling(w, text.as_string(t)),
-        Str(t) => write_string_value(w, text.as_string(t)),
-        Arr(xs) => array(w, depth, scoped fn(w2: json.Writer, mut items: Items) {
+        Null => write_null(w, mut out),
+        False => write_bool(w, mut out, false),
+        True => write_bool(w, mut out, true),
+        Num(t) => write_number_spelling(w, mut out, text.as_string(t)),
+        Str(t) => write_string_value(w, mut out, text.as_string(t)),
+        Arr(xs) => array(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
             for v in xs {
-                element(w2, mut items)
-                write_document(w2, v, items.depth, unique)
+                element(w2, mut w2_out, mut items)
+                write_document(w2, mut w2_out, v, items.depth, unique)
             }
         }),
         Obj(ms) => if unique {
             let order = index(ms)
-            object(w, depth, scoped fn(w2: json.Writer, mut items: Items) {
+            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
                 for i in 0u64 .. seq.len(ms) {
                     if let Some((key, value)) = shown(order, i) {
-                        write_member(w2, mut items, key)
-                        write_document(w2, value, items.depth, true)
+                        write_member(w2, mut w2_out, mut items, key)
+                        write_document(w2, mut w2_out, value, items.depth, true)
                     }
                 }
             })
         } else {
-            object(w, depth, scoped fn(w2: json.Writer, mut items: Items) {
+            object(w, mut out, depth, scoped fn(w2, mut w2_out, mut items) {
                 for m in ms {
-                    write_member(w2, mut items, text.as_string(m.key))
-                    write_document(w2, m.value, items.depth, false)
+                    write_member(w2, mut w2_out, mut items, text.as_string(m.key))
+                    write_document(w2, mut w2_out, m.value, items.depth, false)
                 }
             })
         },
@@ -568,66 +540,92 @@ fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
         }
     }
     for j in i .. end {
-        let c = b[j]
-        if c < 0x20 || c == b'"' || c == b'\\' {
+        if ESCAPE_OFFSETS[b[j]] != 255 {
             return j
         }
     }
     end
 }
 
-// Copy runs between ASCII escapes as in Goose stdlib/json.goose:35 and serde_json 1.0.154 ser.rs:2079.
 /// Appends a JSON string, including quotes. Fails: Capacity.
-pub fn push_quoted(mut s: String, value: String) {
-    emit_quoted(value, scoped fn(piece: String) {
-        string.push(mut s, piece)
-    })
+pub fn push_quoted(mut out: String, value: String) {
+    string.push(mut out, "\"")
+    let b = string.as_bytes(value)
+    let end = list.len(b)
+    let first = next_quote_escape(b, 0, end)
+    if first == end {
+        string.push(mut out, value)
+    } else {
+        push_escaped_runs(mut out, value, first)
+    }
+    string.push(mut out, "\"")
+}
+
+cold fn push_escaped_runs(mut out: String, value: String, first: u64) {
+    let b = string.as_bytes(value)
+    let end = list.len(b)
+    let mut start = 0u64
+    let mut i = first
+    while i < end {
+        if start != i {
+            string.push(mut out, string.slice(value, start, i))
+        }
+        string.push(mut out, quoted_escape(ESCAPES, b[i]))
+        start = i + 1
+        i = next_quote_escape(b, start, end)
+    }
+    if start != end {
+        string.push(mut out, string.slice(value, start, end))
+    }
 }
 
 /// Appends a JSON string, including quotes, to a byte buffer.
 /// Fails: Capacity. Alloc: GROWTH of out only. Cost: O(bytes written).
 pub fn append_quoted(mut out: Bytes, value: String) {
-    emit_quoted(value, scoped fn(piece: String) {
-        list.append(mut out, string.as_bytes(piece))
-    })
-}
-
-fn emit_quoted(value: String, append: scoped fn(String)) {
-    append("\"")
+    list.push(mut out, b'"')
     let b = string.as_bytes(value)
     let end = list.len(b)
-    let mut i = next_quote_escape(b, 0, end)
-    if i == end {
-        append(value)
-    } else {
-        let mut start: u64 = 0
-        while i < end {
-            append(string.slice(value, start, i))
-            append(quoted_escape(ESCAPES, b[i]))
-            start = i + 1
-            i = next_quote_escape(b, start, end)
+    let mut start = 0u64
+    while start < end {
+        let i = next_quote_escape(b, start, end)
+        if start != i {
+            list.append(mut out, list.slice(b, start, i))
         }
-        append(string.slice(value, start, end))
+        if i == end {
+            break
+        }
+        list.append(mut out, string.as_bytes(quoted_escape(ESCAPES, b[i])))
+        start = i + 1
     }
-    append("\"")
+    list.push(mut out, b'"')
+}
+
+// Index of the escape in ESCAPES, or 255 for a byte that can be copied verbatim.
+const ESCAPE_OFFSETS: Inline[u8, 256] = escape_offsets()
+
+fn escape_offsets() -> Inline[u8, 256] {
+    let mut offsets: Inline[u8, 256] =[255; 256]
+    for c in 0u8 .. 32 {
+        offsets[c] = 14 + 6 * c
+    }
+    offsets[b'"'] = 0
+    offsets[b'\\'] = 2
+    offsets[8] = 4
+    offsets[9] = 6
+    offsets[10] = 8
+    offsets[12] = 10
+    offsets[13] = 12
+    offsets
 }
 
 fn quoted_escape(escapes: String, c: u8) -> View[String] in escapes {
-    let offset: u64 = match c {
-        b'"' => 0,
-        b'\\' => 2,
-        8 => 4,
-        9 => 6,
-        10 => 8,
-        12 => 10,
-        13 => 12,
-        _ => {
-            let control: u64 = int.widen(c)
-            let start = 14 + control * 6
-            return string.slice(escapes, start, start + 6)
-        },
+    let offset: u64 = int.widen(ESCAPE_OFFSETS[c])
+    let width: u64 = if offset < 14 {
+        2
+    } else {
+        6
     }
-    string.slice(escapes, offset, offset + 2)
+    string.slice(escapes, offset, offset + width)
 }
 
 // The short escapes occupy the first 14 bytes, followed by fixed-width control escapes.
@@ -3178,8 +3176,8 @@ pub fn patch(r: Region, input: Json, operations: Json) -> Result[Option[Json in 
         return Ok(None)
     }
     let mut encoded = string.new()
-    write(mut encoded, false, scoped fn(w: json.Writer) {
-        patch_write(w, node, 0)
+    write(mut encoded, false, scoped fn(w: json.Writer, mut w_out: String) {
+        patch_write(w, mut w_out, node, 0)
     })
     match parse(r, encoded) {
         Ok(take result) => Ok(Some(take result)),
@@ -3237,23 +3235,25 @@ fn patch_copy(j: PatchNode) -> PatchNode {
     }
 }
 
-fn patch_write(w: json.Writer, j: PatchNode, depth: u64) {
+fn patch_write(w: json.Writer, mut out: String, j: PatchNode, depth: u64) {
     match j {
-        PNull => write_null(w),
-        PFalse => write_bool(w, false),
-        PTrue => write_bool(w, true),
-        PNum(s) => write_number_spelling(w, s),
-        PStr(s) => write_string_value(w, s),
-        PArr(xs) => array(w, depth, scoped fn(child: json.Writer, mut items: Items) {
+        PNull => write_null(w, mut out),
+        PFalse => write_bool(w, mut out, false),
+        PTrue => write_bool(w, mut out, true),
+        PNum(s) => write_number_spelling(w, mut out, s),
+        PStr(s) => write_string_value(w, mut out, s),
+        PArr(xs) => array(w, mut out, depth, scoped fn(child: json.Writer, mut child_out: String,
+            mut items: Items) {
             for x in xs {
-                element(child, mut items)
-                patch_write(child, x, items.depth)
+                element(child, mut child_out, mut items)
+                patch_write(child, mut child_out, x, items.depth)
             }
         }),
-        PObj(xs) => object(w, depth, scoped fn(child: json.Writer, mut items: Items) {
+        PObj(xs) => object(w, mut out, depth, scoped fn(child: json.Writer, mut child_out: String,
+            mut items: Items) {
             for m in xs {
-                write_member(child, mut items, m.key)
-                patch_write(child, m.node, items.depth)
+                write_member(child, mut child_out, mut items, m.key)
+                patch_write(child, mut child_out, m.node, items.depth)
             }
         }),
     }

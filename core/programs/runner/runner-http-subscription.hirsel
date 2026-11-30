@@ -23,7 +23,7 @@ pub fn http_read_access(to: PublisherPost, declarations: List[store.DeclaredColl
 
 fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
     let mut label = string.new()
-    openapi_text(mut label, name)
+    std.json.push_quoted(mut label, name)
     map.insert(mut tables, id, take label)
 }
 

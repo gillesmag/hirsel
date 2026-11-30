@@ -1159,26 +1159,31 @@ fn cursor_integers() -> bool {
 fn cursor_writer() -> bool {
     let mut out = string.from("prefix")
     let mut refused = false
-    json.write(mut out, false, scoped fn(w: json.Writer) {
-        refused = match json.write_raw(w, "1,2") {
+    // A writer reused with another output must append every escaped run there.
+    let mut other = string.from("other:")
+    json.write(mut out, false, scoped fn(w: json.Writer, mut w_out: String) {
+        json.write_string_value(w, mut other, "abcdefgh\n\"é\\tail")
+        refused = match json.write_raw(w, mut w_out, "1,2") {
             Error(Syntax(1)) => true,
             _ => false,
         }
-        json.array(w, 0, fn(array: json.Writer, mut items: json.Items) {
-            json.element(array, mut items)
-            result.unwrap(json.write_u64(array, 18446744073709551615))
-            json.element(array, mut items)
-            result.unwrap(json.write_raw(array, " {\"x\":true} "))
-            json.element(array, mut items)
-            json.object(array, items.depth, fn(object: json.Writer, mut fields: json.Items) {
-                json.write_member(object, mut fields, "a\"b")
-                json.write_i64(object, -42)
-                json.write_member(object, mut fields, "line\n")
-                json.write_f64(object, -0.5)
+        json.array(w, mut w_out, 0, fn(array: json.Writer, mut array_out: String,
+            mut items: json.Items) {
+            json.element(array, mut array_out, mut items)
+            result.unwrap(json.write_u64(array, mut array_out, 18446744073709551615))
+            json.element(array, mut array_out, mut items)
+            result.unwrap(json.write_raw(array, mut array_out, " {\"x\":true} "))
+            json.element(array, mut array_out, mut items)
+            json.object(array, mut array_out, items.depth, fn(object: json.Writer,
+                mut object_out: String, mut fields: json.Items) {
+                json.write_member(object, mut object_out, mut fields, "a\"b")
+                json.write_i64(object, mut object_out, -42)
+                json.write_member(object, mut object_out, mut fields, "line\n")
+                json.write_f64(object, mut object_out, -0.5)
             })
         })
     })
-    refused && out ==
+    refused && other == "other:\"abcdefgh\\n\\\"é\\\\tail\"" && out ==
         "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5}]"
 }
 

@@ -75,7 +75,7 @@ fn add_http_query(mut queries: List[HttpQueryPlan], key: Bytes, entry: Exported)
     let mut projections: List[HttpSlotPlan] = list.with_capacity(list.len(entry.slots))
     for row in entry.slots {
         let mut name = string.new()
-        openapi_text(mut name, row.name)
+        std.json.push_quoted(mut name, row.name)
         let row_key = bind_shape(row.key_json)?
         let value = bind_shape(row.value)?
         list.push(mut projections, HttpSlotPlan(name: take name, key: arc.new(take row_key),

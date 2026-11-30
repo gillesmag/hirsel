@@ -99,9 +99,7 @@ fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.ht
         Gone => string.push(mut text, "\"gone\""),
         Conflict(name) => {
             string.push(mut text, "\"conflict\",\"name\":")
-            std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
-                std.json.write_string_value(w, name)
-            })
+            std.json.push_quoted(mut text, name)
         },
     }
     string.push(mut text, "}")

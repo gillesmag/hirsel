@@ -148,9 +148,7 @@ fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map
                 string.push(mut object, ",")
             }
             first = false
-            std.json.write(mut object, false, scoped fn(w: std.json.Writer) {
-                std.json.write_string_value(w, name)
-            })
+            std.json.push_quoted(mut object, name)
             string.push(mut object, ":")
             string.push(mut object, raw)
         }
@@ -259,9 +257,7 @@ fn http_scalar_text(plan: std.json.JsonPlan, shape: u64, value: String) -> Resul
     }
     if op == 2u8 || op == 6u8 || op == 10u8 || op == 13u8 {
         let mut text = string.new()
-        std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
-            std.json.write_string_value(w, value)
-        })
+        std.json.push_quoted(mut text, value)
         return Ok(take text)
     }
     if op == 1u8 {

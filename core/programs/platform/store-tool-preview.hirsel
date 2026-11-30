@@ -14,12 +14,13 @@ fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: Strin
         list.push(mut bytes_in, byte)
     }
     let mut text = string.new()
-    std.json.write(mut text, false, scoped fn(w: std.json.Writer) {
-        std.json.object(w, 0, scoped fn(obj: std.json.Writer, mut fields: std.json.Items) {
-            text_field(obj, mut fields, "incarnation", std.hex.encode(bytes_in))
-            counter_field(obj, mut fields, "stamp", stamp)
-            counter_field(obj, mut fields, "until_ms", until)
-            text_field(obj, mut fields, "state", state)
+    std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
+        std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
+            mut fields: std.json.Items) {
+            text_field(obj, mut obj_out, mut fields, "incarnation", std.hex.encode(bytes_in))
+            counter_field(obj, mut obj_out, mut fields, "stamp", stamp)
+            counter_field(obj, mut obj_out, mut fields, "until_ms", until)
+            text_field(obj, mut obj_out, mut fields, "state", state)
         })
     })
     say(out, text)

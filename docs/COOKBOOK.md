@@ -174,10 +174,10 @@ fn user_by_id(
     return Ok(Reply(std.http.response(400, b"missing id", true)?))
   }
   let mut json_text = string.new()
-  std.json.write(mut json_text, false, fn(w: std.json.Writer) {
-    std.json.object(w, 0, fn(w2: std.json.Writer, mut items: std.json.Items) {
-      std.json.write_member(w2, mut items, "id")
-      std.json.write_string_value(w2, id)
+  std.json.write(mut json_text, false, fn(w, mut text) {
+    std.json.object(w, mut text, 0, fn(member, mut object_text, mut items) {
+      std.json.write_member(member, mut object_text, mut items, "id")
+      std.json.write_string_value(member, mut object_text, id)
     })
   })
   let mut body: Bytes = list.new()

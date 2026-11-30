@@ -750,9 +750,7 @@ pub fn sign_jwt(s: Signer, claims: String) -> Result[String, Error] {
     match view s.kid {
         Some(kid) => {
             string.push(mut header, ",\"kid\":")
-            json.write(mut header, false, scoped fn(w: json.Writer) {
-                json.write_string_value(w, kid)
-            })
+            json.push_quoted(mut header, kid)
         },
         None => {},
     }
