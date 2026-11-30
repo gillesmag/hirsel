@@ -10,14 +10,37 @@ pub(super) struct Counted {
     pub(super) limit: ValueId,
     pub(super) next: ValueId,
     pub(super) steps: u64,
+    pub(super) stride: u64,
+    pub(super) inner: BTreeMap<usize, (ValueId, ValueId)>,
 }
 
 impl Counted {
-    pub(super) fn recognize(
+    pub(super) fn catalog(
+        b: &Body,
+        constants: &[Option<u64>],
+        locals: &[Option<SlotId>],
+        membership: &[Vec<usize>],
+    ) -> BTreeMap<usize, Self> {
+        let mut candidates: Vec<_> = (0..b.blocks.len())
+            .filter(|&h| membership[h].contains(&h))
+            .collect();
+        candidates.sort_by_key(|&h| std::cmp::Reverse(membership[h].len()));
+        let mut children = BTreeMap::new();
+        for h in candidates {
+            if let Some(q) = Self::one(b, h, constants, locals, membership, &children) {
+                children.insert(h, q);
+            }
+        }
+        children
+    }
+
+    fn one(
         b: &Body,
         header: usize,
         constants: &[Option<u64>],
         locals: &[Option<SlotId>],
+        membership: &[Vec<usize>],
+        children: &BTreeMap<usize, Self>,
     ) -> Option<Self> {
         let (test, reads) = b.blocks[header].insts.get(&b.insts)?.split_last()?;
         let Inst::Compare {
@@ -47,6 +70,7 @@ impl Counted {
         let Terminator::Branch { condition, yes, no } = b.terminators[header] else {
             return None;
         };
+        let mut entry = yes;
         let yes = &b.edges[yes.index()];
         if condition != *result
             || yes.args.len != 0
@@ -58,14 +82,75 @@ impl Counted {
         let mut block = yes.target.index();
         let mut path = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut own = Vec::new();
+        let mut previous = header;
+        let mut inner = BTreeMap::new();
+        let mut steps = 0u64;
         let (back_id, early) = loop {
-            if !seen.insert(block)
-                || b.blocks[block].params.len != 0
+            if !membership[block].contains(&header)
+                || !seen.insert(block)
                 || block == b.edges[no.index()].target.index()
             {
                 return None;
             }
             path.push(block);
+            if let Some(child) = children.get(&block) {
+                if child.early.is_some() {
+                    return None;
+                }
+                let start = if let Some(slot) = child.slot {
+                    let stores = b.blocks[previous].insts.get(&b.insts)?;
+                    stores.iter().rev().find_map(|i| match *i {
+                        Inst::Store { address, value }
+                            if locals[address.index()] == locals[slot.index()] =>
+                        {
+                            Some(value)
+                        }
+                        _ => None,
+                    })?
+                } else {
+                    let n = b.blocks[block]
+                        .params
+                        .get(&b.pools.values)?
+                        .iter()
+                        .position(|v| *v == child.index)?;
+                    *b.edges[entry.index()].args.get(&b.pools.values)?.get(n)?
+                };
+                let start = constants[start.index()]?;
+                let end = constants[child.limit.index()]?;
+                let trips = end.saturating_sub(start).div_ceil(child.stride);
+                start.checked_add(trips.checked_mul(child.stride)?)?;
+                steps = steps.checked_add(trips.checked_mul(child.steps)?)?;
+                inner.insert(block, (child.index, child.limit));
+                inner.extend(child.inner.iter().map(|(&h, &range)| (h, range)));
+                for &nested in &child.path {
+                    if !seen.insert(nested) {
+                        return None;
+                    }
+                    path.push(nested);
+                }
+                let Terminator::Branch { no: exit, .. } = b.terminators[block] else {
+                    return None;
+                };
+                previous = block;
+                entry = exit;
+                block = b.edges[exit.index()].target.index();
+                if block == header {
+                    return None;
+                }
+                continue;
+            }
+            if b.blocks[block].params.len != 0 {
+                return None;
+            }
+            own.push(block);
+            let count = b.blocks[block]
+                .insts
+                .get(&b.insts)?
+                .iter()
+                .filter(|i| matches!(i, Inst::Step { .. }))
+                .count();
+            steps = steps.checked_add(count as u64)?;
             let edge = match b.terminators[block] {
                 Terminator::Jump(e) => e,
                 Terminator::Branch { condition, yes, no } => {
@@ -89,9 +174,11 @@ impl Counted {
             if e.target.index() == header {
                 break (edge, None);
             }
-            if e.args.len != 0 {
+            if e.args.len != 0 && !children.contains_key(&e.target.index()) {
                 return None;
             }
+            previous = block;
+            entry = edge;
             block = e.target.index();
         };
         let back = &b.edges[back_id.index()];
@@ -116,27 +203,37 @@ impl Counted {
         } else {
             back.args.get(&b.pools.values)?[params.iter().position(|p| p == index)?]
         };
-        if !body().any(|i| match *i {
-            Inst::Binary {
-                result,
-                op: BinaryOp::Add,
-                left,
-                right,
-                ..
-            }
-            | Inst::IntArith {
-                result,
-                op: ArithOp::Add,
-                mode: ArithMode::Wrapping,
-                flag: None,
-                left,
-                right,
-            } => result == next && left == *index && constants[right.index()] == Some(1),
-            _ => false,
-        }) {
+        let stride = own
+            .iter()
+            .flat_map(|&block| b.blocks[block].insts.get(&b.insts).unwrap())
+            .find_map(|i| match *i {
+                Inst::Binary {
+                    result,
+                    op: BinaryOp::Add,
+                    left,
+                    right,
+                    ..
+                }
+                | Inst::IntArith {
+                    result,
+                    op: ArithOp::Add,
+                    mode: ArithMode::Wrapping,
+                    flag: None,
+                    left,
+                    right,
+                } if result == next && left == *index => constants[right.index()],
+                _ => None,
+            })?;
+        if stride == 0 {
             return None;
         }
-        let steps = body().filter(|i| matches!(i, Inst::Step { .. })).count() as u64;
+        // A write in a child can execute zero or many times per outer trip.
+        if let Some(slot) = slot
+            && !own.iter().any(|&i| b.blocks[i].insts.get(&b.insts).unwrap().iter().any(|row|
+                matches!(*row, Inst::Store { address, value } if value == next && locals[address.index()] == locals[slot.index()])))
+        {
+            return None;
+        }
         (steps != 0).then_some(Self {
             header,
             path,
@@ -147,6 +244,8 @@ impl Counted {
             limit: *limit,
             next,
             steps,
+            inner,
+            stride,
         })
     }
 }

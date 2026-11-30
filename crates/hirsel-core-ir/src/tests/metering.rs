@@ -187,6 +187,43 @@ fn sum_to_requires_its_user_loop_charge() {
             .unwrap_err()
             .contains("loop reservation")
     );
+    // Paying only for the outer step at each trip would skip all three
+    // charges in its strided child. The unchanged nested CFG fixes the cost.
+    let mut underpaid = counted.clone();
+    let b = underpaid.functions[9].body.as_mut().unwrap();
+    let (_, _, fast) = residue::guarded_loops(b)
+        .find(|(slow, _, _)| *slow == 1)
+        .expect("outer loop pays for its child");
+    let rows = b.blocks[fast - 1].insts;
+    let cost = rows
+        .get(&b.insts)
+        .unwrap()
+        .iter()
+        .find_map(|i| match *i {
+            Inst::IntArith {
+                op: ArithOp::Mul,
+                mode: ArithMode::Saturating,
+                right,
+                ..
+            } => Some(right),
+            _ => None,
+        })
+        .unwrap();
+    let inst = b
+        .insts
+        .iter_mut()
+        .find(|i| matches!(i, Inst::Const {result, ..} if *result == cost))
+        .unwrap();
+    *inst = Inst::Const {
+        result: cost,
+        bits: 1,
+    };
+    assert!(
+        wf::specialized_module(&underpaid)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
+
     let b = counted.functions[0].body.as_mut().unwrap();
     let reservation = b
         .calls

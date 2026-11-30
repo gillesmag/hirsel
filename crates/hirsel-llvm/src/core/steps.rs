@@ -6,9 +6,7 @@ mod neutral_runtime;
 mod regions;
 mod window;
 use neutral_runtime::neutral_runtime;
-pub(super) use regions::Region;
-pub(super) use regions::block_groups;
-pub(super) use regions::plans as regions;
+pub(super) use regions::{Region, batch};
 
 #[cfg(all(test, not(hirsel_lazy_core)))]
 #[test]
@@ -74,7 +72,7 @@ b6:
     let body = module.functions[0].body.as_ref().unwrap();
     let facts = failure::Failures::new(&module);
     let neutral = neutral_functions(&module, None);
-    let selected = loops(&module, body, &facts.constants[0], &neutral);
+    let (selected, _, _) = batch(&module, body, &facts.constants[0], &neutral, true);
     assert!(
         selected
             .iter()
@@ -826,10 +824,8 @@ pub(super) fn loops(
     body: &Body,
     constants: &[Option<u64>],
     neutral: &[bool],
+    reserved: &BTreeSet<usize>,
 ) -> Vec<Loop> {
-    let reserved: BTreeSet<_> = hirsel_core_ir::residue::guarded_loops(body)
-        .map(|(header, _, _)| header)
-        .collect();
     let mut known = BTreeMap::new();
     let headers = std::cell::OnceCell::new();
     loop {

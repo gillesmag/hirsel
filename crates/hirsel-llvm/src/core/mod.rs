@@ -853,18 +853,9 @@ fn emit_prepared(
             }
             // Eager and lazy objects use the same exact-metering CFG at every
             // optimization level. LLVM promotes its joins to registers at Speed.
-            let step_loops = if batch_steps {
-                steps::loops(module, body, e.constants, neutral_functions)
-            } else {
-                Vec::new()
-            };
-            let step_regions = if batch_steps {
-                steps::regions(module, body, neutral_functions, &step_loops)
-            } else {
-                Vec::new()
-            };
+            let (step_loops, step_regions, step_groups) =
+                steps::batch(module, body, e.constants, neutral_functions, batch_steps);
             e.open_contain(&step_loops, &step_regions);
-            let step_groups = steps::block_groups(module, body, neutral_functions, batch_steps);
             if !step_loops.is_empty()
                 || !step_regions.is_empty()
                 || step_groups.iter().any(|g| !g.is_empty())

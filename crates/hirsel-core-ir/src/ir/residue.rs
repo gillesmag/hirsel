@@ -76,6 +76,19 @@ fn headers(b: &Body) -> Vec<Vec<usize>> {
     headers
 }
 
+/// Checked copies retain the original per-step window and failure sites.
+pub fn checked_loop_blocks(b: &Body) -> BTreeSet<usize> {
+    let checked: BTreeSet<_> = guarded_loops(b).map(|(h, _, _)| h).collect();
+    if checked.is_empty() {
+        return checked;
+    }
+    headers(b)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, enclosing)| enclosing.iter().any(|h| checked.contains(h)).then_some(i))
+        .collect()
+}
+
 type Ranges = Vec<Option<Interval>>;
 
 fn union(ranges: &mut Option<Ranges>, values: Ranges) {

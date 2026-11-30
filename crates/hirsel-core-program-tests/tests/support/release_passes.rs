@@ -348,6 +348,12 @@ fn loop_reservation_preserves_the_written_prefix_and_failure_site() {
         (8, 1, 3),
         (8, 1, u64::MAX),
         (8, 0, u64::MAX),
+        (9, 0, 0),
+        (9, 6, 20),
+        (9, 6, 8),
+        (9, 6, 4),
+        (9, 6, 3),
+        (9, u64::MAX, 1),
     ]
     .map(|(function, count, budget)| Case {
         function: FuncId(function),
