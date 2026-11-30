@@ -15,7 +15,8 @@ import arena
 import build
 
 
-ARENA_ROWS = ("Json::ParseMapping", "Json::Generate", "Base64::Encode", "Matmul::Single")
+ARENA_ROWS = ("Json::ParseMapping", "Json::Generate", "Base64::Encode", "Matmul::Single",
+              "Binarytrees::Arena")
 
 
 def prepare(suite, compiler, runtime, clang, fixture, out):

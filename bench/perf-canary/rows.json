@@ -679,6 +679,34 @@
       ]
     },
     {
+      "id": "arena/Binarytrees::Arena",
+      "probe": "arena",
+      "core": "A",
+      "deadline_s": 10,
+      "group_deadline_s": 32,
+      "engine": "llvm",
+      "profile": "release",
+      "scope": "whole process with board input",
+      "unit": "iteration",
+      "workload": "Binarytrees::Arena",
+      "operations": 30,
+      "group": "langarena-runtime",
+      "selector": "arena/Binarytrees::Arena",
+      "build_target": "//bench/perf-canary:inputs-langarena-runtime",
+      "work": 30,
+      "oracle": {
+        "checksum": 75497436,
+        "status": "OK"
+      },
+      "metrics": [
+        {
+          "name": "instructions",
+          "units": "instructions per completed unit",
+          "rule": "instructions-3"
+        }
+      ]
+    },
+    {
       "id": "compile/cold",
       "probe": "compile",
       "core": "B",

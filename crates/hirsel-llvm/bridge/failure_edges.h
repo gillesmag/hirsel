@@ -33,6 +33,68 @@ static inline int hirsel_failure_reaches_raise(LLVMBasicBlockRef block) {
   return 0;
 }
 
+// A shared return block `phi ...; ret phi` whose incoming value on a cold
+// conditional edge is a constant (a callee's failure, returned as
+// `{ 0, 1 }`) gets a return of its own on that edge. Left to the shared
+// block, the edge is critical, and instruction selection materializes the
+// constant ahead of the branch in the hot predecessor: a move per call on the
+// success path, and a register held across the test, which in
+// Binarytrees::Arena's recursive builder moved the node index into `r13` and
+// split its `lea` (+1.6% instructions). Branch folding merges the identical
+// cold returns again.
+static inline int hirsel_owns_return(LLVMValueRef phi, unsigned k,
+                                     LLVMBasicBlockRef block,
+                                     LLVMValueRef to_first,
+                                     LLVMValueRef to_second, unsigned prof) {
+  LLVMValueRef from = LLVMGetBasicBlockTerminator(LLVMGetIncomingBlock(phi, k));
+  if (!LLVMIsConstant(LLVMGetIncomingValue(phi, k)) ||
+      LLVMGetInstructionOpcode(from) != LLVMCondBr ||
+      LLVMGetSuccessor(from, 0) == LLVMGetSuccessor(from, 1))
+    return 0;
+  LLVMValueRef weights = LLVMGetMetadata(from, prof);
+  return (weights == to_first && LLVMGetSuccessor(from, 1) == block) ||
+         (weights == to_second && LLVMGetSuccessor(from, 0) == block);
+}
+
+static inline void hirsel_own_cold_returns(LLVMValueRef function,
+                                           LLVMValueRef to_first,
+                                           LLVMValueRef to_second,
+                                           unsigned prof) {
+  LLVMContextRef context = LLVMGetTypeContext(LLVMTypeOf(function));
+  LLVMBuilderRef builder = LLVMCreateBuilderInContext(context);
+  for (LLVMBasicBlockRef b = LLVMGetFirstBasicBlock(function); b;
+       b = LLVMGetNextBasicBlock(b)) {
+    LLVMValueRef phi = LLVMGetFirstInstruction(b);
+    if (!phi || LLVMGetInstructionOpcode(phi) != LLVMPHI) continue;
+    LLVMValueRef end = LLVMGetNextInstruction(phi);
+    if (!end || LLVMGetInstructionOpcode(end) != LLVMRet ||
+        LLVMGetNumOperands(end) != 1 || LLVMGetOperand(end, 0) != phi)
+      continue;
+    unsigned count = LLVMCountIncoming(phi), owned = 0;
+    for (unsigned k = 0; k < count; k++)
+      owned += hirsel_owns_return(phi, k, b, to_first, to_second, prof);
+    if (!owned || owned == count) continue;
+    LLVMPositionBuilderBefore(builder, phi);
+    LLVMValueRef rest = LLVMBuildPhi(builder, LLVMTypeOf(phi), "");
+    for (unsigned k = 0; k < count; k++) {
+      LLVMValueRef value = LLVMGetIncomingValue(phi, k);
+      LLVMBasicBlockRef from = LLVMGetIncomingBlock(phi, k);
+      if (!hirsel_owns_return(phi, k, b, to_first, to_second, prof)) {
+        LLVMAddIncoming(rest, &value, &from, 1);
+        continue;
+      }
+      LLVMValueRef branch = LLVMGetBasicBlockTerminator(from);
+      LLVMBasicBlockRef cold = LLVMAppendBasicBlockInContext(context, function, "");
+      LLVMPositionBuilderAtEnd(builder, cold);
+      LLVMBuildRet(builder, value);
+      LLVMSetSuccessor(branch, LLVMGetSuccessor(branch, 0) == b ? 0 : 1, cold);
+    }
+    LLVMReplaceAllUsesWith(phi, rest);
+    LLVMInstructionEraseFromParent(phi);
+  }
+  LLVMDisposeBuilder(builder);
+}
+
 static inline void hirsel_cold_failure_edges(LLVMModuleRef module,
                                              LLVMContextRef context) {
   unsigned prof = LLVMGetMDKindIDInContext(context, "prof", 4);
@@ -63,6 +125,9 @@ static inline void hirsel_cold_failure_edges(LLVMModuleRef module,
             LLVMSetMetadata(i, prof, z ? to_first : to_second);
         }
       }
+  for (LLVMValueRef f = LLVMGetFirstFunction(module); f;
+       f = LLVMGetNextFunction(f))
+    hirsel_own_cold_returns(f, to_first, to_second, prof);
 }
 
 #endif

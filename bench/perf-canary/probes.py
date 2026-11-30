@@ -589,7 +589,7 @@ def file_digest(path):
 def stage(bundle):
     plan = bundle / "rows.json"
     images = {}
-    for pattern in ("*-bench", "store-*", "awfy/hirsel-harness", "arena/*-64",
+    for pattern in ("*-bench", "store-*", "awfy/hirsel-harness", "arena/*-64", "arena/*-256",
                     "native-tools/hirsel", "dev-tools/edit-latency", "place-toolchain/hirsel",
                     "runner-inputs/store-transfer-place", "node", "wait-rss.so"):
         for path in bundle.glob(pattern):
