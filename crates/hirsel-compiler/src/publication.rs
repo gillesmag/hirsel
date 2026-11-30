@@ -2,6 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 pub const PUBLICATION_WORKER: &str = "__restore-publication-module";
+pub const PUBLICATION_UNSUPPORTED_EXIT: i32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PublishRequest {
@@ -51,9 +52,13 @@ impl Service {
             },
         )?;
         if !reply.status.success() {
-            return Err(Refusal::ToolRefusal(
-                String::from_utf8_lossy(&reply.diagnostics).into_owned(),
-            ));
+            let diagnostics = String::from_utf8_lossy(&reply.diagnostics).into_owned();
+            let refusal = if reply.status.code() == Some(PUBLICATION_UNSUPPORTED_EXIT) {
+                Refusal::Unsupported(diagnostics)
+            } else {
+                Refusal::ToolRefusal(diagnostics)
+            };
+            return Err(refusal);
         }
         let bytes = reply.bytes;
         let module = Module::parse(&bytes).map_err(|error| unavailable(format!("{error:?}")))?;

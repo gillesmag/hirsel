@@ -27,7 +27,7 @@ mod publication;
 pub use module_settings::{DEFAULT_RETIRED_BYTES, ModulePolicy};
 pub mod read_source;
 mod worker;
-pub use publication::{PUBLICATION_WORKER, PublishRequest};
+pub use publication::{PUBLICATION_UNSUPPORTED_EXIT, PUBLICATION_WORKER, PublishRequest};
 
 pub use hirsel_core_ids::module_build::ExportSelection;
 

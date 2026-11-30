@@ -1,6 +1,6 @@
 use super::*;
 use crate::code_admission::admit_bundle;
-use hirsel_compiler::PublishRequest;
+use hirsel_compiler::{PUBLICATION_UNSUPPORTED_EXIT, PublishRequest};
 use hirsel_native_link::module_link as link;
 use std::io::{BufRead, Read, Write};
 
@@ -25,6 +25,12 @@ fn prepare_publication_call(
                 && row.signature == request.signature
         })
         .ok_or_else(|| NativeStop::Entry("requested hash is not a Publish export".into()))?;
+    let triple = &release.recipe().launch.target;
+    let target = hirsel_core_layout::Target::from_triple(triple)
+        .ok_or_else(|| NativeStop::Module(format!("unsupported target {triple}")))?;
+    target
+        .admits(OutputKind::Module)
+        .map_err(|reason| NativeStop::Module(reason.into()))?;
     let export = &rows[index];
     let identity = export.identity.clone();
     let adapter = crate::program_exports::adapter_identity(&identity);
@@ -40,8 +46,6 @@ fn prepare_publication_call(
         wire::Backend::Llvm => Backend::Llvm,
     };
     let options = module_options(compiler, backend, publication.recipe.launch.target.clone());
-    let target = hirsel_core_layout::Target::from_triple(&options.target)
-        .ok_or_else(|| NativeStop::Entry(format!("unsupported target {}", options.target)))?;
     let sources = bind_annexes(
         &mut publication.units,
         &BTreeMap::new(),
@@ -124,7 +128,7 @@ fn prepare_publication_call(
 }
 
 pub fn run_publication_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
-    let run = || -> Result<(), Box<dyn std::error::Error>> {
+    let run = || -> Result<i32, Box<dyn std::error::Error>> {
         let limits = crate::code_admission::limits::control_limits();
         let input = io::stdin().lock();
         let mut input =
@@ -137,12 +141,19 @@ pub fn run_publication_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i3
         if input.limit() == 0 {
             return Err("publication compiler input exceeds its limit".into());
         }
-        let image = prepare_publication_call(compiler, &bundle, &request, &limits)?;
+        let image = match prepare_publication_call(compiler, &bundle, &request, &limits) {
+            Ok(image) => image,
+            Err(NativeStop::Module(reason)) => {
+                eprintln!("{reason}");
+                return Ok(PUBLICATION_UNSUPPORTED_EXIT);
+            }
+            Err(error) => return Err(error.into()),
+        };
         io::stdout().lock().write_all(&image)?;
-        Ok(())
+        Ok(0)
     };
     match run() {
-        Ok(()) => 0,
+        Ok(status) => status,
         Err(error) => {
             eprintln!("{error}");
             1

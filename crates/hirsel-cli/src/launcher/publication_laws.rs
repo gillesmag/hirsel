@@ -6,6 +6,7 @@ use hirsel_core_driver::test_fixtures::native_options;
 use hirsel_core_driver::{Backend, CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::{FuncId, address::Group};
+use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
 use hirsel_core_rt::{
     process,
@@ -301,29 +302,16 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     )
     .unwrap();
     let compiler = policy.service(driver, work.join("new-host"));
-    let start = |band_bytes| {
-        hirsel_pack::start(hirsel_pack::config(
-            0,
-            hirsel_mod::Mask::PURE,
-            band_bytes,
-            8 << 20,
-            policy.retired_code_bytes(),
-        ))
-    };
-    let allows_prelinked_only = match hirsel_code::TARGET.os() {
-        hirsel_core_layout::Os::Linux => false,
-        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => true,
-    };
-    let (loader, has_slab) = match start(16 << 20) {
-        Ok(loader) => (loader, true),
-        // PACK-5: a Mac without a JIT write window admits only prelinked code.
-        Err(hirsel_pack::Refused::Loader(hirsel_code::Refusal::Unsupported))
-            if allows_prelinked_only =>
-        {
-            (start(0).unwrap(), false)
-        }
-        Err(error) => panic!("publication loader: {error:?}"),
-    };
+    let module_target = hirsel_code::TARGET.admits(OutputKind::Module);
+    let band_bytes = if module_target.is_ok() { 16 << 20 } else { 0 };
+    let loader = hirsel_pack::start(hirsel_pack::config(
+        0,
+        hirsel_mod::Mask::PURE,
+        band_bytes,
+        8 << 20,
+        policy.retired_code_bytes(),
+    ))
+    .unwrap();
     let run = |hold, request: &PublishRequest, expected| {
         let outcome = hirsel_pack::invoke_publication::<Answer, _, _>(
             &compiler,
@@ -344,18 +332,19 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
                 unsafe { value.assume_init() }
             },
         );
-        if has_slab {
-            assert_eq!(outcome.unwrap(), expected);
-        } else {
-            assert!(
+        match module_target {
+            Ok(()) => assert_eq!(outcome.unwrap(), expected),
+            // PACK-3 refuses a target the compiler does not build, after
+            // checking the member selected from the restored publication.
+            Err(reason) => assert!(
                 matches!(
                     outcome,
-                    Err(hirsel_pack::PublicationRefusal::Loader(
-                        hirsel_code::Refusal::NotPrelinked
-                    ))
+                    Err(hirsel_pack::PublicationRefusal::Compiler(
+                        Refusal::Unsupported(ref message)
+                    )) if message.trim_end() == reason
                 ),
-                "expected the restored publication to compile and its load to be refused: {outcome:?}"
-            );
+                "expected a typed refusal for the module target: {outcome:?}"
+            ),
         }
     };
     run(&new_hold, &new_request, 43);

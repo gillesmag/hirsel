@@ -1,4 +1,4 @@
-use super::{Refusal, caps, refusal};
+use super::{ContentHash, PublishRequest, Refusal, caps, refusal, service};
 
 #[test]
 fn explicit_tool_refusal_is_distinct_from_worker_termination() {
@@ -8,6 +8,29 @@ fn explicit_tool_refusal_is_distinct_from_worker_termination() {
             caps()
         ),
         Refusal::ToolRefusal("link tool refused\n".into())
+    );
+}
+
+#[test]
+fn publication_worker_preserves_unsupported_and_tool_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = PublishRequest {
+        recipe: ContentHash([1; 32]),
+        name: "published".into(),
+        address: ContentHash([2; 32]),
+        signature: ContentHash([3; 32]),
+    };
+    let compile = |status| {
+        let script = format!("echo 'publication refused' >&2; exit {status}");
+        service(dir.path(), &script, caps(), 1, 0).compile_publication(&request, b"bundle")
+    };
+    assert_eq!(
+        compile(2),
+        Err(Refusal::Unsupported("publication refused\n".into()))
+    );
+    assert_eq!(
+        compile(1),
+        Err(Refusal::ToolRefusal("publication refused\n".into()))
     );
 }
 
