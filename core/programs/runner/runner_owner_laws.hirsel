@@ -1264,7 +1264,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
                 seen_writes = seen_writes | (1u64 << id)
                 send_law_front_frame(mut control_input, Written(id, count))
             },
-            Some(Close(_)) => (),
+            Some(Close(..)) => (),
             _ => return Error(7u64),
         }
     }
@@ -1401,7 +1401,7 @@ fn serve_group_law(take job: GroupLawJob) -> Result[(), NetError] waits {
     let GroupLawJob(listener: take listener, stream: take link, tasks, clock) = take job
     run_front_group(NetworkListener(take listener), Connected(take link), tasks, clock,
         std.http.defaults(), GroupLimits(generation: 1u64, frame: 4096u64, reader_bytes: 262144u64,
-        writer_bytes: 131072u64), None)
+        writer_bytes: 131072u64, scratch: 4096u64), None)
 }
 
 fn group_law_output(mut w: WriteHalf, take value: FrontOut) waits {
@@ -1454,7 +1454,7 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
             Some(Open(session, remote, take verb, take target_bytes, Some(ordinal), _)) => (session,
                 remote, take verb, take target_bytes, ordinal),
             Some(Open(..)) => return Error(100u64 + i),
-            Some(Closed(_)) => return Error(110u64 + i),
+            Some(Closed(..)) => return Error(110u64 + i),
             Some(_) => return Error(120u64 + i),
             None => match task.join(take service) {
                 Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -1516,7 +1516,7 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
         } else {
             group_law_output(mut output, Reusable(id))
         }
-        group_law_output(mut output, Close(id))
+        group_law_output(mut output, Close(id, 0u16))
     }
     let _ = take output
     let _ = result.unwrap(task.join(take service))
@@ -1534,7 +1534,7 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
         let _ = run_front_group(LocalDials(take arrivals, std.wsock.defaults(
             std.http_origin.native_origin())), take link, workers, clock, std.http.defaults(),
             GroupLimits(generation: 1u64, frame: 4096u64, reader_bytes: 262144u64,
-            writer_bytes: 131072u64), None)
+            writer_bytes: 131072u64, scratch: 4096u64), None)
     })
     let (take places, take handles) = result.unwrap(start_front_sessions(take place_link, tasks,
         1u64, 2u64, 4096u64, 262144u64, 131072u64, 262144u64))
@@ -1596,7 +1596,7 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         let (take owner, take link, workers, clock) = take job
         let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
             std.http.defaults(), GroupLimits(generation: 7u64, frame: 4096u64,
-            reader_bytes: 262144u64, writer_bytes: 131072u64), None)
+            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64), None)
     })
     let (take source, take sink) = split_front_link(take place_link)
     let mut input = take source
@@ -1634,7 +1634,7 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
     let Some(AcceptParked(7u64, 1u64, 1u64)) = receive(mut input) else {
         return Error(4u64)
     }
-    if !send(mut output, Close(witness_id)) || !send(mut output, ResumeAccept(7u64)) || !send(
+    if !send(mut output, Close(witness_id, 0u16)) || !send(mut output, ResumeAccept(7u64)) || !send(
         mut output, ParkAccept(7u64)) {
         return Error(5u64)
     }
@@ -1668,7 +1668,7 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         mut actual, size, Never) || actual != response {
         return Error(15u64)
     }
-    if !send(mut output, Close(partial_id)) || !send(mut output, ResumeAccept(7u64)) || !send(
+    if !send(mut output, Close(partial_id, 0u16)) || !send(mut output, ResumeAccept(7u64)) || !send(
         mut output, ParkAccept(7u64)) {
         return Error(11u64)
     }
@@ -1682,6 +1682,264 @@ fn front_idle_fence_preserves_partial_head(n: Net, c: Clock, tasks: Tasks) -> Re
         return Error(17u64)
     }
     result.unwrap(task.join(take group))
+    Ok(())
+}
+
+// A Place played by hand against a real Front over the in-process link.
+type FramedLaw {
+    input: FrontInput,
+    output: FrontOutput,
+    address: Addr,
+    group: Task[()],
+}
+
+fn framed_law_send(mut law: FramedLaw, take msg: FrontOut) waits {
+    let data = option.unwrap(encode_front_output(msg))
+    if !write_front_frame(mut law.output, data, 4096u64) {
+        fail("the Front left")
+    }
+}
+
+fn framed_law_receive(mut law: FramedLaw) -> FrontIn waits {
+    option.unwrap(decode_front_input(option.unwrap(next_front_frame(mut law.input, 4096u64))))
+}
+
+fn framed_law(n: Net, c: Clock, tasks: Tasks) -> FramedLaw waits {
+    let loopback = Addr(ip: V4(2130706433u32), port: 0u16)
+    let (take listener, address) = result.unwrap(host.listen(n, loopback, 4u16))
+    let (take host_link, take place_link) = local_front_link()
+    let group = task.spawn(tasks, bytes 4194304u64, (take listener, take host_link, tasks, c), fn(
+        take job) waits {
+        let (take owner, take link, workers, clock) = take job
+        let _ = run_front_group(NetworkListener(take owner), take link, workers, clock,
+            std.http.defaults(), GroupLimits(generation: 1u64, frame: 4096u64,
+            reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 4096u64), None)
+    })
+    let (take source, take sink) = split_front_link(take place_link)
+    let mut law = FramedLaw(input: take source, output: take sink, address, group: take group)
+    let mut published: List[(String, String)] = list.new()
+    list.push(mut published, ("GET", "/hirsel"))
+    framed_law_send(mut law, Routes(take published))
+    take law
+}
+
+// Upgrade one client and switch its session to the Front's decoder. The 101 is
+// on the client's socket before Framed, as the Place's listener orders them.
+fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) waits {
+    let client = result.unwrap(host.connect(n, law.address, Never))
+    let (take from_front, take to_front) = net.split(take client)
+    let mut reader = take from_front
+    let mut writer = take to_front
+    let head = b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    result.unwrap(host.send_pair(mut writer, head, b"", Never))
+    let Open(session, ..) = framed_law_receive(mut law) else {
+        fail("no Open")
+    }
+    framed_law_send(mut law, Credit(session, list.len(head)))
+    let mut seen = 0u64
+    while seen < list.len(head) {
+        let Chunk(_, take part) = framed_law_receive(mut law) else {
+            fail("no head")
+        }
+        seen += list.len(part)
+    }
+    let reply = b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (session, list.len(reply)))
+    framed_law_send(mut law, Frames(take spans, clone(reply)))
+    let Written(..) = framed_law_receive(mut law) else {
+        fail("no Written")
+    }
+    let mut echoed: Bytes = list.with_capacity(list.len(reply))
+    if !read_exact(mut reader, mut echoed, list.len(reply), Never) {
+        fail("no 101")
+    }
+    framed_law_send(mut law, Framed(session, 1024u64, 1000u64))
+    (session, take reader, take writer)
+}
+
+// One client frame of at most 125 payload bytes under the all-zero mask.
+fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
+    let mut frame: Bytes = list.with_capacity(6u64 + list.len(payload))
+    list.push(mut frame, first)
+    list.push(mut frame, (int.truncate(128u64 + list.len(payload)) : u8))
+    for _ in 0u64 .. 4u64 {
+        list.push(mut frame, 0u8)
+    }
+    list.append(mut frame, payload)
+    take frame
+}
+
+// A Call of one item with no argument: 36 bytes and one call of credit.
+fn framed_law_call(count: u8) -> Bytes {
+    let mut item: Bytes = list.with_capacity(48u64)
+    list.push(mut item, 1u8)
+    for _ in 0u64 .. 3u64 {
+        list.push(mut item, 0u8)
+    }
+    list.push(mut item, count)
+    for _ in 0u64 .. 43u64 {
+        list.push(mut item, 0u8)
+    }
+    take item
+}
+
+// Law 1: a message the protocol refuses ends its own session. The other
+// session's message from the same arrivals is delivered whole, and its later one too.
+@test
+fn front_malformed_message_drops_only_its_session(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (good, take good_source, take good_sink) = framed_law_client(mut law, n)
+    let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
+    let mut good_writer = take good_sink
+    let mut bad_writer = take bad_sink
+    let mut bad_reader = take bad_source
+    let first = b"\x02\x00\x00\x00good"
+    result.unwrap(host.send_pair(mut good_writer, framed_law_frame(130u8, first), b"", Never))
+    result.unwrap(host.send_pair(mut bad_writer, framed_law_frame(130u8,
+        b"\x07\x00\x00\x00evil"), b"", Never))
+    let Closed(ended, Violation(1007u16)) = framed_law_receive(mut law) else {
+        return Error(1u64)
+    }
+    if ended != broken {
+        return Error(2u64)
+    }
+    let mut close: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut bad_reader, mut close, 4u64, Never) || close != b"\x88\x02\x03\xef" {
+        return Error(3u64)
+    }
+    framed_law_send(mut law, Credit(good, 2u64))
+    let Messages(take spans, take data) = framed_law_receive(mut law) else {
+        return Error(4u64)
+    }
+    if list.len(spans) != 1u64 || spans[0u64] != (good, 8u64) || data != first {
+        return Error(5u64)
+    }
+    let second = b"\x03\x00\x00\x00more"
+    result.unwrap(host.send_pair(mut good_writer, framed_law_frame(130u8, second), b"", Never))
+    let Messages(take later_spans, take later) = framed_law_receive(mut law) else {
+        return Error(6u64)
+    }
+    if list.len(later_spans) != 1u64 || later_spans[0u64] != (good, 8u64) || later != second {
+        return Error(7u64)
+    }
+    // The Place ends the survivor with a code: the peer gets that Close frame, and
+    // the one Closed for the session carries the code the peer answered with.
+    framed_law_send(mut law, Close(good, 4401u16))
+    let mut good_reader = take good_source
+    let mut leaving: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut good_reader, mut leaving, 4u64, Never) || leaving != b"\x88\x02\x11\x31" {
+        return Error(8u64)
+    }
+    result.unwrap(host.send_pair(mut good_writer, framed_law_frame(136u8, b"\x11\x31"), b"",
+        Never))
+    let Closed(gone, PeerClose(4401u16)) = framed_law_receive(mut law) else {
+        return Error(9u64)
+    }
+    if gone != good {
+        return Error(10u64)
+    }
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
+    Ok(())
+}
+
+// Law 5: the Front runs the receive preflight against the grant the Place issued.
+// A Call that claims more calls than the grant is refused with 1008 on its first
+// fragment, before the rest is sent. A grant repeated after a Call spent it buys
+// no second Call.
+@test
+fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let mut law = framed_law(n, c, tasks)
+    let (greedy, take greedy_source, take greedy_sink) = framed_law_client(mut law, n)
+    let mut greedy_reader = take greedy_source
+    let mut greedy_writer = take greedy_sink
+    framed_law_send(mut law, Bound(greedy, 1u64, 4096u64))
+    framed_law_send(mut law, ParkAccept(1u64))
+    let AcceptParked(..) = framed_law_receive(mut law) else {
+        return Error(1u64)
+    }
+    framed_law_send(mut law, ResumeAccept(1u64))
+    let two = framed_law_call(2u8)
+    let opening: Bytes = clone(list.slice(two, 0u64, 16u64))
+    result.unwrap(host.send_pair(mut greedy_writer, framed_law_frame(2u8, opening), b"", Never))
+    let Closed(refused, Violation(1008u16)) = framed_law_receive(mut law) else {
+        return Error(2u64)
+    }
+    if refused != greedy {
+        return Error(3u64)
+    }
+    let mut close: Bytes = list.with_capacity(4u64)
+    if !read_exact(mut greedy_reader, mut close, 4u64, Never) || close != b"\x88\x02\x03\xf0" {
+        return Error(4u64)
+    }
+    let (spender, take spender_source, take spender_sink) = framed_law_client(mut law, n)
+    let mut spender_reader = take spender_source
+    let mut spender_writer = take spender_sink
+    framed_law_send(mut law, Bound(spender, 1u64, 36u64))
+    framed_law_send(mut law, Credit(spender, 4u64))
+    let one = framed_law_call(1u8)
+    result.unwrap(host.send_pair(mut spender_writer, framed_law_frame(130u8, one), b"", Never))
+    let Messages(take spans, take data) = framed_law_receive(mut law) else {
+        return Error(5u64)
+    }
+    if list.len(spans) != 1u64 || spans[0u64] != (spender, 48u64) || data != one {
+        return Error(6u64)
+    }
+    // The same grant again, after the Call that spent it reached the Place.
+    framed_law_send(mut law, Bound(spender, 1u64, 36u64))
+    framed_law_send(mut law, ParkAccept(1u64))
+    let AcceptParked(..) = framed_law_receive(mut law) else {
+        return Error(7u64)
+    }
+    framed_law_send(mut law, ResumeAccept(1u64))
+    result.unwrap(host.send_pair(mut spender_writer, framed_law_frame(130u8, one), b"", Never))
+    let Closed(over, Violation(1008u16)) = framed_law_receive(mut law) else {
+        return Error(8u64)
+    }
+    let mut refusal: Bytes = list.with_capacity(4u64)
+    if over != spender || !read_exact(mut spender_reader, mut refusal, 4u64, Never) || refusal !=
+        b"\x88\x02\x03\xf0" {
+        return Error(9u64)
+    }
+    // A Window gives up the one granted call. The grant is unchanged, and the
+    // Call that follows is refused.
+    let (quitter, _quitter_source, take quitter_sink) = framed_law_client(mut law, n)
+    let mut quitter_writer = take quitter_sink
+    framed_law_send(mut law, Bound(quitter, 1u64, 36u64))
+    framed_law_send(mut law, Credit(quitter, 4u64))
+    framed_law_send(mut law, ParkAccept(1u64))
+    let AcceptParked(..) = framed_law_receive(mut law) else {
+        return Error(10u64)
+    }
+    framed_law_send(mut law, ResumeAccept(1u64))
+    let mut window: Bytes = list.with_capacity(44u64)
+    list.push(mut window, 12u8)
+    for at in 1u64 .. 44u64 {
+        list.push(mut window, if at == 28u64 {
+            1u8
+        } else {
+            0u8
+        })
+    }
+    result.unwrap(host.send_pair(mut quitter_writer, framed_law_frame(130u8, window), b"", Never))
+    let Messages(_, take forwarded) = framed_law_receive(mut law) else {
+        return Error(11u64)
+    }
+    if forwarded != window {
+        return Error(12u64)
+    }
+    result.unwrap(host.send_pair(mut quitter_writer, framed_law_frame(130u8, one), b"", Never))
+    let Closed(late, Violation(1008u16)) = framed_law_receive(mut law) else {
+        return Error(13u64)
+    }
+    if late != quitter {
+        return Error(14u64)
+    }
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
     Ok(())
 }
 
@@ -1740,7 +1998,7 @@ fn swap_law_front(take listener: Listener, workers: Tasks, time: Clock, generati
         let (take owner, take link, take command_queue, tasks, clock, g) = take seed
         run_front_group(NetworkListener(take owner), take link, tasks, clock, std.http.defaults(),
             GroupLimits(generation: g, frame: 4096u64, reader_bytes: 262144u64,
-            writer_bytes: 131072u64), Some(take command_queue))
+            writer_bytes: 131072u64, scratch: 4096u64), Some(take command_queue))
     })
     let (take input, take output) = split_front_link(take place_side)
     SwapLawFront(control: take control, input: take input, output: take output, group: take group)
@@ -1842,8 +2100,8 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(n: Net, c: Clock, tasks
         b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nA", take first)
     swap_law_reply(mut new_input, mut new_output, second_id,
         b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nB", take second)
-    swap_law_send(mut new_output, Close(first_id))
-    swap_law_send(mut new_output, Close(second_id))
+    swap_law_send(mut new_output, Close(first_id, 0u16))
+    swap_law_send(mut new_output, Close(second_id, 0u16))
     result.unwrap(result.unwrap(task.join(take last)))
     Ok(())
 }

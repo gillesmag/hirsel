@@ -173,8 +173,12 @@ resource type PendingFrontDial: send {
 // Each connection has its own reader and writer. A client that stalls on the
 // network can spend its own credit without blocking the Place stream.
 type ClientReadOrder: send = Assigned(u64) | ReadCredit(u64) | ReuseClient | UpgradeClient
+    | FrameClient
 
-type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()])
+// CloseFrame writes a WebSocket Close frame the Front made. With true the writer
+// then ends the connection; with false the Front waits for the peer's end.
+type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()]) | CloseFrame(
+    Bytes, bool)
 
 type FrontArrival: send = NetworkClient(Socket, Addr) | LocalClient(std.wsock.Dial,
     std.wsock.Config)
@@ -185,7 +189,7 @@ type FrontIntake: send = NetworkListener(Listener) | LocalDials(Inbox[std.wsock.
 type FrontEvent: send = AcceptedClient(FrontArrival, u64) | ListenerEnded | AcceptInterrupted
     | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes) | ToPlace(FrontIn) | ClientFinished(u64)
     | PlaceOutput(FrontOut) | PlaceDisconnected | WithdrawListener(Sender[Listener])
-    | ListenerReleased
+    | ListenerReleased | Handed(u64, ReadHalf, Bytes) | RowBytes(u64, Bytes) | SharedReady
 
 /// A supervisor keeps the command end for the lifetime of one attachment.
 pub opaque type FrontControl: send {
@@ -284,7 +288,8 @@ fn front_upgraded_reads(take source: std.wsock.In, take remainder: Bytes, mut_cr
     }
 }
 
-fn read_front_exchanges(take job: FrontReadJob) waits {
+// False when the read half went to the group's shared receive: the connection lives on.
+fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
     let FrontReadJob(connection, source: take source, peer, first, index: take index, cfg: take cfg,
         clock, mails: take orders, writes: take writes, events: take events) = take job
     let mut next = Some((take source, (list.new() : Bytes)))
@@ -298,30 +303,39 @@ fn read_front_exchanges(take job: FrontReadJob) waits {
                 if let Ok(()) = channel.send(writes, RefuseHead(status, take done)) {
                     let _ = channel.receive(wait_done)
                 }
-                return
+                return true
             },
         }
         if let Error(_) = channel.send(events, BeginExchange(connection, take opening)) {
-            return
+            return true
         }
         let Ok(Assigned(session)) = channel.receive(orders) else {
-            return
+            return true
         }
         let mut client = take owned
         let mut credit = 0u64
         loop {
             let Ok(ordering) = channel.receive(orders) else {
-                return
+                return true
             }
             match ordering {
-                Assigned(_) => return,
+                Assigned(_) => return true,
                 UpgradeClient => {
                     let Some((take original, take tail)) = take_front_upgrade(take client) else {
-                        return
+                        return true
                     }
                     front_upgraded_reads(Stream(take original), take tail, credit, session, orders,
                         events)
-                    return
+                    return true
+                },
+                FrameClient => {
+                    let Some((take original, take tail)) = take_front_upgrade(take client) else {
+                        return true
+                    }
+                    return match channel.send(events, Handed(session, take original, take tail)) {
+                        Ok(()) => false,
+                        Error(_) => true,
+                    }
                 },
                 ReuseClient => {
                     next = take_front_reuse(take client)
@@ -332,12 +346,12 @@ fn read_front_exchanges(take job: FrontReadJob) waits {
                     credit = int.saturating_add(credit, grant)
                     while credit > 0u64 {
                         match front_client_read(mut client, credit, Never) {
-                            Gone => return,
+                            Gone => return true,
                             EndOfRequest => break,
                             Part(take data) => {
                                 credit -= list.len(data)
                                 if !front_deliver_part(events, session, take data) {
-                                    return
+                                    return true
                                 }
                             },
                         }
@@ -346,6 +360,7 @@ fn read_front_exchanges(take job: FrontReadJob) waits {
             }
         }
     }
+    true
 }
 
 type FrontWriteJob: send {
@@ -372,6 +387,12 @@ fn write_front_client(take job: FrontWriteJob) waits {
                     return
                 }
             },
+            CloseFrame(take data, last) => {
+                match std.wsock.put(mut output, data, At(clock, deadline)) {
+                    Ok(n) if n > 0u64 && !last => {},
+                    _ => return,
+                }
+            },
             RefuseHead(code, take done) => {
                 if let Stream(mut half) = output {
                     let _ = std.http_writer.reply_error_until(mut half, code, clock, deadline, None)
@@ -395,8 +416,9 @@ type FrontConnection {
 fn front_read_until_close(take job: FrontReadJob) waits {
     let id = job.connection
     let events = channel.sender(job.events)
-    read_front_exchanges(take job)
-    let _ = channel.send(events, ClientFinished(id))
+    if read_front_exchanges(take job) {
+        let _ = channel.send(events, ClientFinished(id))
+    }
 }
 
 fn front_write_until_close(take job: (u64, FrontWriteJob)) waits {
@@ -406,16 +428,57 @@ fn front_write_until_close(take job: (u64, FrontWriteJob)) waits {
     let _ = channel.send(events, ClientFinished(id))
 }
 
+// scratch bounds the bytes all framed sessions together may hold for messages
+// larger than one receive loan that no call grant covers.
 type GroupLimits: shareable + send {
     generation: u64,
     frame: u64,
     reader_bytes: u64,
     writer_bytes: u64,
+    scratch: u64,
 }
+
+type RowState: key = Live | Dismissed
+
+// One framed session. The Front decodes its WebSocket frames, checks each message
+// against the grant the Place issued, and hands whole messages on as the Place
+// credits them. A Dismissed row is ending and only waits for the peer. Each row
+// reports exactly one Closed: `told` when it already has, else when it goes, with
+// `cause` if the wait learned one.
+type FrontRow {
+    connection: u64,
+    decoder: std.websocket.Decoder,
+    maximum: u64,
+    close_ms: u64,
+    granted: CreditAmount,
+    spent: CreditAmount,
+    credit: u64,
+    backlog: Deque[(u8, Bytes)],
+    uncovered: u64,
+    scratch: bool,
+    shared: bool,
+    assembling: bool,
+    serial: u64,
+    state: RowState,
+    told: bool,
+    cause: Option[FrontCause],
+}
+
+const FRONT_ITEM_BYTES: u64 = 32u64
+
+const FRONT_TAKE_ROUND: u64 = 64u64
 
 type FrontGroup {
     connections: Map[u64, FrontConnection],
     sessions: Map[u64, u64],
+    rows: Map[u64, FrontRow],
+    shared: SharedReceive,
+    piece: Bytes,
+    scratch_left: u64,
+    spans: List[(u64, u64)],
+    batch: Bytes,
+    closing: Deque[(u64, u64)],
+    slow: Deque[(u64, u64, u64)],
     last_connection: u64,
     last_session: u64,
     cfg: std.http.Config,
@@ -446,12 +509,17 @@ fn read_front_dial(take job: DialReadJob) waits {
         return
     }
     let mut credit = 0u64
+    let mut framed = false
     loop {
         match channel.receive(orders) {
             Ok(ReadCredit(grant)) => {
                 credit = int.saturating_add(credit, grant)
             },
             Ok(UpgradeClient) => break,
+            Ok(FrameClient) => {
+                framed = true
+                break
+            },
             _ => return,
         }
     }
@@ -464,7 +532,20 @@ fn read_front_dial(take job: DialReadJob) waits {
     if let Error(_) = conn.send(reply, std.wsock.Accepted(code: 101u16, to: take client)) {
         return
     }
-    front_upgraded_reads(Local(take inbox), list.new(), credit, session, orders, events)
+    if !framed {
+        front_upgraded_reads(Local(take inbox), list.new(), credit, session, orders, events)
+        return
+    }
+    // A local dial has no socket for the shared receive. The connection and the
+    // group's inbox bound what this task holds.
+    while let Ok(take part) = conn.receive(inbox) {
+        if list.len(part) == 0u64 {
+            return
+        }
+        if let Error(_) = channel.send(events, RowBytes(session, take part)) {
+            return
+        }
+    }
 }
 
 fn front_dial_until_close(take job: DialReadJob) waits {
@@ -482,7 +563,8 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     group.last_connection += 1u64
     let id = group.last_connection
     let (orders, inbox): (Sender[ClientReadOrder], Receiver[ClientReadOrder]) = channel.new(3u64)
-    let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(1u64)
+    // A Close frame the Front makes can queue behind the one frame in flight.
+    let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
     let (take output, take reading): (std.wsock.Out, Task[()]) = match take arrival {
         NetworkClient(take socket, peer) => {
             let (take reader, take writer) = net.split(take socket)
@@ -531,17 +613,37 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
     true
 }
 
-fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[u64] waits {
+// The session this connection carried and the cause to report, unless the Place
+// has been told already.
+fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[(u64, Option[FrontCause])] waits {
     let Some(take held) = map.remove(mut group.connections, id) else {
         return None
     }
     let FrontConnection(session, reading: take reading, writing: take writing, ..) = take held
+    let mut cause: Option[FrontCause] = Some(Lost)
     if let Some(s) = session {
         let _ = map.remove(mut group.sessions, s)
+        if let Some(take row) = map.remove(mut group.rows, s) {
+            if row.shared {
+                let _ = host.shared_remove(mut group.shared, s)
+            }
+            if row.scratch {
+                group.scratch_left += row.maximum
+            }
+            let FrontRow(told, cause: take learned, ..) = take row
+            if told {
+                cause = None
+            } else if let Some(take known) = take learned {
+                cause = Some(take known)
+            }
+        }
     }
     let _ = task.cancel_join(take reading)
     let _ = task.cancel_join(take writing)
-    session
+    match session {
+        Some(s) => Some((s, take cause)),
+        None => None,
+    }
 }
 
 fn send_front_input(out: Sender[FrontIn], take item: FrontIn) -> bool waits {
@@ -551,11 +653,502 @@ fn send_front_input(out: Sender[FrontIn], take item: FrontIn) -> bool waits {
     }
 }
 
+// Whole messages of framed sessions gather in one batch. Everything else the
+// group sends follows what the batch already holds.
+fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+    if list.len(group.spans) == 0u64 {
+        return true
+    }
+    let spans = replace(mut group.spans, list.new())
+    let data = replace(mut group.batch, list.new())
+    send_front_input(out, Messages(take spans, take data))
+}
+
+fn front_send(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -> bool waits {
+    front_flush(mut group, out) && send_front_input(out, take item)
+}
+
 fn finish_front_client(mut group: FrontGroup, id: u64, out: Sender[FrontIn]) -> bool waits {
     match stop_front_client(mut group, id) {
-        Some(session) => send_front_input(out, Closed(session)),
+        Some((session, Some(take cause))) => front_send(mut group, out, Closed(session,
+            take cause)),
+        _ => true,
+    }
+}
+
+fn front_close_frame(code: u16) -> Bytes {
+    let mut frame: Bytes = list.with_capacity(4u64)
+    list.push(mut frame, 136u8)
+    if code == 1005u16 {
+        list.push(mut frame, 0u8)
+        return take frame
+    }
+    list.push(mut frame, 2u8)
+    list.push(mut frame, (int.truncate(code >> 8u16) : u8))
+    list.push(mut frame, (int.truncate(code) : u8))
+    take frame
+}
+
+fn front_close_code(c: std.websocket.Control) -> u16 {
+    if c.len < 2u64 {
+        return 1005u16
+    }
+    let high: u16 = int.widen(c.data[0u64])
+    let low: u16 = int.widen(c.data[1u64])
+    (high << 8u16) | low
+}
+
+// Tell the Place the session ended and send the peer the Close frame. With `last`
+// the writer ends the connection after the frame; otherwise the row waits for the
+// peer's end or its close deadline. False when the connection has to go now.
+fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take cause: FrontCause,
+    code: Option[u16], last: bool, out: Sender[FrontIn]) -> Option[bool] waits {
+    if row.state == Live {
+        row.state = Dismissed
+        row.told = true
+        row.backlog = deque.new()
+        row.uncovered = 0u64
+        if !front_send(mut group, out, Closed(session, take cause)) {
+            return None
+        }
+    }
+    let Some(sent) = code else {
+        return Some(false)
+    }
+    let queued = match map.get(group.connections, row.connection) {
+        Some(client) => match channel.try_send(client.writes, CloseFrame(front_close_frame(sent),
+            last)) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+    if queued && !last {
+        deque.push_back(mut group.closing, (std.clock.deadline_after_ms(host.mono_ns(group.clock),
+            row.close_ms), session))
+    }
+    Some(queued)
+}
+
+fn front_row_state(group: FrontGroup, session: u64) -> Option[RowState] {
+    match map.get(group.rows, session) {
+        Some(row) => Some(row.state),
+        None => None,
+    }
+}
+
+fn front_row_flush(mut group: FrontGroup, session: u64, mut row: FrontRow, out: Sender[
+    FrontIn]) -> bool waits {
+    while row.credit > 0u64 {
+        let Some((kind, take payload)) = deque.pop_front(mut row.backlog) else {
+            break
+        }
+        row.credit -= 1u64
+        let size = list.len(payload)
+        if kind != 1u8 {
+            row.uncovered -= size + FRONT_ITEM_BYTES
+        }
+        if kind > 2u8 {
+            if !front_send(mut group, out, Control(session, kind, take payload)) {
+                return false
+            }
+            continue
+        }
+        let most = group.limits.frame - 64u64
+        if list.len(group.batch) + size + 24u64 * (list.len(group.spans) + 1u64) > most {
+            if !front_flush(mut group, out) {
+                return false
+            }
+        }
+        list.push(mut group.spans, (session, size))
+        list.append(mut group.batch, payload)
+    }
+    if row.scratch && deque.len(row.backlog) == 0u64 && !std.websocket.incomplete(row.decoder) {
+        row.scratch = false
+        group.scratch_left += row.maximum
+    }
+    true
+}
+
+// A Window states the peer's cumulative spend. What it gives up beyond the calls
+// that arrived is spent here too, in inbound order, so the grant the Front
+// holds admits no Call against it. The head checks the epoch and the want.
+fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool {
+    if list.len(window) != 44u64 {
+        return false
+    }
+    let spent = CreditAmount(calls: list.word_le(window, 28u64), byte_count: list.word_le(window,
+        36u64))
+    if !credit_within(row.spent, spent) || !credit_within(spent, row.granted) {
+        return false
+    }
+    row.spent = spent
+    true
+}
+
+// Decode this session's next bytes. A message the grant does not cover, a text
+// or malformed frame and an unknown tag end this session alone; the bytes of
+// other sessions in the same take are untouched. None when the Place is gone.
+fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data: Bytes,
+    out: Sender[FrontIn]) -> Option[bool] waits {
+    let mut cursor = 0u64
+    let maximum = row.maximum
+    let fixed = order.min(maximum, std.wsock.RECEIVE_LOAN_BYTES)
+    loop {
+        if row.state != Live {
+            if row.told {
+                return Some(true)
+            }
+            // The Place asked for this end. Only the peer's Close frame matters now.
+            match std.websocket.next(mut row.decoder, data, mut cursor) {
+                Need => return Some(true),
+                Closed(control) => {
+                    row.cause = Some(PeerClose(front_close_code(control)))
+                    return Some(false)
+                },
+                Reject(_) => return Some(false),
+                Ended => return Some(false),
+                _ => continue,
+            }
+        }
+        let remaining = CreditAmount(calls: int.saturating_sub(row.granted.calls, row.spent.calls),
+            byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count))
+        let held = row.scratch
+        let spare = group.scratch_left
+        let mut reserve = false
+        let decoded = std.websocket.next_admitted(mut row.decoder, data, mut cursor, scoped fn(
+            prefix: u64, have: u64, total: u64, text: bool) -> Result[u64, u16] {
+            let limit = wire_preflight(prefix, have, total, text, remaining, maximum)?
+            let tag: u32 = int.truncate(prefix)
+            if have >= 4u64 && tag != 1u32 {
+                if total <= fixed {
+                    return Ok(fixed)
+                }
+                if !held && !reserve {
+                    if spare < maximum {
+                        return Error(1013u16)
+                    }
+                    reserve = true
+                }
+                return Ok(maximum)
+            }
+            Ok(limit)
+        })
+        if reserve {
+            row.scratch = true
+            group.scratch_left -= maximum
+        }
+        let refusal: u16 = match take decoded {
+            Need => break,
+            Ended => break,
+            Text(_) => 1003u16,
+            Reject(code) => code,
+            Closed(control) => {
+                let code = front_close_code(control)
+                return front_dismiss(mut group, session, mut row, PeerClose(code), Some(code),
+                    true, out)
+            },
+            Ping(control) => {
+                let mut payload: Bytes = list.with_capacity(control.len)
+                std.websocket.control(control, mut payload)
+                row.uncovered += list.len(payload) + FRONT_ITEM_BYTES
+                deque.push_back(mut row.backlog, (9u8, take payload))
+                0u16
+            },
+            Pong(control) => {
+                let mut payload: Bytes = list.with_capacity(control.len)
+                std.websocket.control(control, mut payload)
+                row.uncovered += list.len(payload) + FRONT_ITEM_BYTES
+                deque.push_back(mut row.backlog, (10u8, take payload))
+                0u16
+            },
+            Message(take payload) => {
+                row.assembling = false
+                if list.len(payload) < 4u64 {
+                    1007u16
+                } else {
+                    let tag: u32 = list.word_le(payload, 0u64)
+                    if tag == 1u32 {
+                        match wire_call_cost(payload, remaining) {
+                            Ok(cost) => {
+                                row.spent = CreditAmount(calls: row.spent.calls + cost.calls,
+                                    byte_count: row.spent.byte_count + cost.byte_count)
+                                deque.push_back(mut row.backlog, (1u8, take payload))
+                                0u16
+                            },
+                            Error(code) => code,
+                        }
+                    } else if tag == 12u32 && !front_forfeit(mut row, payload) {
+                        1008u16
+                    } else {
+                        row.uncovered += list.len(payload) + FRONT_ITEM_BYTES
+                        deque.push_back(mut row.backlog, (2u8, take payload))
+                        0u16
+                    }
+                }
+            },
+        }
+        if refusal == 0u16 && row.uncovered > maximum + FRONT_ITEM_BYTES + row.credit *
+            FRONT_ITEM_BYTES {
+            // The shared receive cannot pause one socket, so a peer that outruns the
+            // Place's credit with messages no grant covers is refused here.
+            return front_dismiss(mut group, session, mut row, Violation(1013u16), Some(1013u16),
+                false, out)
+        }
+        if refusal != 0u16 {
+            return front_dismiss(mut group, session, mut row, Violation(refusal), Some(refusal),
+                false, out)
+        }
+        if !front_row_flush(mut group, session, mut row, out) {
+            return None
+        }
+    }
+    if std.websocket.incomplete(row.decoder) {
+        if !row.assembling {
+            row.assembling = true
+            row.serial += 1u64
+            deque.push_back(mut group.slow, (int.saturating_add(host.mono_ns(group.clock),
+                std.wsock.MESSAGE_NS), session, row.serial))
+        }
+    } else {
+        row.assembling = false
+    }
+    Some(true)
+}
+
+// Run `step` on a framed session's row. A step that answers Some(false) ends the
+// connection; None means the Place is gone.
+fn front_row_bytes(mut group: FrontGroup, session: u64, data: Bytes, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.rows, session) else {
+        return true
+    }
+    let mut row = take held
+    let id = row.connection
+    let kept = front_row_decode(mut group, session, mut row, data, out)
+    map.insert(mut group.rows, session, take row)
+    match kept {
+        None => false,
+        Some(true) => true,
+        Some(false) => finish_front_client(mut group, id, out),
+    }
+}
+
+fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> bool waits {
+    match front_connection_of(group, session) {
+        Some(id) => finish_front_client(mut group, id, out),
         None => true,
     }
+}
+
+// Take every piece the shared receive has. The note is not sent again until a
+// take finds nothing, so a round that stops early asks itself to continue.
+fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+    let mut taken = 0u64
+    loop {
+        if taken == FRONT_TAKE_ROUND {
+            if let Ok(()) = channel.try_send(group.events, SharedReady) {
+                return true
+            }
+            taken = 0u64
+        }
+        taken += 1u64
+        let mut piece = replace(mut group.piece, list.new())
+        list.clear(mut piece)
+        let got = host.shared_take(mut group.shared, mut piece)
+        let healthy = match got {
+            Ok((session, 0u64)) => front_row_end(mut group, session, out),
+            Ok((session, _)) => front_row_bytes(mut group, session, piece, out),
+            Error(_) => {
+                group.piece = take piece
+                return true
+            },
+        }
+        group.piece = take piece
+        if !healthy {
+            return false
+        }
+    }
+}
+
+fn front_handed(mut group: FrontGroup, session: u64, take half: ReadHalf, take tail: Bytes,
+    out: Sender[FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.rows, session) else {
+        return true
+    }
+    let mut row = take held
+    row.shared = match host.shared_add(mut group.shared, take half, session) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    let added = row.shared
+    map.insert(mut group.rows, session, take row)
+    if !added {
+        return front_row_end(mut group, session, out)
+    }
+    front_row_bytes(mut group, session, tail, out)
+}
+
+// Framed(session, frame maximum, close wait): the Place wrote the 101 and from
+// here the Front owns this session's WebSocket decoding.
+fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64, out: Sender[
+    FrontIn]) -> bool waits {
+    if session == 0u64 || session > group.last_session || maximum < 125u64 || maximum >
+        group.limits.frame - 128u64 {
+        return false
+    }
+    let Some(id) = front_connection_of(group, session) else {
+        return true
+    }
+    if let Some(_) = map.get(group.rows, session) {
+        return false
+    }
+    map.insert(mut group.rows, session, FrontRow(connection: id, decoder: std.websocket.decoder(
+        Server, maximum), maximum, close_ms, granted: NO_CREDIT, spent: NO_CREDIT, credit: 0u64,
+        backlog: deque.new(), uncovered: 0u64, scratch: false, shared: false, assembling: false,
+        serial: 0u64, state: Live, told: false, cause: None))
+    front_read_order(mut group, session, FrameClient, out)
+}
+
+// The grant is the cumulative total the Place has issued, so a repeated or late
+// Bound never gives back what arrived messages already spent.
+fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64) -> bool {
+    if session == 0u64 || session > group.last_session {
+        return false
+    }
+    let Some(take held) = map.remove(mut group.rows, session) else {
+        return none(front_connection_of(group, session))
+    }
+    let mut row = take held
+    row.granted = CreditAmount(calls: order.max(row.granted.calls, calls), byte_count: order.max(
+        row.granted.byte_count, byte_count))
+    map.insert(mut group.rows, session, take row)
+    true
+}
+
+fn front_row_credit(mut group: FrontGroup, session: u64, grant: u64, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(take held) = map.remove(mut group.rows, session) else {
+        return true
+    }
+    let mut row = take held
+    let delivered = if row.state == Live {
+        row.credit = int.saturating_add(row.credit, grant)
+        front_row_flush(mut group, session, mut row, out)
+    } else {
+        true
+    }
+    map.insert(mut group.rows, session, take row)
+    delivered
+}
+
+// Close(session, code) with a code: send the Close frame and wait for the peer's
+// end. A framed session's one Closed follows when it goes: the peer's code, Slow
+// when the wait ran out, else Lost. Code 0 drops the transport at once.
+fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender[
+    FrontIn]) -> bool waits {
+    let Some(id) = front_connection_of(group, session) else {
+        return true
+    }
+    let waiting = match map.remove(mut group.rows, session) {
+        Some(take held) if code != 0u16 => {
+            let mut row = take held
+            let mut queued = false
+            if row.state == Live {
+                row.state = Dismissed
+                row.backlog = deque.new()
+                row.uncovered = 0u64
+                row.assembling = false
+                queued = match front_dismiss(mut group, session, mut row, Lost, Some(code), false,
+                    out) {
+                    Some(sent) => sent,
+                    None => false,
+                }
+            }
+            map.insert(mut group.rows, session, take row)
+            queued
+        },
+        Some(take held) => {
+            map.insert(mut group.rows, session, take held)
+            false
+        },
+        None => false,
+    }
+    if waiting {
+        return true
+    }
+    if none(front_row_state(group, session)) {
+        let _ = stop_front_client(mut group, id)
+        return true
+    }
+    finish_front_client(mut group, id, out)
+}
+
+// End the connections whose close wait or message deadline has passed, and
+// answer the earliest deadline still standing.
+fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] waits {
+    let now = host.mono_ns(group.clock)
+    loop {
+        let (at, session) = match deque.front(group.closing) {
+            Some(entry) => (entry.0, entry.1),
+            None => break,
+        }
+        if at > now && !none(front_row_state(group, session)) {
+            break
+        }
+        let _ = deque.pop_front(mut group.closing)
+        if at <= now {
+            if let Some(id) = front_connection_of(group, session) {
+                if let Some(take held) = map.remove(mut group.rows, session) {
+                    let mut row = take held
+                    if none(row.cause) {
+                        row.cause = Some(Slow)
+                    }
+                    map.insert(mut group.rows, session, take row)
+                }
+                if !finish_front_client(mut group, id, out) {
+                    return None
+                }
+            }
+        }
+    }
+    loop {
+        let (at, session, serial) = match deque.front(group.slow) {
+            Some(entry) => (entry.0, entry.1, entry.2),
+            None => break,
+        }
+        let current = match map.get(group.rows, session) {
+            Some(row) => row.assembling && row.serial == serial && row.state == Live,
+            None => false,
+        }
+        if at > now && current {
+            break
+        }
+        let _ = deque.pop_front(mut group.slow)
+        if current {
+            let Some(id) = front_connection_of(group, session) else {
+                continue
+            }
+            let Some(take held) = map.remove(mut group.rows, session) else {
+                continue
+            }
+            let mut row = take held
+            let told = front_dismiss(mut group, session, mut row, Slow, None, false, out)
+            map.insert(mut group.rows, session, take row)
+            let _ = stop_front_client(mut group, id)
+            if none(told) {
+                return None
+            }
+        }
+    }
+    let mut earliest = 18446744073709551615u64
+    if let Some(entry) = deque.front(group.closing) {
+        earliest = entry.0
+    }
+    if let Some(entry) = deque.front(group.slow) {
+        earliest = order.min(earliest, entry.0)
+    }
+    Some(earliest)
 }
 
 fn begin_front_exchange(mut group: FrontGroup, connection: u64, take opening: FrontHead,
@@ -625,6 +1218,9 @@ fn front_grant(mut group: FrontGroup, session: u64, grant: u64, out: Sender[Fron
     let Some(id) = front_connection_of(group, session) else {
         return true
     }
+    if !none(front_row_state(group, session)) {
+        return front_row_credit(mut group, session, grant, out)
+    }
     let Some(take held) = map.remove(mut group.connections, id) else {
         return false
     }
@@ -667,6 +1263,10 @@ fn front_write_frames(mut group: FrontGroup, spans: List[(u64, u64)], data: Byte
             data) - at {
             return false
         }
+        if front_row_state(group, session) == Some(Dismissed) {
+            at += count
+            continue
+        }
         if let Some(id) = front_connection_of(group, session) {
             let queued = {
                 let Some(client) = map.get(group.connections, id) else {
@@ -694,6 +1294,9 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         Credit(session, grant) => front_grant(mut group, session, grant, out),
         Frames(take spans, take data) => front_write_frames(mut group, spans, data, out),
         Upgraded(session) => front_read_order(mut group, session, UpgradeClient, out),
+        Framed(session, maximum, close_ms) => front_framed(mut group, session, maximum, close_ms,
+            out),
+        Bound(session, calls, byte_count) => front_bound(mut group, session, calls, byte_count),
         Reusable(session) => {
             if !front_read_order(mut group, session, ReuseClient, out) {
                 return false
@@ -703,14 +1306,11 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             }
             true
         },
-        Close(session) => {
+        Close(session, code) => {
             if session == 0u64 || session > group.last_session {
                 return false
             }
-            if let Some(id) = front_connection_of(group, session) {
-                let _ = stop_front_client(mut group, id)
-            }
-            true
+            front_place_close(mut group, session, code, out)
         },
     }
 }
@@ -850,9 +1450,22 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         write_place_stream)
     let accepting = task.spawn(tasks, bytes limits.reader_bytes, FrontAcceptJob(intake: take intake,
         permits: take accept_next, interrupt, clock, events: channel.sender(to)), front_accept)
-    let mut group = FrontGroup(connections: map.new(), sessions: map.new(), last_connection: 0u64,
-        last_session: 0u64, cfg: take cfg, limits, index: arc.new(take index), clock, tasks,
-        events: take to)
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let shared = host.shared_receive(notes, 0u64)?
+    let relaying = task.spawn(tasks, bytes 65536u64, (take noted, channel.sender(to)), fn(
+        take job: (Receiver[u64], Sender[FrontEvent])) waits {
+        let (take wakes, take events) = take job
+        while let Ok(_) = channel.receive(wakes) {
+            if let Error(_) = channel.send(events, SharedReady) {
+                return
+            }
+        }
+    })
+    let mut group = FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
+        shared: take shared, piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES),
+        scratch_left: limits.scratch, spans: list.new(), batch: list.new(), closing: deque.new(),
+        slow: deque.new(), last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits,
+        index: arc.new(take index), clock, tasks, events: take to)
     let mut pending = false
     let mut parked = false
     let mut withdrawn = false
@@ -881,17 +1494,39 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             }
             pending = true
         }
-        let Ok(take item) = channel.receive(inbox) else {
+        if !front_flush(mut group, out) {
             break
         }
+        let Some(earliest) = front_deadlines(mut group, out) else {
+            break
+        }
+        let arrived = if earliest == 18446744073709551615u64 {
+            match channel.receive(inbox) {
+                Ok(take item) => Some(take item),
+                Error(_) => break,
+            }
+        } else {
+            match channel.receive_until(inbox, At(clock, earliest)) {
+                Ok(take item) => Some(take item),
+                Error(Empty) => None,
+                Error(_) => break,
+            }
+        }
+        let Some(take item) = take arrived else {
+            continue
+        }
         let healthy = match take item {
+            SharedReady => front_shared_ready(mut group, out),
+            Handed(s, take half, take tail) => front_handed(mut group, s, take half, take tail,
+                out),
+            RowBytes(s, take data) => front_row_bytes(mut group, s, data, out),
             AcceptedClient(take arrival, accepted) => {
                 pending = false
                 start_front_client(mut group, take arrival, accepted)
             },
             BeginExchange(id, take head) => begin_front_exchange(mut group, id, take head, out),
             ReadPart(s, take data) => forward_front_part(mut group, s, take data, out),
-            ToPlace(take message) => send_front_input(out, take message),
+            ToPlace(take message) => front_send(mut group, out, take message),
             ClientFinished(id) => finish_front_client(mut group, id, out),
             PlaceOutput(ParkAccept(generation)) => {
                 if generation != limits.generation || parked {
@@ -929,7 +1564,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 true
             },
             PlaceOutput(Reusable(session)) if withdrawn => on_place_output(mut group, Close(
-                session), out),
+                session, 0u16), out),
             AcceptInterrupted => {
                 if (!parked && !withdrawn) || !pending {
                     break
@@ -945,6 +1580,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             break
         }
     }
+    let _ = task.cancel_join(take relaying)
     let _ = task.cancel_join(take accepting)
     let _ = task.cancel_join(take reading)
     let _ = task.cancel_join(take writing)
@@ -1015,7 +1651,8 @@ fn local_front_group(take intake: FrontIntake, take link: FrontLink, tasks: Task
     StartError] {
     let seed = LocalFrontStart(intake: take intake, link: take link, tasks, clock, config: clone(
         config), limits: GroupLimits(generation: 1u64, frame: funding.frame_limit,
-        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes,
+        scratch: 4u64 * funding.frame_limit))
     Ok(task.try_spawn(tasks, bytes funding.group_bytes, take seed, run_local_http_front) ?=> |(cap,
         _)| hosting_shortage(cap))
 }
@@ -1026,8 +1663,8 @@ pub fn serve_front_group(take listener: Listener, take place: Socket, tasks: Tas
     take commands: FrontMailbox) -> Result[(), NetError] waits {
     run_front_group(NetworkListener(take listener), Connected(take place), tasks, clock,
         take config, GroupLimits(generation, frame: funding.frame_limit,
-        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes), Some(
-        take commands))
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes,
+        scratch: 4u64 * funding.frame_limit), Some(take commands))
 }
 
 // One extra open can receive a refusal while the Wire owners occupy every slot.

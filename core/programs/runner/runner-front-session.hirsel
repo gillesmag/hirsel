@@ -69,11 +69,25 @@ fn write_front_frame(mut output: FrontOutput, body: Bytes, maximum: u64) -> bool
 
 type FrontPeer: codec + send = Peer4(u32, u16) | Peer6(u64, u64, u16) | Local
 
-type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64) | Chunk(List[(u64,
-    u64)], Bytes) | Closed(u64) | Written(u64, u64) | AcceptParked(u64, u64, u64)
+// Why the Front ended a session: the transport was lost, the peer sent a Close
+// frame with this code (1005 for none), the Front refused the peer with this code,
+// or a message stayed incomplete past its deadline.
+type FrontCause: codec + send = Lost | PeerClose(u16) | Violation(u16) | Slow
 
-type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Frames(List[(u64,
-    u64)], Bytes) | Close(u64) | Reusable(u64) | Upgraded(u64) | ParkAccept(u64) | ResumeAccept(u64)
+// Chunk carries connection bytes of an exchange or a raw upgrade. Messages carries
+// whole binary messages of framed sessions, one per span, and Control a Ping (9)
+// or Pong (10) in its place among them.
+type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64) | Chunk(List[(u64,
+    u64)], Bytes) | Messages(List[(u64, u64)], Bytes) | Control(u64, u8, Bytes) | Closed(u64,
+    FrontCause) | Written(u64, u64) | AcceptParked(u64, u64, u64)
+
+// Credit counts bytes for an exchange or a raw upgrade and messages for a framed
+// session. Bound is a framed session's cumulative call grant (calls, bytes). Framed
+// (session, frame maximum, close wait in ms) switches a session to the Front's
+// WebSocket decoder. Close with a nonzero code sends that Close frame first.
+type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Bound(u64, u64,
+    u64) | Frames(List[(u64, u64)], Bytes) | Close(u64, u16) | Reusable(u64) | Upgraded(u64)
+    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -381,7 +395,7 @@ fn front_write(id: u64, prefix: u64, tail: u64, maximum: u64, output: Sender[Byt
 }
 
 fn front_close(output: Sender[Bytes], id: u64) -> bool waits {
-    queue_front_output(output, Close(id))
+    queue_front_output(output, Close(id, 0u16))
 }
 
 // The Front assigns strictly increasing nonzero ids. Closing a virtual socket can
@@ -425,6 +439,8 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
     match take frame {
         Open(..) => false,
         AcceptParked(..) => false,
+        Messages(..) => false,
+        Control(..) => false,
         Chunk(take spans, take data) => front_chunks(mut sessions, spans, data, output, mut port),
         Written(id, count) => {
             if id == 0u64 || id > sessions.last {
@@ -445,7 +461,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
             map.insert(mut sessions.rows, id, take row)
             true
         },
-        Closed(id) => {
+        Closed(id, _) => {
             if id == 0u64 || id > sessions.last {
                 return false
             }
