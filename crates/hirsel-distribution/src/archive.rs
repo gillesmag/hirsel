@@ -126,6 +126,8 @@ pub fn extract(
         root,
         members: BTreeMap::new(),
         limit: limits.members,
+        path_bytes: 0,
+        path_limit: limits.expanded,
     };
     let mut root_entry = false;
     let mut entries = archive.entries().map_err(invalid_tar)?;
@@ -344,12 +346,29 @@ struct Tree {
     root: OwnedFd,
     members: BTreeMap<PathBuf, Record>,
     limit: usize,
+    path_bytes: u64,
+    path_limit: u64,
 }
 
 impl Tree {
     fn insert(&mut self, path: PathBuf, kind: MemberKind, explicit: bool) -> Result<()> {
         if self.members.len() >= self.limit {
             return Err(Failure::integrity("archive exceeds its member count limit"));
+        }
+        // Charge implicit directories too: their full paths are repeated in the
+        // inventory even when tar needs only one header for a deep member.
+        let link_bytes = match &kind {
+            MemberKind::Symlink { target } => target.as_os_str().len() as u64,
+            _ => 0,
+        };
+        self.path_bytes = self
+            .path_bytes
+            .saturating_add(path.as_os_str().len() as u64)
+            .saturating_add(link_bytes);
+        if self.path_bytes > self.path_limit {
+            return Err(Failure::integrity(
+                "archive inventory paths exceed the expanded byte limit",
+            ));
         }
         match self.members.entry(path) {
             std::collections::btree_map::Entry::Vacant(slot) => {

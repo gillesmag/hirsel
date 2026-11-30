@@ -10,6 +10,7 @@ use crate::{
         Active, History, Owner, PathPolicy, PathStatus, RECEIPT, Receipt, ReceiptPath, STATE,
         display_path, forbidden_prefix, unknown, valid_hex, validate_receipt,
     },
+    inventory::{self, DIRECTORY as INVENTORIES},
     path,
     tree::{check_contents, remove_inventory, smoke, walk},
 };
@@ -33,7 +34,6 @@ use std::{
 const PENDING: &str = "pending.json";
 const OWNER: &str = "owner.json";
 const HISTORY: &str = "history.json";
-const INVENTORIES: &str = "inventories";
 const PUBLIC: &str = "../current/hirsel";
 
 /// A named point in the transaction. Tests stop or fail the writer here.
@@ -373,9 +373,15 @@ impl Locked {
             install_id: install_id.into(),
             previous: None,
             tags: BTreeMap::new(),
+            inventory_sha256: BTreeMap::new(),
         });
         if history.v != 1
             || history.install_id != install_id
+            || history.tags.keys().ne(history.inventory_sha256.keys())
+            || history
+                .previous
+                .as_ref()
+                .is_some_and(|tag| Tag::try_from(tag.clone()).is_err())
             || history
                 .tags
                 .keys()
@@ -554,12 +560,11 @@ impl Locked {
         hooks: &dyn Hooks,
     ) -> Result<()> {
         let version = pending.version.clone().expect("journaled version");
-        let digest = receipt.archive_sha256;
         if pending.reuse {
             let tree = self
                 .generation(&version)?
                 .expect("checked retained generation");
-            self.verify_retained(&tree, receipt)?;
+            self.verify_retained(&tree, receipt, pending, archive, hooks)?;
             return smoke(
                 &self.prefix.join("versions").join(&version),
                 &version,
@@ -567,26 +572,14 @@ impl Locked {
             );
         }
         let stage = pending.stage.clone().expect("journaled stage");
-        let members = step(hooks, Barrier::Extract, || {
-            crate::extract(
-                archive,
-                digest,
-                &self.state,
-                OsStr::new(&stage),
-                ArchiveLimits::default(),
-            )
-        })?;
-        let inventory = self.write_inventory(digest, &members)?;
-        pending.inventory_sha256 = Some(inventory);
-        fsx::write_record(&self.state, PENDING, &*pending)?;
-        let tree = fsx::open_dir(&self.state, &stage).map_err(fs("open extraction stage"))?;
-        check_contents(&tree, &members)?;
+        let (tree, members) = self.extract_stage(pending, archive, hooks)?;
         let mut bytes = serde_json::to_vec(receipt).expect("receipt serializes");
         bytes.push(b'\n');
         create_exclusive(&tree, RECEIPT, &bytes)?;
         let staged = self.prefix.join(STATE).join(&stage);
         smoke(&staged, &version, &self.target)?;
         step(hooks, Barrier::Receipt, || fsx::sync_tree(&tree))?;
+        self.record_inventory(pending, &members)?;
         let versions =
             fsx::owned_dir(&self.dir, "versions", Some(0o755))?.expect("created versions");
         step(hooks, Barrier::Publish, || {
@@ -609,68 +602,124 @@ impl Locked {
         fsx::sync(&self.state).map_err(fs("sync installer state"))
     }
 
-    fn write_inventory(&self, archive: Digest, members: &[Member]) -> Result<Digest> {
-        let directory = fsx::owned_dir(&self.state, INVENTORIES, Some(0o700))?.expect("created");
-        let name = format!("{archive}.json");
-        let mut bytes = serde_json::to_vec(members).expect("inventory serializes");
-        bytes.push(b'\n');
-        let digest = Digest::of(&bytes);
-        match self.inventory(archive)? {
-            Some(existing) if existing == members => {}
-            Some(_) => {
-                return Err(Failure::integrity(
-                    "archive inventory changed for a known digest",
-                ));
-            }
-            None => fsx::write_bytes(&directory, &name, &bytes, 0o600)?,
+    fn extract_stage(
+        &self,
+        pending: &Pending,
+        archive: &mut File,
+        hooks: &dyn Hooks,
+    ) -> Result<(OwnedFd, Vec<Member>)> {
+        let stage = pending.stage.as_deref().expect("journaled stage");
+        let digest = pending.archive_sha256.expect("journaled archive");
+        let members = step(hooks, Barrier::Extract, || {
+            crate::extract(
+                archive,
+                digest,
+                &self.state,
+                OsStr::new(stage),
+                ArchiveLimits::default(),
+            )
+        })?;
+        let tree = fsx::open_dir(&self.state, stage).map_err(fs("open extraction stage"))?;
+        check_contents(&tree, &members)?;
+        Ok((tree, members))
+    }
+
+    /// Bind the admitted bytes in the journal before publishing a generation.
+    fn record_inventory(&self, pending: &mut Pending, members: &[Member]) -> Result<()> {
+        let archive = pending.archive_sha256.expect("journaled archive");
+        pending.inventory_sha256 = Some(inventory::write(&self.state, archive, members)?);
+        fsx::write_record(&self.state, PENDING, &*pending)
+    }
+
+    fn remember_inventory(&self, pending: &Pending, tag: &Tag) -> Result<()> {
+        let archive = pending.archive_sha256.expect("journaled archive");
+        let digest = pending
+            .inventory_sha256
+            .ok_or_else(|| Failure::integrity("installer journal has no inventory digest"))?;
+        let mut history = self.history(&pending.install_id)?;
+        let key = tag.canonical();
+        if history
+            .tags
+            .get(&key)
+            .is_some_and(|known| *known != archive)
+            || history
+                .inventory_sha256
+                .get(&key)
+                .is_some_and(|known| *known != digest)
+        {
+            return Err(Failure::integrity(format!(
+                "recorded archive or inventory changed for {key}"
+            )));
         }
-        Ok(digest)
+        inventory::read(&self.state, archive, digest)?;
+        history.tags.insert(key.clone(), archive);
+        history.inventory_sha256.insert(key, digest);
+        if pending.operation == Operation::Upgrade
+            && let Some(old) = &pending.old
+        {
+            let old: Tag = old.trim_start_matches("versions/").parse()?;
+            history.previous = Some(old.canonical());
+        }
+        fsx::write_record(&self.state, HISTORY, &history)
     }
 
-    fn inventory(&self, archive: Digest) -> Result<Option<Vec<Member>>> {
-        let Some(directory) = fsx::owned_dir(&self.state, INVENTORIES, None)? else {
-            return Ok(None);
-        };
-        fsx::read_record(&directory, &format!("{archive}.json"))
-    }
-
-    fn verify_retained(&self, tree: &OwnedFd, receipt: &Receipt) -> Result<()> {
+    fn verify_retained(
+        &self,
+        tree: &OwnedFd,
+        receipt: &Receipt,
+        pending: &mut Pending,
+        archive: &mut File,
+        hooks: &dyn Hooks,
+    ) -> Result<()> {
         let version = &receipt.version;
         let foreign = || {
             Failure::integrity(format!(
                 "versions/{version} is not an intact generation of this installation"
             ))
         };
-        let found = fsx::read_record::<Receipt>(tree, RECEIPT).map_err(|_| foreign())?;
-        let Some(found) = found else {
-            return Err(foreign());
-        };
-        if found.install_id != receipt.install_id
-            || found.version != receipt.version
-            || found.target != receipt.target
-            || found.prefix != receipt.prefix
-        {
-            return Err(foreign());
-        }
+        let found = fsx::read_record::<Receipt>(tree, RECEIPT)
+            .map_err(|_| foreign())?
+            .ok_or_else(foreign)?;
+        validate_receipt(
+            &found,
+            &receipt.install_id,
+            &self.prefix,
+            version,
+            &self.target,
+        )
+        .map_err(|_| foreign())?;
         if found.archive_sha256 != receipt.archive_sha256 {
             return Err(Failure::integrity(format!(
                 "archive checksum changed for v{version}"
             )));
         }
-        let inventory = self
-            .inventory(receipt.archive_sha256)?
-            .ok_or_else(foreign)?;
-        let mut expected: BTreeMap<PathBuf, &MemberKind> = inventory
+        let history = self.history(&receipt.install_id)?;
+        let inventory = if let Some(digest) = inventory_digest(&history, &found) {
+            crate::verify_archive(archive, receipt.archive_sha256, ArchiveLimits::default())?;
+            pending.inventory_sha256 = Some(digest);
+            fsx::write_record(&self.state, PENDING, &*pending)?;
+            inventory::read(&self.state, found.archive_sha256, digest)?
+        } else {
+            // A verified directory can survive an interruption before activation.
+            // No tag history attests to it yet, so verify it against the archive.
+            let (_, inventory) = self.extract_stage(pending, archive, hooks)?;
+            self.record_inventory(pending, &inventory)?;
+            inventory
+        };
+        let mut expected: BTreeMap<&Path, &MemberKind> = inventory
             .iter()
-            .map(|member| (member.path.clone(), &member.kind))
+            .map(|member| (member.path.as_path(), &member.kind))
             .collect();
+        if expected.len() != inventory.len() || expected.contains_key(Path::new(RECEIPT)) {
+            return Err(foreign());
+        }
         let mut seen = Vec::new();
         walk(tree, Path::new(""), &mut seen)?;
         for (path, kind) in seen {
             if path == Path::new(RECEIPT) {
                 continue;
             }
-            if expected.remove(&path) != Some(&kind) {
+            if expected.remove(path.as_path()) != Some(&kind) {
                 return Err(foreign());
             }
         }
@@ -714,18 +763,8 @@ impl Locked {
             ));
         }
         step(hooks, Barrier::History, || {
-            let mut history = self.history(&pending.install_id)?;
             let version = pending.version.as_deref().expect("journaled version");
-            let tag: Tag = version.parse()?;
-            history.tags.insert(
-                tag.canonical(),
-                pending.archive_sha256.expect("journaled digest"),
-            );
-            if let Some(old) = &pending.old {
-                let old: Tag = old.trim_start_matches("versions/").parse()?;
-                history.previous = Some(old.canonical());
-            }
-            fsx::write_record(&self.state, HISTORY, &history)
+            self.remember_inventory(pending, &version.parse()?)
         })?;
         let notes = step(hooks, Barrier::Path, || {
             path::reconcile(&self.dir, &self.state, &self.prefix, pending.path)
@@ -804,6 +843,7 @@ impl Locked {
         if fsx::link(&self.dir, "current")?.is_some_and(|target| target.starts_with("versions")) {
             step(hooks, Barrier::Commit, || fsx::remove(&self.dir, "current"))?;
         }
+        let history = self.history(install_id)?;
         if let Some(versions) = fsx::owned_dir(&self.dir, "versions", None)? {
             for (name, kind) in fsx::entries(&versions)? {
                 let path = Path::new("versions").join(&name);
@@ -816,10 +856,11 @@ impl Locked {
                     kept.push(path);
                     continue;
                 };
-                let Some(inventory) = self.inventory(receipt.archive_sha256)? else {
+                let Some(digest) = inventory_digest(&history, &receipt) else {
                     kept.push(path);
                     continue;
                 };
+                let inventory = inventory::read(&self.state, receipt.archive_sha256, digest)?;
                 let tree = fsx::open_dir(&versions, &name).map_err(fs("open generation"))?;
                 remove_inventory(&tree, &path, &inventory, &mut kept)?;
                 fsx::remove(&tree, RECEIPT)?;
@@ -854,6 +895,21 @@ impl Locked {
             notes,
         })
     }
+}
+
+fn inventory_digest(history: &History, receipt: &Receipt) -> Option<Digest> {
+    inventory_digest_for(
+        history,
+        &format!("v{}", receipt.version),
+        receipt.archive_sha256,
+    )
+}
+
+fn inventory_digest_for(history: &History, tag: &str, archive: Digest) -> Option<Digest> {
+    if history.tags.get(tag) != Some(&archive) {
+        return None;
+    }
+    history.inventory_sha256.get(tag).copied()
 }
 
 fn step<T>(hooks: &dyn Hooks, barrier: Barrier, run: impl FnOnce() -> Result<T>) -> Result<T> {

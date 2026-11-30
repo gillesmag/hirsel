@@ -4,6 +4,7 @@ mod archive;
 mod fsx;
 mod host;
 mod install;
+mod inventory;
 mod path;
 mod release;
 mod transaction;

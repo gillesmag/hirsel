@@ -332,6 +332,32 @@ def shape_laws(fx, prefix, home):
     assert list(parent.iterdir()) == []
 
 
+def large_inventory_law(fx, home):
+    prefix = fx.root / "large inventory prefix"
+    older, newer = "3.0.0", "3.1.0"
+    fx.release(older, inventory_members=5000)
+    fx.install(prefix, older, "--no-modify-path", home=home)
+    archive = receipt(prefix, older)["archive_sha256"]
+    inventory = prefix / ".install/inventories" / (archive + ".json")
+    members = inventory.read_bytes()
+    assert len(members) > 1024 * 1024
+    assert history(prefix)["inventory_sha256"]["v" + older] == sha256(members).hexdigest()
+
+    fx.install(prefix, newer, home=home)
+    directory, prepared = fx.prepare(prefix, older, home=home)
+    assert prepared.returncode == 0 and (directory / "ready").is_file(), prepared
+    inventory.write_bytes(members + b"\n")
+    refused = fx.call("apply", "--dir", directory, home=home)
+    assert refused.returncode == 1 and b"missing or changed inventory" in refused.stderr, refused
+    assert public_version(prefix) == newer
+    inventory.write_bytes(members)
+
+    pinned = fx.call("apply", "--dir", directory, home=home)
+    assert pinned.returncode == 0 and not pinned.stderr, pinned
+    assert pinned.stdout.decode() == f"Installed Hirsel {older} (was {newer}).\n"
+    assert public_version(prefix) == older and inventory.read_bytes() == members
+
+
 def kill_laws(fx):
     """SIGKILL the fault twin after each barrier; the real worker completes or rolls back."""
     for barrier in BARRIERS:
@@ -485,6 +511,7 @@ def main():
         prefix = fresh_laws(fx, worker_home)
         tamper_laws(fx, prefix, worker_home)
         shape_laws(fx, prefix, worker_home)
+        large_inventory_law(fx, worker_home)
         kill_laws(fx)
         fault_laws(fx)
         ownership_laws(fx, prefix, worker_home)

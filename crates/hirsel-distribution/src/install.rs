@@ -105,6 +105,7 @@ pub struct History {
     pub install_id: String,
     pub previous: Option<String>,
     pub tags: TagHistory,
+    pub inventory_sha256: TagHistory,
 }
 
 pub struct Install {
@@ -175,6 +176,7 @@ impl Install {
             .map(|history| {
                 if history.v != 1
                     || history.install_id != receipt.install_id
+                    || history.tags.keys().ne(history.inventory_sha256.keys())
                     || history
                         .previous
                         .as_deref()

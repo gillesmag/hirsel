@@ -117,6 +117,34 @@ pub(crate) fn exists(dir: &impl AsFd, name: impl AsRef<Path>) -> Result<bool> {
 }
 
 pub(crate) fn read_record<T: DeserializeOwned>(dir: &impl AsFd, name: &str) -> Result<Option<T>> {
+    let Some(file) = open_owned_file(dir, name)? else {
+        return Ok(None);
+    };
+    let invalid = || {
+        Failure::new(
+            crate::Code::UnownedPrefix,
+            format!("invalid install record {name}"),
+        )
+    };
+    let stat = file
+        .metadata()
+        .map_err(io_failure("inspect install record"))?;
+    if stat.len() > RECORD_LIMIT {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(RECORD_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_failure("read install record"))?;
+    if bytes.len() as u64 > RECORD_LIMIT {
+        return Err(invalid());
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid())
+}
+
+pub(crate) fn open_owned_file(dir: &impl AsFd, name: &str) -> Result<Option<File>> {
     let fd = match openat(
         dir,
         name,
@@ -137,18 +165,10 @@ pub(crate) fn read_record<T: DeserializeOwned>(dir: &impl AsFd, name: &str) -> R
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
         || stat.st_uid != rustix::process::geteuid().as_raw()
         || stat.st_mode as u32 & 0o022 != 0
-        || stat.st_size as u64 > RECORD_LIMIT
     {
         return Err(invalid());
     }
-    let mut bytes = Vec::new();
-    File::from(fd)
-        .take(RECORD_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| Failure::filesystem("read install record", error))?;
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid())
+    Ok(Some(File::from(fd)))
 }
 
 /// The bytes of an owned regular file, or `None` when absent.
@@ -179,6 +199,18 @@ pub(crate) fn write_record(dir: &impl AsFd, name: &str, value: &impl Serialize) 
 }
 
 pub(crate) fn write_bytes(dir: &impl AsFd, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
+    write_file(dir, name, mode, |file| {
+        file.write_all(bytes)
+            .map_err(io_failure("write install record"))
+    })
+}
+
+pub(crate) fn write_file<T>(
+    dir: &impl AsFd,
+    name: &str,
+    mode: u32,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
     let temp = format!(".{name}.{}", random_hex()?);
     let fd = openat(
         dir,
@@ -188,19 +220,17 @@ pub(crate) fn write_bytes(dir: &impl AsFd, name: &str, bytes: &[u8], mode: u32) 
     )
     .map_err(fs("create install record"))?;
     let mut file = File::from(fd);
-    let written = file
-        .write_all(bytes)
-        .map_err(|error| Failure::filesystem("write install record", error))
-        .and_then(|()| sync(&file).map_err(fs("sync install record")))
-        .and_then(|()| {
-            renameat_with(dir, temp.as_str(), dir, name, RenameFlags::empty())
-                .map_err(fs("publish install record"))
-        });
+    let written = write(&mut file).and_then(|value| {
+        sync(&file).map_err(fs("sync install record"))?;
+        renameat_with(dir, temp.as_str(), dir, name, RenameFlags::empty())
+            .map_err(fs("publish install record"))?;
+        sync(dir).map_err(fs("sync install directory"))?;
+        Ok(value)
+    });
     if written.is_err() {
         let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
     }
-    written?;
-    sync(dir).map_err(fs("sync install directory"))
+    written
 }
 
 pub(crate) fn remove(dir: &impl AsFd, name: impl AsRef<Path>) -> Result<()> {

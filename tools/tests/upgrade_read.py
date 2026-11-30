@@ -354,7 +354,8 @@ def transport_laws(run, proxy, driver, root, target, current, prefix):
     assert snapshot(prefix) == before
 
     history_path = prefix / ".install/history.json"
-    write_json(history_path, dict(v=1, install_id=INSTALL_ID, previous=None, tags={"v" + stable: "d" * 64}))
+    write_json(history_path, dict(v=1, install_id=INSTALL_ID, previous=None, tags={"v" + stable: "d" * 64},
+                                  inventory_sha256={"v" + stable: "e" * 64}))
     retained_before = snapshot(prefix)
     rejected(["--check", "--version", stable], 1, "IntegrityFailure", [(ASSETS, sums_path(stable))])
     assert snapshot(prefix) == retained_before

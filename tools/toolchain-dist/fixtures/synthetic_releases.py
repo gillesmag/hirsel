@@ -65,7 +65,7 @@ def _link(archive, path, target):
 
 
 def write_release(directory, version, targets=TARGETS, *, reported_version=None,
-                  reported_target=None, smoke_failure=False, omit=(), extra=None):
+                  reported_target=None, smoke_failure=False, omit=(), extra=None, inventory_members=0):
     """Write the host archives and sums for one tag to an asset directory.
 
     `omit` drops members by path; `extra(archive)` appends raw members.
@@ -101,6 +101,8 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
                 kit = "libexec/hirsel/darwin-foreign"
                 member(f"{kit}/darwin-cc", b"#!/bin/sh\nexit 0\n", 0o755)
                 _link(archive, f"{kit}/darwin-cxx", "darwin-cc")
+            for index in range(inventory_members):
+                member(f"inventory/{'member-' * 28}{index:06}", b"")
             if extra:
                 extra(archive)
         rows.append(f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
