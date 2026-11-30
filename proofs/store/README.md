@@ -27,6 +27,7 @@ implementation lane starts.
 | `StoreCatchUp.tla` | Export catch-up and install over a Tiered index across a demotion and a rebuild (§3.5a, §13.10a, §13.7 D-D7-5), the holder's own replay and fold, and recovery of a commit prefix at or past the last acknowledged ticket. |
 | `StorePreviewHold.tla` | Preview holds in `archive-head` over a service that compares only a tag (§15.7 "Preview holds"): admission, extension, retirement, the floor and erasure against the archiver, time, a skewed operator clock and an archive erased and created again. `StorePreviewHold.cfg` is the baseline (`tools/tla-check.sh -deadlock proofs/store/StorePreviewHold.tla`) and `StorePreviewHoldNaive.cfg` lane 3435's renewal, which must violate `NoResurrection` (`tools/tla-check.sh -deadlock -config proofs/store/StorePreviewHoldNaive.cfg proofs/store/StorePreviewHold.tla`). The bounds end every behaviour, so both need `-deadlock`. |
 | `StoreJanitor.tla` | Host-stream retirement: the §12.11.8 release rule that lets `low` pass a batch. |
+| `StoreInPlace.tla` | The writer's in-place page edit (AP6, AP10) beside held Snapshots, non-owning head directory bindings, the paused cut (AP16), journal retirement, crash and recovery. See "In-place edit" below. |
 | `StoreFollowerCapture.tla` | Directory (log@1) follower capture retention (§13.5 "Followers"): a follower process's capture of a MANIFEST identity, its Cold reads through a cache or a pack open, the witness at the waiting boundary, O1 on a changed generation, against a writer whose rename and directory sync are separate steps, AP16 Remove and out-of-band damage. |
 | `StoreBucketFollower.tla` | Conditional checkpoint publication, retained and leased closures, and Cold reads across observed MARK eviction (§§12.5–12.6, 13.5). |
 | `StoreBucketResidency.tla` | A bound Bucket residency cycle using `StoreRetention.Cut` and the HEAD, MARK and read rules shared with the Follower in `StoreBucketCheckpoint.tla`. |
@@ -79,6 +80,9 @@ Each TLA+ module takes a `Rules` constant naming the reading of the spec it chec
 | `CaptureDurable` | §13.5 "Followers", Capture; §3.3b O1 | A follower captures only a durable MANIFEST. |
 | `FloorDurable` | §13.5 "Followers", Ordering | The follower's floor is never above the durable generation. |
 | `HeadBatchesKept` | §12.11.8 Invariants and the release rule | No batch a Place's head contains (`live` or `sealed`) is below `low`. |
+| `SnapshotStable` | AP10; §4 "What a reader can observe" | A held Snapshot reads the state of the version it was sealed for, whatever the writer applies afterwards. |
+| `StampFunctional` | AP6 | A stamp names one content: among the pages a holder reaches, and between such a page and the record a cut wrote under its stamp. |
+| `CutComplete` | AP16; §1.9 | The installed cut and the journal above its watermark recover every journaled operation, and retirement never passes the watermark. |
 
 ## Results (bounds in `check_proofs.py` `BOUNDS`)
 
@@ -98,6 +102,7 @@ Counts are from one run with 8 workers. `check_proofs.py` prints them and never 
 | `StoreCatchUp` v2161 | no error; 577,192 distinct states, depth 15, about 7 s |
 | `StoreCatchUp` v2157 | `SupersedePremise`, `NoFalseCorrupt` and `BackfillNoneEmpty` violated: 3150 F1 (`traces/catchup-f1-*.txt`) |
 | `StoreJanitor` | no error; 229,799 distinct states, depth 19, 2 s |
+| `StoreInPlace` (`inplace`: two slots, three operations, two Snapshots, one crash) | no error; 42,507 distinct states, depth 20, 2 s. Its 5 mutants are each caught by the named invariant in under 1 s |
 | `StorePreviewHold` (`preview`: `LastTime = 2`, `MaxPut = 5`, `MaxWipe = 1`) | no error; 1,224,763 distinct states, depth 21, about 23 s |
 | `StorePreviewHold` at `LastTime = 3`, `MaxPut = 6` (run by hand under `tools/tla-check.sh`, not in the runner) | not finished, and measured on the v2.184 model, not run again for v2.187: no error in 14,389,333 distinct states when the 300 s cap stopped it. With `MaxWipe = 0` the same bound passes: 7,541,572 distinct states, depth 24, about 160 s, the v2.182 count. No eraser is ever old at `MaxWipe = 0`, so v2.187 leaves that state space as it was |
 | `StorePreviewHold`, operator clock unbounded (`Skew = LastTime`, `Grace = 0`) | `ArchiveComplete`, `HeldReadable`, `NoResurrection` and `HoldStable` hold (1,906,707 distinct states, depth 21, about 35 s); `PromiseKept` is violated at depth 7, which is the clock assumption |
@@ -266,6 +271,27 @@ so it is ordered against the call's publication only by the cut row that precede
 `traces/archive.ndjson` is a design fixture starting at the first unpublished base. Each `archive` row records a cut, one key upload/removal, reopen inventory or publish CAS. A `gap` row closes the interval at the stated cursor. An `expire` row records either the floor CAS or one erase under an observed floor. The actions run separately, so TLC interleaves a publisher with delayed erases. The fixture loses a successor past budget, reopens, closes with Gap, publishes a fresh base and expires the old interval. Omit the pack upload before the first publication and the correct model rejects that CAS. The publish-early mutant admits it. Run a supplied archive trace with `--trace-only --trace FILE`.
 
 This projection checks stable retention decisions. The thirteen Directory barrier interleavings, S3 response ambiguity, resolver and restored-child adoption are product law obligations in STORE §15.8.
+
+## In-place edit
+
+`StoreInPlace` checks the two rules an in-place apply rests on, for S4 throughput:
+
+- **U1 (writer-owned pages).** A page's content changes only while every share on the path from the head holder to it is held once. The page and each ancestor take a fresh stamp before a cut captures its watermark or a Snapshot is sealed.
+- **S1 (seal before apply).** The seal decision for a group is final before the first apply of the next group.
+
+The fixture is one branch: a root over two leaves. The head holder, each held Snapshot and a cut in flight hold a root, and a root holds its leaves. Share counts are derived from those edges. Operation k writes the value k into one slot, so the journal alone gives the state at every version. An apply edits in place when the path is held once and otherwise copies from the first shared level down. The cut is paused: it captures a root share and the watermark, the writer continues, and the install writes a record only for a stamp that has none, skipping the subtree under a recorded stamp. Recovery loads the installed cut and replays the journal above its watermark.
+
+A head directory binding names a leaf and the stamp it had when bound, and holds no share. The writer uses it only when the leaf the head's root reaches carries that stamp. The comparison must be with the head's tree: a leaf the head copied away from keeps its stamp for as long as a Snapshot holds it, so a check against the bound page's own stamp would pass. Every copy leaves its binding stale, the worst case. A bank that owns a share of each bound leaf and releases it before the apply refines this, because such a binding is never stale.
+
+| Control | Invariant | Shortest counterexample |
+|---|---|---|
+| `leaf_only_unique` | `SnapshotStable` | Seal a Snapshot, then edit a slot: the leaf has one owner under the shared root and is edited in place. |
+| `restamp_after_release` | `StampFunctional` | An edit changes a recorded leaf and ends its hold before the restamp. A cut taken there also breaks `CutComplete`. |
+| `ancestor_keeps_stamp` | `CutComplete` | Edit a slot in place and cut: the root's stamp has a record, so the cut skips the subtree and moves the watermark past the edit. |
+| `seal_after_next_apply` | `SnapshotStable` | Apply two operations, then take the first one's seal: the Snapshot for version 1 reads version 2. |
+| `stale_binding_unchecked` | `SnapshotStable` | Edit a slot in place (bound), seal, edit it again (copied, the binding left stale), edit it a third time: the writer follows the binding to the Snapshot's leaf, which has one owner. |
+
+Abstracted: a group is one operation; a journal append is durable at once; a tree has two levels and a fixed shape (no split or merge); the stamp counter survives a crash (`StoreDirectReplay` checks its recovery); records are never reclaimed (`StoreRetention` checks reclaim); recovery's replay is one step that restamps what it touches.
 
 ## Format 15 direct and foreign packs
 

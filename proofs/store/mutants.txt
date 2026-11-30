@@ -53,3 +53,10 @@ StoreBucketFollower - warm_after_expiry bucket_follower NoExpiredValue
 StoreBucketFollower - every_head_evicts bucket_follower NoFalseReclaim
 StoreBucketFollower - missing_is_reclaim bucket_follower MissingVerdict
 StoreBucketFollower - latest_locator_only bucket_follower ProtectedClosure
+
+# The writer's in-place page edit (S4 throughput; AP6, AP10, AP16).
+StoreInPlace - leaf_only_unique inplace SnapshotStable            the uniqueness check reads the leaf's share count alone, so a leaf held once under a root a Snapshot shares is edited in place (AP10)
+StoreInPlace - restamp_after_release inplace StampFunctional      the edit ends its unique hold before the restamp, so a cut or a seal can observe changed content under the old stamp (AP6, AP10)
+StoreInPlace - ancestor_keeps_stamp inplace CutComplete           an in-place edit restamps the leaf and not the root, so the next cut skips the recorded root and the edit is lost once its journal retires (AP6, AP16)
+StoreInPlace - seal_after_next_apply inplace SnapshotStable       a group's seal is taken after the next group's first apply, so the Snapshot for one version reads the next (S1)
+StoreInPlace - stale_binding_unchecked inplace SnapshotStable     a head directory binding is used without its stamp check, so the writer edits a leaf the head copied away from and a Snapshot still holds (§1.11)

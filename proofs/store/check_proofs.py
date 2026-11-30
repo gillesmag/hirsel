@@ -9,7 +9,8 @@ Checks, in order:
   2. Known holes: STORE-SPEC v2.157 as written must produce each listed
      counterexample (the Tiered-idle partial-probe hole, export catch-up F1).
   3. Mutants: every line of mutants.txt must be caught by its named invariant.
-     The retention mutants include review 3177 F1's broken idle reading.
+     The retention mutants include review 3177 F1's broken idle reading. The
+     StoreInPlace mutants are the in-place edit's controls (README "In-place edit").
   4. Reachability witnesses: each behaviour the v2.164 fold adds (the idle
      step, lineage cells under a fork row, the optional drain) must occur.
   5. Preview holds (StorePreviewHold.tla, STORE-SPEC §15.7): removal of a hold
@@ -100,6 +101,7 @@ BOUNDS["direct_replay"] = {"MaxOps": "4"}
 BOUNDS["follower_capture"] = {"MaxPub": "3", "MaxPack": "3", "MaxCrash": "1", "MaxErase": "1"}
 BOUNDS["bucket_follower"] = {}
 BOUNDS["bucket_cycle"] = BOUNDS["retention_tail"]
+BOUNDS["inplace"] = {"NSlots": "2", "MaxOps": "3", "MaxSnaps": "2", "MaxCrash": "1"}
 ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
 
 INVARIANTS = {
@@ -116,6 +118,7 @@ INVARIANTS = {
     "StoreCatchUp": ["NoFalseCorrupt", "InstallExact", "BackfillNoneEmpty", "HolderNoCorrupt",
                      "RecoveredPrefix", "SupersedePremise"],
     "StoreJanitor": ["HeadBatchesKept"],
+    "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete"],
     "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
 }
 # Action properties a baseline also checks.
@@ -148,6 +151,7 @@ BASELINES = [
     ("retention-v2164-tail", "StoreRetention", "v2164", "retention_tail", False),
     ("catchup-v2161", "StoreCatchUp", "v2161", "catchup", False),
     ("janitor", "StoreJanitor", None, "janitor", False),
+    ("inplace", "StoreInPlace", None, "inplace", False),
     ("preview-hold", "StorePreviewHold", "v2164", "preview", False),
     ("retention-v2164-export", "StoreRetention", "v2164", "retention_export", True),
 ]
