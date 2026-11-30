@@ -8,6 +8,7 @@ use hirsel_core_ir::{
     normal::{Annex, Site},
     source::SourceMap,
 };
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -156,7 +157,7 @@ pub(in crate::native) fn bind_annexes(
 
 /// Assemble the source map after emitting and releasing the projected bodies.
 pub(super) fn projected_sources(
-    bound: &BTreeMap<Identity, Bound>,
+    bound: &BTreeMap<Identity, Arc<Bound>>,
 ) -> Result<SourceMap, NativeStop> {
     let points = bound
         .values()
@@ -180,7 +181,7 @@ pub(in crate::native) struct Bindings {
 /// sites.
 fn source_map<'a>(
     sites: impl Iterator<Item = (&'a str, u32, u32)>,
-    bound: &BTreeMap<Identity, Bound>,
+    bound: &BTreeMap<Identity, impl Borrow<Bound>>,
     memos: &Hits,
     extra: &BTreeMap<String, Vec<(u32, u32)>>,
 ) -> Result<SourceMap, NativeStop> {
@@ -209,7 +210,10 @@ fn source_map<'a>(
     }
     let bindings = bound
         .iter()
-        .map(|(identity, bound)| (identity, &bound.points[..], &bound.anchored[..]))
+        .map(|(identity, bound)| {
+            let bound = bound.borrow();
+            (identity, &bound.points[..], &bound.anchored[..])
+        })
         .chain(
             memos
                 .iter()

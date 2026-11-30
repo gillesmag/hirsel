@@ -8,6 +8,7 @@ type Definitions = BTreeMap<ContentHash, Member>;
 #[derive(Clone)]
 struct Product {
     member: Member,
+    sites: Arc<binding::Bound>,
     definitions: Definitions,
 }
 
@@ -101,12 +102,21 @@ impl Members {
         prior: Option<&PlaceLink>,
         environment: ContentHash,
         identity: &Identity,
-        unit: &crate::code_admission::AssemblyUnit<Module>,
+        unit: crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
         options: &NativeOptions,
-    ) -> Result<Member, NativeStop> {
+    ) -> Result<(Member, Arc<binding::Bound>), NativeStop> {
         // The annex binds unit-local site ordinals. Their final locations and
         // all transitive revision words are supplied by this recipe's support.
-        let key = super::key("hirsel.place-unit.v1", &(environment, unit.code.body.hash, unit.code.annex.hash, &unit.builtins, &unit.values))?;
+        let key = super::key(
+            "hirsel.place-unit.v1",
+            &(
+                environment,
+                unit.code.body.hash,
+                unit.code.annex.hash,
+                &unit.builtins,
+                &unit.values,
+            ),
+        )?;
         let optimized = crate::native::options::optimized(options, identity);
         let product = match prior.and_then(|p| p.units.get(&key)) {
             Some(hit) => hit.clone(),
@@ -120,9 +130,11 @@ impl Members {
                     definitions: BTreeMap::new(),
                     reads: &mut self.reads,
                 };
-                let module = &unit.module;
+                let mut module = unit.module.into_module();
+                let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
+                let sites = Arc::new(binding::Bound::of(&unit.annex, Some(added)));
                 let object = crate::native::emit_unit(
-                    module,
+                    &module,
                     || module.link_symbols(),
                     options,
                     unit.code.body.hash,
@@ -140,6 +152,7 @@ impl Members {
                     .map_err(NativeStop::Module)?;
                 self.emitted += 1;
                 Product {
+                    sites,
                     member,
                     definitions,
                 }
@@ -151,9 +164,9 @@ impl Members {
                 .or_insert_with(|| definition.clone());
             self.glue.entry(hash).or_insert_with(|| definition.clone());
         }
-        let member = product.member.clone();
+        let result = (product.member.clone(), product.sites.clone());
         self.units.insert(key, product);
-        Ok(member)
+        Ok(result)
     }
 
     pub(super) fn support(

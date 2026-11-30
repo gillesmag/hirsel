@@ -823,9 +823,19 @@ fn run_compiler_request(
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
         let roots = module::exports(output_kind)?;
-        let product_root = use_product.then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
-        let source_install = installed.as_ref().filter(|_| source_libraries && recipe_command);
-        let request = output::library_request(request, product_root, (native_command && roots.is_empty(), libraries), &mut meter, source_install, dev.as_deref_mut());
+        let product_root = use_product
+            .then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
+        let source_install = installed
+            .as_ref()
+            .filter(|_| source_libraries && recipe_command);
+        let request = output::library_request(
+            request,
+            product_root,
+            (native_command && roots.is_empty(), libraries),
+            &mut meter,
+            source_install,
+            dev.as_deref_mut(),
+        );
         if !roots.is_empty() {
             let options = prepared.expect("module worker has native options")?;
             return module::build(
@@ -838,7 +848,7 @@ fn run_compiler_request(
             );
         }
         meter.trace_build = recipe_command && hirsel_core_driver::meter::trace::enabled();
-        let checked = request.and_then(|request| match dev {
+        let checked = request.and_then(|request| match dev.as_deref_mut() {
             Some(build) => {
                 driver.check_for_dev(request, &mut meter, build, request_key.as_ref(), record)
             }
@@ -1021,20 +1031,7 @@ fn run_compiler_request(
                     }
                     let root = publication.root();
                     if emit_recipe {
-                        if let Some(path) = metrics {
-                            meter.write_metrics(path)?;
-                        }
-                        if json {
-                            use crate::operator_cli::finite::Envelope;
-                            let mut env = Envelope::read("build");
-                            env.contract = "execute";
-                            env.result = serde_json::json!({"recipe":root.to_string()});
-                            env.outcome =
-                                serde_json::json!({"kind":"Published","effect":"committed"});
-                            env.render(true);
-                        } else {
-                            println!("{root}");
-                        }
+                        release::published(root, json, &meter, metrics)?;
                         return conclude(Outcome::Exit(0));
                     }
                     if options.llvm_release() || place_module {
@@ -1045,7 +1042,8 @@ fn run_compiler_request(
                         drop(product);
                         let output = report.assemble(
                             publication,
-                            place_module.then(|| (&code_store, dev.map(|build| build.place_link()))),
+                            place_module
+                                .then(|| (&code_store, dev.map(|build| build.place_link()))),
                             options,
                             counters,
                             library.as_deref(),

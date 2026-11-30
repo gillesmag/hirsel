@@ -66,16 +66,21 @@ pub(crate) fn code_object(kind: u8, hash: hirsel_core_ids::ContentHash) {
 
 impl Drop for CodeReads {
     fn drop(&mut self) {
-        if let Some(reads) = CODE_READS.with_borrow_mut(Option::take) {
-            let reads = reads
-                .into_iter()
-                .map(|(kind, hash)| format!("{kind}/{hash}"))
-                .collect::<Vec<_>>();
-            eprintln!(
-                "hirsel-build-work {}",
-                serde_json::json!({"code_objects_read": reads})
-            );
-        }
+        finish_code_reads();
+    }
+}
+
+/// Flush before a one-shot compiler exits or a resident compiler answers.
+pub fn finish_code_reads() {
+    if let Some(reads) = CODE_READS.with_borrow_mut(Option::take) {
+        let reads = reads
+            .into_iter()
+            .map(|(kind, hash)| format!("{kind}/{hash}"))
+            .collect::<Vec<_>>();
+        eprintln!(
+            "hirsel-build-work {}",
+            serde_json::json!({"code_objects_read": reads})
+        );
     }
 }
 

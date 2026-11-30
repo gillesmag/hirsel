@@ -57,7 +57,10 @@ impl Report {
     pub(super) fn assemble(
         &mut self,
         publication: Publication,
-        place_store: Option<(&hirsel_core_driver::code_store::CodeStore, Option<&mut hirsel_core_driver::native::recipe_build::PlaceLink>)>,
+        place_store: Option<(
+            &hirsel_core_driver::code_store::CodeStore,
+            Option<&mut hirsel_core_driver::native::recipe_build::PlaceLink>,
+        )>,
         options: &NativeOptions,
         counters: ReachCounters,
         library: Option<&Path>,
@@ -158,4 +161,20 @@ pub fn warn_ungranted(names: &[String]) {
             "hirsel: warning: grant `{name}` is not in the build's configuration; the executable will not start"
         );
     }
+}
+
+pub(super) fn published(root: hirsel_core_ids::ContentHash, json: bool, meter: &Meter, metrics: Option<std::path::PathBuf>) -> std::io::Result<()> {
+    if let Some(path) = metrics { meter.write_metrics(path)?; }
+    if json {
+        use crate::operator_cli::finite::Envelope;
+        let mut env = Envelope::read("build");
+        env.contract = "execute";
+        env.result = serde_json::json!({"recipe":root.to_string()});
+        env.outcome =
+            serde_json::json!({"kind":"Published","effect":"committed"});
+        env.render(true);
+    } else {
+        println!("{root}");
+    }
+    Ok(())
 }

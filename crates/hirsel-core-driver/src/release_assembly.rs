@@ -192,7 +192,7 @@ impl Publication {
         mut release: VerifiedRelease,
         entry_index: usize,
     ) -> Self {
-        let export = release.project(entry_index, |body| body.module);
+        let export = release.project(entry_index, |body| body.into_module());
         let units = export
             .units
             .into_iter()
@@ -208,7 +208,7 @@ impl Publication {
                                 .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
                                 .collect()
                         }),
-                        annex: unit.annex,
+                        annex: Arc::unwrap_or_clone(unit.annex),
                         builtins: unit.builtins,
                         memo: None,
                         coverage: None,
@@ -273,7 +273,7 @@ impl Publication {
                         code: unit.code,
                         module,
                         values,
-                        annex: unit.annex.clone(),
+                        annex: (*unit.annex).clone(),
                         builtins: unit.builtins.clone(),
                         memo: None,
                         coverage: None,

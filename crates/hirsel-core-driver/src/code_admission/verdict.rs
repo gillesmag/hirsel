@@ -6,11 +6,27 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+/// An admitted module can stay shared until an emitter needs to bind it.
+pub(crate) struct AdmittedModule(Arc<Core>);
+
+impl AdmittedModule {
+    pub(crate) fn module(&self) -> &hirsel_core_ir::Module {
+        &self.0.decoded.module
+    }
+
+    pub(crate) fn into_module(self) -> hirsel_core_ir::Module {
+        match Arc::try_unwrap(self.0) {
+            Ok(core) => core.decoded.module,
+            Err(shared) => shared.decoded.module.clone(),
+        }
+    }
+}
+
 pub(crate) struct AssemblyUnit<M> {
     pub code: BodyRef,
     pub module: M,
     pub values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
-    pub annex: Annex,
+    pub annex: Arc<Annex>,
     pub builtins: Vec<u32>,
 }
 
@@ -45,7 +61,7 @@ impl VerifiedRelease {
     pub(crate) fn project<M>(
         &mut self,
         export: usize,
-        module: impl FnMut(DecodedBody) -> M,
+        module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let groups = std::mem::take(&mut self.export_groups[export]);
         self.project_groups(groups, module)
@@ -63,7 +79,7 @@ impl VerifiedRelease {
 
     pub(crate) fn place_image<M>(
         &mut self,
-        module: impl FnMut(DecodedBody) -> M,
+        module: impl FnMut(AdmittedModule) -> M,
     ) -> Option<ExportClosure<M>> {
         let groups = self.place_groups.take()?;
         Some(self.project_groups(groups, module))
@@ -72,7 +88,7 @@ impl VerifiedRelease {
     fn project_groups<M>(
         &mut self,
         groups: Vec<usize>,
-        mut module: impl FnMut(DecodedBody) -> M,
+        mut module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let mut bodies: BTreeMap<_, _> = self
             .recipe
@@ -93,31 +109,33 @@ impl VerifiedRelease {
                     annex,
                     values,
                 } = body;
-                let mut body = Arc::unwrap_or_clone(core);
                 addresses.insert(
-                    body.identity.clone(),
+                    core.identity.clone(),
                     Group::member_address(self.recipe.groups[index].hash, i as u32),
                 );
                 let mut builtins = Vec::new();
-                for (slot, binding) in body.slots.into_iter().zip(&member.slots) {
+                for (slot, binding) in core.slots.iter().zip(&member.slots) {
                     if let Binding::Builtin(number) = binding {
                         let address = hirsel_core_ir::builtin_address(&slot.identity)
                             .expect("admitted builtin");
-                        addresses.insert(slot.identity, address);
+                        addresses.insert(slot.identity.clone(), address);
                         builtins.push(*number);
                     }
                 }
-                let values = std::mem::take(&mut body.decoded.constant_slots)
-                    .into_iter()
+                let values = core
+                    .decoded
+                    .constant_slots
+                    .iter()
+                    .cloned()
                     .zip(values)
                     .collect();
                 units.insert(
-                    body.identity,
+                    core.identity.clone(),
                     AssemblyUnit {
                         code,
-                        module: module(body.decoded),
+                        module: module(AdmittedModule(core)),
                         values,
-                        annex: Arc::unwrap_or_clone(annex),
+                        annex,
                         builtins,
                     },
                 );

@@ -82,12 +82,13 @@ impl VerifiedRelease {
         let (mut options, decl) = launch_options(self.recipe(), parameters, None, options)?;
         options.output_kind = OutputKind::Module;
         let export = self
-            .place_image(|b| b.module)
+            .place_image(std::convert::identity)
             .expect("verified Place projection");
         let root = self.root();
         let target = hirsel_core_layout::Target::from_triple(&options.target)
             .ok_or_else(|| NativeStop::Entry("unknown module target".into()))?;
-        let environment = ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
+        let environment =
+            ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
         let mut members = place_members::Members::default();
         let entry = &placement.factory.identity;
         let factory_unit = &export.units[entry];
@@ -96,7 +97,7 @@ impl VerifiedRelease {
             .3
             .as_ref()
             .expect("admitted factory declaration");
-        let factory = &factory_unit.module;
+        let factory = factory_unit.module.module();
         let (abi, cleanup) =
             super::super::bound_entry_abi(&decl, &entry.definition, factory, FuncId(0))
                 .map_err(NativeStop::Entry)?;
@@ -119,10 +120,12 @@ impl VerifiedRelease {
             key("hirsel.place-factory.v1", &(target.triple(), &plan))?,
             || plan.emit_serving_factory(target).map_err(|e| e.to_string()),
         )?;
-        let server_adapter = &export.units[&crate::program_exports::adapter_identity(entry)].module;
+        let server_adapter = export.units[&crate::program_exports::adapter_identity(entry)]
+            .module
+            .module();
         let server_descriptor =
             server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
-        let binder = &export.units[&placement.activation.identity].module;
+        let binder = export.units[&placement.activation.identity].module.module();
         let registration = crate::placement::activation_registration(
             binder,
             |p| self.recipe().toolchain.binary_search(p).is_ok(),
@@ -173,11 +176,12 @@ impl VerifiedRelease {
             ..Default::default()
         };
         let mut objects = Vec::with_capacity(export.units.len());
-        for (identity, mut unit) in export.units {
-            let added = bind_module(&mut unit.module, &unit.annex, Some(&identity.symbol()));
-            bound.insert(identity.clone(), binding::Bound::of(&unit.annex, Some(added)));
-            activation::collect_bindings(&unit.module, &mut table)?;
-            objects.push(members.unit(retained.as_deref(), environment, &identity, &unit, &options)?);
+        for (identity, unit) in export.units {
+            activation::collect_bindings(unit.module.module(), &mut table)?;
+            let (member, sites) =
+                members.unit(retained.as_deref(), environment, &identity, unit, &options)?;
+            objects.push(member);
+            bound.insert(identity, sites);
         }
         let revisions = export
             .addresses
@@ -192,8 +196,19 @@ impl VerifiedRelease {
         let sources = binding::projected_sources(&bound)?;
         let support = members.support(
             retained.as_deref(),
-            key("hirsel.place-support.v1", &(target.triple(), &sources, &revisions))?,
-            || crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions).map_err(|e| e.to_string()),
+            key(
+                "hirsel.place-support.v1",
+                &(target.triple(), &sources, &revisions),
+            )?,
+            || {
+                crate::native_entry::emit_module_support_with_sites(
+                    target,
+                    &sources,
+                    &[],
+                    &revisions,
+                )
+                .map_err(|e| e.to_string())
+            },
         )?;
         let sites = crate::native_entry::encode_module_sources(&sources)
             .map_err(|e| error(e.to_string()))?;

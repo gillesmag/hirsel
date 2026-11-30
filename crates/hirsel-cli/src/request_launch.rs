@@ -146,6 +146,7 @@ pub(super) fn conclude_with_remote(
     outcome: Outcome,
     remote: Option<&hirsel_core_driver::store::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    hirsel_core_driver::meter::trace::finish_code_reads();
     let finish_uploads = || {
         if let Some(remote) = remote {
             remote.finish_uploads();

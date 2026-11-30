@@ -263,7 +263,13 @@ pub(super) fn library_request(
     dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> std::io::Result<CheckRequest> {
     if let Some(root) = product_root {
-        return super::Driver::prepare_package_product(hirsel_compiler_id::IDENTITY, request, &root, meter, selection);
+        return super::Driver::prepare_package_product(
+            hirsel_compiler_id::IDENTITY,
+            request,
+            &root,
+            meter,
+            selection,
+        );
     }
     if let Some(install) = installed
         && matches!(request.library, LibraryInput::Sources)
