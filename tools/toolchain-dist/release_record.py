@@ -1,8 +1,10 @@
 """Build a release record payload from a sealed asset directory.
 
 The candidate that CI qualifies and the record the signing host signs both
-come from this producer, so the two differ only in `published_at`.
+come from this producer, so the two differ only in `published_at`. A rolling
+candidate already carries the instant its tag binds, so it equals the record.
 """
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -12,8 +14,10 @@ HEX = r"[0-9a-f]{64}"
 TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
 # Every host binds both helpers. The bootstrap installs the launcher.
 ROLES = (("worker", "hirsel-install"), ("launcher", "hirsel-launcher"))
-# A candidate has no publication time. Signing replaces this value.
+# A tagged candidate has no publication time. Signing replaces this value.
 CANDIDATE_PUBLISHED_AT = 1
+# The builder fixes a rolling tag, and with it the record's publication instant, before building.
+ROLLING = r"v[0-9]+\.[0-9]+\.[0-9]+-(canary|nightly)\.([0-9]{14})\.g([0-9a-f]{7})"
 
 
 def check(ok, message):
@@ -93,10 +97,29 @@ def prerelease(tag):
     return "-" in tag.split("+")[0]
 
 
+def tag_class(tag):
+    first = tag.split("+")[0].partition("-")[2].split(".")[0]
+    if first in ("canary", "nightly"):
+        check(re.fullmatch(ROLLING, tag), f"malformed rolling tag {tag}")
+        return first
+    return "pre" if prerelease(tag) else "stable"
+
+
+def rolling_instant(tag):
+    """The publication instant a rolling tag binds, as seconds since the epoch."""
+    match = re.fullmatch(ROLLING, tag)
+    check(match, f"{tag} is not a rolling tag")
+    return int(datetime.strptime(match[2], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp())
+
+
+def candidate_published_at(tag):
+    return rolling_instant(tag) if tag_class(tag) in ("canary", "nightly") else CANDIDATE_PUBLISHED_AT
+
+
 def payload(tag, commit, published_at, sums_sha256, host_entries):
     record = dict(schema=2, tag=tag, commit=commit, published_at=published_at,
                   sums_sha256=sums_sha256, hosts=host_entries)
-    record["class"] = "pre" if prerelease(tag) else "stable"
+    record["class"] = tag_class(tag)
     return record
 
 

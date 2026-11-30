@@ -16,11 +16,13 @@ from zipfile import BadZipFile, ZipFile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_record import TAG, check, checksums, decode, encode, hosts, payload, prerelease, sha
+from release_record import (TAG, check, checksums, decode, encode, hosts, payload, prerelease,
+                            rolling_instant, sha, tag_class)
 
 REPO = "hirsel-lang/hirsel"
 HOSTNAME = "github.com"
 WORKFLOW = ".github/workflows/release.yml"
+NIGHTLY = ".github/workflows/nightly.yml"
 TRUST = Path(__file__).resolve().parent / "release-trust"
 HOST_JOBS = {"aarch64-apple-darwin": "validate / darwin", "x86_64-unknown-linux-gnu": "validate / linux"}
 
@@ -33,15 +35,8 @@ def api_bytes(path):
     return subprocess.check_output(["gh", "api", "--hostname", HOSTNAME, f"repos/{REPO}/{path}"])
 
 
-def evidence(tag, commit, run_id):
-    run = api(f"actions/runs/{run_id}")
-    check(run["path"] == WORKFLOW and run["head_sha"] == commit
-          and run["head_branch"] == tag and run["event"] in ("push", "workflow_dispatch"),
-          "qualification run does not match release workflow, commit and tag")
-    job_list = api(f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs?per_page=100")
-    jobs = job_list["jobs"]
-    check(len(jobs) == job_list["total_count"], "incomplete qualification job list")
-    name = f"qualified-{tag}-attempt-{run['run_attempt']}"
+def receipt(run_id, name):
+    """The qualification receipt artifact `name` of a workflow run."""
     artifacts = api(f"actions/runs/{run_id}/artifacts?name={quote(name)}")["artifacts"]
     matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
     check(len(matches) == 1 and matches[0]["size_in_bytes"] <= 65536, "missing qualification receipt artifact")
@@ -52,6 +47,23 @@ def evidence(tag, commit, run_id):
               "unexpected qualification artifact inventory")
         data = decode(archive.read("qualified.json"))
     check(data["v"] == 1 and data["managed"] is True, "incomplete installer qualification")
+    return data
+
+
+def attempt_jobs(run):
+    job_list = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
+    jobs = job_list["jobs"]
+    check(len(jobs) == job_list["total_count"], "incomplete qualification job list")
+    return jobs
+
+
+def evidence(tag, commit, run_id):
+    run = api(f"actions/runs/{run_id}")
+    check(run["path"] == WORKFLOW and run["head_sha"] == commit
+          and run["head_branch"] == tag and run["event"] in ("push", "workflow_dispatch"),
+          "qualification run does not match release workflow, commit and tag")
+    jobs = attempt_jobs(run)
+    data = receipt(run_id, f"qualified-{tag}-attempt-{run['run_attempt']}")
     check(data["tag"] == tag and set(data["hosts"]) == HOST_JOBS.keys(), "missing host qualification receipt")
     for host, job_name in HOST_JOBS.items():
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
@@ -81,13 +93,17 @@ def inventory(directory, release, expected_sums):
     return sums
 
 
+def attested(paths, workflow, ref, commit):
+    for path in paths:
+        subprocess.run(["gh", "attestation", "verify", path, "--hostname", HOSTNAME,
+                        "--repo", REPO, "--signer-workflow", f"{REPO}/{workflow}",
+                        "--source-ref", ref, "--source-digest", commit],
+                       check=True, stdout=sys.stderr)
+
+
 def qualified_hosts(tag, commit, release, directory, sums_digest, receipts):
     sums = inventory(directory, release, sums_digest)
-    for asset in release["assets"]:
-        subprocess.run(["gh", "attestation", "verify", directory / asset["name"], "--hostname", HOSTNAME,
-                        "--repo", REPO, "--signer-workflow", f"{REPO}/{WORKFLOW}",
-                        "--source-ref", f"refs/tags/{tag}", "--source-digest", commit],
-                       check=True, stdout=sys.stderr)
+    attested([directory / asset["name"] for asset in release["assets"]], WORKFLOW, f"refs/tags/{tag}", commit)
     entries, used = hosts(tag, commit, directory, sums, receipts)
     check(used | {"install.sh"} == sums.keys(), "unrecognized or absent checksummed assets")
     return entries
@@ -111,17 +127,72 @@ def produce(args):
     # The hosts installed and ran the candidate. Sign nothing else.
     check(dict(record, published_at=candidate["published_at"]) == candidate,
           "record differs from the qualified candidate")
+    sign(args, record)
+
+
+def sign(args, record):
     data = encode(record)
     with tempfile.NamedTemporaryFile() as temp:
         temp.write(data)
         temp.flush()
         wire = subprocess.check_output([args.tool.resolve(), "sign-record", TRUST / "root.pub",
-                                        TRUST / "keys.json", args.key, tag, temp.name])
+                                        TRUST / "keys.json", args.key, record["tag"], temp.name])
     with tempfile.NamedTemporaryFile(dir=args.output.parent) as output:
         output.write(wire)
         output.flush()
         os.link(output.name, args.output)
     print(hashlib.sha256(data).hexdigest())
+
+
+def nightly_mode(argv):
+    """Sign the nightly record a finished Nightly run on main qualified.
+
+    The run's artifacts stand in for a GitHub release: `inventory-<tag>` holds
+    the sealed assets and `qualified-<tag>-attempt-<n>` the host receipt.
+    """
+    parser = argparse.ArgumentParser(description=nightly_mode.__doc__)
+    parser.add_argument("--run", required=True, type=int)
+    for name in ["tool", "key", "output"]:
+        parser.add_argument("--" + name, required=True, type=Path)
+    args = parser.parse_args(argv)
+    check(args.run > 0, "expected a positive run ID")
+    run = api(f"actions/runs/{args.run}")
+    commit = run["head_sha"]
+    check(run["path"] == NIGHTLY and run["head_branch"] == "main"
+          and run["event"] in ("schedule", "workflow_dispatch")
+          and run["status"] == "completed" and run["conclusion"] == "success",
+          "not a successful Nightly run on main")
+    jobs = attempt_jobs(run)
+    check(jobs and all(job["conclusion"] == "success" and job["head_sha"] == commit for job in jobs),
+          "a job of the Nightly attempt did not succeed")
+    suffix = f"-attempt-{run['run_attempt']}"
+    names = [a["name"] for a in api(f"actions/runs/{args.run}/artifacts?per_page=100")["artifacts"]
+             if a["name"].startswith("qualified-") and a["name"].endswith(suffix)]
+    check(len(names) == 1, "missing qualification receipt artifact")
+    tag = names[0].removeprefix("qualified-").removesuffix(suffix)
+    check(tag_class(tag) == "nightly" and commit.startswith(tag.rsplit(".g", 1)[1]),
+          "the receipt does not name a nightly tag of the run's commit")
+    data = receipt(args.run, names[0])
+    check(data["tag"] == tag and data["hosts"], "missing host qualification receipt")
+    with tempfile.TemporaryDirectory(prefix="hirsel-nightly-") as scratch:
+        directory = Path(scratch)
+        subprocess.run(["gh", "run", "download", str(args.run), "--repo", f"{HOSTNAME}/{REPO}",
+                        "--name", f"inventory-{tag}", "--dir", scratch], check=True)
+        names = {path.name for path in directory.iterdir()}
+        check(all(not (directory / name).is_symlink() and (directory / name).is_file() for name in names),
+              "unsafe inventory entry")
+        check(sha(directory / "SHA256SUMS") == data["sums_sha256"], "qualified checksum inventory differs")
+        sums = checksums((directory / "SHA256SUMS").read_bytes())
+        check(names == sums.keys() | {"SHA256SUMS"}, "inventory differs from SHA256SUMS")
+        check(all(sha(directory / name) == digest for name, digest in sums.items()), "invalid checksum row")
+        attested(sorted(directory / name for name in names), NIGHTLY, "refs/heads/main", commit)
+        # Every sealed host archive must be a qualified host: a nightly has every published host.
+        entries, used = hosts(tag, commit, directory, sums, data["hosts"])
+        check(used | {"install.sh"} == sums.keys(), "unrecognized or absent checksummed assets")
+    record = payload(tag, commit, rolling_instant(tag), data["sums_sha256"], entries)
+    # The hosts installed and ran this exact candidate, instant included.
+    check(record == data["record"], "record differs from the qualified candidate")
+    sign(args, record)
 
 
 def pointer_mode(argv):
@@ -145,6 +216,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:2] == ["pointer"]:
             pointer_mode(sys.argv[2:])
+        elif sys.argv[1:2] == ["nightly"]:
+            nightly_mode(sys.argv[2:])
         else:
             produce(parser.parse_args())
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:

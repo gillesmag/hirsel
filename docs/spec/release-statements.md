@@ -220,7 +220,9 @@ Before signing, the host has done all of the following, in this order, for one c
 A `nightly` record is built by `.github/workflows/nightly.yml`, which builds every host from
 one commit of main, runs the installer and smoke jobs of the Release workflow on each, attests
 every asset and uploads the inventory as workflow artifacts. The workflow holds no signing key
-and no catalog credential. Before signing, the host checks all of the following.
+and no catalog credential. Its candidate record already carries the instant the tag binds.
+`tools/toolchain-dist/sign-release nightly --run <run-id>` checks all of the following before
+it signs; the run's artifacts stand in for a GitHub release.
 
 1. The run is a scheduled or dispatched run of that workflow on main at the record's commit,
    and its plan job fixed the rolling tag.

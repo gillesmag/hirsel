@@ -1,5 +1,6 @@
 #!/bin/bash
 # Prepare the exact asset list in a directory holding the published host artifacts.
+# Usage: release-assets TAG [PROFDATA FDATA]. A rolling build has no profiles.
 set -euo pipefail
 shopt -s dotglob nullglob
 tag=$1
@@ -7,7 +8,13 @@ tools=$(cd "$(dirname "$0")" && pwd)
 manifest=$(python3 "$tools/product.py" assets "$tag")
 mapfile -t checksummed <<< "$manifest"
 checksummed+=(install.sh)
-expected=("${checksummed[@]}" "$2.profdata" "$3.fdata")
+expected=("${checksummed[@]}")
+if (( $# == 3 )); then
+    expected+=("$2.profdata" "$3.fdata")
+elif (( $# != 1 )); then
+    echo "usage: release-assets TAG [PROFDATA FDATA]" >&2
+    exit 2
+fi
 if [[ -e SHA256SUMS || -L SHA256SUMS ]]; then
     expected+=(SHA256SUMS)
 fi

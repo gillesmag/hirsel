@@ -19,7 +19,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import product
-from release_record import CANDIDATE_PUBLISHED_AT, TAG, check, checksums, encode, hosts, payload, sha
+from release_record import TAG, candidate_published_at, check, checksums, encode, hosts, payload, sha
 
 AUTHORITY = ('"$HIRSEL_CANDIDATE/qualifier" qualify "$HIRSEL_CANDIDATE/root.pub" '
              '"$HIRSEL_CANDIDATE/grants.json" "$HIRSEL_CANDIDATE/catalog" "$HIRSEL_CANDIDATE/release" --')
@@ -38,7 +38,7 @@ def build(args):
     targets = product.load()["hosts"]
     qualified = {host: sums[product.ASSET.format(tag=args.tag, target=host)] for host in targets}
     entries, _ = hosts(args.tag, args.commit, release, sums, qualified)
-    record = payload(args.tag, args.commit, CANDIDATE_PUBLISHED_AT, sha(release / "SHA256SUMS"), entries)
+    record = payload(args.tag, args.commit, candidate_published_at(args.tag), sha(release / "SHA256SUMS"), entries)
     out.mkdir(parents=True)
     (out / "candidate.json").write_bytes(encode(record))
     digest = subprocess.check_output([args.qualifier.resolve(), "candidate", out, args.tag,
