@@ -171,9 +171,9 @@ pub fn main() -> Result[(), Exit] {
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
     let observer = 2 * 8;
-    // The prepaid bounded unwrap display carries 256 bytes and its length.
-    // The length and reservation flags share the existing padded word.
-    let cause_cell = 32 + 3 * 8 + 2 * 8 + 8 + 256 + observer;
+    // The header retains the reservation callback. The startup flag and
+    // bounded display share the final 264 bytes before the observer.
+    let cause_cell = 80 + 264 + observer;
     let region = 272 + observer;
     let retained = 16 + cause_cell + 16 + 24 + root_run + region + 4096;
     // The Stamp takes one 24-byte native slot in the first chunk.
