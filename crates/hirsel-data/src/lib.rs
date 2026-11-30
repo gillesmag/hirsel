@@ -147,6 +147,10 @@ pub struct Nominal {
     pub module: String,
     pub name: String,
     pub body: Body,
+    /// The `@validate(function)` hook of the declaration (HCFG-VALIDATE-1), a
+    /// function of `module`. A hooked nominal is part of the schema identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validate: Option<String>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Descriptor {
@@ -167,6 +171,10 @@ impl Descriptor {
     }
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+    /// The first reachable nominal that declares a validation hook.
+    pub fn hooked(&self) -> Option<&Nominal> {
+        self.types.iter().find(|t| t.validate.is_some())
     }
     pub fn bytes(&self) -> Vec<u8> {
         serde_json::to_vec(&(1u8, &self.module, &self.types)).unwrap()

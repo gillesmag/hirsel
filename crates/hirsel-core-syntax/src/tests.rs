@@ -972,7 +972,7 @@ fn prog_7_expected_tokens_and_names_include_the_compared_facts() {
             "u8",
             "u16, u32 or u64 compact width",
         ),
-        ("@bad", "bad", "test, compact or codec_value attribute"),
+        ("@bad", "bad", "test, compact, codec_value or validate"),
         (
             "type T = A(x: u64, u64) | B",
             "positional payload",

@@ -1,0 +1,40 @@
+// library: std
+// HCFG-VALIDATE-1: a hook that allocates, loops and calls a helper is admitted,
+// and each selector form reaches a place: a field, a field through an option, a
+// list element by ordinal, a case payload slot, a tuple slot and the value itself.
+// expect: accept
+type Limits { low: u64, high: u64 }
+type Shape = Round(u64) | Square(u64, u64)
+
+@validate(check_pool)
+type Pool {
+    min_conns: u64,
+    limits: Option[Limits],
+    hosts: List[Limits],
+    shape: Shape,
+    pair: (u64, bool),
+}
+
+fn ordered(l: Limits) -> bool { l.low <= l.high }
+
+fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {
+    let mut lows: List[u64] = list.new()
+    let mut i: u64 = 0
+    for host in p.hosts {
+        if !ordered(host) {
+            let low = std.data.path_at(p, "hosts.[].low", i)
+            let high = std.data.path_at(p, "hosts.[].high", i)
+            std.data.issue(mut c, "pool.host.order", "low must be at most high", low, Some(high))
+        }
+        list.push(mut lows, host.low)
+        i += 1
+    }
+    if p.min_conns > list.len(lows) {
+        let at = std.data.path(p, "min_conns")
+        std.data.issue(mut c, "pool.min", "more connections than hosts", at, None)
+    }
+    let _ = std.data.path(p, "limits.high")
+    let _ = std.data.path(p, "shape.Square.1")
+    let _ = std.data.path(p, "pair.0")
+    let _ = std.data.path(p, "")
+}

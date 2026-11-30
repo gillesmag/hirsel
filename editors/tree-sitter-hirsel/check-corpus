@@ -15,7 +15,7 @@ from tree_sitter import Language, Parser, Query, QueryCursor
 GRAMMAR = Path(__file__).resolve().parent
 ROOT = GRAMMAR.parents[1]
 FENCE = re.compile(rb"^[ \t]*(`{3,}|~{3,})([^\r\n]*)$")
-RULE = rb"[A-Z]+-[0-9]+"
+RULE = rb"[A-Z]+(?:-[A-Z]+)*-[0-9]+"
 SOURCE_REFUSAL = re.compile(rb"// expect: refuse (" + RULE + rb") at (\d+):\d+(?:\s.*)?$")
 DOC_REFUSAL = re.compile(rb"// refused:\s*(" + RULE + rb")\b[:,]?\s*(.*)")
 

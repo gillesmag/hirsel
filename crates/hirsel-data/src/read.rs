@@ -226,7 +226,15 @@ fn semantic<'s>(
         return Err(error(ErrorKind::Limit("nodes"), root.span()).into());
     }
     let mut kids = root.kids();
-    let schema = nominal(kids.next().unwrap(), roots)?;
+    let head = kids.next().unwrap();
+    let schema = nominal(head, roots)?;
+    if schema.hooked().is_some() {
+        // HCFG-VALIDATE-1: a hooked schema is read only with its validation
+        // artifact. This reader runs no hook, so it accepts no such document.
+        return Err(head
+            .error("schema declares a validation hook this reader cannot run")
+            .into());
+    }
     selected(schema);
     let mut reader = Reader {
         schema,
@@ -276,7 +284,13 @@ pub fn project_field<'s>(
             return Err(error(ErrorKind::Limit("nodes"), root.span()).into());
         }
         let mut kids = root.kids();
-        let schema = nominal(kids.next().unwrap(), roots)?;
+        let head = kids.next().unwrap();
+        let schema = nominal(head, roots)?;
+        if schema.hooked().is_some() {
+            return Err(head
+                .error("schema declares a validation hook this reader cannot run")
+                .into());
+        }
         let insert = root
             .kids()
             .nth(1)

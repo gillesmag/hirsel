@@ -59,6 +59,7 @@ impl CheckProduct {
             headers: Arc::default(),
             constant_constructor_types: BTreeMap::new(),
             constant_values: Arc::default(),
+            validation: Vec::new(),
         }
     }
     pub fn accepted(&self) -> bool {

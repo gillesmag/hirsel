@@ -20,6 +20,11 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 self.expect(sym::RPAREN)?;
             } else if self.text_token(n.0 as usize) == "codec_value" {
                 codec_value = true;
+            } else if self.text_token(n.0 as usize) == "validate" {
+                // HCFG-VALIDATE-1: the hook is one function name of the declaring module.
+                self.expect(sym::LPAREN)?;
+                self.name()?;
+                self.expect(sym::RPAREN)?;
             } else if word != sym::TEST {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -29,7 +34,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                     )
                     .with_comparison(
                         self.symbols.unwrap().text(word),
-                        "test, compact or codec_value attribute",
+                        "test, compact, codec_value or validate",
                     ),
                 );
                 return Err(());

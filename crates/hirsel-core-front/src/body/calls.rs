@@ -694,17 +694,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !(g.path.is_core("list.prefetch") || g.path.is_core("inline.prefetch")) {
             self.source_step(n);
         }
-        if !undetermined && g.path.package_is("std", "1") && g.path.0.modules == ["data"] {
-            match g.path.0.name.as_str() {
-                "witness" if f != self.definition => {
-                    return (result, self.data_witness(tys[0], args[0], result, n));
-                }
-                "decode" => {
-                    let types = std::array::from_fn(|i| subst(&mut self.t, g.params[i].ty, tys));
-                    return (result, self.data_decode(types, vals, result, n));
-                }
-                _ => {}
-            }
+        if !undetermined && let Some(done) = self.data_call(f, tys, args, vals, result, n) {
+            return done;
         }
         if !undetermined && let Some(pack) = self.pack_named_call(f, tys, args, vals, result, n) {
             return pack;

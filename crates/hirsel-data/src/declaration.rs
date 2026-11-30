@@ -187,7 +187,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
                         | NodeKind::Bounds
                         | NodeKind::Fields
                         | NodeKind::Variants
-                )
+                ) && !(x.kind() == NodeKind::Attribute && x.token() == Some("validate"))
             })
         {
             return Err(decl.error("type has no structural data representation"));
@@ -221,6 +221,12 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
             module: module.into(),
             name: name.to_owned(),
             body: Body::Record(vec![]),
+            // `@ validate ( function )`: the parser admits exactly these words.
+            validate: decl
+                .kids()
+                .find(|x| x.kind() == NodeKind::Attribute)
+                .and_then(|x| x.words().nth(3))
+                .map(str::to_owned),
         });
         let mut seen = BTreeSet::new();
         let body = decl

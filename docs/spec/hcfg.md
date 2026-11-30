@@ -48,6 +48,40 @@ issue sink and returns unit. A hook can neither replace the candidate nor
 retain its occurrence handles. A change to reachable code or constants, the
 report ABI or the cost schedule changes the validation artifact's identity.
 
+**Attachment.** The hook is `fn(value: T, mut check: data.Check[T])` with no
+result and no `waits`, where `T` is the annotated declaration: a transparent,
+non-generic `type`. A second `@validate` on one declaration is a duplicate
+attribute (LANG-7). `data.Check[T]` and `data.Place[T]` are opaque scoped types of
+`std.data`, so a program can neither construct a sink nor keep a place past the
+invocation that resolved it (PROG-2, OWN-19, OWN-20).
+
+**Selectors.** `data.path(value, selector)` and `data.path_at(value, selector,
+ordinal)` take the value under validation and a literal selector the compiler
+checks against `T`. The `data.Place[T]` they return borrows the value, which
+leaves the sink free for `data.issue(mut check, ..)`, and files issues only in
+a `data.Check[T]`. A selector
+is dot-separated steps from the hook's occurrence: a field name, a case name
+followed by a payload field name or slot, a tuple slot, or `[]` for the list
+element or map entry value at the supplied ordinal. An option is entered
+without a step. The empty selector names the occurrence. `path` takes a
+selector with no `[]` step and `path_at` one with exactly one.
+
+**Closed call graph.** The compiler admits the hook's whole call graph when it
+checks the declaration. It refuses a hook that reaches a closed-list function
+(LANG-20), a function with no body here, a host operation, a granted authority,
+a wait or task channel, `isolate`, a `bound` scope, or a call through a
+function value whose target is not named in the calling function. The refusal
+names the offending function and the calls that reach it.
+
+**Artifact.** The validation artifact identity is a hash of the report ABI
+version, the cost schedule version, the type's path and the hook's code address
+(PROG-10), which covers every function and constant the hook reaches. The
+schema source map lists the byte range of the declaration, its rule, its hook
+and each field. It has its own version and digest and is no part of the
+artifact identity, so a comment or a moved declaration changes only the map.
+A witness of a type with a hook is not built until a reader runs hooks; a host
+reader refuses a descriptor that declares one.
+
 **Admission.** Parse one document through EOF and check the whole root's
 structure. After a bad slot, continue only at a known sibling boundary.
 A present malformed field receives its own error once. Fatal syntax, a wrong

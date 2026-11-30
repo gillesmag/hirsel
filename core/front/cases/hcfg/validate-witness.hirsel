@@ -1,0 +1,17 @@
+// library: std
+// HCFG-VALIDATE-1: a hooked type's witness binds its validation artifact. Until a
+// reader runs hooks, building the witness without one would decode unvalidated values.
+// expect: gap data witness of a type with a validation hook
+@validate(check_site)
+type Site { retries: u64 }
+fn check_site(s: Site, mut c: std.data.Check[Site]) -> () {
+    if s.retries > 8 {
+        let at = std.data.path(s, "retries")
+        std.data.issue(mut c, "site.retries.range", "Use at most 8 retries", at, None)
+    }
+}
+
+fn load(input: Bytes, limits: std.data.Limits) -> Result[Site, std.data.Report] {
+    let w: std.data.Witness[Site] = std.data.witness("site_v1")
+    std.data.decode(w, input, limits)
+}

@@ -46,6 +46,34 @@ pub type Report {
     truncated: bool,
 }
 
+/// A place below the value under validation: a selector the compiler checked
+/// against the validated type and the ordinal that fills its `[]` step.
+type Mark {
+    selector: String,
+    ordinal: Option[u64],
+}
+
+/// An issue a validator filed, before the reader resolves its places to origins.
+type Finding {
+    code: String,
+    message: String,
+    primary: Mark,
+    related: Option[Mark],
+}
+
+/// The scoped issue sink of one validator invocation. Only the reader makes one.
+pub opaque scoped type Check[T] {
+    findings: List[Finding],
+    room: u64,
+    truncated: bool,
+}
+
+/// A place of the T occurrence a validator is checking. It lives no longer than
+/// the borrowed value it was resolved against.
+pub opaque scoped type Place[T] {
+    mark: Mark,
+}
+
 pub fn format(report: Report) -> String {
     let mut text = string.from("")
     match report.outcome {
@@ -56,15 +84,15 @@ pub fn format(report: Report) -> String {
         },
         ValidatorFault(_) => string.push(mut text, "validator fault"),
     }
-    for issue in report.issues {
+    for found in report.issues {
         if string.byte_len(text) != 0 {
             string.push(mut text, "\n")
         }
-        if list.len(issue.path) != 0 {
-            string.join_into(mut text, issue.path, ".")
+        if list.len(found.path) != 0 {
+            string.join_into(mut text, found.path, ".")
             string.push(mut text, ": ")
         }
-        string.push(mut text, issue.message)
+        string.push(mut text, found.message)
     }
     if report.truncated {
         string.push(mut text, "\nadditional diagnostics omitted")
@@ -80,4 +108,39 @@ pub fn witness[T](alias: String) -> Witness[T] {
 /// Decode one document using the witness and the caller's limits.
 pub fn decode[T](w: Witness[T], input: Bytes, limits: Limits) -> Result[T, Report] {
     decode(w, input, limits)
+}
+
+/// Name the place `selector` reaches from `value`, the value under validation.
+/// The compiler checks the literal selector against T: dot-separated field
+/// names, a case name then its payload field, or a tuple slot. The empty
+/// selector is the value itself.
+pub fn path[T](value: T, selector: String) -> Place[T] in value {
+    Place(mark: Mark(selector: string.from(selector), ordinal: None))
+}
+
+/// Name a place inside a list or map: `[]` in `selector` stands for the element
+/// or entry value at `ordinal`, in document order.
+pub fn path_at[T](value: T, selector: String, ordinal: u64) -> Place[T] in value {
+    Place(mark: Mark(selector: string.from(selector), ordinal: Some(ordinal)))
+}
+
+/// Reject the document with one issue at `primary`, optionally related to a
+/// second place. `code` and `message` are schema text.
+/// Fails: the issue past the document's diagnostic limit ends validation.
+pub fn issue[T](mut c: Check[T], code: String, message: String, primary: Place[T], related: Option[Place[T]]) {
+    if c.room == 0 {
+        c.truncated = true
+        fail("data.issue: diagnostic limit")
+    }
+    c.room -= 1
+    let second = match related {
+        Some(place) => Some(copy_mark(place.mark)),
+        None => None,
+    }
+    list.push(mut c.findings, Finding(code: string.from(code), message: string.from(message),
+        primary: copy_mark(primary.mark), related: second))
+}
+
+fn copy_mark(m: Mark) -> Mark {
+    Mark(selector: string.from(m.selector), ordinal: m.ordinal)
 }

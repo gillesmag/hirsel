@@ -200,7 +200,7 @@ impl Role {
     }
 }
 
-pub(super) fn nominal_bounds(
+pub(crate) fn nominal_bounds(
     decl: &TypeDecl,
     meet: impl Fn() -> u16,
     at: impl Fn(usize) -> u16,
@@ -341,4 +341,12 @@ pub(super) fn write_adt_path(decl: &TypeDecl, layout: bool, s: &mut String) {
     } else {
         let _ = decl.path.write_to(s);
     }
+}
+
+/// Whether `path` is a declaration of the core prelude, named one of `names` when
+/// `names` is not empty.
+pub(crate) fn is_core_prelude(path: &DefPath, names: &[&str]) -> bool {
+    path.package_is("core", "1")
+        && path.0.modules == ["core"]
+        && (names.is_empty() || names.contains(&path.0.name.as_str()))
 }

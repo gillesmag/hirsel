@@ -1,0 +1,42 @@
+// library: std
+// HCFG-VALIDATE-1 closed call graph: a hook's verdict is a function of the value
+// alone, within the document's validation budget. Each hook below reaches code
+// that would break that, directly or through a helper.
+// expect: refuse HCFG-VALIDATE-1 at 16:1
+// expect: refuse HCFG-VALIDATE-1 at 24:1
+// expect: refuse HCFG-VALIDATE-1 at 31:1
+// expect: refuse HCFG-VALIDATE-1 at 38:1
+// Bug: a helper two calls away draws a process-unique identity, so two decodes
+// of the same bytes differ.
+fn stamp() -> u64 {
+    let _ = unique.new()
+    1
+}
+fn stamped(n: u64) -> u64 { n + stamp() }
+@validate(check_stamped) // closed
+type Stamped { n: u64 }
+fn check_stamped(p: Stamped, mut c: std.data.Check[Stamped]) -> () {
+    let _ = stamped(p.n)
+}
+
+// Bug: a function value read from the candidate runs code the artifact digest
+// never covered.
+@validate(check_rule) // indirect
+type Rule { n: u64, test: fn(u64) -> bool }
+fn check_rule(p: Rule, mut c: std.data.Check[Rule]) -> () {
+    let _ = (p.test)(p.n)
+}
+
+// Bug: a byte scope of the hook's own would admit storage outside validation_bytes.
+@validate(check_scoped) // bytes
+type Scoped { n: u64 }
+fn check_scoped(p: Scoped, mut c: std.data.Check[Scoped]) -> () {
+    let _ = bound bytes 64 { p.n }
+}
+
+// Bug: isolate catches the stop that ends validation at issue K+1.
+@validate(check_caught) // isolate
+type Caught { n: u64 }
+fn check_caught(p: Caught, mut c: std.data.Check[Caught]) -> () {
+    let _ = isolate(scoped fn() -> u64 { p.n })
+}

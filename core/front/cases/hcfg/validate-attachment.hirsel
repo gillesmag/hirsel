@@ -1,0 +1,49 @@
+// library: std
+// HCFG-VALIDATE-1 attachment: a witness binds one hook that reads its own type and
+// cannot suspend, replace the candidate or run for a type with no document form.
+// expect: refuse HCFG-VALIDATE-1 at 19:1
+// expect: refuse HCFG-VALIDATE-1 at 23:1
+// expect: refuse HCFG-VALIDATE-1 at 28:1
+// expect: refuse LANG-7 at 34:1
+// expect: cause LANG-7 at 34:1 from 33:1
+// expect: refuse HCFG-VALIDATE-1 at 39:1
+// expect: refuse HCFG-VALIDATE-1 at 44:1
+// expect: refuse HCFG-VALIDATE-1 at 48:1
+// A `waits` that reaches no wait is refused on its own account as well.
+// expect: refuse LANG-8 at 25:59
+// expect: compared LANG-8 at 25:59 | waits | not waits
+type Pool { min_conns: u64, max_conns: u64 }
+fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {}
+
+// Bug: a hook written for Pool is run on a Lease and reads its fields as a Pool's.
+@validate(check_pool) // wrong-type
+type Lease { seconds: u64 }
+
+// Bug: a waiting hook suspends a decode on the outside world.
+@validate(check_slow) // waits
+type Slow { n: u64 }
+fn check_slow(p: Slow, mut c: std.data.Check[Slow]) -> () waits {}
+
+// Bug: a hook that takes its value can replace the candidate the reader publishes.
+@validate(check_taken) // takes
+type Taken { n: u64 }
+fn check_taken(take p: Taken, mut c: std.data.Check[Taken]) -> () {}
+
+// Bug: two hooks on one type run in an order no rule fixes, so the kept issues vary.
+@validate(check_twice)
+@validate(check_twice) // duplicate
+type Twice { n: u64 }
+fn check_twice(p: Twice, mut c: std.data.Check[Twice]) -> () {}
+
+// Bug: an opaque type has no document form, so its hook would never run.
+@validate(check_sealed) // opaque
+pub opaque type Sealed { n: u64 }
+fn check_sealed(p: Sealed, mut c: std.data.Check[Sealed]) -> () {}
+
+// Bug: a hook name that resolves nowhere leaves the type silently unvalidated.
+@validate(absent) // unresolved
+type Orphan { n: u64 }
+
+// Bug: a hook attached to a function validates nothing.
+@validate(check_pool) // not-a-type
+fn stray() -> u64 { 1 }

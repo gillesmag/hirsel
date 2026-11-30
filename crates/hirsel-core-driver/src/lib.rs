@@ -49,6 +49,7 @@ mod native_sources;
 pub mod parse_cache;
 mod prebuild;
 mod unsupported_reach;
+pub mod validation;
 pub use prebuild::Prebuilt;
 mod core_inventory;
 mod layers;
@@ -163,6 +164,8 @@ pub struct CheckProduct {
     constant_constructor_types: BTreeMap<DefPath, BTreeSet<DefPath>>,
     /// Each computed constant's evaluation, by path and target (LANG-20).
     constant_values: Arc<comptime::Values>,
+    /// HCFG-VALIDATE-1: each own validation hook's artifact identity and source map.
+    pub validation: Vec<validation::Artifact>,
 }
 /// An item in one source file: the file's occurrence and the item's ordinal
 /// in it. A site's anchor key; two files of one module never share one.
@@ -869,11 +872,7 @@ impl Driver {
             result.check_body_constraints(|definition, site| {
                 keys.bind_site(&definition.anchors, site);
             })?;
-            let computed = p.computed_constants();
-            if !computed.is_empty() {
-                let refusals = result.constant_refusals(&computed);
-                result.diagnostics.extend(refusals);
-            }
+            result.admit_checked_code(&p.computed_constants(), &p.validation_hooks());
             let test_sources = modules
                 .iter()
                 .zip(&sources)

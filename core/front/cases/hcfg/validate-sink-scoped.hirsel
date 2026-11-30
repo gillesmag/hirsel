@@ -1,0 +1,24 @@
+// library: std
+// HCFG-VALIDATE-1: the issue sink is made only by the reader, and a place lives
+// no longer than the borrowed value it was resolved against.
+// expect: refuse PROG-2 at 16:35
+// expect: cause PROG-2 at 16:35 from std/data
+// expect: compared PROG-2 at 16:35 | opaque type | transparent type for construction outside its module
+// expect: refuse OWN-20 at 21:21
+// expect: refuse OWN-19 at 24:22
+// expect: compared OWN-19 at 24:22 | std@1/data/Place[app@1/main/Pool] | not scoped
+@validate(check_pool)
+type Pool { min_conns: u64 }
+fn check_pool(p: Pool, mut c: std.data.Check[Pool]) -> () {}
+
+// Bug: a program that makes its own sink files issues no reader bounded or ordered.
+fn forge() -> u64 {
+    let c: std.data.Check[Pool] = std.data.Check(findings: list.new(), room: 1, truncated: false)
+    1
+}
+
+// Bug: a place returned with no anchor outlives the document its origin points into.
+fn keep(p: Pool) -> std.data.Place[Pool] { std.data.path(p, "min_conns") }
+
+// Bug: places saved in a list survive the invocation that resolved them.
+fn hoard(saved: List[std.data.Place[Pool]]) -> u64 { 1 }

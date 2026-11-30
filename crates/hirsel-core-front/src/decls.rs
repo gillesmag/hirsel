@@ -159,23 +159,17 @@ pub enum Repr {
     Scoped,
 }
 
-/// Whether `path` is a declaration of the core prelude, named one of `names` when
-/// `names` is not empty.
-pub(crate) fn is_core_prelude(path: &DefPath, names: &[&str]) -> bool {
-    path.package_is("core", "1")
-        && path.0.modules == ["core"]
-        && (names.is_empty() || names.contains(&path.0.name.as_str()))
-}
-
 mod encoding;
 mod roles;
 mod type_queries;
+mod validation;
 use encoding::{EncodingWalk, derive_encoding};
 pub use roles::Role;
-use roles::nominal_bounds;
+pub(crate) use roles::{is_core_prelude, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
 use type_queries::kind_row;
 pub use type_queries::{collect_roots, copyable, kind};
+pub use validation::{SourceMapRow, ValidateHook, ValidationHook};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Generic {
@@ -264,6 +258,8 @@ pub struct DeclExtra {
     pub(crate) alias_exposure: visibility::Exposure,
     /// SEM-10 schema-only declarations, absent from value layout.
     pub codec: Option<Box<crate::codec_decls::CodecDecl>>,
+    /// HCFG-VALIDATE-1: the declaration's `@validate(function)` hook.
+    pub validate: Option<ValidateHook>,
 }
 impl TypeDecl {
     pub fn codec(&self) -> Option<&crate::codec_decls::CodecDecl> {
@@ -475,6 +471,7 @@ impl Program<'_> {
                 };
                 let mut is_test = false;
                 let mut codec_value = false;
+                let mut validate = None;
                 let mut cold = false;
                 let mut opaque = false;
                 let mut generics = vec![];
@@ -549,11 +546,12 @@ impl Program<'_> {
                         }
                         NodeKind::Attribute => {
                             self.claim_declaration_name(&mut attributes, at, c, "attribute");
-                            let t = n.token.unwrap();
-                            codec_value |= item.tree.token_text(item.text, t) == "codec_value";
-                            is_test |= item.tree.token_text(item.text, t) == "test";
-                            if item.tree.token_text(item.text, t) == "compact" {
-                                compact = encoding::compact_width(item, n);
+                            match item.tree.token_text(item.text, n.token.unwrap()) {
+                                "codec_value" => codec_value = true,
+                                "test" => is_test = true,
+                                "compact" => compact = encoding::compact_width(item, n),
+                                "validate" => validate = self.hook_named(item, n, root, at, c),
+                                _ => {}
                             }
                         }
                         _ => {}
@@ -659,7 +657,7 @@ impl Program<'_> {
                     clone_body: None,
                     grant,
                     compact,
-                    extra: None,
+                    extra: validate.map(validation::extra),
                     summary: Summary::default(),
                 });
                 if declared & CODEC != 0 {
@@ -1521,6 +1519,7 @@ impl Program<'_> {
                 }
             }
         }
+        self.check_validation_hooks();
         self.check_signatures();
     }
 

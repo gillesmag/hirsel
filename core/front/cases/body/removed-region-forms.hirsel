@@ -11,4 +11,4 @@ stable type Obsolete { n: u64 }
 fn placed(r: Region) { let _ = Own(n: 1) in r }
 // expect: compared LANG-5 at 7:1 | stable | type
 // expect: compared LANG-5 at 9:1 | stable | type
-// expect: compared LANG-5 at 10:2 | twin | test, compact or codec_value attribute
+// expect: compared LANG-5 at 10:2 | twin | test, compact, codec_value or validate

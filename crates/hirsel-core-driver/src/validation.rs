@@ -1,0 +1,313 @@
+//! Validation artifacts (HCFG-VALIDATE-1): each `@validate` hook's closed call
+//! graph is admitted when its declaration is checked, and the artifact's
+//! identity follows the code the hook reaches, the report ABI and the cost
+//! schedule. The schema source map is a separate product with its own digest:
+//! a change that moves or documents a declaration changes only the map.
+use std::collections::{HashMap, VecDeque};
+
+use hirsel_core_front::{SourceMapRow, ValidationHook};
+use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_ir::{Callee, FuncId, HostOp, Identity, Inst, Module, RtOp};
+use hirsel_core_layout::BuildTarget as Target;
+
+use crate::CheckProduct;
+use crate::instances::{InstanceSet, Units};
+
+/// The layout of `data.Check`'s findings and of `data.Report`.
+pub const REPORT_ABI: u32 = 1;
+/// HCFG-VALIDATE-1's price schedule.
+pub const COST_SCHEDULE: u32 = 1;
+pub const SOURCE_MAP_VERSION: u32 = 1;
+const ARTIFACT_DOMAIN: &str = "hirsel validation artifact";
+const SOURCE_MAP_DOMAIN: &str = "hirsel validation source map";
+
+/// One hook's validation artifact identity on each target, and its source map.
+#[derive(Clone, Debug)]
+pub struct Artifact {
+    pub ty: DefPath,
+    pub hook: DefPath,
+    /// By [`Target::ALL`]: the artifact's identity, absent where the hook is refused.
+    pub digests: Vec<Option<ContentHash>>,
+    pub source_map: SourceMap,
+}
+
+/// Where a schema's declarations, fields and rules are written. Editors and
+/// `ValidatorFault` rule sites read it. It is no part of the artifact identity.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SourceMap {
+    pub version: u32,
+    pub rows: Vec<SourceMapRow>,
+    pub digest: ContentHash,
+}
+
+impl SourceMap {
+    fn new(rows: Vec<SourceMapRow>) -> Self {
+        let bytes = serde_json::to_vec(&(SOURCE_MAP_VERSION, &rows)).unwrap();
+        Self {
+            version: SOURCE_MAP_VERSION,
+            digest: ContentHash::of_parts(SOURCE_MAP_DOMAIN, [bytes.as_slice()]),
+            rows,
+        }
+    }
+}
+
+impl CheckProduct {
+    /// Admit the code checking evaluates or attaches: each computed constant
+    /// (LANG-20) and each validation hook, whose artifact is recorded.
+    pub(crate) fn admit_checked_code(
+        &mut self,
+        constants: &[(DefPath, hirsel_core_resolve::Site)],
+        hooks: &[ValidationHook],
+    ) {
+        let refusals = self.constant_refusals(constants);
+        self.diagnostics.extend(refusals);
+        if hooks.is_empty() {
+            return;
+        }
+        let (artifacts, refusals) = self.validation(hooks);
+        self.validation = artifacts;
+        self.diagnostics.extend(refusals);
+    }
+
+    /// Admit each hook's code and record its artifact. A hook whose code a
+    /// body refusal already reports adds no refusal of its own.
+    fn validation(
+        &self,
+        hooks: &[ValidationHook],
+    ) -> (Vec<Artifact>, Vec<hirsel_core_resolve::Refusal>) {
+        let mut artifacts = Vec::new();
+        let mut refusals = Vec::new();
+        for hook in hooks {
+            let runs: Vec<_> = Target::ALL
+                .iter()
+                .map(|&target| self.validation_code(&hook.function, target))
+                .collect();
+            let refused = runs.iter().find_map(|run| match run {
+                Err(Refused::Code(cause)) => Some(cause),
+                _ => None,
+            });
+            if let Some(cause) = refused {
+                refusals.push(hirsel_core_resolve::Refusal {
+                    rule: "HCFG-VALIDATE-1".into(),
+                    primary: hook.site,
+                    causal: vec![],
+                    declared: None,
+                    required: None,
+                    message: format!("validation hook {} is refused: {cause}", hook.function),
+                    unresolved: None,
+                    detail: None,
+                });
+            }
+            let ty = hook.ty.to_string();
+            artifacts.push(Artifact {
+                ty: hook.ty.clone(),
+                hook: hook.function.clone(),
+                digests: runs
+                    .into_iter()
+                    .map(|code| {
+                        Some(ContentHash::of_parts(
+                            ARTIFACT_DOMAIN,
+                            [
+                                REPORT_ABI.to_le_bytes().as_slice(),
+                                COST_SCHEDULE.to_le_bytes().as_slice(),
+                                ty.as_bytes(),
+                                code.ok()?.0.as_slice(),
+                            ],
+                        ))
+                    })
+                    .collect(),
+                source_map: SourceMap::new(hook.sites.clone()),
+            });
+        }
+        (artifacts, refusals)
+    }
+
+    /// The code address of `hook`'s closure on `target`, once every function
+    /// it reaches is admitted.
+    fn validation_code(&self, hook: &DefPath, target: Target) -> Result<ContentHash, Refused> {
+        let root = Identity::plain(hook.clone());
+        let mut set = InstanceSet::for_reach(false).for_target(Some(target));
+        let reached = self
+            .instances_into(
+                [root.clone()],
+                crate::native::DEFAULT_INSTANCE_LIMIT,
+                &mut set,
+            )
+            .map_err(|_| Refused::Elsewhere)?;
+        if !set.foreign.is_empty() && self.bind_foreign_addresses(&mut set).is_err() {
+            set.foreign_addresses.clear();
+        }
+        let address = set
+            .addresses(&reached, None)
+            .and_then(|addresses| addresses.get(&root).copied());
+        let units = Units::new(reached, set);
+        let modules = units.modules().map_err(|_| Refused::Elsewhere)?;
+        let (module, entry) =
+            hirsel_core_materialize::join(&modules, &root).map_err(|_| Refused::Elsewhere)?;
+        admit(&module, entry).map_err(Refused::Code)?;
+        address.ok_or(Refused::Elsewhere)
+    }
+}
+
+enum Refused {
+    /// The closed call graph reaches something a hook may not: the cause.
+    Code(String),
+    /// A body the hook reaches is refused or unbuilt, which is reported there.
+    Elsewhere,
+}
+
+/// The closed call graph of a hook: every function reachable from `entry`
+/// has a body here, calls only functions named in place, and reaches no
+/// closed-list function, host operation, granted authority, wait, or scope
+/// that catches a failure or rebinds a budget. The cause names the nearest
+/// offending function and the calls that reach it.
+fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
+    let name = |f: FuncId| {
+        m.instances[m.functions[f.index()].instance.index()]
+            .definition
+            .to_string()
+    };
+    let mut parent: HashMap<FuncId, FuncId> = HashMap::new();
+    let mut queue = VecDeque::from([entry]);
+    while let Some(f) = queue.pop_front() {
+        let refuse = |parent: &HashMap<FuncId, FuncId>, what: String| {
+            let mut text = what;
+            let mut at = f;
+            text.push_str(", in ");
+            text.push_str(&name(at));
+            while let Some(&caller) = parent.get(&at) {
+                text.push_str(" called by ");
+                text.push_str(&name(caller));
+                at = caller;
+            }
+            text
+        };
+        let function = &m.functions[f.index()];
+        let Some(body) = &function.body else {
+            let definition = &m.instances[function.instance.index()].definition;
+            let closed = hirsel_core_ir::CLOSED
+                .iter()
+                .find(|entry| definition.is_core(entry));
+            let mut text = match closed {
+                Some(entry) => format!("it reaches {entry}, on the closed list"),
+                None => format!("it reaches foreign function {definition}"),
+            };
+            if let Some(&caller) = parent.get(&f) {
+                text.push_str(", called by ");
+                text.push_str(&name(caller));
+            }
+            return Err(text);
+        };
+        let mut named = HashMap::new();
+        for inst in &body.insts {
+            match inst {
+                Inst::FunctionRef { result, function } => {
+                    named.insert(*result, *function);
+                }
+                Inst::LimitEnter { .. } => {
+                    return Err(refuse(&parent, "it opens a byte limit scope".into()));
+                }
+                _ => {}
+            }
+        }
+        for call in &body.calls {
+            let callee = match call.callee {
+                Callee::Direct(g) => g,
+                Callee::Indirect(value) => match named.get(&value) {
+                    Some(&g) => g,
+                    None => {
+                        return Err(refuse(
+                            &parent,
+                            "it calls a function value whose target is not known".into(),
+                        ));
+                    }
+                },
+                Callee::PackExport(_) => {
+                    return Err(refuse(&parent, "it calls a pack export".into()));
+                }
+                Callee::Runtime(RtOp::Closed(i)) => {
+                    let entry = hirsel_core_ir::CLOSED
+                        .get(usize::from(i))
+                        .copied()
+                        .unwrap_or("a closed function");
+                    return Err(refuse(
+                        &parent,
+                        format!("it reaches {entry}, on the closed list"),
+                    ));
+                }
+                Callee::Runtime(op) => match refused_operation(op) {
+                    Some(what) => {
+                        return Err(refuse(&parent, format!("it reaches {what} ({op:?})")));
+                    }
+                    None => continue,
+                },
+            };
+            if callee != entry && !parent.contains_key(&callee) {
+                parent.insert(callee, f);
+                queue.push_back(callee);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Why a hook may not reach runtime operation `op`, if it may not.
+fn refused_operation(op: RtOp) -> Option<&'static str> {
+    Some(match op {
+        // net.class is pure (LANG-20).
+        RtOp::Host(HostOp::NetClass) => return None,
+        RtOp::Host(_) => "a host operation",
+        RtOp::ArgsLen
+        | RtOp::ArgsGet
+        | RtOp::Spawn { .. }
+        | RtOp::SpawnUnit { .. }
+        | RtOp::Join { .. }
+        | RtOp::Cancel
+        | RtOp::CodeLoad
+        | RtOp::CodeSlotNew
+        | RtOp::SecretShare => "a granted authority",
+        RtOp::CheckCancel
+        | RtOp::ChannelNew { .. }
+        | RtOp::ChannelSender
+        | RtOp::Send { .. }
+        | RtOp::TrySend { .. }
+        | RtOp::Receive { .. }
+        | RtOp::ReceiveUntil { .. }
+        | RtOp::TryReceive { .. }
+        | RtOp::LatestNew { .. }
+        | RtOp::LatestHandle
+        | RtOp::LatestPublish
+        | RtOp::LatestRead
+        | RtOp::ConnNew { .. }
+        | RtOp::ConnClient
+        | RtOp::ConnSend { .. }
+        | RtOp::ConnTrySend { .. }
+        | RtOp::ConnReceive { .. }
+        | RtOp::ConnTryReceive { .. }
+        | RtOp::ConnReceiveUntil { .. }
+        | RtOp::Returnable(_)
+        | RtOp::ReceiveRec { .. }
+        | RtOp::Transfer { .. } => "a wait or a task channel",
+        RtOp::IsolateEnter
+        | RtOp::IsolateLeave
+        | RtOp::IsolateCatch
+        | RtOp::StepEnter
+        | RtOp::StepLeave
+        | RtOp::StepCatch
+        | RtOp::ByteGrant { .. } => "a scope that catches a failure or rebinds a budget",
+        RtOp::LaunchWord
+        | RtOp::LaunchTarget { .. }
+        | RtOp::InstalledBindings { .. }
+        | RtOp::ServingFields { .. }
+        | RtOp::DescribeEmit
+        | RtOp::Flow(_)
+        | RtOp::FrontSession
+        | RtOp::LifecycleSession
+        | RtOp::StartupScratch
+        | RtOp::DataDecode { .. } => "a launch, serving or decoding operation",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

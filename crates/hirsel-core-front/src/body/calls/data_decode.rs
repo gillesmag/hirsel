@@ -5,7 +5,40 @@ use crate::FieldDecl;
 use hirsel_data::guest::{Construction, Field, Node, Plan};
 
 impl Cx<'_, '_, '_> {
-    pub(super) fn data_witness(
+    /// A call of a `std.data` function the front lowers or checks itself: the
+    /// witness and decode operations, and the literal selector of a place.
+    pub(super) fn data_call(
+        &mut self,
+        f: usize,
+        tys: &[TyId],
+        args: &[NodeId],
+        vals: &[Option<ValueId>],
+        result: TyId,
+        n: NodeId,
+    ) -> Option<(TyId, Option<ValueId>)> {
+        let p = self.p;
+        let g = &p.fns[f];
+        if !(g.path.package_is("std", "1") && g.path.0.modules == ["data"]) {
+            return None;
+        }
+        match g.path.0.name.as_str() {
+            "witness" if f != self.definition => {
+                Some((result, self.data_witness(tys[0], args[0], result, n)))
+            }
+            "decode" => {
+                let types = std::array::from_fn(|i| subst(&mut self.t, g.params[i].ty, tys));
+                Some((result, self.data_decode(types, vals, result, n)))
+            }
+            "path" | "path_at" => {
+                let ordinals = usize::from(g.path.0.name == "path_at");
+                self.data_selector(tys[0], args[1], ordinals);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn data_witness(
         &mut self,
         root: TyId,
         alias: NodeId,
@@ -41,6 +74,12 @@ impl Cx<'_, '_, '_> {
                 return None;
             }
         };
+        if schema.hooked().is_some() {
+            // HCFG-VALIDATE-1: a hooked witness binds its validation artifact,
+            // which no reader runs yet. It is not built without one.
+            self.gap(n, "data witness of a type with a validation hook");
+            return None;
+        }
         let mut decoder = self.p.decls[match self.t.kind(result) {
             TyKind::Adt(id, _) => id.index(),
             _ => return None,
@@ -68,6 +107,123 @@ impl Cx<'_, '_, '_> {
         let ptr = self.pointer(dest, n);
         self.temp(result, Some(ptr));
         Some(ptr)
+    }
+
+    /// HCFG-VALIDATE-1: check the literal selector of `data.path` or
+    /// `data.path_at` against `root`, the type the sink validates. A selector
+    /// is dot-separated steps from the hook's occurrence: a field name, a case
+    /// name followed by a payload field name or slot, a tuple slot, or `[]`
+    /// for the list element or map value whose ordinal the call supplies. An
+    /// option is entered without a step. The empty selector is the occurrence.
+    fn data_selector(&mut self, root: TyId, selector: NodeId, ordinals: usize) {
+        let text = self
+            .string_literal_bytes(selector)
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let Some(text) = text else {
+            self.refuse(
+                "HCFG-VALIDATE-1",
+                selector,
+                "a path selector is a string literal",
+            );
+            return;
+        };
+        let mut ty = root;
+        let mut payload: Option<Vec<FieldDecl>> = None;
+        let mut holes = 0;
+        let steps = text.split('.').filter(|_| !text.is_empty());
+        for step in steps {
+            let fields = match payload.take() {
+                Some(fields) => Some(fields),
+                None => loop {
+                    match self.t.kind(ty).clone() {
+                        TyKind::Adt(d, args) => {
+                            let decl = &self.p.decls[d.index()];
+                            if decl.structural && decl.path.0.name == "Option" {
+                                ty = args[0];
+                                continue;
+                            }
+                            match (decl.role, &decl.body) {
+                                (Some(Role::List), _) if step == "[]" => {
+                                    holes += 1;
+                                    ty = args[0];
+                                    break None;
+                                }
+                                (Some(Role::Map), _) if step == "[]" => {
+                                    holes += 1;
+                                    ty = args[1];
+                                    break None;
+                                }
+                                (None, DeclBody::Record(fields)) if !decl.opaque => {
+                                    break Some(
+                                        fields
+                                            .iter()
+                                            .map(|f| FieldDecl {
+                                                ty: subst(&mut self.t, f.ty, &args),
+                                                ..f.clone()
+                                            })
+                                            .collect::<Vec<_>>(),
+                                    );
+                                }
+                                (None, DeclBody::Variant(cases)) if !decl.opaque => {
+                                    if let Some(case) = cases.iter().find(|c| c.name == step) {
+                                        payload = Some(
+                                            case.fields
+                                                .iter()
+                                                .map(|f| FieldDecl {
+                                                    ty: subst(&mut self.t, f.ty, &args),
+                                                    ..f.clone()
+                                                })
+                                                .collect(),
+                                        );
+                                        break None;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        TyKind::Tuple(items) => {
+                            if let Some(&item) =
+                                step.parse::<usize>().ok().and_then(|i| items.get(i))
+                            {
+                                ty = item;
+                                break None;
+                            }
+                        }
+                        _ => {}
+                    }
+                    let shown = crate::canonical(&self.p.decls, &self.t, ty);
+                    self.refuse(
+                        "HCFG-VALIDATE-1",
+                        selector,
+                        format!("selector `{text}` names no place: {shown} has no `{step}`"),
+                    );
+                    return;
+                },
+            };
+            let Some(fields) = fields else { continue };
+            let chosen = fields
+                .iter()
+                .position(|f| f.name == step)
+                .or_else(|| step.parse::<usize>().ok().filter(|&i| i < fields.len()));
+            let Some(i) = chosen else {
+                self.refuse(
+                    "HCFG-VALIDATE-1",
+                    selector,
+                    format!("selector `{text}` names no place: there is no field `{step}`"),
+                );
+                return;
+            };
+            ty = fields[i].ty;
+        }
+        if holes != ordinals {
+            self.refuse(
+                "HCFG-VALIDATE-1",
+                selector,
+                format!(
+                    "selector `{text}` has {holes} `[]` steps and the call supplies {ordinals} ordinals"
+                ),
+            );
+        }
     }
 
     fn data_node(
@@ -186,7 +342,7 @@ impl Cx<'_, '_, '_> {
         Some(idx)
     }
 
-    pub(super) fn data_decode(
+    fn data_decode(
         &mut self,
         types: [TyId; 3],
         values: &[Option<ValueId>],

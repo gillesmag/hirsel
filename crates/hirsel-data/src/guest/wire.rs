@@ -192,7 +192,24 @@ impl Wire for Value {
         }
     }
 }
-record!(Nominal { module, name, body });
+// A witness carries no hooked nominal: the compiler builds none until a
+// validation executor exists (HCFG-VALIDATE-1), so the wire has no hook word.
+impl Wire for Nominal {
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Ok(Self {
+            module: Wire::read(r)?,
+            name: Wire::read(r)?,
+            body: Wire::read(r)?,
+            validate: None,
+        })
+    }
+    fn write(&self, w: &mut Writer) {
+        assert!(self.validate.is_none(), "a hooked nominal has no witness");
+        self.module.write(w);
+        self.name.write(w);
+        self.body.write(w);
+    }
+}
 record!(Case { name, fields });
 record!(data::Field {
     name,
