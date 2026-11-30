@@ -80,7 +80,7 @@ impl UnitCtx {
             unreachable!();
         };
         self.took_ident = ptr::from_ref(c).addr();
-        c.side().taken.push_back(item);
+        c.side().taken.push_back(c, item);
         true
     }
 
@@ -515,7 +515,8 @@ impl UnitCtx {
         match arrival.into_item() {
             Ok((c, item, info)) => {
                 // SAFETY: as in `intake_one`.
-                unsafe { &*c }.side().taken.push_back(item);
+                let core = unsafe { &*c };
+                core.side().taken.push_back(core, item);
                 self.took_ident = c.addr();
                 Some((Took::Item, info))
             }

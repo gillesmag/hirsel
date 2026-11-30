@@ -668,7 +668,7 @@ impl ArrivalRef {
             let slot = (*c).arrival_index(node);
             let (info, value) = (Self::take_info(node), ptr::read(value));
             let _ = self.into_raw();
-            Ok((c, Taken { slot, value }, info))
+            Ok((c, Taken::new(slot, value), info))
         }
     }
 

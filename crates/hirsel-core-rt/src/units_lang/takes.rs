@@ -91,7 +91,7 @@ pub(crate) unsafe fn take(u: &mut LangUnit, took: &Took, id: usize) {
             };
             // SAFETY: a registered inbox is pinned while registered.
             let inbox = unsafe { &(*h).inbox };
-            let Some(t) = unsafe { inbox.0.owner_side() }.taken.back() else {
+            let Some(t) = unsafe { inbox.0.taken_newest_first() }.next() else {
                 return;
             };
             let (flat, content) = (inbox.flat_ptr(t), t.value().cross_parts().1);

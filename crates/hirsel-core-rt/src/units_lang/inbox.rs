@@ -37,8 +37,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
         }
         u.waits -= 1;
         (*context).cancel_shield -= 1;
-        let side = unsafe { h.inbox.0.owner_side() };
-        for v in side.taken.iter().rev() {
+        for v in unsafe { h.inbox.0.taken_newest_first() } {
             drop_packed_owners(
                 context,
                 u,

@@ -71,9 +71,8 @@ pub(super) unsafe fn take_sockets(u: &mut LangUnit, h: &InboxH) {
 }
 #[inline(never)]
 unsafe fn take_crossing(u: &mut LangUnit, h: &InboxH) {
-    if let Some(sockets) = unsafe { h.inbox.0.owner_side() }
-        .taken
-        .back()
+    if let Some(sockets) = unsafe { h.inbox.0.taken_newest_first() }
+        .next()
         .and_then(|item| item.value().item_sockets())
     {
         // SAFETY: the inbox belongs to this unit, which owns its host files.

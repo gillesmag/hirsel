@@ -90,91 +90,9 @@ struct FreeArrivals {
     next: u32,
 }
 
-pub struct Taken {
-    pub(super) slot: u32,
-    pub(super) value: Value,
-}
-
-impl Taken {
-    pub fn value(&self) -> &Value {
-        &self.value
-    }
-}
-
-/// The owner can have at most one taken item for a one-slot connection. A
-/// take retains the sender's reservation until receive or cleanup releases it.
-pub enum TakenQueue {
-    One(Option<Taken>),
-    Many(VecDeque<Taken>),
-}
-
-impl TakenQueue {
-    fn new(cap: u64) -> Self {
-        if cap == 1 {
-            Self::One(None)
-        } else {
-            Self::Many(VecDeque::new())
-        }
-    }
-
-    #[cfg(feature = "unit-check")]
-    pub fn len(&self) -> usize {
-        match self {
-            Self::One(slot) => usize::from(slot.is_some()),
-            Self::Many(queue) => queue.len(),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.front().is_none()
-    }
-
-    fn front(&self) -> Option<&Taken> {
-        match self {
-            Self::One(slot) => slot.as_ref(),
-            Self::Many(queue) => queue.front(),
-        }
-    }
-
-    pub fn back(&self) -> Option<&Taken> {
-        match self {
-            Self::One(slot) => slot.as_ref(),
-            Self::Many(queue) => queue.back(),
-        }
-    }
-
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Taken> {
-        let (first, rest) = match self {
-            Self::One(slot) => (slot.as_slice(), &[][..]),
-            Self::Many(queue) => queue.as_slices(),
-        };
-        first.iter().chain(rest)
-    }
-
-    pub(super) fn push_back(&mut self, item: Taken) {
-        match self {
-            Self::One(slot) => {
-                debug_assert!(slot.is_none());
-                *slot = Some(item);
-            }
-            Self::Many(queue) => queue.push_back(item),
-        }
-    }
-
-    fn pop_front(&mut self) -> Option<Taken> {
-        match self {
-            Self::One(slot) => slot.take(),
-            Self::Many(queue) => queue.pop_front(),
-        }
-    }
-
-    fn pop_back(&mut self) -> Option<Taken> {
-        match self {
-            Self::One(slot) => slot.take(),
-            Self::Many(queue) => queue.pop_back(),
-        }
-    }
-}
+#[path = "taken.rs"]
+mod taken;
+pub use taken::{Taken, TakenQueue};
 
 /// Storage used by multi-slot channels and non-scalar crossings. A one-slot
 /// channel whose flat value fits in a word holds both value and arrival inline.
@@ -255,14 +173,17 @@ impl ConnCore {
         } else {
             Room::first_free_slot(before)
         };
-        let node = if i == 0 {
+        (i, self.slot_ptr(i))
+    }
+
+    fn slot_ptr(&self, i: u32) -> *mut Arrival {
+        if i == 0 {
             self.hot.first.get().cast()
         } else {
             self.extra.as_ref().unwrap().spares[i as usize - 1]
                 .get()
                 .cast()
-        };
-        (i, node)
+        }
     }
 
     fn flat_ptr(&self, i: u32) -> *mut u8 {
@@ -358,7 +279,7 @@ impl Inbox {
 
     #[cfg(feature = "unit-check")]
     pub fn front_tag(&self) -> Option<u64> {
-        self.0.side().taken.front().map(|t| t.value.tag)
+        self.0.side().taken.front(&self.0).map(|t| t.value.tag)
     }
 
     /// Admit and copy the oldest taken item before making its slot reusable.
@@ -374,7 +295,7 @@ impl Inbox {
     ) -> Option<Result<(), E>> {
         let c = &*self.0;
         let side = c.side();
-        let front = side.taken.front()?;
+        let front = side.taken.front(c)?;
         let ptr = c.flat_ptr(front.slot);
         #[cfg(feature = "unit-check")]
         crate::unit::checked_lock::read_arrival(ptr);
@@ -383,7 +304,7 @@ impl Inbox {
             return Some(Err(e));
         }
         let slot = front.slot;
-        let taken = side.taken.pop_front().unwrap();
+        let taken = side.taken.pop_front(c).unwrap();
         if slot == 0
             && let Some(extra) = &c.extra
         {
@@ -576,7 +497,7 @@ impl UnitCtx {
                 retained: 0,
             }),
             side: UnsafeCell::new(Side {
-                taken: TakenQueue::new(cap),
+                taken: TakenQueue::default(),
                 intaken: 0,
                 freed: 0,
                 seal_due: 0,
@@ -817,7 +738,7 @@ impl UnitCtx {
     pub fn receive(&mut self, inbox: &Inbox) -> Received {
         let c = &*inbox.0;
         let side = c.side();
-        let Some(front) = side.taken.front() else {
+        let Some(front) = side.taken.front(c) else {
             return if side.closed {
                 Received::Closed
             } else {
@@ -829,7 +750,9 @@ impl UnitCtx {
             Ok(r) => r,
             Err(cap) => return Received::Capacity(cap),
         };
-        let Taken { slot, value: mut v } = side.taken.pop_front().unwrap();
+        let Taken {
+            slot, value: mut v, ..
+        } = side.taken.pop_front(c).unwrap();
         for ch in v.charges_mut() {
             ch.payer = r;
         }
@@ -897,7 +820,7 @@ impl UnitCtx {
             "cleaning before the seal answer, or twice"
         );
         let mut causes = Vec::new();
-        while let Some(Taken { slot, value }) = side.taken.pop_back() {
+        while let Some(Taken { slot, value, .. }) = side.taken.pop_back(c) {
             side.freed += 1;
             if let Some(room) = value.cross_room() {
                 c.release_item(slot, Value::cross_bytes(room));
