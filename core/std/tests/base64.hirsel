@@ -92,7 +92,8 @@ fn reference_base64(raw: Bytes) -> Bytes {
 }
 
 // Lengths straddle the input lookahead, vector output boundaries and both pads.
-// A high byte or punctuation in any block must still refuse before allocation.
+// Invalid digits must not publish a decoded prefix. The alphabet sweep covers
+// every octet in an early and late SIMD block, with independently derived bytes.
 // expect: run vector_blocks_match_rfc4648() = true
 fn vector_blocks_match_rfc4648() -> bool {
     let mut random: u64 = 0x5281f625bd4c3315
@@ -115,13 +116,43 @@ fn vector_blocks_match_rfc4648() -> bool {
             } else {
                 b'%'
             }
-            let refused = bound bytes 0 {
-                base64.decode(coded) == None
+            if base64.decode(coded) != None {
+                return false
             }
-            match refused {
-                Ok(true) => (),
+        }
+    }
+    let mut coded: Bytes = list.with_capacity(96)
+    list.fill(mut coded, 96, b'A')
+    let mut raw: Bytes = list.with_capacity(72)
+    list.fill(mut raw, 72, 0)
+    for x in 0u64 .. 256 {
+        let byte: u8 = int.narrow(x)
+        let mut value: Option[u8] = None
+        for digit in 0u8 .. 64u8 {
+            if reference_digit(digit) == byte {
+                value = Some(digit)
+            }
+        }
+        for block in 0u64 .. 2 {
+            let input = block * 63
+            let output = block * 47
+            coded[input] = byte
+            match (value, base64.decode(coded)) {
+                (Some(digit), Some(decoded)) => {
+                    raw[output] = if block == 0 {
+                        digit << 2
+                    } else {
+                        digit
+                    }
+                    if decoded != raw {
+                        return false
+                    }
+                    raw[output] = 0
+                },
+                (None, None) => (),
                 _ => return false,
             }
+            coded[input] = b'A'
         }
     }
     true
@@ -142,12 +173,8 @@ fn rust_base64_rejects_bad_quanta() -> bool {
         "AAAAAAAAAAAAAAAAAAAAAAAAAAA=====",
     ]
     for input in cases {
-        let refused = bound bytes 0 {
-            base64.decode(string.as_bytes(input)) == None
-        }
-        match refused {
-            Ok(true) => (),
-            _ => return false,
+        if base64.decode(string.as_bytes(input)) != None {
+            return false
         }
     }
     true

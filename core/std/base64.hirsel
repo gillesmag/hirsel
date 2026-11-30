@@ -99,50 +99,51 @@ const ROLL: Inline[u8, 16] =[0, 16, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0,
 const PACK: Inline[u8, 32] =[2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, 18, 17, 16, 22, 21, 20, 26, 25,
     24, 30, 29, 28, 255, 255, 255, 255, 255, 255, 255, 255]
 
-fn invalid_blocks(b: Bytes, end: u64) -> bool {
+// Intersect the class of the high nibble with the forbidden low-nibble
+// classes. Bits 0..3 represent +/, 0..9, A..O/a..o and P..Z/p..z.
+// Bit 4 covers all other high nibbles.
+const HIGH_CLASS: Inline[u8, 16] =[16, 16, 1, 2, 4, 8, 4, 8, 16, 16, 16, 16, 16, 16, 16, 16]
+
+const LOW_FORBIDDEN: Inline[u8, 16] =[21, 17, 17, 17, 17, 17, 17, 17, 17, 17, 19, 26, 27, 27, 27,
+    26]
+
+fn decode_blocks(b: Bytes, end: u64, mut out: Bytes) -> bool {
     let mut src: u64 = 0
+    let mut dst: u64 = 0
     let mut bad: Simd[u8, 32] = simd.splat(0)
     while src < end {
         let v: Simd[u8, 32] = list.lanes(b, src)
-        // Fold ASCII case. Bias each range's first byte to signed -128,
-        // so one signed comparison tests both bounds of that range.
-        let letters: Simd[i8, 32] = simd.cast(simd.wrapping_add(v | simd.splat(32), simd.splat(31)))
-        let digits: Simd[i8, 32] = simd.cast(simd.wrapping_add(v, simd.splat(80)))
-        let alnum: Simd[u8, 32] = simd.cast(simd.lt(letters, simd.splat(-102)) | simd.lt(digits,
-            simd.splat(-118)))
-        // '+' and '/' differ only in bit 2.
-        let punctuation = simd.eq(v & simd.splat(0xfb), simd.splat(b'+'))
-        bad |= ~(alnum | punctuation)
-        src += 32
-    }
-    simd.any(bad)
-}
-
-fn decode_blocks(b: Bytes, end: u64, mut out: Bytes) {
-    let mut src: u64 = 0
-    // 32 valid digits become 24 bytes.
-    while src < end {
-        let v: Simd[u8, 32] = list.lanes(b, src)
+        let high = v >> 4
+        let lo = simd.swizzle(simd.from(LOW_FORBIDDEN), v & simd.splat(15))
+        bad |= simd.swizzle(simd.from(HIGH_CLASS), high) & lo
         let slash = simd.eq(v, simd.splat(b'/'))
-        let roll = simd.swizzle(simd.from(ROLL), simd.wrapping_add(v >> 4, slash))
+        let roll = simd.swizzle(simd.from(ROLL), simd.wrapping_add(high, slash))
         let d = simd.wrapping_add(v, roll)
         let p: Simd[u16, 16] = simd.cast(d)
-        let q: Simd[u32, 8] = simd.cast(((p & simd.splat(63)) << 6) | (p >> 8))
-        let r: Simd[u8, 32] = simd.cast(((q & simd.splat(4095)) << 12) | (q >> 16))
-        list.put_lanes(mut out, simd.swizzle(r, simd.from(PACK)), 24)
+        let pairs: Simd[i16, 16] = simd.cast(((p & simd.splat(63)) << 6) | (p >> 8))
+        let packed_weights: Simd[u32, 8] = simd.splat(0x00011000)
+        let weights: Simd[i16, 16] = simd.cast(packed_weights)
+        let words: Simd[u8, 32] = simd.cast(simd.madd_i16(pairs, weights))
+        // Each store contributes 24 bytes. The next block or scalar suffix
+        // overwrites the eight spare lanes before out can be returned.
+        list.set_lanes(mut out, dst, simd.swizzle(words, simd.from(PACK)))
         src += 32
+        dst += 24
     }
+    !simd.any(bad)
 }
 
-/// Decodes canonical padded RFC 4648 bytes. Ok(None) means malformed input,
-/// Error means Capacity. Whitespace, missing padding and nonzero pad bits fail.
-/// O(n); validates before allocating. Ex: `base64.decode(key)`.
+/// Decodes canonical padded RFC 4648 bytes. Malformed input returns None and
+/// publishes no decoded bytes. Capacity can fail before malformed input is found.
+/// Whitespace, missing padding and nonzero pad bits fail. O(n).
+/// Ex: `base64.decode(key)`.
 pub fn decode(b: Bytes) -> Option[Bytes] {
     decode_alphabet(b, false, true)
 }
 
 /// Decodes canonical RFC 4648 section 5 bytes. The padded form requires '='
-/// where needed. The unpadded form rejects '='. None means malformed input.
+/// where needed. The unpadded form rejects '='. Malformed input returns None and
+/// publishes no decoded bytes. Capacity can fail before malformed input is found.
 pub fn decode_url(b: Bytes, padded: bool) -> Option[Bytes] {
     decode_alphabet(b, true, padded)
 }
@@ -166,21 +167,12 @@ fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
         return None
     }
     let full = digits - tail
-    let end: u64 = if url {
+    // Leave at least 12 full digits (nine output bytes) after any vector
+    // block to keep its spare store lanes inside the result.
+    let end: u64 = if url || full < 12 {
         0
     } else {
-        full - full % 32
-    }
-    if invalid_blocks(b, end) {
-        return None
-    }
-    let mut src = end
-    while src < full {
-        if (decode_value(b[src], url) | decode_value(b[src + 1], url) | decode_value(b[src + 2],
-            url) | decode_value(b[src + 3], url)) == 255 {
-            return None
-        }
-        src += 4
+        (full - 12) / 32 * 32
     }
     let mut first: u8 = 0
     let mut second: u8 = 0
@@ -200,15 +192,20 @@ fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
     }
     let size = digits / 4 * 3 + tail * 3 / 4
     let mut out: Bytes = list.with_capacity(size)
-    decode_blocks(b, end, mut out)
-    src = end
-    let mut dst = list.len(out)
-    list.fill(mut out, size - dst, 0)
+    list.fill(mut out, size, 0)
+    if !decode_blocks(b, end, mut out) {
+        return None
+    }
+    let mut src = end
+    let mut dst = end / 4 * 3
     while src < full {
         let a = decode_value(b[src], url)
         let c = decode_value(b[src + 1], url)
         let d = decode_value(b[src + 2], url)
         let e = decode_value(b[src + 3], url)
+        if (a | c | d | e) == 255 {
+            return None
+        }
         out[dst] = (a << 2) | (c >> 4)
         out[dst + 1] = (c << 4) | (d >> 2)
         out[dst + 2] = (d << 6) | e
