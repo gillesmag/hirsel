@@ -70,7 +70,7 @@ pub(crate) enum Missing {
     /// The run's configuration has no grant for it.
     Grant(usize),
     /// Its Secret grant has no readable nonempty source.
-    Secret(usize, Option<String>),
+    Secret(usize, Option<Box<str>>),
 }
 
 impl Missing {
@@ -383,22 +383,20 @@ impl super::OsProcess {
 }
 
 /// The launcher pins the records, including the extent of every view, until
-/// startup returns. Return a refused record's source while those views are live.
-pub(super) unsafe fn bind_record<'a, T>(
+/// startup returns. The selected grant may supply a specific refusal.
+pub(super) unsafe fn bind_record<T>(
     bind: Option<BindRecord<T>>,
     records: *const [View; 3],
     len: usize,
     index: usize,
     bindings: &mut Bindings<T>,
-) -> Result<(), Option<&'a [u8]>> {
+) -> Result<(), Option<Box<str>>> {
     let Some(bind) = bind.filter(|_| index < len) else {
         return Err(None);
     };
     // SAFETY: the matching bounds check covers this pinned linker record.
     let parts = unsafe { (*records.add(index)).map(|view| bytes(view)) };
     bind(bindings, parts, index as u64)
-        .then_some(())
-        .ok_or(Some(parts[1]))
 }
 
 /// The loader owns the binding's storage. Handles are published after all
@@ -432,7 +430,8 @@ impl<T> Bindings<T> {
     }
 }
 
-pub(crate) type BindRecord<T> = fn(&mut Bindings<T>, [&[u8]; 3], u64) -> bool;
+pub(crate) type BindRecord<T> =
+    fn(&mut Bindings<T>, [&[u8]; 3], u64) -> Result<(), Option<Box<str>>>;
 
 impl<T> Default for Bindings<T> {
     fn default() -> Self {
