@@ -141,7 +141,7 @@ pub struct Task {
     storage_layout: Layout,
     layout: TaskLayout,
     failed: u8,
-    record: Option<Block>,
+    record: Option<abi::ChildRecord>,
     /// The returnable form's frame record: the owned operation state and the
     /// represented frames, at one address from the first call until the end.
     frame: Option<FrameRecord>,
@@ -2578,8 +2578,8 @@ unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
         }
         hirsel_rt_kernel::foreign::contained::end_task(context);
         crate::steps::end(&mut *context);
-        if (*task).record.is_some() {
-            abi::task_handover(context);
+        if let Some(record) = &(*task).record {
+            record.handover(context);
         }
         before_commit();
         record_event(task, END, (*task).running.id, (*task).failed as u64);
@@ -2862,7 +2862,7 @@ unsafe fn spawn_in(
             storage_layout: storage.layout,
             layout,
             failed: 0,
-            record: Some(record),
+            record: Some(abi::ChildRecord::new(record)),
             frame: None,
             stackless: false,
             moved: Moved::Spawned,

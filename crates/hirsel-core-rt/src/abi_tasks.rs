@@ -1,7 +1,7 @@
 //! Native task/channel ABI and the shared memory lane's custody hooks.
 //! Typed FORM rows bind the concrete layouts/drop callbacks declared here.
 use crate::context;
-use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::{Context, block::Block};
 
 /// The one cross-task memory path. Spawn has admitted record + cell + result +
 /// reservation as one charge. Neither attaching nor hand-over admits again.
@@ -42,9 +42,30 @@ pub(crate) fn task_child(
     context.foreign = unsafe { (*parent).foreign };
     context
 }
+pub(crate) struct ChildRecord {
+    _allocation: Block,
+    handover: unsafe fn(*mut Context),
+}
+
+impl ChildRecord {
+    pub(crate) fn new(allocation: Block) -> Self {
+        Self {
+            _allocation: allocation,
+            handover: task_handover,
+        }
+    }
+
+    /// # Safety
+    /// The child and its cleanup completed. This is its only funding handover.
+    pub(crate) unsafe fn handover(&self, context: *mut Context) {
+        // SAFETY: the spawning task installed the handover for this child.
+        unsafe { (self.handover)(context) };
+    }
+}
+
 /// # Safety
 /// Child body/cleanup completed, all bound scopes exited, and this is its only end.
-pub(crate) unsafe fn task_handover(context: *mut Context) {
+unsafe fn task_handover(context: *mut Context) {
     // SAFETY: child's remaining funding forwards to its live spawner without a value walk.
     unsafe {
         (*context)
