@@ -68,14 +68,17 @@ def write_symbols(work):
     )
 
 
-def test(work, logs, name, destination):
+def test(work, logs, platform, destination, sanitizer=None):
+    name = f"{platform}-{sanitizer}" if sanitizer else platform
     result = logs / f"{name}.xcresult"
     logfile = logs / f"{name}.log"
     command = [
         "xcodebuild", "test", "-project", work / "HirselSimulatorGate.xcodeproj",
-        "-scheme", f"Gate-{name}", "-destination", destination, "-parallel-testing-enabled", "NO",
+        "-scheme", f"Gate-{platform}", "-destination", destination, "-parallel-testing-enabled", "NO",
         "-derivedDataPath", work / f"build-{name}", "-resultBundlePath", result,
     ]
+    if sanitizer is not None:
+        command.extend([f"-enable{sanitizer}Sanitizer", "YES"])
     with subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace") as process, logfile.open("w") as stream:
         for line in process.stdout:
@@ -97,6 +100,25 @@ def test(work, logs, name, destination):
     return status == 0
 
 
+def record_environment(logs):
+    with (logs / "apple-environment.txt").open("w") as stream:
+        run("sw_vers", stdout=stream)
+        run("xcodebuild", "-version", stdout=stream)
+        for sdk in ("macosx", "iphonesimulator", "iphoneos"):
+            run("xcodebuild", "-version", "-sdk", sdk, stdout=stream)
+
+
+def record_test_results(logs):
+    for result in sorted(logs.glob("*.xcresult")):
+        for section in ("summary", "tests"):
+            receipt = logs / f"{result.stem}-{section}.json"
+            with receipt.open("w") as stream:
+                subprocess.run(
+                    ["xcrun", "xcresulttool", "get", "test-results", section, "--path", result],
+                    stdout=stream, check=True,
+                )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
@@ -104,6 +126,7 @@ def main():
     args = parser.parse_args()
     logs = args.logs.resolve()
     logs.mkdir(parents=True, exist_ok=True)
+    record_environment(logs)
     with tempfile.TemporaryDirectory(prefix="hirsel-xctest-") as directory:
         work = Path(directory)
         for name in ("project.yml", "Host.swift", "Tests.swift", "AbiTests.swift", "AbiTests.h",
@@ -126,10 +149,12 @@ def main():
         certs.mkdir()
         with serve(certs, resources) as cert:
             run("xcodegen", "generate", cwd=work)
-            mac = test(work, logs, "macOS", "platform=macOS,arch=arm64")
+            asan = test(work, logs, "macOS", "platform=macOS,arch=arm64", "Address")
+            tsan = test(work, logs, "macOS", "platform=macOS,arch=arm64", "Thread")
             with simulator(cert) as udid:
                 ios = test(work, logs, "iOS", f"platform=iOS Simulator,id={udid}")
-    return 0 if mac and ios else 1
+        record_test_results(logs)
+    return 0 if asan and tsan and ios else 1
 
 
 if __name__ == "__main__":

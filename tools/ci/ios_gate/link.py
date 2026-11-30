@@ -14,6 +14,15 @@ FIELDS = (
     "LibraryIdentifier", "LibraryPath", "HeadersPath", "SupportedArchitectures",
     "SupportedPlatform", "SupportedPlatformVariant",
 )
+PIPE_EXPORTS = {
+    f"_hirsel_embed_v2_{operation}"
+    for operation in ("start", "stop", "dial", "hangup", "send", "recv", "wait", "manifest")
+}
+APPLE_SLICES = {
+    "macos-arm64": ("MACOS", "1"),
+    "ios-arm64": ("IOS", "2"),
+    "ios-arm64-simulator": ("IOSSIMULATOR", "7"),
+}
 
 
 def run(*command, **kwargs):
@@ -36,6 +45,49 @@ def check_plist(bundle, scratch):
     run(*command, "-output", rebuilt)
     assert libraries(rebuilt) == libraries(bundle), (libraries(rebuilt), libraries(bundle))
     print("XCFramework rows agree with xcodebuild", flush=True)
+
+
+def check_archive(bundle, scratch):
+    """Probe 12: reject leaked v1 symbols, callback thunks and extra public exports."""
+    rows = libraries(bundle)
+    assert {row[0] for row in rows} == APPLE_SLICES.keys()
+    abi_headers = []
+    for identifier, library_path, headers_path, *_ in rows:
+        slice_dir = bundle / identifier
+        archive = slice_dir / library_path
+        headers = slice_dir / headers_path
+        abi_headers.append(headers / "hirsel_embed.h")
+        product = (headers / "hirsel_product.h").read_text()
+        build, = re.findall(r"extern const uint8_t hirsel_embed_v2_anchor_([0-9a-f]{16});", product)
+        private_prefix = f"_hirsel_{build}_"
+        anchor = f"_hirsel_embed_v2_anchor_{build}"
+
+        run("xcrun", "lipo", "-info", archive)
+        archs = run("xcrun", "lipo", "-archs", archive, capture_output=True, text=True)
+        assert archs.stdout.split() == ["arm64"], (archive, archs.stdout)
+        export_object = scratch / "exports.o"
+        with export_object.open("wb") as stream:
+            run("xcrun", "ar", "-p", archive, "exports.o", stdout=stream)
+        for tool in (("vtool", "-show-build"), ("otool", "-l")):
+            build_record = run("xcrun", *tool, export_object, capture_output=True, text=True).stdout
+            print(build_record, end="", flush=True)
+            platforms = re.findall(r"^\s*platform\s+(\w+)$", build_record, re.MULTILINE)
+            assert len(platforms) == 1 and platforms[0] in APPLE_SLICES[identifier], (archive, platforms)
+            assert re.search(r"^\s*minos\s+26\.0(?:\.0)?$", build_record, re.MULTILINE), archive
+
+        inventory = run("xcrun", "nm", "-gU", "-j", archive, capture_output=True, text=True)
+        symbols = [line for line in inventory.stdout.splitlines() if line.startswith("_")]
+        public = sorted(symbol for symbol in symbols if not symbol.startswith(private_prefix))
+        print(f"{bundle.name}/{identifier} public symbols ({len(public)}):", *public, sep="\n", flush=True)
+        assert public == sorted(PIPE_EXPORTS | {anchor}), (archive, public)
+        for symbol in symbols:
+            name = symbol.removeprefix(private_prefix)
+            assert "_v1_" not in name or "hirsel_embed" not in name, (archive, symbol)
+            assert not ("hirsel_embed" in name and ("callback" in name or "thunk" in name)), (archive, symbol)
+
+    for header in abi_headers[1:]:
+        run("diff", "-u", abi_headers[0], header)
+    print(f"{bundle.name}: C ABI headers agree across macOS, simulator and device slices", flush=True)
 
 
 def sdk_path(sdk):
@@ -111,7 +163,9 @@ def main():
     artifacts = args.artifacts.resolve()
     with tempfile.TemporaryDirectory(prefix="hirsel-ios-link-") as root:
         scratch = Path(root)
-        check_plist(artifacts / "SimGate" / FRAMEWORK, scratch)
+        bundle = artifacts / "SimGate" / FRAMEWORK
+        check_plist(bundle, scratch)
+        check_archive(bundle, scratch)
         check_symbols(artifacts, scratch)
         check_duplicate(artifacts, scratch)
 

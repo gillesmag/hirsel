@@ -541,8 +541,12 @@ jobs:
           name: ios-simulator-gate-inputs
           path: ${{ runner.temp }}/ios-artifacts
       - name: Compare XCFramework and qualify SDK links
-        run: python3 tools/ci/ios_gate/link.py "$RUNNER_TEMP/ios-artifacts"
-      - name: Run the same hosted XCTest on macOS and iOS
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-results"
+          python3 tools/ci/ios_gate/link.py "$RUNNER_TEMP/ios-artifacts" 2>&1 |
+            tee "$RUNNER_TEMP/ios-results/apple-tools.log"
+      - name: Run hosted XCTest on macOS under ASan and TSan and on iOS Simulator
         if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         run: |
           command -v xcodegen || brew install xcodegen

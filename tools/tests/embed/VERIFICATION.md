@@ -7,32 +7,34 @@
 The [Mac workflow](../../../.github/workflows/mac-ci.yml) generates a Swift package,
 archives, headers and the symbol reference fixture. These are the qualification criteria.
 
-2. **Check the XCFramework against Apple's tool.** Run `xcodebuild -create-xcframework`
+1. **Check the XCFramework against Apple's tools.** Run `xcodebuild -create-xcframework`
    over the same three archives and headers. Compare its `Info.plist` with the driver's,
    field by field: for each library, `LibraryIdentifier`, `LibraryPath`, `HeadersPath`,
    `SupportedArchitectures`, `SupportedPlatform` and `SupportedPlatformVariant`. Apple's
-   tool is the independent oracle for the driver's assembly.
-3. **Check the symbol lists and two-library Swift link.** Link the EMB-6 symbol reference
+   tool is the independent oracle for the driver's assembly. Read the archive architecture
+   with `lipo`, the export member's build record with `vtool` and `otool`, and compare the
+   C ABI headers across the slices.
+2. **Check the symbol lists and two-library Swift link.** Probe 12 uses `nm -gU` to require
+   the eight EMB-4 operations and their product anchor as the complete unprefixed public
+   inventory. It also rejects obsolete ABI symbols and callback thunks. Link the EMB-6 symbol reference
    fixture against the iOS SDK for the device and the simulator. Also compile two generated
    Swift packages with equal binding projections in release mode (`-O`) and link both
    against both lazy archives in both link orders (`A, B` and `B, A`), asserting a
-   duplicate `hirsel_embed_v1_*` link error in both orders (EMB-1, EMB-5).
-4. **Prepare a simulator.** Run `xcrun simctl list runtimes`, pin the simulator runtime it
+   duplicate `hirsel_embed_v2_*` link error in both orders (EMB-1, EMB-5).
+3. **Prepare a simulator.** Run `xcrun simctl list runtimes`, pin the simulator runtime it
    found (never a version written blind), and create a disposable simulator. Add the TLS
    test CA to that simulator's trust store (`xcrun simctl keychain <udid> add-root-cert`).
-5. **Run the test.** Build a minimal SwiftUI host with an XCTest target that depends on the
+4. **Run the test.** Build a minimal SwiftUI host with an XCTest target that depends on the
    **generated package as SwiftPM resolves it**. Run it with `xcodebuild test` on the
-   simulator. The test checks:
+   simulator and on macOS with ASan and TSan in separate builds. The test checks:
    - the start path, including the anchor and the projection fingerprint: the SHA-256 of
      the shipped `projection.json` equals the generated `manifest_fp` and the projection
-     the linked library's `hirsel_embed_v1_manifest` gives;
+     the linked library's `hirsel_embed_v2_manifest` gives;
    - a Hirsel call's decoded result, a call of each entry kind, and a subscription with
      two changes;
    - a room with a state, a mixed-Part message-then-leave, a first-`Full` Part, and a
      leave, matching `sdk/client/room.ts` / `the SDK specification`;
-   - abandon, Swift cancellation before issue, held at the C registration boundary, after
-     issue, early outcome before C returns, and late cancellation handler safety;
-   - close from a host thread, from inside a callback, and racing external/deferred close;
+   - host close and the Frame Pipe cases named in the table below;
    - the EMB-7 TLS rows:
      - **on every executing host (simulator, macOS and signed device):** a `Trust.System`
        handshake to a public HTTPS host succeeds and an unanchored test CA gives
@@ -49,6 +51,34 @@ archives, headers and the symbol reference fixture. These are the qualification 
 
    The same XCTest runs on the macOS slice without a simulator (with the private-CA-under-
    `Trust.System` assertion scoped to whether the macOS host provisioned that CA).
+
+## Frame Pipe probes
+
+| Probe | Required result | Case |
+|---|---|---|
+| 1. Wait/register | A frame staged between the empty receive and wait wakes it immediately in 100,000 forced interleavings. | Pending |
+| 2. Stop with parked waiters | Stop drains promptly and all parked waiters return ended or stopped. | `testPipe02StopWithParkedWaiters` |
+| 3. Hangup against receive | The racing copy yields a whole frame or the terminal record. The next receive yields the terminal record. | `testPipe03HangupAgainstReceive` |
+| 4. Undersized receive | A short copy leaves the output and the queued bytes intact. An exact retry consumes the frame once. | `testPipe04UndersizedReceiveRetainsHead` |
+| 5. Stale handles | After restart every operation through the old generation or its session returns stopped. The new generation serves requests. | `testPipe05StaleHandlesAfterRestart` |
+| 6. Backpressure | A paused Place forces AGAIN within the declared charge. Releasing the Place makes send ready. | Pending |
+| 7. Slow host | With a staged frame and 16 KiB of small frames behind it, reads pause, the Place sees backpressure and accounting stays bounded. | Pending |
+| 8. Close causes | Peer Close 1008, 1012 and 1013 beat EOF. Dial refusal, Place failure and decoder error each preserve their cause and code. | Pending |
+| 9. Terminal progress | Hangup and stop deliver end readiness while the receive slot is full. | `testPipe09TerminalProgressAtCapacity` |
+| 10. Suspension | Suspend the process with a staged frame and parked waiter, then verify delivery and monotonic timeout behavior after resume. | Pending |
+| 11. Buffer lifetime | Caller-owned bytes remain readable after hangup and stop. | `testPipe11CopiedBufferOutlivesHangupAndStop` |
+| 12. Symbol inventory | Each archive has exactly the public v2 operations and anchor verified above. | `link.py` |
+| 13. Swift transport | Idle receives leave Swift cooperative workers available. Cancelling an awaiting task releases its reader. | Pending |
+
+The workflow publishes the Apple tool output, host OS and SDK builds, and
+XCTest results with counts and names in `ios-simulator-gate-test-results`.
+
+| Target | Qualification |
+|---|---|
+| macOS arm64 ASan and TSan | Awaiting the Frame Pipe qualification run |
+| iOS arm64 simulator | Awaiting the Frame Pipe qualification run |
+| iOS arm64 signed device | not run: no named signed device |
+
 ## Signed device qualification criteria
 
 **First law: confinement.** The test runs inside the signed app's own writable container,
