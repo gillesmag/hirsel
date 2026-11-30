@@ -834,8 +834,11 @@ class PerfProducerLaw(unittest.TestCase):
             producer = Producer(ticket, catalog.shard("awfy", "main")["rows"], root / "producer",
                                 host, "attempts/fixture", notify=lost_first_delivery)
             start, end = "2026-11-30T08:00:00Z", "2026-11-30T08:00:01Z"
+            identity = dict.fromkeys((*receipt.CANDIDATE_HASHES, "fixture_sha256"), "d" * 64)
+            identity.update(suite="awfy", mode="release", argv=["fixture", "Bounce"],
+                            flags=[], affinity=[2], marker="verified", stdout="verified")
             producer.sample("awfy/Bounce", "hirsel", {"engine": commit}, start, end, "bounce",
-                            {"instructions": 101, "cycles": 17, "wall": 0.05, "peak_rss": 4096})
+                            {"instructions": 101, "cycles": 17, "wall": 0.05, "peak_rss": 4096}, identity=identity)
             producer.sample("awfy/List", "hirsel", {"engine": commit}, start, end, "list",
                             reason="work oracle failed")
             with self.assertRaisesRegex(RuntimeError, "saved for replay"):
@@ -892,6 +895,52 @@ class PerfProducerLaw(unittest.TestCase):
                         size_suite(producer, out, out, lambda *args: {}, out, "a" * 64)
                     self.assertEqual([call.args[-1]["stripped_bytes"] for call in producer.sample.call_args_list],
                                      want)
+
+    def test_compile_ticket_runs_only_its_registered_actions(self):
+        from unittest.mock import patch
+
+        from perf_producer import utc
+        from perf_suites import acquire, check_affinity
+
+        class Producer:
+            failed = []
+
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp)
+            clang = kit / "probes/clang/bin/clang"
+            clang.parent.mkdir(parents=True)
+            clang.write_bytes(b"fixture")
+            (kit / "raw").mkdir()
+            locked = {"suite": "compile", "commit": "a" * 40, "peers": {}, "files": {},
+                      "clang": build.sha256(clang), "tools": {}, "release": {}}
+            for shard, cpus, owner, order in (
+                ("main", {2}, "boat-vm", ["langarena", "sdk", "dev"]),
+                ("registry", {2, 4, 6, 8}, "bazelbox-03", ["registry"]),
+            ):
+                with self.subTest(shard=shard):
+                    observed = []
+                    ticket = {"suite": "compile", "shard": shard}
+                    producer = Producer()
+                    producer.ticket = ticket
+                    host = {"id": owner}
+                    request = {"ticket": ticket, "host": host, "measurement_cpu": 2, "affinity": sorted(cpus),
+                               "reserved_cpus": sorted(cpus), "calibration": utc()}
+                    with (patch("perf_suites.os.sched_getaffinity", return_value=cpus),
+                          patch("perf_suites.sibling_cpus", return_value=[]),
+                          patch("perf_suites.board_host.facts", return_value={}),
+                          patch("perf_suites.measure_compile", side_effect=lambda *_: observed.append("langarena")),
+                          patch("perf_suites.sdk_suite", side_effect=lambda *_: observed.append("sdk")),
+                          patch("perf_suites.dev_suite", side_effect=lambda *_: observed.append("dev")),
+                          patch("perf_suites.registry_suite", side_effect=lambda *_: observed.append("registry"))):
+                        cpu = check_affinity(request, kit / "raw")
+                        acquire(Namespace(kit=kit, out=kit, pmu="instructions:u"), producer, cpu, locked, {})
+                        self.assertEqual(observed, order)
+                        with self.assertRaisesRegex(ValueError, "measurement CPUs"):
+                            other = {"suite": "compile", "shard": "registry" if shard == "main" else "main"}
+                            check_affinity(request | {"ticket": other}, kit / "raw")
+                        if shard == "registry":
+                            with self.assertRaisesRegex(ValueError, "Kiln reservation"):
+                                check_affinity(request | {"host": {"id": "boat-vm"}}, kit / "raw")
 
     def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
         from perf_language import structures_metrics

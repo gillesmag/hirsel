@@ -521,5 +521,29 @@ class PerfCompileLaw(unittest.TestCase):
                                     work | {"compiled_parts": 0, "release_std_lowered": 1, "rebuilt": False}, result)
 
 
+class PackedSdkCompileLaw(unittest.TestCase):
+    def test_sdk_compile_requires_fresh_parts_matching_identity_and_edited_consumer(self):
+        from perf_sdk import qualify
+
+        good_work = {"rebuilt": True, "compiled_parts": 2, "release_std_lowered": 0}
+        counters = {"status": "ok", "instructions": 177, "cycles": 198, "seconds": "0.0015", "max_rss_kib": "6",
+                    "pmu_times_ns": {event: [[17, 17]] for event in ("instructions:u", "cycles:u")}}
+        manifest = b'{"launch":{"revision":[2]}}\n'
+        result = {"returncode": 0, "stdout": "CHECKSUM 9007199254740994\n"}
+        self.assertEqual(qualify("edit", counters, good_work, manifest, manifest, result), {
+            "instructions": 177, "cycles": 198, "wall": 0.0015, "peak_rss": 6144,
+            "compiled_parts": 2, "relinks": 1})
+        cases = [
+            (good_work | {"compiled_parts": 0}, manifest, result, "compiled parts"),
+            (good_work | {"release_std_lowered": 1}, manifest, result, "compiled parts"),
+            (good_work, b'{"launch":{"revision":[1]}}\n', result, "SDK identity"),
+            (good_work, manifest, {"returncode": 0, "stdout": "CHECKSUM 9007199254740993\n"}, "consumer checksum"),
+            (good_work, manifest, result | {"returncode": 1}, "consumer checksum"),
+        ]
+        for work, emitted, consumer, error in cases:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                qualify("edit", counters, work, emitted, manifest, consumer)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,25 +40,7 @@ def install_client(root, node, tool_tarballs, work, consumer, *, env=None, stdou
     return node_env, install, npm_env
 
 
-def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None, store=None,
-            test_publisher=False):
-    fixture = root / 'sdk/client/tests/packed_consumer.hirsel'
-    node = node_dist / 'bin/node'
-    consumer = work / 'consumer'
-    consumer.mkdir()
-    (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
-    node_env, install, npm_env = install_client(root, node, tool_tarballs, work, consumer, env=env,
-                                               test_publisher=test_publisher)
-
-    installed = consumer / 'node_modules/@hirsel/client'
-    exports = json.loads((installed / 'package.json').read_text())['exports']
-    # TypeScript can fall back to a declaration beside the JavaScript when
-    # the explicit `types` target is missing. Check that advertised path too.
-    for subpath in ('.', './live', './memory', './signals', './frame', './step', './durable/node', './durable/browser'):
-        declaration = exports[subpath]['types']
-        if not declaration.startswith('./') or not (installed / declaration).is_file():
-            raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
-
+def stage_place(root, work, fixture):
     # A source package under this library root has the same launch metadata
     # access as the installed runner when the CLI asks the Place to describe itself.
     libraries = work / 'lib'
@@ -79,14 +61,11 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["store", "runner", "client"])\n')
     shutil.copyfile(fixture, app / 'main.hirsel')
     shutil.copyfile(fixture.with_suffix('.hcfg'), app / 'hirsel.hcfg')
-    executable = work / 'fixture'
-    subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
-                    '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
-                    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
-                    '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
-    subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
-                   cwd=work, env=env, check=True)
-    dist = installed / 'dist'
+    return app, libraries
+
+
+def verify_client(consumer):
+    dist = consumer / 'node_modules/@hirsel/client' / 'dist'
     expected = {p.relative_to(dist): p.read_bytes() for p in dist.rglob('*')
                 if p.is_file() and p.name.endswith(('.js', '.d.ts'))
                 and p.name not in ('node.js', 'node.d.ts')}
@@ -96,6 +75,36 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
         changed = sorted(str(p) for p in expected.keys() | actual.keys()
                          if expected.get(p) != actual.get(p))
         raise ValueError(f'Emitted browser client is stale. Run npm run build:browser in sdk/client. {changed}')
+
+
+def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None, store=None,
+            test_publisher=False):
+    fixture = root / 'sdk/client/tests/packed_consumer.hirsel'
+    node = node_dist / 'bin/node'
+    consumer = work / 'consumer'
+    consumer.mkdir()
+    (consumer / 'package.json').write_text('{"private":true,"type":"module"}\n')
+    node_env, install, npm_env = install_client(root, node, tool_tarballs, work, consumer, env=env,
+                                               test_publisher=test_publisher)
+
+    installed = consumer / 'node_modules/@hirsel/client'
+    exports = json.loads((installed / 'package.json').read_text())['exports']
+    # TypeScript can fall back to a declaration beside the JavaScript when
+    # the explicit `types` target is missing. Check that advertised path too.
+    for subpath in ('.', './live', './memory', './signals', './frame', './step', './durable/node', './durable/browser'):
+        declaration = exports[subpath]['types']
+        if not declaration.startswith('./') or not (installed / declaration).is_file():
+            raise ValueError(f'@hirsel/client export {subpath!r} has a missing types target: {declaration}')
+
+    app, libraries = stage_place(root, work, fixture)
+    executable = work / 'fixture'
+    subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
+                    '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
+                    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
+                    '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
+    subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
+                   cwd=work, env=env, check=True)
+    verify_client(consumer)
     (consumer / 'payload.bin').write_bytes(subprocess.check_output([executable], cwd=work, env=env))
     shutil.copyfile(fixture.with_suffix('.ts'), consumer / 'consumer.ts')
     example = 'subscription-cache.ts'

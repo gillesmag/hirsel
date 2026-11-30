@@ -21,6 +21,7 @@ from perf_language import (
 )
 from perf_producer import Producer, digest, utc
 from perf_registry import registry_closure, registry_suite
+from perf_sdk import catalog as sdk_catalog, sdk_suite, stage as stage_sdk
 import receipt
 
 ROOT = build.ROOT
@@ -34,14 +35,33 @@ TOOLS = {"awfy": ("cmake", "clang", "clang++", "ld", "rustc", "strip"),
 def catalog():
     from perf_canary_feed import catalog as canary_catalog, specs
 
-    return language_catalog() | {"compile": compile_catalog() | dev_catalog(), "canary": canary_catalog(specs())}
+    return language_catalog() | {"compile": compile_catalog() | dev_catalog() | sdk_catalog(),
+                                 "canary": canary_catalog(specs())}
+
+
+COMPILE_SHARDS = {"main": 1, "registry": 4}
+
+
+def compile_width(shard):
+    if shard not in COMPILE_SHARDS:
+        raise ValueError(f"unknown Compile shard: {shard}")
+    return COMPILE_SHARDS[shard]
+
+
+def shard_rows(suite, shard):
+    rows = catalog()[suite]
+    if suite != "compile":
+        return rows
+    compile_width(shard)
+    return {name: spec for name, spec in rows.items()
+            if name.startswith("compile/registry/") == (shard == "registry")}
 
 
 def registration(hosts, assignments):
     suites = {}
     for suite, config in assignments.items():
         suites[suite] = {"owner": config["owner"],
-                         "shards": {shard: {"kind": "perf", "hosts": classes, "rows": catalog()[suite]}
+                         "shards": {shard: {"kind": "perf", "hosts": classes, "rows": shard_rows(suite, shard)}
                                     for shard, classes in config["shards"].items()}}
     return {"hosts": hosts, "suites": suites}
 
@@ -79,17 +99,20 @@ def tool_hashes(required, lock):
     return selected
 
 
-def compile_sources():
-    roots = ["core/langarena", *(f"core/programs/{name}" for name in registry_closure(ROOT))]
-    names = git(ROOT, "ls-files", "--", "core/programs/hirsel.hcfg", *roots).splitlines()
+def compile_sources(shard):
+    if shard == "registry":
+        roots = ["core/programs/hirsel.hcfg", *(f"core/programs/{name}" for name in registry_closure(ROOT))]
+    else:
+        roots = ["core/langarena"]
+    names = git(ROOT, "ls-files", "--", *roots).splitlines()
     return {name: build.sha256(ROOT / name) for name in names}
 
 
 def stage_compile_assets(args, kit, track):
-    if args.toolchain is None or args.probe_bundle is None:
-        raise ValueError("compile needs the shared shipping toolchain and SDK/dev/Clang probe inputs")
-    shutil.copytree(args.toolchain, kit / "toolchain")
-    for name in ("clang", "packed-sdk", "dev-tools", "native-tools", "node", "wait-rss.so"):
+    if args.probe_bundle is None or args.sdk_node_dist is None or args.sdk_tarballs is None:
+        raise ValueError("Compile main needs the shared dev/Clang inputs and the pinned SDK Node distribution and archives")
+    sdk = stage_sdk(kit, args.sdk_node_dist, args.sdk_tarballs, args.tool_lock)
+    for name in ("clang", "dev-tools", "native-tools", "wait-rss.so"):
         source, destination = args.probe_bundle / name, kit / "probes" / name
         if source.is_dir():
             shutil.copytree(source, destination)
@@ -107,7 +130,7 @@ def stage_compile_assets(args, kit, track):
                 shutil.copy2(source, path)
     engine = build.llvm_path() / "engine"
     shutil.copytree(engine, kit / "engine")
-    for root in (kit / "toolchain", kit / "probes", kit / "compile/packages", kit / "engine"):
+    for root in (sdk, kit / "probes", kit / "compile/packages", kit / "engine"):
         track.update({str(path.relative_to(kit)): build.sha256(path) for path in root.rglob("*") if path.is_file()})
     for name in ("pinned-compiler", "pinned-runtime.a"):
         path = kit / "compile" / name
@@ -115,17 +138,19 @@ def stage_compile_assets(args, kit, track):
 
 
 def prepare(args):
+    registry = args.suite == "compile" and args.shard == "registry"
+    build_peers = () if registry else PEERS[args.suite]
     commit = git(ROOT, "rev-parse", "HEAD")
     source_check(ROOT, commit)
-    for name in PEERS[args.suite]:
+    for name in build_peers:
         source_check(Path(args.sources[name]), PINS[name])
-    tools = tool_hashes(TOOLS[args.suite], args.tool_lock)
+    tools = {} if registry else tool_hashes(TOOLS[args.suite], args.tool_lock)
     artifacts = receipt.read(args.artifacts)
     shipping = receipt.release_tools(artifacts)
     env = build.capped_env(args.kit, "2G", str(args.jobs))
     kit = args.kit
     kit.mkdir()
-    checkout = {name: Path(args.sources[name]) for name in PEERS[args.suite]}
+    checkout = {name: Path(args.sources[name]) for name in build_peers}
     if args.suite in ("awfy", "langarena"):
         goose_build = kit / "goose-build"
         run(["cmake", "-S", checkout["goose"], "-B", goose_build, "-DCMAKE_BUILD_TYPE=Release",
@@ -175,8 +200,15 @@ def prepare(args):
         structures.prepare(kit / "structures", args.artifacts)
         track.update({f"structures/{name}": build.sha256(kit / "structures" / name)
                       for name in structures.ARMS.values()})
+    elif registry:
+        if args.toolchain is None:
+            raise ValueError("Compile registry needs the shared shipping toolchain")
+        toolchain = kit / "toolchain"
+        shutil.copytree(args.toolchain, toolchain)
+        track.update({str(path.relative_to(kit)): build.sha256(path) for path in toolchain.rglob("*") if path.is_file()})
+        sources = compile_sources(args.shard)
     else:
-        sources = compile_sources()
+        sources = compile_sources(args.shard)
         path = kit / "run.js"
         shutil.copyfile(checkout["langarena"] / "run.js", path)
         prepare_fixture(kit / "compile", artifacts, path, args.packages)
@@ -185,12 +217,11 @@ def prepare(args):
             "compile/clbg.hirsel", "compile/helper.hirsel", "compile/suite.hirsel", "compile/rust/.cargo/config.toml",
         )})
         stage_compile_assets(args, kit, track)
-    clang = build.llvm_path() / "bin/clang"
-    clang_hash = build.sha256(clang)
-    if clang_hash != args.tool_lock["hirsel_clang"]:
+    clang_hash = None if registry else build.sha256(build.llvm_path() / "bin/clang")
+    if not registry and clang_hash != args.tool_lock["hirsel_clang"]:
         raise ValueError("release Clang differs from the approved tools lock")
-    evidence(kit / "kit.json", dict(suite=args.suite, commit=commit, checkout=str(ROOT), files=track,
-        peers={name: PINS[name] for name in PEERS[args.suite]}, release=shipping, tools=tools, identities=identities,
+    evidence(kit / "kit.json", dict(suite=args.suite, shard=args.shard, commit=commit, checkout=str(ROOT), files=track,
+        peers={name: PINS[name] for name in build_peers}, release=shipping, tools=tools, identities=identities,
         sources=sources, kit_root=str(kit), clang=clang_hash))
 
 
@@ -199,9 +230,13 @@ def locked_kit(kit, ticket):
     suite = ticket["suite"]
     if locked["commit"] != ticket["commit"] or locked["suite"] != suite:
         raise ValueError("prepared kit does not match the attempt")
-    if locked["peers"] != {name: PINS[name] for name in PEERS[suite]}:
+    compile_shard = ticket["shard"] if suite == "compile" else None
+    if compile_shard is not None and locked.get("shard") != compile_shard:
+        raise ValueError("prepared kit does not match the Compile shard")
+    peers = () if compile_shard == "registry" else PEERS[suite]
+    if locked["peers"] != {name: PINS[name] for name in peers}:
         raise ValueError("prepared kit has wrong peer pins")
-    if suite == "compile":
+    if compile_shard == "main":
         tool_hashes(TOOLS[suite], locked["tools"])
     for directory, files in ((kit, locked["files"]), (ROOT, locked["sources"])):
         for name, expected in files.items():
@@ -245,8 +280,13 @@ def check_affinity(request, raw):
     assigned, reserved = set(request["affinity"]), set(request["reserved_cpus"])
     if cpu not in assigned or os.sched_getaffinity(0) != assigned:
         raise ValueError("worker affinity differs from its measurement lease")
-    if request["ticket"]["suite"] != "compile" and assigned != {cpu}:
-        raise ValueError("runtime and Structures acquisitions require one measurement CPU")
+    ticket = request["ticket"]
+    width = compile_width(ticket["shard"]) if ticket["suite"] == "compile" else 1
+    if len(assigned) != width:
+        raise ValueError(f"{ticket['suite']}/{ticket['shard']} requires {width} measurement CPUs")
+    if ticket["suite"] == "compile" and ticket["shard"] == "registry":
+        if request["host"]["id"] not in ("bazelbox-03", "bazelbox-04"):
+            raise ValueError("Compile registry requires the four-core Kiln reservation")
     siblings = sibling_cpus(assigned)
     if assigned | set(siblings) != reserved:
         raise ValueError("worker reservation differs from guest-visible SMT topology")
@@ -283,24 +323,26 @@ def acquire(args, producer, cpu, locked, dispatched):
     elif suite == "structures":
         structures_suite(producer, kit / "structures", raw, provenance, cpu, args.perf)
     else:
+        shard = producer.ticket["shard"]
+        if len(os.sched_getaffinity(0)) != compile_width(shard):
+            raise ValueError(f"wrong measurement CPU count for Compile shard {shard}")
+        if shard == "registry":
+            registry_suite(producer, raw, provenance, kit / "toolchain")
+            return
         clang = kit / "probes/clang/bin/clang"
         if build.sha256(clang) != locked["clang"]:
             raise ValueError("release Clang differs from the build lock")
-        reserved = os.sched_getaffinity(0)
         actions = (
-            ("langarena", {cpu}, lambda: measure_compile(producer, kit, raw, provenance, locked, clang)),
-            ("registry", reserved, lambda: registry_suite(producer, raw, provenance, kit / "toolchain")),
-            ("dev-sdk", {cpu}, lambda: dev_suite(producer, raw, provenance, kit / "probes", cpu, args.pmu)),
+            ("langarena", lambda: measure_compile(producer, kit, raw, provenance, locked, clang)),
+            ("sdk", lambda: sdk_suite(producer, kit, raw, provenance, clang)),
+            ("dev", lambda: dev_suite(producer, raw, provenance, kit / "probes", cpu, args.pmu)),
         )
-        for name, affinity, action in actions:
+        for name, action in actions:
             try:
-                os.sched_setaffinity(0, affinity)
                 action()
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 (raw / f"{name}-refusal.txt").write_text(str(error) + "\n")
                 producer.failed.append(f"{name}: {error}")
-            finally:
-                os.sched_setaffinity(0, reserved)
 
 
 def measure_compile(producer, kit, raw, provenance, locked, clang):
@@ -371,10 +413,10 @@ def measure(request):
     raw.mkdir(parents=True, exist_ok=True)
     # Receiver evidence paths are relative to the controller artifact root.
     evidence_ref = kit_path(request["evidence_dir"]).as_posix()
-    producer = Producer(ticket, catalog()[suite], out / "events", host, evidence_ref,
-                        emit=os.environ["HIRSEL_PERF_EMIT"])
+    producer = Producer(ticket, {}, out / "events", host, evidence_ref, emit=os.environ["HIRSEL_PERF_EMIT"])
     reason = None
     try:
+        producer.catalog = shard_rows(suite, ticket["shard"])
         if request["sha"] != ticket["commit"]:
             raise ValueError("scheduler selection differs from the claim")
         kit, dispatched, checkout = prepared_kit(request)
@@ -400,11 +442,14 @@ def main():
     catalog_command.add_argument("--assignments", type=receipt.read)
     prep = commands.add_parser("prepare")
     prep.add_argument("suite", choices=PEERS)
+    prep.add_argument("--shard", choices=COMPILE_SHARDS)
     prep.add_argument("--artifacts", type=Path, required=True)
     prep.add_argument("--sources", type=receipt.read, required=True)
     prep.add_argument("--packages", type=Path)
     prep.add_argument("--toolchain", type=Path)
     prep.add_argument("--probe-bundle", type=Path)
+    prep.add_argument("--sdk-node-dist", type=Path)
+    prep.add_argument("--sdk-tarballs", type=Path, nargs=3)
     prep.add_argument("--jobs", type=int, default=2)
     prep.add_argument("--kit", type=lambda path: Path(path).resolve(), required=True)
     prep.add_argument("--tool-lock", type=lambda path: receipt.read(Path(path)), required=True)
@@ -417,6 +462,8 @@ def main():
         document = registration(args.hosts, args.assignments) if args.hosts else catalog()
         print(json.dumps(document, sort_keys=True))
     elif args.command == "prepare":
+        if (args.suite == "compile") != (args.shard is not None):
+            parser.error("prepare requires --shard only for Compile")
         prepare(args)
     else:
         return measure(args.request)
