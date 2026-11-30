@@ -79,9 +79,9 @@ fn idle_net(take seed: (Sender[()], Served[NetOp])) waits {
     }
 }
 
-fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, future: Option[
-    u64]) -> triggers.Id waits {
-    let mut db = result.unwrap(store.open(tasks, dir, time, random, disk_options()))
+fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, future: Option[u64],
+    take opening: store.Opening) -> triggers.Id waits {
+    let mut db = result.unwrap(store.open(tasks, dir, time, random, take opening))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
     let _ = result.unwrap(ping_schema(mut declaration))
     let _ = result.unwrap(store.seal(mut db, take declaration))
@@ -147,7 +147,7 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
         1000u64
     }
     let future = 2000u64
-    let id = idle_triggers(dir, virtual_time, random, tasks, due, Some(future))
+    let id = idle_triggers(dir, virtual_time, random, tasks, due, Some(future), disk_options())
     let (network, provider) = provide.net(bytes 4096u64)
     let (accepts, observed_accepts): (Sender[()], Receiver[()]) = channel.new(2u64)
     let serving_net = task.spawn(tasks, bytes 16384u64, (take accepts, take provider), idle_net)
@@ -239,6 +239,56 @@ fn test_idle_keeps_runs(parent: Dir, clock: Clock, random: Random, tasks: Tasks)
     idle_trigger_case(parent, clock, random, tasks, false)
     idle_trigger_case(parent, clock, random, tasks, true)
     Ok(())
+}
+
+fn small_granted_entry(_grant: IdleGrant, _author: runner.Caller, take value: u64) -> Result[u64,
+    Capacity] {
+    Ok(value)
+}
+
+fn large_attempt_place(mut r: runner.Registry[IdleGrant, Hd]) -> Result[(), runner.RegisterError] {
+    runner.use_trigger_tables(mut r, ping_tables)
+    runner.granted(mut r, code.describe(idle_body), 6291456u64, runner.DEFAULT_STEPS)?
+    // A later, smaller entry must not replace the head's largest attempt allowance.
+    runner.granted(mut r, code.describe(small_granted_entry), 65536u64, runner.DEFAULT_STEPS)
+}
+
+@test
+fn test_granted_trigger_head_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    // A small Store leaves no spare recovery reservation to mask a missing head term.
+    let mut opening = disk_options()
+    opening.settings.limits = Some(store.small_place_limits())
+    let id = idle_triggers(dir, clock, random, tasks, host.wall_ms(clock), None, take opening)
+    let (starts, _started): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let mut settings = idle_settings(dir, clock, random, tasks, net, take starts)
+    settings.place = code.describe(large_attempt_place)
+    settings.n_place = 65536u64
+    settings.publisher_bytes = Some(65536u64)
+    settings.sizes.limits = Some(store.small_place_limits())
+    settings.sizes.checkpoint_bytes = Some(65536u64)
+    settings.sizes.group_bytes = Some(65536u64)
+    let (running, _stop, _phases, _status) = start_managed(tasks, take settings, false)
+    if let Ok(Ok(Stopped(None))) = task.join(take running) {} else {
+        fail("granted budget: place did not stop cleanly after the attempt")
+    }
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
+    let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
+    let ended = result.unwrap(triggers.outcome(result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db), tables, id))
+    result.unwrap(store.close(take db))
+    result.unwrap(std.dir.remove_all(parent, name))
+    match ended {
+        Some(Returned(raw)) => {
+            want(result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
+                "granted budget: expected a return from attempt one")
+            Ok(())
+        },
+        Some(OutOfBytes(..)) => fail("granted budget: the 6 MiB attempt ended OutOfBytes"),
+        _ => fail("granted budget: the first attempt did not return"),
+    }
 }
 
 @test

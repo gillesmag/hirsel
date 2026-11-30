@@ -15,9 +15,8 @@ const OPERATE_OWN_BYTES: u64 = 262144
 // working set is the store term; an entry's body runs within head_entry.
 const HEAD_STATE_BYTES: u64 = 262144
 
-// A place with an `attempt` mint launches each granted trigger attempt from the head's
-// bytes, and no declared limit bounds how many run at once, so such a head keeps at
-// least this much of its own, the figure every head had before it was derived.
+// An attempt mint allows overlapping granted triggers, so leave at least this much
+// room in the head for small attempts without promising that every overlap fits.
 const HEAD_ATTEMPT_FLOOR: u64 = 2097152
 
 // The serving task's own state beside its tasks and channels: the ServePlace fields, the
@@ -64,20 +63,24 @@ fn charged_task(n: u64) -> u64 {
 // forwarder, the park and sync relays at 64 KiB and the claim timer at 4 KiB, with their
 // forwarding inbox of 65 inputs), its pause and wall alarms (4 KiB each), its state, and
 // the largest entry it runs with that entry's call reserve (store.call_reserves: n and
-// one block charge).
-fn head_own_bytes(head_entry: u64, attempting: bool) -> Result[u64, Capacity] {
+// one block charge). An attempt watcher can run alongside that entry.
+fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
     let relays = add_place_bytes(3u64 * charged_task(65536u64), charged_task(4096u64))?
     let inbox = option.unwrap(charge.channel(bytes[HeadInput], 65u64))
     let wakes = add_place_bytes(relays, inbox)?
     let timers = 2u64 * charged_task(4096u64)
     let fixed = add_place_bytes(add_place_bytes(wakes, timers)?, HEAD_STATE_BYTES)?
-    let entry = add_place_bytes(head_entry, option.unwrap(charge.block(bytes[()], 0u64)))?
-    let own = add_place_bytes(fixed, entry)?
-    Ok(if attempting {
-        order.max(own, HEAD_ATTEMPT_FLOOR)
-    } else {
-        own
-    })
+    let entry = add_place_bytes(rooms.head_entry, option.unwrap(charge.block(bytes[()], 0u64)))?
+    let mut own = add_place_bytes(fixed, entry)?
+    if attempting {
+        if let Some(n) = rooms.head_granted {
+            let watcher = add_place_bytes(n, GRANTED_WATCH_BYTES)?
+            own = add_place_bytes(own, add_place_bytes(watcher, option.unwrap(charge.task(
+                bytes[Outcome], 0u64)))?)?
+        }
+        own = order.max(own, HEAD_ATTEMPT_FLOOR)
+    }
+    Ok(own)
 }
 
 fn head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_publisher: u64,
@@ -86,8 +89,8 @@ fn head_bytes[G: send, H: shareable + inert + send, S: send](n_place: u64, n_pub
         Some(g) => !none(g.attempt),
         None => false,
     }
-    place_head_bytes(n_place, n_publisher, place_grant_bytes(grants)?, head_own_bytes(
-        rooms.head_entry, attempting)?)
+    place_head_bytes(n_place, n_publisher, place_grant_bytes(grants)?, head_own_bytes(rooms,
+        attempting)?)
 }
 
 // The publisher registers its own copy of the place, under `bytes n_place`, beside

@@ -750,8 +750,8 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
             if let Some(take report) = take notice {
                 let watched = WatchedJob(job: take j, run: adapt_granted, report: take report,
                     tasks: tasks, allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, 4096u64), take watched,
-                    watch_granted) ?=> |(cap, _)| cap)
+                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
+                    take watched, watch_granted) ?=> |(cap, _)| cap)
             }
             Ok(task.try_spawn(tasks, bytes n, take j, adapt_granted) ?=> |(cap, _)| cap)
         })

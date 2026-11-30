@@ -162,13 +162,15 @@ type RoomPlan: send {
     // The largest n of a transact or fenced entry: the head runs those bodies, and
     // retains n for a call's reserve, within its own bytes (head_own_bytes).
     head_entry: u64,
+    // The largest granted n, used by the head only when it has an attempt mint.
+    head_granted: Option[u64],
     session_hooks: bool,
 }
 
 fn no_rooms() -> RoomPlan {
     RoomPlan(owner_bytes: 0u64, relay_bytes: 0u64, live_limit: 0u64, min_frame: 0u64, message: 0u64,
         roster: 0u64, per_sub: 0u64, decode: 0u64, hooks: None, head_entry: 0u64,
-        session_hooks: false)
+        head_granted: None, session_hooks: false)
 }
 
 // The room sizes a registry's entries fold to; `close_rooms` finishes them for a WireConfig.
@@ -195,6 +197,13 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
             },
             Fenced(n, _, _) => {
                 plan.head_entry = order.max(plan.head_entry, n)
+            },
+            Granted(_) => {
+                let n = row.binding.room
+                plan.head_granted = Some(match plan.head_granted {
+                    Some(held) => order.max(held, n),
+                    None => n,
+                })
             },
             _ => (),
         }

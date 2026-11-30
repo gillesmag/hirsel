@@ -304,7 +304,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             requested: 0xffffffffffffffffu64, available: n_place)))))
     }
     let attempting = !none(policy.attempt)
-    let own = head_own_bytes(fold_rooms(activation).head_entry, attempting) ?=> |c| PlaceStart(
+    let own = head_own_bytes(fold_rooms(activation), attempting) ?=> |c| PlaceStart(
         hosting_shortage(c))
     let grant = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
     let persistent = persistent_backing(backing)

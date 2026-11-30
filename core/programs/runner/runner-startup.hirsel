@@ -316,8 +316,8 @@ fn installed_grant_slot[G: send, H: shareable + inert + send](handle: u64, ordin
             if let Some(take report) = take notice {
                 let watched = WatchedJob(job: take work, run: run_installed_job,
                     report: take report, tasks, allowance: n)
-                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, 4096u64), take watched,
-                    watch_granted) ?=> |(cap, _)| cap)
+                return Ok(task.try_spawn(tasks, bytes int.saturating_add(n, GRANTED_WATCH_BYTES),
+                    take watched, watch_granted) ?=> |(cap, _)| cap)
             }
             Ok(task.try_spawn(tasks, bytes n, take work, run_installed_job) ?=> |(cap, _)| cap)
         })

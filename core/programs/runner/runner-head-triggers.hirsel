@@ -336,6 +336,8 @@ type WireGrantReport: send {
     deadline: u64
 }
 
+const GRANTED_WATCH_BYTES: u64 = 4096u64
+
 type JobReport: send = Triggered(TriggerNotice) | WireGrant(WireGrantReport)
 
 type WatchedJob[J: send]: send {
