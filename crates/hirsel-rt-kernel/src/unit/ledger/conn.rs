@@ -53,7 +53,7 @@ impl Outgoing {
 }
 
 struct Slow {
-    waiters: VecDeque<Waiter>,
+    waiters: Option<Box<VecDeque<Waiter>>>,
     clients: u64,
     cleaned: bool,
     close_sent: bool,
@@ -63,11 +63,12 @@ struct Slow {
 /// The owner's side, touched only by the owner.
 pub struct Side {
     pub taken: TakenQueue,
-    /// Items that have come into the owner, and of those, received or cleaned.
+    /// Reached reservations that have not yet been released; bounded by capacity.
+    pub(crate) occupied: u32,
+    #[cfg(feature = "unit-check")]
     pub(crate) intaken: u64,
-    freed: u64,
     /// Items accepted before the seal that have not come in yet.
-    pub(crate) seal_due: u64,
+    pub(crate) seal_due: u32,
     pub closed: bool,
     pub seal_taken: bool,
     sealed: bool,
@@ -76,10 +77,11 @@ pub struct Side {
 
 type ArrivalSlot = UnsafeCell<MaybeUninit<Arrival>>;
 
-#[repr(C, align(64))]
+#[repr(C)]
 struct Hot {
     word: AtomicU64,
     first: ArrivalSlot,
+    flat: UnsafeCell<MaybeUninit<[u8; 8]>>,
 }
 
 #[cfg(all(not(feature = "unit-check"), target_arch = "x86_64"))]
@@ -109,7 +111,6 @@ struct ExtraSlots {
 
 pub struct ConnCore {
     hot: Hot,
-    first_flat: UnsafeCell<MaybeUninit<[u8; 8]>>,
     extra: Option<Box<ExtraSlots>>,
     pub stride: usize,
     room: Room,
@@ -137,7 +138,7 @@ impl ConnCore {
     /// The room `b`: an item whose charge exceeds it fails `Bounds`, which
     /// writes no frame, so a replay recomputes it.
     pub fn room(&self) -> u64 {
-        self.room.bytes
+        self.room.bytes()
     }
 
     pub fn rows(&self) -> &[[u64; 4]] {
@@ -195,7 +196,7 @@ impl ConnCore {
                 .cast::<u8>()
                 .wrapping_add(i as usize * self.stride)
         } else {
-            self.first_flat.get().cast()
+            self.hot.flat.get().cast()
         }
     }
 
@@ -228,7 +229,7 @@ impl ConnCore {
     }
     #[cfg(feature = "unit-check")]
     pub(crate) fn room_limit(&self) -> u64 {
-        self.room.bytes
+        self.room.bytes()
     }
     /// A refund to the room: to its word until the clean, then to the
     /// record that admitted the connection.
@@ -313,7 +314,7 @@ impl Inbox {
                 unsafe { *extra.spare.get() = room };
             }
         }
-        side.freed += 1;
+        side.occupied -= 1;
         let w = c.release_item(slot, bytes);
         if w & WAITERS != 0 {
             UnitCtx::serve(c, &mut c.slow.lock().unwrap());
@@ -401,7 +402,7 @@ impl UnitCtx {
         stride: usize,
         owners: &[[u64; 4]],
     ) -> Result<(Inbox, Client), Cap> {
-        assert!(cap > 0 && cap <= MAX_CAP && b <= MAX_ROOM);
+        let room = Room::new(cap, b);
         let h = 64 + cap * elem;
         // SAFETY: the assembled connection retains the admitted charge until teardown.
         let payer = unsafe { self.funding().unit_charge(h + b) }
@@ -433,7 +434,7 @@ impl UnitCtx {
         owners: &[[u64; 4]],
         admitting: Option<Payer>,
     ) -> (Inbox, Client) {
-        assert!(cap > 0 && cap <= MAX_CAP && b <= MAX_ROOM);
+        let room = Room::new(cap, b);
         let h = 64 + cap * elem;
         let k = self.next_conn;
         self.next_conn += 1;
@@ -445,8 +446,8 @@ impl UnitCtx {
             hot: Hot {
                 word: AtomicU64::new(0),
                 first: UnsafeCell::new(MaybeUninit::uninit()),
+                flat: UnsafeCell::new(MaybeUninit::uninit()),
             },
-            first_flat: UnsafeCell::new(MaybeUninit::uninit()),
             extra: (cap != 1 || stride > 8 || !owners.is_empty()).then(|| {
                 let bytes = (cap as usize)
                     .checked_mul(stride)
@@ -481,16 +482,13 @@ impl UnitCtx {
                 })
             }),
             stride,
-            room: Room {
-                slots: cap,
-                bytes: b,
-            },
+            room,
             h,
             owner,
             admitting,
             room_open: Cell::new(true),
             slow: Mutex::new(Slow {
-                waiters: VecDeque::new(),
+                waiters: None,
                 clients: 1,
                 cleaned: false,
                 close_sent: false,
@@ -498,8 +496,9 @@ impl UnitCtx {
             }),
             side: UnsafeCell::new(Side {
                 taken: TakenQueue::default(),
+                occupied: 0,
+                #[cfg(feature = "unit-check")]
                 intaken: 0,
-                freed: 0,
                 seal_due: 0,
                 closed: false,
                 seal_taken: false,
@@ -560,7 +559,7 @@ impl UnitCtx {
     pub fn send(&mut self, to: &Client, mut v: Value, blocking: bool) -> Sent {
         let c = &*to.0;
         let bytes = v.bytes();
-        if bytes > c.room.bytes {
+        if bytes > c.room.bytes() {
             self.drop_value(v);
             return Sent::Bounds;
         }
@@ -584,7 +583,7 @@ impl UnitCtx {
         blocking: bool,
         unit: impl FnOnce() -> &'a mut UnitCtx,
     ) -> Sent {
-        if bytes > c.room.bytes {
+        if bytes > c.room.bytes() {
             return Sent::Bounds;
         }
         let item = Outgoing::Cross(source);
@@ -643,14 +642,16 @@ impl UnitCtx {
             }
             let id = self.next_send;
             self.next_send += 1;
-            s.waiters.push_back(Waiter {
-                id,
-                sender: self.port.clone(),
-                item,
-                bytes,
-                #[cfg(feature = "unit-check")]
-                label: format!("{}.W{id}", self.label),
-            });
+            s.waiters
+                .get_or_insert_with(Box::default)
+                .push_back(Waiter {
+                    id,
+                    sender: self.port.clone(),
+                    item,
+                    bytes,
+                    #[cfg(feature = "unit-check")]
+                    label: format!("{}.W{id}", self.label),
+                });
             return Sent::Waiting(id);
         }
     }
@@ -660,7 +661,8 @@ impl UnitCtx {
     /// reservation, released at its take of the settlement.
     fn serve(c: &ConnCore, s: &mut Slow) {
         loop {
-            let Some(head) = s.waiters.front() else {
+            let Some(head) = s.waiters.as_ref().and_then(|q| q.front()) else {
+                s.waiters = None;
                 let _ = c
                     .hot
                     .word
@@ -683,7 +685,7 @@ impl UnitCtx {
             else {
                 return;
             };
-            let mut wt = s.waiters.pop_front().unwrap();
+            let mut wt = s.waiters.as_mut().unwrap().pop_front().unwrap();
             let credits = match &mut wt.item {
                 Outgoing::Ledger(v) => v
                     .charges_mut()
@@ -713,14 +715,16 @@ impl UnitCtx {
     /// its settlement (`Withdrawn`, carrying the value) comes to this unit.
     pub fn withdraw(&mut self, c: &ConnCore, id: u32) -> bool {
         let mut s = c.slow.lock().unwrap();
-        let Some(i) = s
-            .waiters
+        let Some(waiters) = s.waiters.as_mut() else {
+            return false;
+        };
+        let Some(i) = waiters
             .iter()
             .position(|w| w.id == id && Arc::ptr_eq(&w.sender, &self.port))
         else {
             return false;
         };
-        let wt = s.waiters.remove(i).unwrap();
+        let wt = waiters.remove(i).unwrap();
         let a = named!(
             ArrivalRef::boxed(Body::Settlement(
                 wt.id,
@@ -756,7 +760,7 @@ impl UnitCtx {
         for ch in v.charges_mut() {
             ch.payer = r;
         }
-        side.freed += 1;
+        side.occupied -= 1;
         let w = c.release_item(slot, bytes);
         if w & WAITERS != 0 {
             Self::serve(c, &mut c.slow.lock().unwrap());
@@ -779,7 +783,7 @@ impl UnitCtx {
                 Some((w | SEALED) & !WAITERS)
             })
             .unwrap();
-        for wt in s.waiters.drain(..) {
+        for wt in s.waiters.take().into_iter().flat_map(|queue| *queue) {
             let a = named!(
                 ArrivalRef::boxed(Body::Settlement(wt.id, Settle::Closed(wt.item.rejected()))),
                 format!("conn:{}", c.label),
@@ -788,7 +792,7 @@ impl UnitCtx {
             wt.sender.publish(a);
         }
         drop(s);
-        let due = c.room.occupied(w) - (side.intaken - side.freed);
+        let due = c.room.occupied(w) as u32 - side.occupied;
         side.seal_due = due;
         if due == 0 {
             self.seal_answer(c);
@@ -821,7 +825,7 @@ impl UnitCtx {
         );
         let mut causes = Vec::new();
         while let Some(Taken { slot, value, .. }) = side.taken.pop_back(c) {
-            side.freed += 1;
+            side.occupied -= 1;
             if let Some(room) = value.cross_room() {
                 c.release_item(slot, Value::cross_bytes(room));
             } else {
@@ -832,7 +836,7 @@ impl UnitCtx {
             }
         }
         side.cleaned = true;
-        let retained = c.h + (c.room.bytes - Room::used(&c.hot.word));
+        let retained = c.h + (c.room.bytes() - Room::used(&c.hot.word));
         c.room_open.set(false);
         #[cfg(feature = "unit-check")]
         self.close_room(c);
