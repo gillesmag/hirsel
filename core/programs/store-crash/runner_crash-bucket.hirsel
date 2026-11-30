@@ -206,7 +206,7 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
     let release_check = has_flag(argv, "--release-check")
     if release_check {
         let counter = runner.client.query_entry(code.describe(bucket_counter), runner.slots())
-        list.push(mut keys, runner.client.entry_key(counter))
+        list.push(mut keys, runner.client.view_entry_key(counter))
     }
     let cn = result.unwrap(runner.wire_client.connect(tasks, runner.client.worker_cost(
         SocketWorkers), n, option.unwrap(seen.addr), c, r, keys, Some(

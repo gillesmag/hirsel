@@ -186,25 +186,35 @@ pub fn participating_entry[H, S, A: codec, R: codec, E: codec](f: StaticFn[fn(mu
     recovery_callee(f, Transact, Participating, std.codec.of(), std.codec.of())
 }
 
-fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
-    Callee[A, R] {
+// A typed query. It is read through Subscribe (`subscribe`, `fence`) and is never a `Callee`:
+// the place refuses a Call that names a query (RUNNER-SPEC §1.2 "Reading a query").
+pub opaque type ViewEntry[A, R]: shareable + send {
+    callee: Callee[A, R]
+}
+
+pub fn view_entry_key[A, R](e: ViewEntry[A, R]) -> Bytes {
+    entry_key(e.callee)
+}
+
+fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
+    ViewEntry[A, R] {
     let args: std.codec.Codec[A] = std.codec.of()
     let reply: std.codec.Codec[R] = std.codec.of()
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
         std.codec.fingerprint_of(schema), None)
-    Callee(key: take key, kind: Query, local: false, args: args, reply: reply)
+    ViewEntry(callee: Callee(key: take key, kind: Query, local: false, args: args, reply: reply))
 }
 
 pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
-    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> Callee[A, R] {
-    query_callee(f, declared)
+    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(f, declared)
 }
 
 pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
-    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> Callee[A, R] {
-    query_callee(f, declared)
+    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(f, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.
@@ -807,9 +817,9 @@ fn wait_until(mut c: Client, sub: u32, version: u64, within_ms: u64, visit: Even
     Ok(())
 }
 
-pub fn subscribe[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, within_ms: u64) -> Result[
-    Subscription[R], CallError] waits {
-    subscribe_visiting(mut c, e, take a, within_ms, ignore_event)
+pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, within_ms: u64) ->
+    Result[Subscription[R], CallError] waits {
+    subscribe_visiting(mut c, e.callee, take a, within_ms, ignore_event)
 }
 
 fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) -> Result[
@@ -895,9 +905,10 @@ pub fn seen_at[R](mut c: Client, sub: Subscription[R], version: u64, within_ms: 
     Ok(option.unwrap(current(c, sub, version)?))
 }
 
-pub fn fence[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, tasks: Tasks,
+// A one-shot read: the query's complete image at the publisher's base, then Unsubscribe.
+pub fn fence[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, tasks: Tasks,
     within_ms: u64) -> Result[Seen[R], CallError] waits {
-    let handle = begin_subscription(mut c, e, take a)?
+    let handle = begin_subscription(mut c, e.callee, take a)?
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     let alarm = schedule(c, tasks, until)
     let mut pending = false

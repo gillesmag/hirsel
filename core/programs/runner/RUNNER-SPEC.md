@@ -128,6 +128,8 @@ Each transact registration chooses reply recovery. The direct forms take the sta
 - `transact_participating` and `transact_via_participating` register an H5 entry that also receives H6's head boot stamp and H7's session. `takeover` registers the Place's one takeover hook. A second hook fails registration. A Place with a participating entry and no hook refuses its open (H7).
 - Recovery is part of `Described`, the exported contract, the entry key and the release digest. A Want with another recovery choice gets `Placed(Gone)` (§6). A recovered call on that key follows V5. Both choices observe L61. Recording is governed by §7.
 
+**Reading a query.** A query has one read surface, Subscribe. A read that wants one answer subscribes, takes the `Complete` image at the publisher's base (G3) and unsubscribes: `fence` in the [native client](client.hirsel), a B-11 one-shot read over HTTP, and `hirsel call` without `--follow`. A `Call` that names a query, a room or an Event entry is `Refused(NotAllowed)` and closes no position. So the native client's `query_entry` and `query_as_entry` give a `ViewEntry`, which `subscribe` and `fence` take and `call` does not, and a `Callee` names only compute, transact and granted entries. A query body gets a read-only transaction (§1.4), so no read surface can write.
+
 ### 1.3 Outcomes
 
 The recording column describes recovered transact calls. H5 governs unrecovered calls.
@@ -999,7 +1001,7 @@ The [fixture](fixture.hirsel) starts the application’s real place and schema t
 
 **Typed calls.**
 - Fixture clients reserve the `SocketWorkers` allowance (§15.6). Pass it after the fixture or task capability to `client`, `client_at`, `client_dial` and `connect`. A shortage returns `Underfunded` before starting either socket worker. Raw wire connection errors distinguish `Underfunded` from `Transport`.
-- Fixture entry builders compute the key from the identity and the schemas that registration describes. A transact entry uses the `Result[R, E]` codec. A query entry uses its registered ordered key and current value schemas.
+- Fixture entry builders compute the key from the identity and the schemas that registration describes. A transact entry uses the `Result[R, E]` codec. A query entry uses its registered ordered key and current value schemas. The query builders give a `ViewEntry`, which `subscribe` takes and `call` does not (§1.2 "Reading a query").
 - A `granted_entry` call succeeds only against a fixture whose `PlaceConfig.grants.call` lists the entry, and is `Refused(NotAllowed)` otherwise.
 - `client` connects one wire client to `status.addr`, with a `Hello` that carries `token` and lists the place's entries in registration order, and owns one stream. A place whose `wire` binds a credential needs the token to give the session a Caller.
 - `client_at` with `None` mints a fresh stream, which starts at position 0. With `Some(Resume(caller, stream, next))` it continues that stream at `next`, as a reconnecting Caller must; `resume_at` gives a client's stream and next position, to pass to the next connection.

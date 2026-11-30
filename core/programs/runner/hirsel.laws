@@ -1,7 +1,7 @@
 hirsel.laws 1
 runner@1/client/call_socket_cuts src=4d99594fc277b767 sig=6ceedb6b9f72af1c run=4c3ef853c7dc0c9d bug=a3e078b7c364db8d oracle=e16bdbbf0ee07869 rows=pending
 runner@1/client/client_worker_budget src=d29aa39e902ba159 sig=c969a786929e87ca run=c7b2a52baff70a63 bug=e0f593f62f37fa2f oracle=f52f0195205f9415 rows=pending
-runner@1/client/event_client_held_call src=8aa57f01e6569e4b sig=41a9c0de9a661223 run=dbf6722727633166 bug=- oracle=- rows=pending
+runner@1/client/event_client_held_call src=4ef9bae50a54df14 sig=a27060084f129002 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/grant_mint_model/grant_mints_v267_shared_fails src=9831462adb3eaec9 sig=17bb3fbf5244dd8a run=c2c0c6612d4cbb79 bug=dc93619197d69383 oracle=29fcfa93e0579655 rows=pending
 runner@1/grant_mint_model/grant_mints_v269_closed src=65a7bd57a7ea2d7b sig=0b430c83bda6d810 run=c2c0c6612d4cbb79 bug=1ba03595acb46c9e oracle=a372c6d9816fff1b rows=pending
 runner@1/grant_mint_model/grant_trace_refused_as_gone_diverges src=5741708334230f0e sig=d492be64f6e93763 run=c2c0c6612d4cbb79 bug=931dfda67c30b699 oracle=dd8fcd4cef496e24 rows=pending
@@ -40,7 +40,7 @@ runner@1/runner/event_feed_admission src=f10822d373df4892 sig=f038ffdd8c50acb2 r
 runner@1/runner/event_full_handoff src=2e83a5391d21bcb2 sig=ed4e01a080b7294c run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/event_group_contract src=01db3450b34e270e sig=ba45bdfdd66ab046 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/event_index_capacity src=17ea23b87cfcdc85 sig=f481bd6139a2ea2b run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/event_managed_sse src=267116a0cbca240c sig=b844983d054ee54e run=4c3ef853c7dc0c9d bug=181976f8a63d61b3 oracle=9db57f527cf69ec7 rows=pending
+runner@1/runner/event_managed_sse src=8c715d191f3ade2f sig=f5e3ab0404a8dfea run=4c3ef853c7dc0c9d bug=181976f8a63d61b3 oracle=9db57f527cf69ec7 rows=pending
 runner@1/runner/event_nested_rows src=68ac1c3b5245dc49 sig=48c7c651806f9498 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/event_poison_before_ack src=788371130ce49baf sig=f2ea4347c9e664a7 run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/event_publication_socket src=2fd95bdf2013609b sig=f2ea4347c9e664a7 run=ea720f3846592392 bug=- oracle=- rows=pending
@@ -102,7 +102,7 @@ runner@1/runner/nested_waits_entry_keys src=1589ee4077c666c5 sig=a957b7c718fd46a
 runner@1/runner/one_realization_budget_named_slot_schema src=13f90a464fd47f8c sig=1f30a9a031e2e3a8 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/one_realization_two_registration_orders src=3df397fff0e8f324 sig=83a641d00f53e017 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/operate_derived_budgets src=0f14763b55024008 sig=5bee6a89abcb6739 run=f8edcacf92eec475 bug=- oracle=- rows=pending
-runner@1/runner/operate_http_attenuates_managed_handlers src=eda4bc7979c93781 sig=957ee108af06093e run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/operate_http_attenuates_managed_handlers src=fa16ab22162be92a sig=0851944c4bb33b46 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/operate_http_refuses_sse_handoff_over_budget src=2c6eaf9e94356468 sig=6148012b0967df9d run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/operate_http_serves_routes_and_stops src=7e15fc8503d1150a sig=159d792349ff32ef run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/operate_http_uses_place_retry_delays src=acd522270b52dd0e sig=dd24d0e7c00c8b41 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
@@ -156,8 +156,8 @@ runner@1/runner/test_l12 src=284bc2bdfd6c7c75 sig=2c641eea86a74286 run=aff7b6b86
 runner@1/runner/test_l13 src=2d46fbd5900c8ce0 sig=7b90eef7c754b05b run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 runner@1/runner/test_l14 src=a77835583fb89081 sig=64f9621ded526d44 run=4a55ccd263f26a7c bug=- oracle=- rows=pending
 runner@1/runner/test_l15 src=60a2a4808de26f80 sig=a3e63723b8f73388 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
-runner@1/runner/test_l16 src=7adf7b690ffe7c02 sig=fa42de19ee62df2a run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
-runner@1/runner/test_l9p src=ff35ef5a7f3c379f sig=bc841eb0c1c80da6 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/test_l16 src=c7c15ca53295ea3b sig=d2592f570db2c80a run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/test_l9p src=16b0e69a20a2a4ff sig=b508148910954add run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_l_op src=39b1040956059bcd sig=09f54ce7f5657457 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/test_named_slots src=3309e521ae337d8b sig=fc13c1dfdf5a6200 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_pool_releases_cancelled_reader src=deb70d640cc383fb sig=8edfb5a6c049849a run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
@@ -174,8 +174,8 @@ runner@1/runner/test_rows_normalized src=02f1c60e1f89ea1d sig=2a1b9664e3e6c1c9 r
 runner@1/runner/test_shared_view_once src=4b60a4f36a5727ee sig=5615eb255672f54f run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_sim_release_uses_strongest src=e98708a20726518e sig=5ac593bbf0e908d1 run=1fd273d65cab0cd3 bug=- oracle=- rows=pending
 runner@1/runner/test_slot_images src=620aae2b43b0e4e6 sig=893b12c0a752d7c7 run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/test_sse_expiry_terminal src=a1ad2f37a4fd12e2 sig=0eeb609daf253456 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-runner@1/runner/test_sse_repair_batch src=334edce0750f650f sig=94a4d87ad2e3080b run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/test_sse_expiry_terminal src=b8089d62d31b00f6 sig=1e9a4ea80d1c6db4 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
+runner@1/runner/test_sse_repair_batch src=b818ada37ba63233 sig=c5839951cf9143a8 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_stale_never_released src=b45c1f538dcbe1f0 sig=58511602054952b2 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/test_subject_length_ingress src=169d7ecf865ecc0b sig=a563e3818bf1609e run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/test_subs_main src=22a218ff3622cbe9 sig=a59b2bae7d529ee4 run=b1818af2b24835d3 bug=- oracle=- rows=pending

@@ -357,7 +357,7 @@ fn operate_http_law_managed(req: std.http.Request, _scratch: Region, mut _resp: 
 }
 
 fn operate_http_law_query_key() -> Bytes {
-    client.entry_key(client.query_entry(code.describe(sse_law_query), sse_law_views()))
+    client.view_entry_key(client.query_entry(code.describe(sse_law_query), sse_law_views()))
 }
 
 fn operate_http_law_managed_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {

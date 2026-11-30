@@ -106,6 +106,27 @@ fn event_client_peer(take seed: EventClientPeer) waits {
     list.push(mut repair, Complete(query, b"\x03", list.new()))
     event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, take repair, take replies,
         list.new()))
+    let Subscribe(once, 3u32, once_argument, None) = result.unwrap(wire_client.receive(mut incoming,
+        mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected the one-shot read's Subscribe")
+    }
+    if once == query || once_argument != b"R" {
+        fail("the one-shot read reused a subscription or changed its argument")
+    }
+    let mut image: List[runner.Group] = list.new()
+    let mut image_rows: List[runner.Row] = list.new()
+    list.push(mut image_rows, runner.Row(slot: 0u16, key: b"A", value: Some(b"one")))
+    list.push(mut image_rows, runner.Row(slot: 0u16, key: b"B", value: Some(b"two")))
+    list.push(mut image, Complete(once, b"\x05", take image_rows))
+    event_client_send(mut outgoing, mut output, seed.clock, Batch(2u64, take image, list.new(),
+        list.new()))
+    let Unsubscribe(ended) = result.unwrap(wire_client.receive(mut incoming, mut outgoing,
+        mut output, seed.clock, Never)) else {
+        fail("the one-shot read left its subscription open")
+    }
+    if ended != once {
+        fail("the one-shot read ended another subscription")
+    }
 }
 
 fn event_client_board(_tx: store.Tx, _h: (), _c: runner.Caller, take _topic: ()) -> Result[
@@ -172,7 +193,7 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     list.push(mut keys, event_entry_key(first))
     list.push(mut keys, event_entry_key(second))
     list.push(mut keys, entry_key(request))
-    list.push(mut keys, entry_key(query))
+    list.push(mut keys, view_entry_key(query))
     let mut connected = result.unwrap(client_dial(tasks, worker_cost(SocketWorkers), dialer, clock,
         random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous, None))
     let a = result.unwrap(subscribe_event(mut connected, first, (), 2000u64))
@@ -196,6 +217,14 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     let repaired = option.unwrap(result.unwrap(current(connected, snapshot, 2u64)))
     if repaired.value != 3u8 || list.len(repaired.rows) != 0u64 {
         fail("query repair retained delta rows")
+    }
+    let read = result.unwrap(fence(mut connected, query, 82u8, tasks, 2000u64))
+    if read.value != 5u8 || list.len(read.rows) != 2u64 || read.rows[0u64].key != b"A" ||
+        read.rows[1u64].value != Some(b"two") {
+        fail("a one-shot query read lost its value or rows")
+    }
+    if option.unwrap(result.unwrap(current(connected, snapshot, 2u64))).value != 3u8 {
+        fail("a one-shot query read changed another subscription's image")
     }
     let mut malformed: List[runner.Group] = list.new()
     list.push(mut malformed, Complete(snapshot.id, b"\x04", list.new()))

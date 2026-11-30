@@ -111,25 +111,32 @@ pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, tak
     callee(f, Granted, std.codec.of(), std.codec.of())
 }
 
-fn query_callee[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
-    Callee[A, R] {
+// A typed query: subscribed, never called (RUNNER-SPEC §1.2 "Reading a query").
+pub opaque type ViewEntry[A, R]: shareable + send {
+    key: Bytes,
+    args: std.codec.Codec[A],
+    reply: std.codec.Codec[R]
+}
+
+fn view_entry[F, H: send, A: codec, R: codec](f: StaticFn[F], declared: runner.Slots[H]) ->
+    ViewEntry[A, R] {
     let args: std.codec.Codec[A] = std.codec.of()
     let reply: std.codec.Codec[R] = std.codec.of()
     let schema = result.unwrap(runner.query_result_schema(reply, declared))
     let identity = code.identity(f)
     let key = runner.entry_key(identity, result.unwrap(std.codec.schema_fingerprint(args)),
         std.codec.fingerprint_of(schema), None)
-    Callee(key: take key, kind: Query, args: args, reply: reply)
+    ViewEntry(key: take key, args: args, reply: reply)
 }
 
 pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take A) -> Result[
-    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> Callee[A, R] {
-    query_callee(f, declared)
+    runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(f, declared)
 }
 
 pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
-    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> Callee[A, R] {
-    query_callee(f, declared)
+    take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(f, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.
@@ -622,8 +629,8 @@ fn wait_until(mut c: Client, within_ms: u64, goal: Goal) -> Result[(), CallError
     outcome
 }
 
-pub fn subscribe[A: codec](mut c: Client, e: Callee[A, ()], take a: A, within_ms: u64) -> Result[
-    u32, CallError] waits {
+pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, within_ms: u64) ->
+    Result[u32, CallError] waits {
     let slot = match slot_of(c, e.key) {
         Some(s) => s,
         None => return Error(Protocol("entry not in the place"))
