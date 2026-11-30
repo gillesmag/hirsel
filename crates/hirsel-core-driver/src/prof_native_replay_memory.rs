@@ -163,28 +163,14 @@ pub fn main() -> Result[(), Exit] {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    // Context's frozen prefix and map keys, then site owner, custody flag,
-    // run and stack floor. Cancellation flags share one padded word.
-    let prefix = 64 + 2 * 32 + 4 * 8 + 8;
-    let limits_and_causes = 4 * 8 + 2 * 16 + 2 * 8;
-    let isolates_and_steps = 24 + 32 + 16 + 8;
-    // Region cache and destructor, heap, frame-list head and constructor,
-    // boxed charge journal and the pending (payer, amount).
-    let allocation = 16 + 8 + 2 * 8 + 16 + 16;
-    // Spare cause, foreign run, erased contained instances, root limit/refusal,
-    // glue Vec, heap constructor and pending decode (reclaimer, scratch, blocks Vec).
-    let context_tail = 2 * 8 + 24 + 2 * 8 + 24 + 8 + 40;
-    let context_fields =
-        prefix + limits_and_causes + isolates_and_steps + allocation + context_tail;
-    let cache_aligned = |bytes: i64| (bytes + 63) / 64 * 64;
-    // RunningTask holds the task ID and recording group before the aligned Context.
-    let task_header = 64 + cache_aligned(context_fields) + 16 + 16 + 24 + 40 + 5 * 8 + 8;
-    // Stack, sp and body, input and result pointers, storage Layout, TaskLayout.
-    let task_entry = 24 + 16 + 2 * 8 + 16 + 64;
-    // Release FrameRecord is one word. The tail ends with the code pins Vec
-    // and boxed recipe pins. The sanitizer state is zero-sized here.
-    let task_tail = 8 + 16 + 8 + 8 + 24 + 24 + 16 + 8 + 24 + 16;
-    let task = cache_aligned(task_header + task_entry + task_tail);
+    // The root backing is a Task with a borrowed Context. The staged release
+    // runtimes omit FrameRecord's debug-only size word.
+    let checked_frame = if cfg!(debug_assertions) {
+        std::mem::size_of::<usize>()
+    } else {
+        0
+    };
+    let task = (std::mem::size_of::<hirsel_core_rt::tasks::Task>() - checked_frame) as i64;
     // PACK-9.7's cause cell adds an owner word and two inline owner pointers.
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
