@@ -59,8 +59,15 @@ pub(super) struct Expanded {
     pub(super) made: Cell<u64>,
 }
 
+// Apple's larger pthread-backed retirement mutex pushes the embedded payer
+// slot to the next 32-byte boundary.
+#[cfg(all(target_pointer_width = "64", target_vendor = "apple"))]
+const DOMAIN_SIZE: usize = 192;
+#[cfg(all(target_pointer_width = "64", not(target_vendor = "apple")))]
+const DOMAIN_SIZE: usize = 160;
+
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Domain>() == 160);
+const _: () = assert!(size_of::<Domain>() == DOMAIN_SIZE);
 
 impl Domain {
     pub(super) fn initial_capacity(&self) -> u64 {
