@@ -130,6 +130,27 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   only after winning the same head CAS as any other contender. A remote win releases
   the source by its original seal attempt.
 
+### Kernel identifiers on the head
+
+The move kernel names holders and attempts as `Id16 { lo, hi }`. Module `live` of the `fleet`
+package carries them to and from the Place's head:
+
+```text
+pub fn head_claim(pair: move_kernel.HeadPair) -> store.Claim
+pub fn head_auth(auth: move_kernel.ClaimAuth) -> store.ClaimAuth
+pub fn place_head(mut client: std.object.Client, expect: Option[store.StoreId], op_ms: u64) -> Result[(store.StoreId, move_kernel.HeadView), store.Error] waits
+```
+
+- A holder is `hi` then `lo`, each little-endian, the order of the head pair. An attempt is
+  `lo` then `hi`, the order of the `ORIGIN` frame.
+- The target host opens the Place's Store with `head_auth` of the claim the kernel issued in
+  `IssueClaim`, as `runner.BucketBacking.claim_auth` or the move envelope.
+- `place_head` is one `store.head_view` GET. The controller records the `StoreId` of the
+  genesis read and passes it as `expect` on every later read. The kernel settles its open
+  permits from the result as a `HeadRead` event, by the settlement table above.
+- A Runner-served Place moves this way while its previous holder still serves: the previous
+  holder's next commit is not acknowledged, and its restart under its own pair ends `Deposed`.
+
 ### Deposed end cause and the three stale-open races
 
 Runner adds one end cause, `Deposed(store.Claim)`, answered to the host as

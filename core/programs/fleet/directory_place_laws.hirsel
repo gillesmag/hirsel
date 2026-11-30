@@ -46,16 +46,25 @@ type ServingDirectory {
     address: Addr
 }
 
-fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> ServingDirectory waits {
+// Serving once Ready, or how the Place ended before it served.
+fn directory_open(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[ServingDirectory, Result[runner.Ended, runner.StartError]] waits {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304
     let bind = runner.Mint(seed: (), mint: directory_test_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576)
-    if let Directory = runner.backing_kind(backing) {
-        sizes.checkpoint_bytes = Some(4194304)
+    match runner.backing_kind(backing) {
+        Directory => {
+            sizes.checkpoint_bytes = Some(4194304)
+        },
+        Bucket(_) => {
+            sizes.checkpoint_bytes = Some(65536)
+            sizes.pack_bytes = Some(65536)
+            sizes.head_poll_ms = Some(600000)
+        },
+        Memory => {},
     }
     sizes.group_bytes = Some(65536)
     sizes.group_commits = Some(1)
@@ -82,14 +91,23 @@ fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, t
     if let Ok(take phases) = channel.receive(hand) {
         while let Ok(phase) = channel.receive(phases) {
             if let Ready = phase {
-                return ServingDirectory(running: take running, stop: take stop,
-                    address: option.unwrap(latest.read(status).addr))
+                return Ok(ServingDirectory(running: take running, stop: take stop,
+                    address: option.unwrap(latest.read(status).addr)))
             }
         }
     }
     match task.join(take running) {
-        Ok(Error(reason)) => fail(runner.start_text(reason)),
-        _ => fail("the directory Place did not reach Ready"),
+        Ok(take ended) => Error(take ended),
+        Error(_) => fail("the directory Place task did not finish"),
+    }
+}
+
+fn directory_start(take backing: runner.Backing, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> ServingDirectory waits {
+    match directory_open(take backing, clock, random, tasks, net) {
+        Ok(take serving) => take serving,
+        Error(Error(reason)) => fail(runner.start_text(reason)),
+        Error(Ok(_)) => fail("the directory Place did not reach Ready"),
     }
 }
 
@@ -245,5 +263,125 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net) -
     runner.client.close(take successor)
     directory_stop(take second)
     result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}
+
+type MoveBucket: send {
+    listener: Listener,
+    service: std.sim.s3.Loopback,
+    clock: Clock
+}
+
+fn move_bucket_serve(take job: MoveBucket) -> () waits {
+    let MoveBucket(listener: take listener, service: take service, clock: clock) = take job
+    let mut serving = take listener
+    let _ = std.sim.s3.serve_loopback(mut serving, take service, clock)
+}
+
+fn move_bucket_place(port: u16) -> std.object.Bucket {
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(port))
+    std.object.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move",
+        prefix: "p1/", style: Path)
+}
+
+fn move_bucket_backing(net: Net, port: u16, key: Secret, take auth: Option[store.ClaimAuth]) ->
+    runner.Backing {
+    runner.bucket_backing(runner.BucketBacking(net: net, place: move_bucket_place(port),
+        credentials: std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""),
+        lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: "bucket", op_ms: 15000u64, cache: None, claim_auth: take auth))
+}
+
+/// bug: A live move that installs the successor anywhere but the Place's `objects@1` head leaves the previous host able to acknowledge writes, or loses a write it acknowledged.
+/// oracle: FLT-2: the permit installs epoch 2 and settles Won from one head read; the lease host 1 acknowledged at sequence 1 renews on host 2 at term 1, sequence 2; host 1's next write is not acknowledged and its restart under its own pair ends Deposed naming the epoch 2 pair.
+@test
+fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), ()] waits {
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "fleet-move-bucket-secret-key-0000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let bucket = task.spawn(tasks, bytes 16777216u64, MoveBucket(listener: take listener,
+        service: take service, clock: clock), move_bucket_serve)
+    // Host 1 creates the Place and acknowledges one write.
+    let first = directory_start(move_bucket_backing(net, at.port, key, None), clock, random, tasks,
+        net)
+    let mut one = directory_connect(tasks, first.address, clock, random, net)
+    let _ = result.unwrap(directory_claim(mut one, directory_claim_request(7, 1, 0, clock)))
+    let _ = result.unwrap(directory_renew(mut one, lease_directory.RenewReq(key: 7u64,
+        holder: directory_holder(1), term: 1, seq: 1, lease_ns: 24000000000u64,
+        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000,
+        max_rtt_ns: 5000000000u64)))
+    // The controller reads the head and authorizes the move to host 2.
+    let mut heads = result.unwrap(std.object.start(net, tasks, move_bucket_place(at.port),
+        std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""), None, System, clock, random,
+        std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)))
+    let (place, genesis) = result.unwrap(live.place_head(mut heads, None, 15000u64))
+    let (permitted, issued) = fleet_kernel.move_kernel.step(fleet_kernel.move_kernel.init_state(1,
+        1, 1, 1, genesis), RequestMove(2, 1, 1, 0))
+    let mut permit: Option[fleet_kernel.move_kernel.ClaimAuth] = None
+    for action in issued {
+        if let EmitOutbox(fleet_kernel.move_kernel.OutboxEntry(cmd: IssueClaim(2, 1, 1, auth),
+            ..)) = action {
+            permit = Some(auth)
+        }
+    }
+    let auth = option.unwrap(permit)
+    // Host 2 opens the same Store under the permit while host 1 still serves.
+    let second = directory_start(move_bucket_backing(net, at.port, key, Some(live.head_auth(auth))),
+        clock, random, tasks, net)
+    let (_, moved) = result.unwrap(live.place_head(mut heads, Some(place), 15000u64))
+    let (_, settled) = fleet_kernel.move_kernel.step(permitted, HeadRead(moved))
+    let mut won = false
+    for action in settled {
+        if let Observe(ObsSettledWon(attempt, 2, pair)) = action {
+            won = attempt == auth.attempt && pair == moved.pair
+        }
+    }
+    if !won || moved.pair.epoch != 2 {
+        fail("the permit did not settle Won at epoch 2 from the Place's head")
+    }
+    // The previous holder cannot acknowledge another write.
+    if let Ok(runner.client.Replied(answer: Returned(Ok(_)), ..)) = runner.client.call(mut one,
+        runner.client.participating_entry(code.describe(directory.directory_u64_claim)),
+        directory_claim_request(9, 1, 0, clock), 5000u32) {
+        fail("the deposed host acknowledged a write after the move settled")
+    }
+    runner.client.close(take one)
+    let ServingDirectory(running: take deposed, ..) = take first
+    let _ = task.cancel_join(take deposed)
+    // Its local restart presents its own pair and ends Deposed with no write.
+    let retry = fleet_kernel.move_kernel.ClaimAuth(expect: Some(genesis.pair),
+        attempt: fleet_kernel.move_kernel.id16_from_u64(99), class: Continue)
+    match directory_open(move_bucket_backing(net, at.port, key, Some(live.head_auth(retry))), clock,
+        random, tasks, net) {
+        Error(Ok(Deposed(actual))) => {
+            if actual != live.head_claim(moved.pair) {
+                fail("Deposed did not name the pair the permit installed")
+            }
+        },
+        _ => fail("the deposed host's restart did not end Deposed"),
+    }
+    let (_, after) = result.unwrap(live.place_head(mut heads, Some(place), 15000u64))
+    if after.pair != moved.pair {
+        fail("the deposed host's restart changed the head")
+    }
+    // The acknowledged write moved with the Place.
+    let mut two = directory_connect(tasks, second.address, clock, random, net)
+    let kept = result.unwrap(directory_renew(mut two, lease_directory.RenewReq(key: 7u64,
+        holder: directory_holder(1), term: 1, seq: 2, lease_ns: 24000000000u64,
+        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000,
+        max_rtt_ns: 5000000000u64)))
+    if kept.term != 1 || kept.seq != 2 || kept.dir_epoch != 2 {
+        fail("the acknowledged write was not served by the new holder")
+    }
+    runner.client.close(take two)
+    directory_stop(take second)
+    let _ = take heads
+    let _ = task.cancel_join(take bucket)
     Ok(())
 }
