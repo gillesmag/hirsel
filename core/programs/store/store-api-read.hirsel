@@ -745,7 +745,7 @@ fn next_index_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: Row
     }
 }
 
-/// The main-branch snapshot recovered by a read-only open.
+/// A snapshot recovered by a read-only open.
 pub opaque type ReadOnly: shareable + send {
     inner: read.ReadOnlyState
 }
@@ -766,8 +766,9 @@ pub fn read_only_get[K, V](read_source: ReadOnly, t: Table[K, V], key: K) -> Res
 
 pub fn read_only_snapshot(read_source: ReadOnly) -> Snapshot {
     let (id, head, watermark) = read.read_only_identity(read_source.inner)
-    Snapshot(domain: 0, lease: None, store: store_key_from_rep(id), open: 0, branch: 0, head: head,
-        roots: pages.share_roots(read.read_only_roots(read_source.inner)), watermark: watermark,
+    Snapshot(domain: 0, lease: None, store: store_key_from_rep(id), open: 0,
+        branch: read.read_only_branch(read_source.inner), head: head, roots: pages.share_roots(
+        read.read_only_roots(read_source.inner)), watermark: watermark,
         bases: pages.share_tail_bases(read.read_only_bases(read_source.inner)))
 }
 

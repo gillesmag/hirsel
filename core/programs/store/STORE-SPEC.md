@@ -761,15 +761,16 @@ pub fn branch(db: Db, name: String) -> Option[Branch]
 pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits     // fast-forward main to b, then delete b
 pub fn delete_branch(mut db: Db, b: Branch) -> Result[Ticket, Error] waits
 pub fn pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits
+pub fn set_pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits
 pub fn unpin(mut db: Db, name: String) -> Result[Ticket, Error] waits
 pub fn pinned(db: Db, name: String) -> Option[Snapshot]
 ```
 
 **Pins and forks are manifest state.**
-- Application pins and local projector pins have independent identities. The MANIFEST retains both when their names match. Public `pin`, `pinned` and `unpin` address only application pins. A local projector addresses only projector pins, including when it replaces a slot or looks up its base after reopening.
-- `pin`, `unpin`, `fork`, `delete_branch` and `adopt` each make a checkpoint cut, and their ticket is that cut's generation.
+- Application pins and local projector pins have independent identities. The MANIFEST retains both when their names match. Public `pin`, `set_pin`, `pinned` and `unpin` address only application pins. A local projector addresses only projector pins, including when it replaces a slot or looks up its base after reopening.
+- `pin`, `set_pin`, `unpin`, `fork`, `delete_branch` and `adopt` each make a checkpoint cut, and their ticket is that cut's generation.
 - Reason: a pinned or forked version older than the last checkpoint may have nodes that no pack holds. Writing them at the cut is the only way the pin survives a crash, and the incremental checkpoint writes only those nodes.
-- `fork` and `pin` take only a Snapshot of this open (`Foreign` otherwise). A Snapshot of an earlier open may hold node ids that this open has handed out again, because ids past the manifest's `next_node` are reissued after a reopen.
+- `fork`, `pin` and `set_pin` take only a Snapshot of this open (`Foreign` otherwise). A Snapshot of an earlier open may hold node ids that this open has handed out again, because ids past the manifest's `next_node` are reissued after a reopen.
 - **On a Tiered store.** A pin or cut-path fork of a Snapshot that is not the live head and reaches Cold data first acquires that Snapshot's lease and holds it until the cut publishes. An expired lease is `Reclaimed(floor)`, with nothing written. Before it publishes, the cut resolves the Snapshot's tree by stamp against the generation it publishes. Each stamp keeps the one location that generation already uses, and only frames no root reaches are copied, when their packs have left the inventory (§13.5, "Promoting a historical Snapshot").
 
 **What each does:**
@@ -778,11 +779,12 @@ pub fn pinned(db: Db, name: String) -> Option[Snapshot]
 |---|---|---|
 | `fork` from a snapshot of branch `p` at version `v` | — | the new branch's head is at `v`; it records `parent` = `p` and `forked_at` = `v` (AA1) |
 | `adopt(b)` | `b` is not main, `b`'s parent is main, and main's version still equals `b`'s `forked_at`; else `Diverged(b)` (Noms FastForward; AA1: a version is compared only on the branch it belongs to) | main takes `b`'s roots and version, and `b` is deleted |
-| `pinned` | — | gives the Snapshot back. It is the same value after a reopen, because the manifest holds its roots. |
+| `set_pin` | Snapshot of this open | Installs or replaces the named application pin in one cut. A capture sees the old or new pin. |
+| `pinned` | — | Gives the Snapshot back after reopen, because the manifest holds its roots. The Snapshot can use the available projector pins that match its projection positions. |
 
 **Reader pins.**
 - In-process, a held `Snapshot` is the reader pin.
-- Across processes, the named pin is the reader pin. There is one writer process, and no other process reads the directory.
+- Across processes, a reader can capture the named application pin with the read-only open protocol (§11.19).
 
 ### 1.10 Ownership, close, drop and poison
 
@@ -899,6 +901,7 @@ pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, so
         fold: Fold[E, K, V, Error], c: Cadence, steps: u64) -> Result[(), Error]
 pub fn projector_names(db: Db) -> List[String]                                  // registration order
 pub fn project_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[Error]] waits   // the head's step (RUNNER-SPEC §12.5)
+pub fn project_fold_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[Error]] waits
 pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits
 pub type Tail[K, V] { rows: List[(K, Option[V])], next: Option[Bytes] }
 pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume: Option[Bytes], l: Limits) -> Result[Option[Tail[K, V]], Error]
@@ -958,7 +961,7 @@ A due tail is folded before an open merge advances, so a source written faster t
 
 A projector can register a different cadence.
 
-**Driving.** A projector is registered with the declaration that names its tables: `projector(mut d, decl, source, from, fold, c, steps)` records it in `d`, and `seal` (or a staged migration's activation) hands the declaration's projectors to the Db, replacing those of the previous declaration. A second registration of one name in a declaration is `Conflict(name)`. The store keeps, per projector, its state between steps (the declaration, the source, the cadence, the held base and target Snapshots, the row as last read) and the step itself, a closure that alone knows the source's and the fold's types, as the index registry keeps an index's extractor (§1.2). So the fold is three `StaticFn`s over a `send` environment. A step opens its own Reader over the source (the store's, or the follower's), with `VALUE_LIMIT` + 1 MiB of pins when the store has a pager, so the Db holds no resource. `project_step(mut db, name, limits)` runs one step and is the only entry: the runner's head calls it on idle turns (RUNNER-SPEC §12.5), and a program without a runner calls it itself. An unknown name is `Store(Missing(name))`. `rebuild(mut db, name)` requests a rebuild of a registered projector. Re-declaring with another cadence or source replaces the projector; the next step finds the row as it is and rebinds if the source changed.
+**Driving.** A projector is registered with the declaration that names its tables: `projector(mut d, decl, source, from, fold, c, steps)` records it in `d`, and `seal` (or a staged migration's activation) hands the declaration's projectors to the Db, replacing those of the previous declaration. A second registration of one name in a declaration is `Conflict(name)`. The store keeps, per projector, its state between steps (the declaration, the source, the cadence, the held base and target Snapshots, the row as last read) and the step itself, a closure that alone knows the source's and the fold's types, as the index registry keeps an index's extractor (§1.2). So the fold is three `StaticFn`s over a `send` environment. A step opens its own Reader over the source (the store's, or the follower's), with `VALUE_LIMIT` + 1 MiB of pins when the store has a pager, so the Db holds no resource. `project_step(mut db, name, limits)` runs one step: the runner's head calls it on idle turns (RUNNER-SPEC §12.5), and a program without a runner calls it itself. `project_fold_step` runs the binding and folding steps and returns `Idle` when no fold is due. It skips retirement during a rebind or rebuild and leaves merges and drops for `project_step`. An unknown name is `Store(Missing(name))`. `rebuild(mut db, name)` requests a rebuild of a registered projector. Re-declaring with another cadence or source replaces the projector; the next step finds the row as it is and rebinds if the source changed.
 
 **Read-only binding.** `declare_read_only` and `declare_follower` accept `projector` with `Source::Local` and bind its name without registering a runnable fold. The source table must belong to the captured store and be declared in this declaration. The projection binds through the captured `hirsel.projections` table, whose absence is `Missing("hirsel.projections")`. A duplicate projector name is `Conflict(name)`. `Source::Follower` is `Foreign` in both declarations.
 
@@ -2602,6 +2605,10 @@ A later version may add these without a format change.
 
 `open_read_only(d: Dir, c: Clock, opening: Opening) -> Result[ReadOnly, Error] waits`
 captures an existing log@1 Directory store using §3.3b's reader protocol. The caller supplies the clock. Capture waits without a deadline. Table reads use the captured roots. Section 12.5 covers followers.
+
+`open_read_only_pin(d: Dir, c: Clock, opening: Opening, name: String) -> Result[ReadOnly, Error] waits`
+uses the same protocol and selects the named application pin from that capture. It
+returns `Missing(name)` when the captured manifest has no such pin.
 
 **Multi-unit shared verified capture (unbuilt).** A program reading one durable head across multiple units (`task.spawn_unit`, `CONC-15`) captures once and hands out unit-local readers over shared immutable backing:
 

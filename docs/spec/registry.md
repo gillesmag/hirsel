@@ -225,6 +225,19 @@ bind the query to its target and the verified release and status heads. Release 
 accepts either `depends_on` for an exact tested root or `depends_on_identity` across
 versions. Its `authority` filter requires a reached kind.
 
+Discovery verifies and ingests the current signed release head before it folds the
+Directory's search projections. A release that advances the head during ingestion
+joins that pass. A release that arrives during the fold can enter the next pass.
+The working rows, graph and search projections become visible together when the
+Directory replaces its named Store pin. Retired generations are reclaimed in
+bounded maintenance steps after publication. HTTP responses that serve a Directory snapshot include
+`Hirsel-Release-Head`, the decimal size and lowercase hexadecimal tree root of
+the served release head separated by a space.
+
+Discovery serves the previous pinned snapshot while it builds the next one,
+including after a restart. Until the first complete snapshot is published,
+discovery reports that its projection is unavailable.
+
 Before sending a successful content-bearing response, discovery verifies the current
 signed status checkpoint against the prepared snapshot. If either its size or tree
 hash differs, or verification fails, the response is temporarily unavailable. The

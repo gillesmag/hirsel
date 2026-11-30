@@ -408,20 +408,35 @@ pub fn decode_snapshot_next[K, V, R: shareable + send](r: ReaderState, lease: Op
 
 pub opaque type ReadOnlyState: shareable + send {
     store: types.StoreKey,
+    branch: u32,
     head: u64,
     roots: pages.Roots,
     watermark: u64,
     bases: pages.TailBases
 }
 
-pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay) -> Result[ReadOnlyState,
-    types.Failure] {
+pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: Option[String]) ->
+    Result[ReadOnlyState, types.Failure] {
+    let bases = manifest.capture_tail_bases(replay.state.pins)?
+    if let Some(name) = pin {
+        for held in replay.state.pins {
+            if held.owner == ApplicationPin && pages.same_name(held.name, name) {
+                return Ok(ReadOnlyState(store: store, branch: held.branch, head: held.version,
+                    roots: pages.share_roots(held.roots), watermark: held.watermark,
+                    bases: take bases))
+            }
+        }
+        return Error(Missing(catalog.named(name)?))
+    }
     let main = view replay.state.tips[0u64]
     let roots = pages.share_roots(main.roots)
     let watermark = catalog.stamp_after(replay.next_node)?
-    let bases = manifest.capture_tail_bases(replay.state.pins)?
-    Ok(ReadOnlyState(store: store, head: main.head, roots: take roots, watermark: watermark,
-        bases: take bases))
+    Ok(ReadOnlyState(store: store, branch: 0, head: main.head, roots: take roots,
+        watermark: watermark, bases: take bases))
+}
+
+pub fn read_only_branch(source: ReadOnlyState) -> u32 {
+    source.branch
 }
 
 pub fn read_only_identity(source: ReadOnlyState) -> (types.StoreKey, u64, u64) {

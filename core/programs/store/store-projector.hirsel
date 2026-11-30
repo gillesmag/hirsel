@@ -156,7 +156,7 @@ type ProjectorState {
 
 type DeclaredProjector {
     state: ProjectorState,
-    run: own[send] fn(mut ProjectorState, mut Db, Limits) -> Result[Stepped, ProjectError[
+    run: own[send] fn(mut ProjectorState, mut Db, Limits, bool) -> Result[Stepped, ProjectError[
         Error]] waits
 }
 
@@ -185,12 +185,12 @@ pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, so
 }
 
 fn projector_run[K, V, E: inert + send](take source: Table[K, V], take fold: Fold[E, K, V,
-    Error]) -> own[send] fn(mut ProjectorState, mut Db, Limits) -> Result[Stepped, ProjectError[
-    Error]] waits {
-    let stepper: own[send] fn(mut ProjectorState, mut Db, Limits) -> Result[Stepped, ProjectError[
-        Error]] waits = fn(mut held: ProjectorState, mut db: Db, limits: Limits) -> Result[Stepped,
-        ProjectError[Error]] waits {
-        step_declared(mut held, mut db, limits, source, fold)
+    Error]) -> own[send] fn(mut ProjectorState, mut Db, Limits, bool) -> Result[Stepped,
+    ProjectError[Error]] waits {
+    let stepper: own[send] fn(mut ProjectorState, mut Db, Limits, bool) -> Result[Stepped,
+        ProjectError[Error]] waits = fn(mut held: ProjectorState, mut db: Db, limits: Limits,
+        maintenance: bool) -> Result[Stepped, ProjectError[Error]] waits {
+        step_declared(mut held, mut db, limits, source, fold, maintenance)
     }
     take stepper
 }
@@ -209,13 +209,14 @@ fn source_reader(db: Db, from: Source) -> Result[Reader, Error] waits {
 }
 
 fn step_declared[K, V, E: inert + send](mut held: ProjectorState, mut db: Db, limits: Limits,
-    source: Table[K, V], fold: Fold[E, K, V, Error]) -> Result[Stepped, ProjectError[Error]] waits {
+    source: Table[K, V], fold: Fold[E, K, V, Error], maintenance: bool) -> Result[Stepped,
+    ProjectError[Error]] waits {
     let reads = source_reader(db, held.from) ?=> Store
     let input: Table[K, V] = clone(source)
     let mut p = Projector(decl: clone(held.decl), input: input, from: replace(mut held.from, Local),
         reads: take reads, cadence: held.cadence, steps: held.steps, base: replace(mut held.base,
         None), target: replace(mut held.target, None), observed: replace(mut held.observed, None))
-    let stepped = step_projector(mut p, mut db, limits, fold)
+    let stepped = step_projector(mut p, mut db, limits, fold, maintenance)
     let Projector(from: take from, base: take base, target: take target, observed: take observed,
         ..) = take p
     held.from = take from
@@ -251,11 +252,23 @@ pub fn projector_names(db: Db) -> List[String] {
 // One step of the registered projector `name`: the step the head runs.
 pub fn project_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[
     Error]] waits {
+    project_step_inner(mut db, name, limits, true)
+}
+
+/// One step of folding source changes. Idle means no fold is due, even if
+/// generation merges or retirement remain for project_step.
+pub fn project_fold_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[
+    Error]] waits {
+    project_step_inner(mut db, name, limits, false)
+}
+
+fn project_step_inner(mut db: Db, name: String, limits: Limits, maintenance: bool) -> Result[
+    Stepped, ProjectError[Error]] waits {
     let Some(k) = projector_slot(db, name) else {
         return Error(Store(Missing(clone(name))))
     }
     let mut held = list.remove(mut db.projectors, k)
-    let stepped = (held.run)(mut held.state, mut db, limits)
+    let stepped = (held.run)(mut held.state, mut db, limits, maintenance)
     list.insert(mut db.projectors, k, take held)
     stepped
 }
@@ -593,15 +606,15 @@ fn retire_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: D
 }
 
 fn rebind_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, row: Projection,
-    source_binding: Binding, limits: Limits, fold: Fold[E, K, V, A]) -> Result[Stepped,
-    ProjectError[A]] waits {
+    source_binding: Binding, limits: Limits, fold: Fold[E, K, V, A], maintenance: bool) -> Result[
+    Stepped, ProjectError[A]] waits {
     if let Some(pass) = row.pass {
         return discard_projection_pass(mut p, mut db, row, pass, fold)
     }
     if let Some(merge) = row.merge {
         return discard_merge(mut p, mut db, row, merge, fold)
     }
-    if list.len(row.retiring) > 0 {
+    if maintenance && list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
     }
     let mut ready: Projection = clone(row)
@@ -742,7 +755,11 @@ fn merge_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db
 // With the tail below t: an open or due merge, then a retired generation's
 // drop, else nothing to do.
 fn tend_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, row: Projection,
-    limits: Limits, fold: Fold[E, K, V, A]) -> Result[Stepped, ProjectError[A]] waits {
+    limits: Limits, fold: Fold[E, K, V, A], enabled: bool) -> Result[Stepped, ProjectError[
+    A]] waits {
+    if !enabled {
+        return Ok(Idle)
+    }
     if row.merge != None {
         return merge_projection(mut p, mut db, row, 0, limits, fold)
     }
@@ -760,7 +777,7 @@ fn tend_projection[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db,
 // projection with no image, a lost base or a rebuild request folds the whole
 // source instead (§1.14).
 fn step_projector[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, limits: Limits,
-    fold: Fold[E, K, V, A]) -> Result[Stepped, ProjectError[A]] waits {
+    fold: Fold[E, K, V, A], maintenance: bool) -> Result[Stepped, ProjectError[A]] waits {
     page_limits(limits) ?=> Store
     let row = read_projection(db, p.decl) ?=> Store
     let moved = match p.observed {
@@ -773,7 +790,7 @@ fn step_projector[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, 
     }
     let source_binding = project_binding(p, db) ?=> Store
     if row.binding != Some(source_binding) {
-        return rebind_projection(mut p, mut db, row, source_binding, limits, fold)
+        return rebind_projection(mut p, mut db, row, source_binding, limits, fold, maintenance)
     }
     if let Some(pass) = row.pass {
         return continue_projection(mut p, mut db, row, source_binding, pass, limits, fold)
@@ -784,7 +801,7 @@ fn step_projector[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, 
             if let Some(take base) = borrowed_projection_base(mut p, db, source_binding,
                 image) ?=> Store {
                 if version(base) == version(target) {
-                    return tend_projection(mut p, mut db, row, limits, fold)
+                    return tend_projection(mut p, mut db, row, limits, fold, maintenance)
                 }
                 match projection_page(p, Some(take base), target, None, limits) {
                     Ok(take page) => {
@@ -794,7 +811,7 @@ fn step_projector[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, 
                                 page.changes) > 0,
                         }
                         if !due {
-                            return tend_projection(mut p, mut db, row, limits, fold)
+                            return tend_projection(mut p, mut db, row, limits, fold, maintenance)
                         }
                         if row.next == 4294967295u32 {
                             return Error(Store(Limit(Ids)))
@@ -808,7 +825,7 @@ fn step_projector[K, V, E: inert + send, A](mut p: Projector[K, V], mut db: Db, 
             }
         }
     }
-    if list.len(row.retiring) > 0 {
+    if maintenance && list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
     }
     if row.next == 4294967295u32 {
@@ -880,14 +897,25 @@ fn owned_pin(db: Db, owner: pages.PinOwner, name: String) -> Option[Snapshot] {
         return None
     }
     let p = pages.holder_pins(db.holders)[k]
-    let lease = capture_lease(db, p.roots.collections, None, p.branch)
+    let bases = if owner == ApplicationPin {
+        pages.share_tail_bases(pages.holder_bases(db.holders))
+    } else {
+        pages.no_tail_bases()
+    }
+    let lease = capture_lease(db, p.roots.collections, bases, p.branch)
     Some(Snapshot(domain: 0, lease: take lease, store: db.store, open: open_number(db),
         branch: p.branch, head: p.version, roots: pages.share_roots(p.roots),
-        watermark: p.watermark, bases: pages.no_tail_bases()))
+        watermark: p.watermark, bases: take bases))
 }
 
 pub fn pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits {
     change_pin(mut db, ApplicationPin, name, s)
+}
+
+/// Publishes an application pin in a single cut, replacing the old pin if present.
+pub fn set_pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits {
+    let delta = prepare_pin(mut db, ApplicationPin, name, s, true)?
+    cut_install(mut db, take delta)
 }
 
 fn replace_projector_pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits {
@@ -914,9 +942,14 @@ fn change_pin(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot) -> R
     cut_install(mut db, take delta)
 }
 
-// The holder change a pin's cut publishes.
 fn pin_delta(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot) -> Result[HolderDelta,
     Error] {
+    prepare_pin(mut db, owner, name, s, owner != ApplicationPin)
+}
+
+// The holder change a pin's cut publishes.
+fn prepare_pin(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot,
+    replace_existing: bool) -> Result[HolderDelta, Error] {
     journal_poll(mut db)?
     healthy(db)?
     this_open(db, s)?
@@ -924,7 +957,7 @@ fn pin_delta(mut db: Db, owner: pages.PinOwner, name: String, s: Snapshot) -> Re
     let slot = pin_index(db, owner, name)
     let replacing = slot != list.len(pages.holder_pins(db.holders))
     if replacing {
-        if owner == ApplicationPin {
+        if !replace_existing {
             return Error(Exists(take owned))
         }
         check_manifest_addition(db, int.saturating_sub(manifest.keyed_root_record_bytes(

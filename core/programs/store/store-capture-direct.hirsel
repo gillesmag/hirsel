@@ -99,8 +99,19 @@ fn capture_object_event(mut client: std.object.Client, prefix: String, id: types
 /// Captures an existing Directory store. The clock drives the terminal
 /// segment fence wait if a dead writer still has a write in flight.
 pub fn open_read_only(d: Dir, c: Clock, input: Opening) -> Result[ReadOnly, Error] waits {
-    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(
-        u64, u64), Error] {
+    open_read_only_selected(d, c, input, None)
+}
+
+/// Captures the Directory store at a named application pin.
+pub fn open_read_only_pin(d: Dir, c: Clock, input: Opening, name: String) -> Result[ReadOnly,
+    Error] waits {
+    open_read_only_selected(d, c, input, Some(clone(name)))
+}
+
+fn open_read_only_selected(d: Dir, c: Clock, input: Opening, take selection: Option[String]) ->
+    Result[ReadOnly, Error] waits {
+    capture_read_only(d, c, take selection, scoped fn(id: StoreId, limits: types.LimitsRep,
+        quota: u64) -> Result[(u64, u64), Error] {
         let plan = bind_recorded_directory(input, id, limits, quota)?
         Ok((plan.resident_limit, plan.lock_poll_ns))
     })
@@ -112,8 +123,8 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
         optional_limits_to_rep(options.limits)))?
-    capture_read_only(d, c, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(
-        u64, u64), Error] {
+    capture_read_only(d, c, None, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) ->
+        Result[(u64, u64), Error] {
         failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
             options.expect), store_key_to_rep(id)))?
         check_recorded_open_limits(options, limits, quota)?
@@ -121,8 +132,8 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
     })
 }
 
-fn capture_read_only(d: Dir, c: Clock, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(
-    u64, u64), Error]) -> Result[ReadOnly, Error] waits {
+fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], fund: scoped fn(StoreId,
+    types.LimitsRep, u64) -> Result[(u64, u64), Error]) -> Result[ReadOnly, Error] waits {
     let mut restarted = false
     loop {
         let (take raw, store, take page_record) = failure_result_from_rep(
@@ -154,7 +165,7 @@ fn capture_read_only(d: Dir, c: Clock, fund: scoped fn(StoreId, types.LimitsRep,
         let replay = (take captured)?
         failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
             journal.journal_account(replay))?, allowance))?
-        let inner = failure_result_from_rep(read.read_only_state(store, replay))?
+        let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection))?
         return Ok(ReadOnly(inner: take inner))
     }
 }
