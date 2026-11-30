@@ -147,7 +147,7 @@ impl ParkedRoot {
     }
 }
 
-#[cfg(feature = "unit-check")]
+#[cfg(test)]
 mod tests {
     use super::*;
 
