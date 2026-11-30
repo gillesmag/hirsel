@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("move_kernel.hirsel", "move_kernel"),
         ("advisory.hirsel", "advisory"),
         ("roster.hirsel", "roster"),
+        ("health.hirsel", "health"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(

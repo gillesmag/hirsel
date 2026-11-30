@@ -1,5 +1,5 @@
-/// bug: An older controller row can resurrect a revoked peer or displace a different enrollment.
-/// oracle: FLT-3 and FLT-6 require unique enrolled identities and persistent revocation across delayed delivery.
+/// bug: An older controller row can resurrect a revoked peer or displace a different enrollment, or an expired observation keeps a peer healthy.
+/// oracle: FLT-3 and FLT-6 require unique enrolled identities and persistent revocation across delayed delivery. FLT-3 and FLT-4 bound volatile peer health.
 @test
 fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
@@ -16,5 +16,51 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     if roster.lookup(replay, 1) != Some(revoked) {
         fail("delayed permit resurrected a revoked node")
     }
+    check_health_boundaries(a)
     Ok(())
+}
+
+fn check_health_boundaries(addr: roster.Listen) {
+    let mut members = roster.empty()
+    for node in 1u64 .. 4 {
+        let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
+        let _ = result.unwrap(roster.enroll(mut members, node, pin, addr))
+        let _ = result.unwrap(roster.join(mut members, node, 1, pin))
+    }
+    let controller = health.LocalHost(node: 1, incarnation: 1, controller: 1)
+    let follower = health.LocalHost(node: 2, incarnation: 1, controller: 1)
+    let mut state = health.empty()
+    health.heard(mut state, 3, 100)
+    let suspect_at = 6000000100u64
+    if health.health(members, state, controller, 3, suspect_at - 1) != Healthy || health.health(
+        members, state, controller, 3, suspect_at) != Suspect {
+        fail("controller must mark a peer suspect at six seconds")
+    }
+    let sample = health.observation(members, state, controller, 3, suspect_at)
+    if sample.state != Suspect || sample.stamp != suspect_at || sample.controller_incarnation != 1 {
+        fail("observation must carry health at its own timestamp")
+    }
+    let received_at = 7000000000u64
+    health.observe(mut state, 3, sample, 1, received_at)
+    let self_sample = health.Observation(controller_incarnation: 1, stamp: suspect_at,
+        state: Healthy)
+    health.observe(mut state, 2, self_sample, 1, received_at + 1)
+    let expired_at = received_at + 30000000000u64
+    if health.health(members, state, follower, 3, expired_at - 1) != Suspect || !health.peer_fresh(
+        state, follower, 3, expired_at - 1) || !health.may_rpc(members, state, follower, 3,
+        expired_at - 1) {
+        fail("peer observation must be fresh one nanosecond before expiry")
+    }
+    if health.health(members, state, follower, 3, expired_at) != UnknownHealth || health.peer_fresh(
+        state, follower, 3, expired_at) || health.may_rpc(members, state, follower, 3, expired_at) {
+        fail("expired peer observation must stop authorizing RPC")
+    }
+    if !health.may_rpc(members, state, follower, 1, expired_at) || health.may_rpc(members, state,
+        follower, 1, expired_at + 1) {
+        fail("RPC to the controller requires the local observation to remain fresh")
+    }
+    let _ = result.unwrap(roster.revoke(mut members, 3))
+    if health.health(members, state, follower, 3, expired_at - 1) != UnknownHealth {
+        fail("revocation must hide a still-fresh observation")
+    }
 }

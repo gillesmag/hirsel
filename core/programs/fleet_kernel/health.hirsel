@@ -1,0 +1,117 @@
+// Heartbeats and suspicions are volatile controller observations (FLT-3/4).
+// They never grant membership, change a lease or commit a store transaction.
+pub const SESSION_NS: u64 = 30000000000
+
+pub type Health: codec + key + send = UnknownHealth | Healthy | Suspect
+
+pub type Observation: codec + send {
+    controller_incarnation: u64,
+    stamp: u64,
+    state: Health
+}
+
+pub type LocalHost {
+    node: u64,
+    incarnation: u64,
+    controller: u64
+}
+
+pub opaque type Freshness {
+    fresh_until: List[u64],
+    last_heard: List[u64],
+    observations: List[Option[Observation]]
+}
+
+pub fn empty() -> Freshness {
+    let mut last_heard: List[u64] = list.with_capacity(advisory.MAX_ADVISORY_ENTRIES)
+    list.fill(mut last_heard, advisory.MAX_ADVISORY_ENTRIES, 0u64)
+    let fresh_until: List[u64] = clone(last_heard)
+    let mut observations: List[Option[Observation]] = list.with_capacity(
+        advisory.MAX_ADVISORY_ENTRIES)
+    list.fill(mut observations, advisory.MAX_ADVISORY_ENTRIES, None)
+    Freshness(fresh_until: take fresh_until, last_heard: take last_heard,
+        observations: take observations)
+}
+
+pub fn heard(mut state: Freshness, node: u64, now: u64) {
+    state.last_heard[advisory.roster_slot(node)] = now
+}
+
+pub fn reset_observation(mut state: Freshness, node: u64) {
+    let slot = advisory.roster_slot(node)
+    state.last_heard[slot] = 0
+    state.observations[slot] = None
+}
+
+pub fn peer_fresh(state: Freshness, local: LocalHost, node: u64, now: u64) -> bool {
+    if local.node == local.controller || node == local.controller {
+        return true
+    }
+    now < state.fresh_until[advisory.roster_slot(node)] && now <
+        state.fresh_until[advisory.roster_slot(local.node)]
+}
+
+pub fn may_rpc(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
+    bool {
+    if local.node == local.controller {
+        return true
+    }
+    let Some(me) = roster.lookup(members, local.node) else {
+        return false
+    }
+    if me.incarnation != local.incarnation || me.status == Revoked || me.status == Invited {
+        return false
+    }
+    now < state.fresh_until[advisory.roster_slot(local.node)] && peer_fresh(state, local, node, now)
+}
+
+pub fn health(members: roster.Roster, state: Freshness, local: LocalHost, node: u64, now: u64) ->
+    Health {
+    let Some(m) = roster.lookup(members, node) else {
+        return UnknownHealth
+    }
+    if m.status == Invited || m.status == Revoked {
+        return UnknownHealth
+    }
+    let slot = advisory.roster_slot(node)
+    if local.node == local.controller {
+        if node == local.node {
+            return Healthy
+        }
+        let seen = state.last_heard[slot]
+        if seen == 0 {
+            return UnknownHealth
+        }
+        if now >= int.saturating_add(seen, 6000000000) {
+            return Suspect
+        }
+        return Healthy
+    }
+    if now < state.fresh_until[slot] {
+        if let Some(sample) = state.observations[slot] {
+            return sample.state
+        }
+    }
+    UnknownHealth
+}
+
+pub fn observe(mut state: Freshness, node: u64, sample: Observation, authority: u64, now: u64) {
+    if sample.controller_incarnation != authority {
+        return
+    }
+    let slot = advisory.roster_slot(node)
+    if let Some(old) = state.observations[slot] {
+        if old.controller_incarnation > authority || (old.controller_incarnation == authority &&
+            old.stamp >= sample.stamp) {
+            return
+        }
+    }
+    state.observations[slot] = Some(sample)
+    state.fresh_until[slot] = int.saturating_add(now, SESSION_NS)
+}
+
+pub fn observation(members: roster.Roster, state: Freshness, local: LocalHost, node: u64,
+    now: u64) -> Observation {
+    Observation(controller_incarnation: local.incarnation, stamp: now, state: health(members, state,
+        local, node, now))
+}

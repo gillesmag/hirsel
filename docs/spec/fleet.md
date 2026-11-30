@@ -383,7 +383,9 @@ new enrollment. Tombstones retain their slots. Only the controller publishes row
 slot the highest committed revision wins, including when a tombstone arrives first. Peers
 poll individual slots, so recovery from a lost update uses bounded requests. Volatile health
 observations carry the controller incarnation and observation time. A delayed observation
-cannot replace a newer one. Health has no role in placement authority or directory leases.
+cannot replace a newer one. Fleet supplies a single suspend-inclusive timestamp to
+`fleet_kernel@1/health` for each decision and observation. Health has no role in placement
+authority or directory leases.
 
 Each host binds its Fleet transport profile when it opens the peer links.
 [`host.fleet.transport.max_idle_ms`](../operator-settings.md#host-fleet-transport-max-idle-ms)

@@ -4,5 +4,5 @@ fleet_kernel@1/laws/barrier_freeze_codec_keys_and_k13_outcomes src=f49142c0e6480
 fleet_kernel@1/laws/move_kernel_closes_three_stale_races_and_lost_h src=5f4e5919a1c37118 sig=66277477d3eb099b run=5ffc56bae06a36d7 bug=6b0679117cf1e660 oracle=10ef25ab43d64531 rows=pending
 fleet_kernel@1/laws/origin_wire_49_bytes_and_o3_o4 src=265fc088794027ad sig=3a9251f21b170c21 run=5ffc56bae06a36d7 bug=e470365b53736031 oracle=682b692ae1f95af1 rows=pending
 fleet_kernel@1/laws/register_model_bfs_and_kernel_conforms src=77141c6095542b0c sig=f87f558112355371 run=5ffc56bae06a36d7 bug=437f0eef619520c3 oracle=39ab6b876450f5b2 rows=pending
-fleet_kernel@1/laws/roster_reordered_revocation src=e59b3851b1f53cf6 sig=5f5e783eae9847e5 run=5ffc56bae06a36d7 bug=2f077dd9b5ed78f6 oracle=eea324a6481ba35c rows=pending
+fleet_kernel@1/laws/roster_reordered_revocation src=e5ea166eb9c9c74b sig=151571b23fd67c24 run=5ffc56bae06a36d7 bug=4ff0de6ed29578db oracle=5f6160083a7d1c94 rows=pending
 fleet_kernel@1/laws/sim_acto_desired_state_edits_and_conformance src=4b19189cdbf28ddb sig=e6f42a88ed151661 run=5ffc56bae06a36d7 bug=1f3cac38dff3d8a1 oracle=dd7554272bdaebb6 rows=pending
