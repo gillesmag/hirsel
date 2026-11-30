@@ -53,19 +53,18 @@ impl Source<'_> {
         if path.is_core("target.unsupported") {
             return Arc::new(declaration);
         }
+        // A body stopped by its own source refusal reports that refusal; any
+        // other missing body may read under the same record later.
+        let missing = || match self.product.body_source_stop(path) {
+            Ok(Some(reason)) => (reason, false),
+            Ok(None) => (self.product.missing_body_reason(path).to_owned(), true),
+            Err(error) => (error.to_string(), true),
+        };
         let dependencies = (|| {
             let body = self.product.demand_body(path).map_err(|_| {
-                match self.product.body_source_stop(path) {
-                    Ok(Some(reason)) => reason,
-                    Ok(None) => {
-                        declaration.unread = true;
-                        self.product.missing_body_reason(path).to_owned()
-                    }
-                    Err(error) => {
-                        declaration.unread = true;
-                        error.to_string()
-                    }
-                }
+                let (reason, unread) = missing();
+                declaration.unread = unread;
+                reason
             })?;
             if let Some(refusal) = body.check.refusals.first() {
                 return Err(format!("{}: {}", refusal.rule, refusal.message));
@@ -77,7 +76,7 @@ impl Source<'_> {
                 if self.constants.contains(path) {
                     return Ok(Arc::new(Declaration::default()));
                 }
-                return Err(self.product.missing_body_reason(path).to_owned());
+                return Err(missing().0);
             };
             let key = (body.record != ContentHash::default()).then(|| (path.clone(), body.record));
             crate::working_sets::AUTHORITY.get_or(key, || {

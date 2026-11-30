@@ -102,7 +102,10 @@ fn touches(f: Foreign[Law]) -> Result[(), ()] {
         .lines()
         .filter(|line| !line.starts_with("hirsel: created hirsel.lock"));
     assert!(
-        lines.next().unwrap().starts_with("main.hirsel:5:"),
+        lines
+            .next()
+            .unwrap()
+            .starts_with("local/app@1/main.hirsel:5:"),
         "{error}"
     );
     assert_eq!(lines.collect::<Vec<_>>(), [expected_replay], "{error}");
