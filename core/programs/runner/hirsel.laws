@@ -146,10 +146,10 @@ runner@1/runner/test_l11 src=e7f4ca7eec5024ad sig=7c338c70b7e46a03 run=4c3ef853c
 runner@1/runner/test_l12 src=284bc2bdfd6c7c75 sig=2c641eea86a74286 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 runner@1/runner/test_l13 src=f0a9ab05b7324ba7 sig=6d0444b2199b5329 run=aff7b6b8625190d8 bug=- oracle=- rows=pending
 runner@1/runner/test_l14 src=673782f6f70ec0f8 sig=f724a7f70730e6a0 run=4a55ccd263f26a7c bug=- oracle=- rows=pending
-runner@1/runner/test_l15 src=3bb3ee917f826f12 sig=02bad613a0855ca0 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
+runner@1/runner/test_l15 src=3bb3ee917f826f12 sig=d9ba89673ab24284 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/test_l16 src=3d1ff13f659ff71c sig=aaa481482e0c7da4 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_l9p src=65639ffc35248d5f sig=11709c3255c9a98a run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
-runner@1/runner/test_l_op src=7390314f21de9cc6 sig=1461a32b8a665119 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
+runner@1/runner/test_l_op src=7390314f21de9cc6 sig=9b8d15632c680e2d run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/test_named_slots src=3309e521ae337d8b sig=08bfca423242abdc run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_pool_releases_cancelled_reader src=e50c9f90650027fc sig=a0a32eb7b2180156 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_projection_isolated src=8babd313611cb626 sig=59161e7c9ded9941 run=b1818af2b24835d3 bug=- oracle=- rows=pending

@@ -67,10 +67,12 @@ const REFUSAL_ROW_BYTES: u64 = 48u64
 // Conflict carries a Store catalog index name (up to 255 UTF-8 bytes).
 const MIN_REPLY_MAX: u64 = DONE_POSITION_BYTES + 12u64 + 255u64
 
-const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / WIRE_OWNER_INBOX -
+/// Largest reply_max accepted by with_reply_max at registration.
+pub const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / WIRE_OWNER_INBOX -
     REFUSAL_ROW_BYTES
 
-fn returned_room(reply_max: u64) -> u64 {
+/// Encoded result bytes that fit in a Returned outcome at a valid reply_max.
+pub fn returned_room(reply_max: u64) -> u64 {
     reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
 }
 
