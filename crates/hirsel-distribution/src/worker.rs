@@ -146,7 +146,7 @@ struct Options {
     check: bool,
     dry_run: bool,
     version: Option<String>,
-    prerelease: bool,
+    channel: Option<String>,
     prefix: Option<PathBuf>,
     no_modify_path: bool,
     quiesced: bool,
@@ -189,7 +189,13 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options> {
             }
             "--check" => options.check = true,
             "--dry-run" => options.dry_run = true,
-            "--prerelease" => options.prerelease = true,
+            "--channel" => {
+                let text = value()?;
+                options.channel = Some(
+                    text.into_string()
+                        .map_err(|_| invalid("--channel must be UTF-8".into()))?,
+                );
+            }
             "--no-modify-path" => options.no_modify_path = true,
             "--quiesced" => options.quiesced = true,
             other => return Err(invalid(format!("unknown option {other}"))),
@@ -199,12 +205,6 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options> {
         return Err(Failure::input(
             "mode",
             "--check and --dry-run are mutually exclusive",
-        ));
-    }
-    if options.version.is_some() && options.prerelease {
-        return Err(Failure::input(
-            "version",
-            "--version and --prerelease are mutually exclusive",
         ));
     }
     Ok(options)
@@ -257,11 +257,7 @@ fn prepare(options: Options) -> Result<i32> {
         return Err(Failure::input("quiesced", "--quiesced is for maintenance"));
     }
     let dir = private_dir(&options)?.to_owned();
-    let channel = match (&options.version, options.prerelease) {
-        (Some(version), _) => Channel::Exact(version.parse()?),
-        (None, true) => Channel::Prerelease,
-        (None, false) => Channel::Default,
-    };
+    let channel = Channel::select(options.version.as_deref(), options.channel.as_deref())?;
     let (prefix, bootstrap) = Locked::inspect(&prefix(&options)?, HOST)?;
     let (active, legacy) = match bootstrap {
         Bootstrap::Fresh => (None, None),
@@ -480,7 +476,7 @@ fn apply(options: Options, hooks: &dyn Hooks) -> Result<i32> {
         || options.check
         || options.dry_run
         || options.version.is_some()
-        || options.prerelease
+        || options.channel.is_some()
         || options.no_modify_path
         || options.asset_base.is_some()
     {
@@ -655,7 +651,7 @@ fn maintenance(options: &Options, verb: &str) -> Result<PathBuf> {
         || options.check
         || options.dry_run
         || options.version.is_some()
-        || options.prerelease
+        || options.channel.is_some()
         || options.asset_base.is_some()
     {
         return Err(Failure::input(

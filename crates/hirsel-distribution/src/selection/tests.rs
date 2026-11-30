@@ -372,7 +372,6 @@ fn toolchain_selection_contract() {
         );
     }
     for bad in [
-        "nightly",
         "nightly-2026-11-30",
         "commit:5460775a",
         "01.0",

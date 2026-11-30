@@ -215,6 +215,16 @@ impl ReleaseSource {
     }
 
     pub(crate) fn get(&self, url: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
+        self.request(url, name, None)
+    }
+
+    /// A bearer credential is sent to `url` only and never to a redirect.
+    pub(crate) fn request(
+        &self,
+        url: &str,
+        name: &str,
+        bearer: Option<&str>,
+    ) -> Result<(Box<dyn Read>, Option<u64>)> {
         let agent = self.agent.get_or_init(|| {
             Agent::config_builder()
                 .tls_config(hirsel_http::native_tls())
@@ -224,9 +234,11 @@ impl ReleaseSource {
         let https_only = true;
         #[cfg(test)]
         let https_only = https_only && !self.loopback_http;
-        let response = agent
-            .get(url)
-            .header("accept-encoding", "identity")
+        let mut request = agent.get(url).header("accept-encoding", "identity");
+        if let Some(token) = bearer {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let response = request
             .config()
             .https_only(https_only)
             .max_redirects(5)
@@ -322,7 +334,7 @@ pub(crate) fn metadata(
     Ok(bytes)
 }
 
-fn stream(
+pub(crate) fn stream(
     mut body: impl Read,
     length: Option<u64>,
     limit: u64,

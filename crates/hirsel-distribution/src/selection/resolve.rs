@@ -73,6 +73,7 @@ pub struct Release {
     pub archive: Digest,
     pub size: u64,
     pub host: String,
+    pub targets: Vec<String>,
     pub root: PathBuf,
     pub envelope: Vec<u8>,
     pub launcher_asset: Option<(String, Digest)>,
@@ -286,7 +287,7 @@ impl Resolver<'_> {
             .ok_or_else(|| {
                 Failure::new(
                     Code::UnsupportedHost,
-                    format!("{tag} has no host archive for {}", self.host),
+                    format!("host absent: {tag} has no archive for {}", self.host),
                 )
             })?;
         for target in targets {
@@ -312,6 +313,7 @@ impl Resolver<'_> {
             commit: record.commit,
             record: digest,
             host: row.host,
+            targets: row.targets,
             archive: row.sha256,
             size: row.size,
             root,

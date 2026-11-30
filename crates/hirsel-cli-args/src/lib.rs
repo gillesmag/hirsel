@@ -99,8 +99,8 @@ macro_rules! commands {
 commands! {
     "version", "version [--json]", "Show the running Hirsel installation.";
         [Version] Version(VersionOption), None: HELP, Json as Once;
-    "upgrade", "upgrade [--check | --dry-run] [--version <ver> | --prerelease] [--json]", "Check or plan a toolchain upgrade.";
-        [Upgrade] Upgrade(UpgradeOption), None: HELP, UpgradeCheck as Once, UpgradeDryRun as Once, UpgradeVersion as Once, UpgradePrerelease as Once, Json as Once;
+    "upgrade", "upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]", "Check or plan a toolchain upgrade.";
+        [Upgrade] Upgrade(UpgradeOption), None: HELP, UpgradeCheck as Once, UpgradeDryRun as Once, UpgradeVersion as Once, UpgradeChannel as Once, Json as Once;
     "toolchain", "toolchain COMMAND", "Select and manage a Hirsel compiler.";
         Simple(NoOption), Namespace: HELP;
     "toolchain install", "toolchain install SPEC [--frozen]", "Install a verified generation alongside the default.";
@@ -111,6 +111,12 @@ commands! {
         Toolchain(ToolchainOption), One: HELP, PinUpdate as Once, Frozen as Once;
     "toolchain show", "toolchain show [--json]", "Inspect the effective selection locally.";
         [ToolchainRead] Toolchain(ToolchainOption), None: HELP, Json as Once;
+    "toolchain setup", "toolchain setup resolve|install", "Select and install one exact release for an automation job.";
+        Simple(NoOption), Namespace: HELP;
+    "toolchain setup resolve", "toolchain setup resolve [--version SELECTOR] [--checkout-root DIR] [--targets LIST] [--catalog DIR] [--frozen] [--json]", "Resolve the job's release and retain its signed decision.";
+        Toolchain(ToolchainOption), None: HELP, SetupVersion as Once, SetupCheckoutRoot as Once, SetupTargets as Once, SetupCatalog as Once, Frozen as Once, Json as Once;
+    "toolchain setup install", "toolchain setup install --record SHA256 [--targets LIST] [--checksum SHA256] [--verify MODE] [--archive FILE] [--export-archive FILE] [--frozen] [--json]", "Install one retained decision after every requested check.";
+        Toolchain(ToolchainOption), None: HELP, SetupRecord as Once, SetupTargets as Once, SetupChecksum as Once, SetupVerify as Once, SetupArchive as Once, SetupExportArchive as Once, Frozen as Once, Json as Once;
     "toolchain list", "toolchain list", "List the installed toolchain generations.";
         Toolchain(ToolchainOption), None: HELP;
     "toolchain override", "toolchain override set|unset", "Manage this directory's private toolchain binding.";

@@ -131,18 +131,56 @@ pub fn discover(
             source,
         });
     }
+    if let Some(winner) = pinned(&invocation.directory, overrides, None)? {
+        return Ok(winner);
+    }
+    Ok(Winner {
+        source: Source::Default,
+        request: default.map(Request::Record).ok_or_else(|| {
+            Failure::input(
+                "toolchain",
+                "no default toolchain; run hirsel toolchain default SPEC",
+            )
+        })?,
+    })
+}
+
+/// The project pin for an automation job that names the checkout it trusts.
+/// No manifest above `root` is opened, and bindings and defaults do not apply.
+pub fn pinned_within(directory: &Path, root: &Path) -> Result<Option<Winner>> {
+    let root = root
+        .canonicalize()
+        .map_err(|e| Failure::filesystem("resolve checkout root", e))?;
+    if !directory.starts_with(&root) {
+        return Err(Failure::input(
+            "checkout-root",
+            format!(
+                "{} is outside the checkout root {}",
+                directory.display(),
+                root.display()
+            ),
+        ));
+    }
+    pinned(directory, &[], Some(root.as_path()))
+}
+
+fn pinned(
+    directory: &Path,
+    overrides: &[Override],
+    bound: Option<&Path>,
+) -> Result<Option<Winner>> {
     let mut pinned_package: Option<Winner> = None;
-    for dir in invocation.directory.ancestors() {
+    for dir in directory.ancestors() {
         if pinned_package.is_none()
             && let Some(binding) = overrides.iter().find(|binding| binding.directory == dir)
         {
             let metadata = fs::metadata(dir)
                 .map_err(|e| Failure::filesystem("inspect override directory", e))?;
             if (metadata.dev(), metadata.ino()) == (binding.device, binding.inode) {
-                return Ok(Winner {
+                return Ok(Some(Winner {
                     source: Source::Override(dir.to_owned()),
                     request: binding.request.clone(),
-                });
+                }));
             }
         }
         if let Some((workspace, pin)) = project(dir, pinned_package.is_some())? {
@@ -162,10 +200,13 @@ pub fn discover(
                     request: Request::Pinned(pin),
                 };
                 if workspace {
-                    return Ok(winner);
+                    return Ok(Some(winner));
                 }
                 pinned_package = Some(winner);
             }
+        }
+        if bound == Some(dir) {
+            break;
         }
         match fs::symlink_metadata(dir.join(".git")) {
             Ok(_) => break,
@@ -173,16 +214,5 @@ pub fn discover(
             Err(e) => return Err(Failure::filesystem("inspect Git worktree boundary", e)),
         }
     }
-    if let Some(winner) = pinned_package {
-        return Ok(winner);
-    }
-    Ok(Winner {
-        source: Source::Default,
-        request: default.map(Request::Record).ok_or_else(|| {
-            Failure::input(
-                "toolchain",
-                "no default toolchain; run hirsel toolchain default SPEC",
-            )
-        })?,
-    })
+    Ok(pinned_package)
 }

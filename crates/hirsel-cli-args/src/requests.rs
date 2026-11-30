@@ -10,7 +10,7 @@ pub enum UpgradeOption {
     UpgradeCheck,
     UpgradeDryRun,
     UpgradeVersion(String),
-    UpgradePrerelease,
+    UpgradeChannel(String),
     Json,
 }
 
@@ -19,6 +19,15 @@ pub enum ToolchainOption {
     PinUpdate,
     ExpectCommit(String),
     GcDryRun,
+    SetupVersion(String),
+    SetupCheckoutRoot(String),
+    SetupTargets(String),
+    SetupRecord(String),
+    SetupChecksum(String),
+    SetupVerify(String),
+    SetupArchive(String),
+    SetupExportArchive(String),
+    SetupCatalog(String),
     Frozen,
     Json,
 }

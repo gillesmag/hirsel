@@ -2,7 +2,7 @@
 //! host of one authenticated release before choosing an installation path.
 mod directory;
 mod local;
-pub use directory::{Invocation, Override, Source, Winner, discover};
+pub use directory::{Invocation, Override, Source, Winner, discover, pinned_within};
 pub use local::LocalCompiler;
 
 use crate::{
@@ -21,6 +21,8 @@ pub enum Selector {
     Pre,
     Canary,
     Nightly,
+    /// The newest tagged release, stable or prerelease.
+    Latest,
     Commit(String),
 }
 
@@ -33,6 +35,7 @@ impl FromStr for Selector {
             "pre" => return Ok(Self::Pre),
             "canary" => return Ok(Self::Canary),
             "nightly" => return Ok(Self::Nightly),
+            "latest" => return Ok(Self::Latest),
             _ => {}
         }
         if let Some(oid) = text.strip_prefix("commit:") {
@@ -67,6 +70,7 @@ impl Selector {
             Self::Pre => class == Class::Pre,
             Self::Canary => class == Class::Canary && valid_tag(tag),
             Self::Nightly => class == Class::Nightly && valid_tag(tag),
+            Self::Latest => !class.is_rolling(),
             Self::Commit(oid) => oid == commit,
         }
     }
@@ -163,6 +167,7 @@ impl std::fmt::Display for Selector {
             Self::Pre => f.write_str("pre"),
             Self::Canary => f.write_str("canary"),
             Self::Nightly => f.write_str("nightly"),
+            Self::Latest => f.write_str("latest"),
             Self::Commit(oid) => write!(f, "commit:{oid}"),
         }
     }

@@ -63,8 +63,13 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     first_image = helper.read_bytes()
     update_image = first_image + b"qualified-test-image"
     pointer_key = key("qualification-pointer.pem")
-    pointers = catalog / "pointers"
-    pointers.mkdir()
+    def publish_pointers(**slots):
+        now = int(time.time())
+        def pointer(name):
+            version = slots.get(name)
+            return version and json.loads(signed(b"pointer", dict(schema=2,sequence=1,valid_from=now-60,
+                expires=now+3600,selector=name,tag="v"+version,record_sha256=digests[version]),pointer_key)[1])
+        (catalog / "channels.json").write_text(json.dumps({name: pointer(name) for name in ("latest","stable","pre")}))
     pointer_grant = dict(role="pointer",scope="*",public_key=base64.b64encode(pointer_key[1]).decode())
     keys.write_text(authorization(1,[grant,pointer_grant]))
     embedded.write_bytes(keys.read_bytes())
@@ -102,8 +107,8 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
         projects[version], digests[version] = project, digest
 
     qualification = [fault, "qualify", public, embedded, catalog, assets, "--"]
-    def command(args, code=0, cwd=root, **env):
-        done = subprocess.run(args,cwd=cwd,env={**environment, **env},capture_output=True,text=True,timeout=120)
+    def command(args, code=0, cwd=root, input=None, **env):
+        done = subprocess.run(args,cwd=cwd,env={**environment, **env},input=input,capture_output=True,text=True,timeout=120)
         assert done.returncode == code, (args,done.returncode,done.stdout,done.stderr)
         return done
     def run(*args, **kwargs):
@@ -199,10 +204,9 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     candidate.write_bytes(base64.b64decode(json.loads(authentic)["payload"]))
     assert "IntegrityFailure" in run("--version",cwd=projects[A],code=1).stderr
     candidate.write_bytes(authentic)
-    now = int(time.time())
-    pointer = dict(schema=2,sequence=1,valid_from=now-60,expires=now+3600,selector="stable",
-                   tag="v"+C,record_sha256=digests[C])
-    (pointers / "stable.json").write_text(signed(b"pointer",pointer,pointer_key)[1])
+    publish_pointers(latest=A)
+    setup_law(root,target,command,catalog,assets,projects,digests,A,B)
+    publish_pointers(stable=C)
     helper.write_bytes(b"damaged update")
     rejected = run("toolchain","self-update",code=1)
     assert "IntegrityFailure" in rejected.stderr and installed.read_bytes() == first_image
@@ -220,7 +224,80 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     assert not (marker.parent / "hirsel").exists()
     native_project_services(root / "native-services",launcher,Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]))
     print("Signed bootstrap and two-project launch passed. Production refused the candidate; "
-          "truncation, two killed writers, exact downgrade, late child reads and cached reinstall passed.")
+          "truncation, two killed writers, exact downgrade, late child reads, cached reinstall and "
+          "automation setup (bounded pin, five refusals, exported archive into an offline home) passed.")
+
+
+def setup_law(root, target, command, catalog, assets, projects, digests, A, B):
+    """An automation job installs exactly the release its checkout or its argument names."""
+    asset = assets / f"hirsel-v{A}-{target}.tar.gz"
+    archive = sha256(asset.read_bytes()).hexdigest()
+    def setup(job, *args, code=0, cwd=root, stdin="", **env):
+        done = command(["hirsel","toolchain","setup",*args,"--json"],code=code,cwd=cwd,input=stdin,
+                       HIRSEL_HOME=str(job),**env)
+        out = json.loads(done.stdout)
+        assert (out["exit"],out["command"]) == (code,"toolchain setup " + args[0]), out
+        return out["error"] if code else out["result"]
+    job = root / "job"
+    checkout = (root / "runner/checkout").resolve()
+    (checkout / "sub").mkdir(parents=True)
+    # Discovery that walks past the checkout adopts a pin left in the runner's own directories.
+    shutil.copyfile(projects[B] / "hirsel.hcfg", checkout.parent / "hirsel.hcfg")
+    stray = setup(job,"resolve","--checkout-root",checkout,code=2,cwd=checkout / "sub")
+    assert stray["field"] == "toolchain", stray
+    shutil.copyfile(projects[A] / "hirsel.hcfg", checkout / "hirsel.hcfg")
+    pinned = setup(job,"resolve","--checkout-root",checkout,cwd=checkout / "sub")
+    assert (pinned["source"],pinned["record_sha256"],pinned["archive_sha256"],pinned["installed"]) \
+        == ("project",digests[A],archive,False), pinned
+    assert pinned["pin"]["path"] == str(checkout / "hirsel.hcfg"), pinned
+    # An explicit version must win over the pin without hiding the pin from the job.
+    chosen = setup(job,"resolve","--version",B,"--checkout-root",checkout,cwd=checkout)
+    assert (chosen["source"],chosen["record_sha256"],chosen["pin"]["record_sha256"]) \
+        == ("argument",digests[B],digests[A]), chosen
+    # `latest` read as another channel's slot would find that slot empty here.
+    assert setup(job,"resolve","--version","latest")["tag"] == "v" + A
+    assert not (job / "toolchains").exists()
+
+    # Each refusal below must leave no generation: a job that ignores the exit
+    # status would otherwise run a compiler that failed its check.
+    refused = root / "job-refused"
+    setup(refused,"resolve","--version",A)
+    record = ("install","--record",digests[A])
+    def refuse(field, *args, code=1, **env):
+        error = setup(refused,*record,*args,code=code,**env)
+        assert (error["code"],error["field"]) == ("InvalidInput" if code == 2 else "IntegrityFailure",field), error
+        assert not (refused / "toolchains").exists(), field
+    refuse("targets","--targets","mips-unknown-none",code=2)
+    refuse("checksum","--checksum",digests[A])
+    tampered = root / "tampered.tar.gz"
+    data = bytearray(asset.read_bytes())
+    data[len(data) // 2] ^= 1
+    tampered.write_bytes(data)
+    refuse("archive","--archive",tampered,HIRSEL_OFFLINE="1")
+    assert not (refused / ".install/archives").exists()
+    statement = assets / (asset.name + ".attestation.json")
+    attested = ("--verify","signature+attestation")
+    refuse("verify",*attested)
+    for invalid in (dict(sha256=archive,commit="1"*40), dict(sha256=digests[A],commit="0"*40)):
+        statement.write_text(json.dumps(invalid))
+        refuse("verify",*attested)
+    statement.write_text(json.dumps(dict(sha256=archive,commit="0"*40)))
+    exported = root / "exported.tar.gz"
+    first = setup(refused,*record,*attested,"--checksum",archive,"--export-archive",exported)
+    assert first["installed"] and exported.read_bytes() == asset.read_bytes(), first
+
+    # An empty offline home takes its decision from published statements and
+    # its compiler from the exported bytes, and ends with the same tree.
+    def tree(path):
+        return {str(p.relative_to(path)): os.readlink(p) if p.is_symlink() else p.is_file() and sha256(p.read_bytes()).hexdigest()
+                for p in path.rglob("*") if p.name != "install-receipt.json"}
+    seeded = root / "job-seeded"
+    offline = dict(HIRSEL_OFFLINE="1")
+    assert setup(seeded,"resolve","--catalog",catalog,"--checkout-root",checkout,cwd=checkout,**offline)["record_sha256"] == digests[A]
+    second = setup(seeded,*record,"--archive",exported,**offline)
+    assert second["reused"] == "archive" and tree(Path(second["root"])) == tree(Path(first["root"])), second
+    selected = command(["hirsel","--version"],cwd=root,HIRSEL_HOME=str(seeded),HIRSEL_TOOLCHAIN="record:" + digests[A],**offline)
+    assert selected.stdout.splitlines()[0] == "hirsel " + A
 
 
 def native_project_services(directory, launcher, source):

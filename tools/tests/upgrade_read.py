@@ -293,7 +293,7 @@ def transport_laws(run, proxy, driver, root, target, current, prefix):
     result(["--check"], 1, "available", latest, hits(latest))
     proxy.catalog(stable, latest, inventory)
     result(["--check"], 1, "available", stable, hits(stable))
-    result(["--check", "--prerelease"], 1, "available", latest, hits(latest), "prerelease")
+    result(["--check", "--channel", "latest"], 1, "available", latest, hits(latest), "latest")
 
     selected = result(["--dry-run", "--version", latest], 0, "planned", latest,
                       [(ASSETS, sums_path(latest))], "exact")
@@ -513,15 +513,15 @@ def zero_network_laws(run, proxy, driver, source):
         ("--check", "--dry-run"), ("--check", "--check"),
         ("--version", "vv1.0.0"), ("--version", "1.0"), ("--version", "1.0.0 "),
         ("--version", "1.0.0/x"), ("--version", ""), ("--version", ">1.0.0"),
-        ("--version", "1.0.0", "--prerelease"), ("--version",),
+        ("--version", "1.0.0", "--channel", "latest"), ("--version",),
         ("--check", "operand"), ("--unknown",), ("--json",),
     ]:
         parse_response(run(driver, "upgrade", *args, "--json"), 2, "InvalidInput")
         proxy.take_requests([])
     help_ = json.loads(run(driver, "help", "upgrade", "--json").stdout)["result"]
-    assert help_["usage"] == "upgrade [--check | --dry-run] [--version <ver> | --prerelease] [--json]"
+    assert help_["usage"] == "upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]"
     assert {option["names"][0] for option in help_["options"]} == {
-        "--check", "--dry-run", "--version", "--prerelease", "--json", "--help",
+        "--check", "--dry-run", "--version", "--channel", "--json", "--help",
     }
     assert all(option["multiplicity"] == "once" for option in help_["options"]
                if option["names"][0] != "--help")

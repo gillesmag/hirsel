@@ -1,6 +1,7 @@
 //! Process entry point for the standalone toolchain manager.
 mod bindings;
 mod catalog;
+pub use catalog::Mirror;
 mod generations;
 pub use generations::compiler_lease;
 pub(crate) use generations::observed;
@@ -9,6 +10,9 @@ pub(crate) use maintenance::remove_managed;
 mod output;
 mod ownership;
 mod pin;
+mod provenance;
+pub use provenance::Provenance;
+mod setup;
 mod upgrade;
 
 use crate::{
@@ -121,6 +125,7 @@ pub struct Authority<'a> {
     pub catalog: &'a dyn selection::Catalog,
     pub assets: &'a crate::ReleaseSource,
     pub hooks: &'a dyn crate::Hooks,
+    pub provenance: &'a dyn Provenance,
 }
 
 impl<'a> Authority<'a> {
@@ -131,6 +136,7 @@ impl<'a> Authority<'a> {
             catalog: source,
             assets: source,
             hooks: &(),
+            provenance: source,
         }
     }
 }
@@ -161,8 +167,15 @@ pub fn bootstrap(home: &Path, tag: crate::Tag, authority: &Authority<'_>) -> Res
     let offline = env::var_os("HIRSEL_OFFLINE").as_deref() == Some(OsStr::new("1"));
     let channel = crate::Channel::Exact(tag);
     let selection = catalog::Selection::Bootstrap(&channel);
-    let Resolution::Release(release) =
-        catalog::resolve(home, home, selection, authority, offline, state.as_ref())?
+    let Resolution::Release(release) = catalog::resolve(
+        home,
+        home,
+        selection,
+        authority,
+        offline,
+        state.as_ref(),
+        &[],
+    )?
     else {
         unreachable!()
     };
@@ -190,10 +203,11 @@ pub fn run_at(
     let args = &invocation.arguments;
     let first = args.first().and_then(|arg| arg.to_str());
     let is_show = first == Some("toolchain") && args.get(1).is_some_and(|arg| arg == "show");
+    let setup = setup::command(args);
     let contract = if first == Some("upgrade") {
         upgrade::contract(args)
     } else {
-        "read"
+        setup.map_or("read", |(_, contract)| contract)
     };
     let result = home(executable).and_then(|home| {
         if first == Some("upgrade") {
@@ -204,9 +218,14 @@ pub fn run_at(
     });
     match result {
         Err(error)
-            if (is_show || first == Some("upgrade")) && args.iter().any(|arg| arg == "--json") =>
+            if (is_show || first == Some("upgrade") || setup.is_some())
+                && args.iter().any(|arg| arg == "--json") =>
         {
-            let command = if is_show { "toolchain show" } else { "upgrade" };
+            let command = match setup {
+                Some((command, _)) => command,
+                None if is_show => "toolchain show",
+                None => "upgrade",
+            };
             Ok(output::failure(command, contract, &error))
         }
         other => other,
@@ -265,6 +284,10 @@ fn dispatch(
     } else {
         None
     };
+    if sub == Some("setup") {
+        let options = request.as_ref().map_or(&[][..], |r| r.options.as_slice());
+        return setup::run(home, executable, invocation, authority, options);
+    }
     let state = state(home)?;
     let default = default_release(state.as_ref())?.map(|d| d.record);
     if manager && matches!(sub, Some("list" | "gc")) {
@@ -303,6 +326,7 @@ fn dispatch(
             authority,
             invocation.offline,
             state.as_ref(),
+            &[],
         )?
         else {
             unreachable!()
@@ -368,6 +392,7 @@ fn dispatch(
             authority,
             invocation.offline,
             state.as_ref(),
+            &[],
         ),
     };
     if sub == Some("show") {

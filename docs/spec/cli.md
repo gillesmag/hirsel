@@ -81,11 +81,14 @@ are opaque.
 | `MAJOR.MINOR` | Highest qualified stable patch in that series. Each numeric component has its canonical decimal spelling. An empty series fails. |
 | `stable` | Highest qualified release without a prerelease suffix. An empty stable channel fails. |
 | `pre` | Highest qualified prerelease, even after a newer stable release. |
+| `latest` | Highest qualified tagged release, stable or prerelease. |
+| `canary` | Newest qualified [rolling](release-statements.md) build of main for the hosts the signing host builds. |
+| `nightly` | Newest qualified rolling build of main that has every published host. |
 | `commit:<oid>` | One qualified release for that full lowercase Git commit ID. An unpublished or ambiguous commit requires an explicit local build or an exact tag, respectively. |
 
 The publisher orders versions by SemVer precedence, breaking equal precedence
 by bytewise canonical tag. Bootstrap chooses stable when available and latest
-qualified before the first stable. `upgrade --prerelease` selects latest
+qualified before the first stable. `upgrade --channel latest` selects latest
 including stable. A project's moving request advances only on an explicit
 pin update. The committed tag and payload digest control each invocation.
 The selectors in the table are exhaustive.
@@ -131,6 +134,7 @@ A frozen miss names the requested release, host and preinstallation command.
 | `hirsel toolchain keep` and `unkeep` | Retain or release the effective generation for physical-path consumers. |
 | `hirsel toolchain gc [--dry-run]` | Report candidates and retention reasons or reclaim eligible generations. |
 | `hirsel toolchain self-update` | Verify and replace a manager-owned launcher. Externally managed launchers remain under their installer's ownership. |
+| `hirsel toolchain setup resolve` and `setup install` | Select and install one exact release for an [automation job](#automation-setup). |
 
 Manager reads use the CLI finite JSON envelope. Invalid requests exit 2,
 integrity and availability-of-release refusals exit 1, and retryable busy,
@@ -138,6 +142,57 @@ transport or filesystem failures exit 75. The standalone `hirsel upgrade`
 operation targets the user default, including inside a pinned project.
 Its check, dry-run and explicit downgrade semantics apply to that default.
 A project update uses the pin command. [Inline pin](hcfg.md#project-toolchain)
+
+### Automation setup
+
+An automation job, such as the `hirsel-lang/setup-hirsel` Action, installs in two steps. Both
+print one finite envelope under `--json`, with the command `toolchain setup resolve` or
+`toolchain setup install`. An option value never starts with `-`, so a selector is never read
+as an option.
+
+```text
+hirsel [-C WORKDIR] toolchain setup resolve [--version SELECTOR] [--checkout-root DIR]
+       [--targets T1,T2] [--catalog DIR] [--frozen] [--json]
+hirsel toolchain setup install --record SHA256 [--targets T1,T2] [--checksum SHA256]
+       [--verify signature|signature+attestation] [--archive FILE] [--export-archive FILE]
+       [--frozen] [--json]
+```
+
+`setup resolve` installs nothing. It selects from `--version` or from the checkout's inline
+pin and from nothing else: `+SPEC`, `HIRSEL_TOOLCHAIN`, private overrides and the user default
+do not apply. With `--checkout-root DIR` the pin walk starts at the invocation directory, which
+must be inside `DIR`, and opens no manifest above `DIR`. Without `--version` the pin is
+required, and a checkout without one exits 2. With both, `--version` wins and the pin is still
+reported. The command verifies the release as any selection does and retains the signed
+decision in `$HIRSEL_HOME`. `--catalog DIR` reads the signed statements from a directory laid
+out as [the site publishes them](release-statements.md#promote-v043-pre-and-later-releases)
+instead of the network: `keys.json`, `records/<digest>.json`, `tags/<tag>.json`,
+`channels.json`, `series/<major.minor>.json`, `rolling/<class>.json` and `commits/<oid>.json`. Its bytes are
+untrusted and pass the same verification, so it seeds an empty offline home.
+
+`setup install` installs the retained decision that `--record` names by its payload digest,
+and marks the generation kept. Each requested check refuses before any generation is published.
+
+| Option | Check |
+|---|---|
+| `--targets` | Every named compilation target is in the selected host row. Exit 2, field `targets`. |
+| `--checksum` | The signed host archive digest equals the value, also for an installed generation. Exit 1, field `checksum`. |
+| `--archive FILE` | The supplied compressed archive has the signed size and SHA-256. It then passes the same extraction, smoke run and publication as a download. Exit 1, field `archive`, and nothing from the file is kept. |
+| `--verify signature+attestation` | GitHub lists a build attestation for the archive digest, and `gh attestation verify` accepts it for this repository, the release workflow, the tag ref and the record's commit. A `nightly` record is checked against the Nightly workflow on `refs/heads/main`. A `canary` record has no attestation and is refused. Exit 1, field `verify`. |
+
+The default `--verify signature` is the signed record alone and reads no input. With
+`signature+attestation` the command reads standard input to its end: empty input asks GitHub
+anonymously, and anything else is a bearer credential sent with that one request and to no
+redirect. The mode needs the network and the GitHub CLI on `PATH`, and exits 2 without either.
+`--export-archive FILE` writes the verified compressed archive to a new file after the install.
+
+The result has `version`, `tag`, `commit`, `host`, `root`, `bin`, `record_sha256`,
+`archive_sha256`, `archive_size`, `targets`, `installed`, `source` (`argument` or `project`),
+`request` and `pin` (null, or the manifest `path`, `request`, `release` and `record_sha256`).
+`setup install` adds `reused`: `installed`, `archive`, `store` for the manager's retained
+archive, or `none` for a download. A job then selects the generation with
+`HIRSEL_TOOLCHAIN=record:<record_sha256>`. A release without an archive for this host exits 1
+with `UnsupportedHost` and a detail that starts `host absent`.
 
 ## Toolchain version and upgrade
 
@@ -161,7 +216,7 @@ Install methods are `standalone`, `legacy-standalone`, `homebrew`, `pacman`,
 `nix`, `dev-checkout` and `unknown`. An inactive managed binary reports its own
 receipt. Malformed or mismatched ownership records yield `unknown`.
 
-`hirsel upgrade [--check | --dry-run] [--version <ver> | --prerelease] [--json]`
+`hirsel upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]`
 checks the local owner before accessing release metadata. Each option may
 appear once. The mode options are mutually exclusive, as are the release
 options. A pin accepts an exact SemVer 2.0 version with an optional leading
@@ -169,8 +224,10 @@ options. A pin accepts an exact SemVer 2.0 version with an optional leading
 row. They download no toolchain archive and make no changes to the prefix.
 
 By default Hirsel reads the published stable channel, falling back to the
-latest release if stable is absent. `--prerelease` reads the latest channel
-even when it points to a stable release. Automatic selection never downgrades
+latest release if stable is absent. `--channel latest` reads the latest channel
+even when it points to a stable release. `--channel canary` and `--channel nightly` follow the
+rolling pointers and need the signed catalog. A channel is named as its
+[selector](#toolchain-selection) is. Automatic selection never downgrades
 or switches between different tags of equal SemVer precedence. An exact pin
 bypasses the channel file and may select an older version or another build of
 the same version. A recorded tag with a different checksum is refused. Release
@@ -183,7 +240,7 @@ return 0 for an equal or newer local installation. The finite JSON document
 has command `upgrade`, contract `read` for check or `plan` for dry-run, the
 host triple in `target` when known and null `operation`. The result contains
 `status,current,selected,channel,prefix,asset,sha256`. Versions omit the
-leading `v`. Channel is `default`, `prerelease` or `exact`. Status is
+leading `v`. Channel is `default`, `latest`, `canary`, `nightly` or `exact`. Status is
 `current`, `ahead`, `available` or `planned`. A plan with a change has
 outcome `Planned`. Reads have outcome `Observed`. Both have effect `none`.
 

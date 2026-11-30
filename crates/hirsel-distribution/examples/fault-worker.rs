@@ -2,6 +2,8 @@
 //! by `HIRSEL_FAULT=<kill-before|kill-after|fail>:<barrier>[:<errno>]`.
 //! `kill-*` SIGKILLs this process; `fail` makes that step fail with `errno`
 //! (`ENOSPC`, `EXDEV`, `EIO` or `EACCES`).
+//! `qualify ROOT GRANTS CATALOG ASSETS -- ARGV`, or `HIRSEL_QUALIFICATION_DIR`
+//! with the launcher's own arguments, runs the launcher on a harness authority.
 use hirsel_distribution::{Barrier, Hooks};
 use rustix::io::Errno;
 use std::io;
@@ -40,16 +42,24 @@ hirsel_guard::install!();
 
 #[path = "fault_worker/qualification.rs"]
 mod qualification;
-use qualification::qualification;
+use qualification::Fixture;
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let qualify = args.first().is_some_and(|v| v == "qualify");
-    let spec = std::env::var("HIRSEL_FAULT").ok();
-    if qualify && spec.is_none() {
-        return finish(qualification(&args[1..], &()));
-    }
-    let spec = spec.expect("HIRSEL_FAULT names the fault");
+    let fixture = if args.first().is_some_and(|v| v == "qualify") {
+        Some(Fixture::explicit(&args[1..]))
+    } else {
+        std::env::var_os("HIRSEL_QUALIFICATION_DIR").map(|directory| {
+            Ok(Fixture::directory(
+                std::path::Path::new(&directory),
+                args.clone(),
+            ))
+        })
+    };
+    let Ok(spec) = std::env::var("HIRSEL_FAULT") else {
+        let fixture = fixture.expect("HIRSEL_FAULT names the fault");
+        return finish(fixture.and_then(|fixture| fixture.run(&())));
+    };
     let mut parts = spec.split(':');
     let when = parts.next().unwrap_or_default().to_owned();
     let name = parts.next().unwrap_or_default();
@@ -68,8 +78,8 @@ fn main() {
         barrier,
         errno,
     };
-    if qualify {
-        return finish(qualification(&args[1..], &fault));
+    if let Some(fixture) = fixture {
+        return finish(fixture.and_then(|fixture| fixture.run(&fault)));
     }
     std::process::exit(hirsel_distribution::worker::main(args, &fault));
 }

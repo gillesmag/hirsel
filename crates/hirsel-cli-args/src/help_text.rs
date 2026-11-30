@@ -192,7 +192,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         } else if matches!(contract, ReadContract::Decision) {
             &[&["--decision", "--approve"]]
         } else if matches!(contract, ReadContract::Upgrade) {
-            &[&["--check", "--dry-run"], &["--version", "--prerelease"]]
+            &[&["--check", "--dry-run"], &["--version", "--channel"]]
         } else {
             &[]
         };

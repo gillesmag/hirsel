@@ -147,7 +147,7 @@ def qualify_release(tag, release, baseline, legacy):
             proxy.catalog(stable, preview, demo_sums)
             assert f"selected {stable}" in run(shell, installer, "--check", **curl_env)
             proxy.take_requests(discovery + [(ASSETS, sums_path(stable))])
-            assert f"{preview} is available" in run(shell, installer, "--check", "--prerelease", code=1, **curl_env)
+            assert f"{preview} is available" in run(shell, installer, "--check", "--channel", "latest", code=1, **curl_env)
             proxy.take_requests(discovery + [(ASSETS, sums_path(preview))])
             proxy.response(ORIGIN, "/releases/v1/channels.json", status=503)
             assert "available" in run(shell, installer, "--check", code=1, HIRSEL_VERSION=tag, **curl_env)

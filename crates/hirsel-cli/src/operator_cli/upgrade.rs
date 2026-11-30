@@ -249,18 +249,11 @@ fn read(
         Opt::UpgradeVersion(value) => Some(value.as_str()),
         _ => None,
     });
-    let prerelease = options.contains(&Opt::UpgradePrerelease);
-    let channel = match (pin, prerelease) {
-        (Some(_), true) => {
-            return Err(Failure::input(
-                "version",
-                "--version and --prerelease are mutually exclusive",
-            ));
-        }
-        (Some(pin), false) => Channel::Exact(pin.parse()?),
-        (None, true) => Channel::Prerelease,
-        (None, false) => Channel::Default,
-    };
+    let named = options.iter().find_map(|option| match option {
+        Opt::UpgradeChannel(value) => Some(value.as_str()),
+        _ => None,
+    });
+    let channel = Channel::select(pin, named)?;
     let active = resolve_install(true)?.into_active()?;
     let source = ReleaseSource::published();
     let plan = source.resolve(&channel, target)?;

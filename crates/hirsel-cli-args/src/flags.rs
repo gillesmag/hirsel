@@ -5,6 +5,15 @@ flags! {
     PinUpdate ["--update"] => "Resolve the pin's saved request again.";
     ExpectCommit ["--expect-commit"] "OID" => "Check the local product's recorded source commit.";
     GcDryRun ["--dry-run"] => "Show generation collection candidates and retention reasons.";
+    SetupVersion ["--version"] "SELECTOR" => "Select a published release instead of the project pin.";
+    SetupCheckoutRoot ["--checkout-root"] "DIR" => "Read project pins at or below this directory only.";
+    SetupTargets ["--targets"] "LIST" => "Require these comma-separated compiler targets in the selected host archive.";
+    SetupRecord ["--record"] "SHA256" => "Install the release decision with this record digest.";
+    SetupChecksum ["--checksum"] "SHA256" => "Require this digest for the selected host archive.";
+    SetupVerify ["--verify"] "MODE" => "Require signature or signature+attestation. The latter reads an optional GitHub token from standard input.";
+    SetupArchive ["--archive"] "FILE" => "Admit this compressed host archive instead of downloading it.";
+    SetupExportArchive ["--export-archive"] "FILE" => "Write the verified compressed host archive to a new file.";
+    SetupCatalog ["--catalog"] "DIR" => "Read signed release statements from this directory instead of the network.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
     Create ["--create"] "SPEC" => "Create a group from a host_v1.Group document if its observed name is absent.";
@@ -110,7 +119,7 @@ flags! {
     UpgradeCheck ["--check"] => "Check whether a toolchain change is available.";
     UpgradeDryRun ["--dry-run"] => "Show the selected asset and checksum.";
     UpgradeVersion ["--version"] "<ver>" => "Select an exact SemVer release, including an older release.";
-    UpgradePrerelease ["--prerelease"] => "Select the latest release, including prereleases.";
+    UpgradeChannel ["--channel"] "<name>" => "Follow latest, canary or nightly instead of stable.";
     Json ["--json"] => "Print structured JSON.";
     SourceCore ["--source-core"] => "Check supplied core and std sources.";
     SourceStd ["--source-std"] => "Check std from source instead of its product.";

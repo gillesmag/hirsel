@@ -45,17 +45,11 @@ pub(super) fn run(
         Opt::UpgradeVersion(v) => Some(v),
         _ => None,
     });
-    let channel = match (tag, flags.contains(&Opt::UpgradePrerelease)) {
-        (Some(_), true) => {
-            return Err(Failure::input(
-                "version",
-                "--version and --prerelease are mutually exclusive",
-            ));
-        }
-        (Some(tag), false) => Channel::Exact(tag.parse()?),
-        (None, true) => Channel::Prerelease,
-        (None, false) => Channel::Default,
-    };
+    let named = flags.iter().find_map(|f| match f {
+        Opt::UpgradeChannel(name) => Some(name.as_str()),
+        _ => None,
+    });
+    let channel = Channel::select(tag.map(String::as_str), named)?;
     ownership::check_owner(home, executable)?;
     let state = state(home)?;
     let default = default_release(state.as_ref())?
@@ -73,6 +67,7 @@ pub(super) fn run(
             authority,
             offline,
             state.as_ref(),
+            &[],
         )? {
             Resolution::Release(release) => Ok(release),
             _ => unreachable!(),

@@ -118,8 +118,11 @@ impl From<Digest> for String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Channel {
+    /// Stable, or latest while no stable release exists.
     Default,
-    Prerelease,
+    Latest,
+    Canary,
+    Nightly,
     Exact(Tag),
 }
 
@@ -139,15 +142,38 @@ impl Channel {
                     return Ok(Some(stable));
                 }
             }
-            Self::Prerelease => {}
+            Self::Latest => {}
+            Self::Canary | Self::Nightly => return pointer(self.name()),
         }
         pointer("latest")
+    }
+
+    /// The release options of `upgrade` and the installer. A channel takes
+    /// the selector name of the pointer it follows.
+    pub fn select(version: Option<&str>, channel: Option<&str>) -> Result<Self> {
+        match (version, channel) {
+            (Some(_), Some(_)) => Err(Failure::input(
+                "version",
+                "--version and --channel are mutually exclusive",
+            )),
+            (Some(version), None) => version.parse().map(Self::Exact),
+            (None, None) => Ok(Self::Default),
+            (None, Some("latest")) => Ok(Self::Latest),
+            (None, Some("canary")) => Ok(Self::Canary),
+            (None, Some("nightly")) => Ok(Self::Nightly),
+            (None, Some(_)) => Err(Failure::input(
+                "channel",
+                "expected latest, canary or nightly",
+            )),
+        }
     }
 
     pub fn name(&self) -> &'static str {
         match self {
             Self::Default => "default",
-            Self::Prerelease => "prerelease",
+            Self::Latest => "latest",
+            Self::Canary => "canary",
+            Self::Nightly => "nightly",
             Self::Exact(_) => "exact",
         }
     }

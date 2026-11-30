@@ -256,14 +256,115 @@ pub(super) fn plan(release: &Release) -> Plan {
     }
 }
 
+/// Extra constraints and byte sources for one admission. Every source ends
+/// in the same digest check, extraction and publication.
+#[derive(Default)]
+pub(super) struct Admission<'a> {
+    pub offline: bool,
+    /// An untrusted compressed archive supplied by the caller.
+    pub archive: Option<&'a Path>,
+    pub checksum: Option<Digest>,
+    /// Require build provenance, with an optional credential for its lookup.
+    pub provenance: Option<Option<&'a str>>,
+    pub export: Option<&'a Path>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reuse {
+    Installed,
+    Archive,
+    Store,
+    None,
+}
+
+impl Reuse {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::Archive => "archive",
+            Self::Store => "store",
+            Self::None => "none",
+        }
+    }
+}
+
 pub(super) fn ensure(
     home: &Path,
     release: &Release,
     offline: bool,
     authority: &super::Authority<'_>,
 ) -> Result<OwnedFd> {
-    if let Some(dir) = lease(home, super::state(home)?.as_ref(), release)? {
-        return Ok(dir);
+    let admission = Admission {
+        offline,
+        ..Admission::default()
+    };
+    admit(home, release, &admission, authority).map(|(lease, _)| lease)
+}
+
+/// The caller's file is copied while it is hashed. Later steps read the copy.
+fn supplied(path: &Path, release: &Release) -> Result<File> {
+    let refused = |mut failure: Failure| {
+        if failure.code == Code::IntegrityFailure {
+            failure.field = Some("archive");
+        }
+        failure
+    };
+    let input = File::open(path).map_err(fsx::io_failure("open supplied archive"))?;
+    let metadata = input
+        .metadata()
+        .map_err(fsx::io_failure("inspect supplied archive"))?;
+    if !metadata.is_file() {
+        return Err(Failure::input("archive", "expected a regular file"));
+    }
+    let name = release.tag.asset(HOST);
+    if metadata.len() != release.size {
+        return Err(refused(Failure::integrity(format!(
+            "supplied {name} has {} bytes; the signed archive has {}",
+            metadata.len(),
+            release.size
+        ))));
+    }
+    let mut copy =
+        tempfile::tempfile().map_err(fsx::io_failure("create anonymous archive scratch"))?;
+    let digest =
+        crate::transport::stream(input, None, release.size, &name, &mut copy).map_err(refused)?;
+    if digest != release.archive {
+        return Err(refused(Failure::integrity(format!(
+            "supplied {name} differs from the signed archive digest"
+        ))));
+    }
+    Ok(copy)
+}
+
+pub(super) fn admit(
+    home: &Path,
+    release: &Release,
+    admission: &Admission<'_>,
+    authority: &super::Authority<'_>,
+) -> Result<(OwnedFd, Reuse)> {
+    if admission.checksum.is_some_and(|d| d != release.archive) {
+        return Err(Failure {
+            field: Some("checksum"),
+            ..Failure::integrity(format!(
+                "the signed {} has digest {}, not the required checksum",
+                release.tag.asset(HOST),
+                release.archive
+            ))
+        });
+    }
+    if admission
+        .export
+        .is_some_and(|p| p.symlink_metadata().is_ok())
+    {
+        return Err(Failure::input(
+            "export-archive",
+            "the export destination already exists",
+        ));
+    }
+    // Provenance and export read the compressed bytes of an installed tree too.
+    let bytes = admission.provenance.is_some() || admission.export.is_some();
+    if !bytes && let Some(dir) = lease(home, super::state(home)?.as_ref(), release)? {
+        return Ok((dir, Reuse::Installed));
     }
     let plan = plan(release);
     let state = super::state(home)?;
@@ -278,17 +379,34 @@ pub(super) fn ensure(
         .map(|dir| fsx::open_owned_file(dir, &name))
         .transpose()?
         .flatten();
-    let fresh = cached.is_none();
-    let mut archive = match cached {
-        Some(file) => file,
-        None if offline => return Err(missing(release)),
-        None => {
+    let (mut archive, source) = match (admission.archive, cached) {
+        (Some(path), _) => (supplied(path, release)?, Reuse::Archive),
+        (None, Some(mut file)) => {
+            if bytes {
+                // Extraction checks this digest only for a tree it publishes.
+                let digest = crate::transport::stream(
+                    &mut file,
+                    None,
+                    release.size,
+                    &plan.asset,
+                    std::io::sink(),
+                )?;
+                if digest != release.archive {
+                    return Err(Failure::integrity(
+                        "retained archive differs from the signed archive digest",
+                    ));
+                }
+            }
+            (file, Reuse::Store)
+        }
+        (None, None) if admission.offline => return Err(missing(release)),
+        (None, None) => {
             let mut file = tempfile::tempfile()
                 .map_err(fsx::io_failure("create anonymous archive scratch"))?;
             let mut limits = ArchiveLimits::default();
             limits.compressed = limits.compressed.min(release.size);
             authority.assets.download_to(&plan, limits, &mut file)?;
-            file
+            (file, Reuse::None)
         }
     };
     if archive
@@ -302,23 +420,50 @@ pub(super) fn ensure(
         ));
     }
     let locked = super::lock(home, true)?.expect("created manager home");
-    if let Some(dir) = lease(home, Some(locked.state()), release)? {
-        return Ok(dir);
+    let installed = lease(home, Some(locked.state()), release)?;
+    if !bytes && let Some(dir) = installed {
+        return Ok((dir, Reuse::Installed));
     }
     catalog::recheck(&locked, authority, release)?;
-    if fresh {
-        let cache = fsx::owned_dir(locked.state(), "archives", Some(0o700))?
-            .expect("created archive cache");
+    let cache =
+        fsx::owned_dir(locked.state(), "archives", Some(0o700))?.expect("created archive cache");
+    if source != Reuse::Store {
         archive
             .rewind()
-            .map_err(fsx::io_failure("rewind downloaded archive"))?;
+            .map_err(fsx::io_failure("rewind verified archive"))?;
         fsx::write_file(&cache, &name, 0o600, |output| {
             std::io::copy(&mut archive, output).map_err(fsx::io_failure("retain verified archive"))
         })?;
         collect_archives(&cache)?;
     }
-    publish(&locked, release, &mut archive, authority.hooks)?;
-    lease(home, Some(locked.state()), release)?.ok_or_else(|| missing(release))
+    if let Some(token) = admission.provenance {
+        let retained = locked.prefix().join(STATE).join("archives").join(&name);
+        authority.provenance.verify(&retained, release, token)?;
+    }
+    let reuse = if installed.is_some() {
+        Reuse::Installed
+    } else {
+        source
+    };
+    let dir = match installed {
+        Some(dir) => dir,
+        None => {
+            publish(&locked, release, &mut archive, authority.hooks)?;
+            lease(home, Some(locked.state()), release)?.ok_or_else(|| missing(release))?
+        }
+    };
+    if let Some(path) = admission.export {
+        let mut retained = fsx::open_owned_file(&cache, &name)?.ok_or_else(|| missing(release))?;
+        let mut output = File::options()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(fsx::io_failure("create exported archive"))?;
+        std::io::copy(&mut retained, &mut output)
+            .and_then(|_| output.sync_all())
+            .map_err(fsx::io_failure("write exported archive"))?;
+    }
+    Ok((dir, reuse))
 }
 
 fn publish(

@@ -8,7 +8,7 @@ use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -118,42 +118,88 @@ impl Decisions for Store<'_> {
     }
 }
 
+/// Where the site publishes one statement below `/releases/v2/`. The three
+/// channel pointers share one object and are named by slot.
+fn published<'a>(key: &Lookup<'a>) -> (String, Option<&'a str>) {
+    match key {
+        Lookup::Pointer(name @ ("pre" | "stable" | "latest")) => ("channels".into(), Some(name)),
+        Lookup::Authorization => ("keys".into(), None),
+        Lookup::Record(d) => (format!("records/{d}"), None),
+        Lookup::Tag(t) => (format!("tags/{}", t.canonical()), None),
+        Lookup::Pointer(name @ ("canary" | "nightly")) => (format!("rolling/{name}"), None),
+        Lookup::Pointer(name) => match name.strip_prefix("commit:") {
+            Some(commit) => (format!("commits/{commit}"), None),
+            None => (format!("series/{name}"), None),
+        },
+    }
+}
+
+fn limit(slot: Option<&str>) -> u64 {
+    match slot {
+        Some(_) => 3 * ENVELOPE_LIMIT as u64 + 1024,
+        None => ENVELOPE_LIMIT as u64,
+    }
+}
+
+fn statement(bytes: Vec<u8>, slot: Option<&str>) -> Result<Option<Box<dyn Read>>> {
+    let bytes = match slot {
+        Some(name) => crate::statements::channel_envelope(&bytes, name)?,
+        None => Some(bytes),
+    };
+    Ok(bytes.map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read>))
+}
+
 impl Catalog for ReleaseSource {
     fn open(&self, key: Lookup<'_>) -> Result<Option<Box<dyn Read + '_>>> {
-        if let Lookup::Pointer(name @ ("pre" | "stable" | "latest")) = key {
-            let (body, length) = self.get(
-                "https://hirsel.ai/releases/v2/channels.json",
-                "release channels",
-            )?;
-            let bytes = crate::transport::metadata(
-                body,
-                length,
-                3 * ENVELOPE_LIMIT as u64 + 1024,
-                "release channels",
-            )?;
-            return Ok(crate::statements::channel_envelope(&bytes, name)?
-                .map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read>));
-        }
-        let path = match key {
-            Lookup::Authorization => "keys".into(),
-            Lookup::Record(d) => format!("records/{d}"),
-            Lookup::Tag(t) => format!("tags/{}", t.canonical().replace('+', "%2B")),
-            Lookup::Pointer(name @ ("canary" | "nightly")) => format!("rolling/{name}"),
-            Lookup::Pointer(name) => {
-                if let Some(commit) = name.strip_prefix("commit:") {
-                    format!("commits/{commit}")
-                } else {
-                    format!("series/{name}")
-                }
-            }
-        };
-        match self.get(&format!("https://hirsel.ai/releases/v2/{path}.json"), &path) {
-            Ok((body, len)) => Ok(Some(Box::new(std::io::Cursor::new(
-                crate::transport::metadata(body, len, ENVELOPE_LIMIT as u64, &path)?,
-            )))),
+        let (path, slot) = published(&key);
+        let url = format!(
+            "https://hirsel.ai/releases/v2/{}.json",
+            path.replace('+', "%2B")
+        );
+        match self.get(&url, &path) {
+            Ok((body, len)) => statement(
+                crate::transport::metadata(body, len, limit(slot), &path)?,
+                slot,
+            ),
             Err(error) if error.code == Code::ReleaseMissing => Ok(None),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Signed statements laid out in a directory as the site publishes them.
+/// The bytes are untrusted. The resolver verifies each one as it would a
+/// fetched statement.
+pub struct Mirror(PathBuf);
+
+impl Mirror {
+    pub fn new(directory: &Path) -> Result<Self> {
+        if !directory.is_dir() {
+            return Err(Failure::input(
+                "catalog",
+                format!("{} is not a directory", directory.display()),
+            ));
+        }
+        Ok(Self(directory.to_owned()))
+    }
+}
+
+impl Catalog for Mirror {
+    fn open(&self, key: Lookup<'_>) -> Result<Option<Box<dyn Read + '_>>> {
+        let (path, slot) = published(&key);
+        let file = match std::fs::File::open(self.0.join(format!("{path}.json"))) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(Failure::filesystem("open catalog statement", e)),
+        };
+        let mut bytes = Vec::new();
+        file.take(limit(slot) + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Failure::filesystem("read catalog statement", e))?;
+        if bytes.len() as u64 > limit(slot) {
+            return Err(Failure::integrity(format!("{path} exceeds its size limit")));
+        }
+        statement(bytes, slot)
     }
 }
 
@@ -261,6 +307,7 @@ pub(super) fn resolve(
     authority: &super::Authority<'_>,
     offline: bool,
     state: Option<&OwnedFd>,
+    targets: &[String],
 ) -> Result<Resolution> {
     let store = Store {
         state,
@@ -312,9 +359,9 @@ pub(super) fn resolve(
             .as_secs(),
     };
     match selection {
-        Selection::Project(winner) => resolver.resolve(winner, offline, &[]),
+        Selection::Project(winner) => resolver.resolve(winner, offline, targets),
         Selection::Bootstrap(channel) | Selection::Inspect(channel) => {
-            resolver.bootstrap(channel, offline, &[])
+            resolver.bootstrap(channel, offline, targets)
         }
     }
 }
