@@ -669,8 +669,11 @@ redirect out of it gives `CrossOrigin` before any byte goes to the other origin.
 
 Retry a reused connection on a fresh connection **once**, only before any response byte and
 only for `Write(_)`, `Receive(_)` or a head cut short by peer close (`MalformedHead`).
-Either the request has not started, or its method must be safe under RFC 9110 §9.2.1. A new
-connection gets no retry.
+Either the request has not started, or its method must be safe under RFC 9110 §9.2.1. An
+`Idempotency-Key` field does not make a request eligible. A new connection gets no retry.
+A connection error after any request byte left and before any response byte, when not
+retried, is `Uncertain(e)`: the server may have acted on the request. Every other connection
+error is `Http(e)`.
 
 ## 2. Stream ownership
 

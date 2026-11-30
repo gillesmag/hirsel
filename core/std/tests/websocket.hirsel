@@ -282,19 +282,46 @@ fn assembly_at_limit() -> bool {
     full && event(websocket.next(mut over, b, mut at)) == 1009
 }
 
-// Every split point in the masked frame gives exactly one final message.
+// Every split point in a masked frame gives exactly one final message. Besides
+// RFC 6455's masked "Hello", the Autobahn 1.2.3 and 1.2.7 lengths (126 and 65536)
+// put a split inside the two-byte and the eight-byte extended length. The large
+// frame is split through its header, mask and first payload bytes.
 // Mutants: mask_offset_from_read_chunk, forget_header_prefix.
 // expect: run all_splits() = true
 fn all_splits() -> bool {
-    let b = unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
-    for k in 0u64 .. list.len(b) {
-        let mut d = websocket.decoder(Server, 256)
+    let wide = masked_fill(unhex("82 fe 00 7e"), 126)
+    let huge = masked_fill(unhex("82 ff 00 00 00 00 00 01 00 00"), 65536)
+    let mut fill126: Bytes = list.new()
+    list.fill(mut fill126, 126, 0xfe)
+    let mut fill65536: Bytes = list.new()
+    list.fill(mut fill65536, 65536, 0xfe)
+    let hello = unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
+    splits(hello, b"Hello", list.len(hello)) && splits(wide, fill126, list.len(wide)) && splits(
+        huge, fill65536, 24)
+}
+
+// A client frame of n 0xfe bytes after `head`, masked with RFC 6455's 37fa213d.
+fn masked_fill(head: Bytes, n: u64) -> Bytes {
+    let mask: Inline[u8, 4] =[0x37, 0xfa, 0x21, 0x3d]
+    let mut b: Bytes = clone(head)
+    for i in 0u64 .. 4 {
+        list.push(mut b, mask[i])
+    }
+    for i in 0u64 .. n {
+        list.push(mut b, 0xfe ^ mask[i % 4])
+    }
+    take b
+}
+
+fn splits(b: Bytes, plain: Bytes, cuts: u64) -> bool {
+    for k in 0u64 .. cuts {
+        let mut d = websocket.decoder(Server, 65536)
         let mut at: u64 = 0
         if event(websocket.next(mut d, list.slice(b, 0, k), mut at)) != 0 {
             return false
         }
         at = 0
-        if !payload(websocket.next(mut d, list.slice(b, k, list.len(b)), mut at), b"Hello") {
+        if !payload(websocket.next(mut d, list.slice(b, k, list.len(b)), mut at), plain) {
             return false
         }
     }

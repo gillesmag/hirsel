@@ -1056,9 +1056,11 @@ pub type ContentCoding: key + send = Gzip | Deflate | Zstd
 
 pub type CodingError: send = Unsupported | Flate(flate.FlateError) | Zstd(zstd.ZstdError)
 
-pub type FetchError: send = Http(Error) | Url(uri.Error) | Scheme | UserInfo | Resolve(NetError)
-    | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin | Coding(
-    CodingError) | Busy | Gone
+/// `Uncertain(e)` is a connection error after request bytes left and before any response
+/// byte arrived: the server may have acted on the request (HTTP-18).
+pub type FetchError: send = Http(Error) | Uncertain(Error) | Url(uri.Error) | Scheme | UserInfo
+    | Resolve(NetError) | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin
+    | Coding(CodingError) | Busy | Gone
 
 pub type Response = http_fetch.Response
 

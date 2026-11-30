@@ -643,6 +643,96 @@ fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     timed_out && busy && first == b"held" && served && result.unwrap(task.join(take peer))
 }
 
+type Stale: send {
+    listener: Listener,
+    clock: Clock,
+    deadline: u64,
+    method: String
+}
+
+// Serves /a, then reads the request for /b on the same connection and closes it
+// unanswered. On the next connection it answers /b if it comes again, then /c.
+// Returns how many /b requests arrived, or 0 on any other request.
+fn stale_peer(take job: Stale) -> u64 waits {
+    let Stale(listener: take site, clock, deadline, method: take method) = take job
+    let until = At(clock, deadline)
+    let mut accepting = take site
+    let body = if method == "GET" {
+        b""
+    } else {
+        b"x"
+    }
+    let doomed = wire_exchange(method, "/b", body, false, false, b"")
+    let (first, _) = result.unwrap(host.accept(mut accepting, until))
+    let (a_in, a_out) = net.split(take first)
+    let mut input = take a_in
+    let mut output = take a_out
+    if !request_matches(mut input, wire_exchange("GET", "/a", b"", false, false, b""), until) {
+        return 0
+    }
+    result.unwrap(send_all(mut output, reply(200, "", b"one"), until))
+    if !request_matches(mut input, doomed, until) {
+        return 0
+    }
+    let _ = take input
+    let _ = take output
+    let mut count: u64 = 1
+    let (second, _) = result.unwrap(host.accept(mut accepting, until))
+    let (b_in, b_out) = net.split(take second)
+    let mut next_input = take b_in
+    let mut next_output = take b_out
+    if method == "GET" {
+        if !request_matches(mut next_input, doomed, until) {
+            return 0
+        }
+        count += 1
+        result.unwrap(send_all(mut next_output, reply(200, "", b"two"), until))
+    }
+    if !request_matches(mut next_input, wire_exchange("GET", "/c", b"", false, false, b""), until) {
+        return 0
+    }
+    result.unwrap(send_all(mut next_output, reply(200, "", b"after"), until))
+    count
+}
+
+fn stale_case(n: Net, c: Clock, tasks: Tasks, method: String) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 2000000000
+    let peer = task.spawn(tasks, bytes 131072, Stale(listener: take site, clock: c, deadline: end,
+        method: string.from(method)), stale_peer)
+    let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
+    let cl = http_client.handle(p)
+    let mut a: Bytes = list.new()
+    let first = result.unwrap(http_client.get(cl, fixture_url(address.port, "/a"), mut a, end))
+    let mut segments: List[http_client.Segment] = list.new()
+    if method != "GET" {
+        list.push(mut segments, Plain(b"x"))
+    }
+    let req = http_client.Fetch(method: string.from(method), url: fixture_url(address.port, "/b"),
+        headers: list.new(), body: take segments)
+    let outcome = match http_client.fetch(cl, req, end) {
+        Ok(take r) => if body_of(take r) == b"two" {
+            2u64
+        } else {
+            0u64
+        },
+        Error(Uncertain(Receive(_))) => 1,
+        Error(Uncertain(MalformedHead)) => 1,
+        Error(_) => 0,
+    }
+    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(address.port, "/c"), end)))
+    let count = result.unwrap(task.join(take peer))
+    first == 200 && a == b"one" && after == b"after" && count == outcome
+}
+
+// HTTP-18, RFC 9110 §9.2.2. The peer reads a request on a reused connection and closes it
+// unanswered. A GET goes again once on a fresh connection, so the peer sees it once
+// per connection. A POST whose bytes left is not sent again and fails Uncertain.
+// expect: run fetch_stale_retry(network) = true
+fn fetch_stale_retry(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    stale_case(n, c, tasks, "GET") && stale_case(n, c, tasks, "POST")
+}
+
 // FE9. An endpoint never reaches another origin: a redirect there ends the call
 // with CrossOrigin before the other origin sees a connection.
 // expect: run fetch_endpoint_confined(network) = true

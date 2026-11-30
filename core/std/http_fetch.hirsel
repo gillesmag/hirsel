@@ -567,18 +567,37 @@ fn park(take lease: Lease) {
     }
 }
 
-fn retryable(e: http_client.Error, conn: http_client.Connection, method: String) -> bool {
-    if http_client.response_started(conn) {
-        return false
+// The outcome of a failed exchange: once request bytes left and no response byte
+// arrived, the server may have acted on the request.
+fn outcome_of(take e: http_client.Error, conn: http_client.Connection) -> http_client.FetchError {
+    if http_client.request_started(conn) && !http_client.response_started(conn) {
+        Uncertain(take e)
+    } else {
+        Http(take e)
     }
-    let transport_error = match e {
+}
+
+fn transport(e: http_client.Error) -> bool {
+    match e {
         Write(_) => true,
         Receive(_) => true,
         MalformedHead => true,
         _ => false,
     }
-    transport_error && (!http_client.request_started(conn) || method == "GET" || method == "HEAD" ||
-        method == "OPTIONS" || method == "TRACE")
+}
+
+// HTTP-18: a reused connection's failure before any response byte is retried when no
+// request byte left, or when the method is safe.
+fn retryable(f: http_client.FetchError, conn: http_client.Connection, method: String) -> bool {
+    if http_client.response_started(conn) {
+        return false
+    }
+    match f {
+        Http(e) => transport(e),
+        Uncertain(e) => transport(e) && (method == "GET" || method == "HEAD" || method ==
+            "OPTIONS" || method == "TRACE"),
+        _ => false,
+    }
 }
 
 fn exchange(mut conn: http_client.Connection, u: HopUrl, method: String, headers: List[
@@ -603,15 +622,20 @@ fn hop(cl: Client, u: HopUrl, take kept: Option[Lease], method: String, headers:
             lease.reused = true
             return Ok(take lease)
         },
-        Error(e) => if !lease.reused || !retryable(e, lease.conn, method) {
-            return Error(Http(e))
+        Error(take e) => {
+            let f = outcome_of(take e, lease.conn)
+            if !lease.reused || !retryable(f, lease.conn, method) {
+                return Error(take f)
+            }
         },
     }
     {
         let stale = take lease
     }
     let mut fresh = checkout(cl, u.site, true, deadline)?
-    result.map_err(exchange(mut fresh.conn, u, method, headers, segments, deadline), http_error)?
+    if let Error(take e) = exchange(mut fresh.conn, u, method, headers, segments, deadline) {
+        return Error(outcome_of(take e, fresh.conn))
+    }
     fresh.reused = true
     Ok(take fresh)
 }

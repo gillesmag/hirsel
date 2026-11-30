@@ -151,7 +151,7 @@ pub type Fetch: send { method: String, url: String, headers: List[Header], body:
 pub type Call: send { method: String, target: String, headers: List[Header], body: List[Segment] }
 pub type ContentCoding: key + send = Gzip | Deflate | Zstd
 pub type CodingError: send = Unsupported | Flate(flate.FlateError) | Zstd(zstd.ZstdError)
-pub type FetchError: send = Http(Error) | Url(uri.Error) | Scheme | UserInfo | Resolve(NetError) | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin | Coding(CodingError) | Busy | Gone
+pub type FetchError: send = Http(Error) | Uncertain(Error) | Url(uri.Error) | Scheme | UserInfo | Resolve(NetError) | NoAddress | Location | TooManyRedirects | CrossOriginSecret | CrossOrigin | Coding(CodingError) | Busy | Gone
 pub opaque type Response: send
 pub fn fetch(cl: Client, req: Fetch, deadline_ns: u64) -> Result[Response, FetchError] waits
 pub fn call(e: Endpoint, req: Call, deadline_ns: u64) -> Result[Response, FetchError] waits
@@ -232,7 +232,13 @@ and frees its slot at once, without waiting.
   pool's authority, and an `Endpoint` narrows it to one origin.
 - **Failures.** Each `FetchError` names one cause. `Http(e)` is the connection's own error
   on any hop, including `TooLarge` for either body bound and `Deadline`, which also ends
-  a wait for a connection. `NoAddress` means the name resolved to no address. `Location`
+  a wait for a connection. `Uncertain(e)` is that error after request bytes left and
+  before any response byte: the server may have acted on the request, and only the caller
+  can decide whether to send it again. A request on a reused connection that fails before
+  any response byte with `Write(_)`, `Receive(_)` or `MalformedHead` goes once more on a
+  fresh connection when no request byte left, or when its method is GET, HEAD, OPTIONS or
+  TRACE ([HTTP-18](../../../docs/spec/http.md#http-18-client-fetch-redirects-decoding-and-reuse)).
+  An `Idempotency-Key` field does not make a request eligible. `NoAddress` means the name resolved to no address. `Location`
   is a redirect whose `Location` field is repeated, is not a URI reference, or resolves
   to a URL `fetch` refuses. `TooManyRedirects` and `CrossOriginSecret` enforce the redirect
   and secret-origin limits.
@@ -270,10 +276,9 @@ and frees its slot at once, without waiting.
   of a redirect body (`client.go:717`), sensitive headers kept for subdomains
   (`shouldCopyHeaderOnRedirect`, `client.go:1009`), pool defaults
   (`src/net/http/transport.go:54-55,62`), gzip only and never for HEAD or ranges
-  (`transport.go:2395-2406`), and retry of replayable requests on a reused connection
-  (`transport.go:847-852`, `isReplayable` at `src/net/http/request.go:1562`).
-  ADOPTED: the limit of 10, the drain bound, the pool default of 100 and the idle timeout, the HEAD and range
-  exceptions, and the retry rule. REPLACED: Go turns every non-GET/HEAD method into GET on
+  (`transport.go:2395-2406`).
+  ADOPTED: the limit of 10, the drain bound, the pool default of 100 and the idle timeout,
+  and the HEAD and range exceptions. REPLACED: Go turns every non-GET/HEAD method into GET on
   301 and 302. Here only POST changes, as RFC 9110 §15.4 describes. REPLACED: Go forwards
   `Authorization` and `Cookie` to subdomains. Here any change of origin strips them.
 - reqwest (`/tmp/ref-reqwest`, reqwest 11ea959): `Policy::limited(10)`
