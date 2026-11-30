@@ -27,6 +27,7 @@ use hirsel_core_layout::{
     charge::{self, CONNECTION_MAX_CAPACITY as MAX_CAP, CONNECTION_MAX_ROOM as MAX_ROOM},
     cross::{CLIENT, MEDIA, SEQ, SHARED, SOCKET},
 };
+use hirsel_rt_kernel::readiness::quiescence::Member;
 use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout};
 use hirsel_rt_kernel::{
     Context, block,
@@ -105,7 +106,7 @@ pub(crate) struct LangUnit {
     pub(crate) waits: usize,
     /// The run's root task, cancelled by a cancel arrival (helpers).
     pub(crate) root: *mut tasks::Task,
-    helper: Option<Arc<HelperShared>>,
+    member: Option<Member>,
     helper_files: Option<hirsel_rt_kernel::unit::files::UnitFiles>,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
@@ -132,7 +133,7 @@ impl LangUnit {
     }
 
     pub(crate) fn run_view(&self) -> Option<Arc<hirsel_rt_kernel::readiness::quiescence::RunView>> {
-        self.helper.as_ref().map(|h| h.0.view())
+        self.member.as_ref().map(Member::view)
     }
 
     pub(crate) fn attach(&self, readies: &Arc<Readies>) {
@@ -155,7 +156,7 @@ impl LangUnit {
         unsafe { ((*unit).hooks.drop_root)(unit) }
     }
 
-    fn new(ctx: UnitCtx, helper: Option<Arc<HelperShared>>) -> Box<Self> {
+    fn new(ctx: UnitCtx, member: Option<Member>) -> Box<Self> {
         Box::new(LangUnit {
             hooks: &SCHEDULER_HOOKS,
             ctx,
@@ -164,7 +165,7 @@ impl LangUnit {
             charges: None,
             waits: 0,
             root: ptr::null_mut(),
-            helper,
+            member,
             helper_files: None,
             #[cfg(feature = "record")]
             tape: None,
@@ -631,9 +632,6 @@ unsafe fn conn_send<const REC: bool>(
 // Helper units
 // ---------------------------------------------------------------------------
 
-/// What a helper's owner and its thread share.
-struct HelperShared(hirsel_rt_kernel::readiness::quiescence::Member); // active in its run until its end is published
-
 pub struct HelperH {
     waiters: Waiters,
     charge: Held,
@@ -779,7 +777,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let tape = ();
         let data = pack(input, x.bytes, &xl);
         free_owners(None, input, &xl);
-        let shared = Arc::new(HelperShared(tasks::current_member()));
+        let member = tasks::current_member();
         let spawn_payer = held.payer;
         let terms = JoinTerms {
             r_size,
@@ -846,7 +844,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
             layout,
             n,
             steps,
-            shared,
+            member,
             tape,
             unit_pins,
         );

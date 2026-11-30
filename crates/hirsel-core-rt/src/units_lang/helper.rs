@@ -30,7 +30,7 @@ pub(crate) struct Launch {
     layout: TaskLayout,
     n: u64,
     steps: Option<u64>,
-    shared: Arc<HelperShared>,
+    member: Member,
     tape: TapeHelper,
     pins: Vec<hirsel_rt_kernel::code::CodePin>,
 }
@@ -61,7 +61,7 @@ pub(super) fn helper_job(
     layout: TaskLayout,
     n: u64,
     steps: Option<u64>,
-    shared: Arc<HelperShared>,
+    member: Member,
     tape: TapeHelper,
     pins: Vec<hirsel_rt_kernel::code::CodePin>,
 ) -> crate::units::Job {
@@ -81,7 +81,7 @@ pub(super) fn helper_job(
         layout,
         n,
         steps,
-        shared,
+        member,
         tape,
         pins,
     })))
@@ -161,7 +161,7 @@ fn helper_begin(
         layout,
         n,
         steps,
-        shared,
+        member,
         tape,
         pins,
     } = launch;
@@ -176,7 +176,7 @@ fn helper_begin(
         let grant = crate::steps::install_grant(&mut context, steps);
         context.run = run;
         context.foreign = foreign;
-        let mut lu = LangUnit::new(hctx, Some(shared));
+        let mut lu = LangUnit::new(hctx, Some(member));
         lu.helper_files = Some(hirsel_rt_kernel::unit::files::UnitFiles::new(registry));
         let files =
             hirsel_rt_kernel::unit::files::HostFiles::Helper(lu.helper_files.as_ref().unwrap());

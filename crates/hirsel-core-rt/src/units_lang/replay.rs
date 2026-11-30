@@ -313,11 +313,7 @@ pub(crate) unsafe fn start_helper(
         entry.layout,
         n,
         steps,
-        Arc::new(HelperShared(
-            hirsel_rt_kernel::readiness::quiescence::Member::of(
-                hirsel_rt_kernel::readiness::quiescence::RunView::new(),
-            ),
-        )),
+        Member::of(hirsel_rt_kernel::readiness::quiescence::RunView::new()),
         Some(helper),
         Vec::new(),
     );
