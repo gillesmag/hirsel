@@ -3,8 +3,12 @@
 //! Commit is one same-filesystem `renameat` of `current`. Everything before it
 //! is discarded by recovery and everything after it is completed by recovery,
 //! decided by comparing the durable intent with the actual `current` link.
+mod maintenance;
+
+pub use maintenance::{Pruned, Removed};
+
 use crate::{
-    ArchiveLimits, Code, Digest, Effect, Failure, Member, MemberKind, Plan, Result, Tag,
+    ArchiveLimits, Code, Digest, Effect, Failure, Member, Plan, Result, Tag,
     fsx::{self, fs},
     install::{
         Active, History, Owner, PathPolicy, PathStatus, RECEIPT, Receipt, ReceiptPath, STATE,
@@ -12,13 +16,13 @@ use crate::{
     },
     inventory::{self, DIRECTORY as INVENTORIES},
     path,
-    tree::{check_contents, remove_inventory, smoke, walk},
+    tree::{check_contents, inventory_differences, smoke},
 };
 use rustix::{
     fd::{AsFd, OwnedFd},
     fs::{
-        AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, openat, renameat_with,
-        statat, symlinkat,
+        AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, openat, renameat_with, statat,
+        symlinkat,
     },
     io::Errno,
 };
@@ -140,11 +144,6 @@ pub struct Applied {
 pub enum Recovery {
     RolledBack,
     Completed(Tag),
-}
-
-pub struct Removed {
-    pub kept: Vec<PathBuf>,
-    pub notes: Vec<String>,
 }
 
 enum Occupancy {
@@ -704,24 +703,7 @@ impl Locked {
             self.record_inventory(pending, &inventory)?;
             inventory
         };
-        let mut expected: BTreeMap<&Path, &MemberKind> = inventory
-            .iter()
-            .map(|member| (member.path.as_path(), &member.kind))
-            .collect();
-        if expected.len() != inventory.len() || expected.contains_key(Path::new(RECEIPT)) {
-            return Err(foreign());
-        }
-        let mut seen = Vec::new();
-        walk(tree, Path::new(""), &mut seen)?;
-        for (path, kind) in seen {
-            if path == Path::new(RECEIPT) {
-                continue;
-            }
-            if expected.remove(path.as_path()) != Some(&kind) {
-                return Err(foreign());
-            }
-        }
-        if !expected.is_empty() {
+        if !inventory_differences(tree, &inventory, true)?.is_empty() {
             return Err(foreign());
         }
         Ok(())
@@ -783,115 +765,6 @@ impl Locked {
         }
         fsx::remove(&self.state, PENDING)?;
         fsx::sync(&self.state).map_err(fs("sync installer state"))
-    }
-
-    /// Remove the installation: public link, `current`, owned generations,
-    /// owned PATH edits and records. Changed or unknown files stay.
-    /// `None` means nothing was installed. A rerun completes an interrupted removal.
-    pub fn uninstall(&self, keep_startup: bool, hooks: &dyn Hooks) -> Result<Option<Removed>> {
-        if let Some(pending) = fsx::read_record::<Pending>(&self.state, PENDING)?
-            .filter(|pending| pending.operation == Operation::Uninstall)
-        {
-            let keep = pending.path == Some(PathPolicy::NoModify);
-            return self.remove_all(&pending.install_id, keep, hooks).map(Some);
-        }
-        self.recover(hooks)?;
-        let install_id = match self.classify()? {
-            Occupancy::Active(active) => active.receipt.install_id,
-            Occupancy::Fresh(Some(id)) => id,
-            Occupancy::Fresh(None) => return Ok(None),
-        };
-        let pending = Pending {
-            v: 1,
-            install_id: install_id.clone(),
-            operation: Operation::Uninstall,
-            target: self.target.clone(),
-            version: None,
-            archive_sha256: None,
-            old: None,
-            new: None,
-            stage: None,
-            link: None,
-            reuse: false,
-            inventory_sha256: None,
-            path: keep_startup.then_some(PathPolicy::NoModify),
-        };
-        step(hooks, Barrier::Journal, || {
-            fsx::write_record(&self.state, PENDING, &pending)
-        })?;
-        self.remove_all(&install_id, keep_startup, hooks).map(Some)
-    }
-
-    fn remove_all(
-        &self,
-        install_id: &str,
-        keep_startup: bool,
-        hooks: &dyn Hooks,
-    ) -> Result<Removed> {
-        let mut kept = Vec::new();
-        if let Some(bin) = fsx::owned_dir(&self.dir, "bin", None)? {
-            if fsx::link(&bin, "hirsel")?.as_deref() == Some(Path::new(PUBLIC)) {
-                fsx::remove(&bin, "hirsel")?;
-            }
-            drop(bin);
-            if !fsx::remove_dir(&self.dir, "bin").map_err(fs("remove bin"))? {
-                kept.push(PathBuf::from("bin"));
-            }
-        }
-        if fsx::link(&self.dir, "current")?.is_some_and(|target| target.starts_with("versions")) {
-            step(hooks, Barrier::Commit, || fsx::remove(&self.dir, "current"))?;
-        }
-        let history = self.history(install_id)?;
-        if let Some(versions) = fsx::owned_dir(&self.dir, "versions", None)? {
-            for (name, kind) in fsx::entries(&versions)? {
-                let path = Path::new("versions").join(&name);
-                let owned = (kind == FileType::Directory)
-                    .then(|| fsx::open_dir(&versions, &name).ok())
-                    .flatten()
-                    .and_then(|tree| fsx::read_record::<Receipt>(&tree, RECEIPT).ok().flatten())
-                    .filter(|receipt| receipt.install_id == install_id);
-                let Some(receipt) = owned else {
-                    kept.push(path);
-                    continue;
-                };
-                let Some(digest) = inventory_digest(&history, &receipt) else {
-                    kept.push(path);
-                    continue;
-                };
-                let inventory = inventory::read(&self.state, receipt.archive_sha256, digest)?;
-                let tree = fsx::open_dir(&versions, &name).map_err(fs("open generation"))?;
-                remove_inventory(&tree, &path, &inventory, &mut kept)?;
-                fsx::remove(&tree, RECEIPT)?;
-                drop(tree);
-                if !fsx::remove_dir(&versions, &name).map_err(fs("remove generation"))? {
-                    kept.push(path);
-                }
-            }
-            drop(versions);
-            fsx::remove_dir(&self.dir, "versions").map_err(fs("remove versions"))?;
-        }
-        let notes = step(hooks, Barrier::Path, || {
-            path::remove(&self.dir, &self.state, keep_startup)
-        })?;
-        if let Some(inventories) = fsx::owned_dir(&self.state, INVENTORIES, None)? {
-            for (name, _) in fsx::entries(&inventories)? {
-                fsx::remove(&inventories, &name)?;
-            }
-            drop(inventories);
-            fsx::remove_dir(&self.state, INVENTORIES).map_err(fs("remove inventories"))?;
-        }
-        for record in [HISTORY, OWNER, PENDING] {
-            fsx::remove(&self.state, record)?;
-        }
-        fsx::sync(&self.state).map_err(fs("sync installer state"))?;
-        kept.dedup();
-        Ok(Removed {
-            kept: kept
-                .into_iter()
-                .map(|path| self.prefix.join(path))
-                .collect(),
-            notes,
-        })
     }
 }
 

@@ -436,6 +436,39 @@ def fault_laws(fx):
     fx.install(prefix, A, home=home, expect=f"Installed Hirsel {A} (was {B}).\n")
 
 
+def prune_laws(fx, home):
+    prefix = fx.root / "prune prefix"
+    for version in (A, B, C, T):
+        fx.install(prefix, version, "--no-modify-path", home=home)
+    versions = prefix / "versions"
+    unowned = versions / "9.0.0"
+    unowned.mkdir()
+    (unowned / "user-file").write_text("unowned")
+    changed = versions / B / "core-packages/synthetic.txt"
+    changed.write_text("modified")
+    before = snapshot(prefix)
+    refused = fx.call("prune", "--prefix", prefix, home=home)
+    assert refused.returncode == 2 and b"requires --quiesced" in refused.stderr, refused
+    assert b"Running Hirsel processes can break" in refused.stderr and snapshot(prefix) == before
+    result = fx.call("prune", "--quiesced", "--prefix", prefix, home=home)
+    assert result.returncode == 0 and not result.stderr, result
+    assert result.stdout.decode().splitlines() == [
+        f"Pruned '{versions / A}'.",
+        f"Kept '{changed}' (ownership or contents could not be verified).",
+        f"Kept '{unowned}' (ownership or contents could not be verified).",
+    ], result
+    assert {path.name for path in versions.iterdir()} == {B, C, T, "9.0.0"}
+    assert changed.read_text() == "modified" and (unowned / "user-file").read_text() == "unowned"
+    assert public_version(prefix) == T and history(prefix)["previous"] == "v" + C
+    ledger = history(prefix)
+    for tag, digest in ledger["tags"].items():
+        inventory = prefix / ".install/inventories" / (digest + ".json")
+        assert sha256(inventory.read_bytes()).hexdigest() == ledger["inventory_sha256"][tag]
+    wrong = fx.release(A, name="pruned tag changed", extra=raw("changed", b"changed"))
+    _, result = fx.prepare(prefix, A, home=home, base=wrong)
+    assert result.returncode == 1 and b"archive checksum changed" in result.stderr, result
+
+
 def ownership_laws(fx, prefix, home):
     """Foreign files, moved and unowned prefixes, uninstall/apply and PATH policies."""
     other = fx.root / "user's files"
@@ -521,6 +554,7 @@ def main():
         large_inventory_law(fx, worker_home)
         kill_laws(fx)
         fault_laws(fx)
+        prune_laws(fx, worker_home)
         ownership_laws(fx, prefix, worker_home)
         shutil.rmtree(root / "work")
     print("upgrade apply laws passed")

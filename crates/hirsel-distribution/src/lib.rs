@@ -18,7 +18,7 @@ pub use install::{
     ReceiptPath, TagHistory, display_path,
 };
 pub use release::{Channel, Digest, Plan, Status, Tag, UpgradeFacts, VersionFacts};
-pub use transaction::{Applied, Barrier, Change, Hooks, Locked, Removed, Request};
+pub use transaction::{Applied, Barrier, Change, Hooks, Locked, Pruned, Removed, Request};
 pub use transport::ReleaseSource;
 
 /// Standalone command documented in docs/building.md under "The installation".

@@ -26,7 +26,8 @@ const SUMS: &str = "SHA256SUMS";
 const ARCHIVE: &str = "archive.tar.gz";
 const EXPECTED: &str = "expected-sha256";
 const READY: &str = "ready";
-const USAGE: &str = "usage: hirsel-install prepare|apply|uninstall [options]
+const USAGE: &str = "usage: hirsel-install prepare|apply|prune|uninstall [options]
+  prune --quiesced [--prefix PATH]
   uninstall --quiesced [--prefix PATH] [--no-modify-path]
 Stop running Hirsel processes before maintenance. The writer lock does not stop readers.";
 
@@ -82,6 +83,7 @@ pub fn main(args: Vec<OsString>, hooks: &dyn Hooks) -> i32 {
     let result = match args.next().as_ref().and_then(|verb| verb.to_str()) {
         Some("prepare") => options(args).and_then(prepare),
         Some("apply") => options(args).and_then(|options| apply(options, hooks)),
+        Some("prune") => options(args).and_then(|options| prune(options, hooks)),
         Some("uninstall") => options(args).and_then(|options| uninstall(options, hooks)),
         Some("--help" | "-h") if args.len() == 0 => {
             println!("{USAGE}");
@@ -426,7 +428,9 @@ fn maintenance(options: &Options, verb: &str) -> Result<PathBuf> {
     if !options.quiesced {
         return Err(Failure::input(
             "quiesced",
-            format!("{verb} requires --quiesced. Running Hirsel processes can break during maintenance. The writer lock does not stop readers."),
+            format!(
+                "{verb} requires --quiesced. Running Hirsel processes can break during maintenance. The writer lock does not stop readers."
+            ),
         ));
     }
     if options.dir.is_some()
@@ -436,9 +440,35 @@ fn maintenance(options: &Options, verb: &str) -> Result<PathBuf> {
         || options.prerelease
         || options.asset_base.is_some()
     {
-        return Err(Failure::input("arguments", format!("invalid option for {verb}")));
+        return Err(Failure::input(
+            "arguments",
+            format!("invalid option for {verb}"),
+        ));
     }
     prefix(options)
+}
+
+fn prune(options: Options, hooks: &dyn Hooks) -> Result<i32> {
+    let prefix = maintenance(&options, "prune")?;
+    if options.no_modify_path {
+        return Err(Failure::input(
+            "arguments",
+            "--no-modify-path is for install or uninstall",
+        ));
+    }
+    if let Some(locked) = Locked::open(&prefix, HOST, false)? {
+        let pruned = locked.prune(hooks)?;
+        for path in pruned.removed {
+            println!("Pruned {}.", shell_quote(&display_path(&path)));
+        }
+        for path in pruned.kept {
+            println!(
+                "Kept {} (ownership or contents could not be verified).",
+                shell_quote(&display_path(&path))
+            );
+        }
+    }
+    Ok(0)
 }
 
 fn uninstall(options: Options, hooks: &dyn Hooks) -> Result<i32> {

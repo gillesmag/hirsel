@@ -7,7 +7,7 @@ use crate::{
 };
 use rustix::{
     fd::OwnedFd,
-    fs::{FileType, Mode, OFlags, openat},
+    fs::{AtFlags, FileType, Mode, OFlags, fstat, openat, statat},
 };
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -113,56 +113,105 @@ pub(crate) fn check_contents(tree: &OwnedFd, members: &[Member]) -> Result<()> {
     Ok(())
 }
 
-/// Every member below `dir`, with file digests and link targets.
-pub(crate) fn walk(dir: &OwnedFd, base: &Path, out: &mut Vec<(PathBuf, MemberKind)>) -> Result<()> {
-    for (name, kind) in fsx::entries(dir)? {
+/// Walk the tree without following links or crossing filesystems.
+fn walk(dir: &OwnedFd, base: &Path, out: &mut Vec<(PathBuf, Option<MemberKind>)>) -> Result<()> {
+    let device = fstat(dir)
+        .map_err(fs("inspect generation directory"))?
+        .st_dev;
+    let uid = rustix::process::geteuid().as_raw();
+    let limits = crate::ArchiveLimits::default();
+    for (name, _) in fsx::entries(dir)? {
         let path = base.join(&name);
-        match kind {
-            FileType::Directory => {
-                out.push((path.clone(), MemberKind::Directory));
-                walk(
-                    &fsx::open_dir(dir, &name).map_err(fs("open generation"))?,
-                    &path,
-                    out,
-                )?;
+        if out.len() > limits.members {
+            return Err(Failure::integrity(format!(
+                "generation exceeds the member limit at {}",
+                display_path(&path)
+            )));
+        }
+        let stat = statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(fs("inspect generation member"))?;
+        let kind = FileType::from_raw_mode(stat.st_mode);
+        let protected = stat.st_dev == device
+            && stat.st_uid == uid
+            && (kind == FileType::Symlink || stat.st_mode as u32 & 0o022 == 0);
+        let member = match (kind, protected) {
+            (FileType::Directory, true) => {
+                let child = fsx::open_dir(dir, &name).map_err(fs("open generation"))?;
+                let opened = fstat(&child).map_err(fs("inspect generation directory"))?;
+                if (opened.st_dev, opened.st_ino) != (stat.st_dev, stat.st_ino) {
+                    out.push((path, None));
+                    continue;
+                }
+                out.push((path.clone(), Some(MemberKind::Directory)));
+                walk(&child, &path, out)?;
+                continue;
             }
-            FileType::RegularFile => {
+            (FileType::RegularFile, true)
+                if stat.st_nlink == 1 && stat.st_size as u64 <= limits.member =>
+            {
                 let fd = openat(
                     dir,
                     name.as_os_str(),
-                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
                     Mode::empty(),
                 )
                 .map_err(fs("open generation file"))?;
-                let mut file = File::from(fd);
-                let mode = file
-                    .metadata()
-                    .map_err(fsx::io_failure("inspect generation file"))?;
+                let opened = fstat(&fd).map_err(fs("inspect generation file"))?;
+                if (opened.st_dev, opened.st_ino, opened.st_mode)
+                    != (stat.st_dev, stat.st_ino, stat.st_mode)
+                {
+                    out.push((path, None));
+                    continue;
+                }
                 let mut hash = Sha256::new();
-                io::copy(&mut file, &mut HashWriter(&mut hash))
-                    .map_err(fsx::io_failure("hash generation file"))?;
-                use std::os::unix::fs::PermissionsExt;
-                out.push((
-                    path,
-                    MemberKind::File {
-                        executable: mode.permissions().mode() & 0o111,
-                        sha256: Digest::finish(hash),
-                    },
-                ));
+                let bytes = io::copy(
+                    &mut File::from(fd).take(limits.member + 1),
+                    &mut HashWriter(&mut hash),
+                )
+                .map_err(fsx::io_failure("hash generation file"))?;
+                (bytes == stat.st_size as u64).then(|| MemberKind::File {
+                    executable: stat.st_mode as u32 & 0o111,
+                    sha256: Digest::finish(hash),
+                })
             }
-            FileType::Symlink => {
-                let target = fsx::link(dir, &name)?.expect("listed link");
-                out.push((path, MemberKind::Symlink { target }));
+            (FileType::Symlink, true) => {
+                fsx::link(dir, &name)?.map(|target| MemberKind::Symlink { target })
             }
-            _ => out.push((
-                path,
-                MemberKind::Symlink {
-                    target: PathBuf::from("\0special"),
-                },
-            )),
-        }
+            _ => None,
+        };
+        out.push((path, member));
     }
     Ok(())
+}
+
+/// Report each missing, changed or unexpected inventory path.
+pub(crate) fn inventory_differences(
+    tree: &OwnedFd,
+    inventory: &[Member],
+    has_receipt: bool,
+) -> Result<Vec<PathBuf>> {
+    let mut expected: BTreeMap<&Path, &MemberKind> = inventory
+        .iter()
+        .map(|member| (member.path.as_path(), &member.kind))
+        .collect();
+    if expected.len() != inventory.len() || expected.contains_key(Path::new(RECEIPT)) {
+        return Err(Failure::integrity("invalid generation inventory"));
+    }
+    let mut seen = Vec::new();
+    walk(tree, Path::new(""), &mut seen)?;
+    let mut differences = Vec::new();
+    for (path, kind) in seen {
+        if has_receipt && path == Path::new(RECEIPT) && kind.is_some() {
+            continue;
+        }
+        let expected = expected.remove(path.as_path());
+        if expected.is_none() || expected != kind.as_ref() {
+            differences.push(path);
+        }
+    }
+    differences.extend(expected.into_keys().map(Path::to_owned));
+    differences.sort();
+    Ok(differences)
 }
 
 pub(crate) struct HashWriter<'a>(pub(crate) &'a mut Sha256);
@@ -204,12 +253,12 @@ pub(crate) fn remove_inventory(
         };
         let name = path.file_name().expect("member name");
         match (kind, known.get(path.as_path())) {
-            (MemberKind::Directory, Some(MemberKind::Directory)) => {
+            (Some(MemberKind::Directory), Some(MemberKind::Directory)) => {
                 if !fsx::remove_dir(&parent, name).map_err(fs("remove generation directory"))? {
                     kept.push(base.join(path));
                 }
             }
-            (kind, Some(expected)) if kind == *expected => fsx::remove(&parent, name)?,
+            (Some(kind), Some(expected)) if kind == *expected => fsx::remove(&parent, name)?,
             _ => kept.push(base.join(path)),
         }
     }
