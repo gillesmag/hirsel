@@ -300,6 +300,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queued_upstream_data_cannot_follow_close_on_the_client_wire() {
+        use super::super::session;
+        use hirsel_sdk::Schema;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (relay, _) = listener.accept().unwrap();
+        let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = backend.local_addr().unwrap();
+        let current = session::Current::default();
+        let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+        let batch =
+            crate::call::encode(&codec, &json!({"tag":"Batch","values":[1,[],[],[]]})).unwrap();
+        let serving = thread::spawn({
+            let current = Arc::clone(&current);
+            move || session::serve(relay, address, current, codec).unwrap()
+        });
+
+        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
+        client.write_all(request).unwrap();
+        let (mut place, _) = backend.accept().unwrap();
+        for peer in [&client, &place] {
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        }
+        let mut forwarded = vec![0; request.len()];
+        place.read_exact(&mut forwarded).unwrap();
+        assert_eq!(forwarded.as_slice(), request);
+
+        // Hold the session loop at its generation check while both readers run.
+        let generation = current.lock().unwrap();
+        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
+        place.write_all(switching).unwrap();
+        let mut response = vec![0; switching.len()];
+        client.read_exact(&mut response).unwrap();
+        assert_eq!(response.as_slice(), switching);
+
+        // A pong proves the preceding binary message is queued for forwarding.
+        let mut frames = vec![0x82, u8::try_from(batch.len()).unwrap()];
+        frames.extend(batch);
+        frames.extend([0x89, 0]);
+        place.write_all(&frames).unwrap();
+        client
+            .write_all(&[0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8])
+            .unwrap();
+        let mut pong = [0; 6];
+        place.read_exact(&mut pong).unwrap();
+        assert_eq!(pong[..2], [0x8a, 0x80]);
+        let mut close = [0; 4];
+        client.read_exact(&mut close).unwrap();
+        assert_eq!(close, [0x88, 2, 0x03, 0xe8]);
+        drop(generation);
+
+        serving.join().unwrap();
+        let mut trailing = Vec::new();
+        client.read_to_end(&mut trailing).unwrap();
+        assert!(trailing.is_empty(), "bytes after Close: {trailing:?}");
+    }
+
+    #[test]
     fn link_hold_open_and_cut_move_bytes_without_parsing() {
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
         let upstream_address = upstream.local_addr().unwrap();

@@ -151,12 +151,21 @@ impl Reader {
 }
 
 struct Sender {
-    stream: Mutex<TcpStream>,
+    stream: TcpStream,
+    // Both the reader's Close reply and the session's writes use this lock.
+    close_sent: Mutex<bool>,
     mask: bool,
 }
 
 impl Sender {
     fn frame(&self, opcode: u8, payload: &[u8]) -> Result<(), Error> {
+        let mut close_sent = self.close_sent.lock().unwrap();
+        if *close_sent {
+            return Ok(());
+        }
+        if opcode == 8 {
+            *close_sent = true;
+        }
         let flags = if self.mask { 128 } else { 0 };
         let mut head = vec![128 | opcode];
         match payload.len() {
@@ -170,7 +179,7 @@ impl Sender {
                 head.extend_from_slice(&(len as u64).to_be_bytes());
             }
         }
-        let mut writer = self.stream.lock().unwrap();
+        let mut writer = &self.stream;
         if self.mask {
             let mask = random::<4>()?;
             head.extend_from_slice(&mask);
@@ -276,7 +285,8 @@ impl Socket {
     fn new(mut reader: Reader, mask: bool) -> Result<Self, Error> {
         hirsel_host_tools::socket_option(reader.stream.set_read_timeout(None))?;
         let sender = Arc::new(Sender {
-            stream: Mutex::new(reader.stream.try_clone()?),
+            stream: reader.stream.try_clone()?,
+            close_sent: Mutex::new(false),
             mask,
         });
         let output = Arc::clone(&sender);
@@ -318,7 +328,7 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
-        let _ = self.sender.stream.lock().unwrap().shutdown(Shutdown::Both);
+        let _ = self.sender.stream.shutdown(Shutdown::Both);
         // An unread message must release a reader blocked on a full channel.
         drop(std::mem::replace(&mut self.incoming, mpsc::channel().1));
         if let Some(reader) = self.reader.take() {
