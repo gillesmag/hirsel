@@ -331,7 +331,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let (take stream, take lifecycle) = match take startup {
         Some(ServingStartup(front: take front, lifecycle: take control, ..)) => (Some(take front),
             Some(take control)),
-        None => (None, None),
+        None => (None, execution_lifecycle()?),
     }
     let mut connected = take stream
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?

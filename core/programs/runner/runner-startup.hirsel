@@ -61,6 +61,19 @@ fn serving_startup(a: Args) -> Result[Option[ServingStartup], StartError] {
         scratch), fields: take fields)))
 }
 
+// A Place configured without a startup record still answers its host when a launcher
+// started this Execution: it takes the Execution's lifecycle stream and scratch
+// (launch.md "Runner startup"). Without them it is not hosted.
+fn execution_lifecycle() -> Result[Option[LifecycleStartup], StartError] {
+    let Some(take control) = lifecycle_session() else {
+        return Ok(None)
+    }
+    let Some(scratch) = startup_scratch() else {
+        return Error(Missing("scratch"))
+    }
+    Ok(Some(LifecycleStartup(stream: take control, scratch)))
+}
+
 // The image a serving generation's release names, from its startup fields.
 fn release_image(fields: ServingFields) -> ReleaseImage {
     ReleaseImage(revision: clone(fields.revision), digest: clone(fields.digest),
