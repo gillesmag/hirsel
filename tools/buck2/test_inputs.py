@@ -118,6 +118,7 @@ TEST_DATA = {
     "hirsel-core-program-tests-unittest": [
         "core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**",
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
+        "crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
         "README.md", "docs/COOKBOOK.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
         "docs/coverage.md", "docs/internal/containment-generator.md",
         "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/auth/README.md",
