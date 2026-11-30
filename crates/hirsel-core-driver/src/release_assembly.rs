@@ -441,6 +441,13 @@ impl CheckProduct {
 }
 
 impl Publication {
+    fn reaches_place(&self) -> bool {
+        crate::native_entry::reaches_place(
+            self.addresses.keys().map(|identity| &identity.definition),
+            |package| self.recipe.toolchain.contains(package),
+        )
+    }
+
     pub fn assemble(
         self,
         options: &NativeOptions,
@@ -457,7 +464,7 @@ impl Publication {
         library: Option<&Path>,
     ) -> Result<BuildProduct, NativeStop> {
         let mut options = options.clone();
-        options.place_allowance = Some(self.recipe.launch.n_place);
+        options.place_allowance = self.reaches_place().then_some(self.recipe.launch.n_place);
         self.assemble_image(&options, counters, library)
     }
 
@@ -534,10 +541,7 @@ impl Publication {
                 crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
             }
         };
-        let is_place = crate::native_entry::reaches_place(
-            self.addresses.keys().map(|i| &i.definition),
-            |package| self.recipe.toolchain.contains(package),
-        );
+        let is_place = self.reaches_place();
         if is_place && options.output_kind == OutputKind::Executable {
             self.link_archives.require_place_p3(&link, tools.runtime)?;
         }

@@ -386,9 +386,9 @@ mod assembly_environment {
         let dir = tempfile::tempdir().unwrap();
         let code = CodeStore::new(dir.path().join("code"));
         let mut options = native_options(Backend::Cranelift, dir.path());
-        let input = options.runtime.clone();
+        let mut archive = std::fs::read(&options.runtime).unwrap();
         options.runtime = dir.path().join("runtime.a");
-        std::fs::copy(&input, &options.runtime).unwrap();
+        std::fs::write(&options.runtime, &archive).unwrap();
         let source = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
         let root = build_identity::publish(source, dir.path(), &options, &code).root;
         let assemble = |options: &NativeOptions| {
@@ -415,7 +415,6 @@ mod assembly_environment {
                 .windows(diagnostic.len())
                 .any(|word| word == diagnostic)
         );
-        let mut archive = std::fs::read(&input).unwrap();
         let mut remaining = archive.as_mut_slice();
         while let Some(at) = remaining
             .windows(diagnostic.len())
