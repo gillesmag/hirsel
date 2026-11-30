@@ -931,6 +931,11 @@ pub(crate) fn recipes(p: &mut Program) {
         Err(error) => {
             let (name, field, why) = match &error {
                 LayoutError::Field { ty, field, why } => (ty, Some(field.as_str()), *why),
+                LayoutError::LogicalRange { ty, field, .. } => (
+                    ty,
+                    Some(field.as_str()),
+                    "logical size exceeds 2^64 - 1 bytes",
+                ),
                 LayoutError::Cycle { ty } => (ty, None, "inline containment cycle"),
                 LayoutError::TooLarge { ty } => (ty, None, "compact extent exceeds its width"),
                 LayoutError::Empty { ty } => (ty, None, "compact encoding has zero size"),

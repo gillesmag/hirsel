@@ -299,26 +299,7 @@ fn m1_program_manifest() {
     let parsed = corpus.parse();
     let index = corpus.index(&parsed);
     let report = corpus.analyze(&parsed, &index);
-    assert!(
-        !report.files.is_empty(),
-        "M1 manifest must contain source bodies"
-    );
-    let mechanical_ok = report
-        .files
-        .iter()
-        .all(|f| f.parsed && f.resolved && f.roundtrip && !f.resource_refusal);
-    for file in &report.files {
-        for diagnostic in &file.diagnostics {
-            println!(
-                "M1 mechanical refusal {}:{}:{} {}: {}",
-                file.file.display(),
-                diagnostic.line,
-                diagnostic.column,
-                diagnostic.refusal.rule,
-                diagnostic.refusal.message
-            );
-        }
-    }
+    let mechanical_ok = inputs::m1_mechanical_acceptance(&parsed, &report);
     let mut programs = 0;
     for (source, parsed) in corpus.sources.iter().zip(&parsed.files) {
         if source.mode != ParseMode::Source {

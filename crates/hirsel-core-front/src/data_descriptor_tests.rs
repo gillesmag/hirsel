@@ -1,67 +1,79 @@
 use super::*;
 use crate::tests::{core_dir, inputs_in};
 use hirsel_core_ids::PackageId;
+use std::collections::BTreeMap;
 
 const GRANTS: &str = include_str!("../../hirsel-config-schema/schemas/grants.hirsel");
+const ORDERS: &str = include_str!("../../hirsel-config-schema/fixtures/orders_v1.hirsel");
 
 #[test]
 fn compiler_and_bootstrap_descriptors_agree() {
-    let sets: &[(&str, &str, &[&str], bool)] = &[
+    let sources: &[(&str, &[&str])] = &[
         (
             "pkg_v1",
-            include_str!("../../hirsel-config-schema/schemas/pkg_v1.hirsel"),
-            &["Package", "Workspace"],
-            true,
+            &[
+                include_str!("../../hirsel-config-schema/schemas/pkg_v1.hirsel"),
+                GRANTS,
+            ],
         ),
         (
             "user_v1",
-            include_str!("../../hirsel-config-schema/schemas/user_v1.hirsel"),
-            &["Config"],
-            false,
+            &[include_str!(
+                "../../hirsel-config-schema/schemas/user_v1.hirsel"
+            )],
         ),
         (
             "host_v1",
-            include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel"),
-            &["Group", "Admission", "Decision"],
-            true,
+            &[
+                include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel"),
+                include_str!("../../../core/programs/platform/host-settings.hirsel"),
+                GRANTS,
+            ],
         ),
         (
             "exec_v1",
-            include_str!("../../hirsel-config-schema/schemas/exec_v1.hirsel"),
-            &["Policy"],
-            false,
+            &[include_str!(
+                "../../hirsel-config-schema/schemas/exec_v1.hirsel"
+            )],
         ),
         (
             "toolchain_v1",
-            include_str!("../../hirsel-config-schema/schemas/toolchain_v1.hirsel"),
-            &["Packages"],
-            false,
+            &[include_str!(
+                "../../hirsel-config-schema/schemas/toolchain_v1.hirsel"
+            )],
         ),
         (
             "workloads_v1",
-            include_str!("../../hirsel-config-schema/schemas/workloads_v1.hirsel"),
-            &["Config"],
-            true,
+            &[
+                include_str!("../../hirsel-config-schema/schemas/workloads_v1.hirsel"),
+                GRANTS,
+            ],
         ),
         (
             "product_v1",
-            include_str!("../../hirsel-config-schema/schemas/product_v1.hirsel"),
-            &["Product"],
-            true,
+            &[
+                include_str!("../../hirsel-config-schema/schemas/product_v1.hirsel"),
+                GRANTS,
+            ],
         ),
         (
-            "orders_v1",
-            include_str!("../../hirsel-config-schema/fixtures/orders_v1.hirsel"),
-            &["Site"],
-            false,
+            "registry",
+            &[include_str!(
+                "../../../core/programs/registry/policy-schema.hirsel"
+            )],
         ),
+        ("orders_v1", &[ORDERS]),
     ];
-    for &(module, text, roots, grants) in sets {
-        let source = if grants {
-            format!("{text}\n{GRANTS}")
-        } else {
-            text.to_string()
-        };
+    let orders = Descriptor::lower("orders_v1", ORDERS, "Site").unwrap();
+    let mut roots = BTreeMap::<_, Vec<_>>::new();
+    for descriptor in hirsel_config_schema::catalog().into_iter().chain([&orders]) {
+        roots
+            .entry(descriptor.module())
+            .or_default()
+            .push(descriptor);
+    }
+    for &(module, fragments) in sources {
+        let source = fragments.join("\n");
         let (index, modules) = inputs_in(&source, &core_dir(), module);
         assert!(
             index.diagnostics.is_empty(),
@@ -76,7 +88,8 @@ fn compiler_and_bootstrap_descriptors_agree() {
             .filter(|r| r.primary.module == app)
             .collect();
         assert!(issues.is_empty(), "{module}: {issues:?}");
-        for &root in roots {
+        for embedded in roots.remove(module).unwrap() {
+            let root = embedded.root();
             let path = DefPath(hirsel_core_ids::ItemPath {
                 package: PackageId {
                     name: "app".into(),
@@ -86,12 +99,6 @@ fn compiler_and_bootstrap_descriptors_agree() {
                 name: root.into(),
             });
             let compiler = program.data_descriptor(&path, module).unwrap();
-            let bootstrap = Descriptor::lower(module, &source, root).unwrap();
-            let embedded = if module == "orders_v1" {
-                &bootstrap
-            } else {
-                hirsel_config_schema::schema(&format!("{module}.{root}")).unwrap()
-            };
             assert_eq!(compiler.bytes(), embedded.bytes(), "{module}.{root}");
             assert_eq!(compiler.digest(), embedded.digest());
             if module == "orders_v1" {
@@ -105,4 +112,5 @@ fn compiler_and_bootstrap_descriptors_agree() {
             }
         }
     }
+    assert!(roots.is_empty(), "missing sources for {:?}", roots.keys());
 }

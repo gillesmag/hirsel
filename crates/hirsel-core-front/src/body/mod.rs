@@ -159,7 +159,7 @@ pub struct Emitter {
     /// The recipes of `module.types`, recomputed when rows were added.
     recipes: Vec<RecipeRow>,
     recipe_scratch: hirsel_core_layout::RecipeScratch,
-    native_range: Option<u128>,
+    layout_error: Option<hirsel_core_layout::LayoutError>,
     generic_names: std::collections::BTreeMap<TypeId, NameRecipe>,
     generic_codecs: std::collections::BTreeMap<TypeId, templates::CodecRecipe>,
     generic_key_codecs: std::collections::BTreeMap<TypeId, (DefPath, codec_glue::Rows)>,
@@ -620,7 +620,7 @@ impl Emitter {
     /// the rows from `mark` on are taken back so the table stays computable.
     fn recipe(&mut self, p: &Program, id: TypeId, mark: usize) -> Option<&Recipe> {
         crate::cost_scope!("phase", "layout/drop recipes");
-        self.native_range = None;
+        self.layout_error = None;
         if self.recipes.len() != self.module.types.len() {
             let shapes = &self.module.types;
             let names = &self.types;
@@ -632,9 +632,7 @@ impl Emitter {
                 }) {
                 Ok(()) => {}
                 Err(error) => {
-                    if let hirsel_core_layout::LayoutError::NativeRange { bytes, .. } = error {
-                        self.native_range = Some(bytes);
-                    }
+                    self.layout_error = Some(error);
                     self.refused = true;
                     self.module.types.truncate(mark);
                     self.types.retain(|_, r| (r.0 as usize) < mark);

@@ -85,9 +85,13 @@ fn inferred_tuple_expansion_stops_at_the_first_oversized_type() {
 
 #[test]
 fn inferred_layout_size_is_refused_before_frame_emission() {
-    for (count, bytes) in [(1u64 << 20, 1u128 << 23), (1u64 << 63, 1u128 << 66)] {
+    for (element, count, bytes) in [
+        ("0u64", 1u64 << 20, 1u128 << 23),
+        // 9 logical bytes per element fit u64, but each native stride is 16 bytes.
+        ("(0u64, 0u8)", 1u64 << 60, 1u128 << 64),
+    ] {
         let out = check_body(&format!(
-            "fn probe() -> u64 {{\n    let x = [0u64; {count}]\n    1\n}}\n"
+            "fn probe() -> u64 {{\n    let x = [{element}; {count}]\n    1\n}}\n"
         ));
         let refusal = out
             .resource_refusal
@@ -97,7 +101,10 @@ fn inferred_layout_size_is_refused_before_frame_emission() {
             refusal.message.contains(&format!("{bytes} bytes")),
             "{out:?}"
         );
-        assert!(out.function.is_none() && out.gaps.is_empty(), "{out:?}");
+        assert!(
+            out.function.is_none() && out.refusals.is_empty() && out.gaps.is_empty(),
+            "{out:?}"
+        );
     }
 }
 
@@ -247,4 +254,25 @@ fn large_ordinary_types_are_within_every_limit() {
             depth: 4
         }
     );
+}
+
+#[test]
+fn inferred_logical_size_overflow_is_refused() {
+    let fixture = include_str!("../../../../core/front/cases/inline-inferred-overflow.hirsel");
+    for (bits, bytes) in [(16, 1u128 << 64), (32, 1u128 << 65), (64, 1u128 << 66)] {
+        let source = fixture.replace("0u64", &format!("0u{bits}"));
+        let out = check_body(&source);
+        let [refusal] = out.refusals.as_slice() else {
+            panic!("expected one OWN-2 refusal, got {out:?}");
+        };
+        assert_eq!(refusal.rule, "OWN-2");
+        assert!(
+            refusal.message.contains(&format!("{bytes} bytes")),
+            "{out:?}"
+        );
+        assert!(
+            out.function.is_none() && out.resource_refusal.is_none() && out.gaps.is_empty(),
+            "{out:?}"
+        );
+    }
 }

@@ -1,0 +1,6 @@
+// expect: refuse OWN-2 at 4:13
+// The inferred array needs 2^66 logical bytes.
+fn probe() -> u64 {
+    let x = [0u64; 9223372036854775808]
+    1
+}

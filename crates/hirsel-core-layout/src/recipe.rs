@@ -381,6 +381,12 @@ pub enum LayoutError {
     Empty { ty: String },
     /// A row whose published [`Carried`] contradicts its body.
     Carried { ty: String },
+    /// The type needs more than `u64::MAX` logical bytes at this field (OWN-2).
+    LogicalRange {
+        ty: String,
+        field: String,
+        bytes: u128,
+    },
     /// The native layout needs `bytes` at `field`, past the engine's 64-bit size range
     /// (`u64::MAX` bytes): a resource refusal of the implementation (PROG-6), not a rule.
     NativeRange {
@@ -1016,18 +1022,7 @@ fn fixed(
         }
         measured.push(m);
     }
-    // charge-v1 (MEM-24): a variant is 8 plus its largest payload, however it is laid
-    // out.
-    let mut logical = 0;
-    for (m, fields) in measured.iter().zip(&rows) {
-        let mut row_logical = if variant { 8u64 } else { 0 };
-        for (&(_, _, bytes), f) in m.iter().zip(fields.iter()) {
-            row_logical = row_logical
-                .checked_add(bytes)
-                .ok_or_else(|| err(shape, f, "logical size exceeds 2^64 - 1 bytes"))?;
-        }
-        logical = logical.max(row_logical);
-    }
+    let logical = logical_size(shape, &rows, &measured, variant)?;
     let fields_align = measured.iter().flatten().map(|&(_, a, _)| a).max();
     let niched = if variant {
         niche_layout(shapes, &rows, &measured, shape, out)?
@@ -1101,7 +1096,7 @@ mod map_entry;
 pub use map_entry::{MapEntry, map_entry};
 
 mod measure;
-use measure::measure;
+use measure::{logical_size, measure};
 
 /// Native size, native alignment and logical size of an own-held field of type `ty`
 /// whose shape is already accepted: what drop glue needs for an array's stride.

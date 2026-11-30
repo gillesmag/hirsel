@@ -14,12 +14,18 @@ fn locates(shapes: &[Row], target: &FieldTy) -> bool {
 #[derive(Debug)]
 pub(super) enum MeasureError {
     Field(&'static str),
+    LogicalRange(u128),
     NativeRange(u128),
 }
 impl MeasureError {
     pub(super) fn at(self, shape: &Shape, field: &Field) -> LayoutError {
         match self {
             Self::Field(why) => err(shape, field, why),
+            Self::LogicalRange(bytes) => LayoutError::LogicalRange {
+                ty: shape.name.clone(),
+                field: field.name.clone(),
+                bytes,
+            },
             Self::NativeRange(bytes) => LayoutError::NativeRange {
                 ty: shape.name.clone(),
                 field: field.name.clone(),
@@ -27,6 +33,27 @@ impl MeasureError {
             },
         }
     }
+}
+
+pub(super) fn logical_size(
+    shape: &Shape,
+    rows: &[&[Field]],
+    measured: &[Vec<(u64, u64, u64)>],
+    variant: bool,
+) -> Result<u64, LayoutError> {
+    // charge-v1 (MEM-24): a variant is 8 plus its largest payload, however it is laid
+    // out.
+    let mut logical = 0;
+    for (m, fields) in measured.iter().zip(rows) {
+        let mut row_logical = if variant { 8u64 } else { 0 };
+        for (&(_, _, bytes), f) in m.iter().zip(fields.iter()) {
+            row_logical = row_logical.checked_add(bytes).ok_or_else(|| {
+                MeasureError::LogicalRange(u128::from(row_logical) + u128::from(bytes)).at(shape, f)
+            })?;
+        }
+        logical = logical.max(row_logical);
+    }
+    Ok(logical)
 }
 
 /// Native size, native alignment and logical size (MEM-24) of a field of type `ty`
@@ -74,7 +101,7 @@ pub(super) fn measure<'r>(
             // one the engine cannot lay out is a resource refusal (PROG-6).
             let logical = logical
                 .checked_mul(*n)
-                .ok_or(MeasureError::Field("logical size exceeds 2^64 - 1 bytes"))?;
+                .ok_or_else(|| MeasureError::LogicalRange(u128::from(logical) * u128::from(*n)))?;
             let native = size
                 .checked_mul(*n)
                 .ok_or_else(|| MeasureError::NativeRange(u128::from(size) * u128::from(*n)))?;

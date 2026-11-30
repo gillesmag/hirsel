@@ -1,7 +1,7 @@
 //! Explicit source inputs for acceptance and stage measurements. No ambient old library.
 use crate::*;
 use hirsel_core_ids::PackageId;
-use hirsel_core_syntax::{ParseMode, ParseOutput, Symbols, TokenKind, lex};
+use hirsel_core_syntax::{ParseMode, ParseOutput, Symbols, TokenKind, lex, parse};
 use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CorpusManifest {
@@ -109,6 +109,7 @@ impl CorpusManifest {
 pub struct ParsedCorpus {
     pub files: Vec<ParseOutput>,
     pub symbols: std::sync::Arc<Symbols>,
+    authored_roundtrips: Vec<bool>,
 }
 impl Corpus {
     pub fn parse(&self) -> ParsedCorpus {
@@ -117,17 +118,23 @@ impl Corpus {
             p.intern(&mut symbols);
         }
         let has_std = self.manifest.has_std();
-        let files = self
+        let (files, authored_roundtrips) = self
             .sources
             .iter()
             .map(|s| {
-                let derive = codec_derive(&s.module.package, &s.module.modules, has_std);
-                crate::parse_module(s.text.as_bytes(), s.mode, &mut symbols, derive.as_ref())
+                let authored = parse(&s.text, s.mode, &mut symbols);
+                let roundtrip = authored.syntax.text() == s.text;
+                let expanded = match codec_derive(&s.module.package, &s.module.modules, has_std) {
+                    Some(d) => hirsel_core_syntax::derive(authored, s.mode, &mut symbols, &d),
+                    None => authored,
+                };
+                (expanded, roundtrip)
             })
-            .collect();
+            .unzip();
         ParsedCorpus {
             files,
             symbols: std::sync::Arc::new(symbols),
+            authored_roundtrips,
         }
     }
     pub fn index(&self, parsed: &ParsedCorpus) -> NameIndex {
@@ -163,7 +170,7 @@ impl Corpus {
                 module: source.module.clone(),
                 parsed: p.diagnostics.is_empty() && p.resource_refusal.is_none(),
                 resolved: false,
-                roundtrip: p.syntax.text() == source.text,
+                roundtrip: parsed.authored_roundtrips[file],
                 items: p.syntax.items.len(),
                 names: 0,
                 reads: 0,

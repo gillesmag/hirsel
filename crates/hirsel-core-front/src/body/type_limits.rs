@@ -2,6 +2,7 @@ use super::*;
 use crate::type_limits::{
     Expansion, Extent, LAYOUT_BYTES, TYPE_DEPTH, TYPE_NODES, TooDeep, structural_extent,
 };
+use hirsel_core_layout::LayoutError;
 
 pub(super) struct TypeLimits<'a> {
     inline: Expansion<'a>,
@@ -33,12 +34,27 @@ impl Cx<'_, '_, '_> {
         if !self.admit_type(ty, self.node) {
             return Err("the type exceeds the checker's resource limits");
         }
-        self.e.native_range = None;
+        self.e.layout_error = None;
         let rep = self.e.rep(self.p, &mut self.t, ty);
-        if let Some(size) = self.e.native_range.take() {
-            self.refuse_type_layout(self.node, size);
-            return Err("the type exceeds the checker's resource limits");
-        }
+        let rep = match self.e.layout_error.take() {
+            Some(LayoutError::LogicalRange { bytes, .. }) => {
+                self.refuse(
+                    "OWN-2",
+                    self.node,
+                    format!(
+                        "the body type needs {bytes} bytes of logical storage, past the limit of \
+                         {} bytes",
+                        u64::MAX
+                    ),
+                );
+                Err("the type exceeds the logical size limit")
+            }
+            Some(LayoutError::NativeRange { bytes, .. }) => {
+                self.refuse_type_layout(self.node, bytes);
+                return Err("the type exceeds the checker's resource limits");
+            }
+            _ => rep,
+        };
         if let Ok(rep) = rep
             && !self.admit_type_layout(ty, rep)
         {

@@ -73,3 +73,40 @@ pub(crate) fn inputs_for_package(
     index.configure_core(core);
     (index, modules)
 }
+
+pub(super) fn m1_mechanical_acceptance(
+    parsed: &hirsel_core_resolve::ParsedCorpus,
+    report: &hirsel_core_resolve::CorpusReport,
+) -> bool {
+    assert!(
+        parsed
+            .files
+            .iter()
+            .any(|p| !p.syntax.generated_origins.is_empty()),
+        "M1 must exercise codec expansion"
+    );
+    assert!(
+        !report.files.is_empty(),
+        "M1 manifest must contain source bodies"
+    );
+    let mechanical_ok = report
+        .files
+        .iter()
+        .all(|f| f.parsed && f.resolved && f.roundtrip && !f.resource_refusal);
+    for file in &report.files {
+        if !file.roundtrip {
+            println!("M1 mechanical round-trip mismatch {}", file.file.display());
+        }
+        for diagnostic in &file.diagnostics {
+            println!(
+                "M1 mechanical refusal {}:{}:{} {}: {}",
+                file.file.display(),
+                diagnostic.line,
+                diagnostic.column,
+                diagnostic.refusal.rule,
+                diagnostic.refusal.message
+            );
+        }
+    }
+    mechanical_ok
+}
