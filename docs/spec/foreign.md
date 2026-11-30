@@ -79,7 +79,7 @@ call expression. Naming it from another package, as a function value, or as the 
 `code.describe` is refused here, at the name. The owning package's other modules are its
 **wrapper**, and they are the only way any other package reaches the native code.
 
-[The package manifest](packages.md#2-hirselhcfg) lists the module in `Package.foreign`.
+[The package manifest](hcfg.md#foreign-modules) lists the module in `Package.foreign`.
 Its `Package.sources` supplies exactly one file for the module. `Tests.sources`
 cannot add a file to it.
 

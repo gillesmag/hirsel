@@ -14,7 +14,7 @@ definition's identity, so two aliases of one package name one set of types. A pa
 records, for each dependency, the root it was checked against (an exact binding) or a floor
 version that the root workspace may raise ([packages §1](packages.md#1-canonical-library-content));
 the manifest format is outside the language, and the `hirsel` tool's is
-[`hirsel.hcfg`](packages.md). A package states the charge policy it was
+[`hirsel.hcfg`](hcfg.md#project-and-workspace-manifests). A package states the charge policy it was
 written for ([MEM-24](budgets.md#mem-24-logical-charges)); in v1 that is `charge-v1`.
 
 ### PROG-2: Visibility
@@ -219,11 +219,10 @@ test beside this outcome: how strong the evidence of the test's `std.prop` and `
 calls was (held, truncated, vacuous, closed, to depth, …). A row never changes the outcome
 above, and no program reads it (R28).
 
-In `hirsel.hcfg`, `Tests.grants` lists the grants for the test run, including
-directory grants. A `TestRun.grant_change` can replace all, only directories,
-or only non-directory grants. The `test` command accepts `--grant` and `--dir`
-when the package has no manifest test configuration. A relative path passed to
-`--dir` resolves against the invoking process's current directory.
+See [test configuration in HCFG](hcfg.md#tests) for suite grants and per-test
+overrides. The `test` command accepts `--grant` and `--dir` when the package
+has no manifest test configuration. A relative path passed to `--dir` resolves
+against the invoking process's current directory.
 
 ```hirsel
 @test

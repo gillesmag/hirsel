@@ -322,8 +322,10 @@ Files, directories, network, clocks, randomness, standard streams, environment v
 secrets, credentials, foreign interfaces, child processes (`Exec`), and tasks are reached
 only through capability parameters (full list in [capabilities](https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/capabilities.md)).
 A function holds exactly the authority it is passed, and no constant holds any. `main`'s
-parameters are granted at launch with `--grant` and `--dir`, or declared in `[program]` in
-`hirsel.hcfg` (`Args` comes from arguments after `--` and needs no grant flag).
+parameters are granted at launch with `--grant` and `--dir`, or declared in
+[`hirsel.hcfg`](spec/hcfg.md#program) with a field such as
+`program: Some(Program(grants: Some([Clock])))`.
+`Args` comes from arguments after `--` and needs no grant flag.
 
 ```hirsel
 fn stamp(c: Clock) -> u64 { host.mono_ns(c) }
@@ -378,7 +380,8 @@ fn doubles() -> Result[(), ()] { if twice(21) == 42 { Ok(()) } else { Error(()) 
 fn greets(out: Stdout) -> Result[(), WriteError] waits { stdout.write(out, "hi\n") }
 ```
 
-A package is a directory with a `hirsel.hcfg`. `hirsel new app` writes this one:
+The package manifest is [`hirsel.hcfg`](spec/hcfg.md#project-and-workspace-manifests).
+`hirsel new app` writes this one:
 
 ```hcfg
 pkg_v1.Package(

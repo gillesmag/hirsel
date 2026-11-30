@@ -1046,12 +1046,12 @@ for each serving Place in its package manifest.
 `SERVER` is a package directory with a server entry and defaults to the current directory.
 The loop also accepts `--set build.root_limit=BYTES` and the build options `--grant`, `--dir`, `--backend`,
 `--libraries`, `--runtime`, `--source-core` and `--source-std`, and passes arguments after `--`
-to the place. Without a `[program]` run configuration dev builds with the store's `--dir`
-first, then the user's `--dir` and `--grant`, then the declared [`build.root_limit`](../launch-settings.md#build-root-limit) or its dev default, `Clock`, `Random`, `Tasks`, `Process` and `Stderr`, and `Net=Listen
-127.0.0.1/32 0-65535` unless a `Net` grant is given. A package whose `[program]` declares
-`limit`, `grants` or `dirs` is the build's only source of them ([packages.md](packages.md)):
-dev adds none, the three flags are refused as for `hirsel build`, and the first `dirs` path is
-the store slot.
+to the place. If the package declares [program grants](hcfg.md#grants), dev passes those
+grants through the build with the usual command-line rules. Otherwise dev puts the
+store's `--dir` first, followed by the user's `--dir` and `--grant`, and adds `Clock`,
+`Random`, `Tasks`, `Process` and `Stderr`. It also adds `Net=Listen 127.0.0.1/32 0-65535`
+unless the user gives a `Net` grant. See [`build.root_limit`](../launch-settings.md#build-root-limit)
+for the dev profile's root allowance.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -1060,19 +1060,8 @@ the store slot.
 | `--fresh`<!-- doc-ref: planned --> | start a new dev-owned store generation; refused with `--store` | off |
 | `--json` | one JSON object per line on stdout and nothing else there | off |
 
-At a workspace root, `pkg_v1.Workspace.dev` declares which members to serve.
-The map keys are member directories. A root package may use the key `.`.
-
-```hcfg
-pkg_v1.Workspace(
-    members: ["api", "chat"],
-    dev: Some([
-        ("api", DevPlace(listen: Some("127.0.0.1:8080"), sdk: Some([Ts("web/sdk/api")]))),
-        ("chat", DevPlace(arguments: Some([Literal("--api"), Peer("api")]),
-            sdk: Some([Swift("swift/Chat")]))),
-    ]),
-)
-```
+At a workspace root, [`Workspace.dev`](hcfg.md#workspace-dev) declares
+which members to serve.
 
 Dev starts every declared member. Repeat `--member NAME` to select a subset.
 Each selected peer must also be in the subset. Dev reserves all public loopback
@@ -1888,8 +1877,8 @@ nothing but the tree's manifest, runs before the publish, so a denied tree compi
 nothing:
 
 1. **The authority check, before any test runs.** Gate tests run as the launcher's OS user.
-   The gate first reads every test's run configuration from the tree's `[tests]`
-   (packages.md). A test may be granted only `Clock`, `Random`, `Stdout`, `Stderr`, `Tasks`,
+   The gate first reads every test's run configuration from the tree's
+   [test configuration](hcfg.md#tests). A test may be granted only `Clock`, `Random`, `Stdout`, `Stderr`, `Tasks`,
    and `Dir` with a relative path that has no `..` component, which resolves inside the
    test's own fresh working directory (PROG-4). The gate stops with `Denied`, naming the test
    and the grant, and runs no test, when any of these holds:
@@ -2186,7 +2175,7 @@ What the host does where the rules above leave a choice, and why:
   another H fails `Invalid`. Bug: the tests checked other code than the code that cut over.
 - `gate_red_never_cuts_over`. A tree with one failing test fails `Red` naming it, no
   `Assemble` is sent, and OLD serves unchanged. Bug: a red gate is skipped or ignored.
-- `gate_test_authority_closed` (launcher). A tree whose `[tests]` grants a test `Net`,
+- `gate_test_authority_closed` (launcher). A tree whose [test configuration](hcfg.md#tests) grants a test `Net`,
   `Exec` or an absolute `Dir` fails `Denied`, and no test child starts. Bug: agent-written
   test code runs with the launcher user's ambient reach.
 - `settler_holds_each_fact`. Five editor trees each change one fact: a grant, a Foreign

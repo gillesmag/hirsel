@@ -30,7 +30,7 @@ SHA-256 and is never shortened.
 - a **local name**, `local/NAME`, with `NAME` as above. `local` has no `.`, so it is never a
   host. A local package is only ever a workspace member: it is never packed, never published
   and never decoded from `C` (sections 6 and 7);
-- a **bare name**, `NAME` alone, which is a toolchain package's (section 2). A package
+- a **bare name**, `NAME` alone, which is a toolchain package's ([HCFG](hcfg.md#dependency-bindings)). A package
   outside the toolchain never has a bare name.
 
 A name never contains `@`, so the identity `name@major` and every path that starts with it
@@ -39,7 +39,7 @@ module `json`, item `parse` (PROG-1). Test-run keys, affected-test queries and
 foreign grants use that same split. PROG-9 defines the on-disk path escaping.
 
 **Versions.** Every package has a **version** `MAJOR.MINOR.PATCH[-PRE]`, written in its
-manifest (section 2). `MAJOR`, `MINOR` and `PATCH` are decimal numbers from 0 to 4294967295
+manifest ([HCFG](hcfg.md#package-fields)). `MAJOR`, `MINOR` and `PATCH` are decimal numbers from 0 to 4294967295
 without leading zeros. `PRE`, a prerelease, is one or more identifiers joined by `.`, each
 1 to 64 bytes of `[0-9A-Za-z-]`, and an identifier of digits alone has no leading zero; the
 whole prerelease is at most 255 bytes. There is no build metadata (`+…`). Versions are
@@ -179,142 +179,17 @@ coalesced members. Neither the workspace path nor the store path enters the name
 
 ## 2. `hirsel.hcfg`
 
-A manifest contains one `pkg_v1.Package` or `pkg_v1.Workspace` record.
-The decoder checks every field against the named schema. Source maps pair
-each package-relative filename with its module path.
-
-A program also has an entry. Manifest edits preserve
-every byte outside the edit, including comments and formatting. Insert a new
-key in sorted position in a sorted map, or last otherwise.
-Every package is a library. Any package can be bound as a dependency and packed.
-
-**Package identity.** `name` is a scoped, local or bare name (section 1). A bare name is accepted
-only in toolchain manifests. The required `version` supplies the major. There is no
-`major` key. `charge` is the PROG-1 policy, effectively `ChargeV1`. First-party
-libraries outside the toolchain inventory use the scope `hirsel.ai/`.
-
-**`description`.** The optional `description` is the package's one-line summary: a nonempty
-string with no control characters. It is the only source of a registry release's
-description; a package without one releases with the empty description. It is outside
-canonical content, so editing it never changes the root.
-
-**`sources`.** Each key is a file and its value is the module the file belongs to, so each
-file is one module and several files may form one module. The path rules of section 1 apply
-to every key. The listed files are the package's sources in every build. In a published
-library they are its whole inventory. A package manifest without `sources`, or with an empty
-one, is refused: the directory walk below is only for a directory with no manifest.
-
-**`compute_exports`.** The optional list names the public functions selected by
-Wasm32 `build` and `sdk ts` when invoked without `--entry`. Each string is a
-dotted module and function path within the package. The order has no effect on
-the artifact. The list is outside the package's canonical content identity.
-
-**`dependencies`.** Each key is the alias its package uses in source. Each explicit
-variant names the package and major. The toolchain alias must equal the bare name.
-
-- `Toolchain(package, major, authority: [])`, under a key that is a toolchain package's bare name, binds that **toolchain
-  package**. The
-  installed toolchain supplies `std@1`, `fleet_kernel@1`, `store@1`, `doc@1`, `runner@1`, `media_bits@1`, `sframe@1`,
-  `media_container@1`, `rtp@1`, `srtp@1`, `dtls@1`, `stun_ice@1`, `turn@1`, `quic@1`,
-  `webtransport@1`, `moq@1`, `rtp_jitter@1`, `webrtc_sfu@1`, `media_record@1`, `platform@1`,
-  `search@1`, `mcp@1` and `cli@1`: `std` and the inventory of
-  `core/programs/toolchain-packages.hcfg`, which is the one list. Each binds only toolchain
-  packages: `fleet_kernel@1`, `store@1`, `dtls@1`, `srtp@1`, `rtp@1`, `stun_ice@1`, `media_bits@1`, `quic@1`,
-  `mcp@1` and `cli@1` bind `std@1`; `doc@1`, `runner@1` and `search@1` bind `std@1` and `store@1`;
-  `platform@1` binds `std@1`, `store@1` and `runner@1`; `turn@1` binds `std@1` and
-  `stun_ice@1`; `sframe@1` and `media_container@1` bind `std@1` and `media_bits@1`;
-  `webtransport@1` binds `std@1` and `quic@1`; `moq@1` binds `std@1`, `quic@1`,
-  `webtransport@1` and `sframe@1`; `rtp_jitter@1` binds `std@1`, `media_bits@1` and `rtp@1`;
-  `webrtc_sfu@1` binds `std@1`, `store@1`, `runner@1` and the WebRTC packages other than
-  `rtp_jitter@1`; `media_record@1` binds `std@1`, `media_bits@1`, `media_container@1`,
-  `rtp@1`, `rtp_jitter@1` and `webrtc_sfu@1`. Binding a package brings in the toolchain
-  packages it binds. A bare name is a toolchain package's and nothing else's, so a member or
-  a published library never shares an identity with one. `core` is bound in every package and
-  may not be declared.
-
-  The [CLI package](../../core/programs/cli/README.md) owns terminal I/O and progress.
-- `Path(package, major, path, authority)` binds a listed workspace member of the named
-  identity. Resolve the path relative to the declaring manifest (§4).
-- `Published(package, major, root, locator, authority)` binds a published
-  library, whose name is never a local name.
-  `root` pins its content. `url` is an `https://` URL of a package archive (section 7). `git`
-  is a repository URL, and it comes with `rev`, the commit, and may come with `dir`, the
-  package's directory in that commit, and `ref`, the branch or tag `rev` was resolved from
-  (GIT-1). `rev`, `ref` and `dir` appear only with `git`, and `git` never without `rev`. `archive` is a
-  package archive's path relative to this manifest's directory, `/`-separated. It is never
-  absolute. It is resolved **lexically**: it is appended to the declaring manifest's directory,
-  written relative to the workspace root, and each `..` then removes the component before it,
-  as text, without looking at the file system. The result must have no `..` left, so it lies
-  inside the workspace root, and it is the archive's one spelling: the lock writes it, and a
-  fetch opens exactly that path from the root's directory handle under the reading rule of
-  section 1, so a link on the way cannot make one spelling name two files. A
-  `registry` is the canonical HTTPS origin chosen by the user's scope routing configuration.
-  The locator cases are `Registry`, `Archive`, `Url`, `Git` and `Store`. Check the registry route before contact. With `Store`, the root must already be in the package store. The source says where content may come from, and the root
-  says what it must be: the root enters the package's own `C` and the source never does.
-- `Inherit` alone inherits the workspace's declaration of this alias (section 4).
-
-Path and published bindings carry the consumer's `authority` ceiling (§11).
-Toolchain bindings require an empty list. `Inherit` takes the complete workspace
-row (§4). Published content records no consumer ceiling.
+The [HCFG specification](hcfg.md#project-and-workspace-manifests) defines the
+package and workspace roots, their fields, and how the reader checks them.
+Every package is a library and can be bound as a dependency. A program also
+has an entry. A build whose selected entry registers a Place requires a
+package manifest.
 
 Source visibility controls lookup. Canonical content includes internal library sources, so
 a body-only edit changes the root even when the public interface stays equal. Only `pub`
 declarations appear in the external interface and signature diff. Changing `pub` to `pkg`
 removes that export. Authority cards follow calls and function references through internal
 helpers and attribute their reached operations to each public export that reaches them.
-
-**`program`.** The entry is the `pub fn` named `function` in module `module` (PROG-3). With
-no `program` the entry is `main` in module `main`, by default. A command that needs an entry
-refuses a package without that function. A dependency's `program` is never read.
-
-`Program.exports` declares the program's other exports, the recipe's export directory
-([launch](launch.md#release-recipe-and-host-assembly), "Exports"), as a list of
-`(name, Export(role: Role, module: Option[String], function: String))` rows with distinct
-names, none of them `main`; `module` defaults to `main`. The entry above is always the export
-`main` with role `Serve`. `Role` has two variants: `Replay`, whose `pub fn` must be
-`fn() -> runner.ReplayEntry[G, H]` with no parameters, and `Publish`, a `pub fn` that is not
-`waits`, takes no capability parameter, and whose parameter and result types have a PACK-15
-adapter. `Replay` exports are optional. A build whose selected entry registers a Place requires
-a package manifest. The recipe's exports contribute to R. Like other `program` fields,
-`exports` is absent from `C`. Declaring an export grants it nothing.
-
-The package's `build: Some(Build(root_limit: Some(...)))` supplies
-[`build.root_limit`](../launch-settings.md#build-root-limit). Build, run and dev bind
-the selected package's value. The driver also accepts `--set build.root_limit=BYTES`
-when the manifest omits the setting. Two explicit assignments refuse. A release requires
-an explicit root allowance. Assembly from `--recipe` uses the allowance recorded in the recipe.
-
-`Program.grants` supplies execution authority. Directory grants appear in parameter
-order and relative paths resolve where the executable starts. Dev fills the first
-directory slot with its store. The CLI refuses a competing directory or grant list.
-Foreign and Exec approvals keep their CLI merge rules. `build` accepts a recipe
-that leaves a `main` parameter ungranted and writes one
-``hirsel: warning: grant `NAME` is not in the build's configuration; the executable will not
-start`` line per such parameter, in parameter order, whichever source configured it.
-
-**Test configuration.** `Tests.root_limit` supplies
-[`tests.root_limit`](../launch-settings.md#tests-root-limit). The `grants` list includes
-directory grants. The `sources` map lists files that join the package's modules for its own
-test runs. A test-only file may join a library module or form its own module.
-
-The keys in `runs` are full test definition paths in the package's identity. Each `TestRun`
-may supply [`tests.runs.root_limit`](../launch-settings.md#tests-runs-root-limit).
-Omitting `grant_change` inherits all grants. `ReplaceAll` replaces
-the list, `ReplaceDirs` replaces only the directories and `ReplaceNonDir` retains the
-directories while replacing the other grants. A run naming an unknown test is refused.
-A dependency's test configuration does not enter `C`.
-
-**`foreign`.** Each key names a module of `sources`. [FFI-2](foreign.md#ffi-2-foreign-modules)
-defines `Native` archive rows and [FFI-10](foreign.md#ffi-10-contained-modules-and-their-build)
-defines `Contained` module rows. Resolution step 2 captures every archive or module
-file, including archives for other targets. It refuses a missing, escaping or
-non-regular file by the source file rules. A member's archive whose bytes do not match its pin is refused when the member's root is
-computed (section 6), and FFI-3 refuses it when a build links it; a check that links nothing
-does not refuse it. Every key that depends on a foreign module holds the SHA-256 of the
-captured bytes as well as the pin (section 10).
-
-Store declares named workloads in a separate `workloads.hcfg` with the
-`workloads_v1.Config` root. Only Store's workload tools read it.
 
 **The directory convention.** With no manifest, a directory is `local/app@1`,
 version `1.0.0`, with `core@1` and `std@1` and entry `main.main`. Each `.hirsel`
@@ -380,13 +255,9 @@ member, and its bindings are roots, so published content forms no cycle either.
 
 **Selections.** The workspace root's manifest, and only it, may have `selections`: the root
 workspace's choice of one exact root for an identity that the closure binds to more than one
-root. A single-package workspace's root is its one manifest. Each key is an identity
-`name@major` with a scoped name, and each value is `{ root }` with at most one of `url`,
-`archive`, `registry` or `git` (with `rev` and optionally `dir`), under the rules of the published form of
-section 2: the source says where the selected content may come from, and the root says what it
-must be. A selection has no alias and no `authority`, because it binds no source name: every
-edge to that identity, from any package of the closure, is bound to the selected root instead
-of its own (section 5). Only `hirsel update` writes `selections` (section 12), and a build never adds, drops or changes a row. A member's manifest with
+root. A single-package workspace's root is its one manifest. Every edge to an identity in
+the [selection map](hcfg.md#selections) binds the selected root (section 5).
+Only `hirsel update` writes `selections` (section 12). A member's manifest with
 `selections` is refused. A selection of a member's identity is refused, because a member is
 already the workspace's choice for its identity.
 
@@ -399,9 +270,11 @@ refusal stops it:
 1. **Manifests.** Read, capture and validate every member's manifest and the root's (sections
    2 to 4).
 2. **Member files.** Read and capture every member's `sources`, `tests.sources` and
-   `foreign` archive files once, every target's, under the reading rule of section 1. These
-   bytes are the ones the compiler is handed, the ones a member's root is computed from and
-   the ones a build links.
+   `foreign` files once, including archives for other targets, under the reading rule of
+   section 1. These bytes are the ones the compiler is handed, the ones a member's root is
+   computed from and the ones a build links. A member's archive whose bytes fail its pin is
+   refused when its root is computed (section 6) or when a build links it (FFI-3).
+   A check that links nothing does not refuse it.
 3. **Content.** Acquire the `C` of every published root reached, in rounds, until no new root
    appears. The walk is over the **selected graph**: an edge to an identity that
    `selections` names reaches the selected root, and an edge to an identity a member has
@@ -644,10 +517,10 @@ described in [PACK-3](packing.md#pack-3-the-compiler-service).
 
 The commit locates the content. The library root authenticates it (GIT-12).
 
-**GIT-1. The binding.** A git binding is
-`{ package, major, root, git, rev }`, optionally with `dir`, `ref` and `authority`:
+**GIT-1. The binding.** The [HCFG Git locator](hcfg.md#dependency-bindings)
+identifies a repository, a commit and its package directory.
 
-1. `git` is an `https://` URL with a lower-case host, an optional port and a path, and no
+1. `url` is an `https://` URL with a lower-case host, an optional port and a path, and no
    user information, query or fragment. It is kept exactly as written, and nothing is
    appended to it or removed (no `.git`, no trailing `/`). A host in another case is refused,
    so one repository is not two sources by its spelling.
@@ -656,7 +529,7 @@ The commit locates the content. The library root authenticates it (GIT-12).
 3. `dir` is the package's directory in the commit's tree, under the path component rules of
    section 1 with `/` between components and without the `.hirsel` ending. Absent, the
    package is at the top of the tree. It is never written as `.` or with `..`.
-4. `ref` is a full reference name, `refs/heads/<branch>` or `refs/tags/<tag>`, the one
+4. `reference` is a full reference name, `refs/heads/<branch>` or `refs/tags/<tag>`, the one
    `hirsel add` resolved to `rev` (GIT-10). Resolution, the lock and every key ignore it; only
    `hirsel add` and `hirsel update` read it (GIT-11).
 
@@ -946,7 +819,7 @@ for the first published binder in identity order, or `store` if there is none.
 A Git reference name never enters the lock. Member rows use `member:<dir>`.
 Keep an exact coalesced pin visible as `root`. An ordinary member row has no root.
 Use normalized `/` paths without trailing slash, `.` or `..` components, except
-`.` for the root member. Deriving the lexical `archive:` path (§2) performs no I/O.
+`.` for the root member. Deriving the [lexical archive path](hcfg.md#dependency-bindings) performs no I/O.
 
 **Bytes.** The lock has exactly one encoding, so comparing locks is comparing bytes:
 
@@ -1300,8 +1173,8 @@ local `.hpkg` files, store roots, bare toolchain identities, listed member
 directories and scoped registry names (optionally qualified by major or exact
 version). A store root must be present. A toolchain identity must be supplied.
 These two forms and listed members fetch nothing. For a local archive, confine
-the read to its directory. Section 2 defines the written bindings and GIT-1 the
-fields for Git sources.
+the read to its directory. See [HCFG bindings](hcfg.md#dependency-bindings)
+and [Git sources](#git-sources).
 
 The package and major come from the fetched head, or the member's manifest. The alias is the
 last component of the package name (`json` for `acme.dev/json`) unless `--as ALIAS`
@@ -1332,7 +1205,7 @@ id for the same pair, or a different source for an alias already bound, replaces
 and prints the old and new roots: the user named the new source.
 
 **Paths and placement.** Resolve input paths from the invocation directory. Write
-member and archive paths relative to the declaring manifest (§2).
+member and archive paths relative to the [declaring manifest](hcfg.md#dependency-bindings).
 | Context | Without `--workspace` | With it |
 |---|---|---|
 | listed member | the member's `dependencies` | the workspace dependency map, then the member's `Inherit`: two operations |
@@ -1380,7 +1253,7 @@ the add completes it with the root step `unchanged`. A crash between a manifest
 rename and its lock commit leaves a stale lock. The next unlocked command or add
 repairs it; a locked command reports it.
 
-Follow the manifest editing rule in §2. Record the URL as
+Follow the [HCFG editing rule](hcfg.md#editing). Record the URL as
 typed (or the constructed GitHub URL), never a redirect target. A new published
 row has an empty authority ceiling. On a violation, report the required list (§11).
 
@@ -1526,14 +1399,14 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L16 (L6.2) | §12 | [Independent head root witness][laws] |
 | L17 (L6.3) | §8 | [Warm and cold use of the committed binding][laws] |
 | L18 (L6.4) | §12 | [Changed bytes at a bound source][laws_selection] |
-| L19 (L6.5) | §2 | [Byte-preserving manifest insertion][laws] |
+| L19 (L6.5) | [HCFG editing](hcfg.md#editing) | [Byte-preserving manifest insertion][laws] |
 | L20 (L6.6) | §12 | [Single source capture, including a renamed head][laws] |
 | L21 (L6.7) | §7 | [Bounded admission and partial cache write][laws] |
 | L22 (L6.8) | §12 | [Concurrent edits and repair after rename][laws] |
 | L23 (L7.1) | GIT-10 | [GitHub reference and default branch selection][laws_git_add] |
 | L24 (L7.2) | §12 | [Source grammar and ambiguous references][laws_git_add] |
 | L25 (L8.1) | §4 | [Shared workspace binding][laws_workspace] |
-| L26 (L8.2) | §2 | [Archive path relative to its declaration][laws_workspace] |
+| L26 (L8.2) | [HCFG locators](hcfg.md#dependency-bindings) | [Archive path relative to its declaration][laws_workspace] |
 | L27 (L8.3) | §4 | [Virtual-root declaration without an edge][laws_workspace] |
 | L28 (L8.4) | §12 | [Interrupted two-manifest add and retry][laws_workspace] |
 | L29 (S9) | §12 | [Fetch-free toolchain and member forms][laws] |

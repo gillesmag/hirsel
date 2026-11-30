@@ -69,6 +69,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [CLI](cli.md) | |
 | [Profiling](profiling.md) | |
 | [Packages](packages.md) | |
+| [HCFG](hcfg.md) | |
 | [Launch](launch.md) | |
 | [Operator settings](settings.md) | SET-1 to SET-5 (built for `place.keyed`; other owners specified, not built) |
 | [Foreign calls](foreign.md) | FFI-1 to FFI-16 |
@@ -132,8 +133,9 @@ The [in-process code loading specification](packing.md) defines how a pack host 
 The [Compute specification](compute.md) defines the `compute@1` worker, credit desk and dispatcher reducers for Archetype C.
 The [TURN specification](turn.md) defines the sans-IO TURN client and relay, long-term credentials and the TCP fallback (built; `turn@1`).
 The [SFrame specification](sframe.md) defines the `sframe` package: RFC 9605 end-to-end media encryption with AES-128-GCM, the sender-key ratchet, a replay window, and a ranged framing that keeps codec headers clear and authenticated (built; `sframe@1`, v4; v5 TLS-8 schedule slice E1 planned).
-The [packages specification](packages.md) defines `hirsel.hcfg`, `hirsel.lock`, local
-workspaces, library roots and package archives.
+The [packages specification](packages.md) defines `hirsel.lock`, local workspaces,
+library roots and package archives. The [HCFG specification](hcfg.md) defines the
+configuration language and `hirsel.hcfg` schemas.
 The [Regex specification](regex.md) defines std `regex`, regular expressions over
 `String` with the Rust `regex` crate's syntax and meaning.
 The [Unicode text specification](unicode.md) defines std's Unicode character classification,

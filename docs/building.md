@@ -214,12 +214,9 @@ does not start (guest status 103) and names every ungranted parameter at once, o
 interface is refused before native code is emitted, one `not granted: Foreign[D]` line per
 interface. Everything after `--` is passed to the program as `Args`.
 
-A package whose `hirsel.hcfg` declares program grants uses those grants for build
-and run. The CLI refuses competing `--dir` and `--grant` arguments. `Foreign` and
-`Exec` approvals can still come from the command line. The
-[package rules](spec/packages.md) describe manifest and CLI settings.
-A dependency's `[program]` is never applied. `hirsel build` warns once for each `main`
-parameter the build leaves ungranted, in parameter order:
+See [program grants in HCFG](spec/hcfg.md#grants) for manifest grants and
+their command-line rules. `hirsel build` warns once for each `main` parameter
+the build leaves ungranted, in parameter order:
 ``hirsel: warning: grant `NAME` is not in the build's configuration; the executable will not start``.
 `hirsel run` exits 0 on guest success and 1 on guest failure. A `main` that
 returns `Error(e)` writes `e` as Hirsel source after `error: `, with every `Secret` shown as `[secret]`; an
@@ -287,8 +284,9 @@ hirsel test app
 
 `hirsel test` discovers each `@test` function ([test functions](spec/programs.md#prog-4-tests))
 in the package and runs each execution in its own process. A package whose
-`hirsel.hcfg` declares `[tests]` (including the scaffold from `hirsel new`) runs under that
-configuration and refuses an explicit test setting, `--dir` or `--grant` on the CLI.
+`hirsel.hcfg` declares [test configuration](spec/hcfg.md#tests), as the scaffold from
+`hirsel new` does, runs under that configuration. It refuses an explicit test setting,
+`--dir` or `--grant` on the CLI.
 Without the manifest section, `--set tests.root_limit=BYTES` is required and `--dir`
 and `--grant` configure capabilities as for `run`. Each test receives only the grants its
 parameters take.

@@ -1,0 +1,7 @@
+# Hirsel documentation
+
+- [Primer](PRIMER.md) introduces the language and development loop.
+- [Cookbook](COOKBOOK.md) shows how to build with capabilities, tests, and Store.
+- [Building and running](building.md) covers the toolchain and its commands.
+- [HCFG](spec/hcfg.md) specifies the configuration language and `hirsel.hcfg` manifests.
+- [Language and toolchain specification](spec/index.md) defines the language and its tools.

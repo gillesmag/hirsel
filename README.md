@@ -16,6 +16,8 @@
   &nbsp;·&nbsp;
   <a href="docs/COOKBOOK.md">Cookbook</a>
   &nbsp;·&nbsp;
+  <a href="docs/index.md">Docs</a>
+  &nbsp;·&nbsp;
   <a href="docs/spec/index.md">Spec</a>
   &nbsp;·&nbsp;
   <a href="core/std/API-INDEX.md">Std API</a>

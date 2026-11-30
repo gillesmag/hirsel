@@ -679,8 +679,8 @@ edit is blocked. [Packages](packages.md#adding-a-dependency)
 re-reads the named dependency rows' sources (a git row's `ref`, a URL or archive's bytes),
 rebinds rows whose source now yields another root, and, for every identity whose edges do not
 agree on one root, selects the highest root every edge accepts and writes it to the root
-manifest's `[selections]`. It checks the edited workspace on an overlay first and writes
-nothing when the check fails. It prints each changed package's versions and roots, each
+manifest's [`selections` field](hcfg.md#selections). It checks the edited workspace
+on an overlay first and writes nothing when the check fails. It prints each changed package's versions and roots, each
 library now built against another version than it was published with, and each package's
 per-export authority diff. Named registry selection verifies inclusion and replays the status
 log under the configured trust policy. Unqualified add and update require the minimum age
