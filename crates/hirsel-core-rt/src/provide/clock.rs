@@ -121,7 +121,7 @@ unsafe fn channel_clock_arm(
     this: ChannelClock,
     at: u64,
     observed: bool,
-    readies: &std::sync::Arc<hirsel_rt_kernel::readiness::Readies>,
+    readies: &hirsel_rt_kernel::readiness::Readies,
     token: u64,
 ) -> Option<channel_clock::Arm> {
     // SAFETY: the provided capability pins the clock slot through the wait.

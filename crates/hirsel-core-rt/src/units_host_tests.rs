@@ -221,7 +221,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
     static SECOND: OnceLock<&Execution> = OnceLock::new();
     static STALE_POST_QUEUED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
-    static OLD_WAITER: OnceLock<Arc<hirsel_rt_kernel::readiness::Readies>> = OnceLock::new();
+    static OLD_WAITER: OnceLock<hirsel_rt_kernel::readiness::Readies> = OnceLock::new();
     static OLD_ID: OnceLock<u32> = OnceLock::new();
     static LIVE_ID: OnceLock<u32> = OnceLock::new();
     static FIRST_ENDED: AtomicUsize = AtomicUsize::new(0);

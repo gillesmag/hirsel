@@ -184,9 +184,11 @@ fn run_io_loop(
     cmds: Arc<Mutex<VecDeque<TransportCmd>>>,
     handler: TransportHandler,
 ) {
-    let _readies =
-        hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
-    unit.port.set_waker(&_readies);
+    hirsel_rt_kernel::readiness::Readies::bind(
+        unit.port.clone(),
+        hirsel_rt_kernel::unit::UnitKey::NONE,
+        None,
+    );
     let wake_key = Arc::as_ptr(&wake_inbox.0) as usize;
     let mut sessions: BTreeMap<u64, SessionIo> = BTreeMap::new();
     let mut inbox_to_session: HashMap<usize, (u64, bool)> = HashMap::new(); // (sid, is_accept)
@@ -645,7 +647,6 @@ pub enum DialServerEvent {
 /// that emulate a Hirsel runner place without linking `units`/`units_lang` directly.
 pub struct DialServer {
     unit: UnitCtx,
-    _readies: Arc<hirsel_rt_kernel::readiness::Readies>,
     dial_inbox: Inbox,
     dial_key: usize,
     sessions: HashMap<usize, (Inbox, Client)>,
@@ -657,9 +658,11 @@ impl DialServer {
     /// Open `Inbox[Dial]` and offer its client to `launch::maybe_capture_dialer`.
     pub fn bind_and_capture() -> Self {
         let mut unit = UnitCtx::unfunded();
-        let readies =
-            hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
-        unit.port.set_waker(&readies);
+        hirsel_rt_kernel::readiness::Readies::bind(
+            unit.port.clone(),
+            hirsel_rt_kernel::unit::UnitKey::NONE,
+            None,
+        );
         let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
         super::launch::maybe_capture_dialer(&dial_client);
         let mut pending = VecDeque::new();
@@ -667,7 +670,6 @@ impl DialServer {
         let dial_key = Arc::as_ptr(&dial_inbox.0) as usize;
         Self {
             unit,
-            _readies: readies,
             dial_inbox,
             dial_key,
             sessions: HashMap::new(),

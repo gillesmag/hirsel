@@ -81,16 +81,11 @@ struct SendWait {
 }
 
 struct SchedulerHooks {
-    attach: fn(&LangUnit, &Arc<Readies>),
     pump: unsafe fn(&mut LangUnit),
     drop_root: unsafe fn(*mut LangUnit),
 }
 
 static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
-    attach: |unit, readies| {
-        unit.ctx.port.set_waker(readies);
-        unit.ctx.port.arm();
-    },
     pump,
     drop_root: drop_root_unit,
 };
@@ -135,10 +130,6 @@ impl LangUnit {
         self.member.as_ref().map(Member::view)
     }
 
-    pub(crate) fn attach(&self, readies: &Arc<Readies>) {
-        (self.hooks.attach)(self, readies);
-    }
-
     /// # Safety
     /// The scheduler owns the unit for this commit.
     pub(crate) unsafe fn pump_ready(&mut self) {
@@ -180,9 +171,12 @@ impl LangUnit {
 }
 
 /// A root unit, made at the first unit operation of a run that is not a helper.
-pub(crate) fn root_unit(readies: &Arc<Readies>) -> *mut LangUnit {
-    let unit = Box::new(LangUnit::new(UnitCtx::unfunded(), None));
-    unit.attach(readies);
+pub(crate) fn root_unit(readies: &Readies) -> *mut LangUnit {
+    let unit = Box::new(LangUnit::new(
+        UnitCtx::on_port(readies.port().clone()),
+        None,
+    ));
+    unit.ctx.port.arm();
     Box::into_raw(unit)
 }
 

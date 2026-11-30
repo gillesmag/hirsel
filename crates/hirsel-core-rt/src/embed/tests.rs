@@ -195,9 +195,11 @@ unsafe extern "C" fn mock_place_entry(
     // Arm dialer capture and open `Inbox[Dial]` on a local UnitCtx, capturing its Client.
     emit_bytes(ctx, &[1u8]);
     let mut unit = UnitCtx::unfunded();
-    let _readies =
-        hirsel_rt_kernel::readiness::Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE);
-    unit.port.set_waker(&_readies);
+    hirsel_rt_kernel::readiness::Readies::bind(
+        unit.port.clone(),
+        hirsel_rt_kernel::unit::UnitKey::NONE,
+        None,
+    );
     let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
     super::maybe_capture_dialer(&dial_client);
     unit.drop_client(dial_client);

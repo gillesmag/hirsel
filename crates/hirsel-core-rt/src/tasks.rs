@@ -228,7 +228,7 @@ struct Scheduler {
     provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
     script: Option<Arc<hirsel_rt_kernel::schedule_script::ScheduleScript>>,
-    readies: Arc<Readies>,
+    readies: Readies,
     /// Cancellation requests for tasks parked in a provider operation, in
     /// request order, taken at the next scheduler turn.
     cancels: Vec<TaskKey>,
@@ -1011,10 +1011,10 @@ pub(crate) fn operation_token() -> u64 {
 thread_local! {
     /// This thread's scheduler-less waiter, in WAITERS only while an
     /// operation alone waits (`alone`; depth counts nested callers).
-    static ALONE: (Arc<Readies>, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE), std::cell::Cell::new(0));
+    static ALONE: (Readies, std::cell::Cell<usize>) = (Readies::for_unit(hirsel_rt_kernel::unit::UnitKey::NONE), std::cell::Cell::new(0));
 }
 /// The scheduler-less waiter's registration for one `alone` operation.
-struct AloneWait(Arc<Readies>);
+struct AloneWait(Readies);
 impl AloneWait {
     fn enter() -> Self {
         if let Some(u) = crate::units::running() {
@@ -1055,7 +1055,7 @@ impl Drop for AloneWait {
 
 /// mc-units-untied: the scheduler-less waiter is the running unit's, else
 /// this thread's.
-fn alone_waiter() -> Arc<Readies> {
+fn alone_waiter() -> Readies {
     if let Some(u) = crate::units::running() {
         // SAFETY: the running worker has exclusive custody of this Unit.
         return unsafe { &*u.alone.get() }
@@ -1069,7 +1069,7 @@ fn alone_waiter() -> Arc<Readies> {
 /// run, or this thread's scheduler-less waiter. While one is held that waiter
 /// does not declare quiescence; drop it only after the ready is pushed. Each
 /// run counts only its own, so one run's sync never holds another's verdict.
-pub(crate) struct Outside(Arc<Readies>);
+pub(crate) struct Outside(Readies);
 impl Outside {
     pub(crate) fn begin() -> Self {
         let mut task = crate::tasks::current_task();
@@ -1096,7 +1096,7 @@ impl Outside {
     }
 
     #[cfg(test)]
-    pub(crate) fn for_readies(readies: Arc<Readies>) -> Self {
+    pub(crate) fn for_readies(readies: Readies) -> Self {
         readies.begin_outside();
         Self(readies)
     }
@@ -1602,7 +1602,7 @@ unsafe fn alone(
     // stale tokens cleared here are other operations'.
     let registration = AloneWait::enter();
     let readies = registration.0.clone();
-    struct AloneNet(Arc<Readies>);
+    struct AloneNet(Readies);
     impl Drop for AloneNet {
         fn drop(&mut self) {
             self.0.net.lock().unwrap_or_else(|e| e.into_inner()).take();

@@ -8,7 +8,7 @@ pub(super) struct RunState {
     pub(super) provider: SchedulerProvider,
     #[cfg(any(test, feature = "testing"))]
     pub(super) script: Option<Arc<hirsel_rt_kernel::schedule_script::ScheduleScript>>,
-    pub(super) readies: Arc<Readies>,
+    pub(super) readies: Readies,
     pub(super) cancels: Vec<TaskKey>,
     #[cfg(feature = "record")]
     pub(super) outside_cancels: Vec<TaskKey>,

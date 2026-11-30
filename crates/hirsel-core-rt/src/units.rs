@@ -203,7 +203,7 @@ pub(crate) struct Unit {
     /// The next unit in the slot's list, under that slot's timer lock.
     timer_next: AtomicU32,
     /// The unit's scheduler-less waiter (replaces the thread's ALONE).
-    pub(crate) alone: UnsafeCell<std::cell::OnceCell<Arc<hirsel_rt_kernel::readiness::Readies>>>,
+    pub(crate) alone: UnsafeCell<std::cell::OnceCell<hirsel_rt_kernel::readiness::Readies>>,
     pub(crate) alone_depth: Cell<usize>,
     #[cfg(any(test, feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,

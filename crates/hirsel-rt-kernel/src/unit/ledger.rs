@@ -264,7 +264,7 @@ pub struct Port {
 
 enum PortWake {
     Unit(crate::unit::UnitKey),
-    Scheduler(Arc<crate::readiness::Readies>),
+    Scheduler(crate::readiness::SchedulerWake),
 }
 
 // SAFETY: the port's fields are atomics; the arrivals it owns are Send.
@@ -282,7 +282,7 @@ impl Port {
         self.publish(ArrivalRef::boxed(Body::SharedRelease(address)));
     }
 
-    pub(crate) fn new() -> Arc<Port> {
+    pub fn new() -> Arc<Port> {
         Arc::new(Port {
             head: AtomicPtr::new(ptr::null_mut()),
             fwd: AtomicPtr::new(ptr::null_mut()),
@@ -291,10 +291,15 @@ impl Port {
         })
     }
 
-    /// Ready this scheduler waiter (one count of it moves into the port)
-    /// when a publish replaces `WAITING`. Set once, before the port is armed.
-    pub fn set_waker(&self, waker: &Arc<crate::readiness::Readies>) {
-        assert!(self.wake.set(PortWake::Scheduler(waker.clone())).is_ok());
+    pub(crate) fn install_scheduler(&self, wake: crate::readiness::SchedulerWake) {
+        assert!(self.wake.set(PortWake::Scheduler(wake)).is_ok());
+    }
+
+    pub(crate) fn scheduler(&self) -> &crate::readiness::SchedulerWake {
+        match self.wake.get() {
+            Some(PortWake::Scheduler(wake)) => wake,
+            _ => unreachable!("a scheduler handle binds its port before publication"),
+        }
     }
 
     /// Whether anything is published and not yet drained.

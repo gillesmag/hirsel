@@ -13,9 +13,9 @@ impl UnitCtx {
         #[allow(unused)] label: &str,
     ) -> UnitCtx {
         #[cfg(feature = "unit-check")]
-        let mut u = UnitCtx::blank(label.into());
+        let mut u = UnitCtx::blank(label.into(), Port::new());
         #[cfg(not(feature = "unit-check"))]
-        let mut u = UnitCtx::blank(String::new());
+        let mut u = UnitCtx::blank(String::new(), Port::new());
         let f = make_funding();
         #[cfg(feature = "unit-check")]
         u.books

@@ -1,9 +1,9 @@
 use super::*;
 
 impl UnitCtx {
-    pub(super) fn blank(#[allow(unused)] label: String) -> UnitCtx {
+    pub(super) fn blank(#[allow(unused)] label: String, port: Arc<Port>) -> UnitCtx {
         UnitCtx {
-            port: Port::new(),
+            port,
             funding: None,
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
@@ -48,7 +48,11 @@ impl UnitCtx {
 
     /// A language unit: the program's limits account for its bytes.
     pub fn unfunded() -> UnitCtx {
-        UnitCtx::blank(String::new())
+        UnitCtx::blank(String::new(), Port::new())
+    }
+
+    pub fn on_port(port: Arc<Port>) -> Self {
+        Self::blank(String::new(), port)
     }
 
     /// Bind the unit to the pool unit `id`: a publish to a parked port wakes it.
@@ -212,7 +216,7 @@ impl UnitCtx {
             let _ = spawn;
             String::new()
         };
-        let mut h = UnitCtx::blank(label);
+        let mut h = UnitCtx::blank(label, Port::new());
         h.helper = Some(HelperInfo {
             k,
             #[cfg(feature = "unit-check")]

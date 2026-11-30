@@ -804,7 +804,7 @@ pub(super) static CASES: &[Case] = &[
                     // Hand over the unit's outside-work count.
                     let readies = Readies::for_unit(current_key());
                     let outside = crate::tasks::Outside::for_readies(readies.clone());
-                    name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
+                    name_object(std::ptr::from_ref(&*readies), "unit 0 waiter");
                     SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
                     FLAG[2].store(true, Ordering::SeqCst);
                     // Wait as the task scheduler's block does: take the
@@ -850,7 +850,7 @@ pub(super) static CASES: &[Case] = &[
         body: |_| {
             let readies = Readies::for_unit(current_key());
             let outside = crate::tasks::Outside::for_readies(readies.clone());
-            name_object(std::sync::Arc::as_ptr(&readies), "unit 0 waiter");
+            name_object(std::ptr::from_ref(&*readies), "unit 0 waiter");
             SYNC_OUTSIDE.store(Box::into_raw(Box::new(outside)), Ordering::SeqCst);
             FLAG[2].store(true, Ordering::SeqCst);
             while !readies.take_for_test(SYNC_TOKEN) {

@@ -2,13 +2,13 @@
 //! that withdraws its unique token before its next wait.
 use crate::{provider::Provider, readiness::Readies};
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Arms(BTreeMap<(u64, u64), Delivery>);
 
 struct Delivery {
-    readies: Arc<Readies>,
+    readies: Readies,
     token: u64,
 }
 
@@ -17,7 +17,7 @@ impl Arms {
         self.0.first_key_value().map(|(&key, _)| key)
     }
 
-    pub fn insert(&mut self, key: (u64, u64), target: &Arc<Readies>, token: u64) {
+    pub fn insert(&mut self, key: (u64, u64), target: &Readies, token: u64) {
         self.0.insert(
             key,
             Delivery {
@@ -92,7 +92,7 @@ unsafe extern "Rust" {
         clock: ChannelClock,
         at: u64,
         observed: bool,
-        readies: &Arc<Readies>,
+        readies: &Readies,
         token: u64,
     ) -> Option<Arm>;
 }

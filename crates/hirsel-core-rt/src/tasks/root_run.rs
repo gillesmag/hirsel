@@ -73,10 +73,13 @@ impl RootRun {
             provider,
             #[cfg(any(test, feature = "testing"))]
             script: hirsel_rt_kernel::schedule_script::installed(),
-            readies: Readies::in_run(
+            readies: Readies::bind(
+                unit.as_ref()
+                    .map_or_else(hirsel_rt_kernel::unit::ledger::Port::new, |unit| {
+                        unit.ctx.port.clone()
+                    }),
                 hirsel_rt_kernel::unit::current_key(),
-                view.or_else(|| root_member.as_ref().map(Member::view))
-                    .unwrap(),
+                view.or_else(|| root_member.as_ref().map(Member::view)),
             ),
             cancels: Vec::new(),
             #[cfg(feature = "record")]
@@ -93,7 +96,7 @@ impl RootRun {
             lang_owned: false,
         };
         if let Some(unit) = unit {
-            unit.attach(&run.readies);
+            unit.ctx.port.arm();
             run.lang = unit;
         }
         // A helper's entry can carry sockets already registered for this unit.
