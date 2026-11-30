@@ -9,7 +9,7 @@ pub(crate) unsafe fn next_call_id(context: *mut Context, served: u64) -> u64 {
     };
     lock(port).next_id
 }
-use crate::tasks::channel_clock;
+use hirsel_rt_kernel::tasks::channel_clock::{self, ChannelClock};
 
 /// Remove the timer a completed I/O operation registered under its token.
 /// # Safety
@@ -91,72 +91,83 @@ impl ClockCell {
     }
 }
 
-/// A provided clock pinned by a live run's capability registry, and the
-/// generation the deadline's designation carries.
-#[derive(Clone, Copy)]
-pub(crate) struct ChannelClock(*const Mutex<ClockCell>, *mut u8, u64);
+/// The cell of a provided clock.
+fn clock_cell(clock: ChannelClock) -> *const Mutex<ClockCell> {
+    clock.0.cast()
+}
 
-impl ChannelClock {
-    /// # Safety
-    /// The provider is live and belongs to a Clock capability.
-    pub(crate) unsafe fn of(provider: &Provider, handle: u64) -> Option<Self> {
-        if !owns(provider) {
-            return None;
-        }
-        // SAFETY: a provided Clock pins the cell through its run.
-        match unsafe { cell(provider.state) } {
-            Cell::Clock(clock) => Some(Self(clock, provider.state, handle)),
-            _ => unreachable!("a Clock designates a clock cell"),
-        }
+/// # Safety
+/// The provider is live and belongs to a Clock capability.
+#[unsafe(export_name = "hirsel_rt_channel_clock_of")]
+unsafe fn channel_clock_of(provider: &Provider, handle: u64) -> Option<ChannelClock> {
+    if !owns(provider) {
+        return None;
     }
+    // SAFETY: a provided Clock pins the cell through its run.
+    match unsafe { cell(provider.state) } {
+        Cell::Clock(clock) => Some(ChannelClock(
+            (clock as *const Mutex<ClockCell>).cast(),
+            provider.state,
+            handle,
+        )),
+        _ => unreachable!("a Clock designates a clock cell"),
+    }
+}
 
-    /// # Safety
-    /// The waiting task owns this arm and the run pins this clock.
-    pub(crate) unsafe fn arm(self, arm: channel_clock::Link, at: u64, observed: bool) -> bool {
-        // SAFETY: this task pins the clock and its own timer slot.
-        unsafe {
-            let mut clock = lock(&*self.0);
-            // A deadline on a withdrawn clock (MEM-24) has passed.
-            if at <= clock.mono || !live(self.1, self.2) {
-                if observed {
-                    // The recorded observation was before this expiry.
-                    // Arrange a wake, then make the next poll observe it.
-                    let sequence = match clock.try_next_registration() {
-                        Ok(seq) => seq,
-                        Err(stop) => {
-                            drop(clock);
-                            hirsel_rt_kernel::run_stop::raise(stop);
-                        }
-                    };
-                    clock.channel_timers.insert(arm, sequence);
-                    clock.channel_timers.fire_first();
-                }
-                return observed;
+/// # Safety
+/// The waiting task owns this arm and the run pins this clock.
+#[unsafe(export_name = "hirsel_rt_channel_clock_arm")]
+unsafe fn channel_clock_arm(
+    this: ChannelClock,
+    arm: channel_clock::Link,
+    at: u64,
+    observed: bool,
+) -> bool {
+    // SAFETY: this task pins the clock and its own timer slot.
+    unsafe {
+        let mut clock = lock(&*clock_cell(this));
+        // A deadline on a withdrawn clock (MEM-24) has passed.
+        if at <= clock.mono || !live(this.1, this.2) {
+            if observed {
+                // The recorded observation was before this expiry.
+                // Arrange a wake, then make the next poll observe it.
+                let sequence = match clock.try_next_registration() {
+                    Ok(seq) => seq,
+                    Err(stop) => {
+                        drop(clock);
+                        hirsel_rt_kernel::run_stop::raise(stop);
+                    }
+                };
+                clock.channel_timers.insert(arm, sequence);
+                clock.channel_timers.fire_first();
             }
-            let sequence = match clock.try_next_registration() {
-                Ok(seq) => seq,
-                Err(stop) => {
-                    drop(clock);
-                    hirsel_rt_kernel::run_stop::raise(stop);
-                }
-            };
-            clock.channel_timers.insert(arm, sequence);
-            true
+            return observed;
         }
+        let sequence = match clock.try_next_registration() {
+            Ok(seq) => seq,
+            Err(stop) => {
+                drop(clock);
+                hirsel_rt_kernel::run_stop::raise(stop);
+            }
+        };
+        clock.channel_timers.insert(arm, sequence);
+        true
     }
+}
 
-    /// # Safety
-    /// The running task still owns the arm and pins this clock.
-    pub(crate) unsafe fn retire(self, arm: channel_clock::Link) {
-        // SAFETY: the clock lock serializes retirement with expiry.
-        unsafe { lock(&*self.0).channel_timers.retire(arm) }
-    }
+/// # Safety
+/// The running task still owns the arm and pins this clock.
+#[unsafe(export_name = "hirsel_rt_channel_clock_retire")]
+unsafe fn channel_clock_retire(this: ChannelClock, arm: channel_clock::Link) {
+    // SAFETY: the clock lock serializes retirement with expiry.
+    unsafe { lock(&*clock_cell(this)).channel_timers.retire(arm) }
+}
 
-    #[cfg(test)]
-    pub(crate) fn first(self) -> Option<(u64, u64)> {
-        // SAFETY: tests inspect the clock before ending the run.
-        unsafe { lock(&*self.0).channel_timers.first() }
-    }
+/// The earliest arm registered on a provided clock.
+#[cfg(test)]
+pub(crate) fn first_channel_arm(clock: ChannelClock) -> Option<(u64, u64)> {
+    // SAFETY: tests inspect the clock before ending the run.
+    unsafe { lock(&*clock_cell(clock)).channel_timers.first() }
 }
 
 /// `clock.advance_to(mut h, mono_ns)`: time never moves back. Every wait whose

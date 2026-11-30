@@ -480,6 +480,12 @@ pub(crate) fn owns(provider: &Provider) -> bool {
     )
 }
 
+#[unsafe(export_name = "hirsel_rt_provider_os_epoch")]
+fn os_epoch(provider: &Provider) -> Option<u64> {
+    // SAFETY: the OS provider's state is a live OsProvider.
+    owns(provider).then(|| unsafe { epoch(provider.state) })
+}
+
 /// Stack a clock read may use on the current stack. `clock_gettime` is a vDSO
 /// leaf whose frame is a few hundred bytes; below this much room the read runs
 /// on the host stack instead.

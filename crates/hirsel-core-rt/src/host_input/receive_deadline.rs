@@ -32,14 +32,18 @@ impl ReceiveDeadline {
     ) -> Result<bool, u8> {
         // SAFETY: the clock and wait queue remain live until the call returns.
         unsafe {
-            let provider = *crate::entry::hirsel_core_capability_provider(context, self.clock);
-            let handle = crate::entry::hirsel_core_capability_handle(context, self.clock);
+            let provider = *hirsel_rt_kernel::entry::capability::hirsel_core_capability_provider(
+                context, self.clock,
+            );
+            let handle = hirsel_rt_kernel::entry::capability::hirsel_core_capability_handle(
+                context, self.clock,
+            );
             #[cfg(feature = "record")]
             let recorded = hirsel_rt_kernel::recording::owns(&provider);
             #[cfg(not(feature = "record"))]
             let recorded = false;
             if recorded {
-                let observed = crate::host_ops::hirsel_core_host_clock(
+                let observed = hirsel_rt_kernel::provider::clock_row::hirsel_core_host_clock(
                     context,
                     hirsel_core_ids::host_op::MONO_NS,
                     self.clock,
@@ -85,11 +89,11 @@ unsafe fn channel_deadline(
             #[cfg(not(feature = "record"))]
             unreachable!("an untaped clock always has a provider");
         };
-        if let Some(clock) = crate::provide::ChannelClock::of(&provider, handle) {
+        if let Some(clock) = hirsel_rt_kernel::tasks::channel_clock::of(&provider, handle) {
             return Some(ChannelDeadline::Cell(clock, at));
         }
-        if crate::os::owns(&provider) {
-            let at = crate::os::epoch(provider.state).saturating_add(at);
+        if let Some(epoch) = hirsel_rt_kernel::provider::os_epoch(&provider) {
+            let at = epoch.saturating_add(at);
             return (recorded || at > hirsel_rt_kernel::tasks::clock::monotonic_ns())
                 .then_some(ChannelDeadline::Host(at));
         }

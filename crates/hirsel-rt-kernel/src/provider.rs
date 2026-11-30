@@ -136,6 +136,32 @@ pub struct Provider {
     pub deliver: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome,
 }
 
+/// A clock row's read, through its C symbol.
+pub mod clock_row {
+    use super::{Buffer, Outcome};
+
+    unsafe extern "C" {
+        /// A clock row's read through its capability.
+        /// # Safety
+        /// The checked clock row supplies its capability and request.
+        pub fn hirsel_core_host_clock(
+            context: *mut crate::Context,
+            op: u8,
+            handle: u64,
+            operand: *mut Buffer,
+            mode: u8,
+            site: u64,
+        ) -> Outcome;
+    }
+}
+
+unsafe extern "Rust" {
+    /// The OS provider's epoch if `provider` is the OS provider: a program
+    /// deadline on its clock is host monotonic time that far past the epoch.
+    #[link_name = "hirsel_rt_provider_os_epoch"]
+    pub safe fn os_epoch(provider: &Provider) -> Option<u64>;
+}
+
 pub mod operation;
 /// Whether an operation of this kind is a cancellation point: every `waits`
 /// operation except the clock reads (CONC-7; REPLAY-SPEC section 3, C).

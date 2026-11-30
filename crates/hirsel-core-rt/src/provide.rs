@@ -24,12 +24,12 @@ use crate::{
     host_file,
     provider::*,
 };
-#[cfg(test)]
-pub(crate) use clock::hirsel_core_clock_advance_to;
 #[cfg(all(test, feature = "record"))]
 pub(crate) use clock::next_call_id;
-pub(crate) use clock::{ChannelClock, retire_deadline};
+pub(crate) use clock::retire_deadline;
 use clock::{ClockCell, call_until, deadline};
+#[cfg(test)]
+pub(crate) use clock::{first_channel_arm, hirsel_core_clock_advance_to};
 use hirsel_core_ids::dir_port::DirOp;
 use hirsel_core_layout::charge::PROVIDE_CELL;
 use hirsel_core_net::{

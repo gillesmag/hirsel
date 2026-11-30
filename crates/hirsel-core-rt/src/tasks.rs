@@ -109,7 +109,7 @@ impl State {
     }
 }
 
-pub(crate) mod channel_clock;
+mod channel_clock;
 
 #[cfg(feature = "record")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2296,7 +2296,7 @@ pub(crate) unsafe fn park(queue: *mut Waiters, #[cfg(feature = "prof")] wait: (R
 #[derive(Clone, Copy)]
 pub(crate) enum ChannelDeadline {
     Host(u64),
-    Cell(crate::provide::ChannelClock, u64),
+    Cell(hirsel_rt_kernel::tasks::channel_clock::ChannelClock, u64),
     /// While replaying, the tape supplies an external deadline's wake.
     #[cfg(feature = "record")]
     Recorded,
@@ -2318,8 +2318,8 @@ pub(crate) unsafe fn park_channel(
         let task = crate::tasks::current_task();
         let run = (*task).run;
         if let ChannelDeadline::Cell(clock, at) = deadline {
-            let arm = channel_clock::Arms::initialize(task, at);
-            if !clock.arm(arm, at, recorded) {
+            let arm = channel_clock::initialize(task, at);
+            if !hirsel_rt_kernel::tasks::channel_clock::arm(clock, arm, at, recorded) {
                 channel_clock::reset(task);
                 return false;
             }
@@ -2347,7 +2347,7 @@ pub(crate) unsafe fn park_channel(
         match deadline {
             ChannelDeadline::Host(_) => (*run).timers.remove(task),
             ChannelDeadline::Cell(clock, _) => {
-                clock.retire((*task).timer.get().cast());
+                hirsel_rt_kernel::tasks::channel_clock::retire(clock, (*task).timer.get().cast());
                 channel_clock::reset(task);
             }
             #[cfg(feature = "record")]

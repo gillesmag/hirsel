@@ -4,7 +4,7 @@ use crate::{
     host_file,
     process::hirsel_core_run,
     provide::{
-        ChannelClock, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
+        first_channel_arm, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
         hirsel_core_provide_clock,
     },
     tasks_tests::{layout, value},
@@ -109,11 +109,11 @@ unsafe fn expect(
         assert_eq!((got.kind, got.status, destination), (kind, 0, value));
         assert_eq!((*context).available(), available);
         assert!((*rx).receive_waiters.is_empty());
-        if let Some(clock) = ChannelClock::of(
+        if let Some(clock) = hirsel_rt_kernel::tasks::channel_clock::of(
             &*hirsel_core_capability_provider(context, clock),
             crate::entry::hirsel_core_capability_handle(context, clock),
         ) {
-            assert!(clock.first().is_none());
+            assert!(first_channel_arm(clock).is_none());
         }
         assert!(!channel_deadline_registered());
     }
@@ -176,13 +176,13 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         assert_eq!((joined.kind, joined.status), (2, 0));
         object_abi::hirsel_core_causes_drop(joined.causes);
         assert!((*q.receiver).receive_waiters.is_empty());
-        let clock_cell = ChannelClock::of(
+        let clock_cell = hirsel_rt_kernel::tasks::channel_clock::of(
             &*hirsel_core_capability_provider(context, clock.value),
             crate::entry::hirsel_core_capability_handle(context, clock.value),
         )
         .unwrap();
         assert!(
-            clock_cell.first().is_none(),
+            first_channel_arm(clock_cell).is_none(),
             "the held clock still has a cancelled registration"
         );
 
