@@ -6,10 +6,10 @@
 //   - Lost head write (H) reply before CLAIM (settled read-only via HeadView + ORIGIN).
 //   - Sieve stale-controller laws and scoped takeover barrier under clock pause.
 //   - Acto desired-state edit laws (mid-move edits, rollbacks, stale edits, freeze, crash/restart).
-/// bug: Round up a subpacket cap, truncate the ingress share early, or admit a link using only the sender's rates.
-/// oracle: With a 50 ms slack and 63 incoming peers, one 1200 byte packet needs 24,192,000 ingress bits/s. At 32 s, 63 * 2000 + 62 bits/s yields 4001 bytes, not 4000.
+/// bug: Round up a subpacket cap, truncate the ingress share early, admit a link using only the sender's rates, or open a live link the rates refuse.
+/// oracle: With a 50 ms slack and 63 incoming peers, one 1200 byte packet needs 24,192,000 ingress bits/s. At 32 s, 63 * 2000 + 62 bits/s yields 4001 bytes, not 4000. Live, a controller enrolled at 25,804,799 ingress bits/s is one bit/s short of a 1280 byte packet: both ends report BelowPacket, no Compute link to it opens, and its Fleet links stay up.
 @test
-fn compute_rate_refusal() -> Result[(), ()] {
+fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     let mut rows = fleet_kernel.roster.empty()
     let addr = fleet_kernel.roster.listen_addr(std.net.localhost(9000))
     let mut a = result.unwrap(fleet_kernel.roster.enroll(mut rows, 0, fleet_kernel.roster.spki(
@@ -46,14 +46,103 @@ fn compute_rate_refusal() -> Result[(), ()] {
     if result.unwrap(host_links.compute_link_budget(rational, a, b, 1200)) != (4001, 4001) {
         fail("discarded the fraction of the receiver's share before applying slack")
     }
+    let fast = (Some(1000000000u64), Some(1000000000u64))
+    let mut live = live_fleet(network, clock, random, (Some(1000000000), Some(25804799)), fast,
+        fast, host_links.compute_transport_defaults(), false)
+    let waiting = host.mono_ns(clock)
+    let mut settled: Option[u64] = None
+    while settled == None || host.mono_ns(clock) < option.unwrap(settled) {
+        live_round(mut live, clock)
+        // Once the admitted pair is linked, any dial toward the controller has had its turn.
+        if settled == None && host_links.compute_connected(live.b.hub, 2) &&
+            host_links.compute_connected(live.c.hub, 1) {
+            settled = Some(host.mono_ns(clock) + 300000000)
+        }
+        check_time(clock, waiting, "the admitted pair did not link")
+    }
+    let mut worker_refused = false
+    for e in live.heard.1 {
+        match e {
+            ComputeRefused(node: 0, why: BelowPacket) => {
+                worker_refused = true
+            },
+            ComputeUp(node: 0, ..) => fail("a Compute link below one packet opened"),
+            _ => (),
+        }
+    }
+    let mut root_refused = false
+    for e in live.heard.0 {
+        match e {
+            ComputeRefused(node: 1, why: BelowPacket) => {
+                root_refused = true
+            },
+            ComputeUp(..) => fail("the controller admitted a Compute link below one packet"),
+            _ => (),
+        }
+    }
+    if !worker_refused || !root_refused {
+        fail("a live pair below one packet was not refused at both ends")
+    }
+    if !host_links.connected(live.b.hub, 0) || !host_links.connected(live.root.hub, 1) {
+        fail("refusing a Compute link dropped its Fleet link")
+    }
     Ok(())
 }
 
-/// bug: Charge a grant the transport refused, leak a refused offer's hold, keep minting on a blocked shard, or treat a locally refused exchange as sent.
-/// oracle: The same grant can be admitted later; the offer's hold returns immediately, with no new credit until writable; three unsent exchanges end in RefusedCapacity without clearing any earlier ambiguity.
+/// bug: Charge a grant the transport refused, leak a refused offer's hold, keep minting on a blocked shard, treat a locally refused exchange as sent, queue part of a refused frame, or never report room again.
+/// oracle: The same grant can be admitted later; the offer's hold returns immediately, with no new credit until writable; three unsent exchanges end in RefusedCapacity without clearing any earlier ambiguity. Live, with a 16 KiB send budget the first frame that does not fit is refused whole, Writable follows, the same frame is then admitted, and the peer reads exactly the admitted frames in order.
 @test
-fn compute_transport_backpressure() -> Result[(), ()] {
+fn compute_transport_backpressure(network: Net, clock: Clock, random: Random) -> Result[(),
+    ()] waits {
     placement_sim.check_transport_backpressure()
+    let fast = (Some(1000000000u64), Some(1000000000u64))
+    let mut settings = host_links.compute_transport_defaults()
+    settings.send_bytes = Some(16384)
+    let mut live = live_fleet(network, clock, random, fast, fast, fast, settings, true)
+    let s = result.unwrap(host_links.compute_open(mut live.b.hub, 0))
+    let mut sent: Bytes = list.new()
+    let mut refused: Option[Bytes] = None
+    while refused == None {
+        if list.len(sent) > 16384 {
+            fail("the send budget admitted frames beyond it")
+        }
+        let frame = compute_payload(4000, b'q', list.len(sent) == 0)
+        match host_links.compute_send(mut live.b.hub, 0, s, clone(frame)) {
+            Ok(()) => list.append(mut sent, frame),
+            Error(Transport(Limit)) => {
+                refused = Some(frame)
+            },
+            Error(_) => fail("a frame beyond the send budget was not refused with Limit"),
+        }
+    }
+    if list.len(sent) == 0 || list.len(sent) > 16384 {
+        fail("the send budget admitted frames beyond it")
+    }
+    let retry = option.unwrap(take refused)
+    let mut got = arrival()
+    let mut writable = false
+    let draining = host.mono_ns(clock)
+    while !writable {
+        live_round(mut live, clock)
+        arrive(mut live.root, 1, mut got, clock)
+        for e in live.b.compute {
+            if let ComputeWritable(node: 0, stream: w) = e {
+                writable = writable || w == s
+            }
+        }
+        check_time(clock, draining, "a full Compute stream never reported room")
+    }
+    result.unwrap(host_links.compute_send(mut live.b.hub, 0, s, clone(retry)))
+    list.append(mut sent, retry)
+    let finishing = host.mono_ns(clock)
+    while list.len(got.data) < list.len(sent) {
+        live_round(mut live, clock)
+        arrive(mut live.root, 1, mut got, clock)
+        check_time(clock, finishing, "admitted Compute frames did not arrive")
+    }
+    if got.data != sent {
+        fail("the peer read bytes other than the admitted frames")
+    }
     Ok(())
 }
 
@@ -112,18 +201,50 @@ fn compute_stream_framing() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: A reset leaves credits live on a dead desk stream or reclaims a checkout that already started.
-/// oracle: The matching reset refunds every offer exactly once; the desk cannot grant them and the running checkout survives. A different desk session cannot withdraw those offers.
+/// bug: A reset leaves credits live on a dead desk stream, reclaims a checkout that already started, or never reaches the peer's Compute side.
+/// oracle: The matching reset refunds every offer exactly once; the desk cannot grant them and the running checkout survives. A different desk session cannot withdraw those offers. Live, a desk stream reset with code 9 reaches the peer as ComputeReset on that stream with code 9, and the reset stream admits no further frame.
 @test
-fn compute_desk_stream_reset() -> Result[(), ()] {
+fn compute_desk_stream_reset(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     placement_sim.check_desk_stream_reset()
+    let fast = (Some(1000000000u64), Some(1000000000u64))
+    let mut live = live_fleet(network, clock, random, fast, fast, fast,
+        host_links.compute_transport_defaults(), true)
+    let s = result.unwrap(host_links.compute_open(mut live.b.hub, 0))
+    result.unwrap(host_links.compute_send(mut live.b.hub, 0, s, compute_payload(16, b'd', true)))
+    let mut got = arrival()
+    let opening = host.mono_ns(clock)
+    while got.stream == None {
+        live_round(mut live, clock)
+        arrive(mut live.root, 1, mut got, clock)
+        check_time(clock, opening, "the desk stream did not open at the peer")
+    }
+    let peer = option.unwrap(got.stream)
+    result.unwrap(host_links.compute_reset(mut live.b.hub, 0, s, 9))
+    let mut reset = false
+    let resetting = host.mono_ns(clock)
+    while !reset {
+        live_round(mut live, clock)
+        for e in live.root.compute {
+            if let ComputeReset(node: 1, stream: r, code: code) = e {
+                if r == peer && code != 9 {
+                    fail("the peer saw a different reset code")
+                }
+                reset = reset || r == peer
+            }
+        }
+        check_time(clock, resetting, "a desk stream reset did not reach the peer")
+    }
+    if let Ok(()) = host_links.compute_send(mut live.b.hub, 0, s, compute_payload(16, b'd',
+        false)) {
+        fail("a reset desk stream admitted another frame")
+    }
     Ok(())
 }
 
-/// bug: Release Compute into a busy uplink, violate a receiver's per-link share, or delay Fleet control past its slack.
-/// oracle: With all 63 incoming links saturated, every release starts at an empty uplink, the ingress envelope holds over all arrival intervals, and every heartbeat and renewal meets its deadline. Ignoring the egress clock must fail the uplink check.
+/// bug: Release Compute into a busy uplink, violate a receiver's per-link share, release more than one burst at a time, or delay Fleet control past its slack.
+/// oracle: With all 63 incoming links saturated, every release starts at an empty uplink, the ingress envelope holds over all arrival intervals, and every heartbeat and renewal meets its deadline. Ignoring the egress clock must fail the uplink check. Live, a controller enrolled at 25,804,800 ingress bits/s admits 51,200 bytes/s per link in 1280 byte bursts, and a worker enrolled at 819,200 egress bits/s sends 102,400 bytes/s across both its links in 2560 byte bursts; arrivals stay within those rates after three bursts of allowance.
 @test
-fn compute_control_liveness() -> Result[(), ()] {
+fn compute_control_liveness(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
     if let Error(fault) = placement_sim.check_control_liveness(false) {
         match fault {
             Egress => fail("Compute released into a busy egress queue"),
@@ -133,6 +254,43 @@ fn compute_control_liveness() -> Result[(), ()] {
     }
     if let Error(Egress) = placement_sim.check_control_liveness(true) {} else {
         fail("disabling the egress clock did not violate the egress law")
+    }
+    let fast = (Some(1000000000u64), Some(1000000000u64))
+    let mut shared = live_fleet(network, clock, random, (Some(1000000000), Some(25804800)), fast,
+        fast, host_links.compute_transport_defaults(), true)
+    let sent = queue_frames(mut shared.b, 0, 16, 1000)
+    let mut got = arrival()
+    let sharing = host.mono_ns(clock)
+    while list.len(got.data) < list.len(sent) {
+        live_round(mut shared, clock)
+        arrive(mut shared.root, 1, mut got, clock)
+        check_time(clock, sharing, "a share-bound Compute link did not deliver")
+    }
+    if got.data != sent {
+        fail("a paced Compute link changed its bytes")
+    }
+    if !paced(list.len(got.data), got.first, got.last, 3 * 1280, 51200) {
+        fail("Compute exceeded the receiver's per-link share on the wire")
+    }
+    let mut uplink = live_fleet(network, clock, random, fast, (Some(819200), Some(1000000000)),
+        fast, host_links.compute_transport_defaults(), true)
+    let to_root = queue_frames(mut uplink.b, 0, 24, 1000)
+    let to_c = queue_frames(mut uplink.b, 2, 24, 1000)
+    let mut at_root = arrival()
+    let mut at_c = arrival()
+    let egress = host.mono_ns(clock)
+    while list.len(at_root.data) < list.len(to_root) || list.len(at_c.data) < list.len(to_c) {
+        live_round(mut uplink, clock)
+        arrive(mut uplink.root, 1, mut at_root, clock)
+        arrive(mut uplink.c, 1, mut at_c, clock)
+        check_time(clock, egress, "an egress-bound worker did not deliver")
+    }
+    if at_root.data != to_root || at_c.data != to_c {
+        fail("an egress-paced Compute link changed its bytes")
+    }
+    if !paced(list.len(at_root.data) + list.len(at_c.data), order.min(at_root.first, at_c.first),
+        order.max(at_root.last, at_c.last), 3 * 2560, 102400) {
+        fail("Compute links together exceeded the sender's egress rate on the wire")
     }
     Ok(())
 }

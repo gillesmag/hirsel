@@ -91,6 +91,38 @@ pkg_v1.Package(
                     Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
+            ("hirsel.ai/fleet@1/laws/compute_rate_refusal", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/compute_transport_backpressure", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/compute_desk_stream_reset", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
+            ("hirsel.ai/fleet@1/laws/compute_control_liveness", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("hirsel.ai/fleet@1/laws/fleet_three_host_quic", TestRun(
                 grant_change: Some(ReplaceNonDir([
                     Clock,

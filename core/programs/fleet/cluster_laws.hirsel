@@ -557,3 +557,159 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     Ok(())
 }
+
+// Three admitted hosts on loopback with the given Compute rates as (egress, ingress) for
+// nodes 0, 1 and 2. With `mesh`, returns once every Compute link is open. `heard` keeps
+// every Compute event of root, b and c, from the first round on.
+type LiveFleet {
+    root: TestHost,
+    b: TestHost,
+    c: TestHost,
+    heard: (List[host_links.ComputeEvent], List[host_links.ComputeEvent], List[
+        host_links.ComputeEvent])
+}
+
+fn live_host(clock: Clock, random: Random, node: u64, take key: quic.handshake.Identity,
+    take sock: UdpSocket, take initial: fleet_kernel.roster.Roster,
+    settings: host_links.ComputeTransportSettings) -> TestHost {
+    let hub = result.unwrap(host_links.open_links(clock, random, node, 5 + node, 0, take key,
+        take initial, host_links.transport_defaults(), settings))
+    TestHost(hub: take hub, socket: take sock, incoming: list.new(), compute: list.new())
+}
+
+type Rates = (Option[u64], Option[u64])
+
+fn invite_rated(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster], node: u64,
+    key: quic.handshake.Identity, at: Addr, rates: Rates) waits {
+    let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node, pin: result.unwrap(
+        host_links.identity_pin(key)), listen: fleet_kernel.roster.listen_addr(at),
+        compute_egress_bps: rates.0, compute_ingress_bps: rates.1)))
+}
+
+fn live_fleet(network: Net, clock: Clock, random: Random, r0: Rates, r1: Rates, r2: Rates,
+    settings: host_links.ComputeTransportSettings, mesh: bool) -> LiveFleet waits {
+    let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
+    let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
+    let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
+    let k0 = cluster_key(random)
+    let k1 = cluster_key(random)
+    let k2 = cluster_key(random)
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
+        store.default_settings())))
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let cell = result.unwrap(host_links.declare(mut decl))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    invite_rated(mut db, cell, 0, k0, a0, r0)
+    invite_rated(mut db, cell, 1, k1, a1, r1)
+    invite_rated(mut db, cell, 2, k2, a2, r2)
+    let mut root = live_host(clock, random, 0, take k0, take s0, result.unwrap(host_links.load(db,
+        cell)), settings)
+    let own = result.unwrap(host_links.bootstrap(root.hub))
+    let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
+    let mut initial = fleet_kernel.roster.empty()
+    result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
+    let mut b = live_host(clock, random, 1, take k1, take s1, clone(initial), settings)
+    let mut c = live_host(clock, random, 2, take k2, take s2, take initial, settings)
+    let mut f = LiveFleet(root: take root, b: take b, c: take c, heard: (list.new(), list.new(),
+        list.new()))
+    let start = host.mono_ns(clock)
+    while !converged(f.b, f.root) || !converged(f.c, f.root) || !host_links.connected(f.b.hub, 2) ||
+        !host_links.connected(f.c.hub, 1) || (mesh && !compute_meshed(f.root, f.b, f.c)) {
+        admit_round(mut f.root, clock, mut db, cell)
+        tick(mut f.b, clock)
+        tick(mut f.c, clock)
+        hear(mut f)
+        check_time(clock, start, "the live Compute fixture did not converge")
+    }
+    f
+}
+
+fn hear(mut f: LiveFleet) {
+    list.append(mut f.heard.0, f.root.compute)
+    list.append(mut f.heard.1, f.b.compute)
+    list.append(mut f.heard.2, f.c.compute)
+}
+
+fn live_round(mut f: LiveFleet, clock: Clock) waits {
+    tick(mut f.root, clock)
+    tick(mut f.b, clock)
+    tick(mut f.c, clock)
+    hear(mut f)
+}
+
+// The bytes one host has read from a peer's Compute stream, and when they arrived.
+type Arrival {
+    stream: Option[quic.StreamId],
+    data: Bytes,
+    first: u64,
+    last: u64
+}
+
+fn arrival() -> Arrival {
+    Arrival(stream: None, data: list.new(), first: 0, last: 0)
+}
+
+// Read everything this round permits from the stream `from` opened toward `h`.
+fn arrive(mut h: TestHost, from: u64, mut a: Arrival, clock: Clock) {
+    for e in h.compute {
+        match e {
+            ComputeOpened(node: n, stream: s) => {
+                if n == from && a.stream == None {
+                    a.stream = Some(s)
+                }
+            },
+            ComputeReadable(node: n, stream: s) => {
+                if n == from && a.stream == None {
+                    a.stream = Some(s)
+                }
+            },
+            _ => (),
+        }
+    }
+    let Some(s) = a.stream else {
+        return
+    }
+    loop {
+        let mut part: Bytes = list.with_capacity(65536)
+        let (n, _) = result.unwrap(host_links.compute_read(mut h.hub, from, s, mut part))
+        if n == 0 {
+            return
+        }
+        let now = host.mono_ns(clock)
+        if list.len(a.data) == 0 {
+            a.first = now
+        }
+        list.append(mut a.data, part)
+        a.last = now
+    }
+}
+
+fn compute_payload(size: u64, fill: u8, opening: bool) -> Bytes {
+    let mut body: Bytes = list.with_capacity(size)
+    list.fill(mut body, size, fill)
+    let c: std.codec.Codec[Bytes] = std.codec.of()
+    let kind: Option[host_links.ComputeStreamKind] = if opening {
+        Some(DeskSession)
+    } else {
+        None
+    }
+    result.unwrap(host_links.encode_compute_frame(c, body, 65536, kind))
+}
+
+// Queue `count` frames of `size` bytes on one new stream to `node`; returns the wire bytes.
+fn queue_frames(mut h: TestHost, node: u64, count: u64, size: u64) -> Bytes {
+    let s = result.unwrap(host_links.compute_open(mut h.hub, node))
+    let mut sent: Bytes = list.new()
+    for i in 0u64 .. count {
+        let frame = compute_payload(size, b'p', i == 0)
+        list.append(mut sent, frame)
+        result.unwrap(host_links.compute_send(mut h.hub, node, s, take frame))
+    }
+    sent
+}
+
+// Delivery between the first and last arrival may outrun `bytes_per_s` by at most
+// `allowance` bytes: the opening burst plus scheduling delay on the first read.
+fn paced(count: u64, first: u64, last: u64, allowance: u64, bytes_per_s: u64) -> bool {
+    count <= allowance || last - first >= (count - allowance) * 1000000000 / bytes_per_s
+}
