@@ -25,6 +25,7 @@ struct Case {
     pad: Option<usize>,
     body: Option<String>,
     record: Option<String>,
+    history: Option<Vec<String>>,
 }
 
 fn exercise(c: &Case, corpus: &Corpus, root: &[u8; 32]) -> Result<()> {
@@ -33,6 +34,15 @@ fn exercise(c: &Case, corpus: &Corpus, root: &[u8; 32]) -> Result<()> {
         let tag = c.tag.as_deref().unwrap().parse()?;
         assert_eq!(selector.to_string(), c.input);
         return require(selector.matches(&tag, ""), "selector class mismatch");
+    }
+    if c.op == "core" {
+        let history = c
+            .history
+            .iter()
+            .flatten()
+            .map(|t| t.parse())
+            .collect::<Result<Vec<Tag>>>()?;
+        return distinct_core(&c.input.parse()?, &history);
     }
     let mut input = corpus.inputs[&c.input].as_bytes().to_vec();
     if let Some(n) = c.pad {

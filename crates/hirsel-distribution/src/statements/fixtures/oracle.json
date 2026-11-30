@@ -537,5 +537,36 @@
     "input": "nightly",
     "expect": "selector class mismatch",
     "tag": "v2.3.5-nightly.20240229010203.gaaaaaaa+build"
+  },
+  {
+    "name": "tagged core repeated by a later stable",
+    "op": "core",
+    "input": "v0.4.4",
+    "expect": "repeated tagged core",
+    "history": [
+      "v0.4.3-pre",
+      "v0.4.4-pre"
+    ]
+  },
+  {
+    "name": "tagged core repeated by a second prerelease",
+    "op": "core",
+    "input": "v0.4.4-rc",
+    "expect": "repeated tagged core",
+    "history": [
+      "v0.4.4-pre"
+    ]
+  },
+  {
+    "name": "rolling builds and resigning the same tag share no tagged core",
+    "op": "core",
+    "input": "v0.4.4-pre",
+    "expect": "ok",
+    "history": [
+      "v0.4.3-pre",
+      "v0.4.4-pre",
+      "v0.4.4-canary.20261130120000.g6b4a164",
+      "v0.4.4-nightly.20261130030000.g6b4a164"
+    ]
   }
 ]

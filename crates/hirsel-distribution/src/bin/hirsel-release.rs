@@ -49,6 +49,7 @@ fn trust(root: &str, keys: &str) -> Result<Trust> {
 const USAGE: &str = concat!(
     "usage: hirsel-release authorize ROOT_DER PAYLOAD",
     " | compare-tags LEFT RIGHT",
+    " | check-core TAG [TAGGED...]",
     " | inspect-keys ROOT_PUB KEYS",
     " | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD",
     " | inspect-record ROOT_PUB KEYS TAG RECORD",
@@ -78,6 +79,14 @@ fn run(args: &[String]) -> Result<()> {
             let left = Tag::try_from(left.to_string())?;
             let right = Tag::try_from(right.to_string())?;
             serde_json::to_vec(&(left.cmp_catalog(&right) as i8))?
+        }
+        ["check-core", tag, tagged @ ..] => {
+            let tagged = tagged
+                .iter()
+                .map(|t| Tag::try_from(t.to_string()))
+                .collect::<hirsel_distribution::Result<Vec<_>>>()?;
+            statements::distinct_core(&Tag::try_from(tag.to_string())?, &tagged)?;
+            Vec::new()
         }
         ["inspect-keys", root, keys] => serde_json::to_vec(&trust(root, keys)?.sequence)?,
         ["authorize", key, payload] => {

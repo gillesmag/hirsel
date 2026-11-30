@@ -203,8 +203,9 @@ URL and all registered runtime identities. It accepts no additional arguments.
 discovery. It makes no network requests and writes no files. The human output
 starts with `hirsel <version>`, then prints one row each for `commit`,
 `compiler`, `toolchain sha256`, `target`, `prefix`, `install` and `receipt`.
-Unknown facts print `unknown`. An absent receipt prints `none`. Source builds
-use the driver crate's version when no release version was embedded.
+Unknown facts print `unknown`. An absent receipt prints `none`. A build with
+no embedded release version reports `0.0.0-dev`. A version whose core is
+`0.0.0` is a local build.
 
 With `--json`, the finite v1 document has command `version`, contract `read`,
 null `target` and `operation`, and outcome `Observed` with effect `none`.

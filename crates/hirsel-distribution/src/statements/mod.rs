@@ -350,6 +350,22 @@ impl Class {
     }
 }
 
+/// No two tagged records have the same `MAJOR.MINOR.PATCH`: a package's minimum
+/// Hirsel compares cores, so a core must name one tagged release. `tagged` is the
+/// trusted tag history; rolling tags in it, and `tag` itself, are not rivals.
+pub fn distinct_core<'a>(tag: &Tag, tagged: impl IntoIterator<Item = &'a Tag>) -> Result<()> {
+    if Class::of_tag(tag).is_rolling() {
+        return Ok(());
+    }
+    let core = |t: &Tag| (t.version().major, t.version().minor, t.version().patch);
+    require(
+        tagged.into_iter().all(|other| {
+            other == tag || Class::of_tag(other).is_rolling() || core(other) != core(tag)
+        }),
+        "repeated tagged core",
+    )
+}
+
 pub(crate) fn valid_tag(tag: &Tag) -> bool {
     !Class::of_tag(tag).is_rolling() || rolling_identity(tag).is_some()
 }

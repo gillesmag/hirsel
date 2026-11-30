@@ -151,6 +151,10 @@ def produce(args):
     # The hosts installed and ran the candidate. Sign nothing else.
     check(dict(record, published_at=candidate["published_at"]) == candidate,
           "record differs from the qualified candidate")
+    # The repository's release tags are the trusted tag history: no two share a core.
+    history = [ref["ref"].removeprefix("refs/tags/") for ref in api("git/matching-refs/tags/v")]
+    subprocess.run([args.tool.resolve(), "check-core", tag,
+                    *(name for name in history if re.fullmatch(TAG, name))], check=True)
     sign(args, record)
 
 

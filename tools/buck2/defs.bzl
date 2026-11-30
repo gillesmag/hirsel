@@ -201,7 +201,7 @@ def _flags(manifest_dir, extra = [], host_code = False, target = None):
 
 def _compile_env(package_name, crate, version, build_script):
     env = _cargo_env(package_name, crate, version)
-    if package_name == "hirsel-core-driver" and RELEASE_VERSION:
+    if package_name == "hirsel-core-ids" and RELEASE_VERSION:
         env["HIRSEL_RELEASE_VERSION"] = RELEASE_VERSION
     if package_name == "hirsel-core-net":
         for key, variable in [

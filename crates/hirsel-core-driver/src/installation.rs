@@ -29,6 +29,7 @@
 pub use crate::tool_inputs::MissingInstalledLinkInput;
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::hirsel_version::HirselVersion;
 use hirsel_core_layout::{BuildTarget, Target};
 use hirsel_host_tools::compiler_executable;
 use serde::{Deserialize, Serialize};
@@ -326,31 +327,23 @@ fn stage_product<'a>(
 pub const DOCS_URL: &str = "https://hirsel.ai";
 pub const REPOSITORY_URL: &str = "https://github.com/hirsel-lang/hirsel";
 
-/// Full release or pre-release version of this compiler binary.
+/// Full release or pre-release version of this compiler binary; `0.0.0-dev`
+/// for a build with no embedded release version.
 pub fn version() -> &'static str {
-    resolve_version(
-        option_env!("HIRSEL_RELEASE_VERSION"),
-        env!("CARGO_PKG_VERSION"),
-    )
-}
-
-pub(crate) fn resolve_version<'a>(release: Option<&'a str>, pkg: &'a str) -> &'a str {
-    release
-        .map(|value| value.trim().strip_prefix('v').unwrap_or(value.trim()))
-        .filter(|value| !value.is_empty())
-        .unwrap_or(pkg)
+    HirselVersion::running().as_str()
 }
 
 /// Canonical URL for a specification rule anchor matching this binary's release tag (or `main`).
 pub fn spec_url(spec_file: &str, anchor: &str) -> String {
-    spec_url_for(option_env!("HIRSEL_RELEASE_VERSION"), spec_file, anchor)
+    spec_url_for(HirselVersion::running(), spec_file, anchor)
 }
 
-pub(crate) fn spec_url_for(release: Option<&str>, spec_file: &str, anchor: &str) -> String {
-    let git_ref = release
-        .map(|value| value.trim().strip_prefix('v').unwrap_or(value.trim()))
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| "main".to_owned(), |value| format!("v{value}"));
+pub(crate) fn spec_url_for(version: &HirselVersion, spec_file: &str, anchor: &str) -> String {
+    let git_ref = if version.is_local() {
+        "main".to_owned()
+    } else {
+        format!("v{version}")
+    };
     format!("{REPOSITORY_URL}/blob/{git_ref}/{spec_file}#{anchor}")
 }
 
@@ -894,25 +887,28 @@ fn ios_installation_has_only_embed_runtime_slots() {
 
 #[cfg(test)]
 #[test]
-fn version_and_spec_url_resolution_handles_release_tags_and_prereleases() {
-    assert_eq!(resolve_version(None, "0.2.0-pre"), "0.2.0-pre");
-    assert_eq!(resolve_version(Some(""), "0.2.0-pre"), "0.2.0-pre");
+fn spec_url_names_the_release_tag_or_main() {
+    let url = |release| {
+        spec_url_for(
+            &HirselVersion::from_release(release).unwrap(),
+            "docs/spec/resolution.md",
+            "lang-7",
+        )
+    };
     assert_eq!(
-        resolve_version(Some("v0.2.0-pre.2"), "0.2.0-pre"),
-        "0.2.0-pre.2"
-    );
-    assert_eq!(resolve_version(Some("0.2.0"), "0.2.0-pre"), "0.2.0");
-
-    assert_eq!(
-        spec_url_for(None, "docs/spec/resolution.md", "lang-7"),
+        url(None),
         "https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/resolution.md#lang-7"
     );
     assert_eq!(
-        spec_url_for(Some("v0.2.0-pre"), "docs/spec/resolution.md", "lang-7"),
+        url(Some("v0.0.0-local")),
+        "https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/resolution.md#lang-7"
+    );
+    assert_eq!(
+        url(Some("v0.2.0-pre")),
         "https://github.com/hirsel-lang/hirsel/blob/v0.2.0-pre/docs/spec/resolution.md#lang-7"
     );
     assert_eq!(
-        spec_url_for(Some("0.2.0"), "docs/spec/programs.md", "prog-2"),
-        "https://github.com/hirsel-lang/hirsel/blob/v0.2.0/docs/spec/programs.md#prog-2"
+        url(Some("0.2.0")),
+        "https://github.com/hirsel-lang/hirsel/blob/v0.2.0/docs/spec/resolution.md#lang-7"
     );
 }

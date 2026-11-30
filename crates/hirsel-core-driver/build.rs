@@ -151,14 +151,6 @@ fn baseline_fma(root: &Path, out: &Path) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=HIRSEL_RELEASE_VERSION");
-    if let Some(version) = env::var("HIRSEL_RELEASE_VERSION")
-        .ok()
-        .map(|v| v.trim().strip_prefix('v').unwrap_or(v.trim()).to_owned())
-        .filter(|v| !v.is_empty())
-    {
-        println!("cargo:rustc-env=HIRSEL_RELEASE_VERSION={version}");
-    }
     let repository = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let evidence = repository.join(".hirsel-native-inputs/foreign-x86-closure");

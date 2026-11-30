@@ -50,6 +50,12 @@ The tag alone determines the class. A record whose `class` differs from its tag'
 | `canary` | `v<core>-canary.<instant>.g<commit7>` | The signing host, from a commit on main. |
 | `nightly` | `v<core>-nightly.<instant>.g<commit7>` | The Nightly workflow, from a commit on main. |
 
+No two tagged records have the same `MAJOR.MINOR.PATCH`. `sign-release` and
+`catalog stage` refuse a tagged record whose core equals that of another tagged record in
+the trusted tag history. A package's
+[minimum Hirsel](packages.md#minimum-hirsel) compares cores, so the core names one tagged
+release.
+
 `canary` and `nightly` are the rolling classes. `stable` and `pre` are the tagged classes. A rolling
 tag has exactly three prerelease identifiers and no build metadata. `<instant>` is the 14 decimal
 digits `YYYYMMDDHHMMSS` of `published_at` in UTC, and `<commit7>` is the first seven digits of

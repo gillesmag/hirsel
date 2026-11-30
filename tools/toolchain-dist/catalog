@@ -547,6 +547,10 @@ def main():
                 record = catalog.record(args.tag, bounded(stream, LIMIT))
             if args.command == "stage":
                 require(record.kind in ("stable", "pre"), "stage requires a tagged record")
+                # The staged tagged records are the trusted tag history: no two share a core.
+                staged = [key.removeprefix(V2 + "tags/").removesuffix(".json")
+                          for key, _ in store.list(V2 + "tags/")]
+                catalog.run("check-core", record.tag, *staged)
                 check_assets(record, rolling=False)
                 catalog.write_record(record)
             else:
