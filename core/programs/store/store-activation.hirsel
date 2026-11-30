@@ -98,10 +98,6 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
         (take key, take logical, take raw, staged_range, current.number, tiered)
     }
     if is_tiered {
-        if staged.current {
-            // The Cold rewrite check reads plan bindings, which this staging lacks.
-            return Error(Missing("declaration"))
-        }
         if !staged_range {
             for qr in staged.queued_rewrites {
                 if !qr.staged_range && qr.id == t.id && qr.key == key {
@@ -254,7 +250,8 @@ fn install_activation_layout(mut db: Db, take staged: StagedMigration, activatio
         }
         let mut no_cut: Option[transfer.ChildCutContext] = None
         let _ = resolve_queued_rewrites(take backend, pager.pin_partition(db.pager), open_number(
-            db), db.store, mut working_staged, mut no_cut)?
+            db), db.store, mut working_staged, mut no_cut, indexes.write_rows(
+            indexes.index_registry(db.indexes)))?
     }
     let StagedMigration(plan: take staged_plan, declared: declared, projectors: take registered,
         ..) = take working_staged

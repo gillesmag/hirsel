@@ -6,6 +6,12 @@ pub fn law_directory(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
+// The trigger row table's collection, for laws that change its residency.
+pub fn law_rows_collection(t: Tables) -> u32 {
+    let (_, id) = store.table_identity(t.rows)
+    id
+}
+
 fn sample_granted(g: Clock, caller: store.Caller, take arg: u64) -> Result[u64, Capacity] waits {
     host.sleep_until(g, host.mono_ns(g))
     Ok(arg)

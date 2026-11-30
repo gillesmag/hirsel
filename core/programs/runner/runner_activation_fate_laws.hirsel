@@ -100,8 +100,8 @@ fn fate_law_flags(flags: List[String]) -> fate.Fates {
 }
 
 fn fate_law_row(db: store.Db, t: triggers.Tables, id: triggers.Id) -> triggers.Pending waits {
-    let Some(take row) = result.unwrap(triggers.pending_at(result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db), t, id)) else {
+    let Some(take row) = result.unwrap(triggers.pending_at(result.unwrap(store.reader(db,
+        store.READER_PIN_MIN)), store.snapshot(db), t, id)) else {
         fail("L70: row is missing")
     }
     take row
@@ -424,5 +424,44 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
         fail("reopened held run disagrees with the committed release")
     }
     result.unwrap(store.close(take reopened))
+    Ok(())
+}
+
+// A Tiered trigger table keeps its held rows Cold. The resident writer has no
+// other install path, so the release must reach them too.
+@test
+fn resident_install_releases_cold_held_run(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let dir = triggers.law_directory(d)
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(182375272u64)
+    let options = store.writer_opening(Directory, 2147483648u64, sizes)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, tiered_fixture_source(options)))
+    let n_place = 1048576u64
+    let (take old, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
+        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+    let old_binding = result.unwrap(trigger_stamp(old, n_place))
+    let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
+    result.unwrap(store.set_residency(mut db, triggers.law_rows_collection(h.triggers), Tiered))
+    let version = store.version(store.snapshot(db))
+    let (raw, take current) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let mut description = result.unwrap(decode_description(raw))
+    description.revision = trigger_scan_law_bytes(32u64, 23u8)
+    let new_binding = result.unwrap(identity_digest(description))
+    let mut record = take current
+    record.binding = clone(new_binding)
+    let payload = result.unwrap(encode_describe(description))
+    let predecessor_version = result.unwrap(activation_version(db))
+    let next = result.unwrap(placed(code.describe(fate_law_r1), n_place))
+    let fates = fate.Fates(all: Some(Release), entries: list.new())
+    let store_id = store.identity_words(db)
+    let _ = result.unwrap(install_resident(mut db, next, h, store_id, predecessor_version,
+        old_binding, fates, payload, record))
+    let row = fate_law_row(db, h.triggers, rows.b)
+    if result.unwrap(activation_version(db)) != version + 1u64 || !triggers.waiting(row) ||
+        !triggers.stamped(row, new_binding) || triggers.attempts(row) != 2u64 {
+        fail("Cold held run was not released at the staged binding")
+    }
+    result.unwrap(store.close(take db))
     Ok(())
 }

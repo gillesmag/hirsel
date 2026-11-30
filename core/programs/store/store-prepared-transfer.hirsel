@@ -17,7 +17,8 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
             source.db.store))
         deploy_result(check_queued_rewrites(transfer.clone_pager_backend(backend),
             pager.pin_partition(source.db.pager), source.stamp.opened, source.db.store, staged,
-            built_roots.collections))?
+            built_roots.collections, indexes.write_rows(indexes.index_registry(
+            source.db.indexes))))?
         let mut cut_opt: Option[transfer.ChildCutContext] = Some(child_cut_context(source))
         extra_rewrites = deploy_result(failure_result_from_rep(transfer.apply_queued_rewrites(
             take backend, pager.pin_partition(source.db.pager), source.stamp.opened,

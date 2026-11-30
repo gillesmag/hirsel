@@ -276,8 +276,8 @@ fn save_child_cut_pack(source: Preparation, next_pack: u64) {
 // checking existence (`Missing("row")`) and index invariance (`Changed(<ix>)`)
 // pinned against `writer_pin_bytes` (`Full(Cache(Capacity))`).
 fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes: u64, opened: u64,
-    store_id: StoreId, staged: StagedMigration, staged_collections: pages.PageTree) -> Result[(),
-    Error] waits {
+    store_id: StoreId, staged: StagedMigration, staged_collections: pages.PageTree,
+    registry: indexes.IndexRows) -> Result[(), Error] waits {
     if list.len(staged.queued_rewrites) == 0 {
         return Ok(())
     }
@@ -332,8 +332,15 @@ fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes
             let Some(take old) = take old_bytes else {
                 return Error(Missing("row"))
             }
-            failure_result_from_rep(transfer.check_rewrite_indexes(staged.plan.schema.roots.catalog,
-                staged.plan.bindings, qr.id, qr.schema, qr.key, old, qr.raw))?
+            if staged.current {
+                failure_result_from_rep(transfer.check_registered_rewrite(
+                    staged.plan.schema.roots.catalog, registry, qr.id, qr.schema, qr.key, old,
+                    qr.raw))?
+            } else {
+                failure_result_from_rep(transfer.check_rewrite_indexes(
+                    staged.plan.schema.roots.catalog, staged.plan.bindings, qr.id, qr.schema,
+                    qr.key, old, qr.raw))?
+            }
         }
         Ok(())
     })
@@ -341,12 +348,13 @@ fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes
 
 fn resolve_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes: u64,
     opened: u64, store_id: StoreId, mut staged: StagedMigration, mut child_cut: Option[
-    transfer.ChildCutContext]) -> Result[List[transfer.ActivationRewrite], Error] waits {
+    transfer.ChildCutContext], registry: indexes.IndexRows) -> Result[List[
+    transfer.ActivationRewrite], Error] waits {
     if list.len(staged.queued_rewrites) == 0 {
         return Ok(list.new())
     }
     check_queued_rewrites(transfer.clone_pager_backend(backend), writer_pin_bytes, opened, store_id,
-        staged, staged.plan.schema.roots.collections)?
+        staged, staged.plan.schema.roots.collections, registry)?
     let queued = replace(mut staged.queued_rewrites, list.new())
     let rows = failure_result_from_rep(transfer.apply_queued_rewrites(take backend,
         writer_pin_bytes, opened, store_key_to_rep(store_id),
