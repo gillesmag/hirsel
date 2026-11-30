@@ -178,9 +178,9 @@ type FrontArrival: send = NetworkClient(Socket, Addr) | LocalClient(std.wsock.Di
 type FrontIntake: send = NetworkListener(Listener) | LocalDials(Inbox[std.wsock.Dial],
     std.wsock.Config)
 
-type FrontEvent: send = AcceptedClient(FrontArrival, u64) | ListenerEnded | BeginExchange(u64,
-    FrontHead) | ReadPart(u64, Bytes) | ToPlace(FrontIn) | ClientFinished(u64) | PlaceOutput(
-    FrontOut) | PlaceDisconnected
+type FrontEvent: send = AcceptedClient(FrontArrival, u64) | ListenerEnded | AcceptInterrupted
+    | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes) | ToPlace(FrontIn) | ClientFinished(u64)
+    | PlaceOutput(FrontOut) | PlaceDisconnected
 
 type FrontReadJob: send {
     connection: u64,
@@ -368,6 +368,7 @@ fn front_write_until_close(take job: (u64, FrontWriteJob)) waits {
 }
 
 type GroupLimits: shareable + send {
+    generation: u64,
     frame: u64,
     reader_bytes: u64,
     writer_bytes: u64,
@@ -649,6 +650,8 @@ fn front_write_frames(mut group: FrontGroup, spans: List[(u64, u64)], data: Byte
 fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontIn]) -> bool waits {
     match take msg {
         Routes(_) => false,
+        ParkAccept(_) => false,
+        ResumeAccept(_) => false,
         Credit(session, grant) => front_grant(mut group, session, grant, out),
         Frames(take spans, take data) => front_write_frames(mut group, spans, data, out),
         Upgraded(session) => front_read_order(mut group, session, UpgradeClient, out),
@@ -675,31 +678,33 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
 
 type FrontAcceptJob: send {
     intake: FrontIntake,
-    permits: Receiver[()],
+    permits: Receiver[u64],
+    interrupt: Clock,
     clock: Clock,
     events: Sender[FrontEvent],
 }
 
 fn front_accept(take job: FrontAcceptJob) waits {
-    let FrontAcceptJob(intake: take held, permits: take permits, clock, events: take events) =
-        take job
+    let FrontAcceptJob(intake: take held, permits: take permits, interrupt, clock,
+        events: take events) = take job
     let mut intake = take held
-    while let Ok(()) = channel.receive(permits) {
-        let arrival: FrontArrival = match intake {
-            NetworkListener(mut listener) => {
-                let Ok((take client, peer)) = host.accept(mut listener, Never) else {
-                    break
-                }
-                NetworkClient(take client, peer)
+    while let Ok(at) = channel.receive(permits) {
+        let until = At(interrupt, at)
+        let arrival_event: FrontEvent = match intake {
+            NetworkListener(mut listener) => match host.accept(mut listener, until) {
+                Ok((take client, peer)) => AcceptedClient(NetworkClient(take client, peer),
+                    host.mono_ns(clock)),
+                Error(TimedOut) => AcceptInterrupted,
+                Error(_) => break,
             },
-            LocalDials(dials, cfg) => {
-                let Ok(take dial) = conn.receive(dials) else {
-                    break
-                }
-                LocalClient(take dial, clone(cfg))
+            LocalDials(dials, cfg) => match conn.receive_until(dials, until) {
+                Ok(take dial) => AcceptedClient(LocalClient(take dial, clone(cfg)), host.mono_ns(
+                    clock)),
+                Error(Empty) => AcceptInterrupted,
+                Error(_) => break,
             },
         }
-        if let Error(_) = channel.send(events, AcceptedClient(take arrival, host.mono_ns(clock))) {
+        if let Error(_) = channel.send(events, take arrival_event) {
             return
         }
     }
@@ -784,7 +789,9 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         return Error(Reset)
     }
     let (to, inbox): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(cfg.inbox_cap)
-    let (permits, accept_next): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (interrupt, take timer_hand) = provide.clock(0u64, 0u64)
+    let mut interrupt_hand = take timer_hand
+    let (permits, accept_next): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let (out, messages): (Sender[FrontIn], Receiver[FrontIn]) = channel.new(cfg.inbox_cap)
     let reading = task.spawn(tasks, bytes limits.reader_bytes, HostStreamReader(input: take input,
         maximum: limits.frame, events: channel.sender(to)), read_place_stream)
@@ -792,14 +799,29 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         events: channel.sender(to), messages: take messages, maximum: limits.frame),
         write_place_stream)
     let accepting = task.spawn(tasks, bytes limits.reader_bytes, FrontAcceptJob(intake: take intake,
-        permits: take accept_next, clock, events: channel.sender(to)), front_accept)
+        permits: take accept_next, interrupt, clock, events: channel.sender(to)), front_accept)
     let mut group = FrontGroup(connections: map.new(), sessions: map.new(), last_connection: 0u64,
         last_session: 0u64, cfg: take cfg, limits, index: arc.new(take index), clock, tasks,
         events: take to)
     let mut pending = false
+    let mut parked = false
+    let mut needs_ack = false
+    let mut deadline = 0u64
     loop {
-        if !pending && map.len(group.connections) < group.cfg.sockets_max {
-            if let Error(_) = channel.send(permits, ()) {
+        if needs_ack && !pending {
+            let sessions = map.len(group.sessions)
+            let heads = map.len(group.connections) - sessions
+            if !send_front_input(out, AcceptParked(limits.generation, heads, sessions)) {
+                break
+            }
+            needs_ack = false
+        }
+        if !parked && !pending && map.len(group.connections) < group.cfg.sockets_max {
+            let Some(next) = int.checked_add(deadline, 1u64) else {
+                break
+            }
+            deadline = next
+            if let Error(_) = channel.send(permits, deadline) {
                 break
             }
             pending = true
@@ -816,6 +838,31 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             ReadPart(s, take data) => forward_front_part(mut group, s, take data, out),
             ToPlace(take message) => send_front_input(out, take message),
             ClientFinished(id) => finish_front_client(mut group, id, out),
+            PlaceOutput(ParkAccept(generation)) => {
+                if generation != limits.generation || parked {
+                    break
+                }
+                parked = true
+                needs_ack = true
+                if pending {
+                    core.clock.advance_to(mut interrupt_hand, deadline)
+                }
+                true
+            },
+            PlaceOutput(ResumeAccept(generation)) => {
+                if generation != limits.generation || !parked || needs_ack {
+                    break
+                }
+                parked = false
+                true
+            },
+            AcceptInterrupted => {
+                if !parked || !pending {
+                    break
+                }
+                pending = false
+                true
+            },
             PlaceOutput(take message) => on_place_output(mut group, take message, out),
             ListenerEnded => false,
             PlaceDisconnected => false,
@@ -854,7 +901,7 @@ pub opaque type LocalHttpFront {
 }
 
 type LocalFrontStart: send {
-    listener: Listener,
+    intake: FrontIntake,
     link: FrontLink,
     tasks: Tasks,
     clock: Clock,
@@ -863,9 +910,9 @@ type LocalFrontStart: send {
 }
 
 fn run_local_http_front(take seed: LocalFrontStart) -> Result[(), NetError] waits {
-    let LocalFrontStart(listener: take listener, link: take link, tasks, clock, config: take cfg,
+    let LocalFrontStart(intake: take intake, link: take link, tasks, clock, config: take cfg,
         limits) = take seed
-    run_front_group(NetworkListener(take listener), take link, tasks, clock, take cfg, limits)
+    run_front_group(take intake, take link, tasks, clock, take cfg, limits)
 }
 
 /// Start the local host's ingress on its bound listener. Only the exchange
@@ -874,14 +921,71 @@ pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
     config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
     LocalHttpFront), StartError] {
     let (take host_link, take place_link) = local_front_link()
-    let (take place, take sessions) = start_front_sessions(take place_link, tasks,
+    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
+        channel.new(config.sockets_max)
+    let (take routes, _, take sessions) = start_front_transport(take place_link, tasks, 1u64,
+        config.sockets_max, funding.frame_limit, funding.reader_bytes, funding.writer_bytes,
+        funding.service_bytes, Router(take to))?
+    let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
+    let group = local_front_group(NetworkListener(take listener), take host_link, tasks, clock,
+        config, funding)?
+    Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
+}
+
+fn local_front_group(take intake: FrontIntake, take link: FrontLink, tasks: Tasks, clock: Clock,
+    config: std.http.Config, funding: FrontFunding) -> Result[Task[Result[(), NetError]],
+    StartError] {
+    let seed = LocalFrontStart(intake: take intake, link: take link, tasks, clock, config: clone(
+        config), limits: GroupLimits(generation: 1u64, frame: funding.frame_limit,
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
+    Ok(task.try_spawn(tasks, bytes funding.group_bytes, take seed, run_local_http_front) ?=> |(cap,
+        _)| hosting_shortage(cap))
+}
+
+/// Enter the ingress Unit with the listener and connected Place stream supplied by its host.
+pub fn serve_front_group(take listener: Listener, take place: Socket, tasks: Tasks, clock: Clock,
+    take config: std.http.Config, generation: u64, funding: FrontFunding) -> Result[(),
+    NetError] waits {
+    run_front_group(NetworkListener(take listener), Connected(take place), tasks, clock,
+        take config, GroupLimits(generation, frame: funding.frame_limit,
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
+}
+
+// One extra open can receive a refusal while the Wire owners occupy every slot.
+// Each reader or writer receives a bounded frame, independent of the WebSocket message size.
+fn wire_front_funding(owners: u64) -> Result[FrontFunding, Capacity] {
+    if owners > WIRE_OWNER_LIMIT {
+        return Error(Capacity(requested: owners, available: WIRE_OWNER_LIMIT))
+    }
+    let connections = owners + 1u64
+    let frame = std.wsock.RECEIVE_LOAN_BYTES + 28u64
+    let reader = 131072u64
+    let writer = 65536u64
+    let service = 131072u64 + connections * (frame + 1024u64)
+    let group = 262144u64 + 2u64 * charged_task(reader) + charged_task(writer) + connections *
+        (charged_task(reader) + charged_task(writer) + frame + 2048u64)
+    Ok(FrontFunding(frame_limit: frame, group_bytes: group, reader_bytes: reader,
+        writer_bytes: writer, service_bytes: service))
+}
+
+fn wire_front_bytes(owners: u64) -> Result[u64, Capacity] {
+    let f = wire_front_funding(owners)?
+    // The served Net and its Unit have independent grants.
+    Ok(charged_task(f.group_bytes) + charged_task(f.reader_bytes) + charged_task(f.writer_bytes) +
+        charged_task(f.service_bytes) + f.service_bytes + 65536u64 + (owners + 1u64) *
+        (bytes[FrontAdmission] + bytes[Bytes]))
+}
+
+fn start_wire_front(take source: FrontIntake, owners: u64, settings: WireConfig, tasks: Tasks,
+    clock: Clock) -> Result[(PlaceFront, LocalHttpFront), StartError] {
+    let funding = wire_front_funding(owners) ?=> hosting_shortage
+    let mut config = std.http.defaults()
+    config.sockets_max = owners + 1u64
+    config.first_head_ms = settings.socket.upgrade_ms
+    let (take host_link, take place_link) = local_front_link()
+    let (take place, take sessions) = start_front_sessions(take place_link, tasks, 1u64,
         config.sockets_max, funding.frame_limit, funding.reader_bytes, funding.writer_bytes,
         funding.service_bytes)?
-    let seed = LocalFrontStart(listener: take listener, link: take host_link, tasks, clock,
-        config: clone(config), limits: GroupLimits(frame: funding.frame_limit,
-        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes))
-    let group = task.try_spawn(tasks, bytes funding.group_bytes, take seed,
-        run_local_http_front) ?=> |(cap, _)| hosting_shortage(cap)
-    let PlaceFront(http: take http, ..) = take place
-    Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
+    let group = local_front_group(take source, take host_link, tasks, clock, config, funding)?
+    Ok((take place, LocalHttpFront(group: take group, sessions: take sessions)))
 }

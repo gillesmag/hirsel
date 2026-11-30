@@ -109,17 +109,14 @@ unrepresentable deadline raises Overflow rather than silently shortening the
 configured duration. The idle_probe fixture uses a 250 ms interval to qualify
 fragment activity against real sockets.
 
-In-process sessions (RUNNER-SPEC §14.11) carry the same WebSocket bytes over a
-pair of `conn` connections instead of a socket. A `Dialer` is the cross handle
-a host gives out for one place; `local_client` sends a `Dial` holding the
-dialer's receiving client and an answer client, and returns `Connected` once
-the place answers 101, `Http(code)` on a refusal and `Eof` when the place
-stopped without answering. The place answers with `local_server` (source
-loopback, timers started at the answer) or `local_refuse`/`try_refuse` with the
-code a TCP upgrade refusal sends (503). Each direction holds 16 items of at
-most `max_frame + 14` bytes, so a frame the socket path would refuse is refused
-the same way. Frames, masks, Hello and close are unchanged; only the halves
-differ, so the reader's refill and the writer's put are the only transport
-branches. A session over `conn` has no refill deadline: `receive` waits until
-an item or the peer's close, so reader-side idle probing and the message
-deadline are TCP-only; the owner's Hello, auth and close alarms apply to both.
+The in-process Dialer carries WebSocket bytes on two bounded connections
+(RUNNER-SPEC §14.11). `local_client` sends a Dial with a receive client and an
+answer client. It returns Connected on 101, Http(code) on refusal, or Eof if
+the inbox closes before an answer. Each put sends at most RECEIVE_LOAN_BYTES.
+The receiver applies the configured maximum to the complete WebSocket frame.
+
+Runner's Front owns both connections. Once the Place admits the local session,
+`local_upgrade` starts the Wire reader, writer and timers on its exchange.
+The source for authentication is loopback. The host acknowledges the dial and
+transfers bytes on the common Front stream. Direct `local_server` callers can
+also admit a dial on bounded connections.

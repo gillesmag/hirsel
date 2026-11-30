@@ -795,3 +795,25 @@ fn tag_wire_request(mut queued: Req, work: SessionWork) {
         _ => fail("session post requires an application request"),
     }
 }
+
+// The owner parks while operate accepts or declines its idle vote. The sender
+// stays with operate until the drain window is published or the vote is refused.
+fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
+    if idle {
+        let (release, parked): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let vote = if head {
+            HeadIdleChecked(Some(take release))
+        } else {
+            ServeIdleChecked(Some(take release))
+        }
+        if let Ok(()) = channel.send(to, take vote) {
+            let _ = channel.receive(parked)
+        }
+    } else {
+        let _ = channel.send(to, if head {
+            HeadIdleChecked(None)
+        } else {
+            ServeIdleChecked(None)
+        })
+    }
+}

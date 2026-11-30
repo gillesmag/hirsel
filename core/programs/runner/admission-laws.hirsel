@@ -1076,19 +1076,20 @@ type StormFront: send {
     random: Random
 }
 
-fn storm_wire(take job: (StormFront, Intake, Sender[ServeInput], Receiver[ServeInput])) waits {
+fn storm_wire(take job: (StormFront, FrontIntake, Sender[ServeInput], Receiver[ServeInput])) waits {
     let (take front, take intake, take to, take inbox) = take job
     let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
     let binds = ingress_fixture.bind_task(front.tasks)
     let config = storm_wire_config()
-    let term = intake_owner_bytes(intake) + 65536u64
+    let (take place, take _front_owner) = result.unwrap(start_wire_front(take intake, 3u64, config,
+        front.tasks, front.clock))
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
         wire_service_seed(front.random, http_law_bind(binds), front.head, front.clock, front.tasks,
             config, string.new())
     }
-    let transport = ServeTransport(listener: take intake, config: clone(config),
+    let transport = ServeTransport(listener: take place, config: clone(config),
         window: operator.call_window(operator.defaults()), tasks: front.tasks, clock: front.clock,
-        limit: 3u64, room_owner_bytes: 0u64, bind_owner_bytes: term, proxies: list.new(),
+        limit: 3u64, room_owner_bytes: 0u64, bind_owner_bytes: 65536u64, proxies: list.new(),
         publisher: share_post(front.publisher), inbox: take inbox, to: take to)
     let state = new_session_owners(front.head, front.limits, front.tasks)
     result.unwrap(serve_sockets(take transport, None, make, wire_allocator(take reg,
@@ -1152,10 +1153,10 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), Sockets(take ws), channel.sender(
-        ws_to), take ws_in), storm_wire)
-    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), Dials(take dials),
-        channel.sender(dial_to), take dial_in), storm_wire)
+    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), NetworkListener(take ws),
+        channel.sender(ws_to), take ws_in), storm_wire)
+    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), LocalDials(take dials, clone(
+        storm_wire_config().socket)), channel.sender(dial_to), take dial_in), storm_wire)
     let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop),
         storm_http)
     let config = storm_wire_config()

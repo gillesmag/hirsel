@@ -70,10 +70,10 @@ fn write_front_frame(mut output: FrontOutput, body: Bytes, maximum: u64) -> bool
 type FrontPeer: codec + send = Peer4(u32, u16) | Peer6(u64, u64, u16) | Local
 
 type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64) | Chunk(List[(u64,
-    u64)], Bytes) | Closed(u64) | Written(u64, u64)
+    u64)], Bytes) | Closed(u64) | Written(u64, u64) | AcceptParked(u64, u64, u64)
 
 type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Frames(List[(u64,
-    u64)], Bytes) | Close(u64) | Reusable(u64) | Upgraded(u64)
+    u64)], Bytes) | Close(u64) | Reusable(u64) | Upgraded(u64) | ParkAccept(u64) | ResumeAccept(u64)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -146,9 +146,9 @@ fn front_virtual_socket(network: Net) -> Result[Socket, NetError] waits {
     host.connect(network, Addr(ip: V4(2130706433u32), port: 1u16), Never)
 }
 
-type FrontLocalExchange: send {
+pub type FrontLocalExchange: send {
     stream: Socket,
-    notice: std.http_front.FrontNotice,
+    target: std.http_front.ExchangeTarget,
     accepted_ns: u64,
 }
 
@@ -159,18 +159,28 @@ fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
     }
 }
 
+pub type FrontAdmission: send = HttpOpen(std.http_front.Exchange) | LocalOpen(FrontLocalExchange)
+    | Parked(u64, u64, u64)
+
+pub opaque type FrontFence: send {
+    generation: u64,
+    responses: Sender[Bytes],
+}
+
+type FrontRecipient: send = Router(Sender[std.http_front.Exchange]) | Place(Sender[FrontAdmission])
+
 type FrontReceiver: send {
+    generation: u64,
     input: FrontInput,
     network: Net,
-    incoming: Sender[std.http_front.Exchange],
-    local: Sender[FrontLocalExchange],
+    incoming: FrontRecipient,
     responses: Sender[Bytes],
     maximum: u64,
 }
 
 fn receive_front(take job: FrontReceiver) waits {
-    let FrontReceiver(input: take source, network, incoming: take incoming,
-        local: take local_exchanges, responses: take responses, maximum) = take job
+    let FrontReceiver(generation, input: take source, network, incoming: take incoming,
+        responses: take responses, maximum) = take job
     let mut input = take source
     let Ok(take service_sink) = front_service_input(network) else {
         return
@@ -194,20 +204,43 @@ fn receive_front(take job: FrontReceiver) waits {
                     Some(peer) => {
                         let route = std.http_front.ExchangeTarget(method: take method,
                             target: take uri, route_key, notice: take notice)
-                        if let Error(_) = channel.send(incoming, std.http_front.Exchange(peer,
-                            target: take route, stream: take stream, accepted_ns: at)) {
-                            break
+                        let exchange = std.http_front.Exchange(peer, target: take route,
+                            stream: take stream, accepted_ns: at)
+                        match incoming {
+                            Router(to) => if let Error(_) = channel.send(to, take exchange) {
+                                return
+                            },
+                            Place(to) => if let Error(_) = channel.send(to, HttpOpen(
+                                take exchange)) {
+                                return
+                            },
                         }
                     },
                     None => {
                         if method != b"GET" || uri != b"/hirsel" || none(route_key) {
                             break
                         }
-                        if let Error(_) = channel.send(local_exchanges, FrontLocalExchange(
-                            stream: take stream, notice: take notice, accepted_ns: at)) {
+                        let Place(to) = view incoming else {
+                            return
+                        }
+                        if let Error(_) = channel.send(to, LocalOpen(FrontLocalExchange(
+                            stream: take stream, target: std.http_front.ExchangeTarget(
+                            method: take method, target: take uri, route_key, notice: take notice),
+                            accepted_ns: at))) {
                             break
                         }
                     },
+                }
+            },
+            AcceptParked(g, heads, active) => {
+                if g != generation {
+                    break
+                }
+                let Place(to) = view incoming else {
+                    return
+                }
+                if let Error(_) = channel.send(to, Parked(g, heads, active)) {
+                    break
                 }
             },
             _ => if !deliver_front_frame(mut service_input, raw_frame) {
@@ -382,6 +415,7 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
     mut port: Served[NetOp]) -> bool waits {
     match take frame {
         Open(..) => false,
+        AcceptParked(..) => false,
         Chunk(take spans, take data) => front_chunks(mut sessions, spans, data, output, mut port),
         Written(id, count) => {
             if id == 0u64 || id > sessions.last {
@@ -578,20 +612,32 @@ fn serve_front(take job: FrontService) waits {
     }
 }
 
-type PlaceFront: send {
-    http: std.http_front.Front,
-    dials: Receiver[FrontLocalExchange],
+pub type PlaceFront: send {
+    routes: Sender[List[(String, String)]],
+    incoming: Receiver[FrontAdmission],
+    fence: FrontFence,
 }
 
-type FrontTasks {
+pub opaque type FrontTasks {
     reading: Task[()],
     writing: Task[()],
     service: Task[()],
 }
 
-fn start_front_sessions(take stream: FrontLink, tasks: Tasks, limit: u64, frame_limit: u64,
-    input_bytes: u64, output_bytes: u64, service_bytes: u64) -> Result[(PlaceFront, FrontTasks),
-    StartError] {
+fn start_front_sessions(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
+    frame_limit: u64, input_bytes: u64, output_bytes: u64, service_bytes: u64) -> Result[(
+    PlaceFront, FrontTasks), StartError] {
+    let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
+        generation, limit, frame_limit, input_bytes, output_bytes, service_bytes, Place(
+        take incoming))?
+    Ok((PlaceFront(routes: take routes, incoming: take opens, fence: take fence), take handles))
+}
+
+fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
+    frame_limit: u64, input_bytes: u64, output_bytes: u64, service_bytes: u64,
+    take recipient: FrontRecipient) -> Result[(Sender[List[(String, String)]], FrontFence,
+    FrontTasks), StartError] {
     // A one-row batch has a tag, two counts and a pair of u64s before its payload.
     if frame_limit <= 28u64 || frame_limit > 4294967295u64 || limit == 0u64 {
         return Error(Missing("Front frame or session allowance"))
@@ -601,26 +647,31 @@ fn start_front_sessions(take stream: FrontLink, tasks: Tasks, limit: u64, frame_
     let (responses, outgoing): (Sender[Bytes], Receiver[Bytes]) = channel.new(limit)
     let (routes, published): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
         channel.new(1u64)
-    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
-        channel.new(limit)
-    let (local_to, dials): (Sender[FrontLocalExchange], Receiver[FrontLocalExchange]) = channel.new(
-        limit)
     let service = task.spawn(tasks, bytes service_bytes, FrontService(port: take port,
         output: channel.sender(responses), maximum: frame_limit - 28u64, slots: limit), serve_front)
     let writing = task.spawn(tasks, bytes output_bytes, FrontWriter(output: take output,
         routes: take published, responses: take outgoing, maximum: frame_limit), write_front)
-    let reading = task.spawn(tasks, bytes input_bytes, FrontReceiver(input: take input, network,
-        incoming: take to, local: take local_to, responses: take responses, maximum: frame_limit),
-        receive_front)
-    Ok((PlaceFront(http: std.http_front.Front(routes: take routes, exchanges: take exchanges),
-        dials: take dials), FrontTasks(reading: take reading, writing: take writing,
-        service: take service)))
+    let reading = task.spawn(tasks, bytes input_bytes, FrontReceiver(generation, input: take input,
+        network, incoming: take recipient, responses: channel.sender(responses),
+        maximum: frame_limit), receive_front)
+    Ok((take routes, FrontFence(generation, responses: take responses), FrontTasks(
+        reading: take reading, writing: take writing, service: take service)))
 }
 
-fn finish_front_sessions(take handles: FrontTasks) waits {
+pub fn finish_front_sessions(take handles: FrontTasks) waits {
     let FrontTasks(reading: take reading, writing: take writing, service: take service) =
         take handles
     let _ = task.cancel_join(take reading)
     let _ = task.cancel_join(take service)
     let _ = task.cancel_join(take writing)
+}
+
+/// Attach a serving Place to its one connected Front. A second call has no stream.
+pub fn serving_front(tasks: Tasks, generation: u64, limit: u64, funding: FrontFunding) -> Result[(
+    PlaceFront, FrontTasks), StartError] {
+    let Some(take socket) = front_session() else {
+        return Error(Missing("Front stream"))
+    }
+    start_front_sessions(Connected(take socket), tasks, generation, limit, funding.frame_limit,
+        funding.reader_bytes, funding.writer_bytes, funding.service_bytes)
 }

@@ -994,7 +994,7 @@ listener and uses the table to choose a Place. The Place matches routes and runs
 handlers. A kernel client publishes its socket peer. An in-process Wire dial
 publishes the distinct `Local` peer and its route on the same session stream.
 The Front owns the dial and its bounded connections through close. A socket
-upgrade hands the Front the plain client read half and retained read-ahead.
+upgrade hands the Front the original plain client read half and any bytes it read past the HTTP head. Standalone TCP and in-process dial intake use the same host and Place endpoints. Each Open carries the session ID, peer, method, target, matched route key and accept time. HTTP bodies and upgraded data share the session's credit and framing.
 The toolchain Runner's private `front_session()` takes the connected
 stream to that Place's Front once. Its PACK-7 import class is Provider. It has
 no operands and returns an empty option when the stream is absent or already taken. The factory receives

@@ -82,6 +82,18 @@ fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () w
     }
 }
 
+// The Wire owner receives an already opened exchange. Keep its decision channel
+// live so the law can observe the upgrade independently of HTTP response bytes.
+fn law_wire_open(take stream: Socket, peer: Addr, at: u64) -> (Arrival, Receiver[Bytes]) {
+    let (responses, decisions): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
+    let notice = std.http_front.FrontNotice(session: 1u64, responses: take responses,
+        acknowledge: acknowledge_front_decision)
+    let target = std.http_front.ExchangeTarget(method: b"GET", target: b"/hirsel", route_key: Some(
+        0u64), notice: take notice)
+    (Web(std.http_front.Exchange(peer, target: take target, stream: take stream, accepted_ns: at)),
+        take decisions)
+}
+
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
     offered: Bytes, current: bool, bad_call: bool) -> bool waits {
     let mut config = wire_defaults(0u64, std.http_origin.native_origin())
@@ -116,11 +128,13 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let service: Service[WireSession[()]] = wire_service_seed(random, no_wire(), head, clock, tasks,
         config, string.new())
     let completion = result.unwrap(OwnerCompletion(to: take to, id: 1u64, abandoned: 0u64))
-    let job = WireAccept(arrival: Socket(take socket, peer.ip), accepted: host.mono_ns(clock),
-        wire_slot: take pending_slot, proxies: list.new(), service: box.new(take service),
-        publisher: take pub_input, c: clone(config), reclaim_ns: window.reclaim_ns, clock: clock,
-        tasks: tasks, control: None, completion: take completion, allocation: take pool,
-        credit_returns: take releases, report: None)
+    let at_accept = host.mono_ns(clock)
+    let (take arrival, take decisions) = law_wire_open(take socket, peer, at_accept)
+    let job = WireAccept(arrival: take arrival, accepted: at_accept, wire_slot: take pending_slot,
+        proxies: list.new(), service: box.new(take service), publisher: take pub_input, c: clone(
+        config), reclaim_ns: window.reclaim_ns, clock: clock, tasks: tasks, control: None,
+        completion: take completion, allocation: take pool, credit_returns: take releases,
+        report: None)
     let allowance = WIRE_OWNER_FLOOR + pool_bytes
     let serve: fn(take WireAccept[WireSession[()]]) -> Result[(), std.wsock.Error] waits =
         wire_accepted
@@ -184,6 +198,16 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let _ = take reader
     let _ = take writer
     let _ = task.join(take owner)
+    let switched = match channel.try_receive(decisions) {
+        Ok(take frame) => match decode_front_output(frame) {
+            Some(Upgraded(1u64)) => true,
+            _ => false
+        },
+        Error(_) => false,
+    }
+    if switched != current {
+        return false
+    }
     let _ = take head
     let time_ok = match task.join(take time_answers) {
         Ok(()) => true,

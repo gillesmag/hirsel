@@ -1,9 +1,6 @@
-// The accept loop retains at most max_sessions owner handles and reaps completed
-// ones on the next acceptance. Upgrade runs in the owner, so a stalled HTTP
-// client cannot prevent the listener accepting another connection.
-// One session's transport as it arrives: an accepted socket and its peer, or an
-// in-process dial (RUNNER-SPEC §14.11). Both take the same admission and owner.
-type Arrival: send = Socket(Socket, Ip) | Dial(std.wsock.Dial)
+// Every session reaches its owner through a Front exchange. Local dials have
+// already selected the Wire route and need no HTTP handshake.
+type Arrival: send = Web(std.http_front.Exchange) | FrontDial(FrontLocalExchange)
 
 type WireAccept[C: send]: send {
     arrival: Arrival,
@@ -53,17 +50,28 @@ fn accept_session[C: send, K: send](take x: WireAccept[C], take ingress: K) -> R
         }
     }
     let received = match take arrival {
-        Socket(take socket, peer) => std.wsock.server_with_site_report(take socket, take wire_slot,
-            peer, proxies, c.socket, clock, accepted, c.site, raw, admission, report),
-        // A dial has no HTTP request: `/hirsel/status` is not served in-process, and drain
-        // admission refuses with the 503 a TCP upgrade refusal answers.
-        Dial(take dial) => if admission(V4(0x7f000001u32)) {
-            match std.wsock.local_server(take dial, take wire_slot, c.socket, clock) {
-                Ok(take up) => Ok(Some(take up)),
-                Error(e) => Error(e),
+        Web(take exchange) => {
+            let std.http_front.Exchange(peer, target: take target, stream: take socket, ..) =
+                take exchange
+            let result = std.wsock.server_with_site_report(take socket, take wire_slot, peer.ip,
+                proxies, c.socket, clock, accepted, c.site, raw, admission, report)
+            if let Ok(Some(_)) = result {
+                if !std.http_front.front_decided(target.notice, Switched) {
+                    return Error(Eof)
+                }
+            }
+            take result
+        },
+        FrontDial(take exchange) => if admission(V4(0x7f000001u32)) {
+            let FrontLocalExchange(stream: take stream, target: take target, ..) = take exchange
+            if !std.http_front.front_decided(target.notice, Switched) {
+                Error(Eof)
+            } else {
+                let (take input, take output) = net.split(take stream)
+                Ok(Some(std.wsock.local_upgrade(Stream(take input), Stream(take output),
+                    take wire_slot, c.socket, clock)))
             }
         } else {
-            std.wsock.local_refuse(take dial, 503u16)
             Error(Http(503u16))
         },
     }
@@ -87,9 +95,9 @@ fn accept_session[C: send, K: send](take x: WireAccept[C], take ingress: K) -> R
 
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | OwnerReady(u64, Sender[
     WireEvent], Sender[()]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | ServeRetire
-    | CheckServeIdle | AcceptIdle | SessionOpening(Box[SessionOpening]) | SessionDecided(Box[
-    SessionOpen]) | SessionClosed(u64) | SessionEnding(u64, CloseCause) | HttpReserve(Box[
-    HttpReservation])
+    | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[SessionOpening])
+    | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(u64, CloseCause)
+    | HttpReserve(Box[HttpReservation])
 
 type OwnerControl: send {
     id: u64,
@@ -114,61 +122,6 @@ resource type OwnerCompletion: send {
     let _ = channel.try_send(completion.to, OwnerEnded(completion.id, completion.abandoned))
 }
 
-type Acceptor: send {
-    listener: Listener,
-    clock: Clock,
-    interrupt: Clock,
-    to: Sender[ServeInput],
-    permit: Receiver[u64]
-}
-
-fn accept_sockets(take seed: Acceptor) -> () waits {
-    let Acceptor(listener: take listener, clock: clock, interrupt: interrupt, to: take to,
-        permit: take permit) = take seed
-    let mut bound_listener = take listener
-    while let Ok(at) = channel.receive(permit) {
-        let until: Until = if at == 0u64 {
-            Never
-        } else {
-            At(interrupt, at)
-        }
-        match host.accept(mut bound_listener, until) {
-            Ok((take socket, peer)) => if let Error(_) = channel.send(to, Arrived(Socket(
-                take socket, peer.ip), host.mono_ns(clock))) {
-                return
-            },
-            Error(TimedOut) if at != 0u64 => if let Error(_) = channel.send(to, AcceptIdle) {
-                return
-            },
-            Error(problem) => {
-                let _ = channel.send(to, AcceptEnded(problem));
-                return
-            },
-        }
-    }
-}
-
-type DialForward: send {
-    dials: Inbox[std.wsock.Dial],
-    clock: Clock,
-    to: Sender[ServeInput]
-}
-
-// Moves each dial into the serve loop, as accept_sockets moves each socket. Cancelling
-// it cleans the inbox, so a dial still queued there answers its dialer Closed.
-fn forward_dials(take seed: DialForward) -> () waits {
-    let DialForward(dials: take dials, clock: clock, to: take to) = take seed
-    loop {
-        match conn.receive(dials) {
-            Ok(take dial) => if let Error(_) = channel.send(to, Arrived(Dial(take dial),
-                host.mono_ns(clock))) {
-                return
-            },
-            Error(_) => return,
-        }
-    }
-}
-
 type ManagedRefusal: send {
     socket: Socket,
     clock: Clock,
@@ -189,19 +142,29 @@ type SessionTask {
     retirement: Option[WireRetirement]
 }
 
-// A place's sessions arrive as accepted sockets or as in-process dials (RUNNER-SPEC §14.11).
-type Intake: send = Sockets(Listener) | Dials(Inbox[std.wsock.Dial])
-
-// `listen_owner_bytes` for the intake the serve loop was given.
-fn intake_owner_bytes(i: Intake) -> u64 {
-    match i {
-        Sockets(_) => 0u64,
-        Dials(_) => std.wsock.local_session_bytes(),
+fn forward_front_admissions(take source: (Receiver[FrontAdmission], Sender[ServeInput])) waits {
+    let (take inbox, take out) = take source
+    while let Ok(take exchange) = channel.receive(inbox) {
+        let message = match take exchange {
+            HttpOpen(take opened) => {
+                let at = opened.accepted_ns
+                Arrived(Web(take opened), at)
+            },
+            LocalOpen(take opened) => {
+                let at = opened.accepted_ns
+                Arrived(FrontDial(take opened), at)
+            },
+            Parked(g, heads, active) => FrontParked(g, heads, active),
+        }
+        if let Error(_) = channel.send(out, take message) {
+            return
+        }
     }
+    let _ = channel.send(out, AcceptEnded(Reset))
 }
 
 type ServeTransport {
-    listener: Intake,
+    listener: PlaceFront,
     config: WireConfig,
     window: operator.Window,
     tasks: Tasks,
@@ -232,7 +195,7 @@ fn serve_closing(lifecycle: Option[ServeDrain], clock: Clock) -> bool {
 }
 
 type ServePlace[G: send, H: shareable + inert + send]: send {
-    listener: Intake,
+    listener: PlaceFront,
     config: WireConfig,
     window: operator.Window,
     tasks: Tasks,
@@ -293,8 +256,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         }
         take service
     }
-    let owner_term = int.saturating_add(bind_owner_bytes(session_wire), intake_owner_bytes(
-        listener))
+    let owner_term = bind_owner_bytes(session_wire)
     let transport = ServeTransport(listener: take listener, config: clone(config), window,
         tasks: tasks, clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
         bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
@@ -342,27 +304,6 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
         Ok(take pair) => take pair,
         Error(cap) => return Error(Allocation(cap)),
     }
-    let (permit, permits): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    // Advancing this clock interrupts a blocked accept only for an idle vote.
-    let (interrupt, interrupt_hand) = provide.clock(0u64, 0u64)
-    let mut accept_clock = take interrupt_hand
-    let mut accept_at = match lifecycle {
-        Some(control) if !none(control.idle) => 1u64,
-        _ => 0u64
-    }
-    // An in-process place has no accept to interrupt: its forwarder only moves dials into
-    // this loop, so an idle vote is answered here at once (RUNNER-SPEC §14.11).
-    let dialing = match listener {
-        Dials(_) => true,
-        Sockets(_) => false,
-    }
-    let mut accepting: Option[Task[()]] = match take listener {
-        Sockets(take socket_listener) => Some(task.spawn(tasks, bytes 8192u64, Acceptor(
-            listener: take socket_listener, clock: time, interrupt: interrupt, to: channel.sender(
-            to), permit: take permits), accept_sockets)),
-        Dials(take dials) => Some(task.spawn(tasks, bytes 8192u64, DialForward(dials: take dials,
-            clock: time, to: channel.sender(to)), forward_dials)),
-    }
     if let Some(control) = lifecycle {
         if let Error(_) = channel.send(control.events, ServePrepared) {
             return Ok(0u64)
@@ -371,7 +312,21 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             return Ok(0u64)
         }
     }
-    let _ = channel.try_send(permit, accept_at)
+    let PlaceFront(routes: take routes, incoming: take incoming, fence: take front_fence) =
+        take listener
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/hirsel"))
+    list.push(mut table, ("GET", "/hirsel/status"))
+    list.push(mut table, ("HEAD", "/hirsel/status"))
+    if let Some(_) = config.site {
+        list.push(mut table, ("GET", "/{asset...}"))
+        list.push(mut table, ("HEAD", "/{asset...}"))
+    }
+    if let Error(_) = channel.send(routes, take table) {
+        return Error(Network(Reset))
+    }
+    let mut accepting: Option[Task[()]] = Some(task.spawn(tasks, bytes 8192u64, (take incoming,
+        channel.sender(to)), forward_front_admissions))
     let mut owners: Map[u64, SessionTask] = map.new()
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
@@ -379,6 +334,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let mut retiring = false
     let mut idle = false
     let mut checking_idle = false
+    let mut deferred: Option[ServeInput] = None
     loop {
         if retiring || serve_closing(lifecycle, time) {
             if let Some(take accept_task) = replace(mut accepting, None) {
@@ -434,35 +390,41 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
             }
         }
-        let message = match channel.receive(inbox) {
-            Ok(take message) => take message,
-            Error(_) => return Ok(abandoned)
+        let message = match replace(mut deferred, None) {
+            Some(take queued) => take queued,
+            None => match channel.receive(inbox) {
+                Ok(take received) => take received,
+                Error(_) => return Ok(abandoned),
+            },
         }
         match take message {
             ServeStart => (),
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle && none(drain_window(latest.read(control.window))) {
-                    if dialing {
-                        idle_vote(control.events, false, true)
-                    } else {
-                        checking_idle = true
-                        clock.advance_to(mut accept_clock, accept_at)
-                        accept_at += 1u64
+                    if !queue_front_output(front_fence.responses, ParkAccept(
+                        front_fence.generation)) {
+                        return Error(Network(Reset))
                     }
+                    checking_idle = true
                 } else {
                     idle_vote(control.events, false, false)
                 }
             },
-            AcceptIdle => if let Some(control) = lifecycle {
-                // The acceptor has returned to its permit channel. Leave it
-                // there while the head votes and, on acceptance, through drain.
-                if checking_idle {
-                    checking_idle = false
-                    idle_vote(control.events, false, idle && none(drain_window(latest.read(
-                        control.window))))
+            FrontParked(generation, heads, active) => {
+                let Some(control) = view lifecycle else {
+                    return Error(Network(Denied))
                 }
-                if !serve_closing(lifecycle, time) {
-                    let _ = channel.try_send(permit, accept_at)
+                if generation != front_fence.generation || !checking_idle {
+                    return Error(Network(Denied))
+                }
+                checking_idle = false
+                let clear = front_admission_idle(heads, active, inbox, mut deferred)
+                let eligible = idle && none(drain_window(latest.read(control.window))) && clear
+                idle_vote(control.events, false, eligible)
+                if !eligible || !serve_closing(lifecycle, time) {
+                    if !queue_front_output(front_fence.responses, ResumeAccept(generation)) {
+                        return Error(Network(Reset))
+                    }
                 }
             },
             ServeRetire => {
@@ -527,12 +489,6 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
             },
             Arrived(take arrival, at) => {
-                if checking_idle {
-                    checking_idle = false
-                    if let Some(control) = lifecycle {
-                        idle_vote(control.events, false, false)
-                    }
-                }
                 if retiring || serve_closing(lifecycle, time) {
                     continue
                 }
@@ -542,7 +498,6 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                         let _ = channel.send(control.events, ServeIdle(false))
                     }
                 }
-                let _ = channel.try_send(permit, accept_at)
                 let id = serial
                 serial += 1u64
                 let reservation = match session_owners {
@@ -630,11 +585,8 @@ fn start_socket_refusal(tasks: Tasks, take arrival: Arrival, clock: Clock, at: u
     // A dial is answered at once: its answer connection holds one item, so the send
     // never waits. A socket's 503 is written by a refusal task, at most 16 at a time.
     let socket = match take arrival {
-        Socket(take socket, _) => take socket,
-        Dial(take dial) => {
-            let _ = std.wsock.try_refuse(take dial, 503u16)
-            return
-        },
+        Web(std.http_front.Exchange(stream: take stream, ..)) => take stream,
+        FrontDial(_) => return,
     }
     if map.len(refusing) >= 16u64 {
         return
@@ -665,10 +617,15 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
         Ok(total) => total,
         Error(cap) => return Error(Allocation(cap))
     }
+    let (take intake, take _ingress) = start_wire_front(NetworkListener(take listener),
+        max_sessions, c, tasks, clock) ?=> |problem| match problem {
+        Full(short) => Allocation(start_room(short)),
+        _ => Configuration,
+    }
     let served: Result[Result[(), std.wsock.Error], Capacity] = bound bytes required {
         let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
             serve_inbox_capacity(max_sessions))
-        let transport = ServeTransport(listener: Sockets(take listener), config: clone(c), window,
+        let transport = ServeTransport(listener: take intake, config: clone(c), window,
             tasks: tasks, clock: clock, limit: max_sessions, room_owner_bytes: 0u64,
             bind_owner_bytes: bind_term, proxies: take proxies, publisher: share_post(to_publisher),
             inbox: take inbox, to: take to)
@@ -681,4 +638,12 @@ pub fn serve_wire[C: send](take listener: Listener, tasks: Tasks, clock: Clock,
         Ok(take ended) => take ended,
         Error(cap) => Error(Allocation(cap))
     }
+}
+
+fn front_admission_idle(heads: u64, active: u64, inbox: Receiver[ServeInput], mut deferred: Option[
+    ServeInput]) -> bool {
+    if let Ok(take queued) = channel.try_receive(inbox) {
+        deferred = Some(take queued)
+    }
+    heads == 0u64 && active == 0u64 && none(deferred)
 }

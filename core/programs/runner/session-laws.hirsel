@@ -1131,12 +1131,14 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let completion = result.unwrap(OwnerCompletion(to: take to, id: seed, abandoned: 0u64))
     let service: Service[WireSession[()]] = wire_service_seed(provide.random(seed), no_wire(),
         law.head, law.clock, law.tasks, law.config, string.new())
-    let job = WireAccept(arrival: Socket(take socket, remote.ip), accepted: host.mono_ns(law.clock),
-        wire_slot: option.unwrap(result.unwrap(std.wsock.acquire(law.pending))),
-        proxies: list.new(), service: box.new(take service), publisher: share_post(law.publisher),
-        c: clone(law.config), reclaim_ns: RECLAIM_LAW_DELAY, clock: law.clock, tasks: law.tasks,
-        control: None, completion: take completion, allocation: channel.sender(law.pool),
-        credit_returns: channel.sender(law.returns), report: None)
+    let accepted = host.mono_ns(law.clock)
+    let (take arrival, take decisions) = law_wire_open(take socket, remote, accepted)
+    let job = WireAccept(arrival: take arrival, accepted, wire_slot: option.unwrap(result.unwrap(
+        std.wsock.acquire(law.pending))), proxies: list.new(), service: box.new(take service),
+        publisher: share_post(law.publisher), c: clone(law.config), reclaim_ns: RECLAIM_LAW_DELAY,
+        clock: law.clock, tasks: law.tasks, control: None, completion: take completion,
+        allocation: channel.sender(law.pool), credit_returns: channel.sender(law.returns),
+        report: None)
     let owner = task.spawn(law.tasks, bytes 1048576u64, take job, wire_accepted)
     let std.wsock.Connected(reader: take reader, writer: take writer, outgoing: take out, ..) =
         result.unwrap(std.wsock.client(take client, b"127.0.0.1", law.config.socket, law.clock,
@@ -1144,6 +1146,9 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let mut output = take writer
     let mut outgoing = take out
     let mut input = take reader
+    let Some(Upgraded(1u64)) = decode_front_output(result.unwrap(channel.receive(decisions))) else {
+        fail("credit recovery requires an upgraded exchange")
+    }
     let want = WindowWant(calls: 1u32, byte_count: RECLAIM_LAW_ITEM, head_bytes: int.narrow(
         RECLAIM_LAW_ITEM))
     let hello: Frame = Hello(None, wire_client.wants(keys), want)

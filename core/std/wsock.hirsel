@@ -991,10 +991,17 @@ pub fn local_server(take dial: Dial, take slot: Pending, config: Config, clock: 
     if let Error(_) = conn.send(accept, Accepted(code: 101, to: take to)) {
         return Error(Eof)
     }
-    Ok(Upgraded(read_ahead: 0, reader: Reader(half: Local(take inbox), input: list.new(), cursor: 0,
+    Ok(local_upgrade(Local(take inbox), Local(take back), take slot, config, clock))
+}
+
+// A local Dial has the same loopback authentication policy whether its bytes
+// arrive on the bounded connection or across the Place's virtual Front stream.
+pub fn local_upgrade(take input: In, take output: Out, take slot: Pending, config: Config,
+    clock: Clock) -> Upgraded {
+    Upgraded(read_ahead: 0, reader: Reader(half: take input, input: list.new(), cursor: 0,
         decoder: websocket.decoder(Server, config.max_frame), clock, message_end: None),
-        writer: Writer(half: Local(take back), buffer: write_buffer()), source: V4(0x7f000001),
-        timers: timers(config, host.mono_ns(clock)), pending: take slot))
+        writer: Writer(half: take output, buffer: write_buffer()), source: V4(0x7f000001),
+        timers: timers(config, host.mono_ns(clock)), pending: take slot)
 }
 
 /// Refuses a dial with `code`, as a TCP upgrade refusal does.

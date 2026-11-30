@@ -398,9 +398,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let (head_to, inbox_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(65u64)
     let hosting = start_host_control(tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms, int.saturating_add(
-        wire_owner_bind_bytes(supplied_wire), listen_owner_bytes(listen)), listen_sockets(
-        listen)) ?=> hosting_shortage
+    let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms,
+        wire_owner_bind_bytes(supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
     let serving_reserve = serving_total - option.unwrap(charge.channel(bytes[ServeInput],
@@ -454,7 +453,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     }
     let mut serving: Option[Task[()]] = None
     let mut drain_waiter: Option[Task[()]] = None
-    let mut ready: Option[(Intake, PublisherPost)] = None
+    let mut ready: Option[(PlaceFront, PublisherPost)] = None
+    let mut _front_owner: Option[LocalHttpFront] = None
     let mut listening: Option[Listen] = Some(take listen)
     let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
         take inbox_serve))
@@ -650,23 +650,34 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
             } else {
-                match replace(mut listening, None) {
+                let source: FrontIntake = match replace(mut listening, None) {
                     Some(Tcp(at)) => match host.listen(net, at, 128u16) {
                         Ok((take listener, address)) => {
                             current.addr = Some(address)
                             publish_phase(status, watch, observer, mut current, Starting(Listening(
                                 address)))?
-                            ready = Some((Sockets(take listener), take pub_to))
+                            NetworkListener(take listener)
                         },
                         Error(problem) => {
-                            start_failure = Some(Listen(problem));
+                            start_failure = Some(Listen(problem))
                             let _ = channel.try_send(head_to, HeadClose)
+                            continue
                         },
                     },
-                    Some(InProcess(take dials)) => {
-                        ready = Some((Dials(take dials), take pub_to))
-                    },
+                    Some(InProcess(take dials)) => LocalDials(take dials, clone(
+                        wire_config.socket)),
                     None => {
+                        let _ = channel.try_send(head_to, HeadClose)
+                        continue
+                    },
+                }
+                match start_wire_front(take source, limit, wire_config, tasks, clock) {
+                    Ok((take intake, take owner)) => {
+                        _front_owner = Some(take owner)
+                        ready = Some((take intake, take pub_to))
+                    },
+                    Error(take problem) => {
+                        start_failure = Some(take problem)
                         let _ = channel.try_send(head_to, HeadClose)
                     },
                 }
@@ -1559,28 +1570,6 @@ type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u
     | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed
     | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[
     Sender[()]]) | ServeIdleChecked(Option[Sender[()]])
-
-// The owner parks while operate accepts or declines its idle vote. The sender
-// stays with operate until the drain window is published or the vote is refused.
-fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
-    if idle {
-        let (release, parked): (Sender[()], Receiver[()]) = channel.new(1u64)
-        let vote = if head {
-            HeadIdleChecked(Some(take release))
-        } else {
-            ServeIdleChecked(Some(take release))
-        }
-        if let Ok(()) = channel.send(to, take vote) {
-            let _ = channel.receive(parked)
-        }
-    } else {
-        let _ = channel.send(to, if head {
-            HeadIdleChecked(None)
-        } else {
-            ServeIdleChecked(None)
-        })
-    }
-}
 
 pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCaller(Caller)
     | HeadContinue | HeadClose | HeadFinish | TriggerWake(u64) | TriggerMessage(Box[TriggerInput])
