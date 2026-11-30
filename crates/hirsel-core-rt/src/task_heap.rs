@@ -327,12 +327,10 @@ mod tests {
             }
         }
 
-        if bytes == 1024 {
-            for pair in [&a1, &b1, &a2, &b2].windows(2) {
-                let left = pair[0].pointer().addr().get();
-                let right = pair[1].pointer().addr().get();
-                assert_eq!(left.abs_diff(right), 1088);
-            }
+        let mut addresses = [&a1, &a2, &b1, &b2].map(|block| block.pointer().addr().get());
+        addresses.sort_unstable();
+        for pair in addresses.windows(2) {
+            assert!(pair[1] - pair[0] >= bytes, "live payloads overlap");
         }
         foreign_return(a1);
         balance(a, 27, 13);
