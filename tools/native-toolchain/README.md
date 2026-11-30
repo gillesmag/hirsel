@@ -150,13 +150,21 @@ GitHub excludes the release from its latest-release endpoint.
 ## Pool execution inputs
 
 `BUCK` downloads the locked LLVM bootstrap archive and static linker,
-Arm GNU 14.3.Rel1 (including its Linux sysroot), Ubuntu's static AArch64 qemu
-and Valgrind 3.22.0 with a matching libc 2.39 loader and debug symbols. `native.lock.json` pins the additional archives by SHA-256
-and byte size. `python3 tools/buck2/sync.py` generates `pins.bzl` from these
-locks; `--check` rejects stale pins. Nothing is installed on the host or in the
-worker image. Only unpacking runs locally, using `dpkg-deb`; it resolves
-symlinks before Buck2 hashes the output directories. Execution uses read-only
-action inputs inside the pool's networkless sandbox, with its private `/tmp`.
+Arm GNU 14.3.Rel1 (including its Linux sysroot), Debian's static AArch64 qemu
+and Ubuntu's Valgrind 3.22.0 with a matching libc 2.39 loader and debug symbols.
+`native.lock.json` pins the additional archives by SHA-256 and byte size.
+`python3 tools/buck2/sync.py` generates `pins.bzl` from these locks.
+The pool unpacks the archives and resolves symlinks before Buck2 hashes the
+output directories. Execution uses read-only action inputs inside the pool's
+networkless sandbox, with its private `/tmp`.
+
+The release named by `asset_pool` in `llvm-23.lock` retains the Debian and Ubuntu
+packages used by qemu, Valgrind and the link kit. When updating a distro pin,
+verify the package's SHA-256 and byte size, upload it under its original
+basename, then put the release download URL and the verified values in
+`native.lock.json`. Use Debian or Ubuntu snapshots to recover pinned versions
+that disappear from the distro mirrors. Keep existing release assets available
+for older commits.
 
 ## Link kit
 
@@ -165,7 +173,8 @@ action inputs inside the pool's networkless sandbox, with its private `/tmp`.
 used for links from an installed compiler:
 
 - Debian's glibc 2.28-10+deb10u1 `libc6` and `libc6-dev` and Linux 4.19
-  `linux-libc-dev` for amd64 and arm64 (archive.debian.org);
+  `linux-libc-dev` for amd64 and arm64, plus the amd64 glibc 2.36 static archives,
+  retained in the asset pool;
 - LLVM 23.1.5's `libunwind` and `compiler-rt` from its combined source archive;
 - Zig's `lib/libc/glibc/abilists` and `lib/libc/darwin/libSystem.tbd` at `bff490a2`.
 
