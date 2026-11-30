@@ -95,12 +95,6 @@ pub struct Taken {
     pub(super) value: Value,
 }
 
-enum FlatSlots {
-    // A one-slot scalar connection needs no payload allocation.
-    Inline(UnsafeCell<MaybeUninit<[u8; 8]>>),
-    Arena(Box<[UnsafeCell<MaybeUninit<u8>>]>),
-}
-
 impl Taken {
     pub fn value(&self) -> &Value {
         &self.value
@@ -182,26 +176,24 @@ impl TakenQueue {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<FlatSlots>() == 16);
+/// Storage used by multi-slot channels and non-scalar crossings. A one-slot
+/// channel whose flat value fits in a word holds both value and arrival inline.
+struct ExtraSlots {
+    spares: Box<[ArrivalSlot]>,
+    flat: Box<[UnsafeCell<MaybeUninit<u8>>]>,
+    spare: UnsafeCell<CrossRoom>,
+    rows: Box<[[u64; 4]]>,
+    guarded: bool,
+    seqs: Box<[[u64; 4]]>,
+    socket_offsets: Box<[u64]>,
+    free: Option<Mutex<FreeArrivals>>,
+}
 
 pub struct ConnCore {
     hot: Hot,
-    spares: Box<[ArrivalSlot]>,
-    flat: FlatSlots,
-    /// Slot 0's room storage, kept from its last take for its next send.
-    /// Only the holder of slot 0's reservation touches it: the taker stores
-    /// it before the release, and a sender takes it after its admission.
-    spare: UnsafeCell<CrossRoom>,
+    first_flat: UnsafeCell<MaybeUninit<[u8; 8]>>,
+    extra: Option<Box<ExtraSlots>>,
     pub stride: usize,
-    pub rows: Box<[[u64; 4]]>,
-    /// Whether `rows` hold variant guards: then an item's owners are its
-    /// active case's, resolved per item, and `seqs` and `socket_offsets`
-    /// list every case's.
-    pub guarded: bool,
-    pub seqs: Box<[[u64; 4]]>,
-    pub socket_offsets: Box<[u64]>,
-    free: Option<Box<Mutex<FreeArrivals>>>,
     room: Room,
     h: u64,
     owner: Arc<super::Port>,
@@ -230,8 +222,30 @@ impl ConnCore {
         self.room.bytes
     }
 
+    pub fn rows(&self) -> &[[u64; 4]] {
+        self.extra.as_ref().map_or(&[], |extra| &extra.rows)
+    }
+
+    pub fn guarded(&self) -> bool {
+        self.extra.as_ref().is_some_and(|extra| extra.guarded)
+    }
+
+    pub fn seqs(&self) -> &[[u64; 4]] {
+        self.extra.as_ref().map_or(&[], |extra| &extra.seqs)
+    }
+
+    pub fn socket_offsets(&self) -> &[u64] {
+        self.extra
+            .as_ref()
+            .map_or(&[], |extra| &extra.socket_offsets)
+    }
+
+    fn free_list(&self) -> Option<&Mutex<FreeArrivals>> {
+        self.extra.as_ref()?.free.as_ref()
+    }
+
     fn arrival_slot(&self, before: u64) -> (u32, *mut Arrival) {
-        let i = if let Some(free) = &self.free {
+        let i = if let Some(free) = self.free_list() {
             let mut free = free.lock().unwrap();
             free.returned.pop().unwrap_or_else(|| {
                 let i = free.next;
@@ -244,17 +258,24 @@ impl ConnCore {
         let node = if i == 0 {
             self.hot.first.get().cast()
         } else {
-            self.spares[i as usize - 1].get().cast()
+            self.extra.as_ref().unwrap().spares[i as usize - 1]
+                .get()
+                .cast()
         };
         (i, node)
     }
 
     fn flat_ptr(&self, i: u32) -> *mut u8 {
-        let base = match &self.flat {
-            FlatSlots::Inline(first) => first.get().cast::<u8>(),
-            FlatSlots::Arena(slots) => slots.as_ptr().cast_mut().cast(),
-        };
-        base.wrapping_add(i as usize * self.stride)
+        if let Some(extra) = &self.extra {
+            extra
+                .flat
+                .as_ptr()
+                .cast_mut()
+                .cast::<u8>()
+                .wrapping_add(i as usize * self.stride)
+        } else {
+            self.first_flat.get().cast()
+        }
     }
 
     /// The caller owns this connection's published slot.
@@ -263,14 +284,19 @@ impl ConnCore {
             0
         } else {
             // SAFETY: all other slot addresses come from this slice.
-            unsafe { node.cast::<ArrivalSlot>().offset_from(self.spares.as_ptr()) as u32 + 1 }
+            unsafe {
+                node.cast::<ArrivalSlot>()
+                    .offset_from(self.extra.as_ref().unwrap().spares.as_ptr())
+                    as u32
+                    + 1
+            }
         }
     }
 
     fn release_item(&self, index: u32, bytes: u64) -> u64 {
         // A slot stays reserved through take. Receive or cleaning releases it
         // only after all reads of the node have finished.
-        if let Some(free) = &self.free {
+        if let Some(free) = self.free_list() {
             free.lock().unwrap().returned.push(index);
         }
         self.room.release(&self.hot.word, index, bytes)
@@ -358,10 +384,12 @@ impl Inbox {
         }
         let slot = front.slot;
         let taken = side.taken.pop_front().unwrap();
-        if slot == 0 {
+        if slot == 0
+            && let Some(extra) = &c.extra
+        {
             if let Some(room) = taken.value.into_room() {
                 // SAFETY: this taker holds slot 0's reservation until the release.
-                unsafe { *c.spare.get() = room };
+                unsafe { *extra.spare.get() = room };
             }
         }
         side.freed += 1;
@@ -497,40 +525,41 @@ impl UnitCtx {
                 word: AtomicU64::new(0),
                 first: UnsafeCell::new(MaybeUninit::uninit()),
             },
-            spares: (1..cap)
-                .map(|_| UnsafeCell::new(MaybeUninit::uninit()))
-                .collect(),
-            flat: match (cap as usize)
-                .checked_mul(stride)
-                .expect("connection slot extent")
-            {
-                0..=8 => FlatSlots::Inline(UnsafeCell::new(MaybeUninit::uninit())),
-                // Each UnsafeCell contains MaybeUninit, so all bit
-                // patterns are valid and the arena need not be zeroed.
-                bytes => FlatSlots::Arena(unsafe {
-                    Box::<[UnsafeCell<MaybeUninit<u8>>]>::new_uninit_slice(bytes).assume_init()
-                }),
-            },
-            spare: UnsafeCell::new(Box::default()),
-            stride,
-            rows: owners.into(),
-            guarded: hirsel_core_layout::cross::guarded(owners),
-            seqs: owners
-                .iter()
-                .copied()
-                .filter(|o| o[1] == hirsel_core_layout::cross::SEQ)
-                .collect(),
-            socket_offsets: owners
-                .iter()
-                .filter(|o| o[1] == hirsel_core_layout::cross::SOCKET)
-                .map(|o| o[0])
-                .collect(),
-            free: (cap > u64::from(BITMAP_CAP)).then(|| {
-                Box::new(Mutex::new(FreeArrivals {
-                    returned: Vec::with_capacity(cap as usize),
-                    next: 0,
-                }))
+            first_flat: UnsafeCell::new(MaybeUninit::uninit()),
+            extra: (cap != 1 || stride > 8 || !owners.is_empty()).then(|| {
+                let bytes = (cap as usize)
+                    .checked_mul(stride)
+                    .expect("connection slot extent");
+                Box::new(ExtraSlots {
+                    spares: (1..cap)
+                        .map(|_| UnsafeCell::new(MaybeUninit::uninit()))
+                        .collect(),
+                    // SAFETY: every slot byte is MaybeUninit and written by its sender.
+                    flat: unsafe {
+                        Box::<[UnsafeCell<MaybeUninit<u8>>]>::new_uninit_slice(bytes).assume_init()
+                    },
+                    spare: UnsafeCell::new(Box::default()),
+                    rows: owners.into(),
+                    guarded: hirsel_core_layout::cross::guarded(owners),
+                    seqs: owners
+                        .iter()
+                        .copied()
+                        .filter(|o| o[1] == hirsel_core_layout::cross::SEQ)
+                        .collect(),
+                    socket_offsets: owners
+                        .iter()
+                        .filter(|o| o[1] == hirsel_core_layout::cross::SOCKET)
+                        .map(|o| o[0])
+                        .collect(),
+                    free: (cap > u64::from(BITMAP_CAP)).then(|| {
+                        Mutex::new(FreeArrivals {
+                            returned: Vec::with_capacity(cap as usize),
+                            next: 0,
+                        })
+                    }),
+                })
             }),
+            stride,
             room: Room {
                 slots: cap,
                 bytes: b,
@@ -582,9 +611,11 @@ impl UnitCtx {
                 #[cfg(feature = "unit-check")]
                 let tag = source.tag;
                 let mut empty = Box::default();
-                let spare = if index == 0 {
+                let spare = if index == 0
+                    && let Some(extra) = &c.extra
+                {
                     // SAFETY: this sender holds slot 0's reservation.
-                    &mut *c.spare.get()
+                    &mut *extra.spare.get()
                 } else {
                     &mut empty
                 };

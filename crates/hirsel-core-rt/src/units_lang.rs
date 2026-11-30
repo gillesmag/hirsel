@@ -54,8 +54,8 @@ mod crossing;
 mod ending;
 use crossing::{TapeHelper, tape_group};
 pub(crate) use ending::{abandon, cancel};
-use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 use ending::{end_take, wait_end};
+use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 pub(crate) mod packing;
 #[cfg(feature = "record")]
 pub(crate) mod replay;
@@ -63,7 +63,7 @@ mod sockets;
 use sockets::{attach_sockets, detach_sockets, socket_offsets, take_sockets};
 pub(crate) mod takes;
 use hirsel_rt_kernel::unit::packing::{
-    CrossSend, inbox_owners, item_charge, live_charge, live_rows, pack, round8, set_word, word,
+    CrossSend, item_charge, live_charge, live_rows, pack, round8, set_word, word,
 };
 use packing::{drop_packed_owners, free_owners, unpack, unpack_owners};
 
@@ -283,7 +283,6 @@ pub struct InboxH {
     files: hirsel_rt_kernel::unit::files::HostFiles,
     inbox: Inbox,
     waiters: Waiters,
-    owners: Vec<[u64; 4]>,
     charge: Option<Held>,
 }
 
@@ -350,7 +349,6 @@ pub unsafe extern "C" fn hirsel_core_conn_new(
             files: (*context).host_files,
             inbox,
             waiters: Waiters::default(),
-            owners: inbox_owners(owners),
             charge: Some(held),
         }));
         u.ctx.set_inbox_handle(key, ptr::NonNull::new(ih.cast()));
@@ -475,10 +473,10 @@ unsafe fn conn_send<const REC: bool>(
         let handle = client;
         let client = &*ClientH::channel(client);
         let live = client.live(value);
-        let owners: &[[u64; 4]] = live.as_deref().unwrap_or(&client.seqs);
+        let owners: &[[u64; 4]] = live.as_deref().unwrap_or(client.seqs());
         let live_sockets: Option<Vec<u64>> = live.as_deref().map(|r| socket_offsets(r).collect());
         let task = tasks::current_task();
-        let sockets_at = live_sockets.as_deref().unwrap_or(&client.socket_offsets);
+        let sockets_at = live_sockets.as_deref().unwrap_or(client.socket_offsets());
         let offsets = || sockets_at.iter().copied();
         let mut local = MaybeUninit::<SendRec>::uninit();
         // The returnable form's state is in the record; the fast path that
@@ -571,7 +569,7 @@ unsafe fn conn_send<const REC: bool>(
                     Some(Took::Accepted(_)) => {
                         #[cfg(feature = "record")]
                         if replaying {
-                            replay::departed(u, value, &client.rows);
+                            replay::departed(u, value, client.rows());
                         }
                         free_owners(Some(&*context), value, owners);
                         out(0)

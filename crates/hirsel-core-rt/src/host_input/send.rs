@@ -167,7 +167,7 @@ impl SendNote {
         if outcome == Some(ReplayedSend::Immediate(0)) {
             // SAFETY: by the contract; the sender's handle pins the client.
             unsafe {
-                let rows = &(*ClientH::channel(self.client)).rows;
+                let rows = (*ClientH::channel(self.client)).rows();
                 crate::units_lang::replay::departed(
                     &mut *tasks::lang_unit_for(task),
                     self.value,

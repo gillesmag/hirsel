@@ -64,7 +64,7 @@ unsafe fn attach_crossing(
 #[inline(always)]
 pub(super) unsafe fn take_sockets(u: &mut LangUnit, h: &InboxH) {
     // Only an item type with socket fields carries sockets.
-    if !h.inbox.0.socket_offsets.is_empty() {
+    if !h.inbox.0.socket_offsets().is_empty() {
         // SAFETY: forwarded.
         unsafe { take_crossing(u, h) }
     }

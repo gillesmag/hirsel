@@ -1,6 +1,6 @@
 //! Layout, admission and copying of unit connection items.
 use crate::unit::{ledger::conn::ConnCore, sockets::CrossingSockets};
-use hirsel_core_layout::cross::{self, CLIENT, ELEMENT, PADDING, SEQ, SHARED};
+use hirsel_core_layout::cross::{self, ELEMENT, PADDING, SEQ};
 use std::{borrow::Cow, mem::MaybeUninit, ops::Range, ptr};
 
 unsafe extern "C" {
@@ -70,20 +70,6 @@ pub unsafe fn item_charge(value: *const u8, owners: &[[u64; 4]]) -> u64 {
 pub unsafe fn live_charge(value: *const u8, rows: &[[u64; 4]]) -> u64 {
     // SAFETY: as `live_rows` and `item_charge`.
     unsafe { item_charge(value, &live_rows(value, rows)) }
-}
-
-/// The owner rows an inbox keeps to drop the items no one received: clients
-/// and `Shared` holders, and every row of a guarded (variant) item, so the
-/// drop resolves each item's case.
-pub fn inbox_owners(owners: &[[u64; 4]]) -> Vec<[u64; 4]> {
-    if cross::guarded(owners) {
-        return owners.to_vec();
-    }
-    owners
-        .iter()
-        .copied()
-        .filter(|o| o[1] == CLIENT || o[1] == SHARED)
-        .collect()
 }
 
 /// Copy a value's flat span, zeroing the padding in the destination.
@@ -243,8 +229,8 @@ impl ConnCore {
     /// `value` holds an initialized item of this connection.
     pub unsafe fn live(&self, value: *const u8) -> Option<Vec<[u64; 4]>> {
         // SAFETY: the caller's item is laid out as `rows` describe.
-        self.guarded
-            .then(|| unsafe { live_rows(value, &self.rows) }.into_owned())
+        self.guarded()
+            .then(|| unsafe { live_rows(value, self.rows()) }.into_owned())
     }
 }
 
@@ -283,11 +269,11 @@ impl CrossSend {
         // SAFETY: the reserved slot has the connection's item layout. The
         // sender pins every source buffer through publication.
         unsafe {
-            copy_flat(self.value, slot, 0, conn.stride, &conn.rows);
-            if conn.seqs.is_empty() {
+            copy_flat(self.value, slot, 0, conn.stride, conn.rows());
+            if conn.seqs().is_empty() {
                 return Box::default();
             }
-            let rows = self.rows.as_deref().unwrap_or(&conn.rows);
+            let rows = self.rows.as_deref().unwrap_or(conn.rows());
             let bytes: usize = cross::sequences(rows)
                 .map(|(o, _)| content(self.value, o).1)
                 .sum();

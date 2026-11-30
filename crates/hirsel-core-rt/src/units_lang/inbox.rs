@@ -43,7 +43,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
                 context,
                 u,
                 h.inbox.flat_ptr(v),
-                &h.owners,
+                h.inbox.0.rows(),
                 v.value().item_sockets(),
             );
         }
@@ -247,8 +247,8 @@ unsafe fn conn_receive<const REC: bool>(
             }
             let received = input.receive_cross(|bytes, flat, content, sockets| {
                 let live = c.live(flat);
-                let seqs = live.as_deref().unwrap_or(&c.seqs);
-                if c.seqs.is_empty() {
+                let seqs = live.as_deref().unwrap_or(c.seqs());
+                if c.seqs().is_empty() {
                     if c.stride != 0 {
                         ptr::copy_nonoverlapping(flat, dest, c.stride);
                     }
@@ -263,7 +263,7 @@ unsafe fn conn_receive<const REC: bool>(
                 match live.as_deref() {
                     Some(rows) => attach_sockets(context, dest, socket_offsets(rows), sockets),
                     None => {
-                        attach_sockets(context, dest, c.socket_offsets.iter().copied(), sockets)
+                        attach_sockets(context, dest, c.socket_offsets().iter().copied(), sockets)
                     }
                 }
                 Ok::<_, Capacity>(())
