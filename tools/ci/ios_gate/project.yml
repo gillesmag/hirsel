@@ -23,6 +23,9 @@ targets:
     platform: [iOS, macOS]
     sources:
       - Tests.swift
+      - client_room_playout.swift
+      - path: client-room-playout.json
+        buildPhase: resources
       - AbiTests.swift
       - AbiTests.h
       - Workers.c

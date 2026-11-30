@@ -11,8 +11,9 @@ import tempfile
 from store_tests import ROOT, inputs, place_fixture
 
 
-PROBE = """pub fn main(out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
-    match stdout.write(out, runner_calls.client_corpus(tasks)) {
+PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
+    room_client.replay_playout(result.unwrap(std.io.read_all(input)))
+    match stdout.write(out, CORPUS_OUTPUT) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),
     }
@@ -30,14 +31,18 @@ def contract_digest(root, step_schema, corpus):
     return whole.hexdigest()
 
 
-def generate(root, compiler, runtime, node=None, controls=()):
+def generate(root, compiler, runtime, node=None, controls=(), playout_only=False):
     """Returns the manifest bytes and, with node, the digest the SDK emits and the one it owes."""
     digests = None
     with tempfile.TemporaryDirectory(prefix='hirsel-client-corpus-') as directory:
         work = Path(directory)
         source = work / 'probe.hirsel'
-        source.write_text(PROBE)
+        tests = root / 'core/programs/runner/tests'
+        output = '""' if playout_only else 'runner_calls.client_corpus(tasks)'
+        source.write_text(PROBE.replace('CORPUS_OUTPUT', output))
         manifest = inputs(root, tests=True, package='runner', compiler=compiler)
+        manifest['packages'][-1]['sources'].append(
+            {'file': str(tests / 'client_room_playout.hirsel'), 'modules': ['room_client'], 'signatures': False})
         manifest['packages'][-1]['sources'].append(
             {'file': str(source), 'modules': ['corpus_probe'], 'signatures': False})
         package = place_fixture(work / 'fixture', manifest, 'runner@1/corpus_probe/main', [])
@@ -45,15 +50,17 @@ def generate(root, compiler, runtime, node=None, controls=()):
         command = [compiler, 'build', *package, '--source-core', '--source-std',
                    '--store', work / 'store', '--set', 'build.root_limit=1342177280',
                    '-o', executable]
-        for capability in ('Tasks', 'Stdout'):
+        for capability in ('Tasks', 'Stdout', 'Stdin'):
             command.extend(['--grant', capability])
         if runtime:
             command.extend(['--runtime', runtime])
         subprocess.run(command, cwd=work, check=True, stdout=subprocess.DEVNULL)
-        corpus = subprocess.check_output([executable], cwd=work)
+        corpus = subprocess.check_output([executable], cwd=work, input=(tests / 'client-room-playout.json').read_bytes())
+        if playout_only:
+            print('PASS native room_playout')
+            return corpus, None
         if node:
             # Generate once from the compiler and verify the source package uses the same bytes.
-            tests = root / 'core/programs/runner/tests'
             protocol = work / 'protocol'
             subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], cwd=work, check=True)
             for artifact in protocol.iterdir():
@@ -108,6 +115,7 @@ def swift_check(root, compiler, runtime, swift, corpus):
         sources.mkdir(parents=True)
         tests = root / 'core/programs/runner/tests'
         (sources / 'Corpus.swift').write_bytes((tests / 'client_corpus_swift.swift').read_bytes())
+        (sources / 'RoomPlayout.swift').write_bytes((tests / 'client_room_playout.swift').read_bytes())
         expected = contract_digest(root, schema, corpus.read_bytes())
         (consumer / 'Package.swift').write_text(f"""// swift-tools-version: 6.0
 import PackageDescription
@@ -167,6 +175,7 @@ def main():
     parser.add_argument('--swift', type=Path, help='qualify the source-only Swift port on macOS')
     parser.add_argument('--control', action='append', default=[],
                         help='a mutation control the replay must reject; "all" runs each')
+    parser.add_argument('--room-playout', action='store_true', help='replay only the shared native Room playout traces')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     path = ROOT / 'core/programs/runner/tests/client-corpus.json'
@@ -175,7 +184,9 @@ def main():
                     args.swift.resolve(), path)
         return
     current, digests = generate(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
-                       args.node.resolve() if args.node else None, args.control)
+                       args.node.resolve() if args.node else None, args.control, args.room_playout)
+    if args.room_playout:
+        return
     if args.check:
         if not path.is_file() or path.read_bytes() != current:
             raise SystemExit('client-corpus.json is stale. Regenerate it with core/tools/client_corpus.py.')

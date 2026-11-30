@@ -218,6 +218,54 @@ peers, incarnation and revision, and `onSeat(undefined, previous)` fires if the 
 held a seat. The subscription stays open, and a later `Watch` or `Join` grant starts a
 new membership.
 
+#### Sampling peer state
+
+Call `room.playout({tick: s => s.tick, rate, minDelayUs})` on the TypeScript
+subscription before the first state to sample. The selector reads an application
+tick in the u32 range. The rate is an integer from 1 through 1,000,000 ticks per
+second. The application chooses a minimum delay from 0 through 250,000 µs.
+For example, a game publishing every 100 ms can choose a 100,000 µs minimum
+to keep a full publication interval available for interpolation.
+
+Each peer keeps its 64 highest distinct ticks in ascending order. A duplicate
+replaces the state at that tick. A late tick inside the retained range is
+inserted in order. A tick below the oldest starts a fresh timeline, including
+a new delay estimate. When an insertion exceeds the bound, the lowest tick
+drops out. Only a new highest tick contributes a clock observation.
+
+For each observation, media time is `floor(tick × 1,000,000 / rate)` µs.
+Transit is local monotonic arrival time minus media time. The offset is the
+least of the last 64 observed transits. Subtract that offset from each transit
+and take the nearest-rank 95th percentile. The delay is the upper edge of its
+millisecond bucket, `(floor(percentile / 1000) + 1) × 1000` µs, clamped to
+the application's minimum and 250,000 µs. Hirsel's per-stream estimator lives
+in `std.playout`. It needs only arrivals and ticks.
+
+`room.sample(peer, nowUs)` uses the same monotonic microsecond clock as
+arrival. In the browser, pass `Math.floor(performance.now() * 1000)`, or use
+the injected `Clock.monotonicUs()` for both. At media time
+`nowUs - offset - delay`, two neighbouring states produce
+`{before, after, fraction}`, where the fraction is elapsed media time divided
+by their separation. At an exact tick, before the first state, or past the
+last state, both fields hold the corresponding endpoint and the fraction is
+zero. An empty timeline yields no sample. The application interpolates the
+returned states.
+
+Enabling playout starts empty. Reconfiguring it clears every timeline.
+A joined peer starts empty and a peer's departure or absent state clears
+its timeline. A new membership image clears each continuing peer as it is
+shown again and forgets absent peers at the snapshot. A new incarnation, full room,
+`Denied`, unsubscribe or session loss clears all timelines on the subscription.
+The configuration survives a new membership on the same subscription.
+
+In Hirsel use `runner.room_client.playout(mut room, rate, min_delay_us, tick)`
+and `runner.room_client.sample(room, peer, now_us)`, with
+`host.mono_ns(clock) / 1000`. In Swift,
+`try await remote.playout(handle, binding, rate: rate, minDelayUs: delay, tick: { $0.tick })`
+attaches to the existing subscription. Call `try await playout.sample(peer, nowUs: now)`
+with `DispatchTime.now().uptimeNanoseconds / 1000`. The embedded Swift
+`Room` exposes `playout(rate:minDelayUs:tick:)` and `sample(_:nowUs:)` directly.
+
 ### L3 reconciliation
 
 Use the `@hirsel/client/signals` adapter to project a pending intent over a

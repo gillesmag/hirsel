@@ -58,7 +58,7 @@ export class Client {
             pacing: this.settings,
             backlog: () => this.socket?.bufferedAmount ?? 0,
             write: frame => this.roomFrame(frame),
-            clock: { set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id) },
+            clock: this.clock,
         }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
             const { effects } = this.reduce({ tag: 'Host', value: { tag: 'Unsubscribe', value: handle } });
             for (const { operation, request } of effects)

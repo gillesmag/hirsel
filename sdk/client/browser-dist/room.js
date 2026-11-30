@@ -1,3 +1,50 @@
+const history = 64;
+const maxDelayUs = 250_000;
+class PeerPlayout {
+    states = [];
+    transits = [];
+    originUs = 0;
+    observe(tick, state, arrivalUs, rate, minDelayUs) {
+        if (this.states.length && tick < this.states[0].tick) {
+            this.states = [];
+            this.transits = [];
+        }
+        const mediaUs = Math.floor(tick * 1_000_000 / rate);
+        const point = { tick, mediaUs, state };
+        const i = this.states.findIndex(s => s.tick >= tick);
+        if (i >= 0) {
+            if (this.states[i].tick === tick)
+                this.states[i] = point;
+            else
+                this.states.splice(i, 0, point);
+        }
+        else {
+            this.states.push(point);
+            this.transits.push(arrivalUs - mediaUs);
+            if (this.transits.length > history)
+                this.transits.shift();
+            const sorted = [...this.transits].sort((a, b) => a - b);
+            const spread = sorted[Math.ceil(sorted.length * 0.95) - 1] - sorted[0];
+            const delay = (Math.floor(spread / 1000) + 1) * 1000;
+            this.originUs = sorted[0] + Math.min(maxDelayUs, Math.max(minDelayUs, delay));
+        }
+        if (this.states.length > history)
+            this.states.shift();
+    }
+    sample(nowUs) {
+        const at = nowUs - this.originUs;
+        let previous = this.states[0];
+        for (const next of this.states) {
+            if (at <= previous.mediaUs)
+                break;
+            if (at < next.mediaUs)
+                return { before: previous.state, after: next.state,
+                    fraction: (at - previous.mediaUs) / (next.mediaUs - previous.mediaUs) };
+            previous = next;
+        }
+        return { before: previous.state, after: previous.state, fraction: 0 };
+    }
+}
 // The 16 incarnation bytes, in order, from the two little-endian words that carry them.
 export function incarnationHex([low, high]) {
     let hex = '';
@@ -16,6 +63,8 @@ export class RoomMember {
     incarnation;
     revision;
     peers = new Map();
+    options;
+    tracks = new Map();
     // Peers a new membership's image has not yet shown; absent at its snapshot means left.
     unconfirmed;
     // The newest set() value, and whether this membership has not been sent it.
@@ -30,8 +79,17 @@ export class RoomMember {
     }
     // Throws when a state or message does not decode; nothing is applied then.
     decode(part) {
-        return [part.states.map(([peer, raw]) => [peer, raw.tag === 'Some' ? this.codec.state.decode(raw.value) : undefined]),
-            part.msgs.map(([from, direct, raw]) => [from, this.codec.message.decode(raw), direct])];
+        const states = part.states.map(([peer, raw]) => {
+            const state = raw.tag === 'Some' ? this.codec.state.decode(raw.value) : undefined;
+            if (!this.options || state === undefined)
+                return [peer, state, undefined];
+            const tick = Number(this.options.tick(state));
+            if (!Number.isInteger(tick) || tick < 0 || tick > 0xffff_ffff) {
+                throw new RangeError('room playout tick must be a u32');
+            }
+            return [peer, state, tick];
+        });
+        return [states, part.msgs.map(([from, direct, raw]) => [from, this.codec.message.decode(raw), direct])];
     }
     // Joined, then states, then messages, then left (one Part, in order). A Part from
     // another incarnation replaces the roster. A `Complete` Part on the same incarnation
@@ -64,8 +122,13 @@ export class RoomMember {
                 this.revision = undefined;
             }
         }
+        if (renewed || full)
+            this.tracks.clear();
+        const arrivalUs = this.options && states.length
+            ? (this.link.clock.monotonicUs?.() ?? Math.floor(performance.now() * 1000)) : 0;
         for (const [peer, caller] of part.joined) {
             // A continued peer is shown again with its current state, so the old one is dropped.
+            this.tracks.delete(peer);
             const known = this.peers.get(peer);
             this.unconfirmed?.delete(peer);
             this.peers.set(peer, { caller, state: undefined });
@@ -74,12 +137,19 @@ export class RoomMember {
             else if (known.state !== undefined)
                 set.add(peer);
         }
-        for (const [peer, state] of states) {
+        for (const [peer, state, tick] of states) {
             const known = this.peers.get(peer);
-            if (known) {
-                this.peers.set(peer, { caller: known.caller, state });
-                set.add(peer);
+            if (!known)
+                continue;
+            this.peers.set(peer, { caller: known.caller, state });
+            set.add(peer);
+            if (!this.options || tick === undefined) {
+                this.tracks.delete(peer);
+                continue;
             }
+            const track = this.tracks.get(peer) ?? new PeerPlayout();
+            track.observe(tick, state, arrivalUs, this.options.rate, this.options.minDelayUs);
+            this.tracks.set(peer, track);
         }
         if (part.gap > 0 && this.sub.active)
             this.handlers.onGap?.(part.gap);
@@ -102,6 +172,9 @@ export class RoomMember {
             this.unconfirmed = undefined;
             this.revision = part.revision;
         }
+        for (const peer of left)
+            if (!this.peers.has(peer))
+                this.tracks.delete(peer);
         if (full) {
             this.full = true;
             this.self = undefined;
@@ -137,7 +210,17 @@ export class RoomMember {
         if (seatBefore !== undefined && handler)
             return () => handler.call(this.handlers, undefined, seatBefore);
     }
+    playout(options) {
+        const { rate, minDelayUs } = options;
+        if (!Number.isInteger(rate) || rate < 1 || rate > 1_000_000 ||
+            !Number.isInteger(minDelayUs) || minDelayUs < 0 || minDelayUs > maxDelayUs) {
+            throw new RangeError('room playout requires 1..1000000 ticks/s and 0..250000 us minimum delay');
+        }
+        this.options = { ...options };
+        this.tracks.clear();
+    }
     drop() {
+        this.tracks.clear();
         if (this.timer !== undefined) {
             this.link.clock.clear(this.timer);
             this.timer = undefined;
@@ -184,6 +267,8 @@ export class RoomMember {
             full: { get: () => member.full },
             incarnation: { get: () => member.incarnation },
             revision: { get: () => member.revision },
+            playout: { value: (options) => member.playout(options) },
+            sample: { value: (peer, nowUs) => member.tracks.get(peer)?.sample(nowUs) },
             peers: { value: () => member.peers },
             set: { value: (state) => member.set(state) },
             send: { value: (message, to) => member.send(message, to) },

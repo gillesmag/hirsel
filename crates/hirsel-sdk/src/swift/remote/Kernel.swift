@@ -26,6 +26,7 @@ private struct Subscription: Sendable {
     var established = false
     var denied = false
     var roster: Roster?
+    var playback: RoomPlayback?
 }
 
 struct Roster: Sendable {
@@ -122,6 +123,20 @@ public struct ClientState: Sendable {
         subscriptions.first { $0.handle == handle }?.roster
     }
 
+    package mutating func playout(_ handle: UInt32, want: Want, rate: UInt32, minDelayUs: UInt32,
+                                  id: UUID, tick: @escaping @Sendable (Data) throws -> UInt32) throws {
+        guard let index = subscriptions.firstIndex(where: { $0.handle == handle }),
+              place.entries[subscriptions[index].entry].want == want,
+              place.entries[subscriptions[index].entry].kind == .room else { throw HirselCodecError.invalidTag }
+        subscriptions[index].playback = try RoomPlayback(rate: rate, minDelayUs: minDelayUs, id: id, tick: tick)
+    }
+
+    package func roomSample(_ handle: UInt32, id: UUID, peer: UInt32, nowUs: UInt64) -> RoomSample<Data>? {
+        guard let playback = subscriptions.first(where: { $0.handle == handle })?.playback,
+              playback.id == id else { return nil }
+        return playback.sample(peer, at: nowUs)
+    }
+
     public var pending: [PendingIntent] {
         intents.map { intent in
             let phase: IntentPhase
@@ -138,6 +153,10 @@ public struct ClientState: Sendable {
     }
 
     public static func step(_ prior: Self, _ input: StepInput) -> (Self, StepOutput) {
+        step(prior, input, arrivalUs: 0)
+    }
+
+    package static func step(_ prior: Self, _ input: StepInput, arrivalUs: UInt64) -> (Self, StepOutput) {
         var state = prior
         var effects: [StepEffect] = []
         var pull: PullResult?
@@ -149,7 +168,7 @@ public struct ClientState: Sendable {
             case let .completed(operation, completion):
                 try state.complete(operation, completion, &effects)
             case let .received(attempt, frame):
-                if attempt == state.attempt { try state.receive(frame, &effects) }
+                if attempt == state.attempt { try state.receive(frame, arrivalUs, &effects) }
             case let .lost(attempt, code):
                 if attempt == state.attempt { try state.lost(code, &effects) }
             case .leaseLost:
@@ -294,7 +313,7 @@ public struct ClientState: Sendable {
         }
     }
 
-    private mutating func receive(_ frame: Frame, _ effects: inout [StepEffect]) throws {
+    private mutating func receive(_ frame: Frame, _ arrivalUs: UInt64, _ effects: inout [StepEffect]) throws {
         let bytes = try FrameCodec.encode(frame).count
         guard bytes <= frameLimit else { throw HirselCodecError.invalidTag }
         switch (phase, frame) {
@@ -352,7 +371,10 @@ public struct ClientState: Sendable {
             for (index, grant) in roomGrants {
                 // runner.Grant's Denied variant has the little-endian u32 tag 0.
                 let denied = grant == Data(repeating: 0, count: 4)
-                if denied && !subscriptions[index].denied { subscriptions[index].roster = nil }
+                if denied && !subscriptions[index].denied {
+                    subscriptions[index].roster = nil
+                    subscriptions[index].playback?.tracks.removeAll()
+                }
                 subscriptions[index].denied = denied
             }
             let work = mapped.reduce(fates.count) { count, group in
@@ -378,7 +400,7 @@ public struct ClientState: Sendable {
                             bytes, 0, [], &effects)
             }
         case let (.ready, .live(parts)):
-            let mapped = try parts.compactMap { try apply($0) }
+            let mapped = try parts.compactMap { try apply($0, arrivalUs) }
             if !mapped.isEmpty { try enqueue(.room(mapped), bytes, 0, [], &effects) }
         default:
             throw HirselCodecError.invalidTag
@@ -575,7 +597,7 @@ public struct ClientState: Sendable {
         }
     }
 
-    private mutating func apply(_ part: Part) throws -> Part? {
+    private mutating func apply(_ part: Part, _ arrivalUs: UInt64) throws -> Part? {
         guard let index = try subscription(part.sub) else { return nil }
         let sub = subscriptions[index]
         let entry = place.entries[sub.entry]
@@ -599,22 +621,42 @@ public struct ClientState: Sendable {
             else { throw HirselCodecError.invalidTag }
             roster = current
         }
+        if let old = sub.roster, old.hi != part.incarnation.item0 || old.lo != part.incarnation.item1 {
+            subscriptions[index].playback?.tracks.removeAll()
+        }
+        if roster == nil { subscriptions[index].playback?.tracks.removeAll() }
         if var current = roster {
             for peer in part.joined {
+                subscriptions[index].playback?.tracks.removeValue(forKey: peer.item0)
                 guard peer.item1.subject.count <= 64, current.members.insert(peer.item0).inserted
                 else { throw HirselCodecError.invalidTag }
             }
             for state in part.states {
                 guard current.members.contains(state.item0) else { throw HirselCodecError.invalidTag }
-                if let data = state.item1 { try validateState(data) }
+                if let data = state.item1 {
+                    try validateState(data)
+                    if let tick = try subscriptions[index].playback?.tick(data) {
+                        subscriptions[index].playback?.observe(state.item0, tick: tick, state: data, arrivalUs: arrivalUs)
+                    }
+                } else {
+                    subscriptions[index].playback?.tracks.removeValue(forKey: state.item0)
+                }
             }
             for msg in part.msgs { try validateMessage(msg.item2) }
             for peer in part.left {
+                subscriptions[index].playback?.tracks.removeValue(forKey: peer)
                 current.members.remove(peer)
                 if current.seat == peer { current.seat = nil }
             }
             current.revision = part.revision
-            if part.snapshot { current.snapshotRevision = part.revision }
+            if part.snapshot {
+                current.snapshotRevision = part.revision
+                if let ids = subscriptions[index].playback?.tracks.keys {
+                    for peer in ids where !current.members.contains(peer) {
+                        subscriptions[index].playback?.tracks.removeValue(forKey: peer)
+                    }
+                }
+            }
             roster = current
         }
         subscriptions[index].roster = roster
@@ -633,6 +675,7 @@ public struct ClientState: Sendable {
             subscriptions[index].established = false
             subscriptions[index].denied = false
             subscriptions[index].roster = nil
+            subscriptions[index].playback?.tracks.removeAll()
         }
         return affected
     }

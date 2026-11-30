@@ -18,7 +18,7 @@ import {subscribeHttp} from './http-subscribe.js';
 import type {DecodePayload} from './event.js';
 import {PublicationDriver, intentBytes} from './publication-driver.js';
 export type {DecodePayload, EventGap, Occurrence} from './event.js';
-export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec} from './room.js';
+export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
 import {canReconnect, credential, current, laneOwed, ownsHttp, stableMs, type Event, type Phase} from './state.js';
 import {Frame as protocolFrame, initialState, pendingIntents, step, type KernelEvent, type KernelState, type SessionAction} from './kernel.js';
@@ -76,7 +76,7 @@ export class Client implements EventTransport {
       pacing: this.settings,
       backlog: () => this.socket?.bufferedAmount ?? 0,
       write: frame => this.roomFrame(frame),
-      clock: {set: (fn, ms) => this.clock.set(fn, ms), clear: id => this.clock.clear(id)},
+      clock: this.clock,
     }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
       const {effects} = this.reduce({tag: 'Host', value: {tag: 'Unsubscribe', value: handle}});
       for (const {operation, request} of effects) if (request.tag === 'Send') {

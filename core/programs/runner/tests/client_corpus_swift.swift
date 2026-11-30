@@ -150,8 +150,8 @@ struct Peer {
         state = ClientState(place: place, nonce: 3799)
     }
 
-    mutating func input(_ value: StepInput) throws -> PullResult? {
-        let (next, output) = ClientState.step(state, value)
+    mutating func input(_ value: StepInput, arrivalUs: UInt64 = 0) throws -> PullResult? {
+        let (next, output) = ClientState.step(state, value, arrivalUs: arrivalUs)
         state = next
         if let refusal = output.refusal { throw LawFailure("command refused \(refusal)") }
         for effect in output.effects {
@@ -321,11 +321,44 @@ struct Peer {
     }
 }
 
-func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
+func roomPlace() -> (Want, PlaceConfiguration) {
     let want = Want(identity: Data([1]), args_fp: 1, result_fp: 2, recovery: nil)
     let entry = EntryValidation(want: want, arguments: { _ in }, result: { _ in }, slots: [], kind: .room,
                                 state: { _ in }, message: { _ in })
-    let place = PlaceConfiguration(digest: digest, target: "corpus", allowance: 1_048_576, entries: [entry])
+    return (want, PlaceConfiguration(digest: digest, target: "corpus", allowance: 1_048_576, entries: [entry]))
+}
+
+func roomPlayout(_ cases: [PlayoutCase]) throws {
+    let (want, place) = roomPlace()
+    for test in cases {
+        var peer = Peer(place: place)
+        try peer.open()
+        let handle: UInt32 = 90
+        let id = UUID()
+        _ = try peer.input(.host(.subscribe(handle, want, Data())))
+        guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        try peer.state.playout(handle, want: want, rate: 1000, minDelayUs: test.minDelayUs, id: id) { UInt32($0[0]) }
+        let initial = RoomGrantCase.Image(seat: 1, peers: [1], revision: 1)
+        _ = try peer.input(.received(peer.attempt, initial.live(wire)))
+        _ = try peer.page()
+        func delta(_ tick: UInt8?, left: [UInt32]) -> Frame {
+            .live([Part(sub: wire, kind: .delta(false), incarnation: .init(item0: 1, item1: 0),
+                        revision: 1, snapshot: true, joined: [], states: tick.map { [.init(item0: 1, item1: Data([$0, 255 - $0]))] } ?? [], msgs: [], left: left, gap: 0, lost: 0)])
+        }
+        try test.replay(arrive: { tick, us in
+            _ = try peer.input(.received(peer.attempt, delta(tick, left: [])), arrivalUs: us)
+            _ = try peer.page()
+        }, sample: { now in
+            peer.state.roomSample(handle, id: id, peer: 1, nowUs: now).map { ($0.before, $0.after, $0.fraction) }
+        }, depart: {
+            _ = try peer.input(.received(peer.attempt, delta(nil, left: [1])))
+            _ = try peer.page()
+        })
+    }
+}
+
+func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
+    let (want, place) = roomPlace()
     for test in cases {
         let name = "\(test.from.rawValue) to \(test.to.rawValue)"
         var peer = Peer(place: place)
@@ -521,6 +554,9 @@ struct ClientCorpus {
         let grantPath = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-room-grants.json")
         try roomGrantTransitions(JSONDecoder().decode([RoomGrantCase].self, from: Data(contentsOf: grantPath)))
         print("PASS room_grant_transitions")
+        let playout = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-playout.json")
+        try roomPlayout(JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: playout)))
+        print("PASS room_playout")
         if args.count > 3 { try await live(URL(string: args[3])!) }
     }
 }

@@ -18,6 +18,16 @@ export interface RoomPeer<S> {
     readonly caller: Caller;
     readonly state: S | undefined;
 }
+export interface RoomPlayout<S> {
+    tick(state: S): number | bigint;
+    rate: number;
+    minDelayUs: number;
+}
+export interface RoomSample<S> {
+    readonly before: S;
+    readonly after: S;
+    readonly fraction: number;
+}
 export interface RoomPeersChange {
     readonly incarnation: string;
     readonly revision: bigint | undefined;
@@ -41,6 +51,8 @@ export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<nu
     readonly full: boolean;
     readonly incarnation: string | undefined;
     readonly revision: bigint | undefined;
+    playout(options: RoomPlayout<S>): void;
+    sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined;
     peers(): ReadonlyMap<PeerId, RoomPeer<S>>;
     set(state: S | undefined): void;
     send(message: M, to?: PeerId): void;
@@ -51,9 +63,9 @@ export interface LiveLink {
     backlog(): number;
     pacing: RoomPacing;
     write(frame: Frame): void;
-    clock: Pick<Clock, 'set' | 'clear'>;
+    clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'>;
 }
-export type Decoded = [states: [number, unknown][], msgs: [number, unknown, boolean][]];
+export type Decoded = [states: [number, unknown, number | undefined][], msgs: [number, unknown, boolean][]];
 export declare function incarnationHex([low, high]: [bigint, bigint]): string;
 export interface RoomPacing {
     readonly checkMs: number;
@@ -69,6 +81,8 @@ export declare class RoomMember {
     incarnation?: string;
     revision?: bigint;
     readonly peers: Map<number, RoomPeer<unknown>>;
+    private options?;
+    private readonly tracks;
     private unconfirmed?;
     private stored?;
     private owed;
@@ -82,6 +96,7 @@ export declare class RoomMember {
     apply(part: Part, [states, msgs]: Decoded): void;
     end(): void;
     clearMembership(): (() => void) | undefined;
+    playout(options: RoomPlayout<unknown>): void;
     drop(): void;
     flush(): void;
     set(state: unknown): void;

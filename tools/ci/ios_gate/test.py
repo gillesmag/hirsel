@@ -110,6 +110,9 @@ def main():
                      "Workers.c", "Memory.h", "TLSTests.swift"):
             shutil.copyfile(HERE / name, work / name)
         (work / "SimGate").symlink_to((args.artifacts / "SimGate").resolve(), target_is_directory=True)
+        corpus = HERE.parents[2] / "core/programs/runner/tests"
+        for name in ("client_room_playout.swift", "client-room-playout.json"):
+            shutil.copyfile(corpus / name, work / name)
         write_symbols(work)
         resources = work / "TLS"
         resources.mkdir()

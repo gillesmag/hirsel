@@ -245,7 +245,7 @@ public struct Session: @unchecked Sendable {
     ) throws -> Room<State, Message> {
         let id = try state.nextID()
         let (events, sink) = try stream(RoomEvent.self, buffer: changesBuffer, id: id, end: { hirsel_embed_v1_room_leave(handle, id) })
-        try state.insert(.room(sink), at: id)
+        try state.insert(.room(sink, EmbedRoomPlayback()), at: id)
         let status = withBytes(args) { hirsel_embed_v1_room_join(handle, id, want, $0) }
         if status != HIRSEL_OK {
             _ = state.remove(id)
@@ -270,6 +270,16 @@ public struct Room<State: Equatable & Sendable, Message: Equatable & Sendable>: 
     fileprivate let state: HirselCodec<State>
     fileprivate let message: HirselCodec<Message>
 
+    public func playout(rate: UInt32, minDelayUs: UInt32, tick: @escaping @Sendable (State) -> UInt32) throws {
+        guard let observer = session.state.roomPlayback(id) else { throw EmbedError.status(HIRSEL_NOT_LIVE.rawValue) }
+        try observer.configure(rate: rate, minDelayUs: minDelayUs) { [state] in tick(try state.decode($0)) }
+    }
+
+    public func sample(_ peer: UInt64, nowUs: UInt64) throws -> RoomSample<State>? {
+        guard let raw = session.state.roomPlayback(id)?.sample(peer, nowUs: nowUs) else { return nil }
+        return try RoomSample(before: state.decode(raw.before), after: state.decode(raw.after), fraction: raw.fraction)
+    }
+
     public func set(_ value: State?) throws {
         let bytes = try value.map(state.encode) ?? Data()
         try checkStatus(withBytes(bytes) {
@@ -286,7 +296,7 @@ public struct Room<State: Equatable & Sendable, Message: Equatable & Sendable>: 
     public func leave() throws {
         let status = hirsel_embed_v1_room_leave(session.handle, id)
         if status != HIRSEL_NOT_LIVE { try checkStatus(status) }
-        if case .room(let sink) = session.state.remove(id) { sink.finish() }
+        if case .room(let sink, _) = session.state.remove(id) { sink.finish() }
     }
 }
 
@@ -323,13 +333,13 @@ struct StreamSink<Element: Sendable>: Sendable {
 private enum Observer: Sendable {
     case call(CallBox)
     case subscription(StreamSink<Change>)
-    case room(StreamSink<RoomEvent>)
+    case room(StreamSink<RoomEvent>, EmbedRoomPlayback)
 
     func finish(throwing error: Error) {
         switch self {
         case .call(let call): call.resolve(.failure(error))
         case .subscription(let sink): sink.finish(throwing: error)
-        case .room(let sink): sink.finish(throwing: error)
+        case .room(let sink, _): sink.finish(throwing: error)
         }
     }
 }
@@ -382,10 +392,17 @@ private final class SessionState: @unchecked Sendable {
         } catch { sink.finish(throwing: error) }
     }
 
+    func roomPlayback(_ id: UInt64) -> EmbedRoomPlayback? {
+        guard case .room(_, let playback) = get(id) else { return nil }
+        return playback
+    }
+
     func roomEvent(_ id: UInt64, _ bytes: hirsel_bytes) {
-        guard case .room(let sink) = get(id) else { return }
+        guard case .room(let sink, let playback) = get(id) else { return }
         do {
+            let arrivalUs = DispatchTime.now().uptimeNanoseconds / 1000
             let event = try RoomEventCodec.decode(copyBytes(bytes))
+            try playback.apply(event, arrivalUs: arrivalUs)
             if case .ended(let end) = event {
                 _ = remove(id)
                 sink.yield(event)

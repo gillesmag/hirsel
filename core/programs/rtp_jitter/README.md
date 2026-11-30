@@ -11,7 +11,7 @@ Modules:
 - `jitter`: the reorder buffer and frame events (§§2-4).
 - `depack`: per-codec assembly (§3).
 - `sync`: the RTP-to-wall-clock mapper (§5).
-- `playout`: the audio playout target (§6).
+The audio playout target uses `std.playout` (§6).
 
 Nothing in the package reads a clock or a socket. The caller passes arrival times in
 microseconds and collects events.
@@ -188,11 +188,11 @@ Audio and video of one sender share the NTP clock. Equal `wall_ns` values mean t
 capture instant, which is lip sync (RFC 3550 §6.4.1). A consumer that writes a container
 picks one stream's mapping as its timeline and places the other by `wall_ns`.
 
-## 6. Audio playout target (`playout`)
+## 6. Audio playout target (`std.playout`)
 
-`playout.new(rate, history, min_us, max_us)` creates the delay manager.
-`playout.observe(mut p, ts, arrival_us)` records one packet with its extended RTP timestamp.
-`playout.target_us(p)` gives the playout delay to aim for. It works like NetEQ's delay
+`std.playout.new(rate, history, min_us, max_us)` creates the delay manager.
+`std.playout.observe(mut p, ts, arrival_us)` records one packet with its extended RTP timestamp.
+`std.playout.target_us(p)` gives the playout delay to aim for. It works like NetEQ's delay
 manager, simplified to a fixed window:
 
 - A packet's transit is `arrival_us - ts * 10^6 / rate`. The last `history` transits are

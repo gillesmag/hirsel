@@ -1,0 +1,137 @@
+pub type Sample[S] {
+    before: S,
+    after: S,
+    fraction: f64,
+}
+
+type Timed[S] {
+    tick: u32,
+    media_us: i64,
+    state: S,
+}
+
+type Track[S] {
+    states: List[Timed[S]],
+    estimator: std.playout.Playout,
+    origin_us: i64,
+}
+
+type Playback[S] {
+    rate: u64,
+    min_delay_us: u64,
+    tick: fn(S) -> u32,
+    tracks: Map[u32, Track[S]],
+}
+
+const HISTORY: u64 = 64u64
+
+const MAX_DELAY_US: u64 = 250000u64
+
+fn playback[S](rate: u64, min_delay_us: u64, tick: fn(S) -> u32) -> Playback[S] {
+    if rate == 0 || rate > 1000000 || min_delay_us > MAX_DELAY_US {
+        fail("room playout needs 1..1000000 ticks/s and 0..250000 us minimum delay")
+    }
+    Playback(rate: rate, min_delay_us: min_delay_us, tick: tick, tracks: map.new())
+}
+
+pub fn playout[S, M](mut room: Membership[S, M], rate: u64, min_delay_us: u64, tick: fn(S) -> u32) {
+    room.playback = Some(playback(rate, min_delay_us, tick))
+}
+
+fn clear_playback[S](mut active: Option[Playback[S]]) {
+    if let Some(mut p) = active {
+        p.tracks = map.new()
+    }
+}
+
+fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u64) {
+    let select = p.tick
+    let tick = select(state)
+    let wide: u64 = int.widen(tick)
+    let media_us: i64 = int.narrow(wide * 1000000u64 / p.rate)
+    let mut track = match map.remove(mut p.tracks, peer) {
+        Some(take old) if tick >= old.states[0].tick => take old,
+        _ => Track(states: list.new(), estimator: std.playout.new(p.rate, HISTORY, p.min_delay_us,
+            MAX_DELAY_US), origin_us: 0),
+    }
+    let point: Timed[S] = Timed(tick: tick, media_us: media_us, state: clone(state))
+    if let Some(i) = list.position(track.states, scoped fn(s: Timed[S]) -> bool {
+        s.tick >= tick
+    }) {
+        if track.states[i].tick == tick {
+            track.states[i] = take point
+        } else {
+            list.insert(mut track.states, i, take point)
+        }
+    } else {
+        list.push(mut track.states, take point)
+        std.playout.observe(mut track.estimator, int.widen(tick), arrival_us)
+        let delay = std.playout.target_us(track.estimator)
+        let held: i64 = int.narrow(delay)
+        track.origin_us = option.unwrap(std.playout.offset_us(track.estimator)) + held
+    }
+    if list.len(track.states) > HISTORY {
+        let _ = list.remove(mut track.states, 0)
+    }
+    map.insert(mut p.tracks, peer, take track)
+}
+
+fn update_playback[S: codec](mut p: Playback[S], r: Roster[S], part: runner.Part, change: Change,
+    states: List[(u32, Option[S])], arrival_us: u64) {
+    if change.renewed {
+        p.tracks = map.new()
+    }
+    for (peer, _) in part.joined {
+        let _ = map.remove(mut p.tracks, peer)
+    }
+    for (peer, value) in states {
+        if let Some(state) = value {
+            if peer_at(r.peers, peer) != None {
+                record_state(mut p, peer, state, arrival_us)
+            }
+        } else {
+            let _ = map.remove(mut p.tracks, peer)
+        }
+    }
+    for peer in change.left {
+        if peer_at(r.peers, peer) == None {
+            let _ = map.remove(mut p.tracks, peer)
+        }
+    }
+}
+
+fn sample_track[S: codec](p: Playback[S], peer: u32, now_us: u64) -> Option[Sample[S]] {
+    let track = map.get(p.tracks, peer)?
+    let last = list.len(track.states) - 1
+    let end: u64 = int.narrow(track.states[last].media_us + track.origin_us)
+    if now_us >= end {
+        return Some(Sample(before: clone(track.states[last].state), after: clone(
+            track.states[last].state), fraction: 0.0))
+    }
+    let now: i64 = int.narrow(now_us)
+    let at = now - track.origin_us
+    let mut previous = 0u64
+    for i in 0u64 .. list.len(track.states) {
+        let lo = track.states[previous].media_us
+        if at <= lo {
+            break
+        }
+        let hi = track.states[i].media_us
+        if at < hi {
+            let elapsed: f64 = float.from_int(at - lo)
+            let span: f64 = float.from_int(hi - lo)
+            return Some(Sample(before: clone(track.states[previous].state), after: clone(
+                track.states[i].state), fraction: elapsed / span))
+        }
+        previous = i
+    }
+    Some(Sample(before: clone(track.states[previous].state), after: clone(
+        track.states[previous].state), fraction: 0.0))
+}
+
+pub fn sample[S: codec, M](room: Membership[S, M], peer: u32, now_us: u64) -> Option[Sample[S]] {
+    if let Some(p) = room.playback {
+        return sample_track(p, peer, now_us)
+    }
+    None
+}

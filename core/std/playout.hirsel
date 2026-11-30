@@ -1,4 +1,4 @@
-// README §6: an adaptive audio playout target in the manner of NetEQ's delay
+// An adaptive playout target in the manner of NetEQ's delay
 // manager, reduced to a fixed history. Each packet's transit is its arrival
 // time minus its RTP time; the delays are transits above the history's
 // smallest, counted in 1 ms buckets, and the target is the bucket holding the
@@ -14,7 +14,7 @@ pub type Playout {
 
 pub fn new(rate: u64, history: u64, min_us: u64, max_us: u64) -> Playout {
     if rate == 0 || history == 0 || min_us > max_us {
-        fail("rtp_jitter playout needs a rate, a history and min_us <= max_us")
+        fail("playout needs a rate, a history and min_us <= max_us")
     }
     Playout(rate: rate, history: history, min_us: min_us, max_us: max_us, transits: list.new(),
         next: 0)
@@ -34,10 +34,10 @@ pub fn observe(mut p: Playout, ts: i64, arrival_us: u64) {
     p.next = (p.next + 1) % p.history
 }
 
-pub fn target_us(p: Playout) -> u64 {
-    let n = list.len(p.transits)
-    if n == 0 {
-        return p.min_us
+/// Smallest observed transit in microseconds, or None before the first arrival.
+pub fn offset_us(p: Playout) -> Option[i64] {
+    if list.len(p.transits) == 0 {
+        return None
     }
     let mut least = p.transits[0]
     for t in p.transits {
@@ -45,6 +45,14 @@ pub fn target_us(p: Playout) -> u64 {
             least = t
         }
     }
+    Some(least)
+}
+
+pub fn target_us(p: Playout) -> u64 {
+    let Some(least) = offset_us(p) else {
+        return p.min_us
+    }
+    let n = list.len(p.transits)
     let top = p.max_us / 1000
     let mut counts: List[u64] = list.new()
     list.fill(mut counts, top + 1, 0)

@@ -9,6 +9,7 @@ export interface Socket {
   send(data: Uint8Array): void; close(code?: number, reason?: string): void;
 }
 export interface Clock {
+  monotonicUs?(): number;
   now(): number; random(): number;
   set(fn: () => void, ms: number): unknown; clear(id: unknown): void;
 }

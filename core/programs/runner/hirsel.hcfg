@@ -102,6 +102,7 @@ pkg_v1.Package(
         ("client-socket.hirsel", "wire_client"),
         ("wire_client.hirsel", "wire_client"),
         ("room_client.hirsel", "room_client"),
+        ("room_playout.hirsel", "room_client"),
         ("grant_mint_model.hirsel", "grant_mint_model"),
     ],
     dependencies: [

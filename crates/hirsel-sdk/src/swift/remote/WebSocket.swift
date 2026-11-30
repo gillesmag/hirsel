@@ -37,6 +37,18 @@ private func closeCode(_ socket: URLSessionWebSocketTask) -> UInt32 {
     return code == 0 ? 1006 : UInt32(code)
 }
 
+public struct RoomPlayout<State: WireValue>: Sendable {
+    fileprivate let remote: RemoteSession
+    fileprivate let handle: UInt32
+    fileprivate let id: UUID
+    fileprivate let codec: HirselCodec<State>
+
+    public func sample(_ peer: UInt32, nowUs: UInt64) async throws -> RoomSample<State>? {
+        guard let raw = await remote.roomSample(handle, id: id, peer: peer, nowUs: nowUs) else { return nil }
+        return try RoomSample(before: codec.decode(raw.before), after: codec.decode(raw.after), fraction: raw.fraction)
+    }
+}
+
 public actor RemoteSession {
     private let url: URL
     private let credential: @Sendable () async throws -> Data?
@@ -68,6 +80,20 @@ public actor RemoteSession {
     public func submit(_ command: HostCommand) throws {
         let output = apply(.host(command))
         if let refusal = output.refusal { throw SessionError.refused(refusal) }
+    }
+
+    public func playout<A, V, S, M>(_ handle: UInt32, _ binding: RoomBinding<A, V, S, M>,
+                                    rate: UInt32, minDelayUs: UInt32,
+                                    tick: @escaping @Sendable (S) -> UInt32) throws -> RoomPlayout<S> {
+        let id = UUID()
+        try state.playout(handle, want: binding.query.want, rate: rate, minDelayUs: minDelayUs, id: id) {
+            tick(try binding.state.decode($0))
+        }
+        return RoomPlayout(remote: self, handle: handle, id: id, codec: binding.state)
+    }
+
+    fileprivate func roomSample(_ handle: UInt32, id: UUID, peer: UInt32, nowUs: UInt64) -> RoomSample<Data>? {
+        state.roomSample(handle, id: id, peer: peer, nowUs: nowUs)
     }
 
     public func pull(_ budget: Budget) -> PullResult {
@@ -102,8 +128,8 @@ public actor RemoteSession {
     public func close() { _ = apply(.host(.close)) }
 
     @discardableResult
-    private func apply(_ input: StepInput) -> StepOutput {
-        let (next, output) = ClientState.step(state, input)
+    private func apply(_ input: StepInput, arrivalUs: UInt64 = 0) -> StepOutput {
+        let (next, output) = ClientState.step(state, input, arrivalUs: arrivalUs)
         state = next
         for effect in output.effects { perform(effect) }
         readIfReady()
@@ -205,7 +231,7 @@ public actor RemoteSession {
     private func received(_ id: UInt64, _ frame: Frame) {
         guard attempt == id else { return }
         receiver = nil
-        _ = apply(.received(id, frame))
+        _ = apply(.received(id, frame), arrivalUs: DispatchTime.now().uptimeNanoseconds / 1000)
     }
 
     private func lost(_ id: UInt64, _ code: UInt32) {

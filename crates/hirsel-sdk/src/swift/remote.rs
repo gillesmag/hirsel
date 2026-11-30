@@ -67,6 +67,10 @@ pub(crate) fn write(ir: &BindingIr<'_>, frame: &[u8], out: &Path) -> Result<(), 
             include_str!("remote/Bindings.swift"),
         ),
         (
+            "Sources/HirselCore/Playout.swift",
+            include_str!("Playout.swift"),
+        ),
+        (
             "Sources/HirselCore/Kernel.swift",
             include_str!("remote/Kernel.swift"),
         ),

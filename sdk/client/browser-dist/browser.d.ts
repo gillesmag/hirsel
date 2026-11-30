@@ -14,6 +14,7 @@ export interface Socket {
     close(code?: number, reason?: string): void;
 }
 export interface Clock {
+    monotonicUs?(): number;
     now(): number;
     random(): number;
     set(fn: () => void, ms: number): unknown;

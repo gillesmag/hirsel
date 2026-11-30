@@ -1,0 +1,28 @@
+import Foundation
+
+// The remote Swift corpus and the embedded XCTest both replay client-room-playout.json.
+struct PlayoutCase: Decodable {
+    let name: String
+    let arrivals: [[UInt32]]
+    let samples: [[Double]]
+    let minDelayUs: UInt32
+    let leave: Bool
+
+    func replay(arrive: (UInt8, UInt64) throws -> Void,
+                sample: (UInt64) throws -> (Data, Data, Double)?,
+                depart: () throws -> Void) throws {
+        for row in arrivals { try arrive(UInt8(row[0]), UInt64(row[1])) }
+        for row in samples {
+            let before = UInt8(row[1]), after = UInt8(row[2])
+            guard let (a, b, fraction) = try sample(UInt64(row[0])),
+                  a == Data([before, 255 - before]), b == Data([after, 255 - after]),
+                  fraction == row[3] else { throw Mismatch(trace: name) }
+        }
+        if leave {
+            try depart()
+            if try sample(0) != nil { throw Mismatch(trace: name) }
+        }
+    }
+
+    struct Mismatch: Error { let trace: String }
+}

@@ -81,6 +81,7 @@ pub opaque type Membership[S, M] {
     state: std.codec.Codec[S],
     grant: Option[runner.Grant],
     member: Member[S],
+    playback: Option[Playback[S]],
     stored: Option[Latest[wire_client.RoomState]],
     pending: Option[Receiver[()]],
 }
@@ -210,7 +211,15 @@ pub fn apply[S: codec](mut r: Roster[S], part: runner.Part) -> Result[Change, Ro
 pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]]) -> Result[(),
     RoomError] {
+    let mut inactive: Option[Playback[S]] = None
+    timed_part(mut m, state, message, part, mut into, mut inactive, 0u64)
+}
+
+fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
+    message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]],
+    mut active: Option[Playback[S]], arrival_us: u64) -> Result[(), RoomError] {
     if part.kind == Delta(true) {
+        clear_playback(mut active)
         m.full = true
         m.you = None
         list.push(mut into, Full)
@@ -222,7 +231,10 @@ pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S]
         let value = std.codec.decode(message, raw) ?=> |e| Decode(e)
         list.push(mut messages, Message(from, direct, take value))
     }
-    let _ = apply_decoded(mut m.roster, part, states)?
+    let change = apply_decoded(mut m.roster, part, states)?
+    if let Some(mut p) = active {
+        update_playback(mut p, m.roster, part, change, states, arrival_us)
+    }
     if let Complete(you) = part.kind {
         m.you = you
         m.full = false
@@ -289,7 +301,8 @@ pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M
     let auth = credential.session(d.tasks, d.budget, replace(mut d.credential,
         Anonymous)) ?=> Underfunded
     Ok(Membership(conn: None, dial: take d, auth: take auth, caller: None, message: std.codec.of(),
-        state: std.codec.of(), grant: None, member: new_member(), stored: None, pending: None))
+        state: std.codec.of(), grant: None, member: new_member(), playback: None, stored: None,
+        pending: None))
 }
 
 // A new session starts without a roster. The stored local state survives the reconnect.
@@ -303,6 +316,7 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
         let _ = wire_client.close(take old)
     }
     room.member = new_member()
+    clear_playback(mut room.playback)
     room.grant = None
     room.pending = None
     let conn = connect(room.dial, mut room.auth, expired)?
@@ -394,6 +408,7 @@ fn ended[S, M](mut room: Membership[S, M], mut into: List[RoomIn[S, M]]) waits {
         let _ = wire_client.close(take old)
     }
     room.member = new_member()
+    clear_playback(mut room.playback)
     room.grant = None
     list.push(mut into, Lost)
 }
@@ -455,6 +470,7 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
                     list.push(mut into, Lost)
                 }
                 room.member = new_member()
+                clear_playback(mut room.playback)
             }
             room.grant = grant
             return Ok(true)
@@ -481,7 +497,13 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
         if part.sub != ROOM_SUB {
             continue
         }
-        if let Error(e) = take_part(mut room.member, room.state, room.message, part, mut into) {
+        let arrival_us = if let Some(_) = room.playback {
+            host.mono_ns(room.dial.clock) / 1000
+        } else {
+            0u64
+        }
+        if let Error(e) = timed_part(mut room.member, room.state, room.message, part, mut into,
+            mut room.playback, arrival_us) {
             ended(mut room, mut into)
             return Error(e)
         }

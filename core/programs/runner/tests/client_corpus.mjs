@@ -66,6 +66,40 @@ async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delt
   }
 }
 
+async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
+  const cases=JSON.parse(await readFile(new URL('./client-room-playout.json',import.meta.url),'utf8'));
+  const roomWant={...want,recovery:{tag:'None'}};
+  const state={decode:raw=>({tick:raw[0], value:raw[1]}),encode:s=>bytes(s.tick,s.value)};
+  for (const test of cases) {
+    let arrivalUs=0;
+    const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
+    h.time.monotonicUs=()=>arrivalUs;
+    await ready(h);
+    const room=h.client.room(roomWant,bytes(),{},{value:raw=>raw},{state,message:state,peers:2,stateMax:2,messageMax:2});
+    room.playout({tick:s=>s.tick,rate:1000,minDelayUs:test.minDelayUs});
+    await settle();
+    const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
+    const emit=async part=>{
+      h.server.emit(h.server.sockets.at(-1),{tag:'Live',value:[{sub,incarnation:[1n,0n],revision:1n,
+        kind:{tag:'Delta',value:false},snapshot:true,joined:[],states:[],msgs:[],left:[],gap:0,lost:0,...part}]});
+      await settle();
+    };
+    await emit({kind:{tag:'Complete',value:{tag:'Some',value:1}},joined:[[1,caller]]});
+    for (const [tick,us] of test.arrivals) {
+      arrivalUs=us;
+      await emit({states:[[1,{tag:'Some',value:state.encode({tick,value:255-tick})}]]});
+    }
+    for (const [now,before,after,fraction] of test.samples) {
+      const sample=room.sample(1,now);
+      assert.deepEqual(sample,{before:{tick:before,value:255-before},after:{tick:after,value:255-after},fraction},test.name);
+    }
+    if (test.leave) {
+      await emit({left:[1]});
+      assert.equal(room.sample(1,arrivalUs),undefined,test.name);
+    }
+  }
+}
+
 export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned}) {
   const queries=new Set();
   for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
@@ -227,7 +261,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
       await down(p,run,observed);
     }
   }
-  const out={corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
+  const out={corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
   for(const test of corpus.cases) {
     if(unsupported[test.name])continue;
     out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };

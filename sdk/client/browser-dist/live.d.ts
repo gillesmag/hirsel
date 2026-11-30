@@ -12,7 +12,7 @@ import { type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
 import { subscribeHttp } from './http-subscribe.js';
 import type { DecodePayload } from './event.js';
 export type { DecodePayload, EventGap, Occurrence } from './event.js';
-export type { LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, ValueCodec } from './room.js';
+export type { LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec } from './room.js';
 export type { Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl } from './image.js';
 import type { PendingIntent } from './protocol/step.js';
 import type { Want } from './protocol/frame.js';

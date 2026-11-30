@@ -90,6 +90,27 @@ final class RuntimeTests: XCTestCase {
         }
     }
 
+    func testRoomPlayoutCorpus() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "client-room-playout", withExtension: "json"))
+        let traces = try JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: url))
+        for test in traces {
+            let buffer = EmbedRoomPlayback()
+            try buffer.configure(rate: 1000, minDelayUs: test.minDelayUs) { UInt32($0[0]) }
+            func peers(joined: [Peer] = [], states: [PeerState] = [], left: [UInt64] = []) -> RoomEvent {
+                .peers(PeersChange(incarnation: Data(repeating: 1, count: 16), revision: 1,
+                                   renewed: !joined.isEmpty, me: 1, joined: joined, states: states, left: left))
+            }
+            try buffer.apply(peers(joined: [Peer(peer: 1, caller: Data(), state: nil)]), arrivalUs: 0)
+            try test.replay(arrive: { tick, us in
+                try buffer.apply(peers(states: [PeerState(peer: 1, state: Data([tick, 255 - tick]))]), arrivalUs: us)
+            }, sample: { now in
+                buffer.sample(1, nowUs: now).map { ($0.before, $0.after, $0.fraction) }
+            }, depart: {
+                try buffer.apply(peers(left: [1]), arrivalUs: 0)
+            })
+        }
+    }
+
     func testRoomSetSendAndLeave() async throws {
         try await withRuntime { runtime in
             let a = try runtime.open(credential: fixtureCredential)

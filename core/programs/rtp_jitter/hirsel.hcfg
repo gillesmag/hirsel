@@ -6,7 +6,6 @@ pkg_v1.Package(
         ("depack.hirsel", "depack"),
         ("jitter.hirsel", "jitter"),
         ("sync.hirsel", "sync"),
-        ("playout.hirsel", "playout"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),

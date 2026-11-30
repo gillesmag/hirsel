@@ -28,6 +28,14 @@ pub fn generate(name: &str, projection: &[u8], slices: &[Slice]) -> Result<Packa
         ),
         (source.join("Codec.swift"), codec),
         (
+            source.join("Playout.swift"),
+            include_str!("Playout.swift").into(),
+        ),
+        (
+            source.join("EmbedRoomPlayback.swift"),
+            include_str!("EmbedRoomPlayback.swift").into(),
+        ),
+        (
             source.join("Entries.swift"),
             format!("import {core}\n{entries}\nlet embedPackage = {name:?}\n"),
         ),
