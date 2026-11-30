@@ -43,12 +43,13 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
         entry_key(row.described.identity, row.args_fp, row.result_fp, None)
     }
     let packed = bound_place(code.describe(event_feed_registration), 1048576u64)
-    if bound_fact(packed, 0u64, 0u64) != 0u64 || list.len(packed.rows) != 1u64 {
+    if bound_fact(packed, 0u64, 0u64) != 0u64 || bound_fact(packed, 0u64, 1u64) != 1u64 {
         return Error("event registration lacks its bound query")
     }
-    let query_row = view packed.rows[0u64]
-    if query_row.kind != 3u64 || query_row.key != key || query_row.adapter == 0u64 || none(
-        query_row.declarations) {
+    let Ok(installed) = view packed.registered else { return Error("refused event registration") }
+    let query_row = view installed.slots[0u64].binding
+    if query_row.kind != 3u64 || query_row.key != key || query_row.adapter == 0u64 || bound_fact(
+        packed, 0u64, 8u64) == 0u64 {
         return Error("event query binding")
     }
     let mut topics = publication_topics(registered, 1048576u64)

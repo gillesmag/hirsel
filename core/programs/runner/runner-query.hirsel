@@ -159,7 +159,7 @@ type QueryEntry[H: send]: send {
     by_caller: bool,
     bindings: Option[List[BoundSlot]],
     ephemeral: Option[RoomEntry],
-    slots: Slots[H],
+    slots: Box[Slots[H]],
     run: own[send] fn(Slots[H], List[BoundSlot], PublisherReads, store.Reader, H, Caller, Bytes,
         store.Snapshot, store.Snapshot, Log[Row], Option[View[List[Cover]]]) -> Queried waits
 }
@@ -228,7 +228,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     let row = packed_row(key, 3u64, descriptor_word(adapter), BoundQuery(body: body, ca: ca, cr: cr,
         select: select, n: n, s: s), n, s)
     insert(mut r, take key, mark, take d, Query(n, s, QueryEntry(by_caller: by_caller,
-        bindings: None, ephemeral: take ephemeral, slots: take registered_slots, run: take go)),
+        bindings: None, ephemeral: take ephemeral, slots: box.new(take registered_slots), run: take go)),
         Some(checked_argument(ca, n, s)), take row)
 }
 
@@ -260,28 +260,6 @@ fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H],
         }
     }
     Ok(())
-}
-
-// Registration may still inspect a prior query while building later entries.
-// Only after the registration returns may its checkout take the selectors.
-fn finish_bound_rows[G: send, H: shareable + inert + send](take entries: List[RegisteredSlot[G,
-    H]]) -> List[BoundRow] {
-    let mut rows: List[BoundRow] = list.with_capacity(list.len(entries))
-    for take registered in entries {
-        let RegisteredSlot(adapter: take adapter, binding: take row, ..) = take registered
-        let mut stored = take row
-        if let Query(_, _, take entry) = take adapter {
-            let mut held: List[Slots[H]] = list.with_capacity(1u64)
-            let QueryEntry(slots: take selectors, ..) = take entry
-            list.push(mut held, take selectors)
-            let at: own[send] fn() -> u64 = fn() -> u64 {
-                capture_word(held[0u64])
-            }
-            stored.declarations = Some(take at)
-        }
-        list.push(mut rows, take stored)
-    }
-    take rows
 }
 
 pub opaque scoped type PackedRead[H] {

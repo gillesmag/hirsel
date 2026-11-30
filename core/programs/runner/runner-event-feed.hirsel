@@ -84,7 +84,7 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
     let row = packed_row(key, 3u64, descriptor_word(adapter), BoundEvent(feed: definition, n: n,
         s: s), n, s)
     insert(mut r, take key, mark, take description, Query(n, s, QueryEntry(by_caller: true,
-        bindings: None, ephemeral: None, slots: take declared, run: take go)), Some(
+        bindings: None, ephemeral: None, slots: box.new(take declared), run: take go)), Some(
         checked_argument(ca, n, s)), take row)
 }
 

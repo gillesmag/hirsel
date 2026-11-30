@@ -89,15 +89,13 @@ type BoundRow: send {
     room: u64,
     steps: u64,
     capture: own[send] fn() -> u64,
-    declarations: Option[own[send] fn() -> u64],
 }
 
 // What a packed Place's activation returns: its rows in registration order, or the code of
 // the refusal registration met. The three words are the descriptors of the functions the
 // host reads and releases it through; the host holds it as storage and never reads a field.
-pub type BoundTable: send {
-    rows: List[BoundRow],
-    refused: u64,
+pub opaque type BoundTable[G: send, H: shareable + inert + send]: send {
+    registered: Result[Registry[G, H], u64],
     fact: u64,
     key: u64,
     release: u64,
@@ -126,8 +124,7 @@ fn packed_row[C: inert + send](key: Bytes, kind: u64, adapter: u64, take capture
     let at: own[send] fn() -> u64 = fn() -> u64 {
         capture_word(held[0u64])
     }
-    BoundRow(key: clone(key), kind: kind, adapter: adapter, room: n, steps: s, capture: take at,
-        declarations: None)
+    BoundRow(key: clone(key), kind: kind, adapter: adapter, room: n, steps: s, capture: take at)
 }
 
 fn refusal_code(e: RegisterError) -> u64 {
@@ -145,21 +142,18 @@ fn refusal_code(e: RegisterError) -> u64 {
 // A packed Place's activation: `place` registered once under `bytes n_place`, each
 // registration kept as a row. The table outlives the call and owns every capture.
 fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], n_place: u64) -> BoundTable {
+    Result[(), RegisterError]], n_place: u64) -> BoundTable[G, H] {
     let go = code.callable(place)
-    let ran = isolate(scoped fn() -> Result[Result[List[BoundRow], RegisterError], Capacity] {
+    let ran = isolate(scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
         bound bytes n_place {
             let mut r: Registry[G, H] = registry()
             match go(mut r) {
-                Ok(()) => {
-                    let Registry(slots: take checked_entries, ..) = take r
-                    Ok(finish_bound_rows(take checked_entries))
-                },
+                Ok(()) => Ok(take r),
                 Error(take e) => Error(take e),
             }
         }
     })
-    let made: Result[List[BoundRow], RegisterError] = match take ran {
+    let made: Result[Registry[G, H], RegisterError] = match take ran {
         Ok(Ok(Ok(take x))) => take x,
         Ok(Ok(Error(c))) => Error(Full(c)),
         Ok(Error(causes)) => {
@@ -177,31 +171,36 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
         },
         Error(c) => Error(Full(c)),
     }
-    let fact: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_fact)
-    let key: StaticFn[fn(BoundTable, u64, u64) -> u64] = bound_adapter(bound_key)
-    let release: StaticFn[fn(take BoundTable)] = bound_adapter(bound_release)
-    let (take rows, refused): (List[BoundRow], u64) = match take made {
-        Ok(take rows) => (take rows, 0u64),
-        Error(e) => (list.new(), refusal_code(e)),
+    let fact: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_fact)
+    let key: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_key)
+    let release: StaticFn[fn(take BoundTable[G, H])] = bound_adapter(bound_release)
+    let registered: Result[Registry[G, H], u64] = match take made {
+        Ok(take r) => Ok(take r),
+        Error(e) => Error(refusal_code(e)),
     }
-    BoundTable(rows: take rows, refused: refused, fact: descriptor_word(fact), key: descriptor_word(
+    BoundTable(registered: take registered, fact: descriptor_word(fact), key: descriptor_word(
         key), release: descriptor_word(release))
 }
 
 // Field 0 is the refusal code and 1 the row count. For a row: 2 its kind, 3 its adapter's
 // descriptor address, 4 its capture's address, 5 its byte bound, 6 its step bound and 7 its
 // key's length. Field 8 lends the query's slot declarations.
-fn bound_fact(t: BoundTable, row: u64, field: u64) -> u64 {
-    if field == 0u64 {
-        return t.refused
+fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, field: u64) -> u64 {
+    let Ok(registered) = view t.registered else {
+        if let Error(code) = t.registered {
+            if field == 0u64 { return code }
+        }
+        if field == 1u64 { return 0u64 }
+        fail("runner: refused registration has no rows")
     }
+    if field == 0u64 { return 0u64 }
     if field == 1u64 {
-        return list.len(t.rows)
+        return list.len(registered.slots)
     }
-    if row >= list.len(t.rows) || field > 8u64 {
+    if row >= list.len(registered.slots) || field > 8u64 {
         fail("runner: no such binding fact")
     }
-    let r = t.rows[row]
+    let r = view registered.slots[row].binding
     if field == 2u64 {
         r.kind
     } else if field == 3u64 {
@@ -215,19 +214,25 @@ fn bound_fact(t: BoundTable, row: u64, field: u64) -> u64 {
     } else if field == 7u64 {
         list.len(r.key)
     } else {
-        match r.declarations {
-            Some(at) => at(),
-            None => 0u64,
+        match registered.slots[row].adapter {
+            Query(_, _, entry) => declaration_address(entry.slots),
+            _ => 0u64,
         }
     }
 }
 
+// Lend the boxed selectors through the owning checkout.
+fn declaration_address[H: send](selectors: Slots[H]) -> u64 {
+    capture_word(selectors)
+}
+
 // Up to eight bytes of a row's key from `at`, little-endian.
-fn bound_key(t: BoundTable, row: u64, at: u64) -> u64 {
-    if row >= list.len(t.rows) {
+fn bound_key[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, at: u64) -> u64 {
+    let Ok(registered) = view t.registered else { fail("runner: refused registration has no rows") }
+    if row >= list.len(registered.slots) {
         fail("runner: no such binding row")
     }
-    let r = t.rows[row]
+    let r = view registered.slots[row].binding
     let mut packed = 0u64
     let mut i = 0u64
     while i < 8u64 && at + i < list.len(r.key) {
@@ -238,7 +243,7 @@ fn bound_key(t: BoundTable, row: u64, at: u64) -> u64 {
     packed
 }
 
-fn bound_release(take t: BoundTable) {
+fn bound_release[G: send, H: shareable + inert + send](take t: BoundTable[G, H]) {
     let _ = take t
 }
 
