@@ -2632,7 +2632,7 @@ unsafe fn run_root_scheduler(
             unit,
             group,
         )?;
-        let _ = run.turn(context, false);
+        let _ = run.turn::<false>(context);
         run.finish()
     }
 }

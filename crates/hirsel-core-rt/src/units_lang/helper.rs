@@ -123,7 +123,14 @@ impl HelperJob {
             }
         };
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
-        match unsafe { helper.run.turn(&raw mut context, heap.is_some()) } {
+        let turn = unsafe {
+            if heap.is_some() {
+                helper.run.turn::<true>(&raw mut context)
+            } else {
+                helper.run.turn::<false>(&raw mut context)
+            }
+        };
+        match turn {
             tasks::Turn::Parked(deadline) => {
                 unsafe {
                     helper.run.bind_helper_heap(&mut context, None);

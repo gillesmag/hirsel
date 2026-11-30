@@ -168,9 +168,10 @@ impl RootRun {
     /// call with its storage intact.
     /// # Safety
     /// The caller holds this run's sole scheduling turn.
-    pub(crate) unsafe fn turn(&mut self, context: *mut Context, vacate: bool) -> Turn {
+    pub(crate) unsafe fn turn<const VACATE: bool>(&mut self, context: *mut Context) -> Turn {
         let (continuation, stack) = match self.root.take().expect("root turn") {
-            RootPhase::Waiting(waiting) => (waiting, None),
+            RootPhase::Waiting(waiting) if VACATE => (waiting, None),
+            RootPhase::Waiting(_) => unreachable!("resumed a run that cannot vacate"),
             RootPhase::Start(body, stack) => (
                 RootContinuation {
                     running: hirsel_rt_kernel::tasks::running::RunningTask::new(0, POLLS_PER_TURN),
@@ -194,7 +195,7 @@ impl RootRun {
             logical: 0,
             clean: None,
         };
-        let mut worker = self.run.take().expect("claimed run").mount(first, vacate);
+        let mut worker = self.run.take().expect("claimed run").mount(first, VACATE);
         let run = &mut worker;
         let dispatcher = &raw mut *run;
         // SAFETY: these children are off CPU and the Unit owns their descriptors.
@@ -261,9 +262,9 @@ impl RootRun {
                 root.running.arc_hooks = run.arc_hooks(&root);
                 run.ready(pointer);
             }
-            let turn = RunPtr(run).dispatch_serial(pointer, vacate.then_some(&mut self.resume));
+            let turn = RunPtr(run).dispatch_serial(pointer, VACATE.then_some(&mut self.resume));
             self.root = Some(match turn {
-                Turn::Parked(_) => {
+                Turn::Parked(_) if VACATE => {
                     root.running.context = ptr::null_mut();
                     debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
                     RootPhase::Waiting(RootContinuation {
@@ -278,6 +279,7 @@ impl RootRun {
                         code_pins: root.code_pins,
                     })
                 }
+                Turn::Parked(_) => unreachable!("parked a run that cannot vacate"),
                 Turn::Done => {
                     let result = if hirsel_rt_kernel::run_stop::is_ended() {
                         Err(stop::teardown_ended(run, pointer))
@@ -303,7 +305,7 @@ impl RootRun {
                     run.lang = ptr::null_mut();
                 }
             }
-            if matches!(turn, Turn::Parked(_)) {
+            if VACATE && matches!(turn, Turn::Parked(_)) {
                 debug_assert!(run.runnable.is_empty() && run.mounted == 0 && run.warm.is_null());
                 run.tasks.children(|task| (*task).run = ptr::null_mut());
                 self.run = Some(RunState::park(worker));
@@ -474,7 +476,7 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         )
         .unwrap();
         assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
-        assert!(matches!(run.turn(&raw mut context, false), Turn::Done));
+        assert!(matches!(run.turn::<false>(&raw mut context), Turn::Done));
         assert_eq!(context.events, 0, "worker released its descriptor");
         assert_eq!(run.finish(), Ok(0));
         assert_ne!(entered, 0);
