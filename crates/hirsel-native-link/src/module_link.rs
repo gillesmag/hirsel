@@ -332,6 +332,17 @@ pub fn link_members(
     binding: Option<Binding>,
     layout: Option<&mut Layout>,
 ) -> Result<Image, String> {
+    let activation_root = roots
+        .iter()
+        .any(|root| root.role == hirsel_mod::EntryRole::Activation);
+    if let Some(mut image) = layout
+        .as_deref()
+        .and_then(|prior| prior.edit(header, objects, roots))
+    {
+        image.sites = sites;
+        finish_bindings(&mut image, activation_root, binding)?;
+        return Ok(image);
+    }
     let arch = header.target.arch();
     let mut link = Link {
         objects,
@@ -517,7 +528,7 @@ pub fn link_members(
         }
     }
 
-    let next_layout = ranges.map(|ranges| Layout::new(objects, ranges, &text, &data));
+    let mut next_layout = ranges.map(|ranges| Layout::new(objects, ranges, &text, &data));
     let mut text_fixups = Vec::new();
     let mut data_fixups = Vec::new();
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
@@ -741,7 +752,7 @@ pub fn link_members(
         entries: Vec::new(),
         spans: Vec::new(),
         cfi: Vec::new(),
-        sites,
+        sites: Vec::new(),
         names: Vec::new(),
         text,
         data,
@@ -806,7 +817,23 @@ pub fn link_members(
         });
     }
     local_callables(&link, &mut image)?;
-    if activation.is_some() {
+    if let Some(next) = &mut next_layout {
+        next.remember(roots, &image);
+    }
+    image.sites = sites;
+    finish_bindings(&mut image, activation.is_some(), binding)?;
+    if let (Some(layout), Some(next)) = (layout, next_layout) {
+        *layout = next;
+    }
+    Ok(image)
+}
+
+fn finish_bindings(
+    image: &mut Image,
+    activation: bool,
+    binding: Option<Binding>,
+) -> Result<(), String> {
+    if activation {
         let binding = binding.ok_or("an activation has no binding table")?;
         // An adapter the Place's code never names has no descriptor and no row.
         let texts: BTreeMap<ContentHash, u32> = image
@@ -838,10 +865,7 @@ pub fn link_members(
         };
         image.append_bindings(&mut rows, table)?;
     }
-    if let (Some(layout), Some(next)) = (layout, next_layout) {
-        *layout = next;
-    }
-    Ok(image)
+    Ok(())
 }
 
 fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {

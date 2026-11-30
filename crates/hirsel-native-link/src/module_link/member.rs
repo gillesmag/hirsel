@@ -9,6 +9,7 @@ pub struct LinkMember {
     pub(super) sections: BTreeMap<usize, Section>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct Symbol {
     pub(super) name: Box<[u8]>,
     pub(super) global: bool,
@@ -18,6 +19,7 @@ pub(super) struct Symbol {
     pub(super) address: u64,
 }
 
+#[derive(PartialEq)]
 pub(super) struct Function {
     pub(super) address: u64,
     pub(super) size: u64,
@@ -35,6 +37,7 @@ pub(super) struct Section {
     pub(super) displacements: OnceLock<BTreeMap<u64, u8>>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct Reloc {
     pub(super) site: u64,
     pub(super) flags: RelocationFlags,

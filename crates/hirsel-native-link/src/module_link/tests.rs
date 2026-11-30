@@ -559,3 +559,62 @@ fn edited_member_relocates_against_retained_sections() {
         assert_eq!(clean.encode(), actual.encode(), "generation {generation}");
     }
 }
+
+/// Same-size edits retain the relocated layout. A new root or relocation
+/// target still needs symbol resolution even when all section lengths match.
+#[test]
+fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
+    let leaf = |value: u8| {
+        let mut obj = x86();
+        let bytes = [0xb0, value, 0xc3];
+        let text = section(&mut obj, ".text", SectionKind::Text, &bytes, 1);
+        symbol(&mut obj, ENTRY, Some((text, 3)), true);
+        obj.write().unwrap()
+    };
+    let raw = leaf(1);
+    let mut layout = Layout::default();
+    link_members(
+        header(),
+        &[Arc::new(LinkMember::read(&raw).unwrap())],
+        &root(),
+        vec![1],
+        None,
+        Some(&mut layout),
+    )
+    .unwrap();
+    let changed = leaf(2);
+    let members = [Arc::new(LinkMember::read(&changed).unwrap())];
+    let mut h = header();
+    h.coreir = ContentHash([9; 32]);
+    assert!(layout.edit(h, &members, &root()).is_some());
+    let actual = link_members(h, &members, &root(), vec![2], None, Some(&mut layout)).unwrap();
+    let expected = link(h, &[&changed], &root(), vec![2], None).unwrap();
+    assert_eq!(actual.encode(), expected.encode());
+    let mut different = root();
+    different[0].signature = ContentHash([3; 32]);
+    assert!(layout.edit(h, &members, &different).is_none());
+
+    let branch = |addend: i64| {
+        let mut obj = x86();
+        let text = section(&mut obj, ".text", SectionKind::Text, &[0xe9, 0, 0, 0, 0], 1);
+        let target = symbol(&mut obj, ENTRY, Some((text, 5)), true);
+        relocate(&mut obj, text, 1, target, elf::R_X86_64_PC32, addend);
+        obj.write().unwrap()
+    };
+    let original = branch(-4);
+    link_members(
+        h,
+        &[Arc::new(LinkMember::read(&original).unwrap())],
+        &root(),
+        vec![],
+        None,
+        Some(&mut layout),
+    )
+    .unwrap();
+    let replacement = branch(-3);
+    let members = [Arc::new(LinkMember::read(&replacement).unwrap())];
+    assert!(layout.edit(h, &members, &root()).is_none());
+    let actual = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
+    assert_eq!(actual.encode(), expected.encode());
+}
