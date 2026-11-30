@@ -236,7 +236,7 @@ launch instance and its grant ceiling, then calls host `getaddrinfo(AF_UNSPEC,
 SOCK_STREAM)` off its control loop. The operator's NSS order and search list apply,
 including to relative names. The package audit identifies the operation as `host.resolve`.
 
-`hirsel run`, `hirsel dev`, `hirsel test` and the serving launcher provide the channel.
+`hirsel run`, `hirsel dev`, `hirsel test`, `hirsel launcher run IMAGE` and the serving launcher provide the channel.
 A raw executable starts normally. An authorized hostname lookup without a channel
 returns `NeedsHirselLauncher` at the call. Run the program under a Hirsel launcher to
 resolve the name. An STS credential uses the same channel under the bound `Cred`

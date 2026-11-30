@@ -228,6 +228,18 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Tape(request) => {
             conclude(Outcome::Exit(operator_cli::finite::tape_export(request)))
         }
+        Invocation::Simple(request) if request.command.name == "launcher run" => {
+            let path = request.positional.ok_or("launcher run requires IMAGE")?;
+            let path = std::fs::canonicalize(path)?;
+            if !hirsel_core_driver::native_entry::launch_config::is_executable(
+                &std::fs::File::open(&path)?,
+            ) {
+                return Err("launcher run requires a built Hirsel executable".into());
+            }
+            let mut argv = vec![path.into_os_string()];
+            argv.extend(request.arguments.into_iter().map(Into::into));
+            conclude(Outcome::Exit(Launch::execute(&argv, &[])?))
+        }
         Invocation::Simple(request) if request.command.name == "manifest show" => {
             crate::release_manifest::show(Path::new(
                 request

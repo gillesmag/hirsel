@@ -43,6 +43,10 @@ pub(super) fn emit(
     Ok(word)
 }
 
+pub fn is_executable(executable: &std::fs::File) -> bool {
+    place_word(executable).is_some()
+}
+
 pub fn is_place(executable: &std::fs::File) -> bool {
     place_word(executable).is_some_and(|word| word != 0)
 }

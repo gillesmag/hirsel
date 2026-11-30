@@ -2504,6 +2504,7 @@ channel. The launcher supplies Runner's lifecycle stream over that channel. Each
 resolver call receives its answer on a separate stream bound to that call. The
 launcher checks the child's instance and its Net or credential grant before lookup.
 
+`hirsel launcher run IMAGE [-- arguments...]` starts a built Hirsel executable with the resolver ceiling recorded in its launch section.
 `hirsel run`, `hirsel dev` and `hirsel test` also supply the resolver for programs
 with these grants. A raw `./image` starts without it. An authorized hostname lookup
 then returns `NeedsHirselLauncher` at the call. Authorized IP literals still work.

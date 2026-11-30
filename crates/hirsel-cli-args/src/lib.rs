@@ -188,6 +188,8 @@ commands! {
     "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE]]", "Hold the groups' listeners and start their children for the platform host.";
         Launcher(LauncherOption), One: Setting as Repeatable,
             Control, HostState, OperatorListen, PlatformHost, HELP, Admission;
+    "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
+        Simple(NoOption), Tail: HELP;
     "deploy", "deploy [DIR [--source ROOT] | --recipe R] [--create SPEC] [--plan] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Create as Once, Plan as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
     "rollback", "rollback ACTIVATION --group NAME[@INCARNATION] [--context NAME|/FILE] [--plan] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group.";
