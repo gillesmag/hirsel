@@ -208,6 +208,37 @@ fn word_widths_unaligned() -> bool {
         big64 == 0x0d0e0f1011121314
 }
 
+// Signed words are two's complement: -1 : i16 is ff ff, -2 : i32 is fe ff ff ff
+// little-endian, and i64 0x0102030405060708 negated is 0xfefdfcfbfaf9f8f8,
+// fe fd fc fb fa f9 f8 f8 big-endian. Reading those bytes back as the signed type
+// must sign-extend, so a read that zero-extends (-1 : i16 as 65535) or a big-endian swap that keeps the
+// sign bits of a wider register fails here (fe ff big-endian is 0xfeff, -257);
+// the bytes are spelled by hand.
+// expect: run signed_word_widths() = true
+fn signed_word_widths() -> bool {
+    let mut b: Bytes = list.with_capacity(16)
+    list.put_word_le(mut b, (-1 : i16))
+    list.put_word_le(mut b, (-2 : i32))
+    list.put_word_be(mut b, (-0x0102030405060708 : i64))
+    let wanted: Inline[u8, 14] =[0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa,
+        0xf9, 0xf8, 0xf8]
+    if list.len(b) != 14 {
+        return false
+    }
+    for i in 0u64 .. 14 {
+        if b[i] != wanted[i] {
+            return false
+        }
+    }
+    let little16: i16 = list.word_le(b, 0)
+    let little32: i32 = list.word_le(b, 2)
+    let big64: i64 = list.word_be(b, 6)
+    let big16: i16 = list.word_be(b, 2)
+    list.set_word_le(mut b, 0, (-3 : i16))
+    little16 == -1 && little32 == -2 && big64 == -0x0102030405060708 && big16 == -257 && b[0] ==
+        0xfd && b[1] == 0xff
+}
+
 // With one byte left only a one-byte read would fit.
 // expect: run word_widths_truncated() = fail Bounds
 fn word_widths_truncated() -> u16 {

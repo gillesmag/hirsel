@@ -13,14 +13,16 @@ pub fn copy_within[A: plain](mut a: A, src: u64, dst: u64, count: u64) noalloc
 // past the end does nothing. It never fails, admits nothing and takes no step.
 pub fn prefetch[A: plain](a: A, i: u64) noalloc
 
-// Read a u16, u32 or u64 (as fixed by the expected type) from an Inline byte
+// Read a 16-, 32- or 64-bit integer, signed in two's complement (as fixed by the
+// expected type) from an Inline byte
 // array. Invalid ranges fail with Bounds. Alloc: nothing.
 pub fn word_le[A: plain, T: integer](b: A, at: u64) -> T noalloc
 
 // Like word_le, in big-endian byte order.
 pub fn word_be[A: plain, T: integer](b: A, at: u64) -> T noalloc
 
-// Overwrite the u16, u32 or u64 x at byte offset at of an Inline byte array,
+// Overwrite the 16-, 32- or 64-bit integer x (signed: two's complement) at byte
+// offset at of an Inline byte array,
 // little-endian. Invalid ranges fail with Bounds before any write.
 pub fn set_word_le[A: plain, T: integer](mut a: A, at: u64, x: T) noalloc
 

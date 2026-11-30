@@ -21,7 +21,8 @@ pub fn get[T](xs: List[T], i: u64) -> Option[View[T]] in xs noalloc
 
 pub fn slice[T](xs: List[T], lo: u64, hi: u64) -> View[List[T]] in xs noalloc
 
-// Read a little-endian u16, u32 or u64. The expected type fixes the width;
+// Read a little-endian 16-, 32- or 64-bit integer, signed ones in two's complement.
+// The expected type fixes the width and signedness;
 // without one the width is u64. An invalid range, including an overflowing
 // end, fails with Bounds. Alloc: nothing.
 pub fn word_le[T: integer](b: Bytes, at: u64) -> T noalloc
@@ -40,7 +41,8 @@ pub fn put_lanes[T: plain](mut xs: List[T], v: Simd[u8, 16], k: u64)
 // Fails with Bounds unless at + n <= len(xs), before any write.
 pub fn set_lanes[T: plain](mut xs: List[T], at: u64, v: Simd[u8, 16]) noalloc
 
-// Append the little-endian bytes of a u16, u32 or u64 atomically.
+// Append the little-endian bytes of a 16-, 32- or 64-bit integer atomically, a
+// signed one in two's complement: (-2 : i32) appends fe ff ff ff.
 // A refusal leaves the buffer unchanged.
 pub fn put_word_le[T: integer](mut b: Bytes, x: T)
 
@@ -51,7 +53,8 @@ pub fn put_word_be[T: integer](mut b: Bytes, x: T)
 // pass over their common prefix.
 pub fn compare_bytes(a: Bytes, b: Bytes) -> Order noalloc
 
-// Overwrite the u16, u32 or u64 x at byte offset at, little-endian. A range past
+// Overwrite the 16-, 32- or 64-bit integer x (signed: two's complement) at byte
+// offset at, little-endian. A range past
 // len (including an overflowing end) fails with Bounds before any write.
 pub fn set_word_le[T: integer](mut b: Bytes, at: u64, x: T) noalloc
 
