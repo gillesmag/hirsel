@@ -21,7 +21,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-
 #[test]
 fn flow_step_bounds_a_private_cancel_loop_and_preserves_the_owner_request() {
     use crate::flow::{Failure, Halt, Pull, Reference, StageCharge};
@@ -121,6 +120,7 @@ struct Rec {
 const ABORTED: u64 = 0xab07;
 const TIMED_OUT: u64 = 0x7173;
 mod answers;
+pub(crate) mod port_wait;
 use answers::{done, done0, never, pending, ready};
 impl Rec {
     fn new(wait: Answer<Wait>, issue: Answer<Step>, resume: Answer<Step>) -> Self {

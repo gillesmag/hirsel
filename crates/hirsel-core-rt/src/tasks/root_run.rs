@@ -8,7 +8,7 @@ use state::{RunOperations, RunState};
 pub(crate) struct RootRun {
     run: Option<RunState>,
     root: Option<RootPhase>,
-    _registered: hirsel_rt_kernel::readiness::Registered,
+    _registered: Registered,
     homes: RootHomes,
     input_bytes: usize,
     _root_member: Option<Member>,
@@ -37,6 +37,13 @@ struct RootContinuation {
 }
 
 impl RootRun {
+    #[cfg(test)]
+    pub(crate) fn posted_between_turns(
+        &self,
+    ) -> &hirsel_rt_kernel::readiness::posted::PostedReadiness {
+        &self.run.as_ref().unwrap().readies.posted
+    }
+
     /// Make the run and ready its root.
     /// # Safety
     /// As for [`run_root`]. The caller owns the pinned directory, host registry and code through
@@ -198,6 +205,12 @@ impl RootRun {
         let (mut worker, operation_storage) =
             self.run.take().expect("claimed run").mount(first, VACATE);
         let run = &mut worker;
+        if VACATE && self.resume == Resume::Port {
+            // Restore the route before guest entry: a provider may publish its
+            // token inside issue, before the operation has installed its arm.
+            hirsel_rt_kernel::readiness::register(&run.readies);
+            self.resume = Resume::Idle;
+        }
         let dispatcher = &raw mut *run;
         // SAFETY: these children are off CPU and the Unit owns their descriptors.
         run.tasks
@@ -266,6 +279,23 @@ impl RootRun {
             let turn = RunPtr(run).dispatch_serial(pointer, VACATE.then_some(&mut self.resume));
             self.root = Some(match turn {
                 Turn::Parked(_) if VACATE => {
+                    // A sole language waiter with no operation token receives its
+                    // arrival through the Unit port. Its quiet connection still
+                    // counts in the run view. Schedulers with cell or provider
+                    // arms stay registered for quiescence and token delivery.
+                    // Execution stop also wakes the Unit through its directory.
+                    if matches!(turn, Turn::Parked(None))
+                        && root.state == State::Waiting
+                        && run.tasks.first_task() == pointer
+                        && run.parked.is_empty()
+                        && run.net.is_null()
+                        && !run.shared.waits()
+                        && !run.readies.outside()
+                        && run.lang_waits()
+                    {
+                        hirsel_rt_kernel::readiness::unregister(&run.readies);
+                        self.resume = Resume::Port;
+                    }
                     root.running.context = ptr::null_mut();
                     debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
                     RootPhase::Waiting(RootContinuation {
@@ -404,6 +434,8 @@ pub(super) enum Resume {
     Net,
     /// After the park in `Scheduler::idle`.
     Idle,
+    /// The Unit port holds the only wake for this stack-free idle turn.
+    Port,
 }
 
 impl crate::HostPool {

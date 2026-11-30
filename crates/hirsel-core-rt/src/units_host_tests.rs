@@ -77,6 +77,17 @@ fn run_host_pool_case() {
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
     let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    if case == "port-waiter" {
+        let status = launch_planned(
+            plan,
+            pollers,
+            &crate::provider_s0_tests::port_wait::issue_after_port_wait,
+            0,
+        )
+        .unwrap();
+        assert_eq!(status, 0);
+        return;
+    }
     if case == "guest-park-refusal" {
         exercise_guest_park_refusal(plan, pollers);
         return;
@@ -451,6 +462,11 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
 #[test]
 fn stack_budget_exhaustion_stops_only_its_own_place() {
     check_host_case("stack-budget");
+}
+
+#[test]
+fn port_waiter_receives_provider_ready_after_remount() {
+    check_host_case("port-waiter");
 }
 
 #[test]
