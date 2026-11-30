@@ -95,7 +95,7 @@ impl Emitter {
         {
             return None;
         }
-        let (raw, _) = c.instance_row(item, &types).ok()?;
+        let (raw, _) = c.instance_row(item, &types, c.header).ok()?;
         let identity = c.code_identity_recipe(item, raw, &types)?.render(&[])?;
         Some((raw, identity))
     }
@@ -138,7 +138,7 @@ impl Emitter {
         let first = c.new_block(&[Ty::Ptr, Ty::Scalar(Scalar::U64)]);
         c.start(first);
         let incoming = c.block_params(first);
-        let (raw, _) = c.instance_row(item, types).ok()?;
+        let (raw, _) = c.instance_row(item, types, n).ok()?;
         let callable = c.item_descriptor_adapter(raw, item, types, callable_ty, n, false)?;
         let identity = c.code_identity_recipe(item, raw, types)?.render(&[])?;
         let data = c.e.static_bytes(&identity);
@@ -153,7 +153,7 @@ impl Emitter {
             n,
         );
         let word = c.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n)?;
-        let (activator, _) = c.instance_row(helper, &args).ok()?;
+        let (activator, _) = c.instance_row(helper, &args, n).ok()?;
         let result = c.emit_call(
             helper,
             &args,

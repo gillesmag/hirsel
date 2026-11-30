@@ -12,6 +12,8 @@ hirsel_guard::install!();
 
 mod body;
 pub mod codec_decls;
+mod columns_check;
+pub use columns_check::{ColumnsArgument, ColumnsCall, ColumnsChecks, columns_message};
 mod constants;
 mod recursion_decls;
 pub use constants::{ConstData, ConstValue, Constant};

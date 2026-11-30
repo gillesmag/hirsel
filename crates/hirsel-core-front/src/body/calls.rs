@@ -1397,36 +1397,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    pub(super) fn instance_row(
-        &mut self,
-        f: usize,
-        types: &[TyId],
-    ) -> Result<(FuncId, SigId), &'static str> {
-        use std::hash::BuildHasher;
-        if types.is_empty() {
-            return self.e.row(self.p, &mut self.t, f);
-        }
-        let hash = rustc_hash::FxBuildHasher.hash_one((f, types));
-        if let Some(instance) = self.instance_rows.find(hash, |instance| {
-            instance.definition == f && instance.arguments.get(&self.instance_args) == Some(types)
-        }) {
-            return Ok(instance.row);
-        }
-        let row = self.e.instance(self.p, &mut self.t, f, types)?;
-        let arguments = PoolRange::push(&mut self.instance_args, types.iter().copied());
-        self.instance_rows.insert_unique(
-            hash,
-            BodyInstance {
-                definition: f,
-                arguments,
-                hash,
-                row,
-            },
-            |instance| instance.hash,
-        );
-        Ok(row)
-    }
-
     pub(super) fn emit_call(
         &mut self,
         f: usize,
@@ -1485,7 +1455,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(value) = self.core_value(f, types, vals, result, n) {
             return value;
         }
-        let (func, signature) = match self.instance_row(f, types) {
+        let (func, signature) = match self.instance_row(f, types, n) {
             Ok(row) => row,
             Err(what) => {
                 self.gap(n, what);
@@ -1586,7 +1556,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let call = CallId(self.b.calls.len() as u32 - 1);
         self.inst(Inst::Call { call }, n);
         if let Some(release) = self.p.foreign_release_for(f) {
-            let (function, _) = match self.instance_row(release, &[]) {
+            let (function, _) = match self.instance_row(release, &[], n) {
                 Ok(row) => row,
                 Err(what) => {
                     self.gap(n, what);

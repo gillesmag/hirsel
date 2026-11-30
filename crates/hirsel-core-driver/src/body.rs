@@ -52,8 +52,10 @@ struct DiskCheckRef<'a> {
     function: Option<u32>,
     constructor_types: &'a std::collections::BTreeSet<DefPath>,
     constructor_candidates: bool,
-    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    computed: &'a std::collections::BTreeSet<DefPath>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    computed: &'a BTreeSet<DefPath>,
+    #[serde(skip)]
+    columns: hirsel_core_front::ColumnsChecks,
 }
 impl<'a> DiskCheckRef<'a> {
     /// A site is a byte offset from its item's start and the key covers only
@@ -91,6 +93,10 @@ impl<'a> DiskCheckRef<'a> {
             canonical(&mut g.primary);
             g.causal.iter_mut().for_each(canonical);
         }
+        let mut columns = d.check.columns.clone();
+        for call in &mut columns.calls {
+            canonical(&mut call.site);
+        }
         let mut flow = d.check.flow.clone();
         for (site, _) in &mut flow.stages {
             canonical(site);
@@ -109,6 +115,7 @@ impl<'a> DiskCheckRef<'a> {
             constructor_types: &d.check.constructor_types,
             constructor_candidates: d.check.constructor_candidates,
             computed: &d.check.computed,
+            columns,
         })
     }
 }
@@ -151,21 +158,37 @@ pub(crate) fn visit_head_sites(
     for (site, _) in &check.flow.stages {
         visit(site);
     }
+    for call in &check.columns.calls {
+        visit(&call.site);
+    }
 }
 
-/// The checked header's only optional suffix is its nonempty computed-read set.
-pub(crate) fn decode_head(bytes: &[u8]) -> Option<(DiskCheck, BTreeSet<DefPath>)> {
+pub(crate) type DecodedHead = (
+    DiskCheck,
+    BTreeSet<DefPath>,
+    hirsel_core_front::ColumnsChecks,
+);
+
+/// Optional suffixes: computed reads, then the Columns instance checks.
+pub(crate) fn decode_head(bytes: &[u8]) -> Option<DecodedHead> {
     let (disk, suffix) = encoding::read_fixed_prefix(bytes).ok()?;
-    let computed = if suffix.is_empty() {
-        BTreeSet::new()
-    } else {
-        let names: BTreeSet<DefPath> = decode(suffix)?;
-        if names.is_empty() {
+    if suffix.is_empty() {
+        return Some((disk, BTreeSet::new(), Default::default()));
+    }
+    let (computed, suffix): (BTreeSet<DefPath>, _) = encoding::read_fixed_prefix(suffix).ok()?;
+    let columns = if suffix.is_empty() {
+        if computed.is_empty() {
             return None;
         }
-        names
+        Default::default()
+    } else {
+        let columns: hirsel_core_front::ColumnsChecks = decode(suffix)?;
+        if columns.is_empty() {
+            return None;
+        }
+        columns
     };
-    Some((disk, computed))
+    Some((disk, computed, columns))
 }
 
 impl DefinitionProduct {
@@ -209,7 +232,14 @@ impl DefinitionProduct {
     /// the module the emitter has, encoded once into the envelope. The
     /// module part's hash is `ir_hash`.
     fn frame(&mut self) -> io::Result<Vec<u8>> {
-        let head = encode(&DiskCheckRef::of(self)?)?;
+        let checked = DiskCheckRef::of(self)?;
+        let mut head = encode(&checked)?;
+        if !checked.columns.is_empty() {
+            if checked.computed.is_empty() {
+                encoding::write_fixed(&mut head, checked.computed)?;
+            }
+            encoding::write_fixed(&mut head, &checked.columns)?;
+        }
         let ir = self.ir.get().expect("a fresh product holds its IR");
         thread_local! {
             static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -231,10 +261,10 @@ impl DefinitionProduct {
     pub(crate) fn from_head(
         head: &crate::store::Head,
         record: ContentHash,
-        decode: impl FnOnce(&[u8]) -> Option<(DiskCheck, BTreeSet<DefPath>)>,
+        decode: impl FnOnce(&[u8]) -> Option<DecodedHead>,
         source: IrSource,
     ) -> Option<Self> {
-        let (disk, computed) = decode(head.head())?;
+        let (disk, computed, columns) = decode(head.head())?;
         let [nodes, uses, places, calls, types, bytes] = disk.counts;
         Some(Self {
             record,
@@ -255,6 +285,7 @@ impl DefinitionProduct {
                 function: disk.function.map(hirsel_core_ir::FuncId),
                 template: disk.template,
                 flow: disk.flow,
+                columns,
                 constructor_types: disk.constructor_types,
                 constructor_candidates: disk.constructor_candidates,
                 computed,

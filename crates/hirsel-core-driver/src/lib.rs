@@ -32,6 +32,7 @@ mod callable_variants;
 mod carried_law;
 mod check_index;
 mod check_request;
+mod columns_check;
 pub use check_request::CheckRequest;
 mod comptime;
 pub mod executable;
@@ -143,6 +144,7 @@ pub struct CheckProduct {
     pub files: Vec<Arc<FileProduct>>,
     unparsed_sources: Vec<(SourceId, bytes::Bytes)>,
     pub definitions: BTreeMap<DefPath, Arc<DefinitionProduct>>,
+    columns_refused: BTreeMap<DefPath, String>,
     pub diagnostics: Vec<Refusal>,
     pub incomplete: Vec<Incomplete>,
     pub resources: Vec<ResourceRefusal>,
@@ -195,6 +197,7 @@ impl CheckProduct {
             files: vec![],
             unparsed_sources: vec![],
             definitions: BTreeMap::new(),
+            columns_refused: BTreeMap::new(),
             diagnostics: vec![],
             incomplete: vec![],
             resources: vec![],
@@ -864,14 +867,9 @@ impl Driver {
                 publication.body(&store, product, key_hash, None)?;
             }
             meter.finish("publish/body records");
-            let diagnostics = result.flow_refusals(|definition, site| {
+            result.check_body_constraints(|definition, site| {
                 keys.bind_site(&definition.anchors, site);
-            });
-            result.diagnostics.extend(diagnostics);
-            // Every computed constant is evaluated on every target, read or not
-            // (LANG-20), once the bodies its initialiser reaches are products.
-            // An initialiser that reaches a refused body is not run: that
-            // refusal stands for the constant's.
+            })?;
             let computed = p.computed_constants();
             if !computed.is_empty() {
                 let refusals = result.constant_refusals(&computed);

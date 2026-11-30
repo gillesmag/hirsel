@@ -481,7 +481,7 @@ impl Cx<'_, '_, '_> {
         if !self.live() {
             return None;
         }
-        let (raw, _) = match self.instance_row(item, args) {
+        let (raw, _) = match self.instance_row(item, args, n) {
             Ok(row) => row,
             Err(what) => {
                 self.gap(n, what);
@@ -698,7 +698,7 @@ impl Emitter {
         if !c.out.refusals.is_empty() || c.out.resource_refusal.is_some() {
             return None;
         }
-        let (raw, _) = c.instance_row(item, &args).ok()?;
+        let (raw, _) = c.instance_row(item, &args, n).ok()?;
         let identity = c.code_identity_recipe(item, raw, &args)?.render(&[])?;
         let checked = hirsel_core_ids::module_build::ExportSelection::from_descriptor(&identity)?;
         (checked == *selection).then_some(args)

@@ -177,7 +177,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .iter()
             .zip(&args)
             .any(|(g, &ty)| !g.region && has_param(&self.t, ty));
-        let raw = match self.instance_row(item, &args) {
+        let raw = match self.instance_row(item, &args, argument) {
             Ok((raw, _)) => raw,
             Err(what) => return self.gap_ty(argument, what),
         };
@@ -252,7 +252,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let [(Mode::Take, x)] = params[..] else {
             return;
         };
-        let Ok((raw, _)) = self.instance_row(f, types) else {
+        let Ok((raw, _)) = self.instance_row(f, types, n) else {
             return;
         };
         let Some(recipe) = self.code_identity_recipe(f, raw, types) else {

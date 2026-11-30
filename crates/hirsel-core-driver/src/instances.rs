@@ -735,6 +735,7 @@ impl CheckProduct {
     ) -> Result<Vec<Identity>, InstanceStop> {
         {
             observe(key, "start");
+            self.check_columns_instance(&key.definition)?;
             if self.is_foreign(&key.definition) {
                 if instances.summarize_foreign {
                     instances.foreign.insert(key.clone());

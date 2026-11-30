@@ -1,0 +1,4 @@
+// A split row must have no finalizer of its own.
+fn direct(c: Columns[Deque[u64]]) {}
+// expect: refuse FAIL-8 at 2:14
+// expect: message FAIL-8 at 2:14 | declares a finalizer

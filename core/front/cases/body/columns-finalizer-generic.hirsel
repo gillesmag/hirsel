@@ -1,0 +1,13 @@
+// The Columns type occurs only in the generic body.
+type Row[U] { item: U }
+
+fn make_rows[U](take row: U) {
+    let _rows: Option[Columns[U]] = None
+}
+
+fn forward[V](take row: V) { make_rows(Row(item: take row)) }
+
+fn indirect(take row: Deque[u64]) { forward(take row) }
+fn plain() { forward(7u64) }
+// expect: refuse FAIL-8 at 10:37
+// expect: message FAIL-8 at 10:37 | declares a finalizer

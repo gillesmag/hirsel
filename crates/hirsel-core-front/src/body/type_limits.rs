@@ -7,6 +7,7 @@ pub(super) struct TypeLimits<'a> {
     inline: Expansion<'a>,
     structural: HashMap<TyId, Extent>,
     admitted: HashSet<TyId>,
+    columns: crate::columns_check::Types,
 }
 
 impl<'a> TypeLimits<'a> {
@@ -15,6 +16,7 @@ impl<'a> TypeLimits<'a> {
             inline: Expansion::for_body(&p.decls),
             structural: HashMap::default(),
             admitted: HashSet::default(),
+            columns: Default::default(),
         }
     }
 }
@@ -56,6 +58,68 @@ impl Cx<'_, '_, '_> {
         self.halt();
     }
 
+    pub(super) fn instance_row(
+        &mut self,
+        f: usize,
+        types: &[TyId],
+        n: NodeId,
+    ) -> Result<(FuncId, SigId), &'static str> {
+        use std::hash::BuildHasher;
+        if types.is_empty() {
+            return self.e.row(self.p, &mut self.t, f);
+        }
+        let callee = &self.p.fns[f];
+        for &arg in types {
+            if !self.admit_type(arg, n) {
+                return Err("instance type was refused");
+            }
+        }
+        if callee.body.is_some() {
+            let arguments = types
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &ty)| {
+                    self.type_limits
+                        .columns
+                        .argument(&self.p.decls, &mut self.t, ty)
+                        .map(|arg| (i as u32, arg))
+                })
+                .collect::<Vec<_>>();
+            if !arguments.is_empty() {
+                self.out.columns.calls.push(crate::ColumnsCall {
+                    callee: callee.path.clone(),
+                    site: self.p.site(self.at, n),
+                    arguments,
+                });
+            }
+        }
+        let hash = rustc_hash::FxBuildHasher.hash_one((f, types));
+        if let Some(instance) = self.instance_rows.find(hash, |instance| {
+            instance.definition == f && instance.arguments.get(&self.instance_args) == Some(types)
+        }) {
+            return Ok(instance.row);
+        }
+        for ty in callee.params.iter().map(|p| p.ty).chain([callee.result]) {
+            let ty = subst(&mut self.t, ty, types);
+            if !self.admit_type(ty, n) {
+                return Err("instance signature was refused");
+            }
+        }
+        let row = self.e.instance(self.p, &mut self.t, f, types)?;
+        let arguments = PoolRange::push(&mut self.instance_args, types.iter().copied());
+        self.instance_rows.insert_unique(
+            hash,
+            BodyInstance {
+                definition: f,
+                arguments,
+                hash,
+                row,
+            },
+            |instance| instance.hash,
+        );
+        Ok(row)
+    }
+
     /// Admit a type before a query walks its expanded tree or renders its name.
     pub(super) fn admit_type(&mut self, ty: TyId, n: NodeId) -> bool {
         if ty <= HOLE || self.type_limits.admitted.contains(&ty) {
@@ -91,6 +155,15 @@ impl Cx<'_, '_, '_> {
                  the checker's limit of levels in one type"
             ),
             Ok(_) => {
+                if let Err(message) = self.type_limits.columns.check(
+                    &self.p.decls,
+                    &mut self.t,
+                    ty,
+                    &mut self.out.columns.parameters,
+                ) {
+                    self.refuse("FAIL-8", n, message);
+                    return false;
+                }
                 self.type_limits.admitted.insert(ty);
                 return true;
             }

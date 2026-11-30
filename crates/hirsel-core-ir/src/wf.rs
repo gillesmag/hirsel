@@ -10,6 +10,8 @@ use crate::decode::{Debit, DecodeLimit};
 use crate::*;
 
 mod available;
+mod columns;
+use columns::field_wf;
 mod descriptor;
 mod frame;
 pub mod metering;
@@ -44,20 +46,6 @@ fn need(ok: bool, msg: impl FnOnce() -> String) -> R {
     if ok { Ok(()) } else { Err(msg()) }
 }
 
-fn refs_ok(f: &hirsel_core_layout::FieldTy, n: usize) -> bool {
-    use hirsel_core_layout::FieldTy as F;
-    match f {
-        F::Inline(t) | F::Box(t) | F::Rc(t) | F::Arc(t) | F::RegionRef(t) | F::Link(t) => {
-            t.index() < n
-        }
-        F::Seq(e) | F::FixedSpan(e) | F::SeqSpan(e) | F::IndexedSpan(e) | F::Array(e, _) => {
-            refs_ok(e, n)
-        }
-        F::Map(k, v) => refs_ok(k, n) && refs_ok(v, n),
-        _ => true,
-    }
-}
-
 pub use metering::metering_with_budget as module_with_budget;
 pub use metering::{metering_strict_with_budget, metering_with_budget, module, specialized_module};
 
@@ -90,10 +78,9 @@ fn structural(m: &Module, budget: &Debit<'_>) -> Result<(), Error> {
             hirsel_core_layout::Body::Record(f) => f.iter().collect::<Vec<_>>(),
             hirsel_core_layout::Body::Variant(c) => c.iter().flat_map(|c| &c.fields).collect(),
         };
-        need(fields.iter().all(|f| refs_ok(&f.ty, m.types.len())), || {
-            format!("t{i}: unknown type")
-        })
-        .map_err(Error::Invalid)?;
+        for field in fields {
+            field_wf(&m.types, &field.ty, &scratch)?;
+        }
         if let Some(f) = t.finalizer {
             // A finalizer receives the resource block's pointer (FAIL-11).
             let sig = m
@@ -592,6 +579,13 @@ fn body_with_layouts(
             .get(&b.insts)
             .ok_or_else(|| Error::Invalid("instructions out of range".into()))?
         {
+            if let Inst::Alloc {
+                kind: AllocKind::Own { edge },
+                ..
+            } = inst
+            {
+                field_wf(&m.types, edge, &scratch)?;
+            }
             inst_wf(&mut c, inst).map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
         }
         // A call of a `never` signature is its block's last instruction, and only
@@ -1130,10 +1124,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                         || "static bytes admit a fixed charge against the current payer".into(),
                     )?;
                 }
-                let types = &c.m.types;
-                need(refs_ok(edge, types.len()), || {
-                    format!("allocation edge {edge:?} names an unknown type")
-                })?;
                 need(
                     matches!(
                         edge,

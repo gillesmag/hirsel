@@ -1,0 +1,5 @@
+// The row's nested field has a finalizer.
+type Payload { handle: Deque[u64] }
+type Row { payload: Payload, tag: u64 }
+fn nested_field(c: Columns[Row]) {}
+// expect: refuse FAIL-8 at 4:20

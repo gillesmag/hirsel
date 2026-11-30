@@ -20,6 +20,13 @@ impl Program<'_> {
     pub fn check_lower(&self, f: usize, e: &mut Emitter) -> CoreCheck {
         crate::cost_scope!("body", self.fns[f].path.to_string());
         let fd = &self.fns[f];
+        if self.refusals.iter().any(|r| {
+            r.rule == "FAIL-8"
+                && r.primary.source == fd.site.source
+                && r.primary.item == fd.site.item
+        }) {
+            return CoreCheck::default();
+        }
         let Some(body) = fd.body else {
             return CoreCheck::default();
         };

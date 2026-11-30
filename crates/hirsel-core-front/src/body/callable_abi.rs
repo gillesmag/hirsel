@@ -240,7 +240,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ty: TyId,
         n: NodeId,
     ) -> Option<FuncId> {
-        let (raw, _) = match self.instance_row(item, types) {
+        let (raw, _) = match self.instance_row(item, types, n) {
             Ok(row) => row,
             Err(what) => {
                 self.gap(n, what);
@@ -454,6 +454,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.nested.insert(row, template.clone());
         }
         self.out.merge_refusals(out.refusals, out.resource_refusal);
+        self.out.columns.extend(out.columns);
         self.out.gaps.extend(out.gaps);
         self.out.counts += out.counts;
         self.out.computed.extend(out.computed);
@@ -570,6 +571,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.nested.insert(row, template);
         }
         self.out.merge_refusals(out.refusals, out.resource_refusal);
+        self.out.columns.extend(out.columns);
         self.out.gaps.extend(out.gaps);
         self.out.counts += out.counts;
         self.out.computed.extend(out.computed);

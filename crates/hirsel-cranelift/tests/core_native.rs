@@ -5,7 +5,7 @@ include!("support/native.rs");
 include!("support/poison.rs");
 #[path = "support/providers.rs"]
 mod providers;
-
+include!("support/collection_cleanup.rs");
 #[test]
 fn map_placement_operations_match_fixed_key_vectors() {
     mod vectors {

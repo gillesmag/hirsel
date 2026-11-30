@@ -1,0 +1,171 @@
+//! FAIL-8: a Columns row and its stored fields must be finalizer-free.
+use crate::decls::Role;
+use crate::types::{TyId, TyKind, TyRead, subst};
+use crate::{Rows, TypeDecl, layout_name};
+use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::Site;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct ColumnsChecks {
+    pub parameters: BTreeSet<u32>,
+    pub calls: Vec<ColumnsCall>,
+}
+
+impl ColumnsChecks {
+    pub fn is_empty(&self) -> bool {
+        self.parameters.is_empty() && self.calls.is_empty()
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.parameters.extend(other.parameters);
+        self.calls.extend(other.calls);
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ColumnsCall {
+    pub callee: DefPath,
+    pub site: Site,
+    pub arguments: Vec<(u32, ColumnsArgument)>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum ColumnsArgument {
+    Parameters(Vec<u32>),
+    Finalizing(String),
+}
+
+pub fn columns_message(finalizer: &str) -> String {
+    format!(
+        "Columns rows and their fields must be finalizer-free. \
+         `{finalizer}` declares a finalizer. Use a List for these rows."
+    )
+}
+
+/// Follow stored values to find a known finalizer or the open parameters
+/// whose substitutions must be finalizer-free. LANG-12 makes the closure finite.
+fn row_argument(
+    decls: &Rows<TypeDecl>,
+    types: &mut impl TyRead,
+    row: TyId,
+) -> Option<ColumnsArgument> {
+    let mut seen = FxHashSet::default();
+    let mut pending = vec![row];
+    let mut parameters = Vec::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        match types.kind(ty) {
+            TyKind::Param(i) => parameters.push(*i),
+            TyKind::Anchored(inner, _) | TyKind::Array(inner, _) => pending.push(*inner),
+            TyKind::Tuple(fields) => pending.extend(fields),
+            TyKind::Adt(d, args) => {
+                let decl = &decls[d.index()];
+                if decl.finalizer.is_some() {
+                    return Some(ColumnsArgument::Finalizing(layout_name(decls, types, ty)));
+                }
+                match decl.role {
+                    Some(
+                        Role::Box
+                        | Role::Rc
+                        | Role::Arc
+                        | Role::Shared
+                        | Role::List
+                        | Role::Columns
+                        | Role::Map
+                        | Role::Cell,
+                    ) => pending.extend(args),
+                    None if !decl.summary.cycle => fields(decl, args.clone(), &mut pending, types),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    parameters.sort_unstable();
+    (!parameters.is_empty()).then_some(ColumnsArgument::Parameters(parameters))
+}
+
+fn fields(decl: &TypeDecl, args: Vec<TyId>, pending: &mut Vec<TyId>, types: &mut impl TyRead) {
+    if args.is_empty() {
+        pending.extend(decl.all_fields().map(|f| f.ty));
+    } else {
+        pending.extend(decl.all_fields().map(|f| subst(types, f.ty, &args)));
+    }
+}
+
+/// Scan formed types, including substituted fields, for Columns instances.
+#[derive(Default)]
+pub(crate) struct Types {
+    seen: FxHashSet<TyId>,
+    pending: Vec<TyId>,
+    arguments: FxHashMap<TyId, Option<ColumnsArgument>>,
+}
+
+impl Types {
+    pub(crate) fn argument(
+        &mut self,
+        decls: &Rows<TypeDecl>,
+        types: &mut impl TyRead,
+        ty: TyId,
+    ) -> Option<ColumnsArgument> {
+        match types.kind(ty) {
+            TyKind::Param(i) => Some(ColumnsArgument::Parameters(vec![*i])),
+            TyKind::Adt(..) | TyKind::Anchored(..) | TyKind::Array(..) | TyKind::Tuple(_) => self
+                .arguments
+                .entry(ty)
+                .or_insert_with(|| row_argument(decls, types, ty))
+                .clone(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn check(
+        &mut self,
+        decls: &Rows<TypeDecl>,
+        types: &mut impl TyRead,
+        ty: TyId,
+        parameters: &mut BTreeSet<u32>,
+    ) -> Result<(), String> {
+        self.pending.push(ty);
+        while let Some(ty) = self.pending.pop() {
+            if !self.seen.insert(ty) {
+                continue;
+            }
+            match types.kind(ty) {
+                TyKind::Adt(d, args) => {
+                    let decl = &decls[d.index()];
+                    self.pending.extend(args);
+                    if decl.role == Some(Role::Columns) {
+                        let row = args[0];
+                        match self.argument(decls, types, row) {
+                            Some(ColumnsArgument::Parameters(required)) => {
+                                parameters.extend(required)
+                            }
+                            Some(ColumnsArgument::Finalizing(finalizer)) => {
+                                self.pending.clear();
+                                return Err(columns_message(&finalizer));
+                            }
+                            None => {}
+                        }
+                    } else if decl.role.is_none() && !decl.summary.cycle {
+                        fields(decl, args.clone(), &mut self.pending, types);
+                    }
+                }
+                TyKind::Tuple(xs) => self.pending.extend(xs),
+                TyKind::Array(x, _) | TyKind::Anchored(x, _) | TyKind::View(x) => {
+                    self.pending.push(*x)
+                }
+                TyKind::Fn(ps, r, ..) => {
+                    self.pending.extend(ps.iter().map(|p| p.1));
+                    self.pending.push(*r);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}

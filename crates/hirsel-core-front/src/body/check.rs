@@ -40,6 +40,7 @@ pub struct CoreCheck {
     /// Layout/type relocations for a rigid generic body, checked once.
     pub template: Option<GenericTemplate>,
     pub flow: flow::Facts,
+    pub columns: crate::ColumnsChecks,
     /// The types this body's contextual constructors resolved to.
     pub constructor_types: std::collections::BTreeSet<DefPath>,
     /// A contextual constructor resolved by searching its whole candidate set

@@ -117,7 +117,9 @@ event, such as an `Arc` release or a refund that crosses tasks; elsewhere the as
 [SEM-8](semantics.md#sem-8-determinism) applies. A construction
 that fails cleans its completed temporaries in reverse evaluation order
 ([T1.1](ownership.md#own-26-the-transition-table)). A region opened by an exited block closes after its block's owners
-are cleaned.
+are cleaned. The checker requires [Columns](core.md#contracts-the-signatures-do-not-state)
+rows and their nested fields to be finalizer-free. Cleanup visits rows in ascending index
+order and cleans each row's owning columns in field order.
 
 ```hirsel
 fn two(d: Dir) -> Result[(), IoError] waits {

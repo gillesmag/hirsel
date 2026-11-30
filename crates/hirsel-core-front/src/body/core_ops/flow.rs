@@ -101,6 +101,7 @@ impl Cx<'_, '_, '_> {
             self.nested.insert(row, template);
         }
         self.out.merge_refusals(out.refusals, out.resource_refusal);
+        self.out.columns.extend(out.columns);
         self.out.gaps.extend(out.gaps);
         self.out.counts += out.counts;
         self.out.computed.extend(out.computed);

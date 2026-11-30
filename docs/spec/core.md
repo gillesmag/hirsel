@@ -382,8 +382,13 @@ operations it names; nothing else about them may be inferred from an implementat
   `before`, and so the steps they take, are the build's: fixed for one build and one input,
   and not the same across builds ([MEM-30](budgets.md#mem-30-step-bounds)).
 - **Columns.** A `Columns[T]` holds a `List[T]`'s rows in one block stored by column: a
-  record `T` has one column per field, named `c.f` wherever the field is visible, and any
-  other `T` is one column. `columns.push`, `pop`, `set`, `swap_remove`, `clear`,
+  nonempty inline record `T` has one column per field, named `c.f` wherever the field is visible.
+  Other rows occupy one column. Checking refuses `Columns[T]` if `T` or any field it stores,
+  at any depth, declares a finalizer ([FAIL-8](failure.md#fail-8-exit-edge-cleanup)). Use `List[T]`
+  for such rows. If a generic body forms `Columns` with an open row type, its callers must
+  supply finalizer-free types for the parameters stored in that row. This requirement
+  follows generic calls even when their signatures do not mention `Columns`.
+  `columns.push`, `pop`, `set`, `swap_remove`, `clear`,
   `truncate`, `reserve` and `try_reserve` behave and charge as the `list` calls of the same
   name; `get` and `fill` copy rows and take a `plain` `T`. A row has no address and moves
   by value; an element is `c.f[i]`, and `c.f` is a view of a `List` of the field's type.

@@ -1088,24 +1088,24 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         frame.callback_paths = std::mem::take(&mut child.descriptors.paths);
         self.descriptors = std::mem::take(&mut frame.outer_descriptors);
         let out = child.finish();
-        let function = out.function;
+        self.out.columns.extend(out.columns);
         self.out.flow.violations.extend(out.flow.violations);
         self.out.flow.stages.extend(out.flow.stages);
         if out.flow.waits {
             self.flow_waits(n);
         }
-        if let (Some(function), Some(template)) = (function, out.template) {
+        if let (Some(function), Some(template)) = (out.function, out.template) {
             self.nested.insert(function, template);
         }
         let refused = self.out.merge_refusals(out.refusals, out.resource_refusal);
         self.out.gaps.extend(out.gaps);
         self.out.counts += out.counts;
         self.out.computed.extend(out.computed);
-        if function.is_none() {
+        if out.function.is_none() {
             self.halt();
             return (if refused { ERROR } else { ty }, None);
         }
-        let raw = function.unwrap();
+        let raw = out.function.unwrap();
         let Some(function) = self.row_adapter(raw, ty, n) else {
             return (ty, None);
         };
