@@ -34,7 +34,7 @@ print("connected Front stream")
             ""
         };
         format!(
-            "out=\"$PWD/fds-{name}\"; : > \"$out\"\nfor n in 3 4 5 6 7 8 9; do {}; done\n{sockets}\necho \"args $*\" >> \"$out\"",
+            "out=\"$PWD/fds-{name}\"; : > \"$out\"\nfor n in 3 4 5 6 7 8 9; do {}; done\n{sockets}\necho \"args $* worker=${{HIRSEL_LAUNCH_COMPILER-unset}}\" >> \"$out\"",
             crate::host::fixtures::FD_REPORT
         )
     };
@@ -47,6 +47,7 @@ print("connected Front stream")
     ];
     let scripts: Vec<&str> = scripts.iter().map(String::as_str).collect();
     let mut rig = rig(&scripts);
+    rig.launcher.objects.images.compiler = Some(4);
     let work = rig.work();
     let address = rig.bind();
     rig.launcher
@@ -98,7 +99,7 @@ print("connected Front stream")
     let attempt_hex = "03".to_owned() + &"00".repeat(7) + "03" + &"00".repeat(7);
     let image_hex = "03".repeat(32);
     assert!(held("prepare")[0].ends_with(&format!(
-        "--hirsel-prepare {} {attempt_hex} {image_hex} f0",
+        "--hirsel-prepare {} {attempt_hex} {image_hex} f0 worker=unset",
         export.display()
     )));
 
@@ -107,18 +108,17 @@ print("connected Front stream")
         let Request::Start(mut launch) = launch(image, &work, mode) else {
             unreachable!()
         };
-        launch.args = ["--hirsel-compiler-worker=/opt/hirsel", "app"]
-            .map(String::from)
-            .into();
+        launch.args = vec!["app".into()];
         Request::Start(launch)
     };
     rig.ask(forwarding(4, install));
     rig.until(|events| ended(events, &role(Role::Install(1))));
     assert_eq!(
         held("install"),
-        [
-            "args --hirsel-n-place=65536 --hirsel-compiler-worker=/opt/hirsel --hirsel-install-child=0 app"
-        ]
+        [format!(
+            "args --hirsel-n-place=65536 --hirsel-install-child=0 app worker={}",
+            hirsel_host_tools::compiler_executable().unwrap().display()
+        )]
     );
 
     let _probe = TcpStream::connect(address).unwrap();
@@ -136,7 +136,7 @@ print("connected Front stream")
     assert_eq!(lines[4], "connected Unix endpoint", "control {control}");
     assert_eq!(lines[5], "connected Front stream");
     assert!(lines[6].starts_with("args --hirsel-wake --hirsel-idle=250 "));
-    assert!(lines[6].ends_with("--hirsel-compiler-worker=/opt/hirsel --hirsel-activation=5 app"));
+    assert!(lines[6].ends_with("--hirsel-activation=5 app worker=unset"));
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }
@@ -144,7 +144,6 @@ print("connected Front stream")
 #[test]
 fn dev_host_options_precede_the_store_boundary() {
     let arguments = [
-        "--hirsel-compiler-worker=/opt/hirsel",
         "--hirsel-compiler-settings=/work/settings.hcfg",
         "--hirsel-compiler-set=host.compiler.workers=2",
         "--hirsel-set=host.foreign.wasm_stack=65536",
@@ -168,7 +167,6 @@ fn dev_host_options_precede_the_store_boundary() {
         [
             "--hirsel-n-place=65536",
             "--hirsel-store-id=00000000000000010000000000000002",
-            "--hirsel-compiler-worker=/opt/hirsel",
             "--hirsel-compiler-settings=/work/settings.hcfg",
             "--hirsel-compiler-set=host.compiler.workers=2",
             "--hirsel-set=host.foreign.wasm_stack=65536",

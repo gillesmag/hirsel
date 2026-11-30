@@ -120,7 +120,7 @@ impl LaunchSpec {
             };
         }
         if let Some(path) = &self.image {
-            hirsel_core_driver::native_entry::launch_config::resolver(path)?
+            hirsel_core_driver::native_entry::launch_config::services(path)?
                 .direct(&mut command)?;
         } else {
             command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);

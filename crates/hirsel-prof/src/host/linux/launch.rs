@@ -37,6 +37,7 @@ impl SuspendedLaunchedProcess {
         path: &Path,
         arguments: &[String],
         record: Option<&OsStr>,
+        compiler_worker: Option<&Path>,
         observation: Option<ObservationOptions<'_>>,
         stdio: Option<&[File; 2]>,
     ) -> io::Result<Self> {
@@ -53,6 +54,7 @@ impl SuspendedLaunchedProcess {
         let mut env = Vec::new();
         for (key, value) in std::env::vars_os() {
             if (record.is_some() && key == "HIRSEL_RECORD")
+                || key == hirsel_core_ids::launch::COMPILER_WORKER_ENV
                 || ObservationOptions::KEYS.iter().any(|name| key == *name)
             {
                 continue;
@@ -62,9 +64,17 @@ impl SuspendedLaunchedProcess {
             entry.extend_from_slice(value.as_bytes());
             env.push(CString::new(entry)?);
         }
-        if let Some(record) = record {
-            let mut entry = b"HIRSEL_RECORD=".to_vec();
-            entry.extend_from_slice(record.as_bytes());
+        for (key, value) in [
+            ("HIRSEL_RECORD", record),
+            (
+                hirsel_core_ids::launch::COMPILER_WORKER_ENV,
+                compiler_worker.map(Path::as_os_str),
+            ),
+        ] {
+            let Some(value) = value else { continue };
+            let mut entry = key.as_bytes().to_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(value.as_bytes());
             env.push(CString::new(entry)?);
         }
         if let Some(observation) = observation {

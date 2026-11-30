@@ -452,6 +452,10 @@ the approved binding to its own handle for the named pool. A missing binding, an
 unknown pool or an executor without access to that pool refuses launch before entry.
 The manifest displays the binding as `Loader=pool`.
 
+A native launch designates its own Hirsel compiler executable for a live
+`Compiler` parameter with a Compiler grant. A Loader binding alone supplies
+only the pool. Dev, launcher, run and test derive this choice from the built entry.
+
 So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
@@ -1074,7 +1078,7 @@ addresses before it starts the Places. An omitted listener uses an OS-assigned p
 The inherited listener behind the public proxy defaults to ephemeral loopback. A member
 with a narrow listen grant can declare `backend_listen` with a specific permitted port.
 A `Peer` argument supplies the peer's public socket address. Program arguments
-after `--` follow the member arguments. A member runs in its package directory
+after `--` require one selected Place and follow its member arguments. A member runs in its package directory
 unless `workdir` names another directory relative to the workspace root.
 Explicit `--listen`, `--link` and `--store` apply to a single selected Place.
 

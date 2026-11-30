@@ -150,7 +150,6 @@ fn run_compiler_request(
         mut grants,
         json,
     } = flags;
-    use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_driver::installation::Flavour;
     let law_baseline = law_baseline
         .as_deref()
@@ -829,7 +828,8 @@ fn run_compiler_request(
         let product_root = use_product
             .then(|| core_product.unwrap_or_else(hirsel_pkg::user_config::default_cache));
         let request = if let Some(root) = product_root {
-            Driver::prepare_package_product(hirsel_compiler_id::IDENTITY, request, &root, &mut meter, (native_command && roots.is_empty(), libraries))
+            let mode = (native_command && roots.is_empty(), libraries);
+            Driver::prepare_package_product(driver.compiler, request, &root, &mut meter, mode)
         } else {
             Ok(request)
         };
@@ -1055,7 +1055,6 @@ fn run_compiler_request(
                             json,
                             &sources,
                             &runner,
-                            options.compiler_worker(),
                             run_args,
                             record_path.as_deref(),
                             replay_outputs.as_deref(),
@@ -1201,9 +1200,6 @@ fn run_compiler_request(
         json,
         &sources,
         &runner,
-        native_options
-            .as_ref()
-            .and_then(NativeOptions::compiler_worker),
         run_args,
         record_path.as_deref(),
         replay_outputs.as_deref(),

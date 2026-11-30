@@ -85,9 +85,11 @@ fn spawn_child(
         (above_launch_slots(store_fd)?, 5),
     ];
     let mut front = None;
-    let ceiling = hirsel_core_driver::native_entry::launch_config::resolver(Path::new(
+    let services = hirsel_core_driver::native_entry::launch_config::services(Path::new(
         command.get_program(),
     ))?;
+    services.designate(&mut command)?;
+    let ceiling = services.resolver;
     let endpoint = if let Some(listener) = listener {
         let (ours, theirs) = UnixStream::pair()?;
         slots.push((above_launch_slots(listener.as_raw_fd())?, 3));

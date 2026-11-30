@@ -423,9 +423,8 @@ impl OsProcess {
             let compiler = compiler_worker
                 .zip(compiler_ops)
                 .and_then(|(path, operations)| {
-                    (!describe_mode).then(|| {
-                        (operations.bind)(path.to_owned(), compiler_settings, &compiler_assignments)
-                    })
+                    (!describe_mode)
+                        .then(|| (operations.bind)(path, compiler_settings, &compiler_assignments))
                 })
                 .transpose()?;
             let mut metadata = Vec::new();

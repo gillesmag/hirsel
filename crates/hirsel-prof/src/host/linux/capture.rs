@@ -35,6 +35,7 @@ pub fn run(
         &path,
         launch.arguments,
         launch.record,
+        launch.compiler_worker.as_deref(),
         launch.observation,
         launch.stdio,
     )?;
@@ -293,6 +294,7 @@ int main(void) {
                 executable: &executable,
                 arguments: &[],
                 record: None,
+                compiler_worker: None,
                 observation: None,
                 stdio: None,
                 source_roots: &crate::SourceRoots {

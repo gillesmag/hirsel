@@ -6,6 +6,47 @@ use object::{Object as _, ObjectSection as _, read::ReadCache};
 const ELF_SECTION: &str = ".hirsel_launch";
 const MACHO_SECTION: &str = "__hirsel_launch";
 
+impl Plan<'_> {
+    pub(super) fn designates_compiler(&self) -> bool {
+        let compiler_kind = grant_kind("Compiler").unwrap();
+        self.replay.is_none()
+            && self.grant_mask & (1 << compiler_kind) != 0
+            && self
+                .parameters
+                .iter()
+                .any(|requirement| requirement.kind == compiler_kind)
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Services {
+    pub resolver: super::resolver::Ceiling,
+    pub compiler: bool,
+}
+
+impl Services {
+    pub fn compiler_worker(&self) -> std::io::Result<Option<std::path::PathBuf>> {
+        self.compiler
+            .then(hirsel_host_tools::compiler_executable)
+            .transpose()
+    }
+
+    pub fn designate(&self, command: &mut std::process::Command) -> std::io::Result<()> {
+        let key = hirsel_core_ids::launch::COMPILER_WORKER_ENV;
+        if let Some(worker) = self.compiler_worker()? {
+            command.env(key, worker);
+        } else {
+            command.env_remove(key);
+        }
+        Ok(())
+    }
+
+    pub fn direct(&self, command: &mut std::process::Command) -> std::io::Result<()> {
+        self.designate(command)?;
+        self.resolver.direct(command)
+    }
+}
+
 pub(super) fn emit(
     object: &mut ObjectModule,
     format: ObjectFormat,
@@ -29,8 +70,12 @@ pub(super) fn emit(
             plan.net_rules,
             plan.cred_grants.iter().flatten().copied(),
         );
-        if ceiling.needed() {
-            serde_json::to_writer(&mut bytes, &ceiling).map_err(error)?;
+        let services = Services {
+            resolver: ceiling,
+            compiler: plan.designates_compiler(),
+        };
+        if services.compiler || services.resolver.needed() {
+            serde_json::to_writer(&mut bytes, &services).map_err(error)?;
         }
     }
     data.define(bytes.into_boxed_slice());
@@ -64,14 +109,16 @@ fn place_word(executable: &std::fs::File) -> Option<u64> {
     .flatten()
 }
 
-pub fn resolver(path: &std::path::Path) -> std::io::Result<crate::native_entry::resolver::Ceiling> {
-    launch_data(&std::fs::File::open(path)?, |data| {
-        data.get(8..).map(<[u8]>::to_vec)
-    })?
-    .filter(|bytes| !bytes.is_empty())
-    .map(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
-    .transpose()
-    .map(Option::unwrap_or_default)
+pub fn services(path: &std::path::Path) -> std::io::Result<Services> {
+    read_services(&std::fs::File::open(path)?)
+}
+
+pub fn read_services(file: &std::fs::File) -> std::io::Result<Services> {
+    launch_data(file, |data| data.get(8..).map(<[u8]>::to_vec))?
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 fn launch_data<T>(

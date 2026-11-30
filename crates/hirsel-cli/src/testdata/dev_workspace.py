@@ -30,19 +30,24 @@ def exercise(cli, root):
             server = root / name / "main.hirsel"
             server.write_text(server.read_text().replace("port: 0u16", f"port: {backend_port}u16"))
         manifest.write_text(contents)
+    origin = 'Literal("--origin"), Literal("http://localhost")'
     (root / "hirsel.hcfg").write_text(f'''pkg_v1.Workspace(
         members: ["arena", "lobby", "studio"],
-        dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]))),
-                   ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]))),
-                   ("studio", DevPlace(backend_listen: Some("127.0.0.1:{backend_port}"), arguments: Some([Peer("lobby")])))]),
+        dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]), arguments: Some([{origin}]))),
+                   ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]), arguments: Some([{origin}]))),
+                   ("studio", DevPlace(backend_listen: Some("127.0.0.1:{backend_port}"), arguments: Some([Peer("lobby"), {origin}])))]),
     )''')
     missing = subprocess.run([cli, "dev", ".", "--member", "studio", "--json"],
                              cwd=root, env=env, capture_output=True, text=True, timeout=30)
     assert missing.returncode != 0 and 'not selected' in missing.stdout, missing
 
+    broadcast = subprocess.run([cli, "dev", ".", "--json", "--", "shared"],
+                               cwd=root, env=env, capture_output=True, text=True, timeout=30)
+    assert broadcast.returncode != 0 and "one selected dev Place" in broadcast.stdout, broadcast
+
     def start(options, directory=root):
-        process = subprocess.Popen([cli, "dev", ".", *options, "--json", "--", "--origin",
-                                    "http://localhost"], cwd=directory, env=env,
+        arguments = ["--", "--origin", "http://localhost"] if directory != root else []
+        process = subprocess.Popen([cli, "dev", ".", *options, "--json", *arguments], cwd=directory, env=env,
                                    stdout=subprocess.PIPE, text=True)
         lines = Queue()
 

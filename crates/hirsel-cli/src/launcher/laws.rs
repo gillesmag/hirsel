@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 /// by the hex of a 32-byte name.
 pub(super) struct Scripts {
     scripts: Vec<PathBuf>,
+    compiler: Option<u8>,
     objects: PathBuf,
 }
 
@@ -29,7 +30,10 @@ impl Images for Scripts {
             .clone();
         Ok(Image {
             path,
-            resolver: Default::default(),
+            services: hirsel_core_driver::native_entry::launch_config::Services {
+                compiler: self.compiler == Some(assembly[0]),
+                ..Default::default()
+            },
             executable: super::ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,
@@ -69,7 +73,11 @@ fn images(dir: &Path, scripts: &[&str]) -> Scripts {
             path
         })
         .collect();
-    Scripts { scripts, objects }
+    Scripts {
+        scripts,
+        objects,
+        compiler: None,
+    }
 }
 
 pub(super) struct Rig<I = Scripts> {

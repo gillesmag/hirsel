@@ -129,13 +129,6 @@ impl NativeOptions {
         }
     }
 
-    pub fn compiler_worker(&self) -> Option<PathBuf> {
-        if self.grant_mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
-            return None;
-        }
-        hirsel_host_tools::compiler_executable().ok()
-    }
-
     pub fn llvm_release(&self) -> bool {
         matches!(self.backend, Backend::Llvm) && self.optimize
     }

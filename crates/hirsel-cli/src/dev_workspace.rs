@@ -177,6 +177,9 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
     if let Some(name) = selected.first() {
         return Err(format!("unknown dev member {name:?}").into());
     }
+    if result.len() > 1 && !invocation.arguments.is_empty() {
+        return Err("program arguments require one selected dev Place; select --member or declare each Place's arguments in workspace.dev".into());
+    }
     if result.len() > 1
         && invocation
             .options

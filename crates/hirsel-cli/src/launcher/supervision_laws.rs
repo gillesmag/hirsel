@@ -23,7 +23,7 @@ impl Images for TestImages {
         let recording = path.file_name().is_some_and(|name| name == "recording");
         Ok(Image {
             path,
-            resolver: Default::default(),
+            services: Default::default(),
             executable: ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,

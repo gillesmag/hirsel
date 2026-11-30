@@ -222,7 +222,6 @@ pub(super) fn answer_hit(
         json,
         sources,
         runner,
-        options.and_then(hirsel_core_driver::NativeOptions::compiler_worker),
         run_args,
         record_path,
         replay_outputs,

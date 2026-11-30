@@ -65,7 +65,7 @@ impl Launch {
         command
             .args(&argv[1..])
             .envs(env.iter().map(|(name, value)| (name, value)));
-        hirsel_core_driver::native_entry::launch_config::resolver(image)?.direct(&mut command)?;
+        hirsel_core_driver::native_entry::launch_config::services(image)?.direct(&mut command)?;
         let status = match mode {
             crate::tape_cli::outputs::Mode::Run => signals::status(&mut command),
             crate::tape_cli::outputs::Mode::Replay(dir) => {
@@ -223,8 +223,7 @@ pub(super) fn finish(
     json: bool,
     sources: &hirsel_core_driver::SourceFiles,
     runner: &hirsel_test_runner::test_run::Runner,
-    compiler_worker: Option<PathBuf>,
-    mut run_args: Vec<String>,
+    run_args: Vec<String>,
     record_path: Option<&str>,
     replay_outputs: Option<&str>,
     profile: Option<&crate::prof_command::Run>,
@@ -248,15 +247,7 @@ pub(super) fn finish(
         );
     }
     if let Some(streams) = streams {
-        let result = structured_run(
-            output,
-            runner,
-            compiler_worker,
-            &mut run_args,
-            record_path,
-            profile,
-            streams,
-        );
+        let result = structured_run(output, runner, &run_args, record_path, profile, streams);
         meter.finish("output/render");
         if let Some(path) = metrics {
             meter.write_metrics(path)?;
@@ -381,9 +372,6 @@ pub(super) fn finish(
     let run_exit = if command == "run" || command == "tape replay" {
         if let Some(native) = &output.native {
             let path = std::fs::canonicalize(&native.executable)?;
-            if let Some(worker) = compiler_worker {
-                run_args.insert(0, format!("--hirsel-compiler-worker={}", worker.display()));
-            }
             if let Some(profile) = profile {
                 let status = profile.capture(&path, &run_args, record_path, None)?;
                 if !status.success() {
@@ -494,8 +482,7 @@ pub(super) fn guest_streams() -> io::Result<[File; 2]> {
 fn structured_run(
     output: &Output<'_>,
     runner: &hirsel_test_runner::test_run::Runner,
-    compiler_worker: Option<PathBuf>,
-    args: &mut Vec<String>,
+    args: &[String],
     record_path: Option<&str>,
     profile: Option<&crate::prof_command::Run>,
     streams: &[File; 2],
@@ -505,9 +492,6 @@ fn structured_run(
     };
     let launch = || -> Result<_, Box<dyn std::error::Error>> {
         let path = std::fs::canonicalize(&native.executable)?;
-        if let Some(worker) = compiler_worker {
-            args.insert(0, format!("--hirsel-compiler-worker={}", worker.display()));
-        }
         if let Some(profile) = profile {
             return profile.capture(&path, args, record_path, Some(streams));
         }
@@ -520,7 +504,7 @@ fn structured_run(
         if let Some(path) = record_path {
             program.env("HIRSEL_RECORD", path);
         }
-        hirsel_core_driver::native_entry::launch_config::resolver(&path)?.direct(&mut program)?;
+        hirsel_core_driver::native_entry::launch_config::services(&path)?.direct(&mut program)?;
         Ok(signals::status(&mut program)?)
     };
     launch().map(Some)

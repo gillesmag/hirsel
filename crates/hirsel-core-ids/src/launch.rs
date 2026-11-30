@@ -53,6 +53,8 @@ pub fn describe_version_word(field: u64, index: u64) -> Option<u64> {
 pub const MAX_MOVE_ENVELOPE: usize = 4096;
 /// Private platform transport for the launcher PID, image descriptor and SHA-256.
 pub const LAUNCH_IMAGE_ENV: &str = "HIRSEL_LAUNCH_IMAGE";
+/// The launcher-designated compiler for this executable.
+pub const COMPILER_WORKER_ENV: &str = "HIRSEL_LAUNCH_COMPILER";
 /// Presence selects the test runner's versioned fair dispatch of closed units.
 pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
 /// A directory or Exec-workdir slot sealed as this byte string names no path:

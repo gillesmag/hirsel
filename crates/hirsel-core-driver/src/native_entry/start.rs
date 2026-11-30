@@ -177,14 +177,7 @@ pub(super) fn emit(
             .map_err(error)?;
         f.address(operations)
     };
-    let compiler_kind = grant_kind("Compiler").unwrap();
-    let compiler_ops = if plan.replay.is_none()
-        && plan.grant_mask & (1 << compiler_kind) != 0
-        && plan
-            .parameters
-            .iter()
-            .any(|requirement| requirement.kind == compiler_kind)
-    {
+    let compiler_ops = if plan.designates_compiler() {
         let operations = f
             .object
             .declare_data("hirsel_core_os_compiler_ops", Linkage::Import, false, false)

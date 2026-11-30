@@ -197,6 +197,8 @@ impl Run {
             executable,
             arguments,
             record: record.map(OsStr::new),
+            compiler_worker: hirsel_core_driver::native_entry::launch_config::services(executable)?
+                .compiler_worker()?,
             observation: raw.as_ref().map(|file| ObservationOptions {
                 path: file.path(),
                 tasks: self.tasks,

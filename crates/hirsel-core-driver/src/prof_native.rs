@@ -9,6 +9,7 @@ fn capture_native_profile(
             executable: program,
             arguments: &[],
             record: None,
+            compiler_worker: None,
             observation: observation.map(|path| hirsel_prof::ObservationOptions {
                 path,
                 tasks: true,

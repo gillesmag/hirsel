@@ -46,7 +46,6 @@ pub(super) fn launch_arguments(
                 word.split_once('=').map(|(key, _)| key),
                 Some(
                     "--hirsel-set"
-                        | "--hirsel-compiler-worker"
                         | "--hirsel-compiler-settings"
                         | "--hirsel-compiler-set"
                         | "--hirsel-exec"
@@ -237,6 +236,7 @@ pub(super) fn spawn_child(
     let mut triggers = None;
     let host_pid = std::process::id();
     command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
+    image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
     match &launch.mode {
         Mode::Serving(_, serve) => {
@@ -268,8 +268,8 @@ pub(super) fn spawn_child(
             }
             let (ours, theirs) = UnixStream::pair()?;
             slots.push((above_launch_slots(listener_fd)?, 3));
-            let control = if image.resolver.needed() {
-                image.resolver.start(&mut command, Some(&theirs))?
+            let control = if image.services.resolver.needed() {
+                image.services.resolver.start(&mut command, Some(&theirs))?
             } else {
                 theirs
             };

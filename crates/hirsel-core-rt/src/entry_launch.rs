@@ -19,7 +19,7 @@ impl HostLaunch {
 
 pub(super) struct LaunchOptions<'a> {
     pub(super) foreign: hirsel_core_ids::foreign_settings::ForeignSettings,
-    pub(super) compiler_worker: Option<&'a Path>,
+    pub(super) compiler_worker: Option<std::path::PathBuf>,
     pub(super) compiler_settings: Option<&'a Path>,
     pub(super) compiler_assignments: Vec<&'a str>,
     pub(super) n_place: u64,
@@ -70,7 +70,17 @@ pub(super) fn parse<'a>(
     let mut width = None;
     let mut helper_stack = None;
     let mut wasm_stack = None;
-    let mut compiler_worker = None;
+    let compiler_worker = (config.grant_mask & (1 << super::COMPILER) != 0
+        && !config.compiler_ops.is_null())
+    .then(|| std::env::var_os(hirsel_core_ids::launch::COMPILER_WORKER_ENV))
+    .flatten()
+    .map(std::path::PathBuf::from);
+    if compiler_worker
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+    }
     let mut compiler_settings = None;
     let mut compiler_assignments = Vec::new();
     let mut exec_approvals = Vec::new();
@@ -97,13 +107,6 @@ pub(super) fn parse<'a>(
                 .is_some()
             {
                 return Err(io::Error::other(format!("repeated setting {key}")).into());
-            }
-        } else if let Some(worker) = argument.strip_prefix(b"--hirsel-compiler-worker=")
-            && config.grant_mask & (1 << super::COMPILER) != 0
-        {
-            let worker = Path::new(OsStr::from_bytes(worker));
-            if !worker.is_absolute() || compiler_worker.replace(worker).is_some() {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
         } else if let Some(path) = argument.strip_prefix(b"--hirsel-compiler-settings=") {
             let path = Path::new(OsStr::from_bytes(path));

@@ -151,7 +151,7 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
 
 fn brokered_command(image: &Path) -> Command {
     let mut command = Command::new(image);
-    crate::native_entry::launch_config::resolver(image)
+    crate::native_entry::launch_config::services(image)
         .unwrap()
         .direct(&mut command)
         .unwrap();
