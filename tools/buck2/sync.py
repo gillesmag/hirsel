@@ -438,7 +438,7 @@ def first_party(meta: dict, fixture_deps) -> str:
     out.append(apple_metadata_gate(READS, starlark))
     out.append("\n" + call("cxx_library", name="hirsel-abort-renderer",
                             srcs=["crates/hirsel-core-layout/src/show/abort.c"],
-                            compiler_flags=["-std=c11", "-ffreestanding"], preferred_linkage="static"))
+                            compiler_flags=["-std=c11", "-ffreestanding", "-Oz"], preferred_linkage="static"))
     out.append("\n" + call("export_file", name="reviewed-http1-bundle", src="core/tests/decoder-corpus/http1.json", visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_core_image", name="hirsel-core-image", srcs=Raw('glob(["core/core/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"])')))
     out.append("\n" + call("hirsel_script_test", name="test-filter", script="tools/tests/test_filter.py",

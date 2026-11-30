@@ -19,7 +19,7 @@ fn main() {
     let compile = Command::new(tool("clang"))
         .args([
             "-std=c11",
-            "-O2",
+            "-Oz",
             "-fPIC",
             "-ffreestanding",
             "-c",
