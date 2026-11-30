@@ -6,9 +6,12 @@
 use super::*;
 
 impl Program<'_> {
-    /// This request's computed constants, each with the site its refusal names:
-    /// the constant's declaration.
+    /// This request's computed constants whose initializer bodies are checked,
+    /// each with the declaration site its refusal names.
     pub fn computed_constants(&self) -> Vec<(DefPath, Site)> {
+        if self.checked_bodies().is_empty() {
+            return Vec::new();
+        }
         (self.constants.base_len()..self.constants.len())
             .filter(|&i| self.constants[i].computed && self.constants[i].ty != ERROR)
             .map(|i| {
