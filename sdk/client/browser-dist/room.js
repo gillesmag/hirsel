@@ -122,7 +122,8 @@ export class RoomMember {
     }
     // A lost membership drops its roster. The latest local state can be sent again
     // when a new membership is admitted.
-    end() {
+    end() { this.clearMembership()?.(); }
+    clearMembership() {
         const seatBefore = this.self;
         this.self = undefined;
         this.full = false;
@@ -131,9 +132,10 @@ export class RoomMember {
         this.incarnation = undefined;
         this.revision = undefined;
         this.owed = this.stored !== undefined;
-        if (seatBefore !== undefined)
-            this.handlers.onSeat?.(undefined, seatBefore);
         this.drop();
+        const handler = this.handlers.onSeat;
+        if (seatBefore !== undefined && handler)
+            return () => handler.call(this.handlers, undefined, seatBefore);
     }
     drop() {
         if (this.timer !== undefined) {

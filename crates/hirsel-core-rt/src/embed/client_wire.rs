@@ -1,7 +1,7 @@
 //! Inbound WebSocket framing, `Batch`/`Reset`/`Live`/`Ended` handling, and lane pumping.
 use super::*;
 use std::{
-    collections::hash_map::RandomState,
+    collections::{BTreeSet, hash_map::RandomState},
     hash::{BuildHasher, Hasher},
     sync::atomic::AtomicU64,
 };
@@ -459,12 +459,53 @@ impl ClientEngine {
 
                 // 1. Apply subscription groups.
                 // Groups apply in wire order: a Complete replaces the image from empty.
+                // runner.Grant encodes Denied as the little-endian u32 tag 0.
+                const DENIED: &[u8] = &[0; 4];
+                let revocations: BTreeSet<_> = groups
+                    .iter()
+                    .filter_map(|group| {
+                        let wire = group.sub();
+                        let sub = st.wire_subs.get(&wire)?;
+                        (sub.is_room
+                            && group.value() == Some(DENIED)
+                            && sub.image.value() != Some(DENIED))
+                        .then_some(wire)
+                    })
+                    .collect();
+                let mut deliveries = Vec::new();
                 for group in &groups {
-                    let (more, paused) = self.apply_group_locked(st, group);
+                    let (more, paused) = self.apply_group_locked(st, group, &mut deliveries);
                     out.extend(more);
                     if paused {
                         pause_reads = true;
                     }
+                }
+                let mut seat_losses = Vec::new();
+                for wire in revocations {
+                    if let Some(sub) = st.wire_subs.get_mut(&wire)
+                        && sub.image.value() == Some(DENIED)
+                        && let Some(event) = sub.room.as_mut().and_then(RoomState::clear_membership)
+                    {
+                        let bytes = event.encode_bytes();
+                        let charge =
+                            self.account
+                                .try_reserve(bytes.len() as u64)
+                                .unwrap_or_else(|_| {
+                                    pause_reads = true;
+                                    0
+                                });
+                        seat_losses.push(DeliveryItem::RoomEvent {
+                            session: st.session_id,
+                            room: sub.host_id,
+                            bytes,
+                            charge,
+                            is_ended: false,
+                            on_start: None,
+                        });
+                    }
+                }
+                for item in seat_losses.into_iter().chain(deliveries) {
+                    let _ = self.delivery.enqueue(item);
                 }
                 // 2. Apply call outcomes.
                 pause_reads |= self.apply_local_locked(st, local);
@@ -612,7 +653,12 @@ impl ClientEngine {
         (out, pause_reads)
     }
 
-    fn apply_group_locked(&self, st: &mut SessionState, group: &Group) -> (Vec<Frame>, bool) {
+    fn apply_group_locked(
+        &self,
+        st: &mut SessionState,
+        group: &Group,
+        deliveries: &mut Vec<DeliveryItem>,
+    ) -> (Vec<Frame>, bool) {
         let mut out = Vec::new();
         let mut pause_reads = false;
         let Some(sub) = st.wire_subs.get_mut(&group.sub()) else {
@@ -635,7 +681,7 @@ impl ClientEngine {
                     }
                 };
                 if is_room {
-                    let _ = self.delivery.enqueue(DeliveryItem::RoomEvent {
+                    deliveries.push(DeliveryItem::RoomEvent {
                         session: st.session_id,
                         room: host_id,
                         bytes,
@@ -644,7 +690,7 @@ impl ClientEngine {
                         on_start: None,
                     });
                 } else {
-                    let _ = self.delivery.enqueue(DeliveryItem::Change {
+                    deliveries.push(DeliveryItem::Change {
                         session: st.session_id,
                         sub: host_id,
                         bytes,
@@ -663,7 +709,7 @@ impl ClientEngine {
                     if is_room {
                         st.host_rooms.remove(&host_id);
                         let ev = RoomEvent::Ended(SubEnd::ClientCapacity).encode_bytes();
-                        let _ = self.delivery.enqueue(DeliveryItem::RoomEvent {
+                        deliveries.push(DeliveryItem::RoomEvent {
                             session: st.session_id,
                             room: host_id,
                             bytes: ev,
@@ -676,7 +722,7 @@ impl ClientEngine {
                     } else {
                         st.host_subs.remove(&host_id);
                         let ev = SubEnd::ClientCapacity.encode_bytes();
-                        let _ = self.delivery.enqueue(DeliveryItem::SubEnded {
+                        deliveries.push(DeliveryItem::SubEnded {
                             session: st.session_id,
                             sub: host_id,
                             bytes: ev,

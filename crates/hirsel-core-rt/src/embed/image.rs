@@ -27,6 +27,10 @@ impl SubImage {
         }
     }
 
+    pub(crate) fn value(&self) -> Option<&[u8]> {
+        self.value.as_deref()
+    }
+
     pub(crate) fn apply_group(
         &mut self,
         group: &Group,

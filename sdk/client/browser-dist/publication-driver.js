@@ -173,7 +173,10 @@ export class PublicationDriver {
             }
             await this.session.run({ tag: 'PublishedVersion', epoch, version });
             this.version = version;
-            this.publishBatch(version, this.subscriptions.commit(staged), staged.events, delivered, frame, staged.groups);
+            const { content, seatLosses } = this.subscriptions.commit(staged);
+            for (const notify of seatLosses)
+                eventCallback(notify, this.session.diagnostic);
+            this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
         }
         else if (frame.tag === 'Reset') {
             const [version, outcomes, local] = frame.values;

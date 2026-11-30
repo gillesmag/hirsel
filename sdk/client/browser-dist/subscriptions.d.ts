@@ -27,7 +27,10 @@ export declare class Subscriptions {
             occurrence: Occurrence<unknown>;
         }[];
     } | undefined;
-    commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): Content[];
+    commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): {
+        content: Content[];
+        seatLosses: (() => void)[];
+    };
     receiveLive(parts: readonly Part[]): {
         parts: Part[];
     } | {

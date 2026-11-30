@@ -1683,7 +1683,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
-  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,row,batch,want,returned,credential}));
+  if(corpus)Object.assign(tests,corpusTests({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}));
   let cases=0;
   try {
     for(const [name,test] of Object.entries(tests)) {
@@ -1703,7 +1703,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope'];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions'];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

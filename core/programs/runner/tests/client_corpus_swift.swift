@@ -1,7 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
-import HirselCore
+@testable import HirselCore
 import HirselLive
 import HirselObservable
 import RemotePlace
@@ -64,6 +64,58 @@ struct Transcript: Decodable {
     let cases: [Case]
 }
 
+struct RoomGrantCase: Decodable {
+    enum Grant: String, Decodable {
+        case denied = "Denied", watch = "Watch", join = "Join"
+
+        var bytes: Data {
+            switch self {
+            case .denied: return Data([0, 0, 0, 0])
+            case .watch: return Data([1, 0, 0, 0])
+            case .join: return Data([2, 0, 0, 0])
+            }
+        }
+    }
+
+    struct Image: Decodable {
+        let seat: UInt32?
+        let peers: [UInt32]
+        let revision: UInt64
+
+        func live(_ sub: UInt32) -> Frame {
+            let caller = Caller(issuer: 2, subject: Data([1]))
+            return .live([Part(sub: sub, kind: .complete(seat), incarnation: .init(item0: 1, item1: 0),
+                               revision: revision, snapshot: true,
+                               joined: peers.map { .init(item0: $0, item1: caller) },
+                               states: [], msgs: [], left: [], gap: 0, lost: 0)])
+        }
+    }
+
+    struct Expected: Decodable {
+        let seat: UInt32?
+        let peers: Int
+        let revision: UInt64?
+        let onSeat: [[UInt32?]]
+
+        enum CodingKeys: String, CodingKey { case seat = "self", peers, revision, onSeat }
+
+        func assertRoster(_ roster: Roster?, _ seatChanges: [[UInt32?]], _ context: String) throws {
+            try require(roster?.seat == seat && (roster?.members.count ?? 0) == peers
+                        && roster?.snapshotRevision == revision && seatChanges == onSeat,
+                        "\(context): wrong seat, roster, revision or seat transition")
+            if revision == nil { try require(roster == nil, "\(context): stale incarnation") }
+            else { try require(roster?.hi == 1 && roster?.lo == 0, "\(context): wrong incarnation") }
+        }
+    }
+
+    let from: Grant
+    let to: Grant
+    let initial: Image?
+    let part: Image?
+    let batchState: Expected
+    let after: Expected
+}
+
 let budget = Budget(bytes: 1_000_000, work: 10_000)
 let config = Open(required: [.sessionMemory, .live], hard: budget, reserve: Budget(bytes: 1024, work: 32))
 let digest = Data([37, 99])
@@ -81,6 +133,7 @@ let memoryPlace = PlaceConfiguration(digest: digest, target: "corpus", allowance
 )
 
 struct Peer {
+    let place: PlaceConfiguration
     var state: ClientState
     var attempt: UInt64 = 0
     var sends: [Frame] = []
@@ -92,7 +145,10 @@ struct Peer {
     var nextCall: UInt64 = 1
     var now: UInt64 = 1_369_353_600_000
 
-    init() { state = ClientState(place: memoryPlace, nonce: 3799) }
+    init(place: PlaceConfiguration = memoryPlace) {
+        self.place = place
+        state = ClientState(place: place, nonce: 3799)
+    }
 
     mutating func input(_ value: StepInput) throws -> PullResult? {
         let (next, output) = ClientState.step(state, value)
@@ -121,12 +177,12 @@ struct Peer {
     mutating func open(reconnecting: Bool = false, configuration: Open = config) throws {
         _ = try input(.host(reconnecting ? .reconnect : .open(configuration)))
         guard case let .hello(_, wants, _)? = sends.first else { throw LawFailure("Hello missing") }
-        try require(wants == memoryPlace.entries.map(\.want), "Hello changed Want.recovery")
+        try require(wants == place.entries.map(\.want), "Hello changed Want.recovery")
         sends.removeAll()
         let grant = CallCredit(calls: 100_000, byte_count: 10_000_000, share_calls: 256, share_bytes: 1_000_000)
         _ = try input(.received(attempt, .welcome(Caller(issuer: 2, subject: Data([1])), attempt,
             grant, 262_144, 0, digest, "corpus", 1_048_576, 1_369_353_600_000, 100_000)))
-        for i in memoryPlace.entries.indices {
+        for i in place.entries.indices {
             _ = try input(.received(attempt, .placed(.ready(i == 11 ? 0 : UInt32(i)))))
         }
     }
@@ -262,6 +318,43 @@ struct Peer {
                         "wrong Fate, outcome or delivery version")
             try require(!state.pendingIDs.contains(id), "Fate published before pending retired")
         }
+    }
+}
+
+func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
+    let want = Want(identity: Data([1]), args_fp: 1, result_fp: 2, recovery: nil)
+    let entry = EntryValidation(want: want, arguments: { _ in }, result: { _ in }, slots: [], kind: .room,
+                                state: { _ in }, message: { _ in })
+    let place = PlaceConfiguration(digest: digest, target: "corpus", allowance: 1_048_576, entries: [entry])
+    for test in cases {
+        let name = "\(test.from.rawValue) to \(test.to.rawValue)"
+        var peer = Peer(place: place)
+        try peer.open()
+        let handle: UInt32 = 90
+        _ = try peer.input(.host(.subscribe(handle, want, Data())))
+        guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        _ = try peer.input(.received(peer.attempt, .batch(1, [.complete(wire, test.from.bytes, [])], [], [])))
+        _ = try peer.page()
+        if let initial = test.initial {
+            _ = try peer.input(.received(peer.attempt, initial.live(wire)))
+            guard case .room = try peer.page() else { throw LawFailure("initial roster missing") }
+        }
+        let initialSeat = peer.state.roomRoster(handle)?.seat
+        _ = try peer.input(.received(peer.attempt, .batch(2, [.delta(wire, test.to.bytes, [], [])], [], [])))
+        guard case let .batch(batch) = try peer.page(),
+              batch.groups == [.delta(handle, test.to.bytes, [], [])] else { throw LawFailure("grant Batch missing") }
+        let atBatch = peer.state.roomRoster(handle)
+        var seatChanges: [[UInt32?]] = []
+        if initialSeat != atBatch?.seat { seatChanges.append([atBatch?.seat, initialSeat]) }
+        try test.batchState.assertRoster(atBatch, seatChanges, "\(name) at Batch")
+        if let part = test.part {
+            _ = try peer.input(.received(peer.attempt, part.live(wire)))
+            guard case .room = try peer.page() else { throw LawFailure("\(name) roster missing") }
+        }
+        let after = peer.state.roomRoster(handle)
+        if atBatch?.seat != after?.seat { seatChanges.append([after?.seat, atBatch?.seat]) }
+        try test.after.assertRoster(after, seatChanges, "\(name) after Live")
+        try require(peer.sends == [.subscribe(wire, 0, Data(), nil)], "\(name) changed its room subscription")
     }
 }
 
@@ -425,6 +518,9 @@ struct ClientCorpus {
         try crashAtSend()
         try crashedProcess()
         print("PASS crash_at_send memory profile")
+        let grantPath = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-room-grants.json")
+        try roomGrantTransitions(JSONDecoder().decode([RoomGrantCase].self, from: Data(contentsOf: grantPath)))
+        print("PASS room_grant_transitions")
         if args.count > 3 { try await live(URL(string: args[3])!) }
     }
 }

@@ -23,8 +23,8 @@ export interface RoomPeersChange {
 export interface RoomHandlers<S, M> {
   onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void;
   // Every change to this membership's peer id, including undefined when a session end,
-  // a full room or a membership image without an admission clears it. `previous` is the
-  // id it replaces.
+  // a Denied grant, a full room or a membership image without an admission clears it.
+  // `previous` is the id it replaces.
   onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void;
   onMessage?: (from: PeerId, message: M, direct: boolean) => void;
   /** Runs before any onMessage callback for the same Part. */
@@ -151,13 +151,16 @@ export class RoomMember {
   }
   // A lost membership drops its roster. The latest local state can be sent again
   // when a new membership is admitted.
-  end(): void {
+  end(): void { this.clearMembership()?.(); }
+
+  clearMembership(): (() => void) | undefined {
     const seatBefore = this.self;
     this.self = undefined; this.full = false;
     this.peers.clear(); this.unconfirmed = undefined; this.incarnation = undefined; this.revision = undefined;
     this.owed = this.stored !== undefined;
-    if (seatBefore !== undefined) this.handlers.onSeat?.(undefined, seatBefore);
     this.drop();
+    const handler = this.handlers.onSeat;
+    if (seatBefore !== undefined && handler) return () => handler.call(this.handlers, undefined, seatBefore);
   }
   drop(): void {
     if (this.timer !== undefined) { this.link.clock.clear(this.timer); this.timer = undefined; }

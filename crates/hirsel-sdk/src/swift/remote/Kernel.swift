@@ -24,13 +24,15 @@ private struct Subscription: Sendable {
     let arguments: Data
     var wire: UInt32?
     var established = false
+    var denied = false
     var roster: Roster?
 }
 
-private struct Roster: Sendable {
+struct Roster: Sendable {
     let hi: UInt64
     let lo: UInt64
     var revision: UInt64
+    var snapshotRevision: UInt64?
     var seat: UInt32?
     var members: Set<UInt32>
 }
@@ -115,6 +117,10 @@ public struct ClientState: Sendable {
     public var isOffline: Bool { phase == .offline }
 
     public var pendingIDs: [Data] { intents.map(\.id) }
+
+    func roomRoster(_ handle: UInt32) -> Roster? {
+        subscriptions.first { $0.handle == handle }?.roster
+    }
 
     public var pending: [PendingIntent] {
         intents.map { intent in
@@ -341,7 +347,14 @@ public struct ClientState: Sendable {
             let ordered = groups.enumerated().sorted {
                 (wireID($0.element), $0.offset) < (wireID($1.element), $1.offset)
             }
-            let mapped = try ordered.compactMap { try apply($0.element) }
+            var roomGrants: [Int: Data] = [:]
+            let mapped = try ordered.compactMap { try apply($0.element, roomGrants: &roomGrants) }
+            for (index, grant) in roomGrants {
+                // runner.Grant's Denied variant has the little-endian u32 tag 0.
+                let denied = grant == Data(repeating: 0, count: 4)
+                if denied && !subscriptions[index].denied { subscriptions[index].roster = nil }
+                subscriptions[index].denied = denied
+            }
             let work = mapped.reduce(fates.count) { count, group in
                 switch group {
                 case let .complete(_, _, rows): return count + 1 + rows.count
@@ -529,7 +542,7 @@ public struct ClientState: Sendable {
         }
     }
 
-    private mutating func apply(_ group: Group) throws -> Group? {
+    private mutating func apply(_ group: Group, roomGrants: inout [Int: Data]) throws -> Group? {
         switch group {
         case let .complete(wire, value, rows):
             guard let index = try subscription(wire) else { return nil }
@@ -541,6 +554,7 @@ public struct ClientState: Sendable {
                 try entry.validate(row)
             }
             subscriptions[index].established = true
+            if entry.kind == .room { roomGrants[index] = value }
             return .complete(sub.handle, value, rows)
         case let .delta(wire, value, rows, events):
             guard let index = try subscription(wire) else { return nil }
@@ -548,6 +562,7 @@ public struct ClientState: Sendable {
             let entry = place.entries[sub.entry]
             guard sub.established else { throw HirselCodecError.invalidTag }
             if let value { try entry.result(value) }
+            if entry.kind == .room, let value { roomGrants[index] = value }
             for row in rows { try entry.validate(row) }
             var previous: UInt32?
             for event in events {
@@ -599,6 +614,7 @@ public struct ClientState: Sendable {
                 if current.seat == peer { current.seat = nil }
             }
             current.revision = part.revision
+            if part.snapshot { current.snapshotRevision = part.revision }
             roster = current
         }
         subscriptions[index].roster = roster
@@ -615,6 +631,7 @@ public struct ClientState: Sendable {
             if let wire = sub.wire, attempt != nil { send(.unsubscribe(wire), &effects) }
             subscriptions[index].wire = nil
             subscriptions[index].established = false
+            subscriptions[index].denied = false
             subscriptions[index].roster = nil
         }
         return affected

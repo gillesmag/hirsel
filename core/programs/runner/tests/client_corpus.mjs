@@ -5,6 +5,7 @@
 // recorded bytes directly.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 
 const hex = bytes => Buffer.from(bytes).toString('hex');
 const unhex = text => Uint8Array.from(Buffer.from(text,'hex'));
@@ -21,7 +22,51 @@ export const unsupported = {
 };
 const recovered = {tag:'Some',value:{tag:'Recovered'}};
 
-export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,row,batch,want,returned}) {
+async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle}) {
+  const cases=JSON.parse(await readFile(new URL('./client-room-grants.json',import.meta.url),'utf8'));
+  const roomWant={...want,recovery:{tag:'None'}};
+  const grantBytes=grant=>bytes(['Denied','Watch','Join'].indexOf(grant),0,0,0);
+  const decode={value:raw=>({tag:['Denied','Watch','Join'][raw[0]]})};
+  const codec={decode:raw=>raw,encode:raw=>raw};
+  for (const {from,to,initial,part,batchState,after} of cases) {
+    const name=`${from} to ${to}`;
+    const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
+    await ready(h);
+    const seats=[], observed=[];
+    const roster=()=>({self:room.self ?? null,peers:room.peers().size,revision:Number(room.revision) || null,
+      incarnation:room.incarnation === undefined ? null : room.incarnation});
+    const handlers={onSeat(self,previous) {
+      assert.equal(this,handlers);
+      seats.push([self ?? null,previous ?? null]);
+      if (self === undefined && room.value().value?.tag === 'Denied') observed.push(roster());
+    }};
+    const room=h.client.room(roomWant,bytes(),handlers,decode,{state:codec,message:codec,peers:2,stateMax:1,messageMax:1});
+    await settle();
+    const socket=h.server.sockets.at(-1);
+    const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
+    const emit=async frame=>{ h.server.emit(socket,frame); await settle(); };
+    const live=({seat,peers,revision})=>emit({tag:'Live',value:[{sub,kind:{tag:'Complete',
+      value:seat === null ? {tag:'None'} : {tag:'Some',value:seat}},incarnation:[1n,0n],revision:BigInt(revision),
+      snapshot:true,joined:peers.map(id=>[id,caller]),states:[],msgs:[],left:[],gap:0,lost:0}]});
+    const snapshot=expected=>({...expected,incarnation:expected.revision === null ? null : '01000000000000000000000000000000'});
+    await emit(batch(1n,[complete(sub,[],grantBytes(from))]));
+    if (initial) await live(initial);
+    seats.length=0;
+    h.client.observe(unit=>{
+      if (unit.tag === 'Batch') observed.push({grant:room.value().value?.tag,...roster(),onSeat:[...seats]});
+    });
+    await emit(batch(2n,[delta(sub,[],grantBytes(to))]));
+    const publicBatch={grant:to,...snapshot(batchState)};
+    const {onSeat,...batchRoster}=snapshot(batchState);
+    assert.deepEqual(observed,to === 'Denied' && onSeat.length ? [batchRoster,publicBatch] : [publicBatch],`${name} at Batch`);
+    if (part) await live(part);
+    assert.deepEqual({...roster(),onSeat:seats},snapshot(after),`${name} after Live`);
+    assert.equal(room.current(),true,`${name} keeps its subscription`);
+    assert.equal(h.server.sent.filter(f=>f.tag==='Subscribe').length,1,`${name} keeps its wire ID`);
+  }
+}
+
+export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned}) {
   const queries=new Set();
   for(const {steps} of corpus.cases) for(const step of steps) if(step.up) {
     const f=codec.decode(unhex(step.up)); if(f.tag==='Subscribe')queries.add(f.values[1]);
@@ -182,7 +227,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
       await down(p,run,observed);
     }
   }
-  const out={};
+  const out={corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
   for(const test of corpus.cases) {
     if(unsupported[test.name])continue;
     out['corpus_'+test.name]=async()=>{ for(const observed of [true,false])await replay(test,observed); };

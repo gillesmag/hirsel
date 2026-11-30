@@ -1,0 +1,34 @@
+[
+  {
+    "from": "Join", "to": "Denied",
+    "initial": {"seat": 2, "peers": [1, 2], "revision": 2}, "part": null,
+    "batchState": {"self": null, "peers": 0, "revision": null, "onSeat": [[null, 2]]},
+    "after": {"self": null, "peers": 0, "revision": null, "onSeat": [[null, 2]]}
+  },
+  {
+    "from": "Watch", "to": "Denied",
+    "initial": {"seat": null, "peers": [1], "revision": 1}, "part": null,
+    "batchState": {"self": null, "peers": 0, "revision": null, "onSeat": []},
+    "after": {"self": null, "peers": 0, "revision": null, "onSeat": []}
+  },
+  {
+    "from": "Join", "to": "Watch",
+    "initial": {"seat": 2, "peers": [1, 2], "revision": 2},
+    "part": {"seat": null, "peers": [1], "revision": 3},
+    "batchState": {"self": 2, "peers": 2, "revision": 2, "onSeat": []},
+    "after": {"self": null, "peers": 1, "revision": 3, "onSeat": [[null, 2]]}
+  },
+  {
+    "from": "Watch", "to": "Join",
+    "initial": {"seat": null, "peers": [1], "revision": 1},
+    "part": {"seat": 2, "peers": [1, 2], "revision": 2},
+    "batchState": {"self": null, "peers": 1, "revision": 1, "onSeat": []},
+    "after": {"self": 2, "peers": 2, "revision": 2, "onSeat": [[2, null]]}
+  },
+  {
+    "from": "Denied", "to": "Join", "initial": null,
+    "part": {"seat": 3, "peers": [1, 3], "revision": 4},
+    "batchState": {"self": null, "peers": 0, "revision": null, "onSeat": []},
+    "after": {"self": 3, "peers": 2, "revision": 4, "onSeat": [[3, null]]}
+  }
+]

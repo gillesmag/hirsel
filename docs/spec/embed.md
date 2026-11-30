@@ -796,6 +796,10 @@ Some semantics are pinned beyond the types:
     follow in that order.
   - `Admission` and `Peers` events have no order between them, as `Live` and `Batch`
     frames have none.
+  - When a Batch changes a grant to `Denied`, the client clears that membership before
+    delivering callbacks for the Batch. If the room held a roster, a `Peers` event lists
+    the departed peers and clears `me`, `incarnation` and `revision` before `Admission`.
+    The room subscription stays open.
 
 **Rooms.** The ABI exposes the TypeScript room surface:
 

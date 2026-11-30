@@ -81,6 +81,7 @@ export declare class RoomMember {
     decode(part: Part): Decoded;
     apply(part: Part, [states, msgs]: Decoded): void;
     end(): void;
+    clearMembership(): (() => void) | undefined;
     drop(): void;
     flush(): void;
     set(state: unknown): void;

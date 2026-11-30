@@ -64,9 +64,19 @@ export class Subscriptions {
     return {edits, groups: mapped, events: events.map(({handle, occurrence}) => ({handle, occurrence}))};
   }
 
-  commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): Content[] {
-    return batch.edits.flatMap(({sub, wire, edit}) => sub.wireId === wire
-      ? [{handle: sub.handle, change: commitImage(sub, edit)}] : []);
+  commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>) {
+    const content: Content[] = [], seatLosses: (() => void)[] = [];
+    for (const {sub, wire, edit} of batch.edits) {
+      if (sub.wireId !== wire) continue;
+      content.push({handle: sub.handle, change: commitImage(sub, edit)});
+      const raw = edit.value?.raw;
+      // runner.Grant encodes Denied as the little-endian u32 tag 0.
+      if (raw?.length === 4 && raw.every(byte => byte === 0)) {
+        const notify = this.rooms.get(sub)?.clearMembership();
+        if (notify) seatLosses.push(notify);
+      }
+    }
+    return {content, seatLosses};
   }
 
   receiveLive(parts: readonly Part[]): {parts: Part[]} | {code: number} {

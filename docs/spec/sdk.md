@@ -179,8 +179,7 @@ The handlers are `onPeers(peers, change)`, with `change` naming the `joined`,
 change, `renewed` when the Part began a new incarnation, and `selfChanged`
 when the Part changed this membership's peer id; `onSeat(self, previous)`
 after every change to `self`, including admission and reseating, with `self`
-undefined when a session end, a full room or a membership image without an
-admission clears the seat; `onMessage(from, message, direct)`; `onGap(n)` for
+undefined when the seat clears; `onMessage(from, message, direct)`; `onGap(n)` for
 messages to this client the server dropped; `onLost(n)` for ephemeral messages
 from this client that were dropped, never for seat loss; `onFull()` when the
 grant holds but the room has no place yet; and `onEnd` as for a subscription,
@@ -189,6 +188,12 @@ once after the server's `Ended`. The SDK applies each Part's `joined`, then
 `onMessage` runs. For a Part that reports a gap, `onGap` runs before any
 `onMessage` from that Part. Native `RoomIn` likewise delivers `Gap` before the
 same Part's `Message` events. There is no order between `Live` and `Batch`.
+
+A grant change to `Denied` ends the membership: the client clears the seat, peers,
+incarnation and revision, and `onSeat(undefined, previous)` fires if the room held a
+seat. The subscription stays open, and a later `Watch` or `Join` grant starts a new
+membership. A full room or a membership image without an admission also clears the seat.
+The client applies the clear before running handlers for that Batch.
 
 In Hirsel, `runner.room_client.Membership[S, M]` takes the registered state and message
 types. `Room[M]` uses `Bytes` for state. `set(mut room, Some(value))` publishes state
@@ -204,11 +209,14 @@ membership's image, which may span several Parts. A peer it shows continues
 with its caller and the state the image carries, and is not reported as
 joined. A peer it has not shown by the Part with `snapshot` set has left, and
 is in that Part's `left`. A `full` Part's zero head changes neither the
-incarnation nor the revision. When a session ends, the client clears the seat, peers, incarnation and
-revision. `onSeat(undefined, previous)` fires if the room held a seat. The SDK
-resubscribes under a fresh sub id. Its next membership starts with the roster
-and current states the relay supplies on admission. Parts for a room this client left are
-ignored.
+incarnation nor the revision. When a session ends, the client clears the seat, peers,
+incarnation and revision. `onSeat(undefined, previous)` fires if the room held a seat.
+The SDK resubscribes under a fresh sub id. Its next membership starts with the roster
+and current states the relay supplies on admission. Parts for a room this client left
+are ignored. A grant change to `Denied` ends the membership: the client clears the seat,
+peers, incarnation and revision, and `onSeat(undefined, previous)` fires if the room
+held a seat. The subscription stays open, and a later `Watch` or `Join` grant starts a
+new membership.
 
 ### L3 reconciliation
 

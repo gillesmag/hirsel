@@ -28,6 +28,28 @@ impl RoomState {
         }
     }
 
+    pub(crate) fn clear_membership(&mut self) -> Option<RoomEvent> {
+        let had_roster = self.self_peer.is_some() || self.incarnation.is_some();
+        self.self_peer = None;
+        self.full = false;
+        self.incarnation = None;
+        self.revision = None;
+        self.unconfirmed = None;
+        self.owed_state = self.stored_state.is_some();
+        let peers = std::mem::take(&mut self.peers);
+        had_roster.then(|| {
+            RoomEvent::Peers(PeersChange {
+                incarnation: None,
+                revision: None,
+                renewed: false,
+                me: None,
+                joined: Vec::new(),
+                states: Vec::new(),
+                left: peers.into_keys().collect(),
+            })
+        })
+    }
+
     /// Apply one `Part` according to `docs/spec/embed.md` lines 872-888 and `sdk/client/room.ts`.
     pub(crate) fn apply_part(&mut self, part: &Part) -> Vec<RoomEvent> {
         let mut events = Vec::new();

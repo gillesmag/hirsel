@@ -1,6 +1,6 @@
 hirsel.laws 1
 runner@1/client/call_socket_cuts src=1ea68bae2eda94b6 sig=333c4b1fcae589be run=4c3ef853c7dc0c9d bug=a3e078b7c364db8d oracle=e16bdbbf0ee07869 rows=pending
-runner@1/client/client_worker_budget src=1237f723f862bb76 sig=bccf31123f01f9c6 run=c7b2a52baff70a63 bug=e0f593f62f37fa2f oracle=f52f0195205f9415 rows=pending
+runner@1/client/client_worker_budget src=1237f723f862bb76 sig=d62a7a46bf87e5e5 run=c7b2a52baff70a63 bug=e0f593f62f37fa2f oracle=f52f0195205f9415 rows=pending
 runner@1/client/event_client_held_call src=8aa57f01e6569e4b sig=88075a17e909a237 run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/grant_mint_model/grant_mints_v267_shared_fails src=9831462adb3eaec9 sig=17bb3fbf5244dd8a run=c2c0c6612d4cbb79 bug=dc93619197d69383 oracle=29fcfa93e0579655 rows=pending
 runner@1/grant_mint_model/grant_mints_v269_closed src=65a7bd57a7ea2d7b sig=0b430c83bda6d810 run=c2c0c6612d4cbb79 bug=1ba03595acb46c9e oracle=a372c6d9816fff1b rows=pending
@@ -118,8 +118,8 @@ runner@1/runner/restored_child_leaves_parent_work_inert src=b1e87617f8cc78ce sig
 runner@1/runner/retired_quota_checked_before_idle_keyed_recovery src=76ca5f0b2152dfd8 sig=9916275112f52f68 run=52846919a3decb1f bug=- oracle=- rows=pending
 runner@1/runner/room_admits_300_funded_peers src=8d5321dfe5248f2c sig=5e92b782787bd5c9 run=6779e2cf5a45ab26 bug=- oracle=- rows=pending
 runner@1/runner/room_client_follows_relay_roster src=19339ee92895a6ac sig=dc1db36e20ceb83c run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-runner@1/runner/room_client_keeps_quiet_link src=61b40dbb3214de57 sig=9038206c4c127f62 run=607dcf6bff52df2b bug=- oracle=- rows=pending
-runner@1/runner/room_client_over_socket src=46175f80f53b068d sig=0869a092e5b2f22c run=607dcf6bff52df2b bug=- oracle=- rows=pending
+runner@1/runner/room_client_keeps_quiet_link src=61b40dbb3214de57 sig=098eba6e01a6481d run=607dcf6bff52df2b bug=- oracle=- rows=pending
+runner@1/runner/room_client_over_socket src=46175f80f53b068d sig=70ff0282ab57c1de run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/room_decode_capacity_reports_loss src=753569082b686ade sig=a2f37dbe9bd96eb3 run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/room_roster_identity src=4cb1c052c74636d5 sig=cbb9b76aeeff73e5 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/room_session_charge_covers_maximum_session src=4002ebbac9372dbd sig=5e43624fd8c36590 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
@@ -168,7 +168,7 @@ runner@1/runner/test_slot_images src=620aae2b43b0e4e6 sig=8838eecb959bbd5a run=b
 runner@1/runner/test_sse_expiry_terminal src=40bc96122cb1e484 sig=450eb3ea4cbf0361 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
 runner@1/runner/test_sse_repair_batch src=8afade8a58783267 sig=e1c0d6a5f36981fa run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
 runner@1/runner/test_stale_never_released src=f99a5cb537594772 sig=f508bcb98bf90e98 run=dbf6722727633166 bug=- oracle=- rows=pending
-runner@1/runner/test_subject_length_ingress src=e325bb66d7782441 sig=3fb4be5e2ceb6c78 run=607dcf6bff52df2b bug=- oracle=- rows=pending
+runner@1/runner/test_subject_length_ingress src=e325bb66d7782441 sig=30e3c87c0bc4cfff run=607dcf6bff52df2b bug=- oracle=- rows=pending
 runner@1/runner/test_subs_main src=22a218ff3622cbe9 sig=7bf1cba9fe303bdf run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_subs_reset_keeps_diff src=3104b486c69c91d0 sig=25fd9f4d7691a9e6 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/test_subscribe_order src=fa7f767bc895b25e sig=12753697e20b1b9a run=b1818af2b24835d3 bug=- oracle=- rows=pending
