@@ -46,6 +46,9 @@ JOBS = {
     "laws": Job(7200, (TOOLCHAIN,), "boat-law"),
     "store-retention-trace": Job(2700, (TOOLCHAIN,)),
     "fleet-sm1-trace": Job(2700, (TOOLCHAIN,)),
+    "store-proofs": Job(7200),
+    "fleet-proofs": Job(1800),
+    "lean-proofs": Job(2700, (TOOLCHAIN, EVALUATOR)),
     "s4-counts": Job(3600, (TOOLCHAIN, "//:bench-store-transfer", RUNTIME, "//tools/buck2:sdk-node",
                           "//tools/buck2:sdk-typescript", "//tools/buck2:sdk-node-types",
                           "//tools/buck2:sdk-undici-types")),
@@ -343,6 +346,22 @@ def trace(w):
     return verdict(w.command(python(verifier, *flags, "--trace-from-tests", evidence), timeout=1800))
 
 
+def proofs(w):
+    """Run a formal-model runner unchanged; its exit status is the verdict."""
+    seconds = JOBS[w.job].seconds - 60
+    if w.job == "lean-proofs":
+        command = python("tools/lean/check.py", "--hirsel", w.toolchain(), "--evaluator", w.artifact(EVALUATOR),
+                         "--scratch", w.out / "lean")
+    else:
+        command = python(f"proofs/{w.job.removesuffix('-proofs')}/check_proofs.py")
+    status = verdict(w.command(command, timeout=seconds))
+    if status.outcome == "failed":
+        # Each runner ends a red run with its summary line.
+        lines = [line for line in (w.out / "run.log").read_text(errors="replace").splitlines() if line.strip()]
+        return Result("failed", reason=lines[-1] if lines else status.reason)
+    return status
+
+
 def s4_counts(w):
     sys.path.insert(0, str(ROOT / "core/tools"))
     import law_board
@@ -446,6 +465,7 @@ def decoders(w):
 CHECKS = {
     "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws-lock": laws, "laws": laws,
     "store-retention-trace": trace, "fleet-sm1-trace": trace, "s4-counts": s4_counts,
+    "store-proofs": proofs, "fleet-proofs": proofs, "lean-proofs": proofs,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
     "w2-damage": w2_damage, "n1-browser-room": n1, "sanitizers-miri": sanitizers, "decoder-discovery": decoders,
 }

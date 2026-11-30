@@ -7,7 +7,8 @@ Checks:
   3. Quint typecheck, randomized invariant check, and ITF MBT trace generation on fleet_move.qnt.
   4. Veil (Lean 4) all-N inductive fencing proof in proofs/fleet/FleetMoveVeil.lean.
 
-External toolchains live under ~/.local/opt/fleet-formal and /tmp/ref-veil (never in the repo).
+External toolchains live under ~/.local/opt/fleet-formal and /tmp/ref-veil (never in the repo),
+pinned in proofs/formal_tools.py.
 """
 
 import argparse
@@ -20,9 +21,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import formal_tools  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
-TOOLS = Path(os.environ.get("FORMAL_TOOLS", Path.home() / ".local" / "opt" / "fleet-formal"))
-VEIL_DIR = Path(os.environ.get("VEIL_DIR", "/tmp/ref-veil"))
 TRACE_TEST = "hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf"
 
 
@@ -33,19 +35,9 @@ def run(cmd, cwd):
         raise SystemExit(res.returncode)
 
 
-def tlc_classpath():
-    tla_nightly = TOOLS / "tla2tools-nightly.jar"
-    tla_release = TOOLS / "tla2tools.jar"
-    jar = tla_nightly if tla_nightly.is_file() else tla_release
-    comm = TOOLS / "CommunityModules-deps.jar"
-    if not jar.is_file() or not comm.is_file():
-        raise SystemExit(f"Missing TLC jars under {TOOLS}; install tla2tools.jar and CommunityModules-deps.jar")
-    return f"{jar}:{comm}"
-
-
 def check_tlc():
     with tempfile.TemporaryDirectory(prefix="tlc-fleet-") as meta:
-        command = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(),
+        command = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", formal_tools.tlc_classpath(),
                    "tlc2.TLC", "-noGenerateSpecTE", "-deadlock"]
         run([*command, "-workers", "4", "-metadir", f"{meta}/mc",
              "-config", "FleetMove.cfg", "FleetMove.tla"], cwd=HERE)
@@ -164,7 +156,7 @@ def replay_place(place, rows, cp, work):
 def check_trace(trace, report):
     try:
         places = normalize_trace(trace_from_tests(report) if report else trace.read_text())
-        cp = tlc_classpath()
+        cp = formal_tools.tlc_classpath()
         with tempfile.TemporaryDirectory(prefix="tlc-fleet-trace-") as work:
             failures = [replay_place(place, rows, cp, Path(work)) for place, rows in places.items()]
         first = min((failure for failure in failures if failure is not None), default=None)
@@ -177,12 +169,7 @@ def check_trace(trace, report):
 
 
 def check_quint():
-    quint = TOOLS / "node_modules" / ".bin" / "quint"
-    if not quint.is_file():
-        found = shutil.which("quint")
-        if not found:
-            raise SystemExit(f"Missing quint CLI under {TOOLS} or PATH")
-        quint = Path(found)
+    quint = formal_tools.quint()
     run([quint, "typecheck", "fleet_move.qnt"], cwd=HERE)
     run(
         [quint, "run", "fleet_move.qnt",
@@ -199,11 +186,10 @@ def check_quint():
 
 
 def check_veil():
-    if not VEIL_DIR.is_dir():
-        raise SystemExit(f"Missing Veil checkout at {VEIL_DIR}; clone verse-lab/veil there or set VEIL_DIR")
-    target = VEIL_DIR / "Examples" / "FleetMoveVeil.lean"
+    veil = formal_tools.veil()
+    target = veil / "Examples" / "FleetMoveVeil.lean"
     shutil.copy2(HERE / "FleetMoveVeil.lean", target)
-    run(["lake", "build", "Examples.FleetMoveVeil"], cwd=VEIL_DIR)
+    run(["lake", "build", "Examples.FleetMoveVeil"], cwd=veil)
 
 
 def main():

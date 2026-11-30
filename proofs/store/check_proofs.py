@@ -44,8 +44,10 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from formal_tools import tlc_classpath  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
-TOOLS = Path(os.environ.get("FORMAL_TOOLS", Path.home() / ".local" / "opt" / "fleet-formal"))
 WORKERS = str(min(8, os.cpu_count() or 1))
 
 BOUNDS = {
@@ -203,14 +205,6 @@ PYTHON_MODELS = [
 ]
 
 
-def classpath():
-    jar = TOOLS / "tla2tools-nightly.jar"
-    comm = TOOLS / "CommunityModules-deps.jar"
-    if not jar.is_file() or not comm.is_file():
-        raise SystemExit(f"Missing TLC jars under {TOOLS} (tla2tools-nightly.jar, CommunityModules-deps.jar)")
-    return f"{jar}:{comm}"
-
-
 def write_cfg(path, module, rules, mutant, bounds, invariants, track, properties=(), extra=None):
     spec = {"archive": "ArchiveSpec", "preview": "PreviewSpec", "direct": "DirectSpec",
             "bucket_cycle": "CycleSpec", "foreign": "ForeignSpec"}.get(bounds, "Spec")
@@ -236,7 +230,7 @@ def tlc(module, rules, mutant, bounds, invariants, tmp, track=False, properties=
     tag += "".join(f"-{p}" for p in properties)
     cfg = Path(tmp) / f"{tag}.cfg"
     write_cfg(cfg, module, rules, mutant, bounds, invariants, track, properties, extra)
-    cmd = ["java", "-Xmx2g", "-XX:+UseParallelGC", "-cp", classpath(), "tlc2.TLC", "-noGenerateSpecTE",
+    cmd = ["java", "-Xmx2g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
            "-deadlock", "-workers", WORKERS, "-metadir", str(Path(tmp) / f"meta-{tag}"),
            "-config", str(cfg), f"{module}.tla"]
     t0 = time.monotonic()
@@ -360,7 +354,7 @@ def trace_tlc(path, mutant, tmp, rows=None):
     cfg.write_text("SPECIFICATION TraceSpec\nCONSTANTS\n" +
                    "".join(f"    {k} = {v}\n" for k, v in consts.items()) +
                    "INVARIANTS\n    TraceUnfinished\n")
-    cmd = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", classpath(), "tlc2.TLC", "-noGenerateSpecTE",
+    cmd = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
            "-deadlock", "-workers", "1", "-metadir", str(Path(tmp) / f"meta-{tag}"),
            "-config", str(cfg), "TraceStoreRetention.tla"]
     t0 = time.monotonic()

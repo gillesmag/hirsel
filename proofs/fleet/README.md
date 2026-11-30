@@ -30,7 +30,9 @@ permit set and checks fencing without relying on that cap.
 ## Running
 
 External tools live outside the repository (`~/.local/opt/fleet-formal` for TLC/CommunityModules/Quint
-and `/tmp/ref-veil` or `$VEIL_DIR` for Veil):
+and `/tmp/ref-veil` or `$VEIL_DIR` for Veil). `proofs/formal_tools.py` pins each: the TLC and
+CommunityModules jars by sha256, Quint by version and npm integrity, Veil by commit. The nightly
+`fleet-proofs` board job runs `--only all`:
 
 ```sh
 python3 proofs/fleet/check_proofs.py --only all

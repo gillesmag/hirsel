@@ -11,8 +11,10 @@ python3 proofs/store/check_proofs.py --skip-python  # TLC only
 python3 proofs/store/check_proofs.py --trace-only   # retention and archive traces alone
 ```
 
-TLC is the nightly `tla2tools-nightly.jar` plus `CommunityModules-deps.jar` under
-`~/.local/opt/fleet-formal` (or `$FORMAL_TOOLS`), as for `proofs/fleet`; nothing is vendored here.
+TLC is `tla2tools-nightly.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
+(or `$FORMAL_TOOLS`), as for `proofs/fleet`; nothing is vendored here. `proofs/formal_tools.py` pins
+both by sha256 and the runner refuses any other jar. The nightly `store-proofs` board job runs the
+default checks.
 
 **Standing rule (STORE-SPEC §3.9).** A STORE-SPEC revision that touches retention (the probe,
 deadlists and Tiered-idle cuts, promotion, leases, export and catch-up, archive holds, retirement or the
@@ -90,27 +92,27 @@ Counts are from one run with 8 workers. `check_proofs.py` prints them and never 
 
 | Check | Outcome |
 |---|---|
-| `StoreRetention` v2164 (retention bounds) | no error; 467,410 distinct states, depth 20, about 6 min |
+| `StoreRetention` v2164 (retention bounds) | no error; 467,410 distinct states, depth 20, about 8 min |
 | `StoreRetention` v2164, fork row on, one key, no crash (`--deep`, `retention_fork`) | no error; 1,634,153 distinct states, depth 26, about 25 min |
 | `StoreRetention` v2164, fork row on, one key, one crash (run once by hand, not in the runner) | no error; 3,662,469 distinct states, depth 26, about 60 min |
 | `StoreRetention` v2164, export lease on (`--deep`) | not rerun since the v2.164 fold (1,403,440 distinct states under the v2161 model) |
-| `StoreRetention` v2164, build pin on (`retention_build`) | no error; 302,662 distinct states, depth 23, about 4 min |
-| `StoreRetention` v2164, tail base on (`retention_tail`) | no error; 304,456 distinct states, depth 23, about 90 s |
-| `StoreRetention` count3157 (3157's rejected rule) | no error; 633,996 distinct states, depth 23, about 10 min |
+| `StoreRetention` v2164, build pin on (`retention_build`) | no error; 302,662 distinct states, depth 23, about 5 min |
+| `StoreRetention` v2164, tail base on (`retention_tail`) | no error; 304,456 distinct states, depth 23, about 3 min |
+| `StoreRetention` count3157 (3157's rejected rule) | no error; 633,996 distinct states, depth 23, about 11 min |
 | `StoreRetention` v2157 | `RetainReachable` violated: the 3160 hole (`traces/tiered-idle-v2157.txt`) |
 | `StoreRetention` v2157_restart | `Progress` violated (`traces/tiered-idle-v2157-restart.txt`) |
 | `StoreCatchUp` v2161 | no error; 577,192 distinct states, depth 15, about 7 s |
 | `StoreCatchUp` v2157 | `SupersedePremise`, `NoFalseCorrupt` and `BackfillNoneEmpty` violated: 3150 F1 (`traces/catchup-f1-*.txt`) |
 | `StoreJanitor` | no error; 229,799 distinct states, depth 19, 2 s |
 | `StoreInPlace` (`inplace`: two slots, three operations, two Snapshots, one crash) | no error; 42,507 distinct states, depth 20, 2 s. Its 5 mutants are each caught by the named invariant in under 1 s |
-| `StorePreviewHold` (`preview`: `LastTime = 2`, `MaxPut = 5`, `MaxWipe = 1`) | no error; 1,224,763 distinct states, depth 21, about 23 s |
+| `StorePreviewHold` (`preview`: `LastTime = 2`, `MaxPut = 5`, `MaxWipe = 1`) | no error; 1,474,603 distinct states, depth 22, about 37 s |
 | `StorePreviewHold` at `LastTime = 3`, `MaxPut = 6` (run by hand under `tools/tla-check.sh`, not in the runner) | not finished, and measured on the v2.184 model, not run again for v2.187: no error in 14,389,333 distinct states when the 300 s cap stopped it. With `MaxWipe = 0` the same bound passes: 7,541,572 distinct states, depth 24, about 160 s, the v2.182 count. No eraser is ever old at `MaxWipe = 0`, so v2.187 leaves that state space as it was |
-| `StorePreviewHold`, operator clock unbounded (`Skew = LastTime`, `Grace = 0`) | `ArchiveComplete`, `HeldReadable`, `NoResurrection` and `HoldStable` hold (1,906,707 distinct states, depth 21, about 35 s); `PromiseKept` is violated at depth 7, which is the clock assumption |
-| `StorePreviewHold` mutants and witnesses | 5 of 5 caught and 11 of 11 reached, each in under 5 s. `preview_flat_keys` also violates `ArchiveComplete` (run once by hand, 7 states: the old eraser needs no hold to break the new head) |
-| Mutants | 20 pre-archive controls caught in this recorded run, each in under 3 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
-| Reachability witnesses | 16 of 16 reached with `Track = TRUE`, each in under 3 s: 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), and 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry) |
+| `StorePreviewHold`, operator clock unbounded (`Skew = LastTime`, `Grace = 0`) | `ArchiveComplete`, `HeldReadable`, `NoResurrection` and `HoldStable` hold (2,300,547 distinct states, depth 22, about 53 s); `PromiseKept` is violated at depth 7, which is the clock assumption |
+| `StorePreviewHold` mutants and witnesses | 5 of 5 caught and 7 of 7 reached, each in under 7 s. `preview_flat_keys` also violates `ArchiveComplete` (run once by hand, 7 states: the old eraser needs no hold to break the new head) |
+| Mutants | 52 of 52 caught (18 `StoreRetention`, 5 each `StoreBucketFollower`, `StoreDirectPack`, `StoreInPlace` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
+| Reachability witnesses | 42 of 42 reached with `Track = TRUE`, each in under 8 s: 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry), and the replay, bucket, follower-capture, direct and foreign pack witnesses |
 | Python models (§3.9) | 7 of 7 pass; `model_v221_scope.py` takes about 28 s |
-| Whole default run | 1,197 s (shared host; the two retention baselines are most of it) |
+| Whole default run | 2,020 s on 2026-11-30 (shared host; the two retention baselines are most of it). The nightly `store-proofs` board job reruns it |
 
 **The Tiered-idle hole (v2157).** A plain cut writes pack P1 with two frames. Overwrite the second row, then capture Snapshot S.
 A Tiered → Memory cut hands the head's Cold root to the queue. A cut pins S (promotion copies S's

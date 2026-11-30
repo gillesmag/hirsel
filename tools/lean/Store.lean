@@ -3,7 +3,7 @@
   real store on the reference evaluator). Only what a transaction body sees: its CallInfo and
   the typed contents of the tables its handle record names.
 
-  Modelling assumptions (REPORT.md S1..S5); every theorem that relies on one says so:
+  Modelling assumptions S1..S5; every theorem that relies on one says so:
   * S1: an aborted transaction (an `Error` return or a cause) keeps no write.
   * S2: a refused commit keeps no write.
   * S3: each committed transaction runs at a version above every earlier commit.

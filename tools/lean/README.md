@@ -19,7 +19,8 @@ Pass the built `hirsel` and `hirsel-core-contract-eval` binaries to the opt-in s
 python3 -I -B tools/lean/check.py --hirsel PATH --evaluator PATH
 ```
 
-The suite uses the Lean and Lake version in `lean-toolchain`. It generates the Lean
+The suite uses the Lean and Lake version in `lean-toolchain`, the same as `proofs/core-ir`, and
+`lakefile.toml` turns every warning into an error. The nightly `lean-proofs` board job runs it. It generates the Lean
 definitions in scratch space under `~/.cache/hirsel/lean` by default. Use `--scratch`
 to choose another directory outside the checkout. The suite requires Lean, Lake,
 and evaluator output for all three comparisons.

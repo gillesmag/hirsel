@@ -2,7 +2,7 @@
   Proofs about the generated runner.triggers (Generated/Triggers.lean, 100% extracted).
   Hand-written; zero sorry. Every theorem is about `Tables.handle`, the handle whose tables
   are distinct fields of `Tables.Data` (the store gives each declared table its own key
-  space). Store assumptions S1..S5 are in Store.lean and REPORT.md; S5 is the explicit
+  space). Store assumptions S1..S5 are in Store.lean; S5 is the explicit
   hypothesis `Op.named_below`.
 -/
 import Generated.Triggers

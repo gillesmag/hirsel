@@ -1,5 +1,6 @@
 name = "coreIrOwn"
 defaultTargets = ["OwnSoundness"]
+leanOptions = { warningAsError = true }
 
 [[lean_lib]]
 name = "OwnSoundness"
