@@ -42,6 +42,7 @@ fn image_definition_requires_available_source() {
                     captured: Some(CapturedSource {
                         bytes: lib_text.into(),
                         name: Some("lib.hirsel".into()),
+                        package_path: None,
                         test: false,
                     }),
                 }],

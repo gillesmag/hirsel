@@ -15,7 +15,8 @@ pub(crate) fn llvm_vectorization_case() {
     fs::write(&source, text).unwrap();
     let sources = SourceMap {
         files: vec![SourceFile {
-            path: source.to_str().unwrap().into(),
+            path: "app@1/loops.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash::of_bytes(text.as_bytes()),
             text: text.into(),
         }],
         items: ["vector", "dependent", "pairwise"]
@@ -116,7 +117,10 @@ pub(crate) fn llvm_vectorization_case() {
                     arguments: &[],
                     record: None,
                     observation: None,
-                    source_root: dir.path(),
+                    source_roots: &hirsel_prof::SourceRoots {
+                        explicit: Some(dir.path().to_owned()),
+                        ..Default::default()
+                    },
                     stdio: None,
                 },
                 &profile,

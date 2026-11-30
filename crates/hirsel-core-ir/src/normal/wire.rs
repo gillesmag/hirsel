@@ -15,6 +15,7 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) closure: bool,
     pub(super) abi: bool,
     pub(super) abi_closures: Option<&'m [Option<ContentHash>]>,
+    pub(super) site_files: std::collections::BTreeMap<(std::sync::Arc<str>, ContentHash), usize>,
 }
 
 impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
@@ -26,6 +27,7 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             closure: false,
             abi: false,
             abi_closures: None,
+            site_files: Default::default(),
         }
     }
 
@@ -127,6 +129,7 @@ pub(crate) struct Read<'a, 'b> {
     bytes: &'a [u8],
     pub(super) pools: Pools,
     last_file: Option<std::sync::Arc<str>>,
+    pub(super) site_files: Vec<(std::sync::Arc<str>, ContentHash)>,
     pub(super) instance_closures: Vec<Vec<ContentHash>>,
     global_refs: [Option<u32>; 5],
     local_refs: [Option<u32>; 6],
@@ -170,6 +173,7 @@ impl<'a, 'b> Read<'a, 'b> {
             bytes,
             pools: Pools::default(),
             last_file: None,
+            site_files: Vec::new(),
             instance_closures: Vec::new(),
             global_refs: [None; 5],
             local_refs: [None; 6],
@@ -913,7 +917,28 @@ fn write_codecs<T: Wire>(codec: &Option<T>, key: &Option<T>, out: &mut Write<'_,
 
 mod shape;
 
-record!(Site { file, line, column });
+impl Wire for Site {
+    fn write(&self, out: &mut Write<'_, '_, '_>) {
+        out.count(out.site_files[&(self.file.clone(), self.digest)]);
+        self.line.write(out);
+        self.column.write(out);
+    }
+
+    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
+        let index = input.count()?;
+        let (file, digest) = input
+            .site_files
+            .get(index)
+            .cloned()
+            .ok_or_else(|| invalid("invalid annex file index"))?;
+        Ok(Self {
+            file,
+            digest,
+            line: Wire::read(input)?,
+            column: Wire::read(input)?,
+        })
+    }
+}
 
 mod tags {
     use super::*;

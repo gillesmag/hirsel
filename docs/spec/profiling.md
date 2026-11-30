@@ -82,6 +82,14 @@ the host does not report which CPU ran the sampled thread.
 Source snippets and symbol names are recorded in the database so it can travel
 without the source tree, executable or debug files.
 
+Hirsel frames use a logical package and source path. `prof attach` looks for
+the file under `--source-root DIR` first, then in the workspace containing the
+invocation's working directory, then in the toolchain's bundled std sources.
+An explicit directory can hold the package tree named by the site or be a
+package root. The profiler includes a snippet only when the file's content
+digest matches the build. Unavailable or stale sources leave the logical
+site in the profile. Attach prints a single count of those sites.
+
 The database has the following tables, views and columns.
 
 | Table | Columns |

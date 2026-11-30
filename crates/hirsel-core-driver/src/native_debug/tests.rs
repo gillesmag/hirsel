@@ -35,6 +35,7 @@ fn native_symbol_tiers_follow_the_elf_identity() {
     let map = SourceMap {
         files: vec![SourceFile {
             path: "app@1/main.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "\n x".into(),
         }],
         items: [(

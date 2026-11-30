@@ -96,7 +96,7 @@ pub fn run(
     let mut import = Import::new(
         profile.connection(),
         pid,
-        launch.source_root.to_owned(),
+        launch.source_roots.clone(),
         provenance.main.clone(),
         provenance.identity,
     );
@@ -135,6 +135,7 @@ pub fn attach(
     _pid: u32,
     _duration: Option<std::time::Duration>,
     _options: &CaptureOptions<'_>,
+    _sources: crate::SourceRoots,
     _resolve: impl FnOnce(&Path, &[u8]) -> io::Result<SymbolSource>,
 ) -> Result<()> {
     Err("hirsel prof attach is not available on macOS: sampling another process needs task_for_pid, which an ad-hoc signed hirsel is not granted; use 'hirsel prof run'".into())

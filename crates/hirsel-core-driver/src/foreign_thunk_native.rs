@@ -223,6 +223,7 @@ fn f5 = n5 g5 extern
         });
         sources.files.push(SourceFile {
             path: "fixture.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "fixture call".into(),
         });
         sources.items.insert(

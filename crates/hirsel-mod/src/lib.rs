@@ -22,7 +22,7 @@ hirsel_guard::install!();
 #[cfg(test)]
 mod tests;
 
-pub const MAGIC: [u8; 8] = *b"HIRMOD\0\x01";
+pub const MAGIC: [u8; 8] = *b"HIRMOD\0\x02";
 pub const HEADER: usize = 232;
 pub const SECTIONS: usize = 13;
 /// Request tape recording instrumentation in module code.

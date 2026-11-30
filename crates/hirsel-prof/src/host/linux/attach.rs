@@ -19,6 +19,7 @@ pub fn attach(
     pid: u32,
     duration: Option<Duration>,
     options: &CaptureOptions<'_>,
+    sources: crate::SourceRoots,
     resolve: impl FnOnce(&Path, &[u8]) -> io::Result<SymbolSource>,
 ) -> Result<()> {
     let pid_arg = i32::try_from(pid)?;
@@ -87,11 +88,10 @@ pub fn attach(
             .map(String::from_utf8_lossy)
             .collect::<Vec<_>>(),
     )?;
-    let cwd = std::fs::read_link(proc.join("cwd")).unwrap_or_else(|_| Path::new(".").to_owned());
     let mut import = Import::new(
         profile.connection(),
         pid,
-        cwd,
+        sources,
         provenance.main.clone(),
         provenance.identity,
     );
@@ -133,6 +133,7 @@ pub fn attach(
         import.initialize(threads, maps, snapshot_time)?;
     }
     import.close(end)?;
+    let missing_sources = import.missing_sources();
     let samples_lost = import.samples_lost;
     drop(import);
     finish(
@@ -149,7 +150,11 @@ pub fn attach(
             event: events[0],
             provenance,
         },
-    )
+    )?;
+    if let Some(message) = missing_sources {
+        eprintln!("{message}");
+    }
+    Ok(())
 }
 
 struct ProcessExit(OwnedFd);
@@ -310,6 +315,7 @@ int main(void) {
                 kernel: false,
                 stack_bytes: None,
             },
+            crate::SourceRoots::default(),
             |_, bytes| Ok(local_symbols(bytes)),
         );
         let status = child.wait().unwrap();

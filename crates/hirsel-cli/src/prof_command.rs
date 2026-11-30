@@ -191,6 +191,8 @@ impl Run {
         let raw = (self.tasks || self.mem.is_some())
             .then(tempfile::NamedTempFile::new)
             .transpose()?;
+        let mut sources = source_roots(&self.source_root, Some(self.source_root.clone()));
+        sources.foreign = Some(self.source_root.clone());
         let launch = Launch {
             executable,
             arguments,
@@ -201,7 +203,7 @@ impl Run {
                 mem: self.mem,
                 memory: self.sampling.memory,
             }),
-            source_root: &self.source_root,
+            source_roots: &sources,
             stdio,
         };
         let resolve = |path: &Path, image: &[u8]| symbol_source(path, image, None);
@@ -226,6 +228,7 @@ pub(crate) fn attach(invocation: Request<AttachOption>) -> Result<()> {
     let mut sampling = Sampling::default();
     let mut settings = Assignments::default();
     let mut debug: Option<PathBuf> = None;
+    let mut source_root = None;
     let mut duration = None;
     for option in invocation.options {
         match option {
@@ -237,6 +240,7 @@ pub(crate) fn attach(invocation: Request<AttachOption>) -> Result<()> {
                 duration = Some(parsed);
             }
             AttachOption::ProfDebug(value) => debug = Some(value.into()),
+            AttachOption::ProfSourceRoot(value) => source_root = Some(value.into()),
             AttachOption::ProfOut(value) => sampling.out = value.into(),
             AttachOption::Setting(value) => settings.insert(&value)?,
             AttachOption::ProfPmu(value) => sampling.pmu = Some(value),
@@ -244,11 +248,42 @@ pub(crate) fn attach(invocation: Request<AttachOption>) -> Result<()> {
         }
     }
     sampling.bind(settings, false, None)?;
-    hirsel_prof::attach(pid, duration, &sampling.options(), |path, image| {
-        symbol_source(path, image, debug.as_deref())
-    })?;
+    let sources = source_roots(&std::env::current_dir()?, source_root);
+    hirsel_prof::attach(
+        pid,
+        duration,
+        &sampling.options(),
+        sources,
+        |path, image| symbol_source(path, image, debug.as_deref()),
+    )?;
     eprintln!("hirsel: wrote {}", sampling.out.display());
     Ok(())
+}
+
+fn source_roots(directory: &Path, explicit: Option<PathBuf>) -> hirsel_prof::SourceRoots {
+    use hirsel_pkg::package_workspace::Workspace;
+    let workspace = Workspace::discover_for(directory, false)
+        .ok()
+        .flatten()
+        .map_or_else(Default::default, |workspace| {
+            workspace
+                .members
+                .into_iter()
+                .map(|(id, member)| {
+                    let id = id.compiler_id();
+                    (
+                        format!("{}@{}", id.name, id.version),
+                        workspace.directory.join(member.directory),
+                    )
+                })
+                .collect()
+        });
+    hirsel_prof::SourceRoots {
+        explicit,
+        workspace,
+        std: hirsel_bundled::STD_SOURCES,
+        foreign: None,
+    }
 }
 
 use hirsel_core_driver::native_debug::symbol_source;

@@ -934,3 +934,54 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
 }
 
 include!("std_differential_native.rs");
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn failure_sites_release_reproduces_across_checkout_roots() {
+    if site_fixture_is_macho() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let inputs = temp.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    let objcopy =
+        PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap()).join("bin/llvm-objcopy");
+    let build = |name| {
+        let root = temp.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        let mut request = source_request(
+            "fn overflow(x: u64) -> u64 {\n    x + 1\n}\npub fn main() -> Result[(), Exit] {\n    if overflow(18446744073709551615u64) == 0 { Ok(()) } else { Error(Exit(status: 7)) }\n}\n",
+            &root,
+        );
+        let source = &mut request.inputs.packages[0].sources[0];
+        // An explicit input manifest can live outside the checkout (as in AWFY).
+        let file = root.join("program.hirsel");
+        std::fs::rename(&source.file, &file).unwrap();
+        source.file = file;
+        request.manifest = Some(inputs.clone());
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let mut options = native_options(Backend::Llvm, &root);
+        options.optimize = true;
+        let entry = DefPath::from_full("app@1/main/main").unwrap();
+        let built = product.build(&entry, &options).unwrap();
+        let stripped = Command::new(&objcopy)
+            .args(["--strip-all", "--remove-section=.comment"])
+            .arg(&built.executable)
+            .output()
+            .unwrap();
+        assert!(stripped.status.success(), "{stripped:?}");
+        let output = Command::new(&built.executable).output().unwrap();
+        assert_eq!(output.status.code(), Some(101), "{output:?}");
+        assert_eq!(output.stderr, b"Overflow at app@1/program.hirsel:2:5\n");
+        std::fs::read(&built.executable).unwrap()
+    };
+    let short = build("short");
+    let long = build("checkout-with-a-longer-path");
+    assert!(
+        short == long,
+        "stripped release bytes differ across checkout roots"
+    );
+}

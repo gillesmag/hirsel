@@ -15,7 +15,10 @@ fn capture_native_profile(
                 mem: None,
                 memory: Default::default(),
             }),
-            source_root: program.parent().unwrap(),
+            source_roots: &hirsel_prof::SourceRoots {
+                explicit: Some(program.parent().unwrap().to_owned()),
+                ..Default::default()
+            },
         },
         &hirsel_prof::CaptureOptions {
             out,
@@ -95,6 +98,7 @@ int main(void) {
             kernel: false,
             stack_bytes: None,
         },
+        hirsel_prof::SourceRoots::default(),
         |path, bytes| {
             // Keep the target executing while attach resolves the image.
             std::thread::sleep(Duration::from_millis(75));

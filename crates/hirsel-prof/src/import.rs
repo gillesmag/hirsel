@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
+use hirsel_core_ids::ContentHash;
 use rusqlite::Connection;
 
 use crate::MemMode;
@@ -12,6 +13,7 @@ use crate::memory::MemoryImport;
 use crate::observation::{Observation, RecordKind};
 use crate::profile::{Result, Timestamp, Unsigned};
 use crate::record::{CPU_CLOCK, Identity, Kind, Mapping, Record, Sample, parse_mappings};
+use crate::sources::{Snapshot, SourceRoots};
 use crate::unwind::{Registers, Stack, Step};
 
 struct ActiveMapping {
@@ -36,7 +38,7 @@ struct Thread {
 pub(crate) struct Import<'a> {
     db: &'a Connection,
     pid: u32,
-    source_root: PathBuf,
+    source_roots: SourceRoots,
     main: Rc<Image>,
     main_identity: Identity,
     mapping: BTreeMap<u64, ActiveMapping>,
@@ -47,7 +49,7 @@ pub(crate) struct Import<'a> {
     functions: HashMap<Function, i64>,
     frames: HashMap<FrameKey, i64>,
     callsites: HashMap<(Option<i64>, i64), i64>,
-    sources: HashMap<String, Option<Vec<String>>>,
+    sources: HashMap<String, (Option<ContentHash>, Snapshot)>,
     snippets: HashSet<(String, u32)>,
     context: gimli::UnwindContext<usize>,
     pub(crate) samples_lost: u64,
@@ -57,14 +59,14 @@ impl<'a> Import<'a> {
     pub(crate) fn new(
         db: &'a Connection,
         pid: u32,
-        source_root: PathBuf,
+        source_roots: SourceRoots,
         main: Rc<Image>,
         main_identity: Identity,
     ) -> Self {
         Self {
             db,
             pid,
-            source_root,
+            source_roots,
             main,
             main_identity,
             mapping: BTreeMap::new(),
@@ -106,7 +108,7 @@ impl<'a> Import<'a> {
                 name: def_path.clone(),
                 kind: "hirsel",
             })?;
-            self.snapshot(file, *line)?;
+            self.snapshot(file, *line, main.source_digests.get(file).copied())?;
             let details = match llvm {
                 Some(details) => serde_json::to_string(details)?,
                 None => "{}".into(),
@@ -655,7 +657,7 @@ impl<'a> Import<'a> {
             .map(|f| self.function(f))
             .transpose()?;
         if let (Some(file), Some(line)) = (&key.symbol.file, key.symbol.line) {
-            self.snapshot(file, line)?;
+            self.snapshot(file, line, key.symbol.source_digest)?;
         }
         self.db.execute(
             "INSERT INTO frame(mapping_id,rel_pc,function_id,file,line,col,inlined)
@@ -688,19 +690,24 @@ impl<'a> Import<'a> {
         Ok(id)
     }
 
-    fn snapshot(&mut self, file: &str, line: u32) -> Result<()> {
-        if line == 0 || !self.snippets.insert((file.to_owned(), line)) {
+    fn snapshot(&mut self, file: &str, line: u32, digest: Option<ContentHash>) -> Result<()> {
+        if line == 0 {
             return Ok(());
         }
-        let lines = self.sources.entry(file.to_owned()).or_insert_with(|| {
-            let path = image::source_path(&self.source_root, file);
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|source| source.split_inclusive('\n').map(str::to_owned).collect())
-        });
-        if let Some(text) = lines
-            .as_ref()
-            .and_then(|lines| lines.get(line as usize - 1))
+        let (seen, snapshot) = self
+            .sources
+            .entry(file.to_owned())
+            .or_insert_with(|| (digest, self.source_roots.snapshot(file, digest)));
+        // A profile's snippets are keyed by logical file. If two loaded
+        // images disagree about the file, neither can annotate the other.
+        if *seen != digest && !matches!(snapshot, Snapshot::Stale) {
+            *snapshot = Snapshot::Stale;
+            self.db
+                .execute("DELETE FROM source_snippet WHERE file = ?1", [file])?;
+        }
+        if self.snippets.insert((file.to_owned(), line))
+            && let Snapshot::Lines(lines) = snapshot
+            && let Some(text) = lines.get(line as usize - 1)
         {
             self.db.execute(
                 "INSERT INTO source_snippet VALUES (?1,?2,?2,?3)",
@@ -709,12 +716,116 @@ impl<'a> Import<'a> {
         }
         Ok(())
     }
+
+    pub(crate) fn missing_sources(&self) -> Option<String> {
+        let (mut missing, mut stale) = (0, 0);
+        for (file, line) in &self.snippets {
+            if hirsel_core_ids::source::split(file).is_none() {
+                continue;
+            }
+            match &self.sources[file].1 {
+                Snapshot::Stale => stale += 1,
+                Snapshot::Lines(lines) if lines.get(*line as usize - 1).is_some() => (),
+                _ => missing += 1,
+            }
+        }
+        let total = missing + stale;
+        let noun = if total == 1 { "site" } else { "sites" };
+        (total != 0).then(|| format!(
+            "hirsel prof attach: {total} {noun} without source ({stale} stale). Use --source-root DIR to provide matching sources",
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ProfileWriter;
+
+    #[test]
+    fn attach_imports_only_matching_source_snippets() {
+        const FILE: &str = "local/demo@1/nested/actual.hirsel";
+        const SOURCE: &str = "first line\nactual source line\n";
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace/member-with-a-different-name");
+        let explicit = dir.path().join("explicit");
+        let stale = dir.path().join("stale");
+        for (root, text) in [
+            (&workspace, SOURCE),
+            (&explicit, SOURCE),
+            (&stale, "first line\nchanged line\n"),
+        ] {
+            let file = root.join("nested/actual.hirsel");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let exe = std::env::current_exe().unwrap();
+        let image = Rc::new(
+            Image::parse(
+                &std::fs::read(&exe).unwrap(),
+                crate::SymbolSource::OffsetsOnly,
+                true,
+            )
+            .unwrap(),
+        );
+        let identity = Identity::read(&std::fs::File::open(exe).unwrap()).unwrap();
+        let owners = BTreeMap::from([("local/demo@1".to_owned(), workspace)]);
+        const MISSING: &str = "hirsel prof attach: 1 site without source (0 stale). Use --source-root DIR to provide matching sources";
+        const STALE: &str = "hirsel prof attach: 1 site without source (1 stale). Use --source-root DIR to provide matching sources";
+        for (name, source_root, workspace, snippet, warning) in [
+            (
+                "workspace",
+                None,
+                owners.clone(),
+                Some("actual source line\n"),
+                None,
+            ),
+            (
+                "explicit",
+                Some(explicit),
+                BTreeMap::new(),
+                Some("actual source line\n"),
+                None,
+            ),
+            ("unresolved", None, BTreeMap::new(), None, Some(MISSING)),
+            ("stale", Some(stale), owners, None, Some(STALE)),
+        ] {
+            let profile = ProfileWriter::create(&dir.path().join(format!("{name}.hprof"))).unwrap();
+            let db = profile.connection();
+            let roots = SourceRoots {
+                explicit: source_root,
+                workspace,
+                ..Default::default()
+            };
+            let mut import = Import::new(db, 1, roots, image.clone(), identity);
+            import
+                .frame(FrameKey {
+                    mapping: None,
+                    rel_pc: None,
+                    symbol: Symbolized {
+                        file: Some(FILE.into()),
+                        line: Some(2),
+                        col: Some(1),
+                        source_digest: Some(ContentHash::of_bytes(SOURCE.as_bytes())),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+            let found: String = db
+                .query_row("SELECT file FROM frame", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(found, FILE, "{name}");
+            let text: Option<String> = db
+                .query_row(
+                    "SELECT (SELECT text FROM source_snippet WHERE file = ?1 AND start_line = 2)",
+                    [FILE],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(text.as_deref(), snippet, "{name}");
+            assert_eq!(import.missing_sources().as_deref(), warning, "{name}");
+        }
+    }
 
     #[test]
     fn runtime_observation_refuses_unassigned_kind() {

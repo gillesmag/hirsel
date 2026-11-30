@@ -49,6 +49,15 @@ impl EntryParameter {
     }
 }
 
+/// A source position resolved against the current checked sources.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Site {
+    pub file: std::sync::Arc<str>,
+    pub line: u32,
+    pub column: u32,
+    pub digest: ContentHash,
+}
+
 /// A body's source positions and hints, indexed by canonical function number.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Annex(
@@ -75,11 +84,31 @@ impl Wire for EntryParameter {
 }
 
 impl Annex {
+    pub fn sites(&self) -> impl Iterator<Item = &Site> {
+        self.0.iter().flatten().flat_map(|function| {
+            function
+                .instructions
+                .iter()
+                .chain(&function.terminators)
+                .flatten()
+        })
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let empty = Module::default();
         let mut order = ModuleOrder::new(&empty);
         let mut out = Write::module(&mut order);
         out.bytes.extend_from_slice(ANNEX_MAGIC);
+        let files = self
+            .sites()
+            .map(|site| (site.file.clone(), site.digest))
+            .collect::<std::collections::BTreeSet<_>>();
+        out.count(files.len());
+        for (index, (file, digest)) in files.into_iter().enumerate() {
+            file.write(&mut out);
+            digest.write(&mut out);
+            out.site_files.insert((file, digest), index);
+        }
         out.count(self.0.len());
         for function in &self.0 {
             function.is_some().write(&mut out);
@@ -110,6 +139,9 @@ impl Annex {
     /// Read the annex sections and check their shape against the decoded body.
     pub fn decode(bytes: &[u8], body: &Module, budget: &Debit<'_>) -> DecodeResult<Self> {
         let mut input = Read::new(bytes, ANNEX_MAGIC, budget)?;
+        let files = input.count()?;
+        input.site_files =
+            input.read_vec(files, |input| Ok((Wire::read(input)?, Wire::read(input)?)))?;
         let len = input.count()?;
         if len != body.functions.len() {
             return Err(DecodeError::Malformed("annex does not match body"));

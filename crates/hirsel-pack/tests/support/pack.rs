@@ -87,6 +87,7 @@ fn check_app(
                     captured: Some(hirsel_core_resolve::CapturedSource {
                         bytes: source.as_bytes().to_vec().into(),
                         name: Some("main.hirsel".into()),
+                        package_path: None,
                         test: false,
                     }),
                     file: app_file,

@@ -96,17 +96,21 @@ impl CheckProduct {
                 let file = if let Some(&file) = files.get(&row.source) {
                     file
                 } else {
-                    let (name, text) = match self.files.iter().find(|file| file.file == row.source)
-                    {
-                        Some(file) => (file.name.clone(), file.syntax.source.clone()),
-                        None => self.image.as_ref().unwrap().source_file(row.source)?,
+                    let source = match self.files.iter().find(|file| file.file == row.source) {
+                        Some(file) => SourceFile {
+                            path: file.logical.clone(),
+                            digest: file.source,
+                            text: file.syntax.source.clone(),
+                        },
+                        None => self
+                            .image
+                            .as_ref()
+                            .unwrap()
+                            .native_source_file(row.source)?,
                     };
                     let file = u32::try_from(result.files.len())
                         .map_err(|_| io::Error::other("native source file table exceeds u32"))?;
-                    result.files.push(SourceFile {
-                        path: name.unwrap_or_else(|| self.module_name(row.module)),
-                        text,
-                    });
+                    result.files.push(source);
                     files.insert(row.source, file);
                     file
                 };
@@ -122,25 +126,6 @@ impl CheckProduct {
             result.items = items.into_iter().collect();
             Ok(result)
         })
-    }
-
-    /// What an executable calls a source file a manifest did not name: its
-    /// package and its place in the package (`std@1/list.hirsel`), which the
-    /// module path is. Never a host path, so an executable does not depend on
-    /// where the core product is installed or where the project lives.
-    pub(crate) fn file_name(&self, file: &FileProduct) -> String {
-        file.name
-            .clone()
-            .unwrap_or_else(|| self.module_name(file.module))
-    }
-    pub(crate) fn module_name(&self, module: ModuleId) -> String {
-        let path = self.index.module_path(module);
-        format!(
-            "{}@{}/{}.hirsel",
-            path.package.name,
-            path.package.version,
-            path.modules.join("/")
-        )
     }
 }
 
@@ -159,7 +144,7 @@ pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
     let files: Vec<_> = product
         .files
         .iter()
-        .map(|f| (f.file, f.module, product.file_name(f), f.source))
+        .map(|f| (f.file, f.module, &f.logical, f.source))
         .collect();
     crate::native::key("hirsel.core-reach-files.v2", &files)
 }
@@ -177,12 +162,10 @@ pub(crate) fn sources_digest(
             continue;
         }
         let file = match product.files.iter().find(|file| file.file == row.source) {
-            Some(file) => (product.file_name(file), true, file.source),
+            Some(file) => (file.logical.clone(), file.source),
             None => {
-                let image = product.image.as_ref().unwrap();
-                let name = image.source_name(row.source)?;
-                let name = name.unwrap_or_else(|| product.module_name(row.module));
-                (name, false, image.identity)
+                let file = product.image.as_ref().unwrap().native_source(row.source)?;
+                (file.logical, file.digest)
             }
         };
         files.insert(row.source, file);
@@ -192,7 +175,7 @@ pub(crate) fn sources_digest(
         .map(|r| (r.path, r.source, r.file_offset))
         .collect();
     crate::native::key(
-        "hirsel.core-source-map.v2",
+        "hirsel.core-source-map.v3",
         &(rows, files.into_iter().collect::<Vec<_>>()),
     )
 }

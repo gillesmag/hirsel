@@ -379,7 +379,7 @@ fn failure_sites_chained_rebase() {
 }
 
 // An executable names its sources by package (FAIL-2's report reads
-// `std@1/list.hirsel`), never by where the core product is installed or where
+// `@toolchain/std@1/list.hirsel`), never by where the core product is installed or where
 // the project lives: the same program built under two cache roots and two
 // project directories, of different lengths, is the same executable.
 fn failure_sites_relocated(backend: Backend) {
@@ -436,7 +436,7 @@ fn failure_sites_relocated(backend: Backend) {
     assert_eq!(output.status.code(), Some(101), "{output:?}");
     assert_eq!(
         report,
-        format!("Bounds at std@1/list.hirsel:{line}:{column}\n")
+        format!("Bounds at @toolchain/std@1/list.hirsel:{line}:{column}\n")
     );
 }
 
@@ -454,7 +454,9 @@ fn failure_sites_relocated_llvm() {
 
 fn failure_sites_discarded_by_linker() {
     use hirsel_core_ir::source::{ItemSource, site_symbol};
-    use hirsel_core_layout::source_positions::{POINTS_TAG, TAG, point_position, position};
+    use hirsel_core_layout::source_positions::{
+        ELF_SECTION, MACHO_SECTION, POINTS_TAG, SOURCE_ROW_BYTES, TAG, point_position, position,
+    };
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
 
     let dir = tempfile::tempdir().unwrap();
@@ -628,28 +630,20 @@ fn failure_sites_discarded_by_linker() {
         "dead_coordinate_section"
     };
     assert!(!image.symbols().any(|symbol| symbol.name() == Ok(discarded)));
-    let data = if macho {
+    if macho {
         assert!(image.section_by_name(section_name).is_none());
-        image
-            .section_by_name("__hirsel_sites")
-            .unwrap()
-            .data()
-            .unwrap()
-    } else {
-        let table = image
-            .symbols()
-            .find(|symbol| symbol.name() == Ok("__hirsel_source_files"))
-            .unwrap();
-        let section = image
-            .section_by_index(table.section_index().unwrap())
-            .unwrap();
-        section
-            .data_range(table.address(), table.size())
-            .unwrap()
-            .unwrap()
-    };
+    }
+    let data = image
+        .section_by_name(if macho { MACHO_SECTION } else { ELF_SECTION })
+        .unwrap()
+        .data()
+        .unwrap();
     let word = |offset| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap()) as usize;
-    assert_eq!(word(0), 40, "the only source file is main.hirsel");
+    assert_eq!(
+        word(0),
+        SOURCE_ROW_BYTES,
+        "the only source file is main.hirsel"
+    );
     assert_eq!(word(32), 1);
     let positions = &data[word(16)..word(16) + word(24)];
     if macho {
@@ -867,8 +861,8 @@ fn failure_sites_adapter_llvm_release_lines() {
 
 /// One module in two files (review 1043 F3). A native site and a diagnostic
 /// name the file their item is in: a failure in the second file reports that
-/// file's line, under the manifest's name for it when the request has a
-/// manifest; an item moved across the files is found in its new file; and a
+/// file's line under its logical package name. An item moved across the
+/// files is found in its new file, and a
 /// build against the primed store links what an empty store links.
 fn failure_sites_two_files(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
@@ -927,7 +921,7 @@ fn failure_sites_two_files(backend: Backend) {
     assert_eq!(output.status.code(), Some(101), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "Overflow at app@1/main.hirsel:2:5\n"
+        "Overflow at app@1/b.hirsel:2:5\n"
     );
     let output = built(&named(
         "\n\nfn g() -> u64 {\n    0\n}\nfn h() -> u64 {\n    1\n}\n",
@@ -936,7 +930,7 @@ fn failure_sites_two_files(backend: Backend) {
     ));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "Overflow at b.hirsel:2:5\n"
+        "Overflow at app@1/b.hirsel:2:5\n"
     );
 
     // A refusal in item 0 of the second file: its file's name and offset.

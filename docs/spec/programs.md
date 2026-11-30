@@ -81,6 +81,12 @@ An argument that is not valid UTF-8 is a not-started line of its own,
 `not started: argument N is not valid UTF-8`, where `N` counts the process's
 arguments from the program name as 0, private launch options included.
 
+A native source site names the package, source path relative to that package,
+and line and column. Toolchain sources use `@toolchain/` before the package name.
+The site table and DWARF carry these names in every profile. The table records
+each file's content digest. Standalone and embedded failures print the logical
+site. A tool with the package's source root can resolve the path on its host.
+
 So 101 to 103 never come from an `Exit`. The stderr writes are the run's, not the
 program's, and come after cleanup; a failure in that cleanup is the run's outcome instead
 (101) and the error's line is not written. An `Exit` carries only a status, so it writes
@@ -555,8 +561,8 @@ entry's annex in a recipe also carries the entry's checked parameter types and t
 startup diagnostics, and,
 when its error type is not `Exit`, the description of that type its PROG-3 line is written from;
 no other annex carries either. A Place factory’s declaration records its checked PACK-15 signature, waits effect and parameter capabilities. The 32-bit capability mask includes Loader. The annex
-starts with `HIRANNEX`, a zero byte and its version 7 as a 16-bit little-endian number, is
-hashed under `hirsel.code-annex.v7` and never enters an address.
+starts with `HIRANNEX`, a zero byte and its version 8 as a 16-bit little-endian number, is
+hashed under `hirsel.code-annex.v8` and never enters an address.
 
 **Groups.** Addresses are computed for each build from the whole reach of its program, after
 the reach walk, from each instance's body hash and the ordered identities of its slots. They are
@@ -666,7 +672,7 @@ The current code domains are:
 
 | input | domain |
 |---|---|
-| annex | `hirsel.code-annex.v7` |
+| annex | `hirsel.code-annex.v8` |
 | body | `hirsel.code-body.v6` |
 | group | `hirsel.code-group.v2` |
 | address | `hirsel.code-address.v1` |

@@ -63,7 +63,7 @@ pub fn run(
     let mut import = Import::new(
         profile.connection(),
         pid,
-        launch.source_root.to_owned(),
+        launch.source_roots.clone(),
         provenance.main.clone(),
         provenance.identity,
     );
@@ -295,7 +295,10 @@ int main(void) {
                 record: None,
                 observation: None,
                 stdio: None,
-                source_root: dir.path(),
+                source_roots: &crate::SourceRoots {
+                    foreign: Some(dir.path().to_owned()),
+                    ..Default::default()
+                },
             },
             &CaptureOptions {
                 out: &profile,
@@ -358,7 +361,13 @@ int main(void) {
         let identity = Identity::read(&std::fs::File::open(&exe).unwrap()).unwrap();
         let bytes = std::fs::read(exe).unwrap();
         let image = Rc::new(Image::parse(&bytes, image::SymbolSource::OffsetsOnly, true).unwrap());
-        let mut import = Import::new(profile.connection(), 1, dir.path().into(), image, identity);
+        let mut import = Import::new(
+            profile.connection(),
+            1,
+            crate::SourceRoots::default(),
+            image,
+            identity,
+        );
         import.kernel_symbols = Some(KernelSymbols::parse(
             "0000000000000000 T hidden\nffffffff81000100 T page_fault\nffffffff81000200 D data\n",
         ));

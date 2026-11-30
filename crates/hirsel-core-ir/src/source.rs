@@ -1,5 +1,5 @@
 //! Current source bindings for native diagnostics, separate from semantic bodies.
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{ContentHash, DefPath};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub struct SourceMap {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceFile {
     pub path: String,
+    pub digest: ContentHash,
     pub text: String,
 }
 
@@ -117,9 +118,14 @@ impl SourcePositions<'_> {
         &self,
         item: &DefPath,
         start: u32,
-    ) -> Option<(Arc<str>, u32, u32)> {
+    ) -> Option<(Arc<str>, u32, u32, ContentHash)> {
         let (index, line, column) = self.item_position(item, start)?;
-        Some((Arc::clone(&self.files[index].0), line, column))
+        Some((
+            Arc::clone(&self.files[index].0),
+            line,
+            column,
+            self.map.files[index].digest,
+        ))
     }
 
     fn item_position(&self, item: &DefPath, start: u32) -> Option<(usize, u32, u32)> {
@@ -195,6 +201,7 @@ pub fn module_sources(module: &crate::Module) -> SourceMap {
             .zip(&ends)
             .map(|(item, &end)| SourceFile {
                 path: item.to_string(),
+                digest: ContentHash([0; 32]),
                 text: " ".repeat(end as usize),
             })
             .collect(),
@@ -326,6 +333,7 @@ mod tests {
             points: Default::default(),
             files: vec![SourceFile {
                 path: "test.hirsel".into(),
+                digest: hirsel_core_ids::ContentHash([0; 32]),
                 text: "\n\tλ + 1".into(),
             }],
             items: BTreeMap::from([(

@@ -19,6 +19,8 @@ pub struct ModuleSource {
 pub struct CapturedSource {
     pub bytes: bytes::Bytes,
     pub name: Option<String>,
+    /// The path in a package inventory, independent of its diagnostic label.
+    pub package_path: Option<String>,
     pub test: bool,
 }
 
@@ -202,6 +204,40 @@ pub fn parse_module(
 }
 
 impl PackageManifest {
+    /// The compiler's location-independent name for a source file.
+    pub fn source_identity(
+        &self,
+        source: &ModuleSource,
+        manifest_name: Option<&str>,
+    ) -> std::io::Result<String> {
+        let toolchain = self.toolchain
+            || self.package.package_is("std", "1")
+            || self.package.package_is("core", "1");
+        let inventory_path = source
+            .captured
+            .as_ref()
+            .and_then(|capture| capture.package_path.as_deref());
+        let relative = inventory_path
+            .or_else(|| {
+                manifest_name.filter(|path| !toolchain && hirsel_core_ids::source::relative(path))
+            })
+            .map(str::to_owned)
+            .or_else(|| {
+                // Loose inputs outside the manifest have no physical package
+                // root. Their declared module places them in the package.
+                let mut path = source.modules.clone();
+                path.pop();
+                path.push(source.file.file_name()?.to_str()?.to_owned());
+                Some(path.join("/"))
+            })
+            .filter(|path| hirsel_core_ids::source::relative(path))
+            .ok_or_else(|| std::io::Error::other("source has no package-relative path"))?;
+        let name = hirsel_core_ids::source::name(&self.package, &relative, toolchain);
+        hirsel_core_ids::source::split(&name)
+            .ok_or_else(|| std::io::Error::other("source has no logical package identity"))?;
+        Ok(name)
+    }
+
     /// Explicit directory-tool convention: relative path components name modules.
     /// Drivers with another manifest format supply their own `sources` instead.
     pub fn directory(root: &Path, package: PackageId, signatures: bool) -> std::io::Result<Self> {

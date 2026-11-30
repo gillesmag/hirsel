@@ -93,6 +93,7 @@ flags! {
     ProfKernel ["--kernel"] => "Include Linux kernel execution when perf permissions allow it.";
     ProfDuration ["--duration"] "SECS" => "Stop sampling after this many seconds.";
     ProfDebug ["--debug"] "PATH" => "Use detached DWARF verified against the sampled image.";
+    ProfSourceRoot ["--source-root"] "DIR" => "Read matching source snippets from DIR before looking in the current workspace.";
     ProfBy ["--by"] "self|inclusive" => "Rank by leaf periods or periods anywhere in the stack.";
     ProfEvent ["--event"] "NAME" => "Rank samples of this event (default primary event).";
     ProfGroup ["--group"] "def_path|instance" => "Combine instances of one definition or show them separately.";

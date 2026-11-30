@@ -54,8 +54,8 @@ pub(crate) fn decoded_closure_hash(
 
 pub const VERSION: u16 = 6;
 pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v6";
-pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v7";
-const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x07\x00";
+pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v8";
+const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x08\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
 
 mod plan;
@@ -70,7 +70,7 @@ pub use retained::{assembly_module, prepare_retained_assembly, retain, retained_
 mod annex;
 pub(crate) mod wire;
 use annex::annex_in_order;
-pub use annex::{Annex, EntryParameter, ExportDeclaration};
+pub use annex::{Annex, EntryParameter, ExportDeclaration, Site};
 use charge::{PlanMeter, reserve};
 pub(crate) use charge::{charge_identity, charge_shape};
 use wire::{BODY_MAGIC, Read, Tagged, Wire, Write};
@@ -496,14 +496,6 @@ impl<'m> BodyOrder<'m> {
             LocalRow::Edge => &mut self.edges,
         }
     }
-}
-
-/// A source position resolved against the current checked sources.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Site {
-    pub file: std::sync::Arc<str>,
-    pub line: u32,
-    pub column: u32,
 }
 
 /// Sites and optimisation hints for a defined function, in body order.

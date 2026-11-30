@@ -5,6 +5,8 @@ hirsel_guard::install!();
 
 /// Build-ID-bound source remarks in Hirsel's ELF debug product.
 pub const CODEGEN_REMARK_SECTION: &str = ".debug_hirsel_remarks";
+/// Build-ID-bound `logical path -> content digest` map in Hirsel's debug product.
+pub const SOURCE_DIGEST_SECTION: &str = ".debug_hirsel_source_digests";
 
 pub const MAGIC: [u8; 8] = *b"HIRSOBS3";
 pub const HEADER_BYTES: usize = 20;

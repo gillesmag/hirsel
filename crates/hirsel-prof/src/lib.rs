@@ -24,3 +24,5 @@ pub use capture::{CaptureOptions, Launch, MemMode, ObservationOptions, SymbolSou
 
 mod host;
 pub use host::{CONFIGURABLE_STACK_BYTES, LIVE_RSS_SAMPLING, attach, run};
+mod sources;
+pub use sources::SourceRoots;

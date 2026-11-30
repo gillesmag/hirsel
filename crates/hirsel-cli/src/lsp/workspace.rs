@@ -341,6 +341,7 @@ impl EditorSession {
                 captured: Some(CapturedSource {
                     bytes: text.bytes.clone(),
                     name: Some(name.clone()),
+                    package_path: None,
                     test: false,
                 }),
             }],

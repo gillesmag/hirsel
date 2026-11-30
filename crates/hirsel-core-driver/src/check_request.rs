@@ -28,6 +28,7 @@ impl CheckRequest {
                     source.captured = Some(hirsel_core_resolve::CapturedSource {
                         bytes: source.read()?,
                         name: source.name(self.manifest.as_deref())?,
+                        package_path: None,
                         test: false,
                     });
                 }

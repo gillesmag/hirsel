@@ -138,7 +138,7 @@ pub struct Launch<'a> {
     pub arguments: &'a [String],
     pub record: Option<&'a OsStr>,
     pub observation: Option<ObservationOptions<'a>>,
-    pub source_root: &'a Path,
+    pub source_roots: &'a crate::SourceRoots,
     pub stdio: Option<&'a [File; 2]>,
 }
 
@@ -184,7 +184,7 @@ pub fn replay(
     let mut import = Import::new(
         profile.connection(),
         pid,
-        launch.source_root.to_owned(),
+        launch.source_roots.clone(),
         provenance.main.clone(),
         provenance.identity,
     );

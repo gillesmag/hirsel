@@ -45,11 +45,13 @@ impl Files {
                 path: view("lib/final.hirsel"),
                 source: view("\nfinalize"),
                 start: 1,
+                digest: [0; 32],
             },
             SourceFile {
                 path: view("app/é.hirsel"),
                 source: view(main),
                 start: 11,
+                digest: [0; 32],
             },
         ];
         Self { rows, text }
@@ -145,7 +147,7 @@ fn cause_and_source_table_abi_sizes_keep_the_existing_site_word() {
     assert_eq!(size_of::<Cause>(), 32);
     assert_eq!(std::mem::offset_of!(Cause, site), 24);
     assert_eq!(size_of::<SourceTable>(), 16);
-    assert_eq!(size_of::<SourceFile>(), 40);
+    assert_eq!(size_of::<SourceFile>(), 72);
     assert_eq!(std::mem::offset_of!(SourceFile, start), 32);
 }
 #[test]

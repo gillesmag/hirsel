@@ -94,6 +94,7 @@ pub enum AttachOption {
     ProfKernel,
     ProfOut(String),
     ProfPmu(String),
+    ProfSourceRoot(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

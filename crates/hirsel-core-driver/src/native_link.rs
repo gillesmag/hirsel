@@ -158,22 +158,18 @@ pub(crate) fn direct_link(
     }
     // Both profiles discard unreferenced runtime sections and keep the offline revision.
     process.args(["--gc-sections", "--undefined=hirsel_code_revision"]);
-    let _layout = if optimize {
+    if optimize {
         process.args(["--icf=safe", "-z", "keep-text-section-prefix"]);
-        // Put the failure-only site table after the unwind metadata so it can
-        // share a page with that metadata without padding the file.
-        let layout = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-        std::fs::write(
-            layout.path(),
-            "SECTIONS {\n\
-                .rodata.hirsel_sites : { *(.rodata.hirsel_sites) }\n\
-             } INSERT AFTER .eh_frame;\n",
-        )?;
-        process.arg("-T").arg(std::path::absolute(layout.path())?);
-        Some(layout)
-    } else {
-        None
-    };
+    }
+    // Keep the table independently readable in stripped images. It shares
+    // a page with the unwind metadata where the segment layout permits.
+    let sites = hirsel_core_layout::source_positions::ELF_SECTION;
+    let layout = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    std::fs::write(
+        layout.path(),
+        format!("SECTIONS {{\n{sites} : {{ *({sites}) }}\n}} INSERT AFTER .eh_frame;\n"),
+    )?;
+    process.arg("-T").arg(std::path::absolute(layout.path())?);
     if !debug_lines {
         process.arg("--strip-debug");
     }

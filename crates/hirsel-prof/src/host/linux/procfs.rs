@@ -235,7 +235,7 @@ mod tests {
         let mut import = Import::new(
             writer.connection(),
             pid,
-            root.path().to_owned(),
+            crate::SourceRoots::default(),
             main,
             identity,
         );

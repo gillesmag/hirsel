@@ -452,8 +452,9 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
 
     let enc_a = source_positions::encode("alpha_header\nalpha_fail_here");
     let enc_b = source_positions::encode("beta_1\nbeta_2\nbeta_fail_here");
-    let sites_a = source_positions::encode_source_table(&[("alpha/mod.hirsel", 1, &enc_a)]);
-    let sites_b = source_positions::encode_source_table(&[("beta/svc.hirsel", 1, &enc_b)]);
+    let sites_a =
+        source_positions::encode_source_table(&[("alpha/mod.hirsel", 1, &enc_a, [0; 32])]);
+    let sites_b = source_positions::encode_source_table(&[("beta/svc.hirsel", 1, &enc_b, [0; 32])]);
     let lit_a = b"literal-from-release-a";
     let lit_b = b"literal-from-release-b";
 

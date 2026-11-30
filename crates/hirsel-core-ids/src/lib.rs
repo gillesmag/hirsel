@@ -204,6 +204,7 @@ pub struct PackageId {
     pub name: String,
     pub version: String,
 }
+pub mod source;
 impl PackageId {
     pub fn v1(name: &str) -> Self {
         Self {

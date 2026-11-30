@@ -1,11 +1,13 @@
 //! Static views and source bindings use the same ELF writer as generated code.
 use super::*;
-use hirsel_core_layout::{ObjectFormat, source_positions};
+use hirsel_core_layout::{
+    ObjectFormat,
+    source_positions::{self, SOURCE_ROW_BYTES},
+};
 use std::collections::BTreeSet;
 use std::mem::offset_of;
 
 const SOURCE_FILES: &str = "__hirsel_source_files";
-const SOURCE_ROW_BYTES: usize = 40;
 
 pub(super) struct Tables {
     pub loaders: Option<DataId>,
@@ -263,18 +265,14 @@ pub(super) fn write(
         .map_err(error)?;
     let mut files = description(files, 8);
     files.set_custom_section(match format {
-        ObjectFormat::Elf => ".rodata.hirsel_sites",
+        ObjectFormat::Elf => source_positions::ELF_SECTION,
         ObjectFormat::MachO => "__TEXT,__hirsel_sites",
     });
     object.define_data(files_id, &files).map_err(error)?;
     // The decoder symbol binds the generated entry and Context ABI to the runtime.
     let decoder = object
         .declare_data(
-            if live_sites.is_none() && sources.points.is_empty() {
-                source_positions::TABLE_SYMBOL
-            } else {
-                source_positions::POINTS_TABLE_SYMBOL
-            },
+            source_positions::TABLE_SYMBOL,
             Linkage::Import,
             false,
             false,
@@ -323,7 +321,7 @@ pub(crate) fn encode_module_sources(sources: &SourceMap) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One 40-byte row per retained file. File starts use the original site space.
+/// One row per retained file. File starts use the original site space.
 fn source_files(
     sources: &SourceMap,
     live_sites: Option<&BTreeSet<u64>>,
@@ -364,48 +362,32 @@ fn source_files(
             ),
             _ => source_positions::encode(&file.text),
         };
-        rows.push((&file.path, start, positions));
+        rows.push((file.path.as_str(), start, positions, file.digest.0));
     }
     let count = rows.len();
-    let mut files = vec![0; SOURCE_ROW_BYTES * count];
-    for (row, (path, start, positions)) in rows.into_iter().enumerate() {
-        let row = SOURCE_ROW_BYTES * row;
-        files[row + 32..row + SOURCE_ROW_BYTES].copy_from_slice(&start.to_le_bytes());
-        for (view, content) in [path.as_bytes(), &positions].into_iter().enumerate() {
-            let field = row + 16 * view;
-            let offset = files.len() as u64;
-            files[field..field + 8].copy_from_slice(&offset.to_le_bytes());
-            files[field + 8..field + 16].copy_from_slice(&(content.len() as u64).to_le_bytes());
-            files.extend_from_slice(content);
-        }
-    }
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|&(path, start, ref positions, digest)| (path, start, positions.as_slice(), digest))
+        .collect();
+    let files = source_positions::encode_source_rows(&rows);
     Ok((files, count))
 }
 
 /// Resolve a corpus report's native word against the same file and coordinates
 /// the linked program uses for failure diagnostics.
 pub fn source_site(binary: &std::path::Path, site: u64) -> Option<String> {
-    use object::{Object as _, ObjectSection as _, ObjectSymbol as _, read::ReadCache};
+    use object::{Object as _, ObjectSection as _, read::ReadCache};
 
     if !(1..source_positions::SITE_END).contains(&site) {
         return None;
     }
     let file = ReadCache::new(std::fs::File::open(binary).ok()?);
     let image = object::File::parse(&file).ok()?;
-    let data = match hirsel_native_link::native_debug::object_format(image.format()).ok()? {
-        hirsel_core_layout::ObjectFormat::Elf => {
-            let files = image.symbol_by_name(SOURCE_FILES)?;
-            image
-                .section_by_index(files.section_index()?)
-                .ok()?
-                .data_range(files.address(), files.size())
-                .ok()??
-        }
-        // Mach-O has no symbol sizes. The entry emits the table into its own section.
-        hirsel_core_layout::ObjectFormat::MachO => {
-            image.section_by_name("__hirsel_sites")?.data().ok()?
-        }
+    let section = match hirsel_native_link::native_debug::object_format(image.format()).ok()? {
+        ObjectFormat::Elf => source_positions::ELF_SECTION,
+        ObjectFormat::MachO => source_positions::MACHO_SECTION,
     };
+    let data = image.section_by_name(section)?.data().ok()?;
     let word = |row: &[u8], at| u64::from_le_bytes(row[at..at + 8].try_into().unwrap());
     // The first path starts immediately after the file rows.
     let rows_end = word(data.get(..SOURCE_ROW_BYTES)?, 0) as usize;

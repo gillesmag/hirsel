@@ -121,8 +121,7 @@ pub(crate) struct ImageDirectory {
     pub test_sources: BTreeSet<SourceId>,
     pub index: Arc<NameIndex>,
     pub files: Table<ImageFile>,
-    /// Each file's manifest-relative name, if it had one, and its text's row.
-    pub sources: Map<SourceId, (Option<String>, ContentHash)>,
+    pub sources: Map<SourceId, ImageSource>,
     pub headers: Arc<reuse::Headers>,
     pub anchors: Map<ItemAt, DefPath>,
     pub offsets: Map<ItemAt, u32>,
@@ -134,6 +133,14 @@ pub(crate) struct ImageDirectory {
     pub diagnostics: Table<Refusal>,
     pub incomplete: Table<Incomplete>,
     pub resources: Table<ResourceRefusal>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ImageSource {
+    name: Option<String>,
+    pub(crate) logical: String,
+    pub(crate) digest: ContentHash,
+    text: ContentHash,
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct PackageStamp {
@@ -173,8 +180,10 @@ fn stamp(
             source.name(manifest)?
         };
         let test = source.captured.as_ref().is_some_and(|source| source.test);
+        let logical = package.source_identity(source, name.as_deref())?;
         files.push((
             name,
+            logical,
             &source.modules,
             source.mode() as u8,
             test,
@@ -443,14 +452,25 @@ impl CoreImage {
     pub fn file(&self, index: usize) -> io::Result<Arc<FileProduct>> {
         hirsel_core_ids::published::catch_io(|| self.file_inner(index).cloned())
     }
-    /// One library file's manifest-relative name, if it had one.
-    pub fn source_name(&self, source: SourceId) -> io::Result<Option<String>> {
+    pub(crate) fn native_source(&self, source: SourceId) -> io::Result<ImageSource> {
         hirsel_core_ids::published::catch_io(|| {
-            Ok(self
-                .directory()?
+            self.directory()?
                 .sources
                 .get(&source)
-                .and_then(|(name, _)| name.clone()))
+                .cloned()
+                .ok_or_else(|| io::Error::other("native source file is not in its package image"))
+        })
+    }
+    pub(crate) fn native_source_file(
+        &self,
+        source: SourceId,
+    ) -> io::Result<hirsel_core_ir::source::SourceFile> {
+        let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
+        let row = self.native_source(source)?;
+        Ok(hirsel_core_ir::source::SourceFile {
+            path: row.logical,
+            digest: row.digest,
+            text: self.read(row.text, crate::meter::Count::ImageSourceBytes)?,
         })
     }
     /// One library file's manifest-relative name, if it had one, and its text
@@ -459,12 +479,12 @@ impl CoreImage {
         let _image = crate::meter::ImageIndex::start(crate::meter::ImageIndexKind::Access);
         hirsel_core_ids::published::catch_io(|| {
             let directory = self.directory()?;
-            let (name, row) = directory.sources.get(&source).ok_or_else(|| {
+            let row = directory.sources.get(&source).ok_or_else(|| {
                 io::Error::other("native source file is not in its package image")
             })?;
             Ok((
-                name.clone(),
-                self.read(*row, crate::meter::Count::ImageSourceBytes)?,
+                row.name.clone(),
+                self.read(row.text, crate::meter::Count::ImageSourceBytes)?,
             ))
         })
     }
@@ -625,6 +645,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
                             .into_bytes()
                             .into(),
                         name: Some(name.into()),
+                        package_path: None,
                         test: false,
                     }),
                 }],
@@ -716,7 +737,12 @@ impl Driver {
         for file in &product.files {
             sources.insert(
                 file.file,
-                (file.name.clone(), store.put(&encode(&file.syntax.source)?)?),
+                ImageSource {
+                    name: file.name.clone(),
+                    logical: file.logical.clone(),
+                    digest: file.source,
+                    text: store.put(&encode(&file.syntax.source)?)?,
+                },
             );
             files.push(ImageFile {
                 module: file.module,

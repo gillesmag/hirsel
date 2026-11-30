@@ -20,6 +20,27 @@ use hirsel_core_ir::source::{ItemSource, SourceFile, SourceMap};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+pub(crate) type Point = (String, u32, u32, ContentHash);
+pub(crate) type FilePoints = BTreeMap<String, (ContentHash, Vec<(u32, u32)>)>;
+
+/// Add a lowered std partition's file bindings to the side product.
+pub(crate) fn extend_file_points(output: &mut FilePoints, map: SourceMap) -> Result<(), String> {
+    let mut points = map.points;
+    for file in map.files {
+        let sites = points
+            .remove(&file.path)
+            .expect("source map has file positions");
+        let (digest, record_sites) = output
+            .entry(file.path)
+            .or_insert_with(|| (file.digest, Vec::new()));
+        if *digest != file.digest {
+            return Err("conflicting contents in std source bindings".into());
+        }
+        record_sites.extend(sites);
+    }
+    Ok(())
+}
+
 /// The source item of a site.
 pub(crate) fn site_item(file: &str, line: u32, column: u32) -> DefPath {
     source_item(vec![file.to_owned()], format!("{line}_{column}"))
@@ -49,22 +70,22 @@ pub(crate) struct Contribution<'a> {
     /// What `points` and `anchored` are a function of, when known: a memo's
     /// stored body and annex.
     pub(crate) of: Option<(ContentHash, ContentHash)>,
-    pub(crate) points: &'a [(String, u32, u32)],
+    pub(crate) points: &'a [Point],
     pub(crate) anchored: &'a [(u32, u32)],
 }
 
 /// The map of `points` by file, with each binding's anchored items bound to
 /// their sites. A later binding of an item replaces an earlier one.
 pub(crate) fn assemble<'a>(
-    points: BTreeMap<String, BTreeSet<(u32, u32)>>,
-    bindings: impl Iterator<Item = (String, &'a [(String, u32, u32)], &'a [(u32, u32)])>,
+    points: BTreeMap<String, (ContentHash, BTreeSet<(u32, u32)>)>,
+    bindings: impl Iterator<Item = (String, &'a [Point], &'a [(u32, u32)])>,
 ) -> Result<SourceMap, String> {
     let mut sources = SourceMap::default();
     // Site items differ from each other only in file and name. Files come in
     // order; ordering each file's items by name gives the map's own order,
     // so it is built in one pass rather than by a search per site.
     let mut items = Vec::new();
-    for (path, points) in points {
+    for (path, (digest, points)) in points {
         let file = u32::try_from(sources.files.len())
             .map_err(|_| "source file table exceeds u32".to_owned())?;
         let points: Vec<_> = points.into_iter().collect();
@@ -80,6 +101,7 @@ pub(crate) fn assemble<'a>(
         items[first..].sort_unstable_by(|(a, _), (b, _)| a.0.name.cmp(&b.0.name));
         sources.files.push(SourceFile {
             path: path.clone(),
+            digest,
             text: String::new(),
         });
         sources.points.insert(path, points);
@@ -103,7 +125,7 @@ pub(crate) fn assemble<'a>(
     for (symbol, sites, anchored) in bindings {
         let symbol: std::rc::Rc<str> = symbol.into();
         for &(index, point) in anchored {
-            let (file, line, column) = &sites[point as usize];
+            let (file, line, column, _) = &sites[point as usize];
             let (file, points) = files[file.as_str()];
             let file_offset = points
                 .binary_search(&(*line, *column))
@@ -210,24 +232,24 @@ impl Uses {
 /// A contributor as a resident compiler holds it.
 struct Held {
     of: Option<(ContentHash, ContentHash)>,
-    points: Vec<(String, u32, u32)>,
+    points: Vec<Point>,
     anchored: Vec<(u32, u32)>,
     /// `points` by file, each file's sorted.
-    files: BTreeMap<String, Vec<(u32, u32)>>,
+    files: FilePoints,
 }
 
 impl Held {
     fn of(contribution: &Contribution<'_>) -> Self {
-        let mut files = BTreeMap::<String, Vec<(u32, u32)>>::new();
-        for (file, line, column) in contribution.points {
+        let mut files = FilePoints::new();
+        for (file, line, column, digest) in contribution.points {
             match files.get_mut(file) {
-                Some(points) => points.push((*line, *column)),
+                Some((_, points)) => points.push((*line, *column)),
                 None => {
-                    files.insert(file.clone(), vec![(*line, *column)]);
+                    files.insert(file.clone(), (*digest, vec![(*line, *column)]));
                 }
             }
         }
-        for points in files.values_mut() {
+        for (_, points) in files.values_mut() {
             points.sort_unstable();
             points.dedup();
         }
@@ -251,7 +273,7 @@ pub(crate) struct State {
     key: ContentHash,
     std: Option<ContentHash>,
     map: Arc<SourceMap>,
-    extra: BTreeMap<String, Vec<(u32, u32)>>,
+    extra: FilePoints,
     held: HashMap<String, Held>,
     /// The contributors with sites in each file.
     by_file: HashMap<String, HashSet<String>>,
@@ -265,7 +287,7 @@ impl State {
     pub(crate) fn new(
         key: ContentHash,
         std: Option<ContentHash>,
-        extra: &BTreeMap<String, Vec<(u32, u32)>>,
+        extra: &FilePoints,
         contributions: &[Contribution<'_>],
         map: Arc<SourceMap>,
     ) -> Option<Self> {
@@ -364,16 +386,21 @@ impl State {
                     contributors.remove(symbol);
                 }
             }
-            let mut points: BTreeSet<(u32, u32)> = self
-                .extra
-                .get(file)
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect();
+            let mut digest = None;
+            let mut points = BTreeSet::new();
+            let mut extend = |&(hash, ref sites): &(ContentHash, Vec<(u32, u32)>)| {
+                if digest.replace(hash).is_some_and(|prior| prior != hash) {
+                    return None;
+                }
+                points.extend(sites.iter().copied());
+                Some(())
+            };
+            if let Some(extra) = self.extra.get(file) {
+                extend(extra)?;
+            }
             for symbol in &contributors {
                 let held = fresh.get(symbol).or_else(|| self.held.get(symbol))?;
-                points.extend(held.files.get(file)?.iter().copied());
+                extend(held.files.get(file)?)?;
             }
             if points.is_empty() {
                 return None;
@@ -382,7 +409,7 @@ impl State {
             if points.len() > u32::MAX as usize {
                 return None;
             }
-            renumbered.push((file.clone(), points, contributors));
+            renumbered.push((file.clone(), digest?, points, contributors));
         }
         // Nothing below refuses: the state changes as a whole.
         let index: HashMap<String, u32> = self
@@ -401,7 +428,8 @@ impl State {
                 bound.push(item);
             }
         };
-        for (file, points, _) in &renumbered {
+        for (file, digest, points, _) in &renumbered {
+            map.files[index[file] as usize].digest = *digest;
             let old = std::mem::replace(
                 map.points.get_mut(file).expect("a touched file is mapped"),
                 points.clone(),
@@ -421,7 +449,7 @@ impl State {
                 bind(map, site_item(file, line, column), at);
             }
         }
-        let site = |map: &SourceMap, (file, line, column): &(String, u32, u32)| ItemSource {
+        let site = |map: &SourceMap, (file, line, column, _): &Point| ItemSource {
             file: index[file],
             file_offset: map.points[file]
                 .binary_search(&(*line, *column))
@@ -447,7 +475,7 @@ impl State {
         }
         // An unchanged contributor's items in a renumbered file move with
         // their sites' ranks.
-        for (file, _, contributors) in &renumbered {
+        for (file, _, _, contributors) in &renumbered {
             for symbol in contributors.iter().filter(|s| !changed.contains(*s)) {
                 let held = &self.held[symbol];
                 for &(item, point) in &held.anchored {
@@ -460,7 +488,7 @@ impl State {
             }
         }
         let mut touched_index = vec![false; map.files.len()];
-        for (file, _, contributors) in renumbered {
+        for (file, _, _, contributors) in renumbered {
             touched_index[index[&file] as usize] = true;
             self.by_file.insert(file, contributors);
         }
@@ -500,7 +528,7 @@ pub(crate) enum Made {
 pub(crate) fn map<E>(
     key: Option<ContentHash>,
     std: Option<ContentHash>,
-    extra: &BTreeMap<String, Vec<(u32, u32)>>,
+    extra: &FilePoints,
     contributions: &[Contribution<'_>],
     full: impl FnOnce() -> Result<SourceMap, E>,
 ) -> Result<(Arc<SourceMap>, Made), E> {

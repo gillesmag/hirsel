@@ -4,11 +4,13 @@
 //! event, so an offset landing on a newline is still on its original line.
 pub const TAG: u8 = 0xff;
 pub const POINTS_TAG: u8 = 0xfe;
-/// Size of one `SourceFile` directory row in bytes (`path: (u64, u64)`, `source: (u64, u64)`, `start: u64`).
-pub const SOURCE_ROW_BYTES: usize = 40;
+/// `path: (u64, u64)`, `source: (u64, u64)`, `start: u64`, `digest: [u8; 32]`.
+pub const SOURCE_ROW_BYTES: usize = 72;
+pub const DIGEST_OFFSET: usize = 40;
 /// The linked entry checks the native runtime ABI through its source table decoder.
-pub const POINTS_TABLE_SYMBOL: &str = "hirsel_core_annex_source_table_v6";
-pub const TABLE_SYMBOL: &str = "hirsel_core_relative_source_table_v3";
+pub const TABLE_SYMBOL: &str = "hirsel_core_logical_source_table_v1";
+pub const ELF_SECTION: &str = ".rodata.hirsel_sites";
+pub const MACHO_SECTION: &str = "__hirsel_sites";
 /// Every linked site word is below this bound, so code materialises it as a
 /// sign-extended 32-bit immediate. A word is the file's first site plus a
 /// byte offset or annex position ordinal. Zero means no site.
@@ -193,18 +195,26 @@ fn try_take_uleb(bytes: &mut &[u8]) -> Option<u64> {
     }
 }
 
-/// Encode `(path, start, encoded_positions_or_utf8_source)` rows into the
+/// Encode `(path, start, encoded_positions_or_utf8_source, digest)` rows into the
 /// self-contained binary format carried by `.hirsel-mod` section 8 (`sites`).
 /// Empty slice encodes to an empty vector.
-pub fn encode_source_table(rows: &[(&str, u64, &[u8])]) -> Vec<u8> {
+pub fn encode_source_table(rows: &[(&str, u64, &[u8], [u8; 32])]) -> Vec<u8> {
     if rows.is_empty() {
         return Vec::new();
     }
-    let count = rows.len();
-    let mut body = vec![0u8; SOURCE_ROW_BYTES * count];
-    for (index, &(path, start, positions)) in rows.iter().enumerate() {
+    let body = encode_source_rows(rows);
+    let mut out = Vec::with_capacity(8 + body.len());
+    out.extend_from_slice(&(rows.len() as u64).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+pub fn encode_source_rows(rows: &[(&str, u64, &[u8], [u8; 32])]) -> Vec<u8> {
+    let mut body = vec![0u8; SOURCE_ROW_BYTES * rows.len()];
+    for (index, &(path, start, positions, digest)) in rows.iter().enumerate() {
         let row = SOURCE_ROW_BYTES * index;
-        body[row + 32..row + SOURCE_ROW_BYTES].copy_from_slice(&start.to_le_bytes());
+        body[row + 32..row + DIGEST_OFFSET].copy_from_slice(&start.to_le_bytes());
+        body[row + DIGEST_OFFSET..row + SOURCE_ROW_BYTES].copy_from_slice(&digest);
         for (view, content) in [path.as_bytes(), positions].into_iter().enumerate() {
             let field = row + 16 * view;
             let offset = body.len() as u64;
@@ -213,14 +223,11 @@ pub fn encode_source_table(rows: &[(&str, u64, &[u8])]) -> Vec<u8> {
             body.extend_from_slice(content);
         }
     }
-    let mut out = Vec::with_capacity(8 + body.len());
-    out.extend_from_slice(&(count as u64).to_le_bytes());
-    out.extend_from_slice(&body);
-    out
+    body
 }
 
 /// Validate `.hirsel-mod` section 8 (`sites`), returning `(file_count, body_bytes)`
-/// where `body_bytes` begins with `file_count` 40-byte `SourceFile` rows whose
+/// where `body_bytes` begins with `file_count` `SourceFile` rows whose
 /// offsets are relative to the start of `body_bytes`.
 pub fn validate_source_table(bytes: &[u8]) -> Result<(usize, &[u8]), &'static str> {
     if bytes.is_empty() {

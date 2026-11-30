@@ -393,6 +393,7 @@ pub fn bind<'a>(
     })
     .map_err(error)?;
     let mut sections = write::Sections::new(elf::Section::default());
+    write_source_digests(&mut object, sources)?;
     write_remarks(
         &mut object,
         &mut dwarf.unit.line_program,
@@ -412,6 +413,29 @@ fn debug_object(architecture: object::Architecture) -> object::write::Object<'st
         architecture,
         object::Endianness::Little,
     )
+}
+
+fn write_source_digests(
+    object: &mut object::write::Object<'_>,
+    sources: &SourceMap,
+) -> Result<(), String> {
+    let files: std::collections::BTreeMap<_, _> = sources
+        .files
+        .iter()
+        .filter(|file| file.digest.0 != [0; 32])
+        .map(|file| (&file.path, file.digest))
+        .collect();
+    if !files.is_empty() {
+        let section = object.add_section(
+            vec![],
+            hirsel_observation_format::SOURCE_DIGEST_SECTION
+                .as_bytes()
+                .to_vec(),
+            object::SectionKind::Debug,
+        );
+        object.append_section_data(section, &serde_json::to_vec(&files).map_err(error)?, 1);
+    }
+    Ok(())
 }
 
 /// Bind each product's rows to the linked image using the caller's location lookup.
@@ -463,6 +487,7 @@ pub fn bind_linked<'a, L: ProductLocations>(
     })
     .map_err(error)?;
     let mut object = debug_object(file.architecture());
+    write_source_digests(&mut object, sources)?;
     write_remarks(
         &mut object,
         &mut dwarf.unit.line_program,
@@ -511,10 +536,15 @@ fn unit<'a, L: ProductLocations>(
         gimli::DW_AT_producer,
         AttributeValue::String(b"Hirsel".to_vec()),
     );
+    let comp_dir = hirsel_core_ids::source::COMP_DIR.as_bytes().to_vec();
+    dwarf.unit.get_mut(root).set(
+        gimli::DW_AT_comp_dir,
+        AttributeValue::String(comp_dir.clone()),
+    );
     let mut lines = LineProgram::new(
         encoding,
         gimli::LineEncoding::default(),
-        LineString::String(vec![]),
+        LineString::String(comp_dir),
         None,
         LineString::String(b"Hirsel".to_vec()),
         None,

@@ -137,6 +137,7 @@ fn link_rebinds_rows_and_inline_calls_without_changing_native_code() {
         points: Default::default(),
         files: vec![SourceFile {
             path: "/a/source.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "// π\n\nfn f(){\n\tλ + 1\r\n}\n".into(),
         }],
         items: BTreeMap::from([(
@@ -327,6 +328,7 @@ fn indexed_scalar_positions_match_the_source_map() {
         points: Default::default(),
         files: vec![SourceFile {
             path: "unicode.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: text.into(),
         }],
         items: BTreeMap::from([(

@@ -10,7 +10,7 @@ struct Unit {
 
 struct Owned {
     symbol: String,
-    points: Vec<(String, u32, u32)>,
+    points: Vec<Point>,
     anchored: Vec<(u32, u32)>,
 }
 
@@ -18,9 +18,9 @@ fn owned(units: &[Unit]) -> Vec<Owned> {
     units
         .iter()
         .map(|unit| {
-            let mut points: Vec<(String, u32, u32)> = Vec::new();
+            let mut points = Vec::new();
             for &(file, line, column) in &unit.sites {
-                let site = (file.to_owned(), line, column);
+                let site = (file.to_owned(), line, column, ContentHash([0; 32]));
                 if !points.contains(&site) {
                     points.push(site);
                 }
@@ -48,16 +48,17 @@ fn contributions(owned: &[Owned]) -> Vec<Contribution<'_>> {
 }
 
 /// The full build's map: the oracle a rebase must equal.
-fn full(owned: &[Owned], extra: &BTreeMap<String, Vec<(u32, u32)>>) -> SourceMap {
-    let mut points = BTreeMap::<String, BTreeSet<(u32, u32)>>::new();
-    for (file, at) in extra {
-        points.entry(file.clone()).or_default().extend(at);
+fn full(owned: &[Owned], extra: &FilePoints) -> SourceMap {
+    let mut points = BTreeMap::<String, (ContentHash, BTreeSet<(u32, u32)>)>::new();
+    for (file, (digest, at)) in extra {
+        points.insert(file.clone(), (*digest, at.iter().copied().collect()));
     }
     for unit in owned {
-        for (file, line, column) in &unit.points {
+        for (file, line, column, digest) in &unit.points {
             points
                 .entry(file.clone())
-                .or_default()
+                .or_insert_with(|| (*digest, BTreeSet::new()))
+                .1
                 .insert((*line, *column));
         }
     }
@@ -112,7 +113,10 @@ fn check_transition(old: &SourceMap, new: &SourceMap, transition: &Transition) {
 
 #[test]
 fn rebased_maps_equal_full_builds_and_their_transitions_name_every_change() {
-    let extra = BTreeMap::from([("std.hirsel".to_owned(), vec![(1, 1), (9, 4)])]);
+    let extra = BTreeMap::from([(
+        "std.hirsel".to_owned(),
+        (ContentHash([0; 32]), vec![(1, 1), (9, 4)]),
+    )]);
     let a = |line| ("a.hirsel", line, 5);
     let b = |line| ("b.hirsel", line, 3);
     let main = Unit {

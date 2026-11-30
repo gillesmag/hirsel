@@ -573,6 +573,7 @@ mod tests {
                 points: Default::default(),
                 files: vec![hirsel_core_ir::source::SourceFile {
                     path: "site.hirsel".into(),
+                    digest: hirsel_core_ids::ContentHash([0; 32]),
                     text: String::new(),
                 }],
                 items: std::collections::BTreeMap::from([(
@@ -645,6 +646,7 @@ mod tests {
             points: Default::default(),
             files: vec![hirsel_core_ir::source::SourceFile {
                 path: "site.hirsel".into(),
+                digest: hirsel_core_ids::ContentHash([0; 32]),
                 text: String::new(),
             }],
             items: std::collections::BTreeMap::from([(

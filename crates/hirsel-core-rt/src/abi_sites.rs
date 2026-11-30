@@ -5,11 +5,8 @@ use crate::entry::OsProcess;
 use hirsel_core_layout::source_positions;
 use hirsel_rt_kernel::cause::Cause;
 
-#[unsafe(export_name = "hirsel_core_relative_source_table_v3")]
-pub static RELATIVE_SOURCE_TABLE_V1: u8 = source_positions::TAG;
-
-#[unsafe(export_name = "hirsel_core_annex_source_table_v6")]
-pub static ANNEX_SOURCE_TABLE_V6: u8 = source_positions::POINTS_TAG;
+#[unsafe(export_name = "hirsel_core_logical_source_table_v1")]
+pub static LOGICAL_SOURCE_TABLE_V1: u8 = source_positions::TAG;
 
 use hirsel_rt_kernel::abi_sites::{SourceFile, SourceTable, SourceView};
 
@@ -37,7 +34,7 @@ pub unsafe extern "C" fn hirsel_core_os_process_set_sources(
 
 pub use crate::entry::hirsel_core_os_run_with_sources;
 
-/// Format a source site word into `path:line:column`, or `None` when unbound.
+/// Format a source site as `logical-name:line:column`, or `None` when unbound.
 /// # Safety
 /// Same borrowed table contract as `set_sources`.
 #[cfg_attr(hirsel_runtime_size, optimize(size))]

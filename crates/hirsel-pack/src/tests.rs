@@ -586,12 +586,13 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     let enc_a = source_positions::encode(src_a);
     let enc_b = source_positions::encode(src_b_main);
     let enc_b_fin = source_positions::encode(src_b_fin);
-    let sites_a = source_positions::encode_source_table(&[("alpha/mod.hirsel", 1, &enc_a)]);
+    let sites_a =
+        source_positions::encode_source_table(&[("alpha/mod.hirsel", 1, &enc_a, [0; 32])]);
     let fin_start = 1 + src_b_main.len() as u64 + 1;
     let fin_site = fin_start + FIN_ORDINAL - 1;
     let sites_b = source_positions::encode_source_table(&[
-        ("beta/service.hirsel", 1, &enc_b),
-        ("beta/finalizer.hirsel", fin_start, &enc_b_fin),
+        ("beta/service.hirsel", 1, &enc_b, [0; 32]),
+        ("beta/finalizer.hirsel", fin_start, &enc_b_fin, [0; 32]),
     ]);
 
     // Full >8 KiB literal in Release A to prove FAIL-10 zero truncation.
@@ -832,7 +833,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
             let path = format!("churn/r{i}.hirsel");
             let lit = format!("churn-literal-{i}-payload");
             let enc = source_positions::encode("header\n  fail(x)\n");
-            let sites = source_positions::encode_source_table(&[(&path, 1, &enc)]);
+            let sites = source_positions::encode_source_table(&[(&path, 1, &enc, [0; 32])]);
             let bytes = cause_module(10_000 + i as u64, lit.as_bytes(), sites);
             let parsed = hirsel_mod::Module::parse(&bytes).unwrap();
             loader.admit(parsed.header.key(), hirsel_mod::digest(&bytes));

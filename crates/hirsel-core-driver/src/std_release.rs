@@ -92,7 +92,7 @@ struct StdRecord {
     /// Each root's step summary, by the root's code identity.
     summaries: Vec<(ContentHash, Summary)>,
     /// The source points the unit's site references name, by file.
-    points: BTreeMap<String, Vec<(u32, u32)>>,
+    points: crate::source_delta::FilePoints,
     /// The symbols the unit exports, which keep their names.
     exports: Vec<BTreeSet<String>>,
     /// The unit's parts, in link order. Each part's bitcode is stored under
@@ -118,7 +118,7 @@ pub(crate) struct StdSide {
     pub key: ContentHash,
     pub roots: BTreeSet<Identity>,
     pub summaries: BTreeMap<ContentHash, Summary>,
-    pub points: BTreeMap<String, Vec<(u32, u32)>>,
+    pub points: crate::source_delta::FilePoints,
     /// The std's parts, which [`StdSide::objects`] links.
     pub(crate) parts: StdParts,
     /// The bodies the std lends a program's inliner, as bitcode.
@@ -515,7 +515,7 @@ fn lower(
     };
     record.roots.sort();
     record.summaries.sort_by_key(|(code, _)| *code);
-    for points in record.points.values_mut() {
+    for (_, points) in record.points.values_mut() {
         points.sort_unstable();
         points.dedup();
     }
@@ -552,7 +552,7 @@ fn lower_module(
         false,
         None,
     )?;
-    let points = std::sync::Arc::unwrap_or_clone(bindings.sources).points;
+    let sources = std::sync::Arc::unwrap_or_clone(bindings.sources);
     let mut modules: Vec<_> = units
         .values()
         .map(|unit| Cow::Borrowed(unit.module()))
@@ -695,9 +695,8 @@ fn lower_module(
     }
     record.roots.extend(roots);
     record.summaries.extend(codes.into_iter().zip(summaries));
-    for (file, points) in points {
-        record.points.entry(file).or_default().extend(points);
-    }
+    crate::source_delta::extend_file_points(&mut record.points, sources)
+        .map_err(NativeStop::Entry)?;
     Ok(program.lent)
 }
 

@@ -1,6 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use gimli::{AttributeValue, EndianArcSlice, LittleEndian, UnitOffset, UnitRef};
@@ -46,6 +45,7 @@ pub(crate) struct Image {
     /// A Mach-O image's `LC_MAIN` entry, which dyld calls.
     entry: Option<u64>,
     pub(crate) remarks: Vec<SourceRemark>,
+    pub(crate) source_digests: BTreeMap<String, hirsel_core_ids::ContentHash>,
     dwarf: Option<addr2line::Context<Reader>>,
     symbols: Vec<Symbol>,
     segments: Vec<Segment>,
@@ -91,6 +91,7 @@ pub(crate) struct Symbolized {
     pub(crate) file: Option<String>,
     pub(crate) line: Option<u32>,
     pub(crate) col: Option<u32>,
+    pub(crate) source_digest: Option<hirsel_core_ids::ContentHash>,
     pub(crate) inlined: bool,
 }
 
@@ -181,6 +182,14 @@ impl Image {
             })
             .transpose()?
             .unwrap_or_default();
+        let source_digests = debug_file
+            .as_ref()
+            .and_then(|file| file.section_by_name(hirsel_observation_format::SOURCE_DIGEST_SECTION))
+            .map(|section| {
+                Ok::<_, Box<dyn std::error::Error>>(serde_json::from_slice(section.data()?)?)
+            })
+            .transpose()?
+            .unwrap_or_default();
         let macho = file.format() == object::BinaryFormat::MachO;
         let text = file
             .segments()
@@ -258,6 +267,7 @@ impl Image {
             .collect();
         Ok(Self {
             remarks,
+            source_digests,
             build_id: file.build_id()?.map(hirsel_core_ids::hex::encode),
             digest: hirsel_core_ids::hex::encode(&Sha256::digest(bytes)),
             unwind,
@@ -347,9 +357,15 @@ impl Image {
                             hirsel_unit,
                         )
                     });
+                let file = loc.as_ref().and_then(|loc| loc.file).map(|file| {
+                    file.strip_prefix(hirsel_core_ids::source::COMP_DIR)
+                        .and_then(|path| path.strip_prefix('/'))
+                        .unwrap_or(file)
+                });
                 frames.push(Symbolized {
                     function,
-                    file: loc.as_ref().and_then(|loc| loc.file.map(str::to_owned)),
+                    file: file.map(str::to_owned),
+                    source_digest: file.and_then(|file| self.source_digests.get(file)).copied(),
                     line: loc.as_ref().and_then(|loc| loc.line),
                     col: loc.as_ref().and_then(|loc| loc.column),
                     inlined: true,
@@ -474,15 +490,6 @@ pub(crate) fn host_fiber_invocation(name: &str) -> bool {
 pub(crate) fn fiber_boundary(name: &str) -> bool {
     let name = addr2line::demangle_auto(Cow::Borrowed(name), None);
     name.contains("hirsel_stack::fiber_start") || name.contains("hirsel_stack::switch")
-}
-
-pub(crate) fn source_path(root: &Path, name: &str) -> std::path::PathBuf {
-    let path = Path::new(name);
-    if path.is_absolute() {
-        path.to_owned()
-    } else {
-        root.join(path)
-    }
 }
 
 #[cfg(all(test, target_arch = "x86_64"))]

@@ -58,7 +58,7 @@ into a section, an index into a table, or an identifier from a closed list.
 
 | offset | bytes | field | meaning |
 |---:|---:|---|---|
-| 0 | 8 | `magic` | `HIRMOD` `00` `01` |
+| 0 | 8 | `magic` | `HIRMOD` `00` `02` |
 | 8 | 4 | `target` | index of the target in the toolchain's target list |
 | 12 | 1 | `backend` | `0` Cranelift, `1` LLVM |
 | 13 | 3 | zero | |

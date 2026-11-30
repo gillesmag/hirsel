@@ -109,6 +109,7 @@ pub struct FileProduct {
     pub file: SourceId,
     /// Its path relative to the request's manifest, when it has one.
     pub name: Option<String>,
+    pub(crate) logical: String,
     pub source: ContentHash,
     pub syntax: Arc<SyntaxFile>,
     type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
@@ -234,7 +235,7 @@ impl Driver {
         // The snapshot identifies sources by module, digest and manifest-relative name.
         let source_stamps: Vec<_> = sources
             .iter()
-            .map(|s| (&s.0, s.1, s.3, &s.4, s.5))
+            .map(|s| (&s.0, s.1, s.3, &s.4, s.5, &s.6))
             .collect();
         let program_exports = program_exports::declared(&request);
         let snapshot = ContentHash::of_bytes(&encode(&(
@@ -913,7 +914,7 @@ impl Driver {
                 .or_default()
                 .push((DefinitionId((base + i) as u32), *d));
         }
-        for ((m, (_, _, bytes, source, name, test_source)), bindings) in
+        for ((m, (_, _, bytes, source, name, test_source, logical)), bindings) in
             modules.into_iter().zip(sources).zip(&resolutions)
         {
             let rows = names.remove(&Some(m.source)).unwrap_or_default();
@@ -929,6 +930,7 @@ impl Driver {
                 module: m.id,
                 file: m.source,
                 name,
+                logical,
                 source,
                 type_bindings: if produce {
                     image::type_bindings(&m.syntax, bindings)

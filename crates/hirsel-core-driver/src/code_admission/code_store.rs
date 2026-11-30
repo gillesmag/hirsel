@@ -412,6 +412,7 @@ fn m6_requires_canonical_object_frames() {
         file: "other".into(),
         line: 1,
         column: 1,
+        digest: ContentHash([0; 32]),
     });
     let second = fixture.object(ObjectKind::Annex, other.encode());
     let mut duplicate = fixture.recipe.clone();

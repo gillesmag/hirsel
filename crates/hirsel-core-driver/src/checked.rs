@@ -323,6 +323,7 @@ type CapturedSource = (
     ContentHash,
     Option<String>,
     bool,
+    String,
 );
 
 pub(super) fn capture(
@@ -346,6 +347,7 @@ pub(super) fn capture(
             };
             bytes_total += bytes.len();
             let name = source.name(request.manifest.as_deref())?;
+            let logical = package.source_identity(source, name.as_deref())?;
             sources.push((
                 hirsel_core_resolve::ModulePath {
                     package: package.package.clone(),
@@ -359,6 +361,7 @@ pub(super) fn capture(
                     .captured
                     .as_ref()
                     .is_some_and(|captured| captured.test),
+                logical,
             ));
         }
     }

@@ -49,6 +49,7 @@ pub(super) fn install(
             captured: Some(CapturedSource {
                 bytes: source.into_bytes().into(),
                 name: Some("frame.hirsel".into()),
+                package_path: None,
                 test: false,
             }),
         }],

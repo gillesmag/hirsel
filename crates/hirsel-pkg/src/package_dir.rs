@@ -462,6 +462,7 @@ impl PackageDir {
                     captured: Some(CapturedSource {
                         bytes: source.bytes.clone(),
                         name: Some(logical),
+                        package_path: Some(file.clone()),
                         test,
                     }),
                 }
@@ -622,6 +623,19 @@ impl crate::package_resolve::Resolution {
             let mut package =
                 PackageDir::manifest_from_content(content, Some(selected), root, bindings, tests);
             package.toolchain = supplied;
+            if let Some(member) = self.workspace.members.get(&id) {
+                let directory = self.workspace.directory.join(&member.directory);
+                for source in &mut package.sources {
+                    let path = source
+                        .captured
+                        .as_ref()
+                        .unwrap()
+                        .package_path
+                        .as_ref()
+                        .unwrap();
+                    source.file = directory.join(path);
+                }
+            }
             if let Some(rows) = ceilings.remove(&id) {
                 package.namespace.as_mut().unwrap().authority = rows;
             }

@@ -13,7 +13,7 @@ fn put(bytes: &mut [u8], at: usize, value: u32) {
 /// one import slot and one data word, one fixup each way, one entry named `f`.
 fn sample() -> Vec<u8> {
     let mut b = vec![0u8; 432];
-    b[..8].copy_from_slice(b"HIRMOD\0\x01");
+    b[..8].copy_from_slice(&crate::MAGIC);
     b[16] = 1;
     b[24..56].fill(0xa1);
     b[56..88].fill(0xa2);
@@ -285,7 +285,7 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
 
     // Valid section-8 sites table passes parsing.
     let encoded = source_positions::encode("line1\nline2\nfail");
-    let sites = source_positions::encode_source_table(&[("app/main.hirsel", 1, &encoded)]);
+    let sites = source_positions::encode_source_table(&[("app/main.hirsel", 1, &encoded, [0; 32])]);
     let mut good = image();
     good.sites = sites.clone();
     let raw = good.encode();
@@ -301,13 +301,14 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
             v
         },
         source_positions::encode_source_table(&[
-            ("a.hirsel", 20, &encoded),
-            ("b.hirsel", 10, &encoded), // unsorted starts
+            ("a.hirsel", 20, &encoded, [0; 32]),
+            ("b.hirsel", 10, &encoded, [0; 32]), // unsorted starts
         ]),
         {
-            let mut v = source_positions::encode_source_table(&[("a.hirsel", 1, &encoded)]);
+            let mut v =
+                source_positions::encode_source_table(&[("a.hirsel", 1, &encoded, [0; 32])]);
             // Corrupt path bytes to invalid UTF-8.
-            v[8 + 40] = 0xff;
+            v[8 + source_positions::SOURCE_ROW_BYTES] = 0xff;
             v
         },
     ] {

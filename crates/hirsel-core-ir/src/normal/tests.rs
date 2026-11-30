@@ -470,6 +470,7 @@ fn source_position_changes_only_the_matching_annex() {
         points: Default::default(),
         files: vec![crate::source::SourceFile {
             path: "main.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "a\nb".into(),
         }],
         items: [(
@@ -551,6 +552,7 @@ fn every_written_annex_decodes_with_or_without_its_sources() {
         points: Default::default(),
         files: vec![crate::source::SourceFile {
             path: "main.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "if a".into(),
         }],
         items: [(
@@ -695,6 +697,7 @@ fn retained_assembly_is_the_original_assembly() {
         points: Default::default(),
         files: vec![crate::source::SourceFile {
             path: "main.hirsel".into(),
+            digest: hirsel_core_ids::ContentHash([0; 32]),
             text: "x\n".repeat(64),
         }],
         items: [(

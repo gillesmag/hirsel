@@ -2,6 +2,7 @@
 
 use super::{Hits, Unit, UnitModule};
 use crate::native::{Module, NativeStop, key};
+use crate::source_delta::{FilePoints, Point};
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{
     Identity, ItemId,
@@ -76,7 +77,7 @@ fn anchor<'a>(
 pub(in crate::native) fn bind_annexes(
     units: &mut BTreeMap<Identity, Unit>,
     memos: &Hits,
-    extra: &BTreeMap<String, Vec<(u32, u32)>>,
+    extra: &FilePoints,
     relocate: bool,
     remember: Option<Option<ContentHash>>,
 ) -> Result<Bindings, NativeStop> {
@@ -140,8 +141,8 @@ pub(in crate::native) fn bind_annexes(
             source_map(
                 units
                     .values()
-                    .flat_map(|unit| annex_sites(&unit.annex))
-                    .map(|s| (s.file.as_ref(), s.line, s.column)),
+                    .flat_map(|unit| unit.annex.sites())
+                    .map(|s| (s.file.as_ref(), s.line, s.column, s.digest)),
                 &bound,
                 memos,
                 extra,
@@ -162,7 +163,7 @@ pub(super) fn projected_sources(
     let points = bound
         .values()
         .flat_map(|row| row.points.iter())
-        .map(|(file, line, column)| (file.as_str(), *line, *column));
+        .map(|(file, line, column, digest)| (file.as_str(), *line, *column, *digest));
     source_map(points, bound, &BTreeMap::new(), &BTreeMap::new())
 }
 
@@ -180,32 +181,40 @@ pub(in crate::native) struct Bindings {
 /// items of each unit's binding in `bound` and of each memo bound as their
 /// sites.
 fn source_map<'a>(
-    sites: impl Iterator<Item = (&'a str, u32, u32)>,
+    sites: impl Iterator<Item = (&'a str, u32, u32, ContentHash)>,
     bound: &BTreeMap<Identity, impl Borrow<Bound>>,
     memos: &Hits,
-    extra: &BTreeMap<String, Vec<(u32, u32)>>,
+    extra: &FilePoints,
 ) -> Result<SourceMap, NativeStop> {
-    let mut points = BTreeMap::<String, BTreeSet<(u32, u32)>>::new();
-    for (file, at) in extra {
-        points
-            .entry(file.clone())
-            .or_default()
-            .extend(at.iter().copied());
+    let mut points = BTreeMap::new();
+    for (file, (digest, at)) in extra {
+        points.insert(
+            file.clone(),
+            (*digest, at.iter().copied().collect::<BTreeSet<_>>()),
+        );
     }
-    let mut add = |file: &str, at: (u32, u32)| match points.get_mut(file) {
-        Some(file) => {
-            file.insert(at);
+    let mut add = |file: &str, at: (u32, u32), digest| {
+        match points.get_mut(file) {
+            Some((prior, points)) if *prior == digest => {
+                points.insert(at);
+            }
+            Some(_) => {
+                return Err(NativeStop::Entry(format!(
+                    "conflicting contents for source {file}"
+                )));
+            }
+            None => {
+                points.insert(file.to_owned(), (digest, BTreeSet::from([at])));
+            }
         }
-        None => {
-            points.insert(file.to_owned(), BTreeSet::from([at]));
-        }
+        Ok(())
     };
-    for (file, line, column) in sites {
-        add(file, (line, column));
+    for (file, line, column, digest) in sites {
+        add(file, (line, column), digest)?;
     }
     for (_, memo) in memos.values() {
-        for (file, line, column) in &memo.points {
-            add(file, (*line, *column));
+        for (file, line, column, digest) in &memo.points {
+            add(file, (*line, *column), *digest)?;
         }
     }
     let bindings = bound
@@ -223,17 +232,6 @@ fn source_map<'a>(
             (hirsel_core_ir::symbol(identity.digest()), points, anchored)
         });
     crate::source_delta::assemble(points, bindings).map_err(NativeStop::Entry)
-}
-
-/// Every site of `annex`, in body order.
-fn annex_sites(annex: &Annex) -> impl Iterator<Item = &Site> {
-    annex.0.iter().flatten().flat_map(|hints| {
-        hints
-            .instructions
-            .iter()
-            .chain(&hints.terminators)
-            .flatten()
-    })
 }
 
 /// The source item of a relocated unit's item `index`, named by the unit's
@@ -298,7 +296,7 @@ pub(super) fn bind_module<'a>(
 
 /// A prepared unit's binding as its memo keeps it.
 pub(in crate::native) struct Bound {
-    pub(super) points: Vec<(String, u32, u32)>,
+    pub(super) points: Vec<Point>,
     pub(super) anchored: Vec<(u32, u32)>,
 }
 
@@ -306,11 +304,11 @@ impl Bound {
     pub(super) fn of(annex: &Annex, added: Option<Vec<(ItemId, &Site)>>) -> Self {
         let mut index = HashMap::new();
         let mut points = Vec::new();
-        for site in annex_sites(annex) {
+        for site in annex.sites() {
             index
                 .entry((site.file.as_ref(), site.line, site.column))
                 .or_insert_with(|| {
-                    points.push((site.file.to_string(), site.line, site.column));
+                    points.push((site.file.to_string(), site.line, site.column, site.digest));
                     points.len() as u32 - 1
                 });
         }

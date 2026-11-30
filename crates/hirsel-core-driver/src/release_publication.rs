@@ -147,7 +147,7 @@ pub(super) struct Memo {
     annex: (ContentHash, u64),
     builtins: Vec<u32>,
     /// The distinct sites of the unit's annex.
-    points: Vec<(String, u32, u32)>,
+    points: Vec<crate::source_delta::Point>,
     /// Each item binding added to the unit's module: its index and its site
     /// in `points`.
     anchored: Vec<(u32, u32)>,
@@ -695,7 +695,12 @@ fn file_digests(map: &SourceMap) -> io::Result<Vec<ContentHash>> {
         .map(|file| {
             key(
                 "hirsel.recipe-unit-file.v1",
-                &(&file.path, &file.text, map.points.get(&file.path)),
+                &(
+                    &file.path,
+                    file.digest,
+                    &file.text,
+                    map.points.get(&file.path),
+                ),
             )
         })
         .collect()
