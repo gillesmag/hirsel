@@ -311,6 +311,71 @@ fn sdk_describe_and_nominal_schemas() {
     );
 }
 #[test]
+fn sdk_describe_names_or_refuses_every_collection_kind_hook_role_and_http_mode() {
+    // Bug: a Store catalog byte, hook role or HTTP mode the SDK does not know
+    // reached the manifest and the generated bindings as a bare number.
+    // Oracle: store-catalog-work.hirsel `kind_byte` (1..=6, SequenceKind is 6),
+    // runner-lifecycle.hirsel `HookRole` (Connect, Disconnect) and
+    // runner-http-binding.hirsel `Mode` (Read, Subscribe, Stream, Keyed).
+    fn describe(collection: u8, mode: u32, role: u32) -> Vec<u8> {
+        let mut wire = vec![255, 255, 255, 255];
+        wire.extend(hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION.to_le_bytes());
+        blob(&mut wire, &[]);
+        blob(&mut wire, b"t");
+        wire.extend(17u64.to_le_bytes());
+        blob(&mut wire, &[]);
+        wire.extend(0u32.to_le_bytes());
+        wire.extend(1u32.to_le_bytes());
+        blob(&mut wire, b"items");
+        wire.extend(1u32.to_le_bytes());
+        wire.extend(0u32.to_le_bytes());
+        wire.push(collection);
+        wire.extend(1u32.to_le_bytes());
+        blob(&mut wire, b"watch");
+        wire.extend(0u32.to_le_bytes());
+        blob(&mut wire, b"/watch");
+        blob(&mut wire, b"entry");
+        wire.extend(0u32.to_le_bytes());
+        wire.extend(mode.to_le_bytes());
+        wire.extend(200u16.to_le_bytes());
+        wire.extend(400u16.to_le_bytes());
+        for bound in [1024u64, 1024, 1000, 1000] {
+            wire.extend(bound.to_le_bytes());
+        }
+        wire.extend(0u32.to_le_bytes());
+        wire.extend(1u32.to_le_bytes());
+        wire.extend(role.to_le_bytes());
+        blob(&mut wire, b"\x02app@1/main/leave");
+        blob(&mut wire, &[1; 32]);
+        wire.extend(8192u64.to_le_bytes());
+        wire.extend(50u64.to_le_bytes());
+        wire
+    }
+    let known = Describe::read(&describe(6, 3, 1)).unwrap();
+    assert!(known.bindings[0].mode == HttpMode::Keyed);
+    let manifest: Value = serde_json::from_str(&manifest_json(&known).unwrap()).unwrap();
+    assert_eq!(
+        manifest["tables"],
+        json!([{"name":"items","id":1,"owner":0,"kind":"seqtable"}])
+    );
+    assert_eq!(manifest["hooks"][0]["role"], "disconnect");
+    for (collection, mode, role, refusal) in [
+        (0, 3, 1, "Malformed: collection kind"),
+        (7, 3, 1, "Malformed: collection kind"),
+        (6, 4, 1, "Malformed: HTTP binding mode"),
+        (6, 3, 2, "Malformed: session hook role"),
+    ] {
+        assert_eq!(
+            Describe::read(&describe(collection, mode, role))
+                .err()
+                .unwrap()
+                .to_string(),
+            refusal
+        );
+    }
+}
+
+#[test]
 fn sdk_place_errors_retain_tiny_allowance_capacity_and_duplicate_identity() {
     let capacity = [0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
     assert_eq!(
@@ -468,11 +533,11 @@ fn sdk_event_entry_contract() {
     watch_key.push(0);
     extended.bindings.push(crate::http::HttpBinding {
         op: "watch".into(),
-        method: "GET",
+        method: HttpMethod::Get,
         path: "/watch".into(),
         entry: watch_key,
         fields: vec![],
-        mode: "subscribe",
+        mode: HttpMode::Subscribe,
         ok_status: 200,
         error_status: 400,
         body_max: 1024,

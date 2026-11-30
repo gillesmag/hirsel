@@ -1,6 +1,6 @@
 use super::{
-    DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook, HttpBinding,
-    Reader, Recovery, SlotKind,
+    CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook,
+    HookRole, HttpBinding, Reader, Recovery, SlotKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -129,7 +129,7 @@ impl Describe {
                 name: r.name()?,
                 id: r.count()? as u32,
                 owner: r.count()? as u32,
-                kind: r.byte()?,
+                kind: CollectionKind::try_from(r.byte()?)?,
             });
         }
         let bindings_start = r.at;
@@ -144,12 +144,14 @@ impl Describe {
             if !(1..=2).contains(&count) {
                 return Err("Malformed: session hook count".into());
             }
-            for i in 0..count {
-                let role = match (r.count()?, count, i) {
-                    (0, 1 | 2, 0) => "connect",
-                    (1, 1, 0) | (1, 2, 1) => "disconnect",
-                    _ => return Err("Malformed: session hook role".into()),
-                };
+            for _ in 0..count {
+                let role = HookRole::try_from(r.count()? as u32)?;
+                // Two hooks are connect then disconnect.
+                if hooks.last().is_some_and(|first: &Hook| {
+                    (first.role, role) != (HookRole::Connect, HookRole::Disconnect)
+                }) {
+                    return Err("Malformed: session hook role".into());
+                }
                 let hook = Hook {
                     role,
                     identity: r.bytes()?,

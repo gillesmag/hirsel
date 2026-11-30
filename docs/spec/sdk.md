@@ -394,7 +394,7 @@ object keys and a final newline. The writer omits the optional hooks field when 
 | --- | --- |
 | `version` | Integer `2`. |
 | `launch` | `digest`, `target`, `n_place`, and `revision` from Describe. |
-| `tables` | Declared collections in Describe order. Each has `name`, `id`, `owner`, and the store catalog's numeric `kind`. |
+| `tables` | Declared collections in Describe order. Each has `name`, `id`, `owner`, and `kind` (`table`, `index`, `cell`, `log`, `blobs`, or `seqtable`). |
 | `entries` | Exported entries in registration order. |
 | `hooks` (optional) | Registered session hooks in role order, connect then disconnect when both exist. Each has `role` (`connect` or `disconnect`), byte-array `identity` and `revision`, and decimal-string u64 `byte_limit` and `step_limit`. |
 

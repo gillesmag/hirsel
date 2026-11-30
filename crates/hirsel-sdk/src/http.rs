@@ -1,4 +1,31 @@
-use super::{Error, Reader};
+use super::{Error, Reader, binding::wire_enum};
+
+wire_enum! {
+    HttpMethod(u32, "HTTP binding method") {
+        0 => Get = "GET",
+        1 => Post = "POST",
+        2 => Put = "PUT",
+        3 => Patch = "PATCH",
+        4 => Delete = "DELETE",
+    }
+}
+
+wire_enum! {
+    HttpSource(u32, "HTTP binding source") {
+        0 => Path = "path",
+        1 => Query = "query",
+        2 => Body = "body",
+    }
+}
+
+wire_enum! {
+    HttpMode(u32, "HTTP binding mode") {
+        0 => Read = "read",
+        1 => Subscribe = "subscribe",
+        2 => Stream = "stream",
+        3 => Keyed = "keyed",
+    }
+}
 
 pub struct HttpDefault {
     pub definition: u64,
@@ -8,16 +35,16 @@ pub struct HttpDefault {
 
 pub struct HttpField {
     pub name: String,
-    pub source: &'static str,
+    pub source: HttpSource,
 }
 
 pub struct HttpBinding {
     pub op: String,
-    pub method: &'static str,
+    pub method: HttpMethod,
     pub path: String,
     pub entry: Vec<u8>,
     pub fields: Vec<HttpField>,
-    pub mode: &'static str,
+    pub mode: HttpMode,
     pub ok_status: u16,
     pub error_status: u16,
     pub body_max: u64,
@@ -30,17 +57,17 @@ pub struct HttpBinding {
 impl HttpBinding {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
         let op = r.name()?;
-        let method = enum_tag(r, &["GET", "POST", "PUT", "PATCH", "DELETE"], "method")?;
+        let method = HttpMethod::try_from(r.count()? as u32)?;
         let path = r.name()?;
         let entry = r.bytes()?;
         let mut fields = Vec::new();
         for _ in 0..r.count()? {
             fields.push(HttpField {
                 name: r.name()?,
-                source: enum_tag(r, &["path", "query", "body"], "source")?,
+                source: HttpSource::try_from(r.count()? as u32)?,
             });
         }
-        let mode = enum_tag(r, &["read", "subscribe", "stream", "keyed"], "mode")?;
+        let mode = HttpMode::try_from(r.count()? as u32)?;
         let ok_status = r.half()?;
         let error_status = r.half()?;
         let body_max = r.word()?;
@@ -71,13 +98,6 @@ impl HttpBinding {
             defaults,
         })
     }
-}
-
-fn enum_tag(r: &mut Reader<'_>, names: &[&'static str], kind: &str) -> Result<&'static str, Error> {
-    names
-        .get(r.count()?)
-        .copied()
-        .ok_or_else(|| format!("Malformed: HTTP binding {kind}").into())
 }
 
 pub(super) fn bind_error(r: &mut Reader<'_>) -> Result<String, Error> {
@@ -121,7 +141,7 @@ pub(super) fn generate(
     if description
         .bindings
         .iter()
-        .any(|binding| binding.mode == "subscribe")
+        .any(|binding| binding.mode == HttpMode::Subscribe)
     {
         js.push_str("import {queryCodec} from './entries.js';\n");
     }
@@ -139,7 +159,7 @@ pub(super) fn generate(
             EntryBinding::Room { .. } => {
                 return Err("Malformed: an HTTP binding names a room entry".into());
             }
-            EntryBinding::Event { .. } if binding.mode != "subscribe" => {
+            EntryBinding::Event { .. } if binding.mode != HttpMode::Subscribe => {
                 return Err("Malformed: event entries require HTTP Subscribe".into());
             }
             EntryBinding::Event { payload, .. } => Some(payload),
@@ -164,7 +184,7 @@ pub(super) fn generate(
             "path": binding.path,
             "mode": binding.mode,
             "method": binding.method,
-            "fields": binding.fields.iter().map(|f| [&f.name, f.source]).collect::<Vec<_>>(),
+            "fields": binding.fields.iter().map(|f| json!([f.name, f.source])).collect::<Vec<_>>(),
             "args": [json!(args.root), json!(args.definitions)],
             "result": [json!(result.root), json!(result.definitions)],
             "query": is_query,
@@ -180,7 +200,7 @@ pub(super) fn generate(
             types,
             "  {name}: {{request(args: codec.Args{index}): HttpRequest}};"
         )?;
-        if binding.mode == "subscribe" {
+        if binding.mode == HttpMode::Subscribe {
             let mut names = Vec::new();
             let mut keys = Vec::new();
             let mut rows = Vec::new();
@@ -233,7 +253,7 @@ pub(super) fn generate(
             "  [{name}]: makeHttpBinding({{...{params},want:want[{index}]}}),"
         )?;
         let output = match binding.mode {
-            "stream" => format!(
+            HttpMode::Stream => format!(
                 "HttpResult<codec.Result{index}> | Exclude<Outcome<never>, {{tag: 'Returned'}}>"
             ),
             _ if is_query => {
@@ -250,7 +270,7 @@ pub(super) fn generate(
             _ => format!("HttpResult<codec.Result{index}>"),
         };
         let signature = format!("  {name}: (args: codec.Args{index}) => Promise<{output}>;\n");
-        if binding.mode != "stream" {
+        if binding.mode != HttpMode::Stream {
             direct.push(signature.clone());
         }
         calls.push(signature);

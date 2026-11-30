@@ -456,8 +456,8 @@ mod tests {
 
     #[test]
     fn binding_projection_strips_launch_and_revision_and_sorts_keys() {
-        let a = br#"{"version":2,"launch":{"digest":[1,2],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[3]},"tables":[{"name":"items","id":1,"owner":0,"kind":0}],"entries":[{"name":"inc","module":["main"],"kind":"transact","recovery":"recovered","identity":[10,11],"revision":[9,8],"args_fp":"100","result_fp":"200","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]}]}"#;
-        let b = br#"{"entries":[{"slots":[],"result":{"key":false,"definitions":[],"root":[0]},"args":{"definitions":[],"key":false,"root":[0]},"result_fp":"200","args_fp":"100","revision":[77,78],"identity":[10,11],"kind":"transact","recovery":"recovered","module":["main"],"name":"inc"}],"tables":[{"kind":0,"owner":0,"id":1,"name":"items"}],"launch":{"digest":[99],"target":"aarch64-apple-ios","n_place":"999","revision":[5]},"version":2}"#;
+        let a = br#"{"version":2,"launch":{"digest":[1,2],"target":"x86_64-unknown-linux-gnu","n_place":"16777216","revision":[3]},"tables":[{"name":"items","id":1,"owner":0,"kind":"table"}],"entries":[{"name":"inc","module":["main"],"kind":"transact","recovery":"recovered","identity":[10,11],"revision":[9,8],"args_fp":"100","result_fp":"200","args":{"root":[0],"definitions":[],"key":false},"result":{"root":[0],"definitions":[],"key":false},"slots":[]}]}"#;
+        let b = br#"{"entries":[{"slots":[],"result":{"key":false,"definitions":[],"root":[0]},"args":{"definitions":[],"key":false,"root":[0]},"result_fp":"200","args_fp":"100","revision":[77,78],"identity":[10,11],"kind":"transact","recovery":"recovered","module":["main"],"name":"inc"}],"tables":[{"kind":"table","owner":0,"id":1,"name":"items"}],"launch":{"digest":[99],"target":"aarch64-apple-ios","n_place":"999","revision":[5]},"version":2}"#;
         assert_eq!(
             binding_projection(a).unwrap(),
             binding_projection(b).unwrap()

@@ -1,4 +1,5 @@
 use super::{Error, Schema, Url};
+pub(super) use hirsel_sdk::EntryKind as Kind;
 use hirsel_sdk::Recovery;
 use serde::Deserialize;
 use std::time::Duration;
@@ -15,30 +16,6 @@ pub(super) struct Launch {
     pub digest: Vec<u8>,
     pub target: String,
     pub n_place: String,
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Kind {
-    Compute,
-    Transact,
-    Query,
-    Granted,
-    Room,
-    Event,
-}
-
-impl Kind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Compute => "compute",
-            Self::Transact => "transact",
-            Self::Query => "query",
-            Self::Granted => "granted",
-            Self::Room => "room",
-            Self::Event => "event",
-        }
-    }
 }
 
 #[derive(Deserialize)]

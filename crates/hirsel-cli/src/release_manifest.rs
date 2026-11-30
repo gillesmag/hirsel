@@ -135,7 +135,7 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
         writeln!(
             out,
             "entry {} {name} {:x} {:x} {revision}",
-            entry.kind.tag(),
+            entry.kind.name(),
             entry.args_fp,
             entry.result_fp
         )?;
@@ -154,7 +154,9 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
         writeln!(
             out,
             "hook {} {name} {revision} {} {}",
-            hook.role, hook.byte_limit, hook.step_limit
+            hook.role.name(),
+            hook.byte_limit,
+            hook.step_limit
         )?;
     }
     Ok(out)

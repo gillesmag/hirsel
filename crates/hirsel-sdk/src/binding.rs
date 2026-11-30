@@ -5,68 +5,91 @@ use super::{
 };
 use serde::Serialize;
 
-/// An entry's kind. Describe carries it as a number; `try_from` and `tag` are
-/// the only places that number appears.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EntryKind {
-    Compute,
-    Transact,
-    Query,
-    Granted,
-    Room,
-    Event,
-}
-
-impl EntryKind {
-    pub fn tag(self) -> u32 {
-        match self {
-            Self::Compute => 0,
-            Self::Transact => 1,
-            Self::Query => 2,
-            Self::Granted => 3,
-            Self::Room => 4,
-            Self::Event => 5,
+/// An enum that Describe carries as a number and the manifest as a name.
+/// `try_from` is the only place that number appears.
+macro_rules! wire_enum {
+    ($(#[$meta:meta])* $name:ident($repr:ty, $what:literal) {
+        $($tag:literal => $variant:ident = $text:literal,)+
+    }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $name {
+            $($variant,)+
         }
+
+        impl $name {
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+        }
+
+        impl TryFrom<$repr> for $name {
+            type Error = $crate::Error;
+            fn try_from(tag: $repr) -> Result<Self, $crate::Error> {
+                Ok(match tag {
+                    $($tag => Self::$variant,)+
+                    _ => return Err(concat!("Malformed: ", $what).into()),
+                })
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.name())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                match String::deserialize(deserializer)?.as_str() {
+                    $($text => Ok(Self::$variant),)+
+                    _ => Err(serde::de::Error::custom(concat!("Malformed: ", $what))),
+                }
+            }
+        }
+    };
+}
+pub(crate) use wire_enum;
+
+wire_enum! {
+    EntryKind(u32, "entry kind") {
+        0 => Compute = "compute",
+        1 => Transact = "transact",
+        2 => Query = "query",
+        3 => Granted = "granted",
+        4 => Room = "room",
+        5 => Event = "event",
     }
 }
 
-impl TryFrom<u32> for EntryKind {
-    type Error = Error;
-    fn try_from(tag: u32) -> Result<Self, Error> {
-        Ok(match tag {
-            0 => Self::Compute,
-            1 => Self::Transact,
-            2 => Self::Query,
-            3 => Self::Granted,
-            4 => Self::Room,
-            5 => Self::Event,
-            _ => return Err("Malformed: entry kind".into()),
-        })
+wire_enum! {
+    SlotKind(u32, "slot kind") {
+        0 => Table = "table",
+        1 => Cell = "cell",
+        2 => Log = "log",
+        3 => Groups = "groups",
+        4 => SeqTable = "seqtable",
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SlotKind {
-    Table,
-    Cell,
-    Log,
-    Groups,
-    SeqTable,
+wire_enum! {
+    /// A declared collection's kind, from the Store catalog's kind byte.
+    CollectionKind(u8, "collection kind") {
+        1 => Table = "table",
+        2 => Index = "index",
+        3 => Cell = "cell",
+        4 => Log = "log",
+        5 => Blobs = "blobs",
+        6 => SeqTable = "seqtable",
+    }
 }
 
-impl TryFrom<u32> for SlotKind {
-    type Error = Error;
-    fn try_from(tag: u32) -> Result<Self, Error> {
-        Ok(match tag {
-            0 => Self::Table,
-            1 => Self::Cell,
-            2 => Self::Log,
-            3 => Self::Groups,
-            4 => Self::SeqTable,
-            _ => return Err("Malformed: slot kind".into()),
-        })
+wire_enum! {
+    HookRole(u32, "session hook role") {
+        0 => Connect = "connect",
+        1 => Disconnect = "disconnect",
     }
 }
 

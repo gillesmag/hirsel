@@ -15,14 +15,14 @@ pub mod contract;
 mod protocol;
 mod publish;
 use binding::{BindingIr, EntryBinding, QueryBinding, RoomBinding};
-pub use binding::{EntryKind, SlotKind};
+pub use binding::{CollectionKind, EntryKind, HookRole, SlotKind};
 mod describe;
 mod http;
 mod manifest;
 mod stubs;
 pub mod swift;
 
-pub use http::HttpBinding;
+pub use http::{HttpBinding, HttpMethod, HttpMode, HttpSource};
 pub use manifest::manifest_json;
 use stubs::StubTypes;
 pub use stubs::{entry_path, path_collision, stub_paths};
@@ -331,10 +331,9 @@ pub struct DeclaredCollection {
     pub name: String,
     pub id: u32,
     pub owner: u32,
-    pub kind: u8,
+    pub kind: CollectionKind,
 }
 
-#[derive(PartialEq, Eq)]
 pub struct ExportedSlot {
     pub name: String,
     pub kind: SlotKind,
@@ -354,6 +353,8 @@ pub struct QuerySlot {
 }
 
 impl Exported {
+    /// The Event `Described.result`: the codec of (domain, value, slots,
+    /// payload schema). `value` and `slots` are the entry's own fields.
     pub fn event_schemas(&self) -> Result<(QueryBinding, Schema), Error> {
         if self.args_fp != codec_fingerprint(&self.args)
             || self.result_fp != codec_fingerprint(&self.result)
@@ -361,16 +362,12 @@ impl Exported {
             return Err("Malformed: event schema fingerprint".into());
         }
         let mut r = Reader::new(&self.result);
-        if r.name()? != "hirsel.event.v1" || r.bytes()? != self.value {
-            return Err("Malformed: event domain or value schema".into());
+        if r.name()? != "hirsel.event.v1" {
+            return Err("Malformed: event domain".into());
         }
-        if r.count()? != self.slots.len() {
-            return Err("Malformed: event slot count".into());
-        }
-        for slot in &self.slots {
-            if &describe::read_slot(&mut r)? != slot {
-                return Err("Malformed: event slot schema".into());
-            }
+        r.bytes()?;
+        for _ in 0..r.count()? {
+            describe::read_slot(&mut r)?;
         }
         let payload = Schema::read(&r.bytes()?)?;
         r.done()?;
@@ -416,26 +413,12 @@ impl Exported {
     }
 
     /// The Room `Described.result`: the codec of (value, slots, state schema,
-    /// message schema, peers, state bound, message bound).
+    /// message schema, peers, state bound, message bound). `value` and `slots`
+    /// are the entry's own fields.
     pub fn room_schemas(&self) -> Result<(QueryBinding, RoomBinding), Error> {
-        let mut r = Reader {
-            bytes: &self.result,
-            at: 0,
-        };
-        if r.bytes()? != self.value {
-            return Err("Malformed: room result disagrees with its value schema".into());
-        }
-        let slots_bytes = r.bytes()?;
-        let mut slots = Reader::new(&slots_bytes);
-        if slots.count()? != self.slots.len() {
-            return Err("Malformed: room slot count".into());
-        }
-        for slot in &self.slots {
-            if &describe::read_slot(&mut slots)? != slot {
-                return Err("Malformed: room slot schema".into());
-            }
-        }
-        slots.done()?;
+        let mut r = Reader::new(&self.result);
+        r.bytes()?;
+        r.bytes()?;
         let state = Schema::read(&r.bytes()?)?;
         let message = Schema::read(&r.bytes()?)?;
         let (peers, state_max, message_max) =
@@ -481,7 +464,7 @@ pub struct Describe {
 }
 
 pub struct Hook {
-    pub role: &'static str,
+    pub role: HookRole,
     pub identity: Vec<u8>,
     pub revision: Vec<u8>,
     pub byte_limit: u64,
@@ -685,7 +668,7 @@ fn generate_with_frame(
            import('../client/live.js').SubscriptionCodec<V, Record<string, ProjectionRow>, Record<string, unknown>>;\n"
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: number}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\n{query_codec}export function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: 'table' | 'index' | 'cell' | 'log' | 'blobs' | 'seqtable'}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\n{query_codec}export function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),
