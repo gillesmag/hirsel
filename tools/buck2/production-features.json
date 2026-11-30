@@ -26,6 +26,7 @@
     "hirsel-core-rt/charge-observation": "runtime-option",
     "hirsel-core-rt/prof": "runtime-option",
     "hirsel-core-rt/record": "runtime-option",
+    "hirsel-rt-contained/prof": "runtime-option",
     "hirsel-rt-kernel/allocation-count": "test-only",
     "hirsel-rt-kernel/mimalloc": "runtime-option",
     "hirsel-rt-kernel/unit-check": "test-only",

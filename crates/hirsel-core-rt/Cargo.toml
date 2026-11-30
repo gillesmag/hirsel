@@ -17,7 +17,7 @@ required-features = ["record"]
 # Only a standalone program owns the process allocator. Rust embeddings keep theirs.
 standalone = ["hirsel-rt-kernel/standalone"]
 record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record"]
-prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof"]
+prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof", "hirsel-rt-contained/prof"]
 testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
 memcheck = ["hirsel-rt-kernel/memcheck"]
 charge-observation = ["hirsel-rt-kernel/charge-observation"]
@@ -52,7 +52,7 @@ hirsel-compiler = { path = "../hirsel-compiler" }
 rustls-native-certs = "=0.8.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"] }
+hirsel-rt-contained = { path = "../hirsel-rt-contained" }
 io-uring = { version = "=0.7.16", default-features = false }
 
 [dev-dependencies]

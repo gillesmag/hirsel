@@ -7,7 +7,7 @@ unsafe extern "C" {
     #[link_name = "hirsel_rt_provider_os_wait"]
     fn os_wait(state: *mut u8, request: *mut Request, token: u64) -> Wait;
     #[link_name = "hirsel_rt_provider_os_deliver"]
-    fn os_deliver(state: *mut u8, request: *mut Request, outcome: Outcome) -> Outcome;
+    pub(crate) fn os_deliver(state: *mut u8, request: *mut Request, outcome: Outcome) -> Outcome;
 }
 
 unsafe extern "Rust" {

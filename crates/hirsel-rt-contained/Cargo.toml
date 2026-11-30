@@ -1,0 +1,20 @@
+[package]
+name = "hirsel-rt-contained"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+prof = ["hirsel-rt-kernel/prof"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
+hirsel-core-contained = { path = "../hirsel-core-contained", features = ["load"] }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+libc = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

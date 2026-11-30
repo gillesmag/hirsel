@@ -365,7 +365,7 @@ unsafe fn with_foreign(
     }
     .map(|launch| launch.foreign)
     .unwrap_or_default();
-    let state = crate::foreign::Run::new(waits, settings)?;
+    let state = hirsel_rt_kernel::foreign::Run::new(waits, settings)?;
     context.foreign = std::ptr::from_ref(&state).cast();
     let result = main(context);
     if result.is_ok() {

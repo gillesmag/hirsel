@@ -1,20 +1,13 @@
 //! FFI-6: the pointer index is retired at issue and the ordinal at delivery.
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
-use super::Thunk;
-use crate::provider;
-use hirsel_core_layout::abi_layout;
-use hirsel_rt_kernel::tasks::{self, Outside};
-use hirsel_rt_kernel::{
+use super::{Kind, Parameter, RELEASE_WAIT_OP};
+use crate::tasks::{self, Outside};
+use crate::{
     Context,
     provider::{Outcome, Provider, Request, Step, Wait},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    ptr,
-    sync::Mutex,
-};
+use std::{hash::RandomState, ptr, sync::Mutex};
 
-use hirsel_rt_kernel::foreign::{Kind, Parameter, RELEASE_WAIT_OP};
 /// A thunk takes a pair of words per argument. Scalars use the first,
 /// loans use both, and handles start with the ordinal in the first word and
 /// are passed to C using the pointer resolved into the second.
@@ -28,14 +21,25 @@ pub const NEEDS_HOST_DIR: u8 = 6;
 /// FFI-13: the handle's instance was discarded.
 pub const DISCARDED: u8 = 7;
 
-#[derive(Default)]
-pub(crate) struct Handles(Mutex<Table>);
+unsafe extern "Rust" {
+    /// A host Dir grant's stable descriptor and whether it may write, or
+    /// `None` for a Dir the OS provider does not serve. The OS provider
+    /// defines it and retains the descriptor until the run ends.
+    #[link_name = "hirsel_rt_foreign_host_root"]
+    fn host_root(context: *const Context, grant: u64) -> Option<(i32, bool)>;
+}
 
 #[derive(Default)]
+pub struct Handles(Mutex<Table>);
+
+// This table alone grows fallibly. Its own hash table crate keeps that path
+// out of the growth code every infallible kernel table shares, which the
+// optimizer specializes for infallible growth.
+#[derive(Default)]
 struct Table {
-    entries: HashMap<u64, Handle>,
+    entries: hashbrown::HashMap<u64, Handle, RandomState>,
     /// Pointers held, by instance generation (FFI-12); a native one is 0.
-    pointers: HashSet<(u64, u64)>,
+    pointers: hashbrown::HashSet<(u64, u64), RandomState>,
     last_ordinal: u64,
     newest: u64,
     reserved: usize,
@@ -55,7 +59,7 @@ struct Handle {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Operands {
+pub struct Operands {
     pub table: *const Handles,
     pub arguments: *mut Argument,
     pub parameters: *const Parameter,
@@ -83,11 +87,9 @@ impl Operands {
 
     /// # Safety
     /// As for_handles. Caller owns the frame until delivery.
-    pub(crate) unsafe fn prepare(self, context: *mut Context, site: u64) -> u8 {
-        if let Err(stop) =
-            hirsel_rt_kernel::worker_fault::room(hirsel_rt_kernel::worker_fault::RUNTIME_ROOM)
-        {
-            hirsel_rt_kernel::run_stop::raise(stop);
+    pub unsafe fn prepare(self, context: *mut Context, site: u64) -> u8 {
+        if let Err(stop) = crate::worker_fault::room(crate::worker_fault::RUNTIME_ROOM) {
+            crate::run_stop::raise(stop);
         }
         // SAFETY: the pinned run owns the handle table.
         let table = unsafe { &*self.table };
@@ -105,7 +107,7 @@ impl Operands {
                 Preflight::Refused(status) => return status,
                 Preflight::Stop(stop) => {
                     drop(state);
-                    hirsel_rt_kernel::run_stop::raise(stop);
+                    crate::run_stop::raise(stop);
                 }
                 Preflight::Wait => {}
             }
@@ -116,7 +118,7 @@ impl Operands {
 
     /// # Safety
     /// Exactly one rollback may run, before issue, after successful preflight.
-    pub(crate) unsafe fn rollback(self) {
+    pub unsafe fn rollback(self) {
         // SAFETY: preflight owns these in-flight handles and any reservation.
         unsafe {
             let mut state = (*self.table).0.lock().unwrap();
@@ -131,7 +133,7 @@ impl Operands {
 
     /// # Safety
     /// Exactly once after successful preflight, when C starts.
-    pub(crate) unsafe fn issue(self) {
+    pub unsafe fn issue(self) {
         if self.release {
             // SAFETY: release preflight marked the single handle in flight.
             unsafe {
@@ -160,7 +162,7 @@ impl Operands {
 
     /// # Safety
     /// Exactly once after the thunk has returned, for a prepared issued call.
-    pub(crate) unsafe fn deliver(self, bits: u64) -> Outcome {
+    pub unsafe fn deliver(self, bits: u64) -> Outcome {
         // SAFETY: this call owns each in-flight operand and its result reservation.
         unsafe {
             let mut state = (*self.table).0.lock().unwrap();
@@ -199,7 +201,7 @@ enum Preflight {
     Ready,
     Refused(u8),
     Wait,
-    Stop(hirsel_rt_kernel::run_stop::Stop),
+    Stop(crate::run_stop::Stop),
 }
 
 impl Handle {
@@ -237,7 +239,7 @@ impl Table {
             for (i, parameter) in params.iter().enumerate() {
                 let word = call.arguments.add(i);
                 if parameter.dir {
-                    let Some((fd, rights)) = crate::os::foreign_root(context, (*word)[0]) else {
+                    let Some((fd, rights)) = host_root(context, (*word)[0]) else {
                         return Preflight::Refused(NEEDS_HOST_DIR);
                     };
                     word.write([fd as u64, u64::from(rights)]);
@@ -281,18 +283,16 @@ impl Table {
         Preflight::Ready
     }
 
-    fn reserve(&mut self) -> Result<(), hirsel_rt_kernel::run_stop::Stop> {
+    fn reserve(&mut self) -> Result<(), crate::run_stop::Stop> {
         let needed = self
             .reserved
             .checked_add(1)
-            .ok_or_else(|| hirsel_rt_kernel::run_stop::Stop::from_static(b"HostHandles"))?;
+            .ok_or_else(|| crate::run_stop::Stop::from_static(b"HostHandles"))?;
         if self.last_ordinal.checked_add(needed as u64).is_none() {
-            return Err(hirsel_rt_kernel::run_stop::Stop::from_static(
-                b"HostHandles",
-            ));
+            return Err(crate::run_stop::Stop::from_static(b"HostHandles"));
         }
         if self.entries.try_reserve(needed).is_err() || self.pointers.try_reserve(needed).is_err() {
-            return Err(hirsel_rt_kernel::run_stop::Stop::from_static(b"HostMemory"));
+            return Err(crate::run_stop::Stop::from_static(b"HostMemory"));
         }
         self.reserved = needed;
         Ok(())
@@ -336,7 +336,7 @@ impl Table {
 }
 
 impl Handles {
-    pub(crate) fn kind(&self, ordinal: u64) -> Option<&'static Kind> {
+    pub fn kind(&self, ordinal: u64) -> Option<&'static Kind> {
         self.0
             .lock()
             .unwrap()
@@ -347,7 +347,7 @@ impl Handles {
 
     /// FFI-13: a mechanical release skips an orphaned handle and consumes it.
     /// Whether it did.
-    pub(crate) fn consume_orphan(&self, ordinal: u64) -> bool {
+    pub fn consume_orphan(&self, ordinal: u64) -> bool {
         let mut state = self.0.lock().unwrap();
         if !state.entries.get(&ordinal).is_some_and(|h| h.orphaned) {
             return false;
@@ -358,7 +358,7 @@ impl Handles {
 
     /// FFI-13: a discarded instance's live and in-flight handles are
     /// orphaned, and a call that made none returns its reservation.
-    pub(crate) fn orphan(&self, instance: u64, reserved: bool) {
+    pub fn orphan(&self, instance: u64, reserved: bool) {
         let mut state = self.0.lock().unwrap();
         if reserved {
             state.reserved -= 1;
@@ -375,7 +375,7 @@ impl Handles {
 
     /// FFI-13: at its task's end an instance is dropped, and its handles are
     /// consumed with no release.
-    pub(crate) fn consume(&self, instance: u64) {
+    pub fn consume(&self, instance: u64) {
         let mut state = self.0.lock().unwrap();
         let ordinals: Vec<u64> = state
             .entries
@@ -390,7 +390,7 @@ impl Handles {
     }
 
     /// Take the most recently made remaining obligation after the last task.
-    pub(crate) fn pop(&self) -> Option<(&'static Kind, Argument)> {
+    pub fn pop(&self) -> Option<(&'static Kind, Argument)> {
         let mut state = self.0.lock().unwrap();
         let ordinal = state.newest;
         let handle = state.entries.get(&ordinal)?;
@@ -444,7 +444,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
                 }
                 Preflight::Stop(stop) => {
                     drop(state);
-                    hirsel_rt_kernel::run_stop::record(stop);
+                    crate::run_stop::record(stop);
                     Wait::default()
                 }
                 Preflight::Wait => {
@@ -457,7 +457,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
                         frame.armed = true;
                     }
                     Wait {
-                        kind: hirsel_rt_kernel::provider::WAIT_PARK,
+                        kind: crate::provider::WAIT_PARK,
                         ..Wait::default()
                     }
                 }
@@ -498,7 +498,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
         issue,
         resume,
         abort,
-        deliver: provider::DELIVER,
+        deliver: crate::provider::port::os_deliver,
     };
     tasks::before_provider_entry();
     let mut request = super::helpers::request(RELEASE_WAIT_OP, site);

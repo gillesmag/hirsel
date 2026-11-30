@@ -1,10 +1,8 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
-use super::Invocation;
-use crate::provider;
-use hirsel_rt_kernel::foreign::{RELEASE_WAIT_OP, WAIT_OP};
-use hirsel_rt_kernel::tasks::{self, Outside};
-use hirsel_rt_kernel::{
+use super::{Invocation, RELEASE_WAIT_OP, WAIT_OP};
+use crate::tasks::{self, Outside};
+use crate::{
     Context,
     provider::{Outcome, Provider, Request, Step, Wait},
 };
@@ -17,9 +15,10 @@ use std::{
     thread::JoinHandle,
 };
 
+use crate::host::envelope::HostEnvelope;
 use hirsel_core_ids::foreign_settings::ForeignSettings;
-use hirsel_rt_kernel::host::envelope::HostEnvelope;
-pub(crate) struct Helpers {
+
+pub struct Helpers {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -69,7 +68,7 @@ struct Call {
 }
 
 impl Helpers {
-    pub(crate) fn reservation(
+    pub fn reservation(
         settings: ForeignSettings,
         host: HostEnvelope,
     ) -> io::Result<(usize, usize)> {
@@ -96,7 +95,7 @@ impl Helpers {
         Ok((width, stack))
     }
 
-    pub(crate) fn start(settings: ForeignSettings) -> io::Result<Self> {
+    pub fn start(settings: ForeignSettings) -> io::Result<Self> {
         let (width, stack) = Self::reservation(settings, HostEnvelope::observe()?)?;
         let mut state = State::default();
         state
@@ -132,7 +131,7 @@ impl Helpers {
     /// # Safety
     /// The calling task and its arguments are live until delivery. The thunk
     /// follows the foreign native contract and no alias writes the loans.
-    pub(crate) unsafe fn call(
+    pub unsafe fn call(
         &self,
         context: *mut Context,
         invocation: Invocation,
@@ -165,7 +164,7 @@ impl Helpers {
             issue,
             resume,
             abort,
-            deliver: provider::DELIVER,
+            deliver: crate::provider::port::os_deliver,
         };
         let mut request = request(
             if cancellable {
@@ -182,9 +181,7 @@ impl Helpers {
         let outcome = unsafe {
             tasks::provider_operation(context, &provider, &mut request, Some(&mut issued))
         };
-        if outcome.status == hirsel_rt_kernel::provider::Outcome::CANCELLED.status
-            && issued.is_some()
-        {
+        if outcome.status == crate::provider::Outcome::CANCELLED.status && issued.is_some() {
             // SAFETY: the task owns its cause cell again after delivery.
             unsafe { tasks::check_cancel(context, site) };
         }
@@ -262,7 +259,7 @@ impl State {
 impl Shared {
     fn run(&self) {
         #[cfg(feature = "prof")]
-        let _worker_profile = hirsel_rt_kernel::prof::Worker::enter();
+        let _worker_profile = crate::prof::Worker::enter();
         loop {
             let (index, link, invocation, cancelled) = {
                 let mut state = self.state.lock().unwrap();
@@ -293,13 +290,13 @@ impl Shared {
             let outcome = unsafe {
                 if cancelled {
                     invocation.rollback();
-                    hirsel_rt_kernel::provider::Outcome::CANCELLED
+                    crate::provider::Outcome::CANCELLED
                 } else {
                     #[cfg(feature = "prof")]
                     let _interval = {
                         // The running slot keeps the caller's profile data pinned.
                         let (task, site) = (*link.0).profile;
-                        hirsel_rt_kernel::prof::HostInterval::begin(task, site)
+                        crate::prof::HostInterval::begin(task, site)
                     };
                     invocation.issue()
                 }
@@ -340,7 +337,7 @@ unsafe extern "C" fn wait(raw: *mut u8, _: *mut Request, token: u64) -> Wait {
             return Wait::default();
         }
         Wait {
-            kind: hirsel_rt_kernel::provider::WAIT_PARK,
+            kind: crate::provider::WAIT_PARK,
             ..Wait::default()
         }
     }
@@ -356,7 +353,7 @@ unsafe extern "C" fn issue(raw: *mut u8, _: *mut Request, _: u64) -> Step {
         shared.work.notify_one();
     }
     Step {
-        kind: hirsel_rt_kernel::provider::STEP_PENDING,
+        kind: crate::provider::STEP_PENDING,
         ..Step::default()
     }
 }
@@ -372,7 +369,7 @@ unsafe extern "C" fn resume(raw: *mut u8, _: *mut Request, _: u64) -> Step {
                 ..Step::default()
             },
             None => Step {
-                kind: hirsel_rt_kernel::provider::STEP_PENDING,
+                kind: crate::provider::STEP_PENDING,
                 ..Step::default()
             },
         }
@@ -394,7 +391,7 @@ unsafe extern "C" fn abort(raw: *mut u8, _: *mut Request, _: u64, _: u8) -> Outc
         (*link.0).outside.take();
         state.wake_first();
     }
-    hirsel_rt_kernel::provider::Outcome::CANCELLED
+    crate::provider::Outcome::CANCELLED
 }
 
 pub(super) fn request(operation: u8, site: u64) -> Request {
@@ -404,7 +401,7 @@ pub(super) fn request(operation: u8, site: u64) -> Request {
         handle: 0,
         path: ptr::null(),
         path_len: 0,
-        buffer: hirsel_rt_kernel::provider::Buffer {
+        buffer: crate::provider::Buffer {
             data: ptr::null_mut(),
             len: 0,
             capacity: 0,

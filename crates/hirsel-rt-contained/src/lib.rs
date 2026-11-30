@@ -1,6 +1,11 @@
 //! FFI-12 to FFI-14 on Linux: the contained engine, its null imports and
-//! the calling task's instances.
-use crate::foreign::handles::{Argument, Operands};
+//! the calling task's instances. Generated code reaches it only through the
+//! three `hirsel_core_contained_*` symbols at the end of this file.
+#![cfg(target_os = "linux")]
+
+#[cfg(test)]
+hirsel_guard::install!();
+
 use hirsel_core_contained::{
     load::{ImageEngine, is_host_memory},
     wasmtime::{
@@ -11,7 +16,11 @@ use hirsel_core_contained::{
 use hirsel_core_layout::abi_layout as abi;
 use hirsel_rt_kernel::{
     Context, causes,
-    foreign::contained::{Call, Module, Operations, TaskInstances},
+    foreign::{
+        self, Run,
+        contained::{Call, Module, Operations, TaskInstances},
+        handles::{Argument, Operands},
+    },
     funding::Payer,
     limit::Capacity,
 };
@@ -404,7 +413,7 @@ unsafe fn instantiate(
     // SAFETY: as above; a task's `run` is the process's configuration,
     // live for the run, and its root limit is the program's, where the
     // context's own is the first calling task's grant.
-    let run = unsafe { &*(*context).foreign.cast::<crate::foreign::Run>() };
+    let run = unsafe { &*(*context).foreign.cast::<Run>() };
     let runtime = run
         .engine
         .get_or_init(|| {
@@ -741,7 +750,7 @@ unsafe fn stopped(
             Stop::Trap(error) => {
                 let text = trap_text(&error);
                 if !quiet {
-                    crate::foreign::fail(context, site, text);
+                    foreign::fail(context, site, text);
                 }
             }
             // The call takes exactly the steps its bound had left, and one
@@ -791,7 +800,7 @@ unsafe fn call(
 ) -> u8 {
     // SAFETY: the generated slot pins the run, descriptor and operands.
     unsafe {
-        let run = &*(*context).foreign.cast::<crate::foreign::Run>();
+        let run = &*(*context).foreign.cast::<Run>();
         let module = &*call.module;
         let key = call.module as usize;
         let types = types(call);
@@ -809,12 +818,12 @@ unsafe fn call(
             return if quiet {
                 1
             } else {
-                crate::foreign::refuse(context, site, status)
+                foreign::refuse(context, site, status)
             };
         }
         let refuse = move |text: &'static [u8]| {
             if !quiet {
-                crate::foreign::fail(context, site, text);
+                foreign::fail(context, site, text);
             }
             1
         };
@@ -852,7 +861,7 @@ unsafe fn call(
                     return if quiet {
                         1
                     } else {
-                        crate::foreign::refuse(context, site, outcome.status)
+                        foreign::refuse(context, site, outcome.status)
                     };
                 }
                 result.write(outcome.value);
@@ -888,7 +897,7 @@ unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
 /// FFI-13: when its task ends, after its finalizers, the task's instances
 /// are dropped and their handles consumed with no release.
 unsafe fn end_task(instances: Box<dyn Any>, run: *const std::ffi::c_void) {
-    let run = unsafe { &*run.cast::<crate::foreign::Run>() };
+    let run = unsafe { &*run.cast::<Run>() };
     let instances = instances.downcast::<Instances>().unwrap();
     for (_, live) in instances.0 {
         run.handles.consume(live.id);
@@ -935,6 +944,25 @@ pub unsafe extern "C" fn hirsel_core_contained_thunk(_: *mut u64) -> u64 {
 mod tests {
     use super::*;
     use hirsel_core_contained::wasmtime::OutOfMemory;
+    use std::process::Command;
+
+    /// This test binary again: directly on the host's own architecture, and
+    /// through the explicitly selected ARM runner under QEMU.
+    fn child() -> Command {
+        let executable = std::env::current_exe().unwrap();
+        #[cfg(target_arch = "aarch64")]
+        {
+            let runner = std::env::var_os("HIRSEL_QEMU_AARCH64")
+                .expect("ARM runtime tests require an explicit HIRSEL_QEMU_AARCH64");
+            let sysroot = std::env::var_os("HIRSEL_AARCH64_SYSROOT")
+                .expect("ARM runtime tests require an explicit HIRSEL_AARCH64_SYSROOT");
+            let mut command = Command::new(runner);
+            command.arg("-L").arg(sysroot).arg(executable);
+            command
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        Command::new(executable)
+    }
 
     #[test]
     #[ignore = "isolated host-memory grow refusal, invoked by the named parent"]
@@ -952,11 +980,11 @@ mod tests {
                 .memory_grow_failed(Error::msg("Memory maximum size exceeded"))
                 .is_ok()
         );
-        let output = crate::test_process::command()
+        let output = child()
             .args([
                 "--ignored",
                 "--exact",
-                "host::linux::contained::tests::memory_grow_host_oom_child",
+                "tests::memory_grow_host_oom_child",
                 "--test-threads=1",
             ])
             .output()

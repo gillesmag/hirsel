@@ -25,6 +25,7 @@ hirsel-data = { path = "../hirsel-data" }
 libmimalloc-sys = { version = "=0.1.49", optional = true }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 foldhash = { version = "0.2.0", default-features = false }
+hashbrown = { version = "0.16.1", default-features = false }
 hirsel-stack = { path = "../hirsel-stack" }
 hirsel-tape-format = { path = "../hirsel-tape-format", optional = true }
 hirsel-observation-format = { path = "../hirsel-observation-format", optional = true }

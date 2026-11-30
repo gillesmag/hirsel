@@ -160,7 +160,7 @@ unsafe extern "C" fn fixture_entry(
         let mut result = 0;
         // SAFETY: the Foreign program starts a helper pool; both words live through settlement.
         let status = unsafe {
-            hirsel_core_rt::foreign::hirsel_core_foreign_wait(
+            hirsel_rt_kernel::foreign::hirsel_core_foreign_wait(
                 ctx,
                 foreign_call,
                 args.as_mut_ptr(),

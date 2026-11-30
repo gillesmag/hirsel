@@ -14,19 +14,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
     }
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in [
-        "hirsel.hcfg",
-        "laws.hirsel",
-        "native.hirsel",
-        "compute.hirsel",
-        "digest_law.hirsel",
-        "box.wasm",
-    ] {
-        law.write(
-            &format!("wasm_laws/{file}"),
-            fs::read(fixture.join(file)).unwrap(),
-        );
-    }
+    stage_wasm_laws(&law);
     law.write(
         "wasm_laws/main.hirsel",
         fs::read(fixture.join("run.hirsel")).unwrap(),
@@ -278,7 +266,6 @@ fn contained_calls_run_in_the_tasks_own_instance() {
 /// refuses.
 #[test]
 fn contained_host_memory_refusal_stops_with_host_memory() {
-    use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::Command;
 
@@ -286,19 +273,7 @@ fn contained_host_memory_refusal_stops_with_host_memory() {
         return;
     }
     let law = PackageLaw::new();
-    let fixture = law.libraries.join("programs/wasm_laws");
-    for file in [
-        "hirsel.hcfg",
-        "laws.hirsel",
-        "native.hirsel",
-        "compute.hirsel",
-        "box.wasm",
-    ] {
-        law.write(
-            &format!("wasm_laws/{file}"),
-            fs::read(fixture.join(file)).unwrap(),
-        );
-    }
+    stage_wasm_laws(&law);
     law.write(
         "wasm_laws/main.hirsel",
         r#"fn first(take f: Foreign[laws.Box]) -> u64 {
@@ -355,7 +330,7 @@ pub fn main(f: Foreign[laws.Box], tasks: Tasks, argv: Args, out: Stdout) -> Resu
             "--grant",
             "Tasks",
             "--set",
-            "tests.root_limit=268435456",
+            "build.root_limit=268435456",
         ]
         .map(str::to_owned);
         let (status, output, error) =
@@ -426,12 +401,7 @@ fn contained_tests_record_and_replay() {
     }
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["laws.hirsel", "native.hirsel", "compute.hirsel", "box.wasm"] {
-        law.write(
-            &format!("wasm_laws/{file}"),
-            std::fs::read(fixture.join(file)).unwrap(),
-        );
-    }
+    stage_wasm_laws(&law);
     let manifest = std::fs::read_to_string(fixture.join("hirsel.hcfg")).unwrap();
     let manifest = manifest
         .replace("sources: [", r#"sources: [("other.hirsel", "other"), "#)
@@ -677,9 +647,7 @@ fn contained_recipes_pin_their_module() {
         };
         let mut runs = Vec::new();
         for module in [&original, &changed] {
-            for file in ["laws.hirsel", "native.hirsel", "compute.hirsel"] {
-                law.write(&format!("wasm_laws/{file}"), fixture(file));
-            }
+            stage_wasm_laws(&law);
             law.write("wasm_laws/box.wasm", module);
             law.write(
                 "wasm_laws/hirsel.hcfg",

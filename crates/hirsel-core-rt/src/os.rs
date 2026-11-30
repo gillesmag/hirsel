@@ -438,7 +438,8 @@ impl OsProvider {
 /// The running task owns context and grant is a live Dir. The caller holds
 /// the provider commit token. The OS provider retains directory descriptions
 /// until the run ends, after the foreign call has returned.
-pub(crate) unsafe fn foreign_root(
+#[unsafe(export_name = "hirsel_rt_foreign_host_root")]
+unsafe fn foreign_root(
     context: *const hirsel_rt_kernel::Context,
     grant: u64,
 ) -> Option<(i32, bool)> {

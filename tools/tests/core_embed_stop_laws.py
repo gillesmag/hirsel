@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class EmbedStopWrapLaws(unittest.TestCase):
     def test_grep_law_forbids_process_stop_outside_standalone_entry(self):
         files = []
-        for crate in ('hirsel-core-rt', 'hirsel-rt-kernel'):
+        for crate in ('hirsel-core-rt', 'hirsel-rt-kernel', 'hirsel-rt-contained'):
             src_root = ROOT / 'crates' / crate / 'src'
             sources = sorted(src_root.rglob('*.rs'))
             self.assertTrue(sources, f'no .rs files found under {src_root}')

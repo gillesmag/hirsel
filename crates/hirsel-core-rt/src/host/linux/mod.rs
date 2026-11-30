@@ -1,5 +1,6 @@
 //! The Linux host provider.
-pub(crate) mod contained;
+// Generated code reaches the contained engine only through its C symbols.
+extern crate hirsel_rt_contained as _;
 pub mod exec;
 pub(crate) mod file;
 pub(crate) mod path;

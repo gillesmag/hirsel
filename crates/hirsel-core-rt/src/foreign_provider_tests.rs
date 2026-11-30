@@ -4,10 +4,10 @@ use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 
 #[test]
 fn foreign_host_call_canonicalizes_nan_and_restores_floats() {
-    use crate::foreign::{hirsel_core_foreign_stack, invoke};
     use hirsel_core_layout::abi_layout::{
         FOREIGN_RESULT_F32 as RESULT_F32, FOREIGN_RESULT_F64 as RESULT_F64,
     };
+    use hirsel_rt_kernel::foreign::{hirsel_core_foreign_stack, invoke};
 
     unsafe extern "C" fn poison(args: *mut u64) -> u64 {
         let here = 0u8;
@@ -97,7 +97,7 @@ fn foreign_host_call_canonicalizes_nan_and_restores_floats() {
 
 #[test]
 fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
-    use crate::foreign::hirsel_core_foreign_wait;
+    use hirsel_rt_kernel::foreign::hirsel_core_foreign_wait;
     use hirsel_rt_kernel::tasks::*;
     use std::sync::{Condvar, Mutex};
 
@@ -182,8 +182,8 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
         0
     }
 
-    use crate::foreign::helpers::Helpers;
     use hirsel_core_ids::{foreign_settings::ForeignSettings, launch::Metadata};
+    use hirsel_rt_kernel::foreign::helpers::Helpers;
     use hirsel_rt_kernel::host::envelope::HostEnvelope;
     let policy = ForeignSettings {
         helper_width: 1,
@@ -288,9 +288,9 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
 
 #[test]
 fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order() {
-    use crate::foreign::Call;
-    use crate::foreign::hirsel_core_foreign_call;
+    use hirsel_rt_kernel::foreign::Call;
     use hirsel_rt_kernel::foreign::Kind;
+    use hirsel_rt_kernel::foreign::hirsel_core_foreign_call;
     use std::ptr;
     use std::sync::atomic::{AtomicU64, Ordering};
 

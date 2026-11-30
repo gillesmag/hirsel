@@ -204,7 +204,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
     out.append("\n" + call("hirsel_pic_staticlib", name="core-embed-stop-fixture-pic", library=":core-embed-stop-fixture"))
     out.append("\n" + call("hirsel_script_test", name="core-embed-stop-laws", script="tools/tests/core_embed_stop_laws.py",
         files_env={"HIRSEL_EMBED_STOP_FIXTURE": "//:core-embed-stop-fixture-pic"},
-        data=Raw('glob(["crates/hirsel-core-rt/src/**/*.rs", "crates/hirsel-rt-kernel/src/**/*.rs"]) + ["crates/hirsel-core-rt/testdata/embed_stop_wrap.c"]')))
+        data=Raw('glob(["crates/hirsel-core-rt/src/**/*.rs", "crates/hirsel-rt-kernel/src/**/*.rs", "crates/hirsel-rt-contained/src/**/*.rs"]) + ["crates/hirsel-core-rt/testdata/embed_stop_wrap.c"]')))
     out.append("\n" + call("hirsel_library", name="core-embed-abi-fixture",
         crate="embed_abi_fixture", crate_root="crates/hirsel-core-rt/testdata/embed_abi_fixture.rs",
         srcs=["crates/hirsel-core-rt/testdata/embed_abi_fixture.rs"], features=[],

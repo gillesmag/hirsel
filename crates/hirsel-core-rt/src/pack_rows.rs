@@ -16,7 +16,6 @@ mod functions {
     pub(super) use crate::exec::narrow::*;
     pub(super) use crate::exec_runtime::*;
     pub(super) use crate::flow::native::*;
-    pub(super) use crate::foreign::*;
     pub(super) use crate::host_file::*;
     pub(super) use crate::host_ops::*;
     pub(super) use crate::media::agreement::*;
@@ -59,6 +58,7 @@ mod functions {
     pub(super) use hirsel_rt_kernel::channel::*;
     pub(super) use hirsel_rt_kernel::code::held::*;
     pub(super) use hirsel_rt_kernel::code::*;
+    pub(super) use hirsel_rt_kernel::foreign::*;
     pub(super) use hirsel_rt_kernel::glue::*;
     pub(super) use hirsel_rt_kernel::isolate::*;
     pub(super) use hirsel_rt_kernel::latest::*;

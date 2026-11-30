@@ -22,7 +22,6 @@ pub(crate) fn embed_exec(
 ) -> Result<Box<[crate::exec::Grant]>, String> {
     Ok(Box::default())
 }
-pub(crate) mod foreign;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod ingress;
 pub(crate) mod inherited;

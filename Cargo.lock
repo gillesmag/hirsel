@@ -1348,13 +1348,13 @@ dependencies = [
  "bumpalo",
  "foldhash",
  "hirsel-compiler",
- "hirsel-core-contained",
  "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-net",
  "hirsel-data",
  "hirsel-guard",
  "hirsel-observation-format",
+ "hirsel-rt-contained",
  "hirsel-rt-crash-model",
  "hirsel-rt-kernel",
  "hirsel-stack",
@@ -1678,6 +1678,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-rt-contained"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-contained",
+ "hirsel-core-ids",
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "hirsel-rt-kernel",
+ "libc",
+]
+
+[[package]]
 name = "hirsel-rt-crash-model"
 version = "0.1.0"
 dependencies = [
@@ -1689,6 +1701,7 @@ name = "hirsel-rt-kernel"
 version = "0.1.0"
 dependencies = [
  "foldhash",
+ "hashbrown 0.16.1",
  "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-net",

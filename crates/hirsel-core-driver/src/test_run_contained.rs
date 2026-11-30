@@ -146,6 +146,28 @@ fn wasm_import(module: &str, name: &str) -> Vec<u8> {
 }
 
 // Contained native images ship on Linux (foreign.md, W1); Darwin is W2.
+/// The `wasm_laws` package as the repository holds it, in the workspace its
+/// manifest's member dependencies need.
+fn stage_wasm_laws(law: &PackageLaw) {
+    const PACKAGES: [&str; 3] = ["wasm_laws", "checkbox_rules", "wasm_numbers"];
+    law.write(
+        "hirsel.hcfg",
+        format!("pkg_v1.Workspace(members: {PACKAGES:?})\n"),
+    );
+    for package in PACKAGES {
+        let from = law.libraries.join("programs").join(package);
+        for entry in std::fs::read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                law.write(
+                    &format!("{package}/{}", entry.file_name().to_str().unwrap()),
+                    std::fs::read(entry.path()).unwrap(),
+                );
+            }
+        }
+    }
+}
+
 fn can_build_contained_image() -> bool {
     match crate::host::HOST_TARGET.os() {
         hirsel_core_layout::Os::Linux => true,
@@ -169,12 +191,7 @@ fn contained_modules_are_admitted_before_anything_compiles() {
 
     let law = PackageLaw::new();
     let fixture = law.libraries.join("programs/wasm_laws");
-    for file in ["laws.hirsel", "native.hirsel", "compute.hirsel"] {
-        law.write(
-            &format!("wasm_laws/{file}"),
-            fs::read(fixture.join(file)).unwrap(),
-        );
-    }
+    stage_wasm_laws(&law);
     law.write(
         "wasm_laws/main.hirsel",
         r#"

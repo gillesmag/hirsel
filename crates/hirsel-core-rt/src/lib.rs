@@ -37,8 +37,6 @@ mod fiber {
     }
 }
 pub mod flow;
-pub mod foreign;
-
 pub mod host;
 pub mod host_file;
 pub mod host_ops;

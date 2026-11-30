@@ -72,6 +72,8 @@ const CRATES: &[(&str, Class)] = &[
     // One instance's module from its identity and its arguments' closures.
     ("hirsel-core-materialize", Class::Implementation),
     ("hirsel-core-rt", Class::Implementation),
+    // The Linux contained engine: Wasmtime behind the kernel's descriptors.
+    ("hirsel-rt-contained", Class::Implementation),
     ("hirsel-cranelift", Class::Implementation),
     ("hirsel-llvm", Class::Implementation),
     ("hirsel-llvm-lazy", Class::Implementation),
@@ -281,6 +283,19 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             from == "hirsel-core-driver" && matches!(kind, Kind::Production | Kind::Build)
                 || from == "hirsel-core-contract-eval" && kind == Kind::Production
         }
+        // Only the runtime archive links the contained engine, and the engine
+        // alone loads Wasmtime artifacts: it sees the kernel, never the runtime.
+        _ if to == "hirsel-rt-contained" => from == "hirsel-core-rt" && kind == Kind::Production,
+        _ if from == "hirsel-rt-contained" => {
+            matches!(
+                to,
+                "hirsel-rt-kernel"
+                    | "hirsel-core-contained"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-layout"
+            ) && kind == Kind::Production
+        }
+        _ if from == "hirsel-core-rt" && to == "hirsel-core-contained" => false,
         _ if from == "hirsel-rt-kernel" => {
             matches!(
                 to,
