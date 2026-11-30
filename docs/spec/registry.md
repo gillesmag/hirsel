@@ -237,7 +237,10 @@ the served release head separated by a space.
 
 Discovery serves the previous pinned snapshot while it builds the next one,
 including after a restart. Until the first complete snapshot is published,
-discovery reports that its projection is unavailable.
+discovery reports that its projection is unavailable. The deployment probe,
+`GET /v1/discovery/ready`, returns 200 through the same serving pin and signed
+status check as a discovery query. A recovered pin must also match a prefix
+of the writer's verified release log before the dispatcher accepts it.
 
 Before sending a successful content-bearing response, discovery verifies the current
 signed status checkpoint against the prepared snapshot. If either its size or tree
