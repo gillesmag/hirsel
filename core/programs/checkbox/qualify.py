@@ -25,6 +25,7 @@ PROGRAMS = ROOT / "core/programs"
 BROWSER = {"box_click", "browser_ticks"}
 WIRE = {
     "bit_pixels", "toggle_smoke", "toggle_no_rerun", "owner_limit_503",
+    "pending_limit_503",
 }
 SDK_MUTANTS = {"resend_new_p", "skip_resubscribe_after_reset", "clear_on_first_batch"}
 SERVER_EDITS = {

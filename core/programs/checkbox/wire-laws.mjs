@@ -20,11 +20,24 @@ const sockets = new Set();
 
 const some = value => ({tag: 'Some', value});
 const none = {tag: 'None'};
+const oneCall = {calls: 1, byte_count: 64n, head_bytes: 64};
+// The Hello of a client with nothing queued. It is granted no credit, so it never holds
+// excess to forfeit (RUNNER-SPEC §3.1 "Abuse and forfeit").
+const noCalls = {calls: 0, byte_count: 0n, head_bytes: 0};
 
-async function raw(credential = some(randomBytes(16)), entries = want) {
+async function openSocket() {
   const socket = new WebSocket(url, subprotocol);
   sockets.add(socket);
   socket.binaryType = 'arraybuffer';
+  await new Promise((ready, reject) => {
+    socket.addEventListener('open', ready, {once: true});
+    socket.addEventListener('error', reject, {once: true});
+  });
+  return socket;
+}
+
+async function raw(credential = some(randomBytes(16)), entries = want, demand = oneCall) {
+  const socket = await openSocket();
   const queue = [];
   let wake;
   let creditWake;
@@ -36,10 +49,6 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
     queue.push(event);
     wake?.();
   };
-  const opened = new Promise((ready, reject) => {
-    socket.addEventListener('open', ready, {once: true});
-    socket.addEventListener('error', reject, {once: true});
-  });
   socket.addEventListener('message', event => {
     const frame = Frame.decode(new Uint8Array(event.data));
     if (frame.tag === 'Credit') {
@@ -55,7 +64,6 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
     creditWake?.();
     push({tag: 'Close', value: event.code});
   });
-  await opened;
   const send = frame => socket.send(Frame.encode(frame));
   const next = async () => {
     while (!queue.length) await new Promise(ready => { wake = ready; });
@@ -71,13 +79,12 @@ async function raw(credential = some(randomBytes(16)), entries = want) {
     sentCalls++;
     sentBytes += need;
   };
-  send({tag: 'Hello', values: [credential, entries,
-    {calls: 1, byte_count: 64n, head_bytes: 64}]});
+  send({tag: 'Hello', values: [credential, entries, demand]});
   return {socket, send, next, spendCall};
 }
 
-async function welcome(credential, entries = want) {
-  const client = await raw(credential, entries);
+async function welcome(credential, entries = want, demand = oneCall) {
+  const client = await raw(credential, entries, demand);
   const answer = await client.next();
   assert.equal(answer.tag, 'Welcome');
   const slots = [];
@@ -253,18 +260,38 @@ function upgradeStatus() {
   });
 }
 
+// Every held socket must still be open when the probe is answered: with one gone, a 101
+// is the right answer and a 503 proves nothing about the limit.
+async function refusedWhileHeld(held, what) {
+  const status = await upgradeStatus();
+  const open = held.filter(socket => socket.readyState === WebSocket.OPEN).length;
+  assert.equal(open, held.length, `${held.length - open} ${what} left before the probe (status ${status})`);
+  assert.equal(status, 503);
+}
+
+// The owners ask for no call credit. The place's call window (4,096 calls by default)
+// cannot give 10,000 owners a call each, and an owner that keeps unused credit above its
+// share is closed with 1013 after place.call_window.reclaim_delay_ms.
 async function owner_limit_503() {
+  const held = [];
   for (let owner = 0; owner < 10000; owner++) {
     try {
-      await welcome(undefined, []);
+      held.push((await welcome(undefined, [], noCalls)).socket);
     } catch (error) {
       throw new Error(`only ${owner} owners welcomed`, {cause: error});
     }
   }
-  assert.equal(await upgradeStatus(), 503);
+  await refusedWhileHeld(held, 'owners');
 }
 
-const laws = {toggle_smoke, bit_pixels, toggle_no_rerun, owner_limit_503};
+// A socket that has upgraded and sent no Hello holds a pending slot until socket.hello_ms.
+async function pending_limit_503() {
+  const held = [];
+  for (let pending = 0; pending < 1024; pending++) held.push(await openSocket());
+  await refusedWhileHeld(held, 'pending sockets');
+}
+
+const laws = {toggle_smoke, bit_pixels, toggle_no_rerun, owner_limit_503, pending_limit_503};
 try {
   assert(laws[name], `unknown law: ${name}`);
   await laws[name]();
