@@ -1169,9 +1169,17 @@ fn cursor_writer() -> bool {
             result.unwrap(json.write_u64(array, 18446744073709551615))
             json.element(array, mut items)
             result.unwrap(json.write_raw(array, " {\"x\":true} "))
+            json.element(array, mut items)
+            json.object(array, items.depth, fn(object: json.Writer, mut fields: json.Items) {
+                json.write_member(object, mut fields, "a\"b")
+                json.write_i64(object, -42)
+                json.write_member(object, mut fields, "line\n")
+                json.write_f64(object, -0.5)
+            })
         })
     })
-    refused && out == "prefix[18446744073709551615, {\"x\":true} ]"
+    refused && out ==
+        "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5}]"
 }
 
 // expect: run json_streaming_contract() = true

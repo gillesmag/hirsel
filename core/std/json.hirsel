@@ -360,11 +360,14 @@ fn decode_string(s: String, start: u64) -> Result[String, Error] {
     Ok(take key)
 }
 
-type EmitKind = Raw | Quoted | Key | Signed(i64) | Unsigned(u64) | Double(f64)
+/// Holds the writer's scoped borrow of its destination.
+pub opaque scoped type WriterOutput {
+    append: scoped fn(scoped fn(mut String))
+}
 
 /// A scoped serializer that appends directly to the caller's String.
 pub scoped type Writer {
-    emit: scoped fn(EmitKind, String),
+    output: WriterOutput,
     pretty: bool
 }
 
@@ -378,33 +381,23 @@ pub type Items {
 /// A refusal raises Capacity, leaving the prefix of completed appends in out.
 /// Alloc: GROWTH of out and allocations made by build. Cost: O(output bytes).
 pub fn write(mut out: String, pretty: bool, build: scoped fn(json.Writer)) {
-    let w = Writer(emit: scoped fn(kind: EmitKind, s: String) {
-        match kind {
-            Raw => string.push(mut out, s),
-            Quoted => push_quoted(mut out, s),
-            Key => {
-                push_quoted(mut out, s)
-                string.push(mut out, if pretty {
-                    ": "
-                } else {
-                    ":"
-                })
-            },
-            Signed(n) => string.push_i64(mut out, n),
-            Unsigned(n) => string.push_u64(mut out, n),
-            Double(n) => float.push_json_f64(mut out, n),
-        }
-    }, pretty)
-    build(w)
+    let output = WriterOutput(append: scoped fn(piece: scoped fn(mut String)) {
+        piece(mut out)
+    })
+    build(Writer(output, pretty))
 }
 
 fn append_raw(w: json.Writer, s: String) {
-    (w.emit)(Raw, s)
+    (w.output.append)(scoped fn(mut out: String) {
+        string.push(mut out, s)
+    })
 }
 
 /// Appends a quoted and escaped string.
 pub fn write_string_value(w: json.Writer, s: String) {
-    (w.emit)(Quoted, s)
+    (w.output.append)(scoped fn(mut out: String) {
+        push_quoted(mut out, s)
+    })
 }
 
 /// Appends the original spelling of a number accepted by the JSON reader.
@@ -414,25 +407,31 @@ pub fn write_number_spelling(w: json.Writer, spelling: String) {
 
 /// Appends a signed integer as JSON.
 pub fn write_i64(w: json.Writer, n: i64) {
-    (w.emit)(Signed(n), "")
+    (w.output.append)(scoped fn(mut out: String) {
+        string.push_i64(mut out, n)
+    })
 }
 
 /// Appends an unsigned integer as JSON.
 pub fn write_u64(w: json.Writer, value: u64) -> Result[(), Error] {
-    (w.emit)(Unsigned(value), "")
+    (w.output.append)(scoped fn(mut out: String) {
+        string.push_u64(mut out, value)
+    })
     Ok(())
 }
 
 /// Appends raw only after checking that it contains one complete JSON value.
 pub fn write_raw(w: json.Writer, raw: String) -> Result[(), Error] {
     let _ = size(raw)?
-    (w.emit)(Raw, raw)
+    append_raw(w, raw)
     Ok(())
 }
 
 /// Appends a binary64 using float.push_json_f64, including null for nonfinite.
 pub fn write_f64(w: json.Writer, n: f64) {
-    (w.emit)(Double(n), "")
+    (w.output.append)(scoped fn(mut out: String) {
+        float.push_json_f64(mut out, n)
+    })
 }
 
 /// Appends the JSON spelling of a boolean.
@@ -493,7 +492,15 @@ pub fn element(w: json.Writer, mut items: Items) {
 /// Writes the separator, escaped key, and colon before the next member value.
 pub fn write_member(w: json.Writer, mut items: Items, key: String) {
     element(w, mut items)
-    (w.emit)(Key, key)
+    let pretty = w.pretty
+    (w.output.append)(scoped fn(mut out: String) {
+        push_quoted(mut out, key)
+        string.push(mut out, if pretty {
+            ": "
+        } else {
+            ":"
+        })
+    })
 }
 
 /// Appends compact JSON, with members and duplicates in document order. Numbers keep
@@ -572,23 +579,9 @@ fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
 // Copy runs between ASCII escapes as in Goose stdlib/json.goose:35 and serde_json 1.0.154 ser.rs:2079.
 /// Appends a JSON string, including quotes. Fails: Capacity.
 pub fn push_quoted(mut s: String, value: String) {
-    string.push(mut s, "\"")
-    let b = string.as_bytes(value)
-    let end = list.len(b)
-    let mut i = next_quote_escape(b, 0, end)
-    if i == end {
-        string.push(mut s, value)
-    } else {
-        let mut start: u64 = 0
-        while i < end {
-            string.push(mut s, string.slice(value, start, i))
-            string.push(mut s, quoted_escape(ESCAPES, b[i]))
-            start = i + 1
-            i = next_quote_escape(b, start, end)
-        }
-        string.push(mut s, string.slice(value, start, end))
-    }
-    string.push(mut s, "\"")
+    emit_quoted(value, scoped fn(piece: String) {
+        string.push(mut s, piece)
+    })
 }
 
 /// Appends a JSON string, including quotes, to a byte buffer.
