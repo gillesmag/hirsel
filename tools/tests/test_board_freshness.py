@@ -17,6 +17,8 @@ import unittest
 from unittest.mock import patch
 import runpy
 
+from board_freshness_fixture import assert_page_publication, assert_canary_qualification, without_host_mise
+
 TOOLS = Path(__file__).resolve().parents[1]
 
 
@@ -160,13 +162,6 @@ def systemd_state_fixture(base):
 
 def write_systemd_state(states, unit, result, status, invocation):
     (states / unit).write_text(f"Result={result}\nExecMainStatus={status}\nInvocationID={invocation}\n")
-
-
-def without_host_mise(base):
-    # The wrapper fixtures exercise board stages. Tool discovery has its own fixture.
-    mise = base / "mise"
-    mise.write_text("#!/bin/sh\nexit 1\n")
-    mise.chmod(0o755)
 
 
 class BoardFreshnessTest(unittest.TestCase):
@@ -991,6 +986,14 @@ raise SystemExit(1 if args[0] == "test" else 0)
                 for field in fields:
                     self.assertIn(field, shown)
                 print(" | ".join(fields))
+
+
+class PerfBoardPageTest(unittest.TestCase):
+    def test_delayed_publication_ages_samples_and_exports_each_transition_once(self):
+        assert_page_publication(self)
+
+    def test_canary_waits_for_three_acquisitions_and_keeps_qualified_values(self):
+        assert_canary_qualification(self)
 
 
 if __name__ == "__main__":

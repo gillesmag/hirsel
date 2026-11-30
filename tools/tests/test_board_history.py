@@ -575,5 +575,69 @@ class PerfBoardRankingTest(unittest.TestCase):
         self.assertTrue(rows[-1][2].startswith("[0](evidence/run/h.json "))
 
 
+
+    def test_frozen_delta_and_signed_trend_survive_render_and_rebaseline(self):
+        from perf_board.catalog import Catalog
+        from perf_board.page import Timing
+        from perf_board.render import publish
+        from perf_board_fixture import Feed, INSTRUCTIONS, suite
+
+        row = {
+            "contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
+            "metrics": {
+                "instructions": dict(INSTRUCTIONS, gate={"percent": 2}),
+                "tps": dict(INSTRUCTIONS, unit="transactions/s", direction="rate", trend=True),
+            },
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            feed = Feed(base / "state", {"s4": suite({"ack": row})})
+            path = base / "board.md"
+            timings = {("s4", "main", "boat"): Timing.for_cadence("nightly", initial_due=feed.now)}
+
+            def publish_page():
+                publish(feed.store, feed.catalog, path, timing=timings, evidence_root=base / "evidence")
+                return path.read_text()
+
+            commits = []
+            for index in range(7):
+                feed.now = f"2026-11-30T08:{index:02d}:00Z"
+                commit = f"{index + 1:x}" * 40
+                ticket = feed.ticket("s4", commit, index + 1, commits)
+                sample = feed.sample(ticket, "ack", "hirsel", feed.now,
+                                     instructions=100 if index == 0 else 103, tps=100 - 2 * index)
+                feed.finish(ticket, [sample])
+                feed.submit(sample)
+                commits.append(commit)
+                if index == 5:
+                    self.assertIn("trend 6/7", publish_page())
+
+            shown = publish_page()
+            self.assertIn("+3.00%<br>Previous [100]", shown)
+            self.assertIn("trend 7/7 (worse)", shown)
+
+            feed.now = "2026-11-30T08:07:00Z"
+            ticket = feed.ticket("s4", "8" * 40, 8, commits)
+            sample = feed.sample(ticket, "ack", "hirsel", feed.now, instructions=101)
+            feed.finish(ticket, [sample])
+            partial = [line for line in publish_page().splitlines() if line.startswith("| s4 / ack |")]
+            self.assertIn("88888888 · vm-a · 2026-11-30 08:07:00Z", partial[0])
+            self.assertIn("77777777 · vm-a · 2026-11-30 08:06:00Z", partial[1])
+            self.assertIn("trend 7/7 (worse)", partial[1])
+
+            rebaselined = dict(row, contract="2" * 64)
+            feed.catalog = Catalog({"hosts": {"boat": {}}, "suites": {"s4": suite({"ack": rebaselined})}})
+            feed.now = "2026-11-30T08:10:00Z"
+            feed.store.reanchor("s4", "main", "boat", 9)
+            ticket = feed.ticket("s4", "9" * 40, 9)
+            sample = feed.sample(ticket, "ack", "hirsel", feed.now, instructions=150, tps=110)
+            feed.finish(ticket, [sample])
+            reset = publish_page()
+            self.assertIn("trend 1/7", reset)
+            self.assertNotIn("Previous [100]", reset)
+            self.assertIn("epoch 1", reset)
+            self.assertIn("99999999 · vm-a · 2026-11-30 08:10:00Z", reset)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -117,18 +117,26 @@ def python_gates(out, call, Raw):
     }))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
+    freshness_fixture = "tools/tests/board_freshness_fixture.py"
+    perf_page = perf_feed + [
+        freshness_fixture, "tools/tests/perf_board_fixture.py", "tools/perf_board/page.py",
+        "tools/perf_board/output.py", "tools/perf_board/render.py",
+    ]
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
-                           script="tools/tests/test_board_freshness.py", host=True,
+                           script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw", "BoardFreshnessTest"], host=True,
                            data=["tools/board-environment.sh", "tools/board-freshness.py", "tools/hirsel-board.service",
                                  "tools/hirsel-alert@.service", "tools/nightly-board.sh", "tools/perf-schedule",
                                  "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
                                  "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
-                                 "tools/perf_core_lease.py"] + perf_feed))
+                                 "tools/perf_core_lease.py"] + perf_feed + [freshness_fixture]))
     out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
                            script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
                            data=["tools/perf-schedule", "tools/perf_schedule.py", "tools/perf_schedule_worker.py",
                                  "tools/perf_board_transport.py", "tools/perf_canary_runner.py",
-                                 "tools/perf_canary_state.py", "tools/perf_core_lease.py"] + perf_feed))
+                                 "tools/perf_canary_state.py", "tools/perf_core_lease.py"] + perf_feed + [freshness_fixture]))
+    out.append("\n" + call("hirsel_script_test", name="test-perf-board-page",
+                           script="tools/tests/test_board_freshness.py", args=["PerfBoardPageTest"],
+                           data=perf_page, needs_llvm=False))
     canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
               "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
                        "tools/perf_canary_feed.py", "tools/perf_producer.py",
@@ -210,7 +218,7 @@ def python_gates(out, call, Raw):
                                   "bench/awfy/sr_perf_fixture.py"] + perf_feed, needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-perf-board-ranking",
                            script="tools/tests/test_board_history.py", args=["PerfBoardRankingTest"],
-                           data=["tools/perf_board/page.py", "tools/perf_board/wire.py"], needs_llvm=False))
+                           data=perf_page, needs_llvm=False))
     # These suites use a local checkout, Git, host paths or host CPU affinity.
     for target, script in [
         ("test-capped", "tools/tests/capped.py"),
