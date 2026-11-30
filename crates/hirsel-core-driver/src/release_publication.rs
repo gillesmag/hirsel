@@ -382,15 +382,20 @@ impl CheckProduct {
         };
         let installed =
             crate::installation::Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
-        let prepared = installed
-            .as_ref()
-            .map(|installed| installed.prepared_library(&launch.target))
-            .transpose()?
-            .flatten()
-            .filter(|(_, library)| bodies.values().any(|body| library.covers(body)))
-            .map(|(digest, _)| digest)
-            .into_iter()
-            .collect();
+        let mut prepared = Vec::new();
+        if let Some(image) = &self.image
+            && let Some(installed) = installed
+            && let Some(digest) = installed.prepared_digest(&launch.target, image.identity)
+        {
+            let library = installed.prepared_bodies(
+                &launch.target,
+                digest,
+                &hirsel_core_ir::decode::Debit::unlimited(),
+            )?;
+            if bodies.values().any(|body| library.covers(body)) {
+                prepared.push(digest);
+            }
+        }
         let recipe = Recipe {
             exports,
             groups: groups.into_values().collect(),

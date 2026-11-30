@@ -40,7 +40,7 @@ mod exec_helper;
 mod prepared;
 #[cfg(test)]
 mod prepared_laws;
-pub(crate) use prepared::PreparedLibrary;
+pub(crate) use prepared::{PreparedBodies, PreparedLibrary};
 
 const FILE: &str = "hirsel-core-toolchain.json";
 const VERSION: u32 = 9;
@@ -102,9 +102,15 @@ impl Flavour {
     };
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct PreparedSelection {
+    image: ContentHash,
+    record: ContentHash,
+}
+
 #[derive(Default)]
 struct Registration {
-    prepared: BTreeMap<String, ContentHash>,
+    prepared: BTreeMap<String, PreparedSelection>,
     products: BTreeMap<String, PathBuf>,
     runtimes: BTreeMap<(Flavour, String), PathBuf>,
     exec_helpers: BTreeMap<String, PathBuf>,
@@ -272,6 +278,11 @@ fn stage_product<'a>(
     std::fs::create_dir_all(&root)?;
     let mut registration = Registration::read(&root)?.unwrap_or_default();
     let image_path = crate::product::normalized(&image.store_root());
+    if name == "std" {
+        registration
+            .prepared
+            .retain(|_, selection| selection.image == image.identity);
+    }
     registration.products.insert(
         name.to_owned(),
         image_path
@@ -699,10 +710,13 @@ pub fn publish_product(
         if std {
             let prepared = prebuild(compiler, &product.image, target, &archive, recipe, meter)?;
             let digest = prepared.publish(&root)?;
-            installed
-                .registration
-                .prepared
-                .insert(target.to_owned(), digest);
+            installed.registration.prepared.insert(
+                target.to_owned(),
+                PreparedSelection {
+                    image: product.image.identity,
+                    record: digest,
+                },
+            );
         }
     }
     if std && let Some(target) = executable {

@@ -150,7 +150,15 @@ fn read_place(
     };
     use hirsel_core_driver::code_store::CodeStore;
     let bytes = std::fs::read(output).unwrap();
-    let root = Module::parse(&bytes).unwrap().header.coreir;
+    let roots: Vec<_> = std::fs::read_dir(code.join("recipes"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let [root] = roots.as_slice() else {
+        panic!("the public fixture publishes one Serve recipe");
+    };
+    let root =
+        hirsel_core_driver::native::recipe_build::parse_root(root.to_str().unwrap()).unwrap();
     let installed = hirsel_core_driver::installation::Installed::at(prefix)
         .unwrap()
         .unwrap();

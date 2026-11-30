@@ -7,7 +7,7 @@ pub use closure::read_stored_recipe;
 pub(crate) mod code_store;
 mod exchange;
 mod prepared;
-use crate::installation::PreparedLibrary;
+use crate::installation::PreparedBodies;
 pub use prepared::admit_local_installed;
 use prepared::{HostInstallation, VerifyCore};
 pub mod incident;
@@ -376,6 +376,7 @@ impl ReleaseLease<'_> {
     }
 
     pub fn publish(&self, store: &CodeStore, recipe: &[u8]) -> io::Result<()> {
+        self.0.publish_installed(store)?;
         for (key, path) in self.staged_objects() {
             store.publish_staged(key.kind, key.hash, &path)?;
         }
@@ -430,42 +431,10 @@ fn admit_local_with_verifier(
 }
 
 impl AdmissionStore {
-    /// Admit the complete recipe attested by the caller on the host control
-    /// socket. The returned release can proceed to assembly.
-    pub fn admit(
-        &self,
-        connection: &mut ControlConnection,
-        limits: &AdmissionLimits,
-        semantics: &impl BackendSemantics,
-    ) -> Result<AdmittedRelease<'_>, AdmissionError> {
-        self.admit_exchange(
-            connection,
-            limits,
-            deadline(limits)?,
-            false,
-            None,
-            None,
-            None,
-            |_| Ok(()),
-            |root, bytes, recipe, prepared, reservation, held| {
-                verify_release(
-                    root,
-                    bytes,
-                    recipe,
-                    &reservation.objects,
-                    held,
-                    semantics,
-                    VerifyCore::Admission,
-                    prepared.as_ref(),
-                    |kind, object, budget| reservation.read(kind, object, budget),
-                )
-            },
-        )
-    }
-
     fn admit_exchange<R>(
         &self,
         connection: &mut ControlConnection,
+        host: HostInstallation,
         limits: &AdmissionLimits,
         deadline: Instant,
         recording: bool,
@@ -477,7 +446,6 @@ impl AdmissionStore {
             ContentHash,
             Vec<u8>,
             Recipe,
-            Option<PreparedLibrary>,
             &Reservation<'_>,
             &Debit<'_>,
         ) -> Result<R, AdmissionError>,
@@ -513,16 +481,16 @@ impl AdmissionStore {
         } else {
             String::new()
         };
-        let prepared = HostInstallation::Current.resolve(&recipe, &held)?;
+        let prepared = host.resolve(&recipe, &held)?;
         let objects = listed_objects(&recipe, limits, &held)?;
-        let mut reservation = self.reserve(root, objects, limits.outstanding, &held)?;
+        let mut reservation = self.reserve(root, objects, prepared, limits.outstanding, &held)?;
         drop(offer);
         let transfer_span = crate::meter::trace::span("admission object transfer");
         transfer(&mut exchange, &mut reservation, limits.object_bytes, &held)?;
 
         drop(transfer_span);
         let _verification = crate::meter::trace::span("admission verification");
-        let release = verify(root, recipe_bytes, recipe, prepared, &reservation, &held)?;
+        let release = verify(root, recipe_bytes, recipe, &reservation, &held)?;
         exchange.check_deadline()?;
         Ok(AdmittedRelease {
             exec_lines,
@@ -540,7 +508,7 @@ fn verify_release(
     budget: &Debit<'_>,
     semantics: &impl BackendSemantics,
     verify_core: VerifyCore,
-    prepared: Option<&PreparedLibrary>,
+    prepared: Option<&PreparedBodies>,
     mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let inventory_memory = budget.scratch();
@@ -587,11 +555,7 @@ fn verify_release(
     let core = crate::meter::trace::span("admission verify Core");
     for (row, body) in recipe.bodies.iter().zip(&bodies) {
         budget.check()?;
-        verify_core.check(
-            &body.decoded,
-            prepared.filter(|p| p.covers(row)),
-            &budget.scratch(),
-        )?;
+        verify_core.check(row, &body.decoded, prepared, &budget.scratch())?;
     }
     drop(core);
     let link_archives = closure::verify_archives(&recipe, budget, load)?;

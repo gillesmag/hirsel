@@ -12,7 +12,7 @@ impl HostInstallation<'_> {
         self,
         recipe: &Recipe,
         budget: &Debit<'_>,
-    ) -> Result<Option<PreparedLibrary>, AdmissionError> {
+    ) -> Result<Option<PreparedBodies>, AdmissionError> {
         if recipe.prepared.is_empty() {
             return Ok(None);
         }
@@ -28,12 +28,7 @@ impl HostInstallation<'_> {
             }
             Self::Selected(installed) => installed,
         };
-        let (digest, library) = installed
-            .prepared_library(&recipe.launch.target)?
-            .ok_or_else(refusal)?;
-        if digest != *expected {
-            return Err(refusal());
-        }
+        let library = installed.prepared_bodies(&recipe.launch.target, *expected, budget)?;
         for body in &recipe.bodies {
             budget.check()?;
             if library.covers(body) {
@@ -53,12 +48,18 @@ pub(super) enum VerifyCore {
 impl VerifyCore {
     pub(super) fn check(
         &self,
+        code: &hirsel_core_ir::release_recipe::BodyRef,
         body: &DecodedBody,
-        prepared: Option<&PreparedLibrary>,
+        prepared: Option<&PreparedBodies>,
         budget: &Debit<'_>,
     ) -> Result<(), AdmissionError> {
         match self {
-            Self::Admission if prepared.is_some() && body.constant_slots.is_empty() => Ok(()),
+            Self::Admission
+                if body.constant_slots.is_empty()
+                    && prepared.is_some_and(|library| library.covers(code)) =>
+            {
+                Ok(())
+            }
             Self::Admission => Ok(hirsel_core_ir::wf::metering_with_budget(
                 &body.module,
                 budget,
@@ -88,4 +89,50 @@ pub fn admit_local_installed(
         HostInstallation::Selected(installed),
         VerifyCore::Admission,
     )
+}
+
+impl AdmissionStore {
+    /// Admit the complete recipe attested by the caller on the host control
+    /// socket. The returned release can proceed to assembly.
+    pub fn admit(
+        &self,
+        connection: &mut ControlConnection,
+        limits: &AdmissionLimits,
+        semantics: &impl BackendSemantics,
+    ) -> Result<AdmittedRelease<'_>, AdmissionError> {
+        self.admit_from(connection, limits, semantics, HostInstallation::Current)
+    }
+
+    pub(super) fn admit_from(
+        &self,
+        connection: &mut ControlConnection,
+        limits: &AdmissionLimits,
+        semantics: &impl BackendSemantics,
+        host: HostInstallation<'_>,
+    ) -> Result<AdmittedRelease<'_>, AdmissionError> {
+        self.admit_exchange(
+            connection,
+            host,
+            limits,
+            deadline(limits)?,
+            false,
+            None,
+            None,
+            None,
+            |_| Ok(()),
+            |root, bytes, recipe, reservation, held| {
+                verify_release(
+                    root,
+                    bytes,
+                    recipe,
+                    &reservation.objects,
+                    held,
+                    semantics,
+                    VerifyCore::Admission,
+                    reservation.prepared.as_ref(),
+                    |kind, object, budget| reservation.read(kind, object, budget),
+                )
+            },
+        )
+    }
 }

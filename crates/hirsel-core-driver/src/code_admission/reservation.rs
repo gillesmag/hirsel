@@ -1,4 +1,4 @@
-use super::{AdmissionError, Limit, ObjectKey, ObjectKind};
+use super::{AdmissionError, Limit, ObjectKey, ObjectKind, PreparedBodies};
 use crate::code_store::{CodeStore, Object};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
@@ -13,6 +13,7 @@ use tempfile::TempDir;
 pub(super) struct ListedObject {
     pub(super) len: u64,
     present: bool,
+    installed: bool,
     pub(super) received: bool,
     pub(super) requested: bool,
 }
@@ -22,13 +23,14 @@ impl ListedObject {
         Self {
             len,
             present: false,
+            installed: false,
             received: false,
             requested: false,
         }
     }
 
     pub(super) fn needed(&self) -> bool {
-        !self.present && !self.received
+        !self.present && !self.received && !self.installed
     }
 }
 
@@ -108,6 +110,7 @@ impl AdmissionStore {
         &self,
         root: ContentHash,
         mut objects: Listing,
+        prepared: Option<PreparedBodies>,
         max_outstanding: usize,
         budget: &Debit<'_>,
     ) -> Result<Reservation<'_>, AdmissionError> {
@@ -125,7 +128,12 @@ impl AdmissionStore {
             budget.check()?;
             match self.store.open(key.kind, key.hash) {
                 Ok(_) => row.present = true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    row.installed = key.kind == ObjectKind::Body
+                        && prepared
+                            .as_ref()
+                            .is_some_and(|library| library.contains(key.hash));
+                }
                 Err(error) => return Err(AdmissionError::Io(error)),
             }
         }
@@ -151,6 +159,7 @@ impl AdmissionStore {
             owner: self,
             recipe,
             objects,
+            prepared,
             staging: None,
             bytes: 0,
         };
@@ -200,6 +209,7 @@ pub(super) struct Reservation<'a> {
     owner: &'a AdmissionStore,
     recipe: ObjectKey,
     pub(super) objects: Listing,
+    pub(super) prepared: Option<PreparedBodies>,
     staging: Option<TempDir>,
     bytes: u64,
 }
@@ -221,11 +231,33 @@ impl Reservation<'_> {
         })
     }
 
+    /// Make each imported object available to durable readers before exposing the root.
+    /// The installation and the launcher's store can live on different filesystems.
+    pub(super) fn publish_installed(&self, store: &CodeStore) -> io::Result<()> {
+        for (&key, row) in self.objects.iter().filter(|(_, row)| row.installed) {
+            let object = hirsel_core_ir::release_recipe::ObjectRef {
+                hash: key.hash,
+                len: row.len,
+            };
+            let bytes = self
+                .read(key.kind, &object, &Debit::unlimited())
+                .map_err(io::Error::other)?;
+            store.put_addressed(key.kind, key.hash, &bytes)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn open(&self, key: ObjectKey) -> io::Result<Object> {
         if self.objects[&key].received {
             Object::file(File::open(
                 self.staged_path(key).expect("received in staging"),
             )?)
+        } else if self.objects[&key].installed {
+            self.prepared
+                .as_ref()
+                .expect("reserved install")
+                .objects
+                .open(key.kind, key.hash)
         } else {
             self.owner.store.open(key.kind, key.hash)
         }

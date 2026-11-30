@@ -733,7 +733,13 @@ fn m8_bounds_and_releases_every_reservation() {
             .unwrap();
         listing.insert(staged, ListedObject::new(content.len() as u64));
         let reservation = store
-            .reserve(ContentHash::default(), listing, 1, &Debit::unlimited())
+            .reserve(
+                ContentHash::default(),
+                listing,
+                None,
+                1,
+                &Debit::unlimited(),
+            )
             .unwrap();
         fs::write(reservation.staged_path(staged).unwrap(), &content[..1]).unwrap();
         assert!(!store.remove_unreserved(pin).unwrap());
@@ -761,7 +767,13 @@ fn m8_bounds_and_releases_every_reservation() {
     listing.insert(new_key, ListedObject::new(bytes));
     assert!(
         restarted
-            .reserve(ContentHash::default(), listing, 1, &Debit::unlimited())
+            .reserve(
+                ContentHash::default(),
+                listing,
+                None,
+                1,
+                &Debit::unlimited()
+            )
             .is_ok(),
         "staging bytes can be reserved again"
     );
@@ -893,4 +905,50 @@ fn sender_streams_only_need_in_dependency_order() {
         harness.store.remove_unreserved(recipe).unwrap(),
         "collection can remove the recipe when its lease ends"
     );
+}
+
+pub(crate) fn assert_installed_delta(
+    fixture: &Fixture,
+    installed: &crate::installation::Installed,
+    prepared: ObjectKey,
+) {
+    let harness = Harness::new(LARGE);
+    let bytes = fixture.recipe.encode();
+    let root = Recipe::hash(&bytes);
+    thread::scope(|scope| {
+        let host = scope.spawn(|| {
+            let mut connection = ControlConnection::accept(&harness.control).unwrap();
+            harness.store.admit_from(
+                &mut connection,
+                &limits(),
+                &NativeSemantics,
+                HostInstallation::Selected(installed),
+            )
+        });
+        let mut peer = UnixStream::connect(harness.root.path().join("control")).unwrap();
+        let need = start(&mut peer, fixture);
+        let expected: Vec<_> = fixture
+            .objects
+            .keys()
+            .copied()
+            .filter(|key| *key != prepared)
+            .collect();
+        assert_eq!(need, expected);
+        fixture.send_objects(&mut peer, &need);
+        let (admitted, lease) = host.join().unwrap().unwrap().into_parts();
+        assert_eq!(admitted.root(), root);
+        assert_eq!(admitted.recipe_bytes(), bytes);
+        let durable = CodeStore::new(harness.root());
+        lease.publish(&durable, &bytes).unwrap();
+        for (key, original) in &fixture.objects {
+            assert_eq!(
+                fs::read(durable.path(key.kind, key.hash)).unwrap(),
+                *original
+            );
+        }
+        assert_eq!(
+            fs::read(durable.path(ObjectKind::Recipe, root)).unwrap(),
+            bytes
+        );
+    });
 }

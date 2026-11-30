@@ -391,7 +391,10 @@ version and these parts:
 - the **toolchain packages**: each package of the closure the installed toolchain supplied
   (above), as its name and version, in strictly ascending order; the recipe link sets the
   `place` bit from this part alone;
-- the prepared library directory, a count followed by its strictly ascending 32-byte install record digests. Each record commits to a compiler, checked image, target and the canonical bodies verified for that target. Admission resolves the directory against the host installation before requesting objects. Only bodies verified without app-bound constant slots can reuse the recorded Core check;
+- the prepared library directory, a count followed by its strictly ascending 32-byte install record digests. Each record commits to a compiler, checked image, target and the canonical bodies verified for that target. Admission resolves the directory against the host installation before requesting objects. A registered body absent from the host code store is omitted from Need.
+  Admission reads it from the installation and checks its length and hash. Only bodies verified
+  without app-bound constant slots can reuse the recorded Core check. Before publishing the
+  recipe the host copies every imported body into its durable store;
 - the launch inputs: the backend (Cranelift or LLVM release), the target, the root limit,
   `n_place`, and the **grant bindings**.
 

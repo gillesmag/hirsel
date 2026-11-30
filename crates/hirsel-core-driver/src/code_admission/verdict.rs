@@ -212,6 +212,7 @@ impl AdmissionStore {
     ) -> Result<AdmittedRelease<'_, RuntimeRelease>, AdmissionError> {
         self.admit_exchange(
             connection,
+            HostInstallation::Current,
             limits,
             deadline,
             recording,
@@ -224,7 +225,7 @@ impl AdmissionStore {
                 }
                 None => crate::foreign_archive::late_load::require_installed_p3(recipe, recording),
             },
-            |root, recipe_bytes, recipe, prepared, reservation, held| {
+            |root, recipe_bytes, recipe, reservation, held| {
                 let hit = passes
                     .0
                     .lock()
@@ -276,7 +277,7 @@ impl AdmissionStore {
                         held,
                         &observed,
                         VerifyCore::Admission,
-                        prepared.as_ref(),
+                        reservation.prepared.as_ref(),
                         load,
                     )?;
                     let pass = Arc::new(ServingClosure {
