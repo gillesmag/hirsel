@@ -35,6 +35,7 @@ import sys
 import time
 
 from perf_canary_state import RULES, TARGET, accept_row, digest, read_json, sync_dir, utc, write_json
+from perf_core_lease import check_slice, cpus
 
 GIB = 1024 ** 3
 EXACT = 'cpu_class_exact'
@@ -115,16 +116,6 @@ def command(argv, deadline, *, cwd=None, data=None, binary=False, check=True):
                             timeout=deadline.remaining(), capture_output=True, text=not binary)
     if check and result.returncode:
         raise CommandError(argv, result)
-    return result
-
-
-def cpus(text):
-    result = set()
-    for entry in text.strip().split(','):
-        if not entry:
-            continue
-        low, _, high = entry.partition('-')
-        result.update(range(int(low), int(high or low) + 1))
     return result
 
 
@@ -338,21 +329,10 @@ class Host:
                 len(reserved) != 4 or set.union(*siblings) != reserved or
                 not reserved.issubset(cpus((core_pmu / 'cpus').read_text()))):
             raise Refused('contract-mismatch', 'reserved CPU topology changed')
-        for path in CGROUP.iterdir():
-            if not (path / 'cpuset.cpus.effective').is_file() or path.name == MEASUREMENT_SLICE:
-                continue
-            effective = cpus((path / 'cpuset.cpus.effective').read_text())
-            if path.name.endswith(('.slice', '.scope')) and effective & reserved:
-                raise Refused('host-deferred', f'{path.name} can run on measurement CPUs')
-        measured_group = CGROUP / MEASUREMENT_SLICE
-        measured_mask = measured_group / 'cpuset.cpus.effective'
-        executor_mask = CGROUP / 'kiln.slice/kiln-executor.slice/kiln-executor.service/cpuset.cpus.effective'
-        if (not measured_mask.is_file() or cpus(measured_mask.read_text()) != reserved or
-                not executor_mask.is_file() or cpus(executor_mask.read_text()) != online - reserved):
-            raise Refused('host-deferred', 'effective canary or executor mask changed')
-        if ((measured_group / 'memory.max').read_text().strip() != str(8 * GIB) or
-                (measured_group / 'memory.swap.max').read_text().strip() != '0'):
-            raise Refused('host-deferred', 'canary slice memory or swap cap changed')
+        try:
+            check_slice(reserved, MEASUREMENT_SLICE, online, cgroup=CGROUP)
+        except ValueError as error:
+            raise Refused('host-deferred', str(error)) from error
         if shutil.disk_usage(self.root).free < 2 * GIB:
             raise Refused('host-deferred', 'insufficient disk-backed scratch')
         model = re.search(r'^model name\s*:\s*(.*)$', Path('/proc/cpuinfo').read_text(), re.M)
@@ -589,26 +569,32 @@ def stage(driver, bundle, scratch, deadline, cwd):
     return inputs
 
 
-def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize):
+def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize,
+                  platform='//tools/buck2:release', fast_class=True, keep_going=False):
     """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
+    targets = (build_target,) if isinstance(build_target, str) else tuple(build_target)
+    expression = targets[0] if len(targets) == 1 else f'set({" ".join(targets)})'
+    started = deadline.clock()
     command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
     try:
         command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
     except CommandError as error:
-        if not materialize and (BOOTSTRAP_BUILD_ERROR.search(error.stderr)
-                                or PROJECTION_BOOTSTRAP_LOOP.search(error.stderr)):
+        if (not materialize or keep_going) and (BOOTSTRAP_BUILD_ERROR.search(error.stderr)
+                                              or PROJECTION_BOOTSTRAP_LOOP.search(error.stderr)):
             raise Refused('unbuildable', str(error)) from error
         raise
     if not config.read(checkout / '.buckconfig.local'):
         raise Refused('build-failure', 'missing generated Buck2 RE configuration')
-    advertised = check_execution_capability(config['buck2_re_client'], deadline)
-    routing = properties(config['hirsel']['remote_properties'])
+    routing = config['hirsel']['remote_properties']
+    advertised = check_execution_capability(config['buck2_re_client'], deadline) if fast_class else []
+    if fast_class:
+        routing = properties(routing)
     buck = checkout / '.buck2/bin/buck2'
-    config_args = ['--target-platforms', '//tools/buck2:release',
+    config_args = ['--target-platforms', platform,
                    '-c', 'hirsel.execution=remote', '-c', f'hirsel.remote_properties={routing}']
     try:
-        audit = command([buck, 'cquery', f'deps({build_target})', '--json', '--output-attribute',
+        audit = command([buck, 'cquery', f'deps({expression})', '--json', '--output-attribute',
                          '^buck\\.execution_platform$', *config_args], deadline, cwd=checkout).stdout
         nodes = json.loads(audit)
         if not nodes or any(not target['buck.execution_platform'].startswith('root//tools/buck2:pool_')
@@ -616,8 +602,15 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
             raise Refused('build-failure', 'an input target resolved outside the Kiln execution platforms')
         (work / 'execution-platforms.json').write_text(audit)
         materializations = [] if materialize else ['--materializations', 'none']
-        built = command([buck, 'build', '-j2', '--remote-only', '--show-full-json-output', *materializations,
-                         *config_args, build_target], deadline, cwd=checkout)
+        prepared = deadline.clock()
+        event_log = work / 'build.pb.zst'
+        flags = ['--event-log', event_log, '--keep-going'] if keep_going else []
+        argv = [buck, 'build', *flags, '-j2', '--remote-only', '--show-full-json-output',
+                *materializations, *config_args, *targets]
+        built = command(argv, deadline, cwd=checkout, check=not keep_going)
+        if built.returncode and built.returncode != BUCK_USER_ERROR:
+            raise CommandError(argv, built)
+        completed = deadline.clock()
     except CommandError as error:
         if not materialize and error.returncode == BUCK_USER_ERROR:
             raise Refused('unbuildable', str(error)) from error
@@ -632,10 +625,23 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
             executors[executor] = executors.get(executor, 0) + 1
     if set(executors) - {'Cache', 'Re'}:
         raise Refused('build-failure', f'inputs ran outside Kiln RE: {executors}')
-    return {'outputs': json.loads(built.stdout), 'mode': 'remote-only', 'properties': routing,
+    timing = {}
+    if keep_going:
+        from buck2.event_logs import commands
+
+        elapsed = dict.fromkeys(('queue', 'wall', 'upload', 'download'), 0.0)
+        for record in commands([event_log], buck2=buck):
+            if not record['cached']:
+                for phase in elapsed:
+                    elapsed[phase] += record[phase]
+        elapsed['execute'] = elapsed.pop('wall')
+        timing = {'executed_action_seconds': elapsed, 'event_log': str(event_log)}
+    return {'outputs': json.loads(built.stdout or '{}'), 'mode': 'remote-only', 'properties': routing,
             'capabilities': advertised, 'targets': len(nodes), 'executors': executors,
+            'returncode': built.returncode, 'failure': built.stderr[-4000:] if built.returncode else None,
+            'prepare_s': prepared - started, 'buck_wall_s': completed - prepared,
             'materialized': materialize, 'platforms': str(work / 'execution-platforms.json'),
-            'trace': str(work / 're-actions.jsonl')}
+            'trace': str(work / 're-actions.jsonl')} | timing
 
 
 def measure(host, plan, build, work, deadline, clock):

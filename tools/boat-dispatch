@@ -28,6 +28,10 @@ SNAPSHOT = "hirsel-runner-base"
 # are entitled to them. Spare VOPR and chaos starts also leave LAW_DAY_RESERVE.
 NIGHT_STARTS = 4
 LAW_DAY_RESERVE = 20
+PERF_DAY_STARTS = 72
+PERF_ACTIVE = 4
+PERF_CREATE_GRACE = 300
+PERF_MACHINE_TYPES = ("default", "large")
 SOURCE_PATHS = ("core/core", "core/std", "core/programs", "core/tools",
                 "bench/awfy/hirsel", "bench/awfy/*.py", "tools/capped")
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
@@ -276,17 +280,25 @@ class LocalBudget:
         self.db.execute("CREATE TABLE IF NOT EXISTS attempts (at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS night_starts "
                         "(day TEXT PRIMARY KEY, starts INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS perf_starts ("
+                        "token TEXT PRIMARY KEY, at INTEGER NOT NULL, expires INTEGER NOT NULL, "
+                        "acknowledged INTEGER NOT NULL)")
 
     def count(self, now, seconds):
         since = now - seconds
-        return self.db.execute("SELECT COUNT(*) FROM attempts WHERE at >= ?", (since,)).fetchone()[0]
+        return self.db.execute("SELECT (SELECT COUNT(*) FROM attempts WHERE at >= ?) + "
+                               "(SELECT COUNT(*) FROM perf_starts WHERE acknowledged = 0 AND at > ?)",
+                               (since, since)).fetchone()[0]
 
     def reserve(self, limits, job_class, entitled=False):
         """Admit one start. `entitled` marks a nightly VOPR batch within NIGHT_STARTS."""
-        unavailable = StartUnavailable if job_class in ("vopr", "chaos") else ValueError
+        unavailable = StartUnavailable if job_class in ("vopr", "chaos", "perf") else ValueError
+        fallback = "" if job_class == "perf" else "; run locally"
         now = int(time.time())
         with self.db:
             self.db.execute("DELETE FROM attempts WHERE at < ?", (now - self.DAY_SECONDS,))
+            self.db.execute("DELETE FROM perf_starts WHERE at <= ? AND expires <= ?",
+                            (now - self.DAY_SECONDS, now))
             ambiguous = {window: self.count(now, seconds)
                          for window, seconds in self.WINDOW_SECONDS.items()}
         windows = limits["starts"]
@@ -302,11 +314,11 @@ class LocalBudget:
                                     (day_limit if window == "day" else reported["limit"]) - reported["used"])
             if service_remaining <= 0:
                 if window == "day":
-                    raise unavailable(f"Boat daily start limit reached ({day_limit}); run locally")
-                raise unavailable(f"Boat {window} start limit reached; run locally")
+                    raise unavailable(f"Boat daily start limit reached ({day_limit}){fallback}")
+                raise unavailable(f"Boat {window} start limit reached{fallback}")
             remaining = service_remaining - ambiguous[window]
             if remaining <= 0:
-                raise unavailable("local Boat ledger is conserving ambiguous starts; run locally")
+                raise unavailable(f"local Boat ledger is conserving ambiguous starts{fallback}")
             return remaining
 
         day_remaining = effective_remaining("day")
@@ -314,10 +326,10 @@ class LocalBudget:
         minute_remaining = effective_remaining("minute")
         active = limits["activeSandboxes"]
         if active >= active_limit:
-            raise unavailable("Boat active VM limit reached; run locally")
+            raise unavailable(f"Boat active VM limit reached{fallback}")
         active += ambiguous["day"]
         if active >= active_limit:
-            raise unavailable("local Boat ledger is conserving ambiguous active starts; run locally")
+            raise unavailable(f"local Boat ledger is conserving ambiguous active starts{fallback}")
         if job_class == "law" and day_remaining <= NIGHT_STARTS:
             raise ValueError(f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally")
         if job_class in ("vopr", "chaos") and not entitled and (
@@ -327,10 +339,30 @@ class LocalBudget:
             or active >= active_limit - 1
         ):
             raise StartUnavailable("Boat VOPR deferred to preserve start capacity for laws")
+        if job_class == "perf":
+            if (day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
+                    or hour_remaining <= 1 or minute_remaining <= 1 or active >= active_limit - 1):
+                raise StartUnavailable("Boat perf deferred to preserve shared start capacity")
+            spent, live = self.db.execute("SELECT COUNT(CASE WHEN at > ? THEN 1 END), "
+                                          "COUNT(CASE WHEN expires > ? THEN 1 END) FROM perf_starts",
+                                          (now - self.DAY_SECONDS, now)).fetchone()
+            if spent >= PERF_DAY_STARTS:
+                raise StartUnavailable(f"Boat perf reached {PERF_DAY_STARTS} starts in a rolling 24 hours")
+            if live >= PERF_ACTIVE:
+                raise StartUnavailable(f"Boat perf has {PERF_ACTIVE} live or unconfirmed VMs")
 
     def ambiguous(self):
         with self.db:
             self.db.execute("INSERT INTO attempts VALUES (?)", (int(time.time()),))
+
+    def perf_created(self, token, ttl):
+        with self.db:
+            self.db.execute("UPDATE perf_starts SET acknowledged = 1, expires = ? WHERE token = ?",
+                            (int(time.time()) + ttl, token))
+
+    def perf_deleted(self, token):
+        with self.db:
+            self.db.execute("UPDATE perf_starts SET expires = 0 WHERE token = ?", (token,))
 
     def night(self, job_class, lane):
         """The nightly campaign date whose entitlement this VOPR start may use."""
@@ -346,7 +378,7 @@ class LocalBudget:
         return day if used is None or used[0] < NIGHT_STARTS else None
 
     @contextmanager
-    def admission(self, job_class, lane, invoke):
+    def admission(self, job_class, lane, invoke, *, ttl=None):
         start = exclusive(self.state / "start.lock") if self.state is not None else nullcontext()
         with start:
             night = self.night(job_class, lane)
@@ -359,7 +391,14 @@ class LocalBudget:
                     with self.db:
                         self.db.execute("INSERT INTO night_starts VALUES (?, 1) ON CONFLICT(day) "
                                         "DO UPDATE SET starts = starts + 1", (night,))
-                yield
+                token = None
+                if job_class == "perf":
+                    token = uuid.uuid4().hex
+                    now = int(time.time())
+                    with self.db:
+                        self.db.execute("INSERT INTO perf_starts VALUES (?, ?, ?, 0)",
+                                        (token, now, now + ttl + PERF_CREATE_GRACE))
+                yield token
 
     @contextmanager
     def vopr_turn(self, job_class):
@@ -393,8 +432,8 @@ def prepare_log_root(path=None):
     return root
 
 
-def create_vm(invoke, lane, ttl, vm, log):
-    command = ("--json", "new", "--type", "default", "--no-env",
+def create_vm(invoke, lane, ttl, vm, log, machine_type="default"):
+    command = ("--json", "new", "--type", machine_type, "--no-env",
                "--from", SNAPSHOT, "--name", lane, "--ttl", str(ttl))
     result = invoke(*command, capture_output=True)
     malformed = False
@@ -414,7 +453,22 @@ def create_vm(invoke, lane, ttl, vm, log):
         raise ValueError(f"Boat creation failed: {result.stderr.decode(errors='replace').strip()}")
 
 
-def execute(invoke, vm, jobs, archives, log):
+@contextmanager
+def perf_phase(log, phase):
+    if log is None:
+        yield
+        return
+    started = time.monotonic()
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        with (log / "perf-timings.jsonl").open("a") as output:
+            print(json.dumps({"phase": phase, "elapsed_s": time.monotonic() - started, "ok": ok}), file=output)
+
+
+def execute(invoke, vm, jobs, archives, log, *, perf=False):
     root = f"/tmp/hirsel-boat-{uuid.uuid4().hex}"
     unpacked = set()
     status = 0
@@ -424,7 +478,7 @@ def execute(invoke, vm, jobs, archives, log):
         stage_dir = f"{root}/{archive_file.stem}"
         if archive_file not in unpacked:
             unpack = f"mkdir -p -m 700 -- {stage_dir} && tar -xzf - -C {stage_dir}"
-            with archive_file.open("rb") as contents:
+            with perf_phase(log if perf else None, "ship"), archive_file.open("rb") as contents:
                 uploaded = write_log(invoke, log / f"upload-{index}.log", "ssh", vm, unpack,
                                      stdin=contents)
             if uploaded:
@@ -433,19 +487,21 @@ def execute(invoke, vm, jobs, archives, log):
 
         work = f"{root}/job-{index}"
         cleanup = f"rm -rf -- {previous} && " if previous else ""
+        guest_id = f"export HIRSEL_BOAT_VM_ID={shlex.quote(vm)} && " if perf else ""
         command = (f"{cleanup}cp -a --reflink=auto -- {stage_dir} {work} && cd {work} && "
                    'export PATH="$PWD/toolchain:$PATH" HIRSEL_BOAT_DISK_TMPDIR="$PWD" && '
                    'ulimit -Sn "$(ulimit -Hn)" && '
-                   f"exec bash -c {shlex.quote(job.command)}")
+                   f"{guest_id}exec bash -c {shlex.quote(job.command)}")
         run_log = log / f"{index}-{job.lane}.log"
         print(f"Boat {vm}: {job.lane} -> {run_log}", file=sys.stderr, flush=True)
-        if job.controller:
-            # The controller owns invocation/ack records outside the faulted guest.
-            with run_log.open("wb") as out:
-                ran = subprocess.run([job.controller, "boat", "--no-update", "ssh", vm, command],
-                                     stdout=out, stderr=subprocess.STDOUT).returncode
-        else:
-            ran = write_log(invoke, run_log, "ssh", vm, command, stdin=subprocess.DEVNULL)
+        with perf_phase(log if perf else None, "measure"):
+            if job.controller:
+                # The controller owns invocation/ack records outside the faulted guest.
+                with run_log.open("wb") as out:
+                    ran = subprocess.run([job.controller, "boat", "--no-update", "ssh", vm, command],
+                                         stdout=out, stderr=subprocess.STDOUT).returncode
+            else:
+                ran = write_log(invoke, run_log, "ssh", vm, command, stdin=subprocess.DEVNULL)
         with run_log.open("rb") as saved:
             shutil.copyfileobj(saved, sys.stdout.buffer)
         sys.stdout.buffer.flush()
@@ -455,22 +511,26 @@ def execute(invoke, vm, jobs, archives, log):
         for fetch, (remote, local) in enumerate(job.fetch, 1):
             local.mkdir(parents=True, exist_ok=True)
             # stdout carries only the job's rows, so scp's progress goes to a log.
-            fetched = write_log(invoke, log / f"fetch-{index}-{fetch}.log", "scp", "-r", f"{vm}:{work}/{remote}",
-                                str(local))
+            with perf_phase(log if perf else None, "return"):
+                fetched = write_log(invoke, log / f"fetch-{index}-{fetch}.log", "scp", "-r",
+                                    f"{vm}:{work}/{remote}", str(local))
             status = status or fetched
         previous = work
     return status
 
 
-def dispatch(groups, ttl, state, invoke, dry_run=False, job_class="law", log_root=None, bundle_cache=None):
+def dispatch(groups, ttl, state, invoke, dry_run=False, job_class="law", log_root=None, bundle_cache=None,
+             perf_machine_type="default"):
+    if perf_machine_type not in PERF_MACHINE_TYPES or (job_class != "perf" and perf_machine_type != "default"):
+        raise ValueError("non-default machine sizes are only available to the perf class")
     lock = (state / "laws.lock").open("a") if state and job_class == "law" else nullcontext()
     with lock as pending:
         if pending is not None:
             fcntl.flock(pending, fcntl.LOCK_SH)
-        return run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache)
+        return run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache, perf_machine_type)
 
 
-def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache):
+def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle_cache, perf_machine_type):
     archives = {}
     if not dry_run:
         cache = state / "bundles" if bundle_cache is None else bundle_cache
@@ -498,17 +558,26 @@ def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle
         for group in groups:
             vm = []
             log = None
+            start = None
             try:
-                with budget.admission(job_class, group[0].lane, invoke):
-                    if not dry_run:
+                if not dry_run and job_class == "perf":
+                    log = Path(tempfile.mkdtemp(prefix=f"boat-{group[0].lane}-", dir=log_root))
+                with budget.admission(job_class, group[0].lane, invoke, ttl=ttl) as start:
+                    if not dry_run and log is None:
                         log = Path(tempfile.mkdtemp(prefix=f"boat-{group[0].lane}-", dir=log_root))
+                    if start is not None and log is not None:
+                        (log / "create.pending").write_text(json.dumps({"hold_seconds": ttl + PERF_CREATE_GRACE}))
                     critical = True
                     try:
-                        create_vm(invoke, group[0].lane, ttl, vm, log)
+                        with perf_phase(log if start is not None else None, "create"):
+                            create_vm(invoke, group[0].lane, ttl, vm, log, perf_machine_type)
                     except Exception:
-                        if not vm:
+                        if not vm and start is None:
                             budget.ambiguous()
                         raise
+                    finally:
+                        if start is not None and len(vm) == 1:
+                            budget.perf_created(start, ttl)
                     critical = False
                     if interrupted:
                         raise KeyboardInterrupt
@@ -516,17 +585,22 @@ def run_batches(groups, ttl, state, invoke, dry_run, job_class, log_root, bundle
                     summary = ", ".join(f"{job.lane}:{job.seconds}s" for job in group)
                     print(f"{vm[0]} ({sum(job.seconds for job in group)}s): {summary}")
                 else:
-                    ran = execute(invoke, vm[0], group, archives, log)
+                    ran = execute(invoke, vm[0], group, archives, log, perf=start is not None)
                     status = status or ran
             finally:
                 critical = True
                 for vm_id in vm:
-                    deleted = invoke("--json", "delete", vm_id, "--yes", capture_output=True)
+                    with perf_phase(log if start is not None else None, "delete"):
+                        deleted = invoke("--json", "delete", vm_id, "--yes", capture_output=True)
+                        if log is not None:
+                            (log / "delete.json").write_bytes(deleted.stdout)
+                        if deleted.returncode:
+                            raise ValueError(f"could not confirm deletion of {vm_id}: "
+                                             f"{deleted.stderr.decode(errors='replace').strip()}")
+                if start is not None and len(vm) == 1:
+                    budget.perf_deleted(start)
                     if log is not None:
-                        (log / "delete.json").write_bytes(deleted.stdout)
-                    if deleted.returncode:
-                        raise ValueError(f"could not confirm deletion of {vm_id}: "
-                                         f"{deleted.stderr.decode(errors='replace').strip()}")
+                        (log / "released").touch()
                 critical = False
             if interrupted:
                 raise KeyboardInterrupt
@@ -576,9 +650,11 @@ def main():
     parser.add_argument("--fetch", action="append", default=[], metavar="REMOTE:LOCAL")
     parser.add_argument("--manifest", type=Path, help="JSON array of timed jobs")
     parser.add_argument("--controller", type=Path, help="local driver for a single guest job over stdin/stdout")
-    parser.add_argument("--job-class", choices=("law", "vopr", "chaos"), default="law",
+    parser.add_argument("--job-class", choices=("law", "vopr", "chaos", "perf"), default="law",
                         help=f"VOPR and chaos use spare starts, except the first {NIGHT_STARTS} nightly VOPR starts, "
                              "which laws leave free and which pass pending laws.")
+    parser.add_argument("--perf-machine-type", choices=PERF_MACHINE_TYPES, default="default",
+                        help="Boat VM size for perf reservations (default 4 vCPU, large 8 vCPU)")
     parser.add_argument("--batch-seconds", type=positive, default=900, help="estimated runtime per VM")
     parser.add_argument("--ttl", type=positive, default=os.environ.get("HIRSEL_BOAT_TTL", "3600"))
     parser.add_argument("--log-dir", type=Path,
@@ -615,11 +691,11 @@ def run(args, parser):
     log_root = prepare_log_root(args.log_dir)
     if args.dry_run:
         return dispatch(groups, args.ttl, None, DryRunBoat(), dry_run=True, job_class=args.job_class,
-                        log_root=log_root)
+                        log_root=log_root, perf_machine_type=args.perf_machine_type)
     state = Path.home() / ".local/state/hirsel-boat"
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     return dispatch(groups, args.ttl, state, boat, job_class=args.job_class, log_root=log_root,
-                    bundle_cache=args.bundle_cache)
+                    bundle_cache=args.bundle_cache, perf_machine_type=args.perf_machine_type)
 
 
 if __name__ == "__main__":

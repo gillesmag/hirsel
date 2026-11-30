@@ -1,0 +1,352 @@
+"""Persistent selection, artifact readiness and fenced leases for the perf board."""
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+import uuid
+
+CANONICAL_TARGETS = ("//:hirsel-cli-bin-hirsel", "//:hirsel-core-rt-archives", "//:hirsel-toolchain")
+RELEASE_PLATFORM = "//tools/buck2:release"
+BUILD_SECONDS = 45 * 60
+CLAIM_SECONDS = 120
+BACKOFF_SECONDS = 60
+BOAT_TRANSFER_SECONDS = 10 * 60
+KILN_HOSTS = {"bazelbox-02", "bazelbox-03", "bazelbox-04"}
+ACTIVE = ("leased", "running")
+OUTCOMES = {"ok", "failed-oracle", "regression", "build-error", "timeout",
+            "infrastructure", "deferred-capacity", "unavailable"}
+
+
+@dataclass(frozen=True)
+class Job:
+    suite: str
+    shard: str
+    host: str
+    interval: int
+    offset: int
+    seconds: int
+    targets: tuple = ()
+    prepare: tuple = ()
+    freshness: int = 0
+    resource: str = ""
+    command: tuple = ()
+    kit: tuple = ()
+    owner: str = ""
+    reservation: dict = field(default_factory=dict)
+    platform: str = RELEASE_PLATFORM
+    configuration: str = "release"
+
+    def __post_init__(self):
+        if any(not isinstance(part, str) or not part for part in (self.suite, self.shard, self.host)):
+            raise ValueError("suite, shard and host must be nonempty")
+        if any(type(value) is not int for value in (self.interval, self.offset, self.seconds, self.freshness)):
+            raise ValueError("cadence and budget must be integer seconds")
+        if (not 0 <= self.offset < self.interval or self.seconds <= 0
+                or self.freshness and self.freshness < self.interval):
+            raise ValueError("invalid cadence or budget")
+        if self.configuration != "release":
+            raise ValueError("perf builds require the release configuration")
+        if set(self.targets) & set(self.prepare):
+            raise ValueError("a target must belong to one build phase")
+        for target in (*self.targets, *self.prepare):
+            if not re.fullmatch(r"(?:root)?//[A-Za-z0-9_./-]*:[A-Za-z0-9_./-]+", target):
+                raise ValueError(f"invalid perf target {target!r}")
+
+    @property
+    def pool(self):
+        return self.resource or self.host
+
+
+def build_address(sha, platform, configuration):
+    return f"{sha}/{platform}/{configuration}"
+
+
+class Schedule:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.root / "results.sqlite")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS dispatch_selection (
+                number INTEGER PRIMARY KEY,
+                suite TEXT NOT NULL, shard TEXT NOT NULL, host TEXT NOT NULL,
+                phase TEXT NOT NULL, pool TEXT NOT NULL, sha TEXT NOT NULL,
+                slot INTEGER NOT NULL, selected INTEGER NOT NULL, payload TEXT NOT NULL,
+                due INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
+                retries INTEGER NOT NULL DEFAULT 0, outcome TEXT, evidence TEXT,
+                UNIQUE (phase, suite, shard, host, slot, sha)
+            );
+            CREATE INDEX IF NOT EXISTS dispatch_ready ON dispatch_selection(state, due);
+            CREATE TABLE IF NOT EXISTS dispatch_attempt (
+                id TEXT PRIMARY KEY,
+                selection INTEGER NOT NULL REFERENCES dispatch_selection(number),
+                claimed INTEGER NOT NULL, started INTEGER, deadline INTEGER NOT NULL,
+                ended INTEGER, outcome TEXT, result TEXT
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS dispatch_attempt_live
+                ON dispatch_attempt(selection) WHERE ended IS NULL;
+            CREATE TABLE IF NOT EXISTS dispatch_artifact (
+                address TEXT NOT NULL, target TEXT NOT NULL, artifact TEXT NOT NULL,
+                PRIMARY KEY (address, target)
+            );
+            CREATE TABLE IF NOT EXISTS dispatch_tip (
+                sha TEXT PRIMARY KEY, observed INTEGER NOT NULL
+            );
+        """)
+
+    def close(self):
+        self.db.close()
+
+    @contextmanager
+    def transaction(self):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            yield
+
+    def enqueue(self, suite, shard, host, phase, pool, sha, slot, now, payload):
+        self.db.execute("""
+            INSERT INTO dispatch_selection(suite, shard, host, phase, pool, sha, slot, selected, payload, due)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+        """, (suite, shard, host, phase, pool, sha, slot, now, json.dumps(payload), now))
+
+    def select(self, sha, jobs, now, *, canonical=CANONICAL_TARGETS, canary_target=None, distance=None):
+        """Pin each due release selection to the one tip observed by this tick."""
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("scheduler requires a full main SHA")
+        with self.transaction():
+            self.db.execute("INSERT INTO dispatch_tip VALUES (?, ?) ON CONFLICT DO NOTHING", (sha, now))
+            for job in jobs:
+                slot = now - (now - job.offset) % job.interval
+                previous = self.db.execute("""
+                    SELECT sha, slot, state, (SELECT MAX(started) FROM dispatch_attempt WHERE selection = number
+                                              AND outcome IS NOT 'deferred-capacity') AS last_start
+                    FROM dispatch_selection
+                    WHERE phase = 'measure' AND suite = ? AND shard = ? AND host = ?
+                    AND outcome IS NOT 'superseded'
+                    ORDER BY slot DESC, number DESC LIMIT 1
+                """, (job.suite, job.shard, job.host)).fetchone()
+                if previous:
+                    freshness_from = previous["last_start"] or previous["slot"]
+                    same_tip = job.freshness and previous["sha"] == sha
+                    if (previous["slot"] >= slot or same_tip and (
+                            previous["state"] != "terminal" or now - freshness_from < job.freshness)):
+                        continue
+                self.db.execute("""
+                    UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded'
+                    WHERE phase = 'measure' AND suite = ? AND shard = ? AND host = ? AND state = 'queued'
+                """, (job.suite, job.shard, job.host))
+                payload = asdict(job)
+                if previous and distance is not None:
+                    payload["first_parent_distance"] = distance.get(previous["sha"])
+                self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now, payload)
+            self.plan_builds(sha, now, canonical, canary_target)
+
+    def artifacts(self, address):
+        return {row["target"]: json.loads(row["artifact"]) for row in self.db.execute(
+            "SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,))}
+
+    def plan_builds(self, tip, now, canonical, canary_target):
+        observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (tip,)).fetchone()[0]
+        wanted = {}
+        wanted_scopes = {}
+        latest_consumer = {}
+
+        def require(sha, platform, configuration, phase, targets, selected):
+            if targets:
+                key = (sha, platform, configuration, phase)
+                wanted.setdefault(key, set()).update(targets)
+                latest_consumer[key] = max(selected, latest_consumer.get(key, 0))
+                scope = (build_address(*key[:3]), "canary" if phase == "canary-prebuild" else "materialized")
+                wanted_scopes.setdefault(scope, set()).update(targets)
+
+        require(tip, RELEASE_PLATFORM, "release", "build", canonical, observed)
+        if canary_target:
+            require(tip, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
+        for row in self.db.execute("""
+            SELECT sha, selected, payload FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'
+        """):
+            job = json.loads(row["payload"])
+            address = (row["sha"], job["platform"], job["configuration"])
+            require(*address, "build", job["targets"], row["selected"])
+            require(*address, "prepare", job["prepare"], row["selected"])
+
+        pending = {}
+        broken = {}
+        for row in list(self.db.execute("""
+            SELECT * FROM dispatch_selection WHERE phase IN ('build', 'prepare', 'canary-prebuild')
+            ORDER BY number DESC
+        """)):
+            payload = json.loads(row["payload"])
+            address = build_address(row["sha"], row["host"], payload["configuration"])
+            scope = (address, "canary" if row["phase"] == "canary-prebuild" else "materialized")
+            targets = set(payload["targets"])
+            if row["state"] == "queued" and not targets & wanted_scopes.get(scope, set()):
+                self.db.execute("""
+                    UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded' WHERE number = ?
+                """, (row["number"],))
+            elif row["state"] != "terminal":
+                pending.setdefault(scope, set()).update(targets)
+            elif row["outcome"] not in ("ok", "superseded", "deferred-capacity"):
+                by_target = broken.setdefault(scope, {})
+                for target in targets:
+                    by_target.setdefault(target, (row["outcome"], row["slot"], row["evidence"]))
+
+        for (sha, platform, configuration, phase), targets in wanted.items():
+            address = build_address(sha, platform, configuration)
+            scope = (address, "canary" if phase == "canary-prebuild" else "materialized")
+            key = (sha, platform, configuration, phase)
+            selected = latest_consumer[key]
+            missing = targets - self.artifacts(scope_address(*scope)).keys() - pending.get(scope, set())
+            missing -= {target for target, (outcome, slot, _) in broken.get(scope, {}).items()
+                        if outcome == "build-error" or slot >= selected}
+            if not missing:
+                continue
+            # Additional targets requested after a canonical build use preparation slots.
+            lane = phase
+            if phase == "build" and self.db.execute("""
+                SELECT 1 FROM dispatch_selection WHERE phase = 'build' AND sha = ? AND host = ?
+                AND (state IN ('leased', 'running') OR outcome IN ('ok', 'build-error'))
+            """, (sha, platform)).fetchone():
+                # A new request for an unbuilt target does not replace the shared bundle.
+                lane = "prepare"
+            payload = {"targets": sorted(missing), "seconds": BUILD_SECONDS, "platform": platform,
+                       "configuration": configuration, "address": scope_address(*scope)}
+            digest = hashlib.sha256(json.dumps(payload["targets"]).encode()).hexdigest()
+            # Materialized artifacts share the same checkout path. Buck invocations
+            # there must serialize until compiler source paths are checkout-independent.
+            pool = "canary-prebuild" if lane == "canary-prebuild" else "build"
+            self.enqueue("kiln", digest, platform, lane, pool, sha, selected, now, payload)
+            pending.setdefault(scope, set()).update(missing)
+
+        for row in list(self.db.execute("SELECT * FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'")):
+            job = json.loads(row["payload"])
+            address = build_address(row["sha"], job["platform"], job["configuration"])
+            ready = self.artifacts(address)
+            for target in set(job["targets"] + job["prepare"]) - ready.keys() - pending.get((address, "materialized"), set()):
+                failure = broken.get((address, "materialized"), {}).get(target)
+                if failure is None:
+                    continue
+                outcome, _, evidence = failure
+                self.db.execute("""
+                    UPDATE dispatch_selection SET state = 'terminal', outcome = ?, evidence = ? WHERE number = ?
+                """, (outcome, evidence, row["number"]))
+                break
+
+    def claim(self, now):
+        """Persist leases before dispatching any worker."""
+        with self.transaction():
+            live = list(self.db.execute("""
+                SELECT suite, shard, host, pool FROM dispatch_selection WHERE state IN ('leased', 'running')
+            """))
+            active = {(row["suite"], row["shard"], row["host"]) for row in live}
+            counts = {}
+            for row in live:
+                counts[row["pool"]] = counts.get(row["pool"], 0) + 1
+            claims = []
+            for row in list(self.db.execute("""
+                SELECT * FROM dispatch_selection WHERE state = 'queued' AND due <= ? ORDER BY selected, number
+            """, (now,))):
+                key = (row["suite"], row["shard"], row["host"])
+                pool = row["pool"]
+                if key in active or counts.get(pool, 0) >= (4 if pool == "boat" else 1):
+                    evidence = json.dumps({"phase": "admit", "reason": f"{pool} reservation is busy"})
+                    self.db.execute("UPDATE dispatch_selection SET outcome = 'deferred-capacity', evidence = ? "
+                                    "WHERE number = ?", (evidence, row["number"]))
+                    continue
+                job = json.loads(row["payload"])
+                if row["phase"] == "measure":
+                    address = build_address(row["sha"], job["platform"], job["configuration"])
+                    artifacts = self.artifacts(address)
+                    targets = set(job["targets"] + job["prepare"])
+                    if targets - artifacts.keys():
+                        continue
+                    job["artifacts"] = {target: artifacts[target] for target in sorted(targets)}
+                else:
+                    job["checkout"] = str(self.root / f"{pool}-checkout")
+                attempt = str(uuid.uuid4())
+                self.db.execute("UPDATE dispatch_selection SET state = 'leased', outcome = NULL, evidence = NULL "
+                                "WHERE number = ?", (row["number"],))
+                self.db.execute("""
+                    INSERT INTO dispatch_attempt(id, selection, claimed, deadline) VALUES (?, ?, ?, ?)
+                """, (attempt, row["number"], now, now + CLAIM_SECONDS))
+                ordinal = self.db.execute("SELECT COUNT(*) - 1 FROM dispatch_attempt WHERE selection = ?",
+                                          (row["number"],)).fetchone()[0]
+                claims.append(self.request(row, attempt, ordinal, job))
+                active.add(key)
+                counts[pool] = counts.get(pool, 0) + 1
+            return claims
+
+    def request(self, row, attempt, ordinal, payload):
+        return payload | {key: row[key] for key in
+                          ("suite", "shard", "host", "phase", "pool", "sha", "slot", "selected")} | {
+            "id": attempt, "generation": row["number"], "retry": ordinal}
+
+    def attempt(self, attempt):
+        row = self.db.execute("""
+            SELECT dispatch_selection.*, dispatch_attempt.*, dispatch_attempt.outcome AS attempt_outcome
+            FROM dispatch_attempt JOIN dispatch_selection ON selection = number WHERE id = ?
+        """, (attempt,)).fetchone()
+        if row is None:
+            raise ValueError("unknown perf attempt")
+        result = dict(row)
+        result["result"] = json.loads(row["result"]) if row["result"] else None
+        result["outcome"] = result.pop("attempt_outcome")
+        return result
+
+    def start(self, attempt, now):
+        with self.transaction():
+            row = self.attempt(attempt)
+            if row["ended"] is not None or row["state"] != "leased" or now >= row["deadline"]:
+                return False
+            budget = json.loads(row["payload"])["seconds"]
+            if row["pool"] == "boat" or row["pool"] in KILN_HOSTS:
+                budget += BOAT_TRANSFER_SECONDS
+            self.db.execute("UPDATE dispatch_attempt SET started = ?, deadline = ? WHERE id = ?",
+                            (now, now + budget, attempt))
+            self.db.execute("UPDATE dispatch_selection SET state = 'running' WHERE number = ?", (row["selection"],))
+            return True
+
+    def expired(self, now):
+        return [self.attempt(row[0]) for row in self.db.execute(
+            "SELECT id FROM dispatch_attempt WHERE ended IS NULL AND deadline <= ?", (now,))]
+
+    def active(self):
+        return [self.attempt(row[0]) for row in self.db.execute(
+            "SELECT id FROM dispatch_attempt WHERE ended IS NULL ORDER BY claimed")]
+
+    def finish(self, attempt, outcome, now, result):
+        if outcome not in OUTCOMES:
+            raise ValueError(f"unknown perf outcome {outcome!r}")
+        with self.transaction():
+            row = self.attempt(attempt)
+            if row["ended"] is not None or row["state"] not in ACTIVE:
+                return False
+            selection = row["selection"]
+            payload = json.loads(row["payload"])
+            self.db.execute("""
+                UPDATE dispatch_attempt SET ended = ?, outcome = ?, result = ? WHERE id = ?
+            """, (now, outcome, json.dumps(result), attempt))
+            self.db.execute("""
+                UPDATE dispatch_selection SET state = 'terminal', outcome = ?, evidence = ? WHERE number = ?
+            """, (outcome, json.dumps(result), selection))
+            artifacts = result.get("artifacts", {})
+            if row["phase"] != "measure":
+                if set(artifacts) - set(payload["targets"]) or (outcome == "ok" and set(artifacts) != set(payload["targets"])):
+                    raise ValueError("build receipt does not match the leased targets")
+                self.db.executemany("INSERT INTO dispatch_artifact VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                                    [(payload["address"], label, json.dumps(output)) for label, output in artifacts.items()])
+            if outcome == "deferred-capacity" or (outcome == "infrastructure" and not row["retries"]):
+                self.db.execute("""
+                    UPDATE dispatch_selection SET state = 'queued', due = ?, retries = retries + ? WHERE number = ?
+                """, (now + BACKOFF_SECONDS, int(outcome == "infrastructure"), selection))
+            return True
+
+
+def scope_address(address, kind):
+    return f"{address}/canary" if kind == "canary" else address

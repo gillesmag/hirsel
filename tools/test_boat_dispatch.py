@@ -1,5 +1,6 @@
 """Dispatcher acceptance test. Run with python3 tools/test_boat_dispatch.py."""
 from contextlib import redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import io
 import json
@@ -8,8 +9,11 @@ from pathlib import Path
 import runpy
 import sqlite3
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("boat-dispatch")
 dispatcher = runpy.run_path(str(SCRIPT))
@@ -46,6 +50,138 @@ class FakeBoat:
 
 
 class BoatDispatchTest(unittest.TestCase):
+    def test_kiln_lease_rejects_overlapping_host_work(self):
+        from perf_core_lease import KILN_EXECUTOR, check_slice
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            mask = {"hirsel_perf.slice": "0-7", KILN_EXECUTOR: "8-15", "user.slice": "8-15"}
+            for unit, cpus in mask.items():
+                group = root / unit
+                group.mkdir(parents=True, exist_ok=True)
+                (group / "cpuset.cpus.effective").write_text(cpus)
+            (root / "hirsel_perf.slice/memory.max").write_text(str(8 * 1024**3))
+            (root / "hirsel_perf.slice/memory.swap.max").write_text("0")
+            arguments = ({*range(8)}, "hirsel_perf.slice", {*range(16)})
+            check_slice(*arguments, cgroup=root)
+            for unit, mask, reason in (("user.slice", "7-15", "can run on measurement CPUs"),
+                                       (KILN_EXECUTOR, "7-15", "executor mask changed")):
+                with self.subTest(unit=unit), self.assertRaisesRegex(ValueError, reason):
+                    (root / unit / "cpuset.cpus.effective").write_text(mask)
+                    try:
+                        check_slice(*arguments, cgroup=root)
+                    finally:
+                        (root / unit / "cpuset.cpus.effective").write_text("8-15")
+
+    def test_perf_booking_passes_the_requested_vm_size_under_the_same_budget(self):
+        with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
+            root = Path(scratch)
+            job = dispatcher["Job"]("perf-compile", dispatcher["Input"](root, False), "true", 60, ())
+            backend = FakeBoat(day_limit=25)
+            self.assertEqual(dispatch([[job]], 120, root, backend, dry_run=True, job_class="perf",
+                                      perf_machine_type="large"), 0)
+            started, = backend.started
+            self.assertEqual(started[started.index("--type") + 1], "large")
+            with self.assertRaises(dispatcher["StartUnavailable"]):
+                dispatch([[job]], 120, root, backend, dry_run=True, job_class="perf", perf_machine_type="large")
+            with self.assertRaisesRegex(ValueError, "only available to the perf class"):
+                dispatch([[job]], 120, root, backend, dry_run=True, perf_machine_type="large")
+
+    def test_guest_rejects_a_sibling_or_unattested_physical_reservation(self):
+        sys.path.insert(0, str(SCRIPT.resolve().parents[1] / "core/tools"))
+        from perf_board_guest import calibrate
+
+        reserve = {"cpus": {"measure": [0, 1, 2, 3]}, "no_smt": True, "physical": True}
+        with (patch("perf_board_guest.os.sched_getaffinity", return_value={0, 1, 2, 3, 4}),
+              patch.dict(os.environ, {"HIRSEL_BOAT_VM_ID": "fake-vm"})):
+            for siblings, reason in (([4], "visible SMT"), ([], "distinct physical cores")):
+                with (self.subTest(siblings=siblings), patch("perf_board_guest.sibling_cpus", return_value=siblings),
+                      self.assertRaisesRegex(ValueError, reason)):
+                    calibrate(reserve)
+
+    def test_guest_calibration_refuses_unavailable_or_multiplexed_counters(self):
+        sys.path.insert(0, str(SCRIPT.resolve().parents[1] / "core/tools"))
+        from perf_board_guest import counter_calibration
+
+        for count, running, pct, accepted in ((101, 83, 100, True), (101, 83, 99.99, False),
+                                              (0, 83, 100, False), ("<not counted>", 0, 0, False)):
+            with self.subTest(count=count, running=running, pct=pct):
+                stderr = f"{count};;instructions:u;{running};{pct}\n202;;cycles:u;98;100.00\n"
+                with patch("perf_board_guest.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", stderr)):
+                    if accepted:
+                        actual = counter_calibration()
+                        self.assertEqual(actual["instructions:u"], {"value": 101, "running_ns": 83, "active_percent": 100})
+                        self.assertEqual(actual["cycles:u"]["value"], 202)
+                    else:
+                        with self.assertRaises(ValueError):
+                            counter_calibration()
+
+    def test_perf_spend_and_reservations_share_boat_admission(self):
+        Budget = dispatcher["LocalBudget"]
+        Unavailable = dispatcher["StartUnavailable"]
+        now = 1_796_000_000
+
+        def limits(*args, **kwargs):
+            data = {"activeSandboxes": active, "maxActiveSandboxes": 11, "starts": {
+                name: {"used": ceiling - left, "remaining": left, "limit": ceiling}
+                for name, ceiling, left in zip(("day", "hour", "minute"), (200, 60, 12), remaining)}}
+            return subprocess.CompletedProcess(args, 0, json.dumps(data).encode(), b"")
+
+        with tempfile.TemporaryDirectory() as scratch, patch("time.time", side_effect=lambda: now):
+            root = Path(scratch)
+            budget = Budget(root)
+            self.addCleanup(budget.db.close)
+            remaining, active = (200, 60, 12), 0
+            for remaining, active in (((24, 60, 12), 0), ((200, 1, 12), 0),
+                                      ((200, 60, 1), 0), ((200, 60, 12), 10)):
+                with self.subTest(remaining=remaining, active=active), self.assertRaises(Unavailable):
+                    with budget.admission("perf", "suite", limits, ttl=120):
+                        self.fail("perf spent protected capacity")
+
+            remaining, active = (200, 60, 12), 0
+            barrier = threading.Barrier(8)
+
+            def claim(index):
+                worker = Budget(root)
+                try:
+                    barrier.wait()
+                    with worker.admission("perf", f"suite-{index}", limits, ttl=120) as start:
+                        if index % 2:
+                            worker.perf_created(start, 120)
+                        # Even indices model a lost create acknowledgement.
+                    return start
+                except Unavailable:
+                    return None
+                finally:
+                    worker.db.close()
+
+            with ThreadPoolExecutor(max_workers=8) as workers:
+                admitted = [start for start in workers.map(claim, range(8)) if start is not None]
+            self.assertEqual(len(admitted), 4)
+            with self.assertRaises(Unavailable):
+                with budget.admission("perf", "fifth", limits, ttl=120):
+                    self.fail("a fifth VM reserved capacity")
+            now += 600
+            for _ in range(68):
+                with budget.admission("perf", "serial", limits, ttl=120) as start:
+                    budget.perf_created(start, 120)
+                budget.perf_deleted(start)
+            with self.assertRaisesRegex(Unavailable, "rolling 24"):
+                with budget.admission("perf", "seventy-third", limits, ttl=120):
+                    self.fail("perf exceeded 72 starts including ambiguous creates")
+            now += 24 * 3600
+            remaining = 25, 60, 12
+            with budget.admission("perf", "after-expiry", limits, ttl=120):
+                pass
+            for left in range(24, 4, -1):
+                remaining = left + 1, 60, 12
+                with budget.admission("law", "law", limits):
+                    pass
+            for index in range(4):
+                remaining = 5 - index, 60, 12
+                with budget.admission("vopr", f"vopr-nightly-2026-12-01T000000Z-abc123-{index:03}", limits):
+                    pass
+
     def test_campaign_batch_reports_seed_verdicts_and_keeps_ranges_disjoint(self):
         script = SCRIPT.resolve().with_name("sim-campaign")
         with tempfile.TemporaryDirectory() as scratch:

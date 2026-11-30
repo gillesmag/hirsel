@@ -174,11 +174,11 @@ def lines(path, buck2=None):
                     proc.wait()
 
 
-def commands(paths):
+def commands(paths, *, buck2=None):
     """Remote compile and test records; merged executions count once across logs."""
     seen = set()
     for path in paths:
-        for line in lines(path):
+        for line in lines(path, buck2=buck2):
             data = json.loads(line).get('Event', {}).get('data', {}).get('SpanEnd', {}).get('data', {})
             action = data.get('ActionExecution')
             test = data.get('TestRun')
@@ -223,6 +223,8 @@ def commands(paths):
                            category=category, digest=remote['action_digest'], cached=remote['cache_hit'],
                            failed=failed or details.get('signed_exit_code', 0) != 0,
                            wall=wall, upload=max(upload, 0), end=start[0] + start[1] / 1e9 + wall,
+                           queue=(metadata.get('queue_duration_us') or 0) / 1e6,
+                           download=(metadata.get('input_materialization_duration_us') or 0) / 1e6,
                            cpu=int(props.get('cpu_count', 1)), memory_kb=int(props.get('memory_kb', 0)))
 
 

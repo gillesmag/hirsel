@@ -1,0 +1,307 @@
+"""Execute one persisted perf attempt. The minute tick never waits for this work."""
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import runpy
+import shutil
+import shlex
+import subprocess
+import sys
+import time
+
+from perf_board_transport import EVENTS, submit
+from perf_canary_runner import CommandError, Deadline, Refused, command, submit_inputs
+from perf_canary_state import write_json
+from perf_schedule import BOAT_TRANSFER_SECONDS, KILN_HOSTS
+
+TOOLS = Path(__file__).resolve().parent
+RETURN_GRACE = 60
+BUCK_STOP_GRACE = 15
+MEASURE_OUTCOMES = {0: "ok", 65: "failed-oracle", 66: "regression", 69: "unavailable",
+                    75: "deferred-capacity", 124: "timeout", 137: "timeout"}
+SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+
+
+def artifact_digest(path):
+    """Hash the materialized files the consumer can read, including linked inputs."""
+    if path.is_file():
+        with path.open("rb") as contents:
+            return hashlib.file_digest(contents, "sha256").hexdigest()
+    if not path.is_dir():
+        raise ValueError(f"missing build output {path}")
+    hashes = {child.name: (child.stat().st_mode, artifact_digest(child))
+              for child in sorted(path.iterdir())}
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def snapshot_output(source, checkout, snapshot, deadline):
+    destination = snapshot / source.relative_to(checkout)
+    if destination.exists():
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    command(["cp", "-aL", "--reflink=auto", "--", source, destination], deadline)
+    return destination
+
+
+def build(request, repository, work, deadline):
+    checkout = Path(request["checkout"])
+    if checkout.exists():
+        command(["git", "checkout", "--detach", "--quiet", request["sha"]], deadline, cwd=checkout)
+    else:
+        command(["git", "-C", repository, "worktree", "add", "--detach", "--quiet", checkout,
+                 request["sha"]], deadline)
+    canary = request["phase"] == "canary-prebuild"
+    receipt = {"checkout": str(checkout)}
+    try:
+        execution = submit_inputs(checkout, work, deadline, request["targets"], materialize=not canary,
+                                  platform=request["platform"], fast_class=canary, keep_going=True)
+        outputs = execution.pop("outputs")
+        receipt["execution"] = execution
+        complete = {}
+        if canary:
+            if execution["returncode"] == 0:
+                complete = {label: {"remote": True, "execution": execution, "checkout": str(checkout)}
+                            for label in request["targets"]}
+        else:
+            started = time.monotonic()
+            base = checkout / "buck-out"
+            snapshot = work / "artifacts"
+            for label in request["targets"]:
+                output = outputs.get(f"root{label}") if label.startswith("//") else outputs.get(label)
+                if output:
+                    path = checkout / output
+                    if not path.absolute().is_relative_to(base):
+                        raise ValueError(f"build output is outside the checkout's Buck outputs: {path}")
+                    pinned = snapshot_output(path, checkout, snapshot, deadline)
+                    complete[label] = {"path": str(pinned), "sha256": artifact_digest(pinned),
+                                       "checkout": str(checkout), "source": str(path)}
+            compiler = complete.get("//:hirsel-cli-bin-hirsel")
+            runtime = complete.get("//:hirsel-core-rt-archives")
+            if request["phase"] == "build" and compiler and runtime:
+                platform = "x86_64-unknown-linux-gnu"
+                checks = command([sys.executable, checkout / "core/tools/measurement_artifacts.py",
+                                  "--compiler", compiler["source"], "--compiler-profile", "release",
+                                  "--runtime", Path(runtime["source"]) / platform / "libhirsel_core_rt.a"],
+                                 deadline, cwd=checkout)
+                receipt["shipping"] = json.loads(checks.stdout)
+                for kind, asset in (("compiler", compiler), ("runtime", runtime)):
+                    pinned = snapshot_output(Path(receipt["shipping"][kind]), checkout, snapshot, deadline)
+                    receipt["shipping"][kind] = str(pinned)
+                    asset["shipping"] = {"path": str(pinned),
+                                         "sha256": receipt["shipping"][f"{kind}_archive_sha256"
+                                                                        if kind == "runtime" else "compiler_sha256"]}
+            if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
+                llvm = checkout / "tools/buck2/toolchains/llvm-files"
+                for directory in ("engine", "lib"):
+                    snapshot_output(llvm / directory, checkout, snapshot, deadline)
+            receipt["identity_s"] = time.monotonic() - started
+        receipt["artifacts"] = complete
+        if execution["returncode"]:
+            receipt["reason"] = execution["failure"]
+            return "build-error", receipt
+        if set(complete) != set(request["targets"]):
+            return "infrastructure", receipt | {"reason": "Buck omitted a requested output"}
+        return "ok", receipt
+    except Refused as error:
+        receipt["reason"] = str(error)
+        return ("build-error" if error.status == "unbuildable" else "infrastructure"), receipt
+    finally:
+        buck = checkout / ".buck2/bin/buck2"
+        if buck.exists():
+            # The checkout and its immutable outputs stay for consumers. Its daemon is per attempt.
+            command([buck, "kill"], Deadline(time.monotonic, time.monotonic() + BUCK_STOP_GRACE),
+                    cwd=checkout, check=False)
+
+
+def run_logged(argv, work, deadline, *, cwd=None, env=None, stdin=subprocess.DEVNULL):
+    with (work / "worker.log").open("ab") as output, subprocess.Popen(
+            argv, cwd=cwd, env=env, stdin=stdin, stdout=output,
+            stderr=subprocess.STDOUT) as child:
+        try:
+            return child.wait(deadline.remaining())
+        except (subprocess.TimeoutExpired, TimeoutError):
+            # Boat owns any created VM and handles TERM by returning its reservation.
+            child.terminate()
+            try:
+                child.wait(RETURN_GRACE)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            return 124
+
+
+def relative(value):
+    path = PurePosixPath(value)
+    if not path.parts or path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"invalid bundle path {value!r}")
+    return path
+
+
+def copy_input(source, destination):
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"duplicate kit destination {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_dir():
+        shutil.copytree(source, destination)
+    else:
+        shutil.copy2(source, destination)
+
+
+def prepare_kit(request, repository, work):
+    kit = work / "kit"
+    kit.mkdir()
+    staged = {}
+    for entry in request["kit"]:
+        destination = relative(entry["destination"])
+        if "target" in entry:
+            target = entry["target"]
+            output = request["artifacts"][target]
+            source = Path(output["shipping"]["path"] if entry.get("shipping") else output["path"])
+            if "path" in entry:
+                source /= relative(entry["path"])
+            staged.setdefault(target, []).append(str(destination))
+        else:
+            source = repository / relative(entry["source"])
+            if not source.resolve().is_relative_to(repository.resolve()):
+                raise ValueError("kit source leaves the repository")
+        copy_input(source, kit / destination)
+    evidence = "perf-evidence"
+    artifacts = {}
+    for target, paths in staged.items():
+        files = {}
+        for path in paths:
+            root = kit / path
+            inputs = (root,) if root.is_file() else sorted(root.rglob("*"))
+            files.update((str(file.relative_to(kit)), artifact_digest(file)) for file in inputs if file.is_file())
+        output = request["artifacts"][target]
+        artifacts[target] = {"sha256": output["sha256"], "paths": paths, "files": files, "checkout": output["checkout"]}
+    guest = request | {"artifacts": artifacts, "evidence_output": evidence,
+                       "evidence_dir": f"dispatch/{request['id']}/returned/{evidence}"}
+    write_json(kit / "perf-request.json", guest)
+    shutil.copy2(TOOLS / "perf_board_transport.py", kit / "perf-board-emit")
+    shutil.copy2(TOOLS / "perf_board_guest.py", kit / "perf_board_guest.py")
+    shutil.copy2(TOOLS / "perf_core_lease.py", kit / "perf_core_lease.py")
+    shutil.copy2(TOOLS.parent / "core/tools/bench_cpus.py", kit / "bench_cpus.py")
+    return kit
+
+
+def reproduce_events(work, receiver, attempt):
+    for path in sorted((work / "returned" / EVENTS).glob("*.json")):
+        submit(receiver, path.read_bytes(), attempt)
+
+
+def measure_boat(request, repository, work, deadline, receiver):
+    started = time.monotonic()
+    kit = prepare_kit(request, repository, work)
+    evidence, returned = "perf-evidence", work / "returned"
+    remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
+              "exec python3 perf_board_guest.py perf-request.json")
+    prepared = time.monotonic()
+    logs = work / "boat"
+    archives = work / "archives"
+    argv = [TOOLS / "boat-dispatch", "--job-class", "perf",
+            "--perf-machine-type", request["reservation"].get("machine_type", "default"),
+            "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
+            "--log-dir", str(logs), "--bundle-cache", str(archives),
+            "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
+            "--controller", TOOLS / "perf_board_transport.py", f"perf-{request['id']}", kit, remote]
+    env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
+    try:
+        status = run_logged(argv, work, deadline, env=env)
+    finally:
+        shutil.rmtree(kit, ignore_errors=True)
+        shutil.rmtree(archives, ignore_errors=True)
+    try:
+        reproduce_events(work, receiver, request["id"])
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+        return "infrastructure", {"phase": "receive", "reason": str(error)}
+    log = next(iter(logs.glob("boat-*")), logs)
+    timings = log / "perf-timings.jsonl"
+    data = {"phase": "measure", "status": status,
+            "prepare_s": prepared - started, "boat_wall_s": time.monotonic() - prepared, "logs": str(log)}
+    if timings.exists():
+        data["boat"] = [json.loads(line) for line in timings.read_text().splitlines()]
+        if data["boat"]:
+            data["phase"] = data["boat"][-1]["phase"]
+    if status == os.EX_TEMPFAIL:
+        return "deferred-capacity", data | {"reason": "shared Boat admission deferred the start", "phase": "admit"}
+    return MEASURE_OUTCOMES.get(status, "infrastructure"), data
+
+
+def kiln_unit(attempt):
+    return f"hirsel-perf-measure-{attempt}.service"
+
+
+def measure_kiln(request, repository, work, deadline, receiver):
+    reservation = request["reservation"]
+    host = request["pool"]
+    if reservation.get("hostname") != host or reservation.get("slice") != "hirsel_perf.slice":
+        raise ValueError("Kiln measurement requires an explicit host and v2 slice reservation")
+    reserved = reservation["reserved_cpus"]
+    if any(type(cpu) is not int or cpu < 0 for cpu in reserved) or not reserved:
+        raise ValueError("Kiln measurement requires a nonempty reserved CPU set")
+    mask = ",".join(map(str, reserved))
+    remote = f".local/state/hirsel-perf-kiln/{request['id']}"
+    ssh = ["ssh", *SSH_OPTIONS, host]
+    prepared = time.monotonic()
+    kit = prepare_kit(request, repository, work)
+    archive = work / "kit.tar.gz"
+    try:
+        dispatcher = runpy.run_path(str(TOOLS / "boat-dispatch"))
+        with gzip.open(archive, "wb", compresslevel=3) as bundle:
+            dispatcher["archive"](dispatcher["Input"](kit, False), bundle)
+        shipped = time.monotonic()
+        unpack = f"umask 077 && mkdir -p {remote} && tar -xzf - -C {remote}"
+        with archive.open("rb") as payload:
+            if run_logged([*ssh, unpack], work, deadline, stdin=payload):
+                return "infrastructure", {"phase": "ship", "reason": "Kiln kit upload failed"}
+    finally:
+        shutil.rmtree(kit, ignore_errors=True)
+        archive.unlink(missing_ok=True)
+
+    command_started = time.monotonic()
+    unit = kiln_unit(request["id"])
+    write_json(work / "kiln.pending", {"host": host, "unit": unit})
+    options = ["sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+               f"--unit={unit}", "--slice=hirsel_perf.slice", f"--property=AllowedCPUs={mask}",
+               f"--property=CPUAffinity={mask}", "--property=MemoryMax=8G", "--property=MemorySwapMax=0",
+               "--property=AmbientCapabilities=CAP_PERFMON", "--property=NoNewPrivileges=yes",
+               f"--property=RuntimeMaxSec={request['seconds'] + RETURN_GRACE}s",
+               "--setenv=HIRSEL_PERF_EMIT=./perf-board-emit"]
+    launch = (f'cd {remote} && mkdir -p {EVENTS} perf-evidence && '
+              + shlex.join(options) + ' --uid="$(id -u)" --working-directory="$PWD" -- '
+              'python3 perf_board_guest.py perf-request.json')
+    env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
+    status = run_logged([TOOLS / "perf_board_transport.py", *ssh, launch], work, deadline, env=env)
+    returned = time.monotonic()
+    target = work / "returned"
+    target.mkdir()
+    copied = run_logged(["scp", *SSH_OPTIONS, "-r", f"{host}:{remote}/{EVENTS}",
+                         f"{host}:{remote}/perf-evidence", target], work, deadline)
+    if copied:
+        return "infrastructure", {"phase": "return", "reason": "Kiln evidence fetch failed", "status": status}
+    reproduce_events(work, receiver, request["id"])
+    if status not in (124, 137, 255):
+        run_logged([*ssh, f"rm -rf -- {remote}"], work, deadline)
+    return MEASURE_OUTCOMES.get(status, "infrastructure"), {
+        "phase": "measure", "status": status, "prepare_s": shipped - prepared,
+        "ship_s": command_started - shipped, "measure_s": returned - command_started,
+        "return_s": time.monotonic() - returned, "host": host}
+
+
+def work_attempt(request, repository, work, deadline, receiver):
+    if request["phase"] != "measure":
+        return build(request, repository, work, deadline)
+    if request["pool"] == "boat":
+        if request["reservation"].get("physical"):
+            return "unavailable", {"phase": "admit", "reason": "Boat does not attest distinct physical cores"}
+        return measure_boat(request, repository, work, deadline, receiver)
+    if request["pool"] in KILN_HOSTS:
+        return measure_kiln(request, repository, work, deadline, receiver)
+    before = time.monotonic()
+    status = run_logged([*request["command"], work / "request.json"], work, deadline,
+                        cwd=repository, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})
+    return MEASURE_OUTCOMES.get(status, "infrastructure"), {
+        "phase": "measure", "status": status, "measure_s": time.monotonic() - before}

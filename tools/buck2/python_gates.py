@@ -3,6 +3,9 @@
 
 def python_gates(out, call, Raw):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
+    perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
+                 "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
+                 "bench/awfy/receipt_identity.py"]
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
     sync_test_sources = ["//tools/buck2:" + file for file in (
         "sync.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
@@ -117,10 +120,21 @@ def python_gates(out, call, Raw):
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
                            script="tools/tests/test_board_freshness.py", host=True,
                            data=["tools/board-environment.sh", "tools/board-freshness.py", "tools/hirsel-board.service",
-                                 "tools/hirsel-alert@.service", "tools/nightly-board.sh"]))
+                                 "tools/hirsel-alert@.service", "tools/nightly-board.sh", "tools/perf-schedule",
+                                 "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
+                                 "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
+                                 "tools/perf_core_lease.py"] + perf_feed))
+    out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
+                           script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
+                           data=["tools/perf-schedule", "tools/perf_schedule.py", "tools/perf_schedule_worker.py",
+                                 "tools/perf_board_transport.py", "tools/perf_canary_runner.py",
+                                 "tools/perf_canary_state.py", "tools/perf_core_lease.py"] + perf_feed))
     canary = {"script": "tools/tests/test_fast_perf_canary.py", "needs_llvm": False,
               "data": ["tools/fast-perf-canary", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
-                       "tools/perf_canary_feed.py", "tools/perf_producer.py"]}
+                       "tools/perf_canary_feed.py", "tools/perf_producer.py",
+                       "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
+                       "tools/perf_core_lease.py", "tools/boat-dispatch", "tools/perf_board_guest.py",
+                       "core/tools/bench_cpus.py"]}
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary", args=["CanaryLaw"], **canary))
     out.append("\n" + call("hirsel_script_test", name="test-fast-perf-canary-host", host=True,
                            args=["CanaryHostLaw"], **canary))
@@ -170,7 +184,9 @@ def python_gates(out, call, Raw):
         ("test-core-measurement-artifacts", "core/tools/test_measurement_artifacts.py", ["core/tools/measurement_artifacts.py"] + std_inputs),
         ("test-std-native", "core/tools/test_std_native.py",
          ["core/std/tests/io.hirsel", "core/tools/std_native_owners.json"] + std_inputs),
-        ("test-boat-dispatch", "tools/test_boat_dispatch.py", ["tools/boat-dispatch", "tools/sim-campaign"]),
+        ("test-boat-dispatch", "tools/test_boat_dispatch.py", ["tools/boat-dispatch", "tools/sim-campaign",
+                                                             "tools/perf_board_guest.py", "tools/perf_core_lease.py",
+                                                             "core/tools/bench_cpus.py"]),
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",
          ["//tools/decoder-fuzz:fixtures.py", "core/std/tests/json.hirsel", "core/std/tests/jwt.hirsel",
           "core/programs/store/store_format14_laws.hirsel",
@@ -189,11 +205,8 @@ def python_gates(out, call, Raw):
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
     out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
                             data=["tools/board-history.py", "tools/tests/fixtures/board-toolchain-events.json-lines",
-                                  "//tools/buck2:event_logs.py", "tools/perf-board", "tools/perf_board/catalog.py",
-                                  "tools/perf_board/store.py", "tools/perf_board/wire.py", "tools/perf_board/projection.py",
-                                  "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
-                                  "bench/awfy/receipt_identity.py", "tools/perf_sr.py", "bench/awfy/sr_perf_fixture.py"],
-                            needs_llvm=False))
+                                  "//tools/buck2:event_logs.py", "tools/perf_sr.py",
+                                  "bench/awfy/sr_perf_fixture.py"] + perf_feed, needs_llvm=False))
     # These suites use a local checkout, Git, host paths or host CPU affinity.
     for target, script in [
         ("test-capped", "tools/tests/capped.py"),

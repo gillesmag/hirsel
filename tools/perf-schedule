@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Tick or execute the unwired v2 perf scheduler against explicit registrations."""
+import argparse
+from contextlib import closing
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from perf_canary_runner import Deadline
+from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
+from perf_schedule import BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, Job, Schedule
+from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, work_attempt
+
+HERE = Path(__file__).resolve()
+ROOT = HERE.parents[1]
+UNIT = "hirsel-perf-attempt-"
+CONTROL_SECONDS = 12
+PROFILE = {
+    "awfy": (3600, 0, 35 * 60, 21600),
+    "langarena": (3600, 10 * 60, 45 * 60, 21600),
+    "structures": (21600, 20 * 60, 30 * 60, 0),
+    "compile": (21600, 30 * 60, 40 * 60, 0),
+    "r1": (21600, 0, 20 * 60, 0),
+    "checkbox": (21600, 0, 30 * 60, 0),
+    "store": (86400, 0, 90 * 60, 0),
+    "metal": (86400, 0, 30 * 60, 0),
+    "s4": (86400, 0, 270 * 60, 0),
+}
+FINISH_OUTCOME = {"ok": "ok", "failed": "failed-oracle", "refused": "unavailable",
+                  "not-run": "unavailable", "timed-out": "timeout", "deferred": "deferred-capacity",
+                  "deferred-capacity": "deferred-capacity", "not-ready": "unavailable", "lost": "infrastructure"}
+FENCE_DISPOSITION = {"deferred-capacity": "deferred-capacity", "unavailable": "refused", "timeout": "timed-out",
+                     "failed-oracle": "failed", "regression": "failed"}
+
+
+def control(argv, **kwargs):
+    return subprocess.run(argv, timeout=CONTROL_SECONDS, capture_output=True, text=True, **kwargs)
+
+
+def registrations(path, catalog):
+    result = []
+    for registration in json.loads(path.read_text()):
+        profile = registration.pop("profile", None)
+        if profile is not None:
+            defaults = dict(zip(("interval", "offset", "seconds", "freshness"), PROFILE[profile], strict=True))
+            registration = defaults | registration
+        job = Job(**registration)
+        if not job.command or any(not isinstance(arg, str) or not arg for arg in job.command):
+            raise ValueError("a scheduled producer must supply a command")
+        if not job.owner:
+            raise ValueError("a scheduled producer must supply its catalog owner")
+        booked = catalog.shard(job.suite, job.shard)
+        if job.host not in booked["hosts"] or job.owner != catalog.suites[job.suite]["owner"]:
+            raise ValueError(f"{job.suite}/{job.shard} owner or host class differs from its catalog booking")
+        if job.pool == "boat" and not job.reservation:
+            raise ValueError("a Boat producer must supply a measurement reservation")
+        if job.reservation.get("physical") and job.pool not in KILN_HOSTS | {"boat"}:
+            raise ValueError("a physical CPU booking requires a named Kiln host")
+        expected = catalog.hosts[job.host].get("cpus", {}).get("measure")
+        if expected is not None and job.reservation.get("cpus", {}).get("measure") != expected:
+            raise ValueError(f"{job.suite}/{job.shard} CPU affinity differs from its catalog booking")
+        result.append(job)
+    identities = [(job.suite, job.shard, job.host) for job in result]
+    if len(identities) != len(set(identities)):
+        raise ValueError("duplicate suite, shard and host registration")
+    return result
+
+
+def first_parent(repository):
+    ref = "refs/hirsel-perf/main"
+    control(["git", "-C", repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+             "origin", f"+refs/heads/main:{ref}"], check=True)
+    shas = control(["git", "-C", repository, "rev-list", "--first-parent", ref], check=True).stdout.splitlines()
+    return shas[0], {sha: distance for distance, sha in enumerate(shas)}
+
+
+def attempt_dir(root, attempt):
+    return root / "dispatch" / str(attempt)
+
+
+def schedule_unit(attempt):
+    return f"{UNIT}{attempt}.service"
+
+
+class Receiver:
+    def __init__(self, root, catalog):
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+
+        self.catalog = Catalog.load(catalog)
+        self.store = Store(root)
+        self.catalog_path = catalog
+        self.argv = [str(HERE.with_name("perf-board")), "--state", str(root)]
+
+    def issue(self, request, ancestors):
+        return self.store.register_ticket(
+            self.catalog, request["id"], request["suite"], request["shard"], request["sha"],
+            request["host"], request["generation"], str(request["slot"]), retry=request["retry"],
+            ancestors=ancestors, cohort=request["id"], host_id=request["reservation"].get("host_id"))
+
+    def claim(self, request, lease_until):
+        return self.store.claim(self.catalog, request["owner"], request["suite"], request["shard"], request["sha"],
+                                host_class=request["host"], attempt_id=request["id"], lease_until=utc(lease_until))
+
+    def submit_argv(self, owner):
+        return [*self.argv, "--owner", owner, "submit"]
+
+    def terminal(self, attempt):
+        try:
+            return self.store.terminal(attempt)
+        except ValueError as error:
+            if str(error) != "unknown attempt":
+                raise
+            return None
+
+    def fence(self, attempt, outcome, detail):
+        reason = " ".join(str(detail.get("reason") or outcome).split())
+        self.store.fence(attempt, reason, disposition=FENCE_DISPOSITION.get(outcome, "lost"))
+
+
+class Controller:
+    def __init__(self, schedule, repository, receiver, *, clock=time.time):
+        self.schedule = schedule
+        self.repository = repository
+        self.receiver = receiver
+        self.clock = clock
+
+    def launch(self, request, ancestors):
+        allowance = request["seconds"] + RETURN_GRACE + 30
+        if request["pool"] == "boat" or request["pool"] in KILN_HOSTS:
+            allowance += BOAT_TRANSFER_SECONDS
+        root = self.schedule.root
+        work = attempt_dir(root, request["id"])
+        write_json(work / "request.json", request)
+        if request["phase"] == "measure":
+            self.receiver.issue(request, ancestors)
+        control(["systemd-run", "--user", "--quiet", "--no-block", "--collect",
+                 f"--unit={schedule_unit(request['id'])}", "--property=MemoryMax=8G",
+                 "--property=MemorySwapMax=0", f"--property=RuntimeMaxSec={allowance}s",
+                 "--property=TimeoutStopSec=65s", f"--setenv=PATH={os.environ['PATH']}",
+                 HERE, "--root", root, "--repository", self.repository,
+                 "--catalog", self.receiver.catalog_path, "worker", request["id"]], check=True)
+
+    def tick(self, tip, jobs, distances, *, canary=True):
+        now = int(self.clock())
+        self.reconcile(now)
+        self.schedule.select(tip, jobs, now, canary_target=CANARY_TARGET if canary else None, distance=distances)
+        for request in self.schedule.claim(now):
+            try:
+                index = distances.get(request["sha"])
+                if index is None and request["phase"] == "measure":
+                    ancestors = control(["git", "-C", self.repository, "rev-list", "--first-parent",
+                                         f"{request['sha']}^"], check=True).stdout.splitlines()
+                else:
+                    ancestors = [sha for sha, distance in distances.items() if index is not None and distance > index]
+                self.launch(request, ancestors)
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                self.log_error(request["id"], error)
+
+    def live_unit(self, attempt):
+        unit = schedule_unit(attempt)
+        result = control(["systemctl", "--user", "show", "--property=LoadState",
+                          "--property=ActiveState", unit])
+        state = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if state.get("LoadState") == "not-found":
+            return False
+        if result.returncode or "ActiveState" not in state:
+            raise RuntimeError(f"cannot inspect perf worker {unit}: {result.stderr.rstrip()}")
+        return state["ActiveState"] not in ("inactive", "failed")
+
+    def live_vm(self, row, work, now):
+        if row["pool"] != "boat" or row["started"] is None:
+            return False
+        # Pending is written before the create RPC. A vanished local unit alone does not prove
+        # that its VM is gone. Known deletion or the VM TTL releases an ambiguous create.
+        for attempt in (work / "boat").glob("boat-*"):
+            pending = attempt / "create.pending"
+            if not pending.exists():
+                continue
+            if (attempt / "released").exists():
+                continue
+            hold = json.loads(pending.read_text())["hold_seconds"]
+            created = attempt / "create.jsonl"
+            if created.is_file():
+                for line in created.read_text().splitlines():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if event.get("event") == "created":
+                        result = control(["boat", "--no-update", "--json", "info", event["id"]])
+                        if result.returncode == 0:
+                            state = json.loads(result.stdout)
+                            if state.get("status", state.get("state")) in ("stopped", "deleted", "expired"):
+                                return False
+                        break
+            if now < pending.stat().st_mtime + hold:
+                return True
+        return False
+
+    def live_kiln(self, row, work, now):
+        marker = work / "kiln.pending"
+        if row["pool"] not in KILN_HOSTS or not marker.is_file():
+            return False
+        claim = json.loads(marker.read_text())
+        try:
+            result = control(["ssh", *SSH_OPTIONS, claim["host"], "sudo", "-n", "systemctl", "show",
+                              "--property=LoadState", "--property=ActiveState", claim["unit"]])
+            state = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+            if state.get("LoadState") == "not-found":
+                return now < marker.stat().st_mtime + RETURN_GRACE
+            if result.returncode == 0 and "ActiveState" in state:
+                return state["ActiveState"] not in ("inactive", "failed")
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return now < marker.stat().st_mtime + json.loads(row["payload"])["seconds"] + 2 * RETURN_GRACE
+
+    def reconcile(self, now):
+        for row in self.schedule.active():
+            attempt = row["id"]
+            work = attempt_dir(self.schedule.root, attempt)
+            receipt = work / "result.json"
+            if not receipt.is_file() and now < row["deadline"]:
+                continue
+            try:
+                if self.live_unit(attempt) or self.live_vm(row, work, now) or self.live_kiln(row, work, now):
+                    continue
+                result = json.loads(receipt.read_text()) if receipt.is_file() else None
+                terminal = None
+                if row["phase"] == "measure":
+                    terminal = self.receiver.terminal(attempt)
+                    if terminal and terminal["state"] == "finished":
+                        outcome = FINISH_OUTCOME[terminal["disposition"]]
+                        if result and result["outcome"] == "regression" and outcome == "failed-oracle":
+                            outcome = "regression"
+                        if outcome == "ok" and terminal["missing_delivery"]:
+                            outcome = "infrastructure"
+                        result = {"outcome": outcome, "ended": result["ended"] if result else now,
+                                  "detail": (result["detail"] if result else {}) | {"receiver": terminal}}
+                    elif result and result["outcome"] == "ok":
+                        result["outcome"] = "infrastructure"
+                        result["detail"]["reason"] = "producer exited without a receiver finish event"
+                if result is None:
+                    outcome = "timeout" if row["started"] is not None else "infrastructure"
+                    result = {"outcome": outcome, "ended": now, "detail": {
+                        "reason": "worker budget expired" if outcome == "timeout" else "worker never acquired its lease",
+                        "phase": row["phase"]}}
+                if result["outcome"] not in OUTCOMES:
+                    raise ValueError("worker returned an unknown outcome")
+                if terminal and terminal["state"] == "open":
+                    self.receiver.fence(attempt, result["outcome"], result["detail"])
+                self.schedule.finish(attempt, result["outcome"], result["ended"], result["detail"])
+            except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                self.log_error(attempt, error)
+
+    def log_error(self, attempt, error):
+        path = attempt_dir(self.schedule.root, attempt) / "controller-errors.log"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.open("a") as log:
+            print(f"{int(self.clock())} {error}", file=log)
+
+
+def worker(args, schedule, receiver):
+    if not schedule.start(args.attempt, int(time.time())):
+        return
+    row = schedule.attempt(args.attempt)
+    work = attempt_dir(schedule.root, args.attempt)
+    request = json.loads((work / "request.json").read_text())
+    deadline = Deadline(time.monotonic, time.monotonic() + (row["deadline"] - time.time()))
+    try:
+        if request["phase"] == "measure":
+            request["ticket"] = receiver.claim(request, row["deadline"])
+            write_json(work / "request.json", request)
+        outcome, detail = work_attempt(request, args.repository, work, deadline,
+                                       receiver.submit_argv(request.get("owner", "")))
+    except (TimeoutError, subprocess.TimeoutExpired):
+        outcome, detail = "timeout", {"phase": request["phase"], "reason": "worker budget expired"}
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        outcome, detail = "infrastructure", {"phase": request["phase"], "reason": str(error)}
+    write_json(work / "result.json", {"outcome": outcome, "ended": int(time.time()), "detail": detail})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--catalog", required=True, type=Path)
+    parser.add_argument("--repository", type=Path, default=ROOT)
+    commands = parser.add_subparsers(dest="task", required=True)
+    tick = commands.add_parser("tick")
+    tick.add_argument("--registrations", type=Path, required=True)
+    tick.add_argument("--no-canary-prebuild", action="store_true")
+    work = commands.add_parser("worker")
+    work.add_argument("attempt")
+    args = parser.parse_args()
+    args.root = args.root.resolve()
+    args.repository = args.repository.resolve()
+    receiver = Receiver(args.root, args.catalog.resolve())
+    if args.task == "worker":
+        with closing(Schedule(args.root)) as schedule:
+            worker(args, schedule, receiver)
+        return
+    args.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (args.root / "dispatch-tick.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        with closing(Schedule(args.root)) as schedule:
+            tip, distances = first_parent(args.repository)
+            Controller(schedule, args.repository, receiver).tick(
+                tip, registrations(args.registrations, receiver.catalog), distances, canary=not args.no_canary_prebuild)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"perf-schedule: {error}", file=sys.stderr)
+        raise SystemExit(1)

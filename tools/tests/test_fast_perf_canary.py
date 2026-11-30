@@ -90,6 +90,72 @@ class CanaryFixture(unittest.TestCase):
 
 
 class CanaryLaw(CanaryFixture):
+    def test_kiln_dispatch_keeps_the_four_core_lease_and_returns_evidence(self):
+        import hashlib
+        import tarfile
+
+        from perf_schedule_worker import kiln_unit, work_attempt
+
+        source = self.root / "snapshot"
+        (source / "awfy").mkdir(parents=True)
+        (source / "awfy/hirsel-harness").write_bytes(b"pinned size image")
+        (source / "kit.json").write_bytes(b"prepared recipe")
+        request = {"id": "physical-fixture", "phase": "measure", "pool": "bazelbox-03", "seconds": 10,
+                   "reservation": {"physical": True, "hostname": "bazelbox-03", "slice": "hirsel_perf.slice",
+                                   "reserved_cpus": [2, 3, 4, 5, 10, 11, 12, 13]},
+                   "kit": [{"target": "//:recipe", "destination": "language"}],
+                   "artifacts": {"//:recipe": {"path": str(source), "sha256": "tree-digest", "checkout": "/build"}}}
+        captured = {}
+
+        def transport(argv, work, deadline, **options):
+            if "stdin" in options:
+                with tarfile.open(fileobj=options["stdin"], mode="r:gz") as bundle:
+                    captured.update(json.load(bundle.extractfile("perf-request.json")))
+            return 0
+
+        with (patch("perf_schedule_worker.run_logged", side_effect=transport) as run,
+              patch("perf_schedule_worker.reproduce_events") as replay):
+            outcome, detail = work_attempt(request, self.root, self.root, None, ["receiver"])
+        _, launch, fetch, _ = [call.args[0] for call in run.call_args_list]
+        self.assertEqual((outcome, detail["host"]), ("ok", "bazelbox-03"))
+        self.assertIn(f"--unit={kiln_unit(request['id'])}", launch[-1])
+        self.assertIn("--property=AllowedCPUs=2,3,4,5,10,11,12,13", launch[-1])
+        self.assertTrue(fetch[-2].endswith("/perf-evidence"))
+        self.assertEqual(captured["artifacts"]["//:recipe"]["files"], {
+            "language/awfy/hirsel-harness": hashlib.sha256(b"pinned size image").hexdigest(),
+            "language/kit.json": hashlib.sha256(b"prepared recipe").hexdigest()})
+        replay.assert_called_once_with(self.root, ["receiver"], request["id"])
+
+    def test_board_prebuild_reuses_canary_inputs_after_a_transient_failure(self):
+        from perf_schedule import Schedule
+        from perf_schedule_worker import build
+
+        schedule = Schedule(self.root)
+        self.addCleanup(schedule.close)
+        schedule.select(SHA2, (), self.now, canonical=(), canary_target=TARGET)
+        for tick, status in ((self.now, "infrastructure"), (self.now + 61, "ok")):
+            request, = schedule.claim(tick)
+            self.assertTrue(schedule.start(request["id"], tick))
+            result = {"outputs": {"root" + TARGET: ""}, "returncode": 0, "executors": {"Cache": 12, "Re": 2}}
+            with (patch("perf_schedule_worker.command"),
+                  patch("perf_schedule_worker.submit_inputs",
+                        side_effect=OSError("executor unavailable") if status == "infrastructure" else None,
+                        return_value=result) as submitted):
+                if status == "infrastructure":
+                    with self.assertRaisesRegex(OSError, "executor unavailable"):
+                        build(request, self.root, self.root, None)
+                    outcome, detail = "infrastructure", {"reason": "executor unavailable"}
+                else:
+                    outcome, detail = build(request, self.root, self.root, None)
+                    self.assertEqual(detail["artifacts"][TARGET]["execution"]["executors"], {"Cache": 12, "Re": 2})
+                positional, options = submitted.call_args
+                self.assertEqual(positional[-1], [TARGET])
+                self.assertEqual((options["materialize"], options["fast_class"]), (False, True))
+            self.assertEqual(outcome, status)
+            schedule.finish(request["id"], outcome, tick + 1, detail)
+            schedule.select(SHA2, (), tick + 2, canonical=(), canary_target=TARGET)
+        self.assertEqual(schedule.claim(self.now + 122), [])
+
     def test_known_ten_percent_slowdown_queues_one_routed_alert(self):
         self.seed()
         red = self.store.publish(self.report(SHA2, fixture(1_100_000)))
