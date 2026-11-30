@@ -134,20 +134,26 @@ impl NativeSink {
         llvm::output(out)
     }
     fn ty(&mut self, ty: &Type) -> Raw {
-        if let Some(&t) = self.types.get(ty) {
-            return t;
-        }
         let (api, u) = (self.api, self.unit);
         // SAFETY (this block): type handles belong to the unit's live context;
         // field arrays outlive each synchronous call.
+        unsafe {
+            match ty {
+                Type::Void => return (api.void_type)(u),
+                Type::Int(bits) => return (api.integer_type)(u, *bits),
+                Type::Float => return (api.float_type)(u, 32),
+                Type::Double => return (api.float_type)(u, 64),
+                Type::Ptr => return (api.pointer_type)(u),
+                Type::Metadata => return (api.metadata_type)(u),
+                Type::Array(..) | Type::Vector(..) | Type::Struct(..) => {}
+            }
+        }
+        if let Some(&t) = self.types.get(ty) {
+            return t;
+        }
+        // SAFETY: the element and field handles belong to this unit.
         let t = unsafe {
             match ty {
-                Type::Void => (api.void_type)(u),
-                Type::Int(bits) => (api.integer_type)(u, *bits),
-                Type::Float => (api.float_type)(u, 32),
-                Type::Double => (api.float_type)(u, 64),
-                Type::Ptr => (api.pointer_type)(u),
-                Type::Metadata => (api.metadata_type)(u),
                 Type::Array(count, element) => {
                     let element = self.ty(element);
                     (api.array_type)(element, *count)
@@ -160,6 +166,7 @@ impl NativeSink {
                     let fields: Vec<_> = fields.iter().map(|f| self.ty(f)).collect();
                     (api.struct_type)(u, fields.as_ptr(), fields.len(), u8::from(*packed))
                 }
+                _ => unreachable!("scalar types are provided by the context"),
             }
         };
         self.types.insert(ty.clone(), t);
@@ -707,20 +714,13 @@ impl Sink for NativeSink {
                 Operation::Gep {
                     ty,
                     base,
-                    indices,
+                    index,
                     inbounds,
                 } => {
                     let t = self.ty(ty);
                     let base = self.value(base, &Type::Ptr);
-                    let indices: Vec<_> = indices.iter().map(|(t, v)| self.value(v, t)).collect();
-                    (api.gep)(
-                        u,
-                        t,
-                        base,
-                        indices.as_ptr(),
-                        indices.len(),
-                        u8::from(inbounds),
-                    )
+                    let index = self.value(index, &Type::I64);
+                    (api.gep)(u, t, base, index, u8::from(inbounds))
                 }
                 Operation::Extract(ty, v, index) => {
                     let v = self.value(v, ty);

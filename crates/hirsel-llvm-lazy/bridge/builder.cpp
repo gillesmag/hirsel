@@ -300,9 +300,8 @@ static LLVMValueRef store(HirselLlvmBuilder *u, LLVMValueRef v, LLVMValueRef p, 
     if (ordering) store->setAtomic(AtomicOrdering(ordering));
     return wrap(u->builder.Insert(store));
 }
-static LLVMValueRef gep(HirselLlvmBuilder *u, LLVMTypeRef t, LLVMValueRef p, LLVMValueRef const *indices, size_t n, uint8_t inbounds) {
-    SmallVector<Value *, 4> values; for (size_t i = 0; i < n; ++i) values.push_back(unwrap(indices[i]));
-    auto *g = GetElementPtrInst::Create(unwrap(t), unwrap(p), values);
+static LLVMValueRef gep(HirselLlvmBuilder *u, LLVMTypeRef t, LLVMValueRef p, LLVMValueRef index, uint8_t inbounds) {
+    auto *g = GetElementPtrInst::Create(unwrap(t), unwrap(p), {unwrap(index)});
     if (inbounds) g->setNoWrapFlags(GEPNoWrapFlags::inBounds());
     return wrap(u->builder.Insert(g));
 }

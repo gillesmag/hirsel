@@ -92,7 +92,7 @@ pub(crate) struct Api {
     pub fneg: unsafe extern "C" fn(Raw, Raw) -> Raw,
     pub load: unsafe extern "C" fn(Raw, Raw, Raw, u32, u32) -> Raw,
     pub store: unsafe extern "C" fn(Raw, Raw, Raw, u32, u32) -> Raw,
-    pub gep: unsafe extern "C" fn(Raw, Raw, Raw, *const Raw, usize, u8) -> Raw,
+    pub gep: unsafe extern "C" fn(Raw, Raw, Raw, Raw, u8) -> Raw,
     pub extract: unsafe extern "C" fn(Raw, Raw, u32) -> Raw,
     pub insert: unsafe extern "C" fn(Raw, Raw, Raw, u32) -> Raw,
     pub phi: unsafe extern "C" fn(Raw, Raw, *const Raw, *const Raw, usize) -> Raw,

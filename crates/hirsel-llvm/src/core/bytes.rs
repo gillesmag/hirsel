@@ -121,7 +121,7 @@ impl FunctionEmitter<'_> {
             Operation::Gep {
                 ty: &Type::I8,
                 base: &p,
-                indices: &[(Type::I64, int(16))],
+                index: &int(16),
                 inbounds: false,
             },
         );

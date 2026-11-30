@@ -631,7 +631,7 @@ pub(super) enum Operation<'a> {
     Gep {
         ty: &'a Type,
         base: &'a Value,
-        indices: &'a [(Type, Value)],
+        index: &'a Value,
         inbounds: bool,
     },
     Extract(&'a Type, &'a Value, u32),
@@ -1044,14 +1044,11 @@ impl Sink for TextSink {
             Operation::Gep {
                 ty,
                 base,
-                indices,
+                index,
                 inbounds,
             } => {
                 let flag = if inbounds { " inbounds" } else { "" };
-                write!(out, "getelementptr{flag} {ty}, ptr {base}").unwrap();
-                for (ty, v) in indices {
-                    write!(out, ", {ty} {v}").unwrap();
-                }
+                write!(out, "getelementptr{flag} {ty}, ptr {base}, i64 {index}").unwrap();
             }
             Operation::Extract(ty, value, index) => {
                 write!(out, "extractvalue {ty} {value}, {index}").unwrap()

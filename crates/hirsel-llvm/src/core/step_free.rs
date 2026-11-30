@@ -34,7 +34,7 @@ pub(super) fn stub(
         Operation::Gep {
             ty: &Type::I8,
             base: &CONTEXT,
-            indices: &[(Type::I64, int(memory_layout::CONTEXT_STEPS as i128))],
+            index: &int(memory_layout::CONTEXT_STEPS as i128),
             inbounds: true,
         },
         None,

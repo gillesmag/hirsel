@@ -66,7 +66,7 @@ typedef struct {
     LLVMValueRef (*fneg)(HirselLlvmBuilder *, LLVMValueRef);
     LLVMValueRef (*load)(HirselLlvmBuilder *, LLVMTypeRef, LLVMValueRef, unsigned, unsigned);
     LLVMValueRef (*store)(HirselLlvmBuilder *, LLVMValueRef, LLVMValueRef, unsigned, unsigned);
-    LLVMValueRef (*gep)(HirselLlvmBuilder *, LLVMTypeRef, LLVMValueRef, LLVMValueRef const *, size_t, uint8_t);
+    LLVMValueRef (*gep)(HirselLlvmBuilder *, LLVMTypeRef, LLVMValueRef, LLVMValueRef, uint8_t);
     LLVMValueRef (*extract)(HirselLlvmBuilder *, LLVMValueRef, unsigned);
     LLVMValueRef (*insert)(HirselLlvmBuilder *, LLVMValueRef, LLVMValueRef, unsigned);
     LLVMValueRef (*phi)(HirselLlvmBuilder *, LLVMTypeRef, LLVMValueRef const *, LLVMBasicBlockRef const *, size_t);

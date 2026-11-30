@@ -1557,7 +1557,7 @@ impl FunctionEmitter<'_> {
         self.emit(Operation::Gep {
             ty: t,
             base: p,
-            indices: &[(Type::I64, index.clone())],
+            index,
             inbounds,
         })
     }
