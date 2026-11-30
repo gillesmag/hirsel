@@ -68,6 +68,12 @@ CARGO_FETCH = ('import pathlib, subprocess, sys\n'
 BOOTSTRAP_BUILD_ERROR = re.compile(
     r'^error\[E\d{4}\]:|^error: linking with .* failed:|^SyntaxError:|'
     r'^LLVM tree (?:omits required paths:|entry is not a file:)', re.MULTILINE)
+# These revisions try to read the projection while bootstrapping the tools
+# that generate it. A fresh checkout cannot pass that bootstrap.
+PROJECTION_BOOTSTRAP_LOOP = re.compile(
+    r"^FileNotFoundError: .*'[^\n]+/\.buck2/config-projections\.json'$[\s\S]*?"
+    r"^ValueError: [^\n]+/tools/toolchain-dist/product\.hcfg: cannot read RE config projections ",
+    re.MULTILINE)
 # Buck2's CLI distinguishes a user/build error from infrastructure, timeout and interruption.
 BUCK_USER_ERROR = 3
 
@@ -585,7 +591,8 @@ def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize)
     try:
         command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
     except CommandError as error:
-        if not materialize and BOOTSTRAP_BUILD_ERROR.search(error.stderr):
+        if not materialize and (BOOTSTRAP_BUILD_ERROR.search(error.stderr)
+                                or PROJECTION_BOOTSTRAP_LOOP.search(error.stderr)):
             raise Refused('unbuildable', str(error)) from error
         raise
     if not config.read(checkout / '.buckconfig.local'):

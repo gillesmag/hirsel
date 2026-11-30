@@ -404,6 +404,30 @@ class CanaryLaw(CanaryFixture):
         self.assertIsNone(select_candidate(shas[-1], shas, self.store.state(), 'hourly'))
         self.assertEqual(select_candidate(SHA3, [*shas, SHA3], self.store.state(), 'hourly')['sha'], SHA3)
 
+    def test_projection_bootstrap_loop_releases_the_pinned_candidate(self):
+        git = FakeGit(self.root / 'main', history=[SHA2, SHA3])
+        c, _ = self.measuring(git)
+        c.prebuilder = lambda slot, sha, target, work, deadline: submit_inputs(
+            git.checkout, work, deadline, target, materialize=False)
+        self.store.pin(SHA2)
+        missing = (
+            f"FileNotFoundError: [Errno 2] No such file or directory: "
+            f"'{git.checkout}/.buck2/config-projections.json'\n"
+            f"ValueError: {git.checkout}/tools/toolchain-dist/product.hcfg: cannot read RE config "
+            f"projections in {git.checkout}/.buck2/config-projections.json. "
+            "Run `python3 tools/buck2/project_config.py`.\n"
+        )
+        for stderr, status in (("remote cache unavailable", "deferred"), (missing, "unbuildable")):
+            with self.subTest(status=status):
+                with patch("perf_canary_runner.subprocess.run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 1, "", stderr),
+                ]):
+                    build = c.prebuild(0, SHA2, TARGET)
+                self.assertEqual(build["status"], status, build["reason"])
+                selection = select_candidate(SHA3, [SHA2, SHA3], self.store.state(), "hourly")
+                self.assertEqual(selection["sha"], SHA2 if status == "deferred" else SHA3)
+
     def test_stale_readiness_age_alerts_coverage_on_scheduled_runs(self):
         for age, trigger, alerts in ((900, 'hourly', 0), (901, 'hourly', 1), (901, 'manual', 0)):
             with self.subTest(age=age, trigger=trigger):
