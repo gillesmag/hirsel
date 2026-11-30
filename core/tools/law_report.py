@@ -1,17 +1,19 @@
 """Phase records and final test results from a law board invocation."""
 
 from collections import Counter
+from heapq import nlargest
 import json
 
 
 # Earlier phases take precedence when the compiler and workers overlap. The
 # raw intervals retain concurrent work and the full duration of each phase.
 TIMING_ORDER = (
-    "store_hit", "store_miss", "store_error", "store_write", "pass_cache",
-    "codegen", "link", "compile_check", "discovery", "test_planning",
+    "pass_cache", "codegen", "link", "compile_check", "discovery", "test_planning",
     "request_setup", "test_preparation", "body", "worker_startup",
     "worker_preparation", "worker_cleanup", "worker_process", "reporting", "scheduler",
 )
+STORE_OUTCOMES = ("hit", "miss", "error", "write")
+SLOWEST_LOOKUPS = 32
 
 
 def read_test_report(path):
@@ -23,7 +25,7 @@ def read_test_report(path):
             if not line.endswith(b"\n"):
                 break
             row = json.loads(line)
-            if "phase" in row:
+            if row.get("phase") in TIMING_ORDER:
                 phases.append(row)
             elif "tests" in row:
                 report = row
@@ -52,6 +54,24 @@ def phase_wall(phases):
     return wall
 
 
+def store_by_phase(phases):
+    totals = {}
+    for row in phases:
+        if "store" not in row:
+            continue
+        store = row["store"]
+        phase = totals.setdefault(row["phase"], {
+            outcome: Counter() for outcome in STORE_OUTCOMES
+        } | {"slowest": []})
+        for outcome in STORE_OUTCOMES:
+            phase[outcome].update(store[outcome])
+        phase["slowest"] = nlargest(
+            SLOWEST_LOOKUPS, phase["slowest"] + store["slowest"],
+            key=lambda sample: (sample["elapsed_ns"], sample["start_ns"]),
+        )
+    return totals
+
+
 def render_timing(report, phases, wall_ns):
     durations = phase_wall(phases)
     counts = Counter(row["phase"] for row in phases)
@@ -60,8 +80,14 @@ def render_timing(report, phases, wall_ns):
     body_elapsed = sum(row["end_ns"] - row["start_ns"] for row in phases if row["phase"] == "body")
     worker_elapsed = sum(row.get("wall_ms") or 0 for row in report.get("tests", ()))
     print(f"  phases (exclusive wall): {', '.join(parts)}", flush=True)
+    store = {outcome: Counter() for outcome in STORE_OUTCOMES}
+    for totals in store_by_phase(phases).values():
+        for outcome in STORE_OUTCOMES:
+            store[outcome].update(totals[outcome])
+    work = ", ".join(f"{label}={store[outcome]['count']} "
+                     f"({store[outcome]['elapsed_ns'] / 1e9:.3f}s)"
+                     for outcome, label in zip(STORE_OUTCOMES, ("hits", "misses", "errors", "writes")))
     print(f"  measured {total / 1e9:.3f}s of {wall_ns / 1e9:.3f}s elapsed"
-          f" · store lookups {counts['store_hit']} hits, {counts['store_miss']} misses,"
-          f" {counts['store_error']} errors · completed bodies {body_elapsed / 1e9:.3f}s"
+          f" · store work: {work} · completed bodies {body_elapsed / 1e9:.3f}s"
           f" · test rows {worker_elapsed / 1000:.3f}s"
           f" · {counts['worker_startup'] - counts['body']} bodies without an end timestamp", flush=True)

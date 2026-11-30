@@ -514,7 +514,7 @@ impl Store {
         kind: &str,
         parts: [&[u8]; N],
     ) -> io::Result<()> {
-        let _timing = crate::meter::law_report::span("store_write");
+        let _timing = crate::meter::law_report::store_write();
         if let Some(records) = &self.records {
             return records.write(path, &parts);
         }

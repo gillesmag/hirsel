@@ -25,11 +25,21 @@ pub fn now() -> u64 {
 
 /// Write a complete line with one append so parallel native workers do not
 /// interleave their records. Completed records need no process-exit flush.
-pub fn phase(mut output: &File, phase: &'static str, start_ns: u64, end_ns: u64) -> io::Result<()> {
+pub fn phase(
+    mut output: &File,
+    phase: &'static str,
+    start_ns: u64,
+    end_ns: u64,
+    store: Option<&str>,
+) -> io::Result<()> {
     let pid = std::process::id();
-    let line = format!(
-        "{{\"phase\":{phase:?},\"start_ns\":{start_ns},\"end_ns\":{end_ns},\"pid\":{pid}}}\n"
-    );
+    let mut line =
+        format!("{{\"phase\":{phase:?},\"start_ns\":{start_ns},\"end_ns\":{end_ns},\"pid\":{pid}");
+    if let Some(store) = store {
+        line.push_str(",\"store\":");
+        line.push_str(store);
+    }
+    line.push_str("}\n");
     loop {
         match output.write(line.as_bytes()) {
             Ok(written) if written == line.len() => return Ok(()),

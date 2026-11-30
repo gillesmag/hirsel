@@ -167,6 +167,22 @@ from the v2 store. The bisect job receives the two attempt IDs and one row,
 checks the runtime identity, then delegates the existing matched first-parent
 screen to perf-class Boat admission.
 
+### Law timing evidence
+
+`tests.jsonl` and `repeat.jsonl` each describe one package invocation. A phase
+record has `phase`, `pid`, `start_ns`, and `end_ns` on the host monotonic clock.
+The runner appends the record when the phase completes. Readers use complete
+lines even when the process exits before the final object containing `tests`.
+
+A phase that performed compiler Store operations has a `store` object. Its
+`hit`, `miss`, `error`, and `write` entries each have a `count` and the sum
+`elapsed_ns` for that outcome. Operations belong to the innermost active phase
+on their thread. `slowest` holds up to 32 reads in descending duration order,
+each with `outcome`, `start_ns`, and `elapsed_ns`. An omitted `store` means zero
+operations. `core/tools/law_report.py` folds repeated instances of the same
+phase by adding the totals and keeping the 32 longest reads across them.
+Exclusive wall time still comes from the union of the phase intervals.
+
 ## Retention
 
 `Store.prune(rows_days=30, evidence_days=7, evidence_root=None, now=None)`

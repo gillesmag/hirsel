@@ -36,7 +36,7 @@ impl Store {
     /// blob; returns the published file, open for reading, which holds
     /// exactly those bytes whatever later replaces or evicts the name.
     pub(crate) fn write_blob(&self, bare: Bare, bytes: &[u8]) -> io::Result<File> {
-        let _timing = crate::meter::law_report::span("store_write");
+        let _timing = crate::meter::law_report::store_write();
         let file = self.publish_to(|file| {
             write_bounded(file, &[bytes])?;
             Ok((self.blob_path(bare.address), file.try_clone()?))

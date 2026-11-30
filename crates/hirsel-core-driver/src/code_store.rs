@@ -290,7 +290,7 @@ impl CodeStore {
     /// Write a cache store's pending objects as one pack. A durable store's
     /// objects are written by `put`.
     pub(crate) fn commit(&self) -> io::Result<()> {
-        let _timing = crate::meter::law_report::span("store_write");
+        let _timing = crate::meter::law_report::store_write();
         self.packs.lock().unwrap().commit()
     }
 

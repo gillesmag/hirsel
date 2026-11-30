@@ -125,11 +125,20 @@ class BoardHistoryTest(unittest.TestCase):
             def package_result(w, code):
                 result = w.out / "laws/archive"
                 result.mkdir()
-                (result / "tests.jsonl").write_bytes(wire.canonical({"tests": [
+                phase = {"phase": "compile_check", "pid": 1, "start_ns": 10, "end_ns": 100,
+                         "store": {
+                             "hit": {"count": 1, "elapsed_ns": 5},
+                             "miss": {"count": 0, "elapsed_ns": 0},
+                             "error": {"count": 0, "elapsed_ns": 0},
+                             "write": {"count": 0, "elapsed_ns": 0},
+                             "slowest": [{"outcome": "hit", "start_ns": 20, "elapsed_ns": 5}],
+                         }}
+                report = {"tests": [
                     {"definition": "archive@1/archive/read", "passed": True, "timed_out": False},
                     *([{"definition": "archive@1/archive/replay", "passed": False,
                         "timed_out": True}] if code else []),
-                ]}) + b"\n")
+                ]}
+                (result / "tests.jsonl").write_bytes(b"\n".join(map(wire.canonical, (phase, report))) + b"\n")
                 return code
 
             with patch.dict(os.environ, {"HIRSEL_PERF_EMIT": ""}):

@@ -61,7 +61,7 @@ impl Body {
 
 impl Worker {
     fn phase(&self, phase: &'static str, start_ns: u64, end_ns: u64) {
-        if let Err(error) = law_report::phase(&self.output, phase, start_ns, end_ns) {
+        if let Err(error) = law_report::phase(&self.output, phase, start_ns, end_ns, None) {
             eprintln!("hirsel: write law worker report: {error}");
         }
     }
