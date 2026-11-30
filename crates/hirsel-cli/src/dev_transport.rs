@@ -1,8 +1,7 @@
+use crate::call::random;
 use crate::call::websocket::{
     MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, UPGRADE_HEAD_LIMIT, upgrade_head_end,
 };
-use crate::call::{random, sha1};
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
@@ -13,7 +12,6 @@ use std::{
 
 use super::{Error, STOP};
 
-const PROTOCOL: &str = "hirsel.8";
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
 struct Reader {
@@ -26,16 +24,16 @@ pub(super) enum Incoming {
     Close(Vec<u8>),
 }
 
-fn accept_key(key: &str) -> String {
-    BASE64.encode(&sha1(
-        format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
-    ))
-}
-
-fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    head.split("\r\n").skip(1).find_map(|line| {
-        let (part, value) = line.split_once(':')?;
-        part.eq_ignore_ascii_case(name).then(|| value.trim())
+fn is_websocket(head: &[u8]) -> bool {
+    head.split(|&byte| byte == b'\n').skip(1).any(|line| {
+        line.iter()
+            .position(|&byte| byte == b':')
+            .is_some_and(|at| {
+                line[..at].eq_ignore_ascii_case(b"Upgrade")
+                    && line[at + 1..]
+                        .trim_ascii()
+                        .eq_ignore_ascii_case(b"websocket")
+            })
     })
 }
 
@@ -60,10 +58,10 @@ impl Reader {
         Ok(())
     }
 
-    fn head(&mut self) -> Result<String, Error> {
+    fn head(&mut self) -> Result<Vec<u8>, Error> {
         loop {
             if let Some(end) = upgrade_head_end(&self.buffered) {
-                return Ok(String::from_utf8(self.buffered.drain(..end).collect())?);
+                return Ok(self.buffered.drain(..end).collect());
             }
             if self.buffered.len() >= UPGRADE_HEAD_LIMIT {
                 return Err(
@@ -197,6 +195,52 @@ pub(super) struct Socket {
     reader: Option<JoinHandle<()>>,
 }
 
+pub(super) struct Request {
+    reader: Reader,
+    head: Vec<u8>,
+}
+
+impl Request {
+    pub(super) fn read(stream: TcpStream) -> Result<Self, Error> {
+        let mut reader = Reader::new(stream)?;
+        let head = reader.head()?;
+        Ok(Self { reader, head })
+    }
+
+    pub(super) fn forward(self, backend: SocketAddr) -> Result<Option<Upgrade>, Error> {
+        let Self { mut reader, head } = self;
+        if !is_websocket(&head) {
+            relay_http(reader, backend, String::from_utf8(head)?)?;
+            return Ok(None);
+        }
+        let (mut upstream, response) = upstream_upgrade(backend, &head)?;
+        reader.stream.write_all(&response)?;
+        if !response.starts_with(b"HTTP/1.1 101 ") {
+            reader.stream.write_all(&upstream.buffered)?;
+            io::copy(&mut upstream.stream, &mut reader.stream)?;
+            return Ok(None);
+        }
+        Ok(Some(Upgrade {
+            client: Socket::new(reader, false)?,
+            upstream: Socket::new(upstream, true)?,
+            request: head,
+        }))
+    }
+}
+
+pub(super) struct Upgrade {
+    pub(super) client: Socket,
+    pub(super) upstream: Socket,
+    pub(super) request: Vec<u8>,
+}
+
+fn upstream_upgrade(backend: SocketAddr, request: &[u8]) -> Result<(Reader, Vec<u8>), Error> {
+    let mut upstream = Reader::new(TcpStream::connect_timeout(&backend, HANDSHAKE)?)?;
+    upstream.stream.write_all(request)?;
+    let response = upstream.head()?;
+    Ok((upstream, response))
+}
+
 impl Socket {
     fn new(mut reader: Reader, mask: bool) -> Result<Self, Error> {
         hirsel_host_tools::socket_option(reader.stream.set_read_timeout(None))?;
@@ -224,63 +268,10 @@ impl Socket {
         })
     }
 
-    pub(super) fn accept(
-        stream: TcpStream,
-        backend: SocketAddr,
-    ) -> Result<Option<(Self, String)>, Error> {
-        let mut reader = Reader::new(stream)?;
-        let request = reader.head()?;
-        if !header(&request, "Upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
-        {
-            relay_http(reader, backend, request)?;
-            return Ok(None);
-        }
-        let path = request
-            .lines()
-            .next()
-            .and_then(|line| line.strip_prefix("GET "))
-            .and_then(|line| line.strip_suffix(" HTTP/1.1"))
-            .filter(|path| path.starts_with('/') && !path.contains(char::is_whitespace))
-            .ok_or("malformed WebSocket request")?;
-        let host = header(&request, "Host").ok_or("missing Host")?;
-        if let Some(origin) = header(&request, "Origin")
-            && origin.strip_prefix("http://") != Some(host)
-        {
-            return Err("WebSocket Origin must match the development server".into());
-        }
-        if !header(&request, "Sec-WebSocket-Protocol")
-            .is_some_and(|value| value.split(',').any(|part| part.trim() == PROTOCOL))
-            || header(&request, "Sec-WebSocket-Version") != Some("13")
-            || !header(&request, "Connection").is_some_and(|value| {
-                value
-                    .split(',')
-                    .any(|part| part.trim().eq_ignore_ascii_case("upgrade"))
-            })
-        {
-            return Err("expected a hirsel.8 WebSocket upgrade".into());
-        }
-        let key = header(&request, "Sec-WebSocket-Key").ok_or("missing WebSocket key")?;
-        write!(
-            reader.stream,
-            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n",
-            accept_key(key)
-        )?;
-        Ok(Some((Self::new(reader, false)?, path.to_owned())))
-    }
-
-    pub(super) fn open(backend: SocketAddr, path: &str) -> Result<Self, Error> {
-        let mut reader = Reader::new(TcpStream::connect_timeout(&backend, HANDSHAKE)?)?;
-        let key = BASE64.encode(&random::<16>()?);
-        write!(
-            reader.stream,
-            "GET {path} HTTP/1.1\r\nHost: {backend}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n"
-        )?;
-        let response = reader.head()?;
-        if !response.starts_with("HTTP/1.1 101 ")
-            || header(&response, "Sec-WebSocket-Accept") != Some(accept_key(&key).as_str())
-            || header(&response, "Sec-WebSocket-Protocol") != Some(PROTOCOL)
-        {
-            return Err("the place refused the hirsel.8 WebSocket upgrade".into());
+    pub(super) fn open(backend: SocketAddr, request: &[u8]) -> Result<Self, Error> {
+        let (reader, response) = upstream_upgrade(backend, request)?;
+        if !response.starts_with(b"HTTP/1.1 101 ") {
+            return Err("the place refused the WebSocket upgrade".into());
         }
         Self::new(reader, true)
     }

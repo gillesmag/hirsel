@@ -11,7 +11,7 @@ use std::{
 
 use super::{
     Error, STOP,
-    transport::{Incoming, Socket},
+    transport::{Incoming, Request, Socket, Upgrade},
 };
 
 pub(super) struct Release {
@@ -247,12 +247,18 @@ pub(super) fn serve(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
-    let Some((client, path)) = Socket::accept(stream, backend)? else {
+    let incoming = Request::read(stream)?;
+    let mut observed = current.lock().unwrap().clone();
+    let Some(Upgrade {
+        client,
+        upstream,
+        request,
+    }) = incoming.forward(backend)?
+    else {
         return Ok(());
     };
     let mut session = Session::default();
-    let mut observed = None;
-    let mut upstream: Option<Socket> = None;
+    let mut upstream = Some(upstream);
     while !STOP.load(std::sync::atomic::Ordering::Relaxed) {
         let release = current.lock().unwrap().clone();
         // A restarted image has the same digest and a new serving process.
@@ -261,7 +267,7 @@ pub(super) fn serve(
             session.interrupted(&codec, &client)?;
             observed = release;
             if let Some(release) = &observed {
-                let installed = Socket::open(backend, &path)?;
+                let installed = Socket::open(backend, &request)?;
                 session.rejoin(&codec, &installed, &client, release)?;
                 upstream = Some(installed);
             }

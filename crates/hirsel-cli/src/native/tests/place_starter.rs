@@ -1,5 +1,10 @@
 use super::{Dev, File, PackageLaw, Path, fs};
-use std::{process::Command, time::Instant};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpStream,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 fn checked(command: &mut Command) {
     eprintln!("{command:?} started");
@@ -51,6 +56,26 @@ fn installed(law: &PackageLaw) -> std::path::PathBuf {
         .unwrap();
     }
     prefix.join("hirsel")
+}
+
+fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
+    let mut client = TcpStream::connect(address).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        client,
+        "GET /hirsel HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
+    )
+    .unwrap();
+    let mut client = BufReader::new(client);
+    let mut response = String::new();
+    loop {
+        let start = response.len();
+        if client.read_line(&mut response).unwrap() == 0 || &response[start..] == "\r\n" {
+            return response;
+        }
+    }
 }
 
 #[test]
@@ -124,6 +149,8 @@ fn generated_place_serves_authenticated_rows() {
                 "--",
                 "--origin",
                 "http://127.0.0.1",
+                "--origin",
+                "http://127.0.0.1:8080",
             ])
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap())
@@ -144,6 +171,19 @@ fn generated_place_serves_authenticated_rows() {
         .lines()
         .find_map(|line| line.strip_prefix(prefix))
         .unwrap();
+    let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n";
+    assert_eq!(
+        websocket_upgrade(address, "127.0.0.1:8097", "http://127.0.0.1:8080"),
+        switching
+    );
+    assert_eq!(
+        websocket_upgrade(address, "127.0.0.1:8097", "http://foreign.invalid"),
+        "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    assert_eq!(
+        websocket_upgrade(address, "127.0.0.1", "http://127.0.0.1"),
+        switching
+    );
     let link_prefix = "hirsel dev link listening on ";
     let link = output
         .lines()

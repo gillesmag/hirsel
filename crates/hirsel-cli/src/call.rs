@@ -12,8 +12,8 @@ use serde_json::{Map, Number, Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+pub(crate) use websocket::random;
 use websocket::{Session, Url};
-pub(crate) use websocket::{random, sha1};
 
 type Error = Box<dyn std::error::Error>;
 
