@@ -147,6 +147,10 @@ pub enum RtOp {
     LaunchTarget {
         view: TypeId,
     },
+    /// The fixed Runner serving fields, borrowed from the active Execution.
+    ServingFields {
+        view: TypeId,
+    },
     /// Write a Bytes carrier through the private describe transport.
     DescribeEmit,
     /// Owner flow operation with pointers to its fixed operand and result words.
@@ -159,10 +163,65 @@ pub enum RtOp {
     Xxh3Short,
     /// Accumulate complete XXH3 stripes in eight words with the given secret.
     Xxh3Stripes,
-    /// Take the socket or read the scratch grant designated by the place host.
-    LaunchHandle,
+    /// Take the lifecycle control stream designated by the Place host.
+    LifecycleSession,
+    /// Take the scoped export and backup directory from this Place's startup.
+    StartupScratch,
     /// Take this Place's connected Front stream once.
     FrontSession,
+    InstalledBindings {
+        output: TypeId,
+    },
+    RunnerCompute {
+        output: TypeId,
+        input: TypeId,
+    },
+    RunnerGranted {
+        output: TypeId,
+        input: TypeId,
+    },
+    RunnerTransactLocal {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+    RunnerTransactServe {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+    RunnerTransactResume {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+    RunnerTransactTrigger {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+    RunnerTransactAttempt {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+    RunnerQuery {
+        output: TypeId,
+        declarations: TypeId,
+        input: TypeId,
+    },
+    RunnerFencedAttempt {
+        output: TypeId,
+        draft: TypeId,
+        indexes: TypeId,
+        input: TypeId,
+    },
+
     /// Extend a finalized Castagnoli CRC over a readable byte range.
     Crc32c,
     /// Extend a finalized NVME CRC over a readable byte range.
@@ -284,6 +343,84 @@ pub enum RtOp {
 }
 
 impl RtOp {
+    pub fn binding_operation(self) -> Option<hirsel_core_ids::binding::BindingOperation> {
+        use hirsel_core_ids::binding::BindingOperation;
+        Some(match self {
+            RtOp::RunnerCompute { .. } => BindingOperation::Compute,
+            RtOp::RunnerGranted { .. } => BindingOperation::Granted,
+            RtOp::RunnerTransactLocal { .. } => BindingOperation::TransactLocal,
+            RtOp::RunnerTransactServe { .. } => BindingOperation::TransactServe,
+            RtOp::RunnerTransactResume { .. } => BindingOperation::TransactResume,
+            RtOp::RunnerTransactTrigger { .. } => BindingOperation::TransactTrigger,
+            RtOp::RunnerTransactAttempt { .. } => BindingOperation::TransactAttempt,
+            RtOp::RunnerQuery { .. } => BindingOperation::Query,
+            RtOp::RunnerFencedAttempt { .. } => BindingOperation::FencedAttempt,
+            _ => return None,
+        })
+    }
+
+    pub fn map_binding_types(&mut self, mut map: impl FnMut(TypeId) -> TypeId) -> bool {
+        match self {
+            RtOp::InstalledBindings { output } => *output = map(*output),
+            RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
+                *output = map(*output);
+                *input = map(*input);
+            }
+            RtOp::RunnerQuery {
+                output,
+                declarations,
+                input,
+            } => {
+                *output = map(*output);
+                *declarations = map(*declarations);
+                *input = map(*input);
+            }
+            RtOp::RunnerTransactLocal {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactServe {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactResume {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactTrigger {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerFencedAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            } => {
+                *output = map(*output);
+                *draft = map(*draft);
+                *indexes = map(*indexes);
+                *input = map(*input);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The signature row a call of this operation names. A `take` input is `&take T`
     /// and stays the caller's when the operation refuses before its commit point; an
     /// output the operation writes is `&mut T`.
@@ -362,6 +499,10 @@ impl RtOp {
         let take = |ty| Param::Address {
             place: PlaceTy::Declared(ty),
             loan: Loan::Take,
+        };
+        let view = |ty| Param::Address {
+            place: PlaceTy::Declared(ty),
+            loan: Loan::View,
         };
         let out = |ty| Param::Address {
             place: PlaceTy::Declared(ty),
@@ -478,10 +619,79 @@ impl RtOp {
             RtOp::CauseNext | RtOp::CauseValue => (vec![V(p)], vec![p]),
             RtOp::ArgsLen => (vec![V(u64_)], vec![u64_]),
             RtOp::ArgsGet => (vec![V(u64_), V(u64_)], vec![p]),
+            RtOp::InstalledBindings { output } => (vec![out(output), V(u64_)], vec![]),
+            RtOp::RunnerQuery {
+                output,
+                declarations,
+                input,
+            } => (
+                vec![
+                    out(output),
+                    V(u64_),
+                    V(u64_),
+                    view(declarations),
+                    view(input),
+                ],
+                vec![],
+            ),
+            RtOp::RunnerCompute { output, input } => {
+                (vec![out(output), V(u64_), V(u64_), view(input)], vec![])
+            }
+            RtOp::RunnerGranted { output, input } => {
+                (vec![out(output), V(u64_), V(u64_), take(input)], vec![])
+            }
+            RtOp::RunnerTransactLocal {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactServe {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactResume {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactTrigger {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerFencedAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            } => (
+                vec![
+                    out(output),
+                    V(u64_),
+                    V(u64_),
+                    out(draft),
+                    view(indexes),
+                    view(input),
+                ],
+                vec![],
+            ),
             RtOp::ByteGrant { .. } => (vec![], vec![u64_, u64_]),
-            RtOp::FrontSession => (vec![], vec![u64_]),
+            RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
+                (vec![], vec![u64_])
+            }
             RtOp::LaunchWord => (vec![V(u64_), V(u64_)], vec![u64_]),
-            RtOp::LaunchHandle | RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
+            RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_)], vec![p]),
             RtOp::Transfer { x, .. } => (vec![take(x), V(p), V(u8_)], vec![bool_]),
             RtOp::Returnable(wait) => {
@@ -490,7 +700,7 @@ impl RtOp {
                 params.extend(row.params);
                 (params, row.results)
             }
-            RtOp::LaunchTarget { view } => (vec![out(view)], vec![]),
+            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => (vec![out(view)], vec![]),
             RtOp::DescribeEmit => (vec![V(p)], vec![bool_]),
             RtOp::Flow(_) => (vec![V(p), V(p), V(p)], vec![]),
             RtOp::StepEnter => (vec![V(u64_)], vec![bool_]),
@@ -545,6 +755,51 @@ impl RtOp {
                 bytes,
                 output,
             } => vec![witness, bytes, output],
+            RtOp::InstalledBindings { output } => vec![output],
+            RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
+                vec![output, input]
+            }
+            RtOp::RunnerQuery {
+                output,
+                declarations,
+                input,
+            } => vec![output, declarations, input],
+            RtOp::RunnerTransactLocal {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactServe {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactResume {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactTrigger {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerTransactAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            }
+            | RtOp::RunnerFencedAttempt {
+                output,
+                draft,
+                indexes,
+                input,
+            } => vec![output, draft, indexes, input],
             RtOp::Returnable(wait) => wait.row().types(),
             RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } | RtOp::Transfer { x, r } => vec![x, r],
             RtOp::Join { r } => vec![r],
@@ -568,7 +823,7 @@ impl RtOp {
             | RtOp::SharedNew { item }
             | RtOp::SharedRelease { item } => vec![item],
             RtOp::ByteCapacity { carrier } => vec![carrier],
-            RtOp::LaunchTarget { view } => vec![view],
+            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => vec![view],
             RtOp::Cancel
             | RtOp::CheckCancel
             | RtOp::ChannelSender
@@ -620,7 +875,8 @@ impl RtOp {
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::FrontSession
-            | RtOp::LaunchHandle
+            | RtOp::LifecycleSession
+            | RtOp::StartupScratch
             | RtOp::SecretShare
             | RtOp::DescribeEmit
             | RtOp::Flow(_)
@@ -655,28 +911,31 @@ impl RtOp {
     /// Whether a call of this row can fail, and so returns the failure status
     /// (crate docs, "Native ABI").
     pub fn fails(self) -> bool {
-        matches!(
-            self,
-            RtOp::Join { .. }
-                | RtOp::Spawn { .. }
-                | RtOp::CheckCancel
-                | RtOp::DataDecode { .. }
-                | RtOp::Argon2id
-                | RtOp::WorkSteps
-                | RtOp::ChannelNew { .. }
-                | RtOp::Send { .. }
-                | RtOp::Receive { .. }
-                | RtOp::ReceiveRec { .. }
-                | RtOp::ReceiveUntil { .. }
-                | RtOp::ConnNew { .. }
-                | RtOp::ConnSend { .. }
-                | RtOp::ConnTrySend { .. }
-                | RtOp::ConnReceive { .. }
-                | RtOp::ConnReceiveUntil { .. }
-                | RtOp::SpawnUnit { .. }
-                | RtOp::IsolateCatch
-                | RtOp::Flow(_)
-        ) || matches!(self, RtOp::Host(_) | RtOp::Returnable(_))
+        self.binding_operation().is_some()
+            || matches!(
+                self,
+                RtOp::Join { .. }
+                    | RtOp::Spawn { .. }
+                    | RtOp::CheckCancel
+                    | RtOp::InstalledBindings { .. }
+                    | RtOp::DataDecode { .. }
+                    | RtOp::Argon2id
+                    | RtOp::WorkSteps
+                    | RtOp::ChannelNew { .. }
+                    | RtOp::Send { .. }
+                    | RtOp::Receive { .. }
+                    | RtOp::ReceiveRec { .. }
+                    | RtOp::ReceiveUntil { .. }
+                    | RtOp::ConnNew { .. }
+                    | RtOp::ConnSend { .. }
+                    | RtOp::ConnTrySend { .. }
+                    | RtOp::ConnReceive { .. }
+                    | RtOp::ConnReceiveUntil { .. }
+                    | RtOp::SpawnUnit { .. }
+                    | RtOp::IsolateCatch
+                    | RtOp::Flow(_)
+            )
+            || matches!(self, RtOp::Host(_) | RtOp::Returnable(_))
     }
 }
 

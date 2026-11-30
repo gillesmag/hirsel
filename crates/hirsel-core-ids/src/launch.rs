@@ -35,20 +35,6 @@ pub fn check_describe_version(found: u32) -> Result<(), UnsupportedDescribeVersi
     }
 }
 
-/// A Runner launch word independent of the metadata of a particular launch.
-/// Version zero queries the writer's version. A successful check returns zero.
-pub fn describe_version_word(field: u64, index: u64) -> Option<u64> {
-    const DESCRIBE_VERSION_FIELD: u64 = 29;
-    if field != DESCRIBE_VERSION_FIELD {
-        return None;
-    }
-    Some(
-        check_describe_version(index as u32)
-            .err()
-            .map_or(0, |error| u64::from(error.1)),
-    )
-}
-
 /// The byte limit of the opaque move envelope on an install or serving launch.
 pub const MAX_MOVE_ENVELOPE: usize = 4096;
 /// Private platform transport for the launcher PID, image descriptor and SHA-256.
@@ -250,6 +236,7 @@ pub struct Metadata {
     revision: Option<[u8; 32]>,
     describe: bool,
     wake: bool,
+    serving_generation: u64,
     idle_ms: u64,
     store_id: Option<(u64, u64)>,
     preview: Option<Vec<u8>>,
@@ -295,6 +282,7 @@ impl Metadata {
             revision: None,
             describe,
             wake: false,
+            serving_generation: 1,
             idle_ms: 0,
             store_id: None,
             preview: None,
@@ -400,6 +388,16 @@ impl Metadata {
         self
     }
 
+    /// The Front generation on the private stream for this serving execution.
+    pub fn serving_generation(&self) -> u64 {
+        self.serving_generation
+    }
+
+    pub fn with_serving_generation(mut self, generation: u64) -> Self {
+        self.serving_generation = generation;
+        self
+    }
+
     pub fn with_store_id(mut self, store_id: Option<(u64, u64)>) -> Self {
         self.store_id = store_id;
         self
@@ -443,6 +441,39 @@ impl Metadata {
     pub fn with_move_envelope(mut self, envelope: Vec<u8>) -> Self {
         self.move_envelope = envelope;
         self
+    }
+
+    /// Encode the fixed ServingFields value Runner reads when its factory starts.
+    /// No environment or descriptor names enter the value.
+    pub fn serving_fields(&self) -> Vec<u8> {
+        fn bytes(out: &mut Vec<u8>, data: &[u8]) {
+            out.extend_from_slice(
+                &u32::try_from(data.len())
+                    .expect("launch field fits the value codec")
+                    .to_le_bytes(),
+            );
+            out.extend_from_slice(data);
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.n_place.to_le_bytes());
+        out.push(u8::from(self.n_place_explicit));
+        bytes(
+            &mut out,
+            self.revision.as_ref().map_or(&[], |r| r.as_slice()),
+        );
+        bytes(&mut out, self.digest());
+        bytes(&mut out, self.target.as_bytes());
+        out.push(u8::from(self.wake));
+        out.extend_from_slice(&self.idle_ms.to_le_bytes());
+        out.extend_from_slice(&u32::from(self.store_id.is_some()).to_le_bytes());
+        if let Some((hi, lo)) = self.store_id {
+            out.extend_from_slice(&hi.to_le_bytes());
+            out.extend_from_slice(&lo.to_le_bytes());
+        }
+        out.extend_from_slice(&self.witness.unwrap_or(0).to_le_bytes());
+        bytes(&mut out, &self.move_envelope);
+        out.extend_from_slice(&self.serving_generation.to_le_bytes());
+        out
     }
 
     pub fn word(&self, field: u64, index: u64) -> u64 {

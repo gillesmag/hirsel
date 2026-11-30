@@ -51,7 +51,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
     }
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(candidate_schema),
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let configured: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(
+        let configured: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage, place: code.describe(place),
             n_place: 1048576u64, on_migrate: None, schema: code.describe(candidate_schema),

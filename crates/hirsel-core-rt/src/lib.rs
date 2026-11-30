@@ -33,6 +33,7 @@ mod env;
 mod exec;
 #[path = "host/exec_runtime.rs"]
 mod exec_runtime;
+pub mod runner_bindings;
 #[cfg(test)]
 mod fiber {
     mod stop_tests {

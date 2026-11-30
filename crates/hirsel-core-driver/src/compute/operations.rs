@@ -112,10 +112,22 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ByteGrant { .. }
         | RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
+        | RtOp::InstalledBindings { .. }
+        | RtOp::RunnerCompute { .. }
+        | RtOp::RunnerGranted { .. }
+        | RtOp::RunnerTransactLocal { .. }
+        | RtOp::RunnerTransactServe { .. }
+        | RtOp::RunnerTransactResume { .. }
+        | RtOp::RunnerTransactTrigger { .. }
+        | RtOp::RunnerTransactAttempt { .. }
+        | RtOp::RunnerQuery { .. }
+        | RtOp::RunnerFencedAttempt { .. }
+        | RtOp::ServingFields { .. }
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession
-        | RtOp::LaunchHandle
+        | RtOp::LifecycleSession
+        | RtOp::StartupScratch
         | RtOp::Ed25519Verify
         | RtOp::P256Verify
         | RtOp::P256VerifyDer

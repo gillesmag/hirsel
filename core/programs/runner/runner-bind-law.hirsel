@@ -133,14 +133,14 @@ fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
             take bind_mint))
     }
     let (entries, _) = probe_entries()
-    runner.PlaceConfig(backing: runner.memory_backing(), sizes: store.default_settings(),
-        selection: Current(0u64), place: code.describe(probe_place), n_place: N_PLACE,
-        on_migrate: None, schema: code.describe(ping_schema), session: session, max_sessions: 2u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
-        0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
-        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(take binding), grants: Some(take grants),
-        triggers: Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
-        subject: list.new()))), idle: None)
+    runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
+        sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
+        probe_place), n_place: N_PLACE, on_migrate: None, schema: code.describe(ping_schema),
+        session: session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(
+        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
+        random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+        take binding), grants: Some(take grants), triggers: Some(runner.TriggerConfig(
+        entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None)
 }
 
 fn quiet(reports: Receiver[u64]) -> bool {
@@ -536,7 +536,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop)
-    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch] = runner.PlaceConfig(
+    let config: runner.PlaceConfig[BindLatch, Hd, BindLatch] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(dir), sizes: clone(base.sizes), selection: Current(0u64),
         place: code.describe(denying_place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: clone(base.session), max_sessions: 3u64,

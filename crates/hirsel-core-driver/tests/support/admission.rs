@@ -228,6 +228,15 @@ impl Fixture {
             "core v1\nsig g0 = {params} -> ()\ninst n0 = app@1/main/{name} [] []\n             fn f0 = n0 g0 {{\nb0{block_params}:\n{code}\n}}\n{externs}"
         ))
         .unwrap();
+        self.module_body(name, module, entry_parameters)
+    }
+
+    pub fn module_body(
+        &mut self,
+        name: &str,
+        module: hirsel_core_ir::Module,
+        entry_parameters: Vec<EntryParameter>,
+    ) -> BodyRef {
         let sources = hirsel_core_ir::source::SourceMap::default();
         let (body, mut annex) = normal::encode_with_annex(&module, FuncId(0), &sources.positions());
         if identity(name) == self.recipe.exports[0].identity {

@@ -106,7 +106,7 @@ fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Err
         take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(a) ?=> Usage
         // The drills call one session at a time; a few sessions cover them.
-        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(
+        let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(directory), sizes: store.default_settings(),
             selection: take selected, place: code.describe(place), n_place: 1048576,
             on_migrate: None, schema: binding, session: runner.wire_defaults(65536,

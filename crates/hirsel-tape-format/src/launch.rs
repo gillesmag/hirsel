@@ -15,6 +15,9 @@ pub fn write_launch(out: &mut Vec<u8>, launch: &Metadata, managed: bool, build: 
             | (u8::from(launch.n_place_explicit()) << 3)
             | (u8::from(launch.witness().is_some()) << 4),
     );
+    if managed {
+        out.extend_from_slice(&launch.serving_generation().to_le_bytes());
+    }
     if launch.is_wake() {
         out.extend_from_slice(&launch.idle_ms().to_le_bytes());
     }
@@ -44,6 +47,9 @@ pub fn read_launch(arg: &[u8], revision: [u8; 32]) -> Result<(Metadata, bool, [u
     }
     let mut launch = Metadata::embedded(digest, target, n_place, flags & 1 != 0)
         .with_launch_identity(Some(revision), flags & 8 != 0);
+    if flags & 2 != 0 {
+        launch = launch.with_serving_generation(u64::from_le_bytes(c.fixed()?));
+    }
     if flags & 4 != 0 {
         launch = launch.with_wake(u64::from_le_bytes(c.fixed()?));
     }

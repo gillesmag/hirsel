@@ -5,10 +5,74 @@ impl Function<'_, '_, '_> {
     pub(super) fn pack_code_op(
         &mut self,
         op: RtOp,
+        call: &CallSite,
+        inputs: usize,
         args: &[Value],
         outputs: &mut [Value],
     ) -> Result<usize> {
         Ok(match op {
+            RtOp::LaunchTarget { .. } | RtOp::ServingFields { .. } => {
+                let symbol = if matches!(op, RtOp::ServingFields { .. }) {
+                    hirsel_core_serving_fields
+                } else {
+                    hirsel_core_launch_target
+                };
+                self.c_call(symbol, &[P, P], &[], &[self.context, args[0]])?;
+                0
+            }
+            RtOp::InstalledBindings { output } => {
+                let hash = self.input.closure(output).hash.0;
+                let mut operands = vec![self.context, args[0], args[1]];
+                operands.extend(
+                    hash.as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|bytes| self.b.ins().iconst(types::I64, i64::from_le_bytes(*bytes))),
+                );
+                let status = self.c_call(
+                    hirsel_core_installed_bindings,
+                    &[P, P, U, U, U, U, U],
+                    &[K],
+                    &operands,
+                )?[0];
+                self.call_failure(status, call.fail)?;
+                0
+            }
+            RtOp::RunnerCompute { .. }
+            | RtOp::RunnerGranted { .. }
+            | RtOp::RunnerQuery { .. }
+            | RtOp::RunnerTransactLocal { .. }
+            | RtOp::RunnerTransactServe { .. }
+            | RtOp::RunnerTransactResume { .. }
+            | RtOp::RunnerTransactTrigger { .. }
+            | RtOp::RunnerTransactAttempt { .. }
+            | RtOp::RunnerFencedAttempt { .. } => {
+                let operation = op.binding_operation().unwrap();
+                let abi = [P, P, U, U, P, P, P];
+                let arguments = [
+                    self.context,
+                    args[0],
+                    args[1],
+                    args[2],
+                    args[3],
+                    args[4],
+                    args[5],
+                ];
+                let n = inputs + 1;
+                let status = self.c_call(operation.symbol(), &abi[..n], &[K], &arguments[..n])?[0];
+                self.call_failure(status, call.fail)?;
+                0
+            }
+            RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
+                let symbol = match op {
+                    RtOp::FrontSession => hirsel_core_front_session,
+                    RtOp::LifecycleSession => hirsel_core_lifecycle_session,
+                    RtOp::StartupScratch => hirsel_core_startup_scratch,
+                    _ => unreachable!(),
+                };
+                outputs[0] = self.c_call(symbol, &[P], &[U], &[self.context])?[0];
+                1
+            }
             RtOp::CodeBind => {
                 outputs[0] = self.c_call(hirsel_core_code_bind, &[P], &[P], &[args[0]])?[0];
                 1

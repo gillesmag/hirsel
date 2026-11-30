@@ -1,8 +1,11 @@
 use super::*;
 
 impl Substitution<'_> {
-    pub(super) fn runtime(&mut self, op: hirsel_core_ir::RtOp) -> hirsel_core_ir::RtOp {
+    pub(super) fn runtime(&mut self, mut op: hirsel_core_ir::RtOp) -> hirsel_core_ir::RtOp {
         use hirsel_core_ir::RtOp;
+        if op.map_binding_types(|ty| self.ty(ty)) {
+            return op;
+        }
         match op {
             RtOp::Spawn { x, r } => RtOp::Spawn {
                 x: self.ty(x),
@@ -60,6 +63,9 @@ impl Substitution<'_> {
             },
             RtOp::SharedRelease { item } => RtOp::SharedRelease {
                 item: self.ty(item),
+            },
+            RtOp::ServingFields { view } => RtOp::ServingFields {
+                view: self.ty(view),
             },
             RtOp::LaunchTarget { view } => RtOp::LaunchTarget {
                 view: self.ty(view),

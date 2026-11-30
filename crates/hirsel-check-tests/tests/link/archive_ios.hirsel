@@ -30,7 +30,7 @@ pub fn main(
         let peer = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
         let socket = result.unwrap(host.connect(net, peer, Never))
         let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
-        let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(
+        let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(storage),
             sizes: store.default_settings(),
             selection: runner.launch_selection(args) ?=> Usage,

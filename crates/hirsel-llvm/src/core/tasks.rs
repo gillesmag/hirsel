@@ -526,14 +526,6 @@ impl FunctionEmitter<'_> {
             RtOp::LaunchTarget { .. } => {
                 self.native_call(hirsel_core_launch_target, &[], &[ptr(CONTEXT), p(&args[0])])
             }
-            RtOp::FrontSession => {
-                self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
-            }
-            RtOp::LaunchHandle => self.native_call(
-                hirsel_core_launch_handle,
-                &[U],
-                &[ptr(CONTEXT), u(&args[0])],
-            ),
             RtOp::SecretShare => {
                 self.native_call(hirsel_core_secret_share, &[U], &[ptr(CONTEXT), u(&args[0])])
             }

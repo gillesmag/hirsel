@@ -556,31 +556,44 @@ operations! {
     ("compiler", "read_archive", Lane::Runtime(Kernel::Compiler(HostOp::CompilerReadSource)), "B", "registry-2", true),
 }
 
+const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
+
+pub(in crate::body) fn runner_call(
+    binding: u16,
+) -> Option<hirsel_core_ids::binding::BindingOperation> {
+    hirsel_core_ids::binding::BindingOperation::from_word(u32::from(
+        FIRST_RUNNER_CALL.checked_sub(binding)?,
+    ))
+}
+
 /// The core operation `f` binds; `toolchain` is whether the installed toolchain
 /// supplied `f`'s package, so only its runner binds the launch transport.
 pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
     if f.path.0.package.is_toolchain_runner(toolchain)
         && f.path.0.modules == ["runner"]
         && f.visibility == hirsel_core_resolve::Visibility::Module
-        && matches!(
-            f.path.0.name.as_str(),
-            "launch_word"
-                | "launch_text"
-                | "launch_emit"
-                | "launch_socket"
-                | "launch_scratch"
-                | "front_session"
-                | "current_byte_grant"
-        )
     {
         return Some(match f.path.0.name.as_str() {
             "launch_word" => u16::MAX,
             "launch_text" => u16::MAX - 1,
             "launch_emit" => u16::MAX - 2,
-            "launch_socket" => u16::MAX - 3,
-            "launch_scratch" => u16::MAX - 4,
+            "lifecycle_session" => u16::MAX - 3,
+            "startup_scratch" => u16::MAX - 4,
             "front_session" => u16::MAX - 5,
-            _ => u16::MAX - 6,
+            "current_byte_grant" => u16::MAX - 6,
+            "serving_fields_view" => u16::MAX - 7,
+            "describe_versions" => u16::MAX - 8,
+            "installed_bindings" => u16::MAX - 9,
+            name => {
+                let wanted = name.strip_prefix("installed_")?;
+                let op = hirsel_core_ids::binding::RegistrationKind::ALL
+                    .iter()
+                    .flat_map(|kind| kind.operations())
+                    .find(|op| {
+                        op.symbol().name().strip_prefix("hirsel_core_runner_") == Some(wanted)
+                    })?;
+                FIRST_RUNNER_CALL - *op as u16
+            }
         });
     }
     if !f.path.package_is("core", "1") || f.body.is_some() {
@@ -629,10 +642,9 @@ impl Cx<'_, '_, '_> {
             return Some(None);
         }
         let binding = self.p.core_operations[f]?;
-        if binding >= u16::MAX - 6 {
-            return self.runner_operation(binding, vals, result, n);
-        }
-        let entry = &OPERATIONS[binding as usize];
+        let Some(entry) = OPERATIONS.get(usize::from(binding)) else {
+            return self.runner_operation(binding, f, types, vals, result, n);
+        };
         match entry.lane {
             Lane::Charge(price) => Some(self.charge_value(price, vals, result, n)),
             Lane::Runtime(kernel) => Some(self.runtime_kernel(kernel, f, types, vals, result, n)),

@@ -1,6 +1,5 @@
 type Publish[G: send, H: shareable + inert + send]: send {
-    placing: Placing[G, H],
-    n_place: u64,
+    registration: TaskRegistry[G, H],
     staging: u64,
     h: Arc[H],
     read_handle: store.Reader,
@@ -11,13 +10,12 @@ type Publish[G: send, H: shareable + inert + send]: send {
     generations: Option[PublisherGenerations[G, H]]
 }
 
-// The publisher task replays `place` against the shared Template and tells the head
-// whether it could.
+// The publisher binds its query selectors before it reports readiness to the head.
 fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
-    let Publish(placing: take placing, staging: staging, h: take h, read_handle: take read_handle,
-        base: take base, from: take from, rounds: take rounds, ready: take ready,
-        generations: take generations, ..) = take p
-    let mut r = match instantiate(placing) {
+    let Publish(registration: take source, staging: staging, h: take h,
+        read_handle: take read_handle, base: take base, from: take from, rounds: take rounds,
+        ready: take ready, generations: take generations, ..) = take p
+    let mut r = match task_registry(take source) {
         Ok(take x) => take x,
         Error(take e) => {
             let _ = channel.send(ready, Some(take e))

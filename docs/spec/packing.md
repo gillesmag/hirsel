@@ -144,7 +144,8 @@ In ABI revision 6, `hirsel_core_arc_decrement_for_replay` is a `metered` row.
 Compiled Arc cleanup transfers one live holder to the row, which decrements the
 count in replay order and returns whether the caller owns the final release.
 
-ABI revision 14 extends the metered byte-grant query to read the calling Unit's live meter. Public
+ABI revision 14 extends the metered byte-grant query to read the calling Unit's live meter.
+ABI revision 15 adds the registration ownership fact used for dormancy. Public
 `runtime.root_limit()` returns the Unit's original byte limit. The private Runner
 query returns the current grant kind (executable root, task or enclosing byte
 bound) and its configured limit, including inside a spawned Unit or byte bound. ABI revision 8 carries PROG-9
@@ -155,8 +156,8 @@ native capture recipe on each binding candidate. ABI revision 13 makes the
 code and revision words of a PROG-9 descriptor distances from the descriptor, and a
 revision carrier a length word followed by its bytes. ABI revision 15 preserves Registry
 owners when the checked adapter captures alone would permit freezing. ABI revision 16
-records the operation and closed capture type of each binding candidate. Installation
-requires the matching ABI digest.
+records the operation and closed capture type of each binding candidate. ABI revision 17 binds the serving handoff
+to its closed result type and same-image descriptor. Installation requires the matching ABI digest.
 
 ### Fixups
 
@@ -462,6 +463,15 @@ module with an import whose class is outside the mask is refused at load with
 `Import(row)`, before any byte is copied. The mask of a pure-Hirsel pool is
 `pure | metered | task`. The classes `foreign`, `exec` and `launch` are in no pack host's
 mask: a release that reaches them runs in its own process.
+
+The serving pool admits five startup getters in the Provider class. The toolchain
+Runner may take the Front stream, the lifecycle control stream, the scoped scratch
+directory, the typed serving launch fields and the opaque handle to this Place’s
+installed bindings from this Execution. Each getter
+takes its field once. The bindings getter checks the same-image transfer descriptor
+and its closed result type. Runner supplies that witness. A Place supplies no
+path, descriptor or group selector to any startup getter. Release admission refuses these
+operations outside the toolchain Runner module.
 
 The mask is checked on the import table, and PACK-2 leaves code no other way to reach the
 host, so a module cannot call a row its mask excludes. Admitting a root on the
@@ -988,6 +998,9 @@ Store open and constructs its router and handlers under the Place's own grants.
 The pack host admits the factory as a root Unit under the installed Execution.
 Its checked image and grants remain pinned through the last helper Unit's retirement.
 Only then may the host release the registration and report Ended.
+The activation reports whether its Registry owns writers, HTTP bindings, keyed
+or retired entries, or lifecycle and scheduling hooks. Those owners stay on the
+installed Execution even when every checked adapter capture is plain.
 The factory publishes its route table to the Front. The Front owns the group
 listener and uses the table to choose a Place. The Place matches routes and runs
 handlers. A kernel client publishes its socket peer. An in-process Wire dial
@@ -997,7 +1010,11 @@ upgrade hands the Front the original plain client read half and any bytes it rea
 The toolchain Runner's private `front_session()` takes the connected
 stream to that Place's Front once. Its PACK-7 import class is Provider. It has
 no operands and returns an empty option when the stream is absent or already taken. The factory receives
-no listener grant. Only the serving endpoint may enter the factory. A request for
+no listener grant. The packed factory takes its bindings from the startup record
+once. The handle names the activated checkout and exposes its checked registration,
+HTTP bindings, hooks and captures to Runner. The checkout pins those bindings
+through the factory's use. Registration runs once at installation, including for
+a Place that later wakes from dormancy. Only the serving endpoint may enter the factory. A request for
 a published function cannot select either root. PACK-7 admits their combined imports
 before activation. On entry the packed endpoint pins the installed checkout. The
 factory runs on that Place’s Execution and the pin covers its return or contained
@@ -1009,6 +1026,19 @@ a checkout. A replacement stages in the resident head's Execution and retains it
 typed captures there. While registration runs, workers can still call the current
 checkout. Publication compares the slot version with the staged predecessor. A
 stale candidate releases its captures and leaves the current checkout callable.
+
+A registration whose admitted factory closure reaches `installed_bindings` keeps its
+own Registry live in its Execution. Its generation reclaims the Registry after its
+last Unit retires. Only dormant Places count toward G8c. Each such generation holds
+one lease in its Execution. An Execution holds the current lease and at most one
+other, either a staged candidate or a draining predecessor, and refuses a second
+stage. The resident Runner takes a staged candidate's typed owners once, through
+`installed_bindings`, and only when the candidate's handoff type equals the current
+one. No call dispatches to the candidate before publication. The host publishes
+after the Store acknowledges the durable activation: the checkout and Runner dispatch
+switch together, and the predecessor keeps dispatching until its lease drops. A
+candidate that Runner never took cannot publish. Dropping a stage, or a refused
+publication, removes the candidate and leaves the current generation unchanged.
 
 The launcher keeps a stop handle for each installed Place. For a registration
 whose captures freeze into host storage, that handle names the dormant successor.
@@ -1044,7 +1074,10 @@ Runner call for that operation fixes both the operand and the result type.
 The Transact attempt takes the caller for the registered transaction. A
 registered fenced attempt takes its own checked attempt body.
 
-A serving table record starts with the 32-byte schema fingerprint. It is the
+When the admitted factory reaches the installed-bindings getter, its table record
+begins with the 32-byte closed result type hash and the little-endian `u32`
+descriptor offset of the checked transfer function. The serving table then carries
+the 32-byte schema fingerprint. It is the
 `hirsel.pack-place-schema.v1` hash of the schema identity and its 32-byte
 revision, in that order. Six little-endian `u32` words follow: the text offsets
 of `fact`, `key` and `release`, the table size and alignment, and a schema tag.

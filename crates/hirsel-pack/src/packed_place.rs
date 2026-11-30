@@ -8,7 +8,8 @@ use crate::{
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_core_rt::run_stop::{ContainedWorker, DormantExecution, Execution};
-use hirsel_mod::{BindingCandidate, Module, RegistrationKind, ServingRecipe};
+use hirsel_core_rt::runner_bindings::{RegistrationLease, StagedRegistration};
+use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
 use std::sync::{Arc, Mutex, Weak};
 
 /// A checked registration root and its private candidates, shared by every
@@ -25,32 +26,9 @@ impl PackedImage {
         bytes: &[u8],
         assembly_digest: hirsel_core_ids::ContentHash,
     ) -> Result<Self, Refusal> {
-        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
-        if module.header.coreir != recipe.root {
-            return Err(Refusal::Mismatch("release recipe"));
-        }
-        if module.registration().map_err(Refusal::Malformed)?
-            != Some(recipe.registration.descriptor())
-        {
-            return Err(Refusal::Mismatch("registration"));
-        }
-        if module.serving_factory().map_err(Refusal::Malformed)?
-            != Some(recipe.factory.descriptor())
-        {
-            return Err(Refusal::Mismatch("serving factory"));
-        }
-        if module
-            .binding_table()
-            .map_err(Refusal::Malformed)?
-            .and_then(|table| table.schema)
-            != Some(recipe.schema)
-        {
-            return Err(Refusal::Mismatch("Store schema"));
-        }
-        let installed = installer.install(bytes, assembly_digest)?;
-        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        let installed = installer.install_place(recipe, bytes, assembly_digest)?;
         Ok(Self {
-            bindings: Arc::new(bindings),
+            bindings: installed.bindings().clone(),
             routes: Mutex::default(),
         })
     }
@@ -126,6 +104,12 @@ struct Routes {
     by_key: Vec<usize>,
     // Descriptor words in plain captures also borrow the installed image.
     image: Arc<Bindings>,
+}
+
+impl From<std::io::Error> for PackedError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Admission(error.kind())
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -250,7 +234,10 @@ impl PackedSlot {
             unsafe {
                 activation.storage.initialize(ctx, n_place)?;
                 activation.storage.read_rows(ctx, &mut rows)?;
-                if resident.is_none() && !activation.storage.keeps_registry(ctx)? {
+                if resident.is_none()
+                    && image.bindings.handoff.is_none()
+                    && !activation.storage.keeps_registry(ctx)?
+                {
                     frozen = FrozenCaptures::from_rows(&rows)?;
                 }
                 if frozen.is_some() {
@@ -266,6 +253,7 @@ impl PackedSlot {
             return Err(error);
         }
         let (routes, captures) = image.routes(rows, frozen.is_some());
+        let mut lease = None;
         let instance = match frozen {
             Some(data) => Instance::Frozen {
                 execution: Arc::new(activation.execution.dormant_successor()),
@@ -276,6 +264,28 @@ impl PackedSlot {
                     Arc::get_mut(&mut activation.execution)
                         .expect("cold registration owns its execution")
                         .park();
+                } else if let Some(transfer) = image.bindings.handoff {
+                    let directory = ServingDirectory {
+                        routes: routes.clone(),
+                        captures: captures.clone(),
+                        table: activation.storage.table() as usize,
+                        transfer,
+                    };
+                    // SAFETY: the stage and its publication hold the table, its image
+                    // and the lease together, and drop the lease first.
+                    match unsafe {
+                        activation
+                            .execution
+                            .stage_runner_bindings(Arc::new(directory))
+                    } {
+                        Ok(staged) => lease = Some(staged),
+                        // A head called only by its host has no Runner dispatch to protect.
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            activation.close(worker)?;
+                            return Err(error.into());
+                        }
+                    }
                 }
                 Instance::Guest {
                     activation: Box::new(activation),
@@ -284,6 +294,7 @@ impl PackedSlot {
             }
         };
         Ok(StagedPlace {
+            lease,
             slot: &self.slot,
             expected,
             routes,
@@ -293,7 +304,11 @@ impl PackedSlot {
 }
 
 /// The result of one registration. Dropping it abandons the candidate and releases its captures.
+/// A replacement of a Runner head holds its generation's lease: the resident Runner takes its
+/// typed owners once, and dispatch reaches them only after `publish`.
 pub struct StagedPlace<'a> {
+    // Dropped before the instance whose table it names.
+    lease: Option<StagedRegistration>,
     slot: &'a BindingSlot,
     expected: u64,
     routes: Arc<Routes>,
@@ -306,15 +321,30 @@ impl StagedPlace<'_> {
     }
 
     /// Make this registration callable only if its predecessor is still current.
+    /// For a leased replacement, call this after the Store acknowledges the durable
+    /// activation. The checkout and Runner dispatch switch together, and a candidate
+    /// the resident Runner never took is refused.
     pub fn publish(mut self, worker: &mut ContainedWorker) -> Result<PackedPlace, PackedError> {
-        let checkout = match self.slot.publish(self.expected, &self.routes.image) {
-            Ok(checkout) => checkout,
+        let slot = || {
+            self.slot
+                .publish(self.expected, &self.routes.image)
+                .map_err(PackedError::Slot)
+        };
+        let published = match self.lease.take() {
+            Some(staged) => staged
+                .publish(slot)
+                .map(|(checkout, lease)| (checkout, Some(lease))),
+            None => slot().map(|checkout| (checkout, None)),
+        };
+        let (checkout, lease) = match published {
+            Ok(published) => published,
             Err(error) => {
                 self.instance.close(worker)?;
-                return Err(PackedError::Slot(error));
+                return Err(error);
             }
         };
         Ok(PackedPlace {
+            lease,
             instance: self.instance,
             routes: self.routes,
             checkout,
@@ -337,6 +367,61 @@ enum Instance {
         activation: Box<Activation>,
         captures: Box<[Capture]>,
     },
+}
+
+/// The admitted root retains the live table until every caller has retired.
+struct ServingDirectory {
+    routes: Arc<Routes>,
+    captures: Box<[Capture]>,
+    table: usize,
+    transfer: hirsel_code::BindingHandoff,
+}
+
+impl hirsel_core_rt::runner_bindings::Installed for ServingDirectory {
+    fn handoff(&self) -> (usize, hirsel_core_ids::ContentHash) {
+        (self.transfer.descriptor, self.transfer.output)
+    }
+
+    unsafe fn take(
+        &self,
+        ctx: *mut hirsel_rt_kernel::Context,
+        out: *mut std::ffi::c_void,
+        handle: u64,
+    ) -> u8 {
+        type Handoff = unsafe extern "C" fn(
+            *mut hirsel_rt_kernel::Context,
+            *mut std::ffi::c_void,
+            *mut u8,
+            u64,
+        ) -> u8;
+        let handoff: Handoff = unsafe { std::mem::transmute(self.transfer.entry) };
+        // The host supplies this generation’s handle. The transfer keeps capture
+        // owners in the table and moves exclusive hooks to their owning tasks.
+        unsafe { handoff(ctx, out, self.table as *mut u8, handle) }
+    }
+
+    unsafe fn invoke(
+        &self,
+        execution: &Execution,
+        ctx: *mut hirsel_rt_kernel::Context,
+        out: *mut std::ffi::c_void,
+        slot: u64,
+        operands: RunnerOperands,
+    ) -> u8 {
+        let Some(index) = usize::try_from(slot)
+            .ok()
+            .filter(|&i| i < self.captures.len())
+        else {
+            return unsafe { hirsel_core_rt::runner_bindings::no_entry(ctx) };
+        };
+        let mut call =
+            RunnerCall::new(execution, &self.routes.entries[index], self.captures[index]);
+        match unsafe { call.invoke(ctx, out, operands) } {
+            Ok(()) => 0,
+            Err(PackedError::Adapter(status)) => status,
+            Err(_) => unsafe { hirsel_core_rt::runner_bindings::no_entry(ctx) },
+        }
+    }
 }
 
 /// A launcher may stop this checkout while its factory is running on a pool worker.
@@ -385,6 +470,8 @@ impl Instance {
 /// A pinned checkout with its checked captures. A mutable borrow transfers
 /// exclusive use of the send-only table to this invocation.
 pub struct PackedPlace {
+    // The generation's Runner registration, dropped before the table it names.
+    lease: Option<RegistrationLease>,
     instance: Instance,
     routes: Arc<Routes>,
     checkout: Checkout,
@@ -425,6 +512,8 @@ impl PackedPlace {
     /// `configure` must return the checked factory's grant layout. All pointers
     /// in that configuration must remain valid across workers with the supplied
     /// backing until retirement. The backing owns cleanup on admission refusal.
+    /// This root and its Units must have exclusive access to the checkout's
+    /// Execution from admission through retirement, except for its stop handle.
     pub unsafe fn serve<T: Send + 'static>(
         mut self,
         worker: &mut Worker,
@@ -444,6 +533,23 @@ impl PackedPlace {
             .with_checkout(&checkout, move || {
                 let mut backing = Box::new(backing);
                 let config = configure(&mut backing);
+                if let Some(transfer) = self.routes.image.handoff {
+                    let Instance::Guest {
+                        activation,
+                        captures,
+                    } = &mut self.instance
+                    else {
+                        return Err(PackedError::Activation(ActivationError::Contract));
+                    };
+                    let directory = ServingDirectory {
+                        routes: self.routes.clone(),
+                        captures: std::mem::take(captures),
+                        table: activation.storage.table() as usize,
+                        transfer,
+                    };
+                    self.lease =
+                        Some(unsafe { execution.install_runner_bindings(Arc::new(directory)) }?);
+                }
                 // SAFETY: the loader checked the factory ABI. The retirement callback
                 // retains the installed image and every grant through the last Unit.
                 unsafe {
@@ -452,6 +558,7 @@ impl PackedPlace {
                         config,
                         std::mem::transmute::<usize, hirsel_rt_kernel::process::Entry>(entry),
                         move |worker, status| {
+                            drop(self.lease.take());
                             let status = self.instance.close(worker).and_then(|()| {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
                             });
@@ -512,6 +619,7 @@ impl PackedPlace {
     }
 
     pub fn retire(mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        drop(self.lease.take());
         self.instance.close(worker)
     }
 }

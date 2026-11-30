@@ -57,12 +57,16 @@ mod sha256;
 use chan::{Chan, End};
 use crc::{crc_combine, crc_zero_byte};
 use sha256::sha256_blocks;
+mod serving;
 mod sha512;
 mod signature;
 mod simd;
 mod step_accounts;
 mod work_tally;
 mod world_ops;
+pub use serving::PlaceProgram;
+#[cfg(unix)]
+pub use serving::ServingInput;
 
 pub use map::run_map_hash;
 #[cfg(feature = "map-observation")]
@@ -198,6 +202,8 @@ pub struct MapObservation {
 /// - Nothing is ever cancelled.
 #[derive(Default)]
 struct World {
+    startup: serving::Startup,
+    serving: Option<serving::Activation>,
     compiler: Option<CompilerGrant>,
     launch_target: (u64, u64),
     launch: Option<hirsel_core_ids::launch::Metadata>,
@@ -1277,6 +1283,8 @@ pub fn run_host_stdio(
 
 #[derive(Default)]
 struct WorldInput<'a> {
+    startup: Option<(u64, u64, u64)>,
+    serving: Option<serving::Activation>,
     compiler: Option<CompilerGrant>,
     core: Core<'a>,
     network: Option<Network>,
@@ -1349,6 +1357,7 @@ fn run_world(
     }
     mach.install_statics();
     launch::install(&mut mach, f, input.revisions);
+    mach.install_startup(input.startup);
     for a in input.argv {
         let carrier = mach.host_view(a.as_bytes());
         mach.host.world.args.push(carrier);
@@ -1369,6 +1378,7 @@ fn run_world(
         }
     }
     mach.install_descriptors(input.revisions);
+    mach.host.world.serving = input.serving.take();
     let root = mach.root().clone();
     let primary_charge = if input.process_entry {
         mach.admit(&root, charge::TASK_RECORD + charge::CAUSE_CELL)
@@ -1609,9 +1619,7 @@ fn task_thread<'m>(mut t: Task, f: FuncId, args: Vec<u64>, link: Link<'m>, proce
     mach.host.links[k] = Some(link);
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let root = if k == 0 {
-            let r = mach
-                .call(&mut t, f, &args)
-                .map(|()| mach.take_host_results(f));
+            let r = mach.run_root(&mut t, f, &args);
             // The root ends as every task does (native `start`): END, failed or not.
             mach.event(END, 0, u64::from(r.is_err()));
             if process_entry {

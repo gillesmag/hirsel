@@ -233,7 +233,8 @@ fn opens_cutover(h: Host, name: String, ready: runner.PlaceReady) -> bool waits 
     }
     match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.deploys,
         name) {
-        Ok(Some(d)) => list.len(d.digest) == 32u64 && read.prepared == d.digest,
+        Ok(Some(d)) => list.len(d.digest) == 32u64 && read.prepared == d.digest && read.store_hi ==
+            ready.store_hi && read.store_lo == ready.store_lo && matches_binding(d.binding, read),
         _ => false,
     }
 }
@@ -297,9 +298,9 @@ fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, ac
     index_release(mut tx, t, g, activation, g.assembly)
 }
 
-fn matches_binding(candidate: Option[Binding], identity: Bytes) -> bool {
+fn matches_binding(candidate: Option[Binding], read: runner.PlaceRead) -> bool {
     match candidate {
-        Some(binding) => binding.identity == identity,
+        Some(binding) => binding.identity == read.binding && read.n_place == Some(binding.n_place),
         None => false
     }
 }
@@ -307,9 +308,8 @@ fn matches_binding(candidate: Option[Binding], identity: Bytes) -> bool {
 fn pick_release(g: GroupRow, d: DeployRow, read: runner.PlaceRead, installed: bool,
     adopting: bool) -> Option[bool] {
     let old = (!adopting || roots_release(g, d.old_assembly)) && matches_binding(d.old_binding,
-        read.binding)
-    let new = (!adopting || roots_release(g, d.assembly)) && matches_binding(d.binding,
-        read.binding)
+        read)
+    let new = (!adopting || roots_release(g, d.assembly)) && matches_binding(d.binding, read)
     if old && new {
         Some(installed)
     } else if new {
@@ -544,6 +544,36 @@ fn check_restored_launch(h: Host, g: GroupRow, ready: runner.PlaceReady, current
     Ok(!intent.accepted)
 }
 
+fn verified_recovery_open(h: Host, g: GroupRow, name: String, ready: runner.PlaceReady) ->
+    bool waits {
+    let Ok(found) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db),
+        h.t.deploys, name) else {
+        return false
+    }
+    let Some(deploy) = found else {
+        return is_none(g.recovery)
+    }
+    let probing = match deploy.outcome {
+        Undecided(_) => true,
+        _ => false,
+    }
+    if !probing && is_none(g.recovery) {
+        return true
+    }
+    let Some(run) = vol_read(h, name).run else {
+        return false
+    }
+    let Some(read) = read_place(ready.read) else {
+        return false
+    }
+    if g.store_id != Some((read.store_hi, read.store_lo)) || read.store_hi != ready.store_hi ||
+        read.store_lo != ready.store_lo || ready.version != run.selected.activation {
+        return false
+    }
+    (run.selected.assembly == deploy.assembly && matches_binding(deploy.binding, read)) ||
+        (run.selected.assembly == deploy.old_assembly && matches_binding(deploy.old_binding, read))
+}
+
 fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut out: List[
     launcher.Request]) waits {
     let Some(g) = current(h, c) else {
@@ -580,6 +610,11 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 list.push(mut out, Kill(clone(c)))
                 return
             }
+        }
+        if is_current && !verified_recovery_open(h, g, name, ready) {
+            unsuccessful(mut h, name, "recovery Store evidence mismatch", false, now, mut out)
+            list.push(mut out, Kill(clone(c)))
+            return
         }
         let accepting_restore = match check_restored_launch(h, g, ready, is_current) {
             Ok(first) => first,

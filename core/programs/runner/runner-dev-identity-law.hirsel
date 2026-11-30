@@ -77,7 +77,8 @@ fn describe_version_refuses() -> bool {
     if let Error(_) = decode_description(result.unwrap(encode_describe(description))) {
         return false
     }
-    for found in[supported - 1u32, DESCRIBE_HOOKS_VERSION + 1u32] {
+    let (_, hooks_version) = describe_versions()
+    for found in[supported - 1u32, hooks_version + 1u32] {
         description.layout = (marker, found)
         match decode_description(result.unwrap(encode_describe(description))) {
             Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==

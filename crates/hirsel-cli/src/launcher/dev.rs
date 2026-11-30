@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::launch_settings::DevTiming;
 
-pub(crate) type StoreId = (u64, u64);
+use super::store_open::StoreId;
 
 pub(crate) enum Open {
     Ready(DevChild, Option<PlaceReady>),
@@ -175,7 +175,7 @@ pub(crate) fn open(
     listener: &TcpListener,
     scratch: &Path,
     store_fd: RawFd,
-    expected: Option<u64>,
+    validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
     timing: DevTiming,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Open> {
@@ -193,7 +193,11 @@ pub(crate) fn open(
         endpoint.fill();
         if let Some(frame) = endpoint.frame() {
             return match HostReply::decode(&frame)? {
-                HostReply::Opened(ready) if expected.is_none_or(|v| v == ready.version) => {
+                HostReply::Opened(ready) => {
+                    let accepted = match ready.accept_with(validate) {
+                        Ok(accepted) => accepted,
+                        Err(why) => return Ok(Open::Unproved(why.to_string())),
+                    };
                     let endpoint = child.endpoint.as_mut().expect("serving endpoint");
                     endpoint.stream.set_nonblocking(false)?;
                     hirsel_host_tools::socket_option(
@@ -203,17 +207,13 @@ pub(crate) fn open(
                                 .min(deadline.saturating_duration_since(Instant::now())),
                         )),
                     )?;
-                    write_frame(&mut endpoint.stream, &HostCommand::StoreAccepted)?;
+                    write_frame(&mut endpoint.stream, &accepted)?;
                     endpoint.stream.set_nonblocking(true)?;
                     if child.exited()?.is_some() {
                         return Ok(Open::Unproved("place exited after its open reply".into()));
                     }
                     Ok(Open::Ready(child, Some(ready)))
                 }
-                HostReply::Opened(ready) => Ok(Open::Unproved(format!(
-                    "opened activation {}, expected {expected:?}",
-                    ready.version
-                ))),
                 reply @ (HostReply::Current(..)
                 | HostReply::Refused(_)
                 | HostReply::StoreMismatch(..)

@@ -20,7 +20,7 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
     stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
-    runner.PlaceConfig(backing: runner.disk_backing(dir), sizes: {
+    runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
         supplied_store.checkpoint_bytes = Some(4194304u64)

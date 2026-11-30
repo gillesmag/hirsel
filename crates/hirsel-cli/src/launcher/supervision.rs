@@ -64,7 +64,8 @@ struct Process {
     endpoint: Option<Conn>,
     _front: Option<std::os::unix::net::UnixStream>,
     /// A serving open awaiting the host's durable acceptance. Replay it after Hello.
-    opened: Option<HostReply>,
+    opened: Option<(HostReply, HostCommand)>,
+    opening: Option<super::store_open::ServingOpen>,
     report: ChildReport,
     /// Standard output of a child with a bounded answer.
     answer: Option<(File, u64)>,
@@ -483,6 +484,7 @@ impl ChildSupervisor {
             endpoint: prepared.endpoint.take(),
             _front: prepared.front.take(),
             opened: None,
+            opening: prepared.opening.take(),
             report: ChildReport::default(),
             answer: prepared.answer.take(),
             install_target: prepared.install_target.take(),
@@ -636,21 +638,19 @@ impl ChildSupervisor {
     }
 
     /// Forward `command` to a live serving child's endpoint. Returns `true` if sent.
-    pub(super) fn send_command(
-        &mut self,
-        child: &Child,
-        command: &HostCommand,
-        accepting: bool,
-    ) -> bool {
+    pub(super) fn send_command(&mut self, child: &Child, command: &HostCommand) -> bool {
         let Some(kept) = self.children.get_mut(child) else {
             return false;
         };
         let Some(process) = kept.process.as_mut() else {
             return false;
         };
-        if accepting && process.opened.is_none() {
-            return false;
-        }
+        let accepting = *command == HostCommand::StoreAccepted;
+        let command = match &process.opened {
+            None if accepting => return false,
+            Some((_, accepted)) if accepting => accepted,
+            _ => command,
+        };
         let Some(conn) = process.endpoint.as_mut() else {
             return false;
         };
@@ -705,7 +705,10 @@ impl ChildSupervisor {
         }
         let mut replayed = Vec::new();
         for kept in self.children.values() {
-            let serving_open = kept.process.as_ref().and_then(|p| p.opened.as_ref());
+            let serving_open = kept
+                .process
+                .as_ref()
+                .and_then(|p| p.opened.as_ref().map(|(reply, _)| reply));
             if let Some(reply) = serving_open.or(kept.install_reply.as_ref()) {
                 replayed.push((kept.state.child.clone(), reply.clone()));
             }
@@ -820,13 +823,26 @@ impl ChildSupervisor {
             return;
         };
         for reply in process.report.read(conn, &child.group.name) {
-            if matches!(reply, HostReply::Opened(_)) {
-                process.opened = Some(reply.clone());
+            if let HostReply::Opened(ready) = &reply {
                 kept.state.store_accepted = false;
+                process.opened = None;
+                match super::store_open::ServingOpen::accept(&mut process.opening, ready) {
+                    Ok(accepted) => process.opened = Some((reply.clone(), accepted)),
+                    Err(why) => {
+                        process.report = ChildReport::ProtocolError;
+                        if let Some(running) = &mut process.child {
+                            let _ = running.signal(libc::SIGKILL);
+                        }
+                        let refused = HostReply::Refused(why.to_string());
+                        notices.push(ChildNotice::Reply(child.clone(), refused));
+                        break;
+                    }
+                }
             }
             if matches!(reply, HostReply::Deposed(..) | HostReply::StoreMismatch(..)) {
                 kept.state.store_accepted = false;
                 process.opened = None;
+                process.opening = None;
             }
             if let HostReply::StoreMismatch(ehi, elo, ahi, alo) = reply {
                 eprintln!(

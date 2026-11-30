@@ -6,7 +6,8 @@ use hirsel_core_ir::{Module, RtOp, Wait, normal};
 pub(crate) enum Requirement {
     Tag(EngineTag),
     CurrentByteGrant,
-    FrontSession,
+    StartupGetter,
+    InstalledBinding,
     NoReturnableSymbol,
 }
 
@@ -34,7 +35,12 @@ pub(crate) fn visit(
             ))))?;
             match operation {
                 RtOp::ByteGrant { current: true } => require(Requirement::CurrentByteGrant)?,
-                RtOp::FrontSession => require(Requirement::FrontSession)?,
+                RtOp::FrontSession
+                | RtOp::LifecycleSession
+                | RtOp::StartupScratch
+                | RtOp::ServingFields { .. }
+                | RtOp::InstalledBindings { .. } => require(Requirement::StartupGetter)?,
+                op if op.binding_operation().is_some() => require(Requirement::InstalledBinding)?,
                 RtOp::Returnable(Wait::Host(host)) if host.returnable_symbol().is_none() => {
                     require(Requirement::NoReturnableSymbol)?
                 }
@@ -70,8 +76,9 @@ impl Requirement {
                 family * 256 + u16::from(n)
             }
             Self::CurrentByteGrant => 1280,
-            Self::FrontSession => 1281,
+            Self::StartupGetter => 1281,
             Self::NoReturnableSymbol => 1282,
+            Self::InstalledBinding => 1283,
         }
     }
     fn from_code(code: u16) -> Result<Self, AdmissionError> {
@@ -84,8 +91,9 @@ impl Requirement {
             3 => Self::Tag(Flow(n)),
             4 => Self::Tag(Terminator(n)),
             5 if n == 0 => Self::CurrentByteGrant,
-            5 if n == 1 => Self::FrontSession,
+            5 if n == 1 => Self::StartupGetter,
             5 if n == 2 => Self::NoReturnableSymbol,
+            5 if n == 3 => Self::InstalledBinding,
             _ => return Err(AdmissionError::Binding("prepared engine requirement")),
         })
     }
@@ -105,7 +113,7 @@ impl Requirement {
             Self::Tag(tag) if !semantics.supports_tag(recipe.launch.backend, tag) => {
                 Err(AdmissionError::Unsupported("engine operation tag"))
             }
-            Self::CurrentByteGrant | Self::FrontSession => {
+            Self::CurrentByteGrant | Self::StartupGetter | Self::InstalledBinding => {
                 let path = &member.definition.0;
                 if path.modules == ["runner"]
                     && path
@@ -117,9 +125,13 @@ impl Requirement {
                     Err(AdmissionError::Binding(
                         "current byte grant requires the toolchain Runner",
                     ))
+                } else if matches!(self, Self::InstalledBinding) {
+                    Err(AdmissionError::Binding(
+                        "installed binding call requires the toolchain Runner",
+                    ))
                 } else {
                     Err(AdmissionError::Binding(
-                        "Front session requires the toolchain Runner",
+                        "startup getter requires the toolchain Runner",
                     ))
                 }
             }

@@ -74,7 +74,7 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
         wire.socket.max_frame = 131072u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let config: runner.PlaceConfig[(), ColdHandles, ()] = runner.PlaceConfig(
+        let config: runner.PlaceConfig[(), ColdHandles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(cold_place),

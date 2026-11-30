@@ -49,6 +49,10 @@ pub struct Binding {
     pub schema: Option<ContentHash>,
     /// The table's size and alignment.
     pub table: (u32, u32),
+    pub table_type: Option<ContentHash>,
+    /// Private transfer referenced by the serving factory. The three hashes
+    /// identify its descriptor, its registered table type and its result type.
+    pub handoff: Option<(ContentHash, ContentHash, ContentHash)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -855,8 +859,29 @@ fn finish_bindings(
                 .and_then(|identity| texts.get(&identity).copied())
                 .ok_or("the binding table lacks an accessor")
         };
+        let handoff = if hirsel_mod::has_bindings_getter(image.imports.iter().copied()) {
+            let (identity, input, output) =
+                binding.handoff.ok_or("serving factory lacks its handoff")?;
+            if Some(input) != binding.table_type {
+                return Err("serving factory requires another registration type".into());
+            }
+            let entry = image
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.role == hirsel_mod::EntryRole::LocalCallable && entry.identity == identity
+                })
+                .ok_or("serving handoff is missing its descriptor")?;
+            Some(hirsel_mod::Handoff {
+                descriptor: entry.descriptor,
+                output,
+            })
+        } else {
+            None
+        };
         let table = hirsel_mod::BindingTable {
             schema: binding.schema,
+            handoff,
             fact: accessor(0)?,
             key: accessor(1)?,
             release: accessor(2)?,

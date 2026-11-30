@@ -80,6 +80,20 @@
   "crates/hirsel-cli/src/call.rs": {
     "lines": 1334
   },
+  "crates/hirsel-cli/src/launcher/laws.rs": {
+    "lines": 1243,
+    "raise_revision": 2,
+    "reason": "fixfwd-place-comptime-unbound-2845"
+  },
+  "crates/hirsel-cli/src/launcher/mod.rs": {
+    "lines": 1478,
+    "reason": "h-release-1895"
+  },
+  "crates/hirsel-cli/src/request.rs": {
+    "lines": 1796,
+    "raise_revision": 17,
+    "reason": "self-edit-begin-source-2849: --source and --package-root"
+  },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
     "lines": 1066,
     "raise_revision": 2,
@@ -89,15 +103,6 @@
     "lines": 1127,
     "raise_revision": 4,
     "reason": "hardcoded-a30-root-limit-3088"
-  },
-  "crates/hirsel-cli/src/launcher/laws.rs": {
-    "lines": 1243,
-    "raise_revision": 2,
-    "reason": "fixfwd-place-comptime-unbound-2845"
-  },
-  "crates/hirsel-cli/src/launcher/mod.rs": {
-    "lines": 1478,
-    "reason": "h-release-1895"
   },
   "crates/hirsel-core-driver/src/lib.rs": {
     "lines": 1077,
@@ -121,11 +126,6 @@
     "lines": 2678,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
-  },
-  "crates/hirsel-cli/src/request.rs": {
-    "lines": 1796,
-    "raise_revision": 17,
-    "reason": "self-edit-begin-source-2849: --source and --package-root"
   },
   "crates/hirsel-core-driver/src/request_sequences.rs": {
     "lines": 2501,
@@ -158,9 +158,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 5692,
-    "raise_revision": 15,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 5219,
+    "raise_revision": 16,
+    "reason": "launcher-pack-host-3818"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
     "lines": 2596,
@@ -192,9 +192,9 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 3053,
-    "raise_revision": 10,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 2881,
+    "raise_revision": 11,
+    "reason": "launcher-pack-host-3818"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
     "lines": 2530,

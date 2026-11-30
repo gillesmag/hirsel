@@ -41,7 +41,21 @@ fn outside(callee: Callee) -> Option<&'static str> {
     match op {
         RtOp::SpawnUnit { .. } => Some("helper unit"),
         RtOp::FrontSession => Some("Front connection"),
-        RtOp::LaunchWord | RtOp::LaunchHandle | RtOp::DescribeEmit => Some("launch metadata"),
+        RtOp::LaunchWord
+        | RtOp::LifecycleSession
+        | RtOp::StartupScratch
+        | RtOp::InstalledBindings { .. }
+        | RtOp::RunnerCompute { .. }
+        | RtOp::RunnerGranted { .. }
+        | RtOp::RunnerTransactLocal { .. }
+        | RtOp::RunnerTransactServe { .. }
+        | RtOp::RunnerTransactResume { .. }
+        | RtOp::RunnerTransactTrigger { .. }
+        | RtOp::RunnerTransactAttempt { .. }
+        | RtOp::RunnerQuery { .. }
+        | RtOp::RunnerFencedAttempt { .. }
+        | RtOp::ServingFields { .. }
+        | RtOp::DescribeEmit => Some("launch metadata"),
         RtOp::CodeLoad | RtOp::CodeBind => Some("loaded code"),
         RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {
             Some("unknown runtime operation")

@@ -308,7 +308,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         hosting_shortage(c))
     let grant = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
     let persistent = persistent_backing(backing)
-    let current_key = relay_key_max(activation.t, list.len(activation.slots))
+    let current_key = relay_key_max(activation.t, list.len(activation.t.rows))
     let with_claims = map.len(activation.t.keyed) != 0
     let relay_grant = http_relay_grant(options, persistent, relay, current_key, template_reply_max(
         activation.t), with_claims)?
@@ -403,7 +403,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         None => None,
     }
     let opened = open_trigger_drive(owned, handles, registered, clock, tasks, channel.sender(
-        head_to), n_place, take drive_config, take attempt_to)
+        head_to), n_place, launch_bytes(launch_env().revision), take drive_config, take attempt_to)
     let drive = match take opened {
         Ok(None) if !none(registered.trigger_tables) => {
             let _ = task.cancel_join(take relaying)
@@ -419,7 +419,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     }
     let mint_handles: H = clone(handles)
     let (take head, take publishing) = match start_head(take owned, take registered, take handles,
-        placing, n_place, take mail, tasks, n_publisher, take drive, None) {
+        LocalRegistration(share_placing(placing)), placing.settings, n_place, take mail, tasks,
+        n_publisher, take drive, None) {
         Ok(take started) => take started,
         Error(take problem) => {
             let _ = task.cancel_join(take relaying)
@@ -493,7 +494,7 @@ fn reserve_open_relay[G: send, H: shareable + inert + send](activation: Registry
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(u64, Relay,
     Task[()]), HttpPlaceError] waits {
     let mut reply_max = template_reply_max(activation.t)
-    let mut exact_key = relay_key_max(activation.t, list.len(activation.slots))
+    let mut exact_key = relay_key_max(activation.t, list.len(activation.t.rows))
     if let Some(previous) = prior {
         for entry in previous.exported {
             // A previous key also present in the current registry already contributes to exact_key.

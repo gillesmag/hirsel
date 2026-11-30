@@ -153,13 +153,15 @@ pub struct OsProcess {
     pub(crate) config: Config,
     _launch: Box<Metadata>,
     describe_out: Option<OwnedFd>,
-    host: Option<HostLaunch>,
+    host: Option<std::sync::Arc<ServingStartup>>,
 }
 
-pub(crate) use launch_options::HostLaunch;
+pub use launch_options::ServingStartup;
 
 /// The callback and its state are installed together by the OS launcher.
-pub(crate) unsafe fn launch_host<'a>(run: *const Config) -> Option<&'a HostLaunch> {
+pub(crate) unsafe fn launch_host<'a>(
+    run: *const Config,
+) -> Option<&'a std::sync::Arc<ServingStartup>> {
     let run = unsafe { run.as_ref()? };
     let writer = run.describe_output?;
     if !std::ptr::fn_addr_eq(
@@ -190,7 +192,7 @@ pub(crate) use launch_options::prepare_hex;
 
 impl OsProcess {
     #[cfg(feature = "record")]
-    pub(crate) fn host_launch(&self) -> Option<&HostLaunch> {
+    pub(crate) fn host_launch(&self) -> Option<&std::sync::Arc<ServingStartup>> {
         self.host.as_ref()
     }
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
@@ -263,6 +265,9 @@ impl OsProcess {
             .with_launch_identity(input.revision.as_ref().copied(), n_place_explicit)
             .with_store_id(store_id)
             .with_move_envelope(move_envelope);
+            if let Some(generation) = options.generation {
+                launch = launch.with_serving_generation(generation);
+            }
             launch.foreign = options.foreign;
             if wake {
                 launch = launch
@@ -557,7 +562,11 @@ impl OsProcess {
                     handle,
                     terminal: false,
                 });
-                HostLaunch::new(streams, metadata.len() as u64)
+                std::sync::Arc::new(ServingStartup::from_slots(
+                    streams,
+                    metadata.len() as u64,
+                    &launch,
+                ))
             });
             let metadata = metadata.into_boxed_slice();
             let config = Config {

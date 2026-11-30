@@ -21,7 +21,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
         let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_pool = 4194304u64
         session.n_relay = 262144u64
-        let config: runner.PlaceConfig[(), store.Table[u64, u64], ()] = runner.PlaceConfig(
+        let config: runner.PlaceConfig[(), store.Table[u64, u64], ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(store_dir),
             sizes: store.default_settings(),
             selection: runner.launch_selection(args) ?=> Usage,

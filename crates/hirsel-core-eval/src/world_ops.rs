@@ -275,11 +275,25 @@ impl Machine<'_> {
                     .copied()
                     .unwrap_or(0),
             ],
-            RtOp::LaunchWord => vec![
-                hirsel_core_ids::launch::describe_version_word(a[0], a[1])
-                    .unwrap_or_else(|| self.host.world.launch.as_ref().unwrap().word(a[0], a[1])),
-            ],
-            RtOp::FrontSession | RtOp::LaunchHandle => vec![0],
+            RtOp::LaunchWord => vec![self.host.world.launch.as_ref().unwrap().word(a[0], a[1])],
+            RtOp::InstalledBindings { output } => {
+                self.take_installed(t, output, a[0], a[1])?;
+                vec![]
+            }
+            op if op.binding_operation().is_some() => {
+                self.invoke_installed(
+                    t,
+                    op.binding_operation().unwrap(),
+                    a[1],
+                    a[2],
+                    a[0],
+                    &a[3..],
+                )?;
+                vec![]
+            }
+            RtOp::FrontSession => vec![std::mem::take(&mut self.host.world.startup.front)],
+            RtOp::LifecycleSession => vec![std::mem::take(&mut self.host.world.startup.control)],
+            RtOp::StartupScratch => vec![std::mem::take(&mut self.host.world.startup.scratch)],
             RtOp::SecretShare => vec![self.secret_share(a[0])],
             RtOp::DescribeEmit => {
                 if self.host.world.launch.as_ref().unwrap().is_describe() {
@@ -289,6 +303,13 @@ impl Machine<'_> {
                 } else {
                     vec![0]
                 }
+            }
+            RtOp::ServingFields { .. } => {
+                let (data, len) = std::mem::take(&mut self.host.world.startup.fields);
+                self.store(a[0], 8, data);
+                self.store(a[0] + 8, 8, len);
+                self.store(a[0] + 16, 8, 0);
+                vec![]
             }
             RtOp::LaunchTarget { .. } => {
                 let (data, len) = self.host.world.launch_target;

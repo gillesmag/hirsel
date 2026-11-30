@@ -2300,6 +2300,11 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let v = self.return_operand(body);
         self.ret(v, body);
         self.frame_ceiling();
+        // A private Runner call enters its checked adapter. The stub body
+        // contains no source call from which to infer that adapter's effect.
+        self.waited |= self.p.core_operations[self.definition]
+            .and_then(core_ops::runner_call)
+            .is_some_and(|op| op.waits());
         // Only a body checked to its end shows that nothing it calls waits.
         if self.fd.waits && !self.waited && !self.entry && self.fd.drop_of.is_none() && !self.broken
         {

@@ -411,7 +411,6 @@ tags!(RtOp {
     37 => Sha1Blocks,
     38 => Xxh3Short,
     39 => Xxh3Stripes,
-    40 => LaunchHandle,
     41 => MapHashBytes,
     42 => MapHashWord,
     43 => MapHashStart,
@@ -482,6 +481,19 @@ tags!(RtOp {
     109 => DropStaticStrings,
     110 => FrontSession,
     111 => ByteGrant { current },
+    112 => LifecycleSession,
+    113 => StartupScratch,
+    114 => ServingFields { view },
+    115 => InstalledBindings { output },
+    116 => RunnerCompute { output, input },
+    117 => RunnerGranted { output, input },
+    118 => RunnerTransactLocal { output, draft, indexes, input },
+    119 => RunnerTransactServe { output, draft, indexes, input },
+    120 => RunnerTransactResume { output, draft, indexes, input },
+    121 => RunnerTransactTrigger { output, draft, indexes, input },
+    122 => RunnerTransactAttempt { output, draft, indexes, input },
+    123 => RunnerQuery { output, declarations, input },
+    124 => RunnerFencedAttempt { output, draft, indexes, input },
 });
 
 tags!(Wait {

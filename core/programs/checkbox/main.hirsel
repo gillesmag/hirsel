@@ -189,14 +189,14 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
-        selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
-        schema: code.describe(schema), session: session, max_sessions: runner.WIRE_OWNER_LIMIT,
-        proxies: take proxies, publisher_bytes: Some(67108864u64), listen: Tcp(listen), net: n,
-        tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(checkbox_caller), 4096u64,
-        65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
-        bind))), triggers: None, idle: None)
+    runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),
+        sizes: store.default_settings(), selection: take selection, place: code.describe(place),
+        n_place: N_PLACE, on_migrate: None, schema: code.describe(schema), session: session,
+        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: take proxies, publisher_bytes: Some(
+        67108864u64), listen: Tcp(listen), net: n, tasks: tasks, clock: c, random: random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(
+        code.describe(checkbox_caller), 4096u64, 65536u64)), grants: Some(runner.Grants(
+        attempt: None, call: None, claim: None, bind: Some(bind))), triggers: None, idle: None)
 }
 
 fn start(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,

@@ -31,6 +31,17 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     n_place: u64, tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[
     G, H], H, Bytes), OpenError] waits {
+    let launch = launch_env()
+    head_prepare_for(mut db, selection, persistent, take registration, on_migrate, schema, n_place,
+        tasks, take prepared, standalone_fields(launch), predecessor_bytes(launch))
+}
+
+fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
+    persistent: bool, take registration: Result[Registry[G, H], RegisterError], on_migrate: Option[
+    StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks,
+    take prepared: Option[(Bytes, ReleaseRecord)], fields: ServingFields, predecessor: Option[
+    Bytes]) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     if !store.is_disk(db) {
         let reg = (take registration) ?=> Place
         let installing = match selection {
@@ -61,7 +72,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             reg)) ?=> |_| Place(Bounds)
         return Ok((take reg, take h, take release))
     }
-    if persistent && launch_env().revision.size == 0u64 {
+    if persistent && list.len(fields.revision) == 0u64 {
         return Error(IdentityUnknown)
     }
     let current = activation_result(current_description(db))?
@@ -79,7 +90,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             None
         },
         InstallFrom(_) => {
-            let Some(expected) = launch_env().predecessor else {
+            let Some(expected) = view predecessor else {
                 return Error(IdentityUnknown)
             }
             if !persistent || current == None {
@@ -89,7 +100,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             let Some(take prior) = activation_result(release_record(db, version))? else {
                 return Error(IdentityUnknown)
             }
-            if prior.binding != launch_bytes(expected) {
+            if prior.binding != expected {
                 return Error(PredecessorChanged(clone(prior.binding)))
             }
             None
@@ -108,7 +119,8 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             Some(_) => {
                 let version = activation_result(activation_version(db))?
                 if version != expected {
-                    return Error(not_current_activation(db, version, option.unwrap(take current)))
+                    return Error(not_current_activation(db, version, option.unwrap(take current),
+                        fields.witness))
                 }
                 Some(version)
             },
@@ -120,7 +132,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
         reg.t.exported)) ?=> Store)?
     let (take description, take record) = match take prepared {
         Some(take pair) => take pair,
-        None => prepare_activation(reg, n_place, list.new()) ?=> Place,
+        None => activation_of(reg, n_place, list.new(), release_image(fields)) ?=> Place,
     }
     if let Some(version) = selected {
         let old = option.unwrap(take current)
@@ -130,7 +142,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
             None => false
         }
         if !matches {
-            return Error(not_current_activation(db, version, take old))
+            return Error(not_current_activation(db, version, take old, fields.witness))
         }
         let h = open_place_schema(mut db, schema) ?=> Store
         let ReleaseRecord(release: take release, ..) = take record
@@ -176,7 +188,7 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     }
     let version = activation_result(activation_version(db))?
     if version != activation {
-        return Error(not_current_activation(db, version, take current))
+        return Error(not_current_activation(db, version, take current, launch_env().witness))
     }
     let Some(take prior) = activation_result(release_record(db, version))? else {
         return Error(IdentityUnknown)

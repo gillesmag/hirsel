@@ -49,6 +49,86 @@ fn script(dir: &Path, name: &str, body: &str, executable: bool) -> PathBuf {
     path
 }
 
+#[test]
+fn dev_open_requires_the_recovered_store_registration() {
+    use super::dev::{self, Open};
+    use super::session::{HostCommand, HostReply, PlaceReady, Writer, write_frame};
+    use std::net::TcpListener;
+    use std::os::fd::AsRawFd;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = fs::File::open(work).unwrap();
+    let child = script(
+        work,
+        "open",
+        "cat opened >&4
+dd bs=1 count=8 <&4 >ack 2>/dev/null
+exec sleep 30",
+        true,
+    );
+    let mut read = Writer(Vec::new());
+    read.u64(11);
+    read.u64(12);
+    read.bytes(&[3; 32]);
+    read.u32(1);
+    read.u64(4096);
+    read.bytes(&[]);
+    read.bool(false);
+    read.u32(1);
+    read.u64(1);
+    read.bytes(&[8; 16]);
+    read.bytes(&[9; 16]);
+    let ready = PlaceReady {
+        version: 7,
+        store_hi: 11,
+        store_lo: 12,
+        release: vec![4; 32],
+        ready_ns: 1,
+        read: read.0,
+    };
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &HostReply::Opened(ready)).unwrap();
+    fs::write(work.join("opened"), bytes).unwrap();
+    let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
+    for (version, id, allowance, binding, valid) in [
+        (6, (11, 12), 4096, [3; 32], false),
+        (7, (11, 13), 4096, [3; 32], false),
+        (7, (11, 12), 4095, [3; 32], false),
+        (7, (11, 12), 4096, [4; 32], false),
+        (7, (11, 12), 4096, [3; 32], true),
+    ] {
+        let result = dev::open(
+            Command::new(&child),
+            work,
+            &listener,
+            work,
+            store.as_raw_fd(),
+            |report| report.check_registration(Some(version), Some(id), allowance, binding),
+            timing,
+            || false,
+        )
+        .unwrap();
+        if valid {
+            let Open::Ready(_child, _) = result else {
+                panic!("matching Store evidence refused")
+            };
+            let mut expected = Vec::new();
+            write_frame(&mut expected, &HostCommand::StoreAccepted).unwrap();
+            let deadline = Instant::now() + timing.ready;
+            while fs::read(work.join("ack")).unwrap_or_default() != expected {
+                assert!(Instant::now() < deadline, "missing StoreAccepted");
+                std::thread::sleep(timing.poll);
+            }
+        } else {
+            assert!(matches!(result, Open::Unproved(_)));
+            assert!(fs::read(work.join("ack")).unwrap_or_default().is_empty());
+        }
+    }
+}
+
 fn grp(name: &str) -> Group {
     Group {
         name: name.into(),

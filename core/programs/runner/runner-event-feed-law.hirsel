@@ -46,10 +46,11 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
     if bound_fact(packed, 0u64, 0u64) != 0u64 || bound_fact(packed, 0u64, 1u64) != 1u64 {
         return Error("event registration lacks its bound query")
     }
-    let Ok(installed) = view packed.registered else {
+    let Registered(installed) = view packed.registered else {
         return Error("refused event registration")
     }
-    let query_row = view installed.slots[0u64].binding
+    let rows = captured_rows(installed)
+    let query_row = view rows[0u64].binding
     if bound_fact(packed, 0u64, 2u64) != 3u64 || query_row.key != key || bound_fact(packed, 0u64,
         3u64) == 0u64 || bound_fact(packed, 0u64, 8u64) == 0u64 {
         return Error("event query binding")

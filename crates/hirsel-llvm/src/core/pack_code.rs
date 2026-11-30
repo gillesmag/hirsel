@@ -4,6 +4,7 @@ use super::storage::zeroext;
 use super::*;
 
 const P: Ty = Ty::Ptr;
+const U: Ty = Ty::Scalar(Scalar::U64);
 const K: Ty = Ty::Scalar(Scalar::U8);
 
 impl Return {
@@ -87,6 +88,44 @@ impl FunctionEmitter<'_> {
         let p = |v: &Value| ptr(v.clone());
         let u = |v: &Value| word(v.clone());
         match op {
+            RtOp::InstalledBindings { output } => {
+                let hash = self.module.closure(output).hash.0;
+                let mut operands = vec![ptr(CONTEXT), p(&args[0]), u(&args[1])];
+                operands.extend(
+                    hash.as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|bytes| word(int(u64::from_le_bytes(*bytes)))),
+                );
+                self.native_call(hirsel_core_installed_bindings, &[K], &operands)
+            }
+            RtOp::RunnerCompute { .. }
+            | RtOp::RunnerGranted { .. }
+            | RtOp::RunnerQuery { .. }
+            | RtOp::RunnerTransactLocal { .. }
+            | RtOp::RunnerTransactServe { .. }
+            | RtOp::RunnerTransactResume { .. }
+            | RtOp::RunnerTransactTrigger { .. }
+            | RtOp::RunnerTransactAttempt { .. }
+            | RtOp::RunnerFencedAttempt { .. } => {
+                let mut operands = vec![ptr(CONTEXT), p(&args[0]), u(&args[1]), u(&args[2])];
+                operands.extend(args[3..].iter().map(p));
+                self.native_call(op.binding_operation().unwrap().symbol(), &[K], &operands)
+            }
+            RtOp::FrontSession => {
+                self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
+            }
+            RtOp::ServingFields { .. } => self.native_call(
+                hirsel_core_serving_fields,
+                &[],
+                &[ptr(CONTEXT), p(&args[0])],
+            ),
+            RtOp::LifecycleSession => {
+                self.native_call(hirsel_core_lifecycle_session, &[U], &[ptr(CONTEXT)])
+            }
+            RtOp::StartupScratch => {
+                self.native_call(hirsel_core_startup_scratch, &[U], &[ptr(CONTEXT)])
+            }
             RtOp::CodeBind => self.native_call(hirsel_core_code_bind, &[P], &[p(&args[0])]),
             RtOp::CodeLoad => self.native_call(
                 hirsel_core_code_load,

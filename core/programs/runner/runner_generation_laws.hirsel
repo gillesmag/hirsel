@@ -106,13 +106,16 @@ fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) 
         Box[Registry[TriggerContext, TriggerLawTables]]]) = channel.new(1u64)
     let initial_window: Option[DrainWindow] = None
     let drain = latest.new(arc.new(initial_window))
+    let made = placing_at(code.describe(generation_law_old), n_place)
+    let settings: operator.BoundPlace = clone(made.settings)
     let job: ManagedHead[TriggerContext, TriggerLawTables, ()] = ManagedHead(backing: disk_backing(
         dir), options: clone(options), follower_plan: None, selection: Current(installed),
-        tasks: tasks, clock: c, random: r, placing: placing_at(code.describe(generation_law_old),
-        n_place), on_migrate: None, schema: code.describe(trigger_law_schema), n_place: n_place,
-        n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
-        drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
-        triggering: None, granting: None, idle: None, expected_store: None, generations: Some(
+        tasks: tasks, clock: c, random: r, head_registry: LocalRegistration(share_placing(made)),
+        publisher_registry: LocalRegistration(take made), settings: take settings, on_migrate: None,
+        schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
+        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
+        head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()), triggering: None,
+        granting: None, idle: None, fields: standalone_fields(launch_env()), generations: Some(
         Generations(staged: take staged_from, publisher: take reads_to)), publishing: Some(
         take reads_from))
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
@@ -259,9 +262,9 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
         channel.new(1u64)
     let (next_to, next_from): (Sender[Box[Registry[(), Qh]]], Receiver[Box[Registry[(), Qh]]]) =
         channel.new(1u64)
-    let p = Publish(placing: placing_at(code.describe(subs_place), 1048576u64), n_place: 1048576u64,
-        staging: 1048576u64, h: arc.new(Qh(t: clone(t))), read_handle: result.unwrap(store.reader(
-        db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
+    let p = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
+        1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(t))), read_handle: result.unwrap(
+        store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
         ready: take ready_to, generations: Some(take next_from))
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {

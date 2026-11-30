@@ -323,8 +323,8 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
-        n_place: 1048576u64, staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+    let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
+        1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
         from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
@@ -624,8 +624,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let to = share_post(out)
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
-        n_place: 1048576u64, staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+    let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
+        1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
         from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)

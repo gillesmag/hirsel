@@ -230,13 +230,13 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
         wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, wire_front_bytes(p.max_sessions)?)?
-    let hosted = add_place_bytes(local, host_control_bytes(n_place)?)?
+    let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }
 
 // A launch with a host control channel (`hirsel dev`) also runs its three tasks.
-fn host_control_bytes(n_place: u64) -> Result[u64, Capacity] {
-    if let None = launch_scratch() {
+fn host_control_bytes(n_place: u64, hosted: bool) -> Result[u64, Capacity] {
+    if !hosted {
         return Ok(0u64)
     }
     let pair = add_place_bytes(HOST_WRITER_BYTES, HOST_ACK_BYTES)?
@@ -304,16 +304,19 @@ pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send](p: Plac
 fn place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
     p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool) -> Result[(store.Opening,
     u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
-    reserve_place_store(placing, p, report, registered, false)
+    reserve_place_store(placing, p, launch_n_place(p), registered, false, scoped fn(
+        short: store.Shortage, cap: Capacity) -> () waits {
+        report_store_shortage(report, short, cap)
+    })
 }
 
 fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
-    p: PlaceConfig[G, H, S], report: Option[Stderr], registered: bool, opening: bool) -> Result[(
-    store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    p: PlaceConfig[G, H, S], n_place: u64, registered: bool, opening: bool, report: scoped fn(
+    store.Shortage, Capacity) -> () waits) -> Result[(store.Opening, u64, u64, Option[
+    store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
     let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
     let mut wire_config: WireConfig = clone(p.session)
     wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
-    let n_place = launch_n_place(p)
     let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> hosting_shortage
     if let Some(make) = rooms.hooks {
         let hooks = make()
@@ -370,7 +373,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
             } else {
                 Capacity(requested: short.need, available: short.have)
             }
-            report_store_shortage(report, short, cap)
+            report(short, cap)
             let mut refusal = hosting_grant(cap)
             refusal.minimum = minimum_host_grant(p, kind, weak_room, required, overhead, limit -
                 free)?
@@ -387,9 +390,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
 }
 
 fn report_store_shortage(report: Option[Stderr], short: store.Shortage, cap: Capacity) waits {
-    if let DryRun = launch_env().store_op {
-        let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
-    } else if let Some(out) = report {
+    if let Some(out) = report {
         let _ = stderr.write(out, shortage_text(short, cap))
     }
 }

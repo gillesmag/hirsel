@@ -785,8 +785,8 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
         RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let pub_job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
-        n_place: 1048576u64, staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
+    let pub_job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
+        1048576u64)), staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
         ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take pub_job, publish)

@@ -64,7 +64,7 @@ struct Run {
     launch: Box<Metadata>,
     describe_output: Option<(DescribeOutput, *mut u8)>,
     describe_tape: (Provider, u64),
-    host: *const entry::HostLaunch,
+    host: *const std::sync::Arc<entry::ServingStartup>,
     record_id: Option<[u8; 16]>,
 }
 
@@ -533,7 +533,8 @@ unsafe extern "C" fn invoke(
         }
         let tape = std::sync::Arc::new(tape);
         if managed
-            && let Err(fault) = super::managed::install(context, config, run.host.as_ref(), &tape)
+            && let Err(fault) =
+                super::managed::install(context, config, run.host.as_ref(), &run.launch, &tape)
         {
             return stopped(run, fault);
         }

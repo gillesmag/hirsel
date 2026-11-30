@@ -824,18 +824,6 @@ fn host_stop(process: Process, tasks: Tasks) -> (Task[()], Receiver[()]) {
     (task.spawn(tasks, bytes 4096u64, take seed, wait_for_host_stop), take from)
 }
 
-// A named serving factory uses the same process stop, status and exit reporting as main.
-pub fn operate_process[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    let (take waiting, take stop) = host_stop(process, p.tasks)
-    let ended = operate_report(take p, take stop, result.unwrap(status_root()), None, errors)
-    let result: Result[Ended, MainError] = match take ended {
-        Ok(take value) => Ok(take value),
-        Error(take problem) => Error(Start(take problem)),
-    }
-    finish_hosted(take waiting, take result, errors)
-}
-
 fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError],
     errors: Stderr) -> Result[(), Exit] waits {
     let mut waiting = take task_handle

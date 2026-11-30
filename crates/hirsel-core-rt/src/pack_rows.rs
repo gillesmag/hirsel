@@ -39,6 +39,7 @@ mod functions {
     pub(super) use crate::provide::udp::*;
     pub(super) use crate::provide::*;
     pub(super) use crate::resolve::*;
+    pub(super) use crate::runner_bindings::*;
     pub(super) use crate::scram::*;
     pub(super) use crate::secret::kdf::*;
     pub(super) use crate::secret::key::*;

@@ -148,8 +148,8 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(placing: placing_at(code.describe(subs_place), 1048576u64),
-        n_place: 1048576u64, staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
+    let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
+        1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
         from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)

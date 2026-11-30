@@ -55,9 +55,9 @@ fn declared_triggers[G: send, H: shareable + inert + send](r: Registry[G, H], h:
 }
 
 fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, reg: Registry[G, H],
-    clock: Clock, tasks: Tasks, take to: Sender[HeadInput], n_place: u64, take config: Option[
-    TriggerConfig], take grants: Option[Sender[MintRequest[TriggerContext, G]]]) -> Result[Option[
-    Box[TriggerDrive[G]]], store.Error] waits {
+    clock: Clock, tasks: Tasks, take to: Sender[HeadInput], n_place: u64, revision: Bytes,
+    take config: Option[TriggerConfig], take grants: Option[Sender[MintRequest[TriggerContext,
+    G]]]) -> Result[Option[Box[TriggerDrive[G]]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let tables = declared_triggers(reg, h, snapshot)?
     if !none(tables) && none(reg.settle_alarm) && schedule.present(snapshot)? {
@@ -85,6 +85,6 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](db: store.Db, h: H, 
             return Ok(None)
         }
     }
-    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, trigger_stamp(reg, n_place)?,
-        take configured, take grants)?))
+    Ok(Some(make_trigger_drive(take opened, clock, tasks, take to, serving_stamp(reg, n_place,
+        clone(revision))?, take configured, take grants)?))
 }

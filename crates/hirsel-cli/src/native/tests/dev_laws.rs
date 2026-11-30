@@ -1,7 +1,8 @@
 use super::PackageLaw;
 use crate::launcher::{
-    dev::{self, Open, StoreId},
+    dev::{self, Open},
     session::{HostReply, InstallRefusal},
+    store_open::StoreId,
 };
 use serde_json::Value;
 use std::{
@@ -224,13 +225,21 @@ impl Fixture {
         let store = File::open(self.store()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let scratch = self.law.path("runner/.hirsel-dev/scratch");
+        let description = crate::sdk_command::describe_at(
+            executable,
+            ALLOWANCE,
+            Duration::from_secs(10),
+            Some(self.law.dir.path()),
+        )
+        .unwrap();
+        let (_, binding) = hirsel_sdk::Describe::read_with_identity(&description).unwrap();
         let Open::Ready(child, Some(proof)) = dev::open(
             dev::command(executable, ALLOWANCE, expected, None, &[]),
             self.law.dir.path(),
             &listener,
             &scratch,
             store.as_raw_fd(),
-            Some(version),
+            |ready| ready.check_registration(Some(version), expected, ALLOWANCE, binding),
             crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             || false,
         )

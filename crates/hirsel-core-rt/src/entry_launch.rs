@@ -1,18 +1,88 @@
 //! Options read before the first program argument.
 use super::{Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io};
 
-pub(crate) struct HostLaunch {
+/// Startup resources for one serving Execution. The scratch designation belongs
+/// to the factory's capability table, which the launcher pins until the factory exits.
+pub struct ServingStartup {
     pub(crate) control: std::sync::Mutex<Option<OwnedFd>>,
     pub(crate) front: std::sync::Mutex<Option<OwnedFd>>,
-    pub(crate) scratch: u64,
+    scratch: std::sync::atomic::AtomicU64,
+    serving_fields: Box<[u8]>,
+    fields_taken: std::sync::atomic::AtomicBool,
+    pub(crate) bindings: std::sync::Mutex<crate::runner_bindings::Registrations>,
 }
 
-impl HostLaunch {
-    pub(super) fn new((control, front): (OwnedFd, OwnedFd), scratch: u64) -> Self {
+impl ServingStartup {
+    pub fn new(
+        front: std::os::unix::net::UnixStream,
+        control: std::os::unix::net::UnixStream,
+        scratch: std::num::NonZeroU64,
+        metadata: &Metadata,
+    ) -> io::Result<Self> {
+        for stream in [&front, &control] {
+            stream.peer_addr()?;
+            stream.set_nonblocking(true)?;
+        }
+        Ok(Self::from_slots(
+            (control.into(), front.into()),
+            scratch.get(),
+            metadata,
+        ))
+    }
+
+    pub(super) fn from_slots(
+        (control, front): (OwnedFd, OwnedFd),
+        scratch: u64,
+        metadata: &Metadata,
+    ) -> Self {
         Self {
             control: Some(control).into(),
             front: Some(front).into(),
-            scratch,
+            scratch: scratch.into(),
+            serving_fields: metadata.serving_fields().into_boxed_slice(),
+            fields_taken: false.into(),
+            bindings: Default::default(),
+        }
+    }
+
+    pub(crate) fn take_serving_fields(&self) -> &[u8] {
+        if self
+            .fields_taken
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            &[]
+        } else {
+            &self.serving_fields
+        }
+    }
+
+    #[cfg(feature = "record")]
+    pub(crate) fn replay(metadata: &Metadata) -> Self {
+        Self {
+            front: None.into(),
+            control: None.into(),
+            scratch: 0.into(),
+            serving_fields: metadata.serving_fields().into_boxed_slice(),
+            fields_taken: false.into(),
+            bindings: Default::default(),
+        }
+    }
+
+    /// The owner pins the configuration and its capability table through this call.
+    pub(crate) unsafe fn take_scratch(&self, config: &super::Config) -> u64 {
+        let slot = self.scratch.swap(0, std::sync::atomic::Ordering::AcqRel);
+        let Some(index) = slot.checked_sub(1).and_then(|i| usize::try_from(i).ok()) else {
+            return 0;
+        };
+        if index >= config.capabilities_len || slot & crate::host_file::DYNAMIC_GRANT != 0 {
+            return 0;
+        }
+        // SAFETY: the slot is within the immutable grant table pinned by the caller.
+        let grant = unsafe { &*config.capabilities.add(index) };
+        if grant.kind == super::DIR && !grant.provider.is_null() {
+            slot
+        } else {
+            0
         }
     }
 }
@@ -27,6 +97,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) describe_mode: bool,
     pub(super) preview_mode: bool,
     pub(super) wake: bool,
+    pub(super) generation: Option<u64>,
     pub(super) install_child: Option<u64>,
     pub(super) move_envelope: Vec<u8>,
     pub(super) dev_store: bool,
@@ -58,6 +129,7 @@ pub(super) fn parse<'a>(
     let mut describe_mode = false;
     let mut preview_mode = false;
     let mut wake = false;
+    let mut generation = None;
     let mut install_child = None;
     let mut move_envelope = None;
     let mut dev_store = false;
@@ -158,6 +230,14 @@ pub(super) fn parse<'a>(
             dev_store = true;
             prefix += 1;
             break;
+        } else if let Some(value) = argument.strip_prefix(b"--hirsel-generation=") {
+            let parsed = std::str::from_utf8(value)
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            if generation.replace(parsed).is_some() {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
         } else if argument == b"--hirsel-wake" {
             if wake {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
@@ -232,6 +312,7 @@ pub(super) fn parse<'a>(
         describe_mode,
         preview_mode,
         wake,
+        generation,
         install_child,
         move_envelope: move_envelope.unwrap_or_default(),
         dev_store,

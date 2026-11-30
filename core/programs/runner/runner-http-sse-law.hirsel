@@ -506,8 +506,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         16u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(placing: placing_at(code.describe(sse_law_place), HTTP_LAW_PLACE_BYTES),
-        n_place: HTTP_LAW_PLACE_BYTES, staging: 1048576u64, h: arc.new(clone(tables)),
+    let job = Publish(registration: LocalRegistration(placing_at(code.describe(sse_law_place),
+        HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.new(clone(tables)),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
         from: take waiting, rounds: take rounds, ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
@@ -1116,10 +1116,10 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let place = code.describe(sse_event_place)
-    let job = Publish(placing: placing_at(place, HTTP_LAW_PLACE_BYTES),
-        n_place: HTTP_LAW_PLACE_BYTES, staging: 1048576u64, h: arc.new(clone(tables)),
-        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
-        from: take waiting, rounds: take rounds, ready: take ready_to, generations: None)
+    let job = Publish(registration: LocalRegistration(placing_at(place, HTTP_LAW_PLACE_BYTES)),
+        staging: 1048576u64, h: arc.new(clone(tables)), read_handle: result.unwrap(store.reader(db,
+        0u64)), base: RowsAt(store.snapshot(db)), from: take waiting, rounds: take rounds,
+        ready: take ready_to, generations: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("E6 publisher did not start")

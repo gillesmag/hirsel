@@ -42,6 +42,9 @@ use unit::{instance_builtins, prepare_unit};
 mod place_image;
 #[path = "place_members.rs"]
 mod place_members;
+pub use place_image::EvaluatorPlace;
+#[cfg(unix)]
+pub use place_image::ServingInput;
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;

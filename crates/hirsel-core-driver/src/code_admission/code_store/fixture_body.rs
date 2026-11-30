@@ -10,21 +10,115 @@ pub(super) fn replay_declaration() -> normal::ExportDeclaration {
 }
 
 #[test]
-fn front_session_requires_toolchain_runner() {
+fn startup_getters_require_toolchain_runner() {
     let harness = Harness::new(LARGE);
-    let mut fixture = Fixture::new("entry");
-    let entry = fixture.body(
-        "entry",
-        "()",
-        "sig g1 = () -> (u64)",
-        "v0: u64 = call rt.front_session g1 ()\nreturn",
-    );
-    fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
-    fixture.recipe.toolchain.push(crate::package("runner"));
-    assert!(matches!(
-        failure(harness.admit(&fixture)),
-        AdmissionError::Binding("Front session requires the toolchain Runner")
-    ));
+    for op in ["front_session", "lifecycle_session", "startup_scratch"] {
+        let mut fixture = Fixture::new("entry");
+        let entry = fixture.body(
+            "entry",
+            "()",
+            "sig g1 = () -> (u64)",
+            &format!("v0: u64 = call rt.{op} g1 ()\nreturn"),
+        );
+        fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
+        fixture.recipe.toolchain.push(crate::package("runner"));
+        assert!(
+            matches!(
+                failure(harness.admit(&fixture)),
+                AdmissionError::Binding("startup getter requires the toolchain Runner")
+            ),
+            "{op}"
+        );
+    }
+    use hirsel_core_ids::binding::{BindingOperation, RegistrationKind};
+    let operations = RegistrationKind::ALL
+        .iter()
+        .flat_map(|kind| kind.operations().iter().copied());
+    for operation in std::iter::once(None).chain(operations.map(Some)) {
+        let name = operation.map_or("installed_bindings", |op| {
+            op.symbol().name().strip_prefix("hirsel_core_").unwrap()
+        });
+        let mut signature = vec!["&mut t0"];
+        let mut arguments = vec!["&a0"];
+        let mut types = vec!["t0"];
+        let mut slots = 1;
+        if operation.is_none() {
+            signature.push("u64");
+            arguments.push("v0");
+        }
+        if let Some(op) = operation {
+            signature.extend(["u64", "u64"]);
+            arguments.extend(["v0", "v0"]);
+            let write = !matches!(
+                op,
+                BindingOperation::Compute | BindingOperation::Granted | BindingOperation::Query
+            );
+            if op == BindingOperation::Query {
+                signature.push("&view t0");
+                arguments.push("&a1");
+                types.push("t0");
+                slots += 1;
+            }
+            if write {
+                signature.extend(["&mut t0", "&view t0"]);
+                arguments.extend(["&a1", "&a2"]);
+                types.extend(["t0", "t0"]);
+                slots += 2;
+            }
+            signature.push(if op == BindingOperation::Granted {
+                "&take t0"
+            } else {
+                "&view t0"
+            });
+            arguments.push(if write {
+                "&a3"
+            } else if op == BindingOperation::Query {
+                "&a2"
+            } else {
+                "&a1"
+            });
+            types.push("t0");
+            slots += 1;
+        }
+        let mut source = format!(
+            "core v1\ntype t0 = own \"app@1/main/Operand\" {{ word: u64 }}\nsig g0 = () -> ()\nsig g1 = ({}) -> ()\ninst n0 = app@1/main/entry [] []\nfn f0 = n0 g0 {{\n",
+            signature.join(", "),
+        );
+        for i in 0..slots {
+            source.push_str(&format!("  slot s{i} = t0\n  addr a{i} = s{i} : t0\n"));
+        }
+        for i in 1..slots {
+            source.push_str(&format!("  addr a{} = s{i} field 0 : u64\n", slots + i - 1));
+        }
+        source.push_str("b0:\n  v0: u64 = const 0\n");
+        for i in 0..slots {
+            source.push_str(&format!("  live s{i}\n  address a{i}\n"));
+        }
+        for i in 1..slots {
+            let field = slots + i - 1;
+            source.push_str(&format!("  address a{field}\n  store a{field}, v0\n"));
+        }
+        source.push_str(&format!(
+            "  call rt.{name}[{}] g1 ({})\n  return\n}}",
+            types.join(", "),
+            arguments.join(", ")
+        ));
+        let mut fixture = Fixture::new("entry");
+        let module = hirsel_core_ir::text::parse(&source).unwrap();
+        let body = fixture.module_body("entry", module, vec![]);
+        fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);
+        fixture.recipe.toolchain.push(crate::package("runner"));
+        let expected = if operation.is_some() {
+            "installed binding call requires the toolchain Runner"
+        } else {
+            "startup getter requires the toolchain Runner"
+        };
+        let refused = failure(harness.admit(&fixture));
+        assert!(
+            matches!(refused, AdmissionError::Binding(reason) if reason == expected),
+            "{name}: {refused:?}"
+        );
+    }
 }
 
 #[test]

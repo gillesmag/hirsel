@@ -1,5 +1,24 @@
 //! Installation authority kept by the launcher that owns a serving pool.
-use super::{Config, ContentHash, Installed, Loader, Refusal};
+use super::{Bindings, Config, ContentHash, Installed, Loader, Refusal};
+
+use hirsel_mod::{Module, ServingRecipe};
+use std::sync::Arc;
+
+/// Holds the checked registration and pins its admitted image for either executor.
+pub struct ServingInstallation {
+    root: ContentHash,
+    bindings: Arc<Bindings>,
+}
+
+impl ServingInstallation {
+    pub fn release(&self) -> ContentHash {
+        self.root
+    }
+
+    pub fn bindings(&self) -> &Arc<Bindings> {
+        &self.bindings
+    }
+}
 
 pub struct ServingInstaller {
     loader: Loader,
@@ -34,5 +53,42 @@ impl ServingInstaller {
         self.loader
             .load_image(bytes, assembly_digest, None, true, Some(self))
             .map(Installed)
+    }
+
+    /// Check the package identities before publishing the image to the serving pool.
+    pub fn install_place(
+        &self,
+        recipe: &ServingRecipe,
+        bytes: &[u8],
+        assembly_digest: ContentHash,
+    ) -> Result<ServingInstallation, Refusal> {
+        let module = Module::parse(bytes).map_err(Refusal::Malformed)?;
+        if module.header.coreir != recipe.root {
+            return Err(Refusal::Mismatch("release recipe"));
+        }
+        if module.registration().map_err(Refusal::Malformed)?
+            != Some(recipe.registration.descriptor())
+        {
+            return Err(Refusal::Mismatch("registration"));
+        }
+        if module.serving_factory().map_err(Refusal::Malformed)?
+            != Some(recipe.factory.descriptor())
+        {
+            return Err(Refusal::Mismatch("serving factory"));
+        }
+        if module
+            .binding_table()
+            .map_err(Refusal::Malformed)?
+            .and_then(|table| table.schema)
+            != Some(recipe.schema)
+        {
+            return Err(Refusal::Mismatch("Store schema"));
+        }
+        let installed = self.install(bytes, assembly_digest)?;
+        let bindings = installed.bindings(bytes)?.ok_or(Refusal::NoEntry)?;
+        Ok(ServingInstallation {
+            root: recipe.root,
+            bindings: Arc::new(bindings),
+        })
     }
 }

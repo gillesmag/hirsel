@@ -147,12 +147,12 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let _ = store.manage_journal_groups(mut db)
     let a = store.main_commit_version(db)
     let mut reg = result.unwrap(placed(code.describe(board_place), 1048576u64))
-    if list.len(reg.writers) != 1u64 || list.len(reg.slots) != 1u64 {
+    if list.len(reg.writers) != 1u64 || list.len(captured_rows(reg)) != 1u64 {
         return Error("expected one emitting writer and one checked query")
     }
     for row in reg.t.rows {
         match row.index {
-            CheckedSlot(index) => if reg.slots[index].binding.key != row.key {
+            CheckedSlot(index) => if captured_rows(reg)[index].binding.key != row.key {
                 return Error("query binding has the wrong key")
             },
             Writer(_) => if let Some(Emitting(..)) = registered_writer(reg, row.key) {} else {
@@ -167,8 +167,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         mailbox(8u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(code.describe(
-        board_place), 1048576u64), n_place: 1048576u64, staging: 1048576u64, h: arc.new(
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: LocalRegistration(
+        placing_at(code.describe(board_place), 1048576u64)), staging: 1048576u64, h: arc.new(
         store.copy_env(handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(
         store.snapshot(db)), from: take inbox, rounds: take rounds, ready: take ready,
         generations: None), publish)
@@ -462,11 +462,10 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         16u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(placing: placing_at(place,
-        HTTP_LAW_PLACE_BYTES), n_place: HTTP_LAW_PLACE_BYTES, staging: 1048576u64, h: arc.share(
-        handles), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(
-        db)), from: take waiting, rounds: take rounds, ready: take ready, generations: None),
-        publish)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: LocalRegistration(
+        placing_at(place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.share(handles),
+        read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
+        from: take waiting, rounds: take rounds, ready: take ready, generations: None), publish)
     if let Ok(None) = channel.receive(started) {} else {
         fail("witness publisher startup")
     }

@@ -4,10 +4,114 @@ impl Cx<'_, '_, '_> {
     pub(super) fn runner_operation(
         &mut self,
         binding: u16,
+        f: usize,
+        types: &[TyId],
         vals: &[Option<ValueId>],
         result: TyId,
         n: NodeId,
     ) -> Option<Option<ValueId>> {
+        if binding == u16::MAX - 9 {
+            let output = self.runtime_type(result, n)?;
+            let out = self.new_slot(PlaceTy::Declared(output), n);
+            let descriptor = vals.first().copied().flatten()?;
+            let word = Ty::Scalar(Scalar::U64);
+            let descriptor = match self.b.values[descriptor.index()] {
+                Ty::Ptr => self.reinterpret(descriptor, Ty::Ptr, word, n)?,
+                ty if ty == word => descriptor,
+                _ => return None,
+            };
+            self.runtime_row(
+                RtOp::InstalledBindings { output },
+                &[Arg::Address(out), Arg::Value(descriptor)],
+                n,
+            )?;
+            return Some(Some(self.pointer(out, n)));
+        }
+        if let Some(operation) = binding::runner_call(binding) {
+            use hirsel_core_ids::binding::BindingOperation as Op;
+            let output = self.runtime_type(result, n)?;
+            let out = self.new_slot(PlaceTy::Declared(output), n);
+            let mut args = vec![
+                Arg::Address(out),
+                Arg::Value(vals[0]?),
+                Arg::Value(vals[1]?),
+            ];
+            let mut places = Vec::new();
+            for (param, &value) in self.p.fns[f].params.iter().zip(vals).skip(2) {
+                let ty = subst(&mut self.t, param.ty, types);
+                let (id, address) = self.runtime_place(ty, value, n)?;
+                places.push(id);
+                args.push(Arg::Address(address));
+            }
+            let op = match (operation, places.as_slice()) {
+                (Op::Compute, &[input]) => RtOp::RunnerCompute { output, input },
+                (Op::Granted, &[input]) => RtOp::RunnerGranted { output, input },
+                (Op::Query, &[declarations, input]) => RtOp::RunnerQuery {
+                    output,
+                    declarations,
+                    input,
+                },
+                (Op::TransactLocal, &[draft, indexes, input]) => RtOp::RunnerTransactLocal {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                (Op::TransactServe, &[draft, indexes, input]) => RtOp::RunnerTransactServe {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                (Op::TransactResume, &[draft, indexes, input]) => RtOp::RunnerTransactResume {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                (Op::TransactTrigger, &[draft, indexes, input]) => RtOp::RunnerTransactTrigger {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                (Op::TransactAttempt, &[draft, indexes, input]) => RtOp::RunnerTransactAttempt {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                (Op::FencedAttempt, &[draft, indexes, input]) => RtOp::RunnerFencedAttempt {
+                    output,
+                    draft,
+                    indexes,
+                    input,
+                },
+                _ => {
+                    self.gap(n, "Runner binding declaration has the wrong operand count");
+                    return Some(None);
+                }
+            };
+            self.runtime_row(op, &args, n)?;
+            if operation == Op::Granted {
+                self.consume(vals[2], n);
+            }
+            return Some(Some(self.pointer(out, n)));
+        }
+        if binding == u16::MAX - 8 {
+            use hirsel_core_ids::launch::{DESCRIBE_HOOKS_VERSION, DESCRIBE_VERSION};
+            let ty = self.runtime_type(result, n)?;
+            let out = self.new_slot(PlaceTy::Declared(ty), n);
+            let word = Ty::Scalar(Scalar::U32);
+            for (i, version) in [DESCRIBE_VERSION, DESCRIBE_HOOKS_VERSION]
+                .into_iter()
+                .enumerate()
+            {
+                let value = self.konst(word, u64::from(version), n)?;
+                self.runtime_store(out, &[Step::Field(i as u32)], word, value, n);
+            }
+            return Some(Some(self.pointer(out, n)));
+        }
         if binding == u16::MAX - 6 {
             let [kind, limit, ..] = self.runtime_row(RtOp::ByteGrant { current: true }, &[], n)?;
             let ty = self.runtime_type(result, n)?;
@@ -26,10 +130,14 @@ impl Cx<'_, '_, '_> {
                     .map(|v| v[0]),
             );
         }
-        if binding == u16::MAX - 1 {
+        if matches!(u16::MAX - binding, 1 | 7) {
             let view = self.runtime_type(result, n)?;
             let output = self.new_slot(PlaceTy::Declared(view), n);
-            self.runtime_row(RtOp::LaunchTarget { view }, &[Arg::Address(output)], n)?;
+            let op = match u16::MAX - binding {
+                1 => RtOp::LaunchTarget { view },
+                _ => RtOp::ServingFields { view },
+            };
+            self.runtime_row(op, &[Arg::Address(output)], n)?;
             return Some(Some(self.pointer(output, n)));
         }
         if binding == u16::MAX {
@@ -47,12 +155,13 @@ impl Cx<'_, '_, '_> {
 
     fn startup_handle(&mut self, binding: u16, result: TyId, n: NodeId) -> Option<Option<ValueId>> {
         let u = Ty::Scalar(Scalar::U64);
-        let [handle, ..] = if binding == u16::MAX - 5 {
-            self.runtime_row(RtOp::FrontSession, &[], n)?
-        } else {
-            let field = self.konst(u, u64::from(binding == u16::MAX - 4), n)?;
-            self.runtime_row(RtOp::LaunchHandle, &[Arg::Value(field)], n)?
+        let operation = match u16::MAX - binding {
+            3 => RtOp::LifecycleSession,
+            4 => RtOp::StartupScratch,
+            5 => RtOp::FrontSession,
+            _ => return None,
         };
+        let [handle, ..] = self.runtime_row(operation, &[], n)?;
         let has_handle = self.runtime_nonzero(u, handle, n)?;
         Some(self.runtime_result(
             result,

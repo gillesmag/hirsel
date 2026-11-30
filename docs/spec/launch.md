@@ -201,6 +201,7 @@ duplicate registration and timeout errors leave the output destination alone.
 The native launcher consumes the private prefix before constructing user `Args`. Every native
 executable recognises the same private options, place or not: `--hirsel-describe`<!-- doc-ref: external -->,
 `--hirsel-preview`<!-- doc-ref: external -->, `--hirsel-n-place=<bytes>`<!-- doc-ref: external -->, `--hirsel-wake`<!-- doc-ref: external -->,
+`--hirsel-generation=<child generation>`<!-- doc-ref: external -->,
 `--hirsel-idle=<ms>`<!-- doc-ref: external -->, `--hirsel-witness=<version>`<!-- doc-ref: external -->, `--hirsel-store-id=<hex>`<!-- doc-ref: external -->,
 `--hirsel-install-predecessor=<hex>`<!-- doc-ref: external -->, `--hirsel-install-child=<activation>`<!-- doc-ref: external --> and
 `--hirsel-dev-store`<!-- doc-ref: external --> (each of the last two ends the prefix), and `--hirsel-exec=<approval>`<!-- doc-ref: external -->
@@ -1092,7 +1093,10 @@ directories on first activation and when the serving image changes. The remote c
 validates the image digest during its handshake, including after a body-only edit.
 A rejected edit leaves the preceding generation and its SDK serving.
 If a child exits, dev reports `PlaceCrashed` and restarts its serving image on
-the same listener. A Place also reopens its store. Successful recovery reports `Restarted`.
+the same listener. A Place also reopens its store. Before acknowledging the Store or
+attaching ingress, dev and production validate the opening report against the selected
+activation, Store ID, registration binding and allowance. A recovery open with missing
+or conflicting evidence is refused. Successful recovery reports `Restarted`.
 JSON snapshots and events name the member in `subject.place`. Each member
 numbers its own edit attempts. The terminal end record covers the session.
 Use a member directory for status, edit receipts and control. Stopping any
@@ -2494,6 +2498,17 @@ are:
 
 A trusted group may hold an approved `Exec` grant to run tools. The launcher's control
 socket belongs to the host. No group child inherits it.
+
+**Runner startup.** Each serving Execution has a sealed startup record. Runner
+takes the Front stream, the lifecycle control stream, the group's scoped scratch
+directory, the typed serving launch fields and the opaque installed-bindings handle once. It passes its checked startup
+values to the serving factory. Both executors use the lifecycle stream and the
+scratch directory for export and backup. The Front stream carries ingress.
+The serving fields include the child generation that the launcher assigned to
+this stream. Dev supplies its serving generation and a local Front uses its
+own generation. Runner uses that value for the acceptor fence. A Store
+activation version can persist across serving generations. A managed
+recording preserves the generation for replay.
 
 **Dedicated child lifecycle.** The launcher starts the image directly in a
 new session, enters its working directory by descriptor, and passes only its mode's

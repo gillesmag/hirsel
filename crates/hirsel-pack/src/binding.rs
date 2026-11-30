@@ -107,6 +107,10 @@ impl Storage {
         })
     }
 
+    pub(crate) fn table(&self) -> *mut u8 {
+        self.storage.as_ptr()
+    }
+
     pub(crate) unsafe fn initialize(
         &mut self,
         context: *mut Context,

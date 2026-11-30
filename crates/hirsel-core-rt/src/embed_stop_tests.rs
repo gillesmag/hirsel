@@ -55,44 +55,115 @@ fn front_stream_is_taken_once_by_its_place() {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
 
-    unsafe extern "C" fn echo(ctx: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
+    unsafe extern "C" fn echo(ctx: *mut Context, cfg: *const Config, _: *mut MainResult) -> u8 {
         // SAFETY: the run pins its registry and stream through this call.
         unsafe {
-            let first = crate::process::hirsel_core_front_session(ctx);
-            if first == 0 || crate::process::hirsel_core_front_session(ctx) != 0 {
+            let front = crate::process::hirsel_core_front_session(ctx);
+            let control = crate::process::hirsel_core_lifecycle_session(ctx);
+            let scratch = crate::process::hirsel_core_startup_scratch(ctx);
+            if front == 0
+                || control == 0
+                || front == control
+                || crate::process::hirsel_core_front_session(ctx) != 0
+                || crate::process::hirsel_core_lifecycle_session(ctx) != 0
+                || scratch == 0
+                || crate::entry::hirsel_core_capability_handle(ctx, scratch)
+                    != *(*cfg).state.cast::<u64>()
+                || crate::process::hirsel_core_startup_scratch(ctx) != 0
+            {
                 return 1;
             }
-            let fd = (*(*ctx).host_files.open()).fd(first);
+            let mut fields = std::mem::MaybeUninit::uninit();
+            crate::process::hirsel_core_serving_fields(ctx, fields.as_mut_ptr());
+            let first = fields.assume_init();
+            if first.len < 16 {
+                return 1;
+            }
+            let place_budget = first.data.cast::<[u8; 8]>().read();
+            let generation = first
+                .data
+                .add(first.len as usize - 8)
+                .cast::<[u8; 8]>()
+                .read();
+            if u64::from_le_bytes(generation) != u64::from_le_bytes(place_budget) + 7 {
+                return 1;
+            }
+            crate::process::hirsel_core_serving_fields(ctx, fields.as_mut_ptr());
+            if fields.assume_init().len != 0 {
+                return 1;
+            }
             let mut byte = 0u8;
-            u8::from(
-                libc::read(fd, (&raw mut byte).cast(), 1) != 1
-                    || libc::write(fd, (&raw const byte).cast(), 1) != 1,
-            )
+            for key in [front, control] {
+                let fd = (*(*ctx).host_files.open()).fd(key);
+                if libc::read(fd, (&raw mut byte).cast(), 1) != 1
+                    || u64::from(byte.to_ascii_lowercase()) != u64::from_le_bytes(place_budget)
+                    || libc::write(fd, (&raw const byte).cast(), 1) != 1
+                {
+                    return 1;
+                }
+            }
+            0
         }
     }
     let a = Execution::contained();
     let b = Execution::contained();
     let (mut x, sx) = UnixStream::pair().unwrap();
     let (mut y, sy) = UnixStream::pair().unwrap();
-    a.install_front_session(sx).unwrap();
-    b.install_front_session(sy).unwrap();
+    let (mut lc_x, cx) = UnixStream::pair().unwrap();
+    let (mut lc_y, cy) = UnixStream::pair().unwrap();
+    let startup = |front, control, budget| {
+        std::sync::Arc::new(
+            crate::entry::ServingStartup::new(
+                front,
+                control,
+                std::num::NonZeroU64::new(1).unwrap(),
+                &hirsel_core_ids::launch::Metadata::source("test", budget, false)
+                    .with_serving_generation(budget + 7),
+            )
+            .unwrap(),
+        )
+    };
+    let startup_a = startup(sx, cx, u64::from(b'x'));
+    a.install_serving_startup(startup_a.clone()).unwrap();
+    b.install_serving_startup(startup(sy, cy, u64::from(b'y')))
+        .unwrap();
+    assert_eq!(
+        a.install_serving_startup(startup_a).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
     x.write_all(b"x").unwrap();
     y.write_all(b"y").unwrap();
-    let config = test_config(ptr::null_mut());
-    for (owner, front, expected) in [(&b, &mut y, b'y'), (&a, &mut x, b'x')] {
+    lc_x.write_all(b"X").unwrap();
+    lc_y.write_all(b"Y").unwrap();
+    let scratch_a = tempfile::tempdir().unwrap();
+    let scratch_b = tempfile::tempdir().unwrap();
+    let mut os = crate::os::OsProvider::from_streams(None, None);
+    let dir_a = os.grant(scratch_a.path()).unwrap();
+    let dir_b = os.grant(scratch_b.path()).unwrap();
+    let provider = os.provider();
+    for (owner, front, control, expected, mut dir) in [
+        (&b, &mut y, &mut lc_y, b'y', dir_b),
+        (&a, &mut x, &mut lc_x, b'x', dir_a),
+    ] {
+        let grant = hirsel_rt_kernel::entry::Grant {
+            kind: crate::entry::DIR,
+            handle: dir,
+            provider: &provider,
+            terminal: false,
+        };
+        let config = Config {
+            capabilities: &grant,
+            capabilities_len: 1,
+            ..test_config((&raw mut dir).cast())
+        };
         // SAFETY: both Place and config outlive the worker's invocation.
         assert_eq!(unsafe { run_contained_worker(owner, &config, echo) }, Ok(0));
-        front.set_nonblocking(true).unwrap();
-        let mut echoed = [0];
-        front.read_exact(&mut echoed).unwrap();
-        assert_eq!(echoed, [expected]);
-        assert_eq!(
-            owner
-                .install_front_session(UnixStream::pair().unwrap().0)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::AlreadyExists
-        );
+        for (peer, byte) in [(front, expected), (control, expected.to_ascii_uppercase())] {
+            peer.set_nonblocking(true).unwrap();
+            let mut echoed = [0];
+            peer.read_exact(&mut echoed).unwrap();
+            assert_eq!(echoed, [byte]);
+        }
     }
 }
 

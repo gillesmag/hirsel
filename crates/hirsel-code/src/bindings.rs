@@ -4,6 +4,15 @@ use super::{ImageEntries, Installed, Refusal};
 use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_mod::{BindingCandidate, EntryRole, Module};
 
+/// The private, same-image transfer from the registration table to its factory.
+#[derive(Clone, Copy)]
+pub struct BindingHandoff {
+    pub identity: hirsel_core_ids::ContentHash,
+    pub descriptor: usize,
+    pub entry: usize,
+    pub output: hirsel_core_ids::ContentHash,
+}
+
 /// Native addresses of one installed Place's activation and binding table
 /// functions. It keeps the image installed.
 pub struct Bindings {
@@ -21,6 +30,8 @@ pub struct Bindings {
     pub key: usize,
     /// `release(context, out, table) -> status`.
     pub release: usize,
+    /// Descriptor and entry addresses and the verified return type.
+    pub handoff: Option<BindingHandoff>,
     pub size: usize,
     pub align: usize,
     candidates: Box<[BindingCandidate]>,
@@ -90,6 +101,21 @@ impl Installed {
             fact: text(table.fact),
             key: text(table.key),
             release: text(table.release),
+            handoff: table
+                .handoff
+                .map(|h| {
+                    let row = locals
+                        .iter()
+                        .find(|e| e.descriptor == h.descriptor)
+                        .ok_or(Refusal::NoEntry)?;
+                    Ok::<_, Refusal>(BindingHandoff {
+                        identity: row.identity,
+                        descriptor: self.0.data + h.descriptor as usize,
+                        entry: text(row.text),
+                        output: h.output,
+                    })
+                })
+                .transpose()?,
             size: table.size as usize,
             align: table.align as usize,
             candidates,
@@ -99,6 +125,11 @@ impl Installed {
 }
 
 impl Bindings {
+    /// Closed PACK-15 candidates in the admitted image directory.
+    pub fn candidates(&self) -> &[BindingCandidate] {
+        &self.candidates
+    }
+
     /// The checked candidate whose local callable descriptor is at `descriptor`,
     /// and its adapter's address.
     pub fn candidate(&self, descriptor: usize) -> Option<(&BindingCandidate, usize)> {

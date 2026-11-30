@@ -15,6 +15,87 @@ pub(super) fn parse_pack(
     tys: &mut impl FnMut(usize) -> Result<Vec<TypeId>, String>,
 ) -> Result<Option<RtOp>, String> {
     Ok(Some(match name {
+        "installed_bindings" => RtOp::InstalledBindings { output: tys(1)?[0] },
+        "runner_compute" => {
+            let rows = tys(2)?;
+            RtOp::RunnerCompute {
+                output: rows[0],
+                input: rows[1],
+            }
+        }
+        "runner_granted" => {
+            let rows = tys(2)?;
+            RtOp::RunnerGranted {
+                output: rows[0],
+                input: rows[1],
+            }
+        }
+        "runner_transact_local" => {
+            let rows = tys(4)?;
+            RtOp::RunnerTransactLocal {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "runner_transact_serve" => {
+            let rows = tys(4)?;
+            RtOp::RunnerTransactServe {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "runner_transact_resume" => {
+            let rows = tys(4)?;
+            RtOp::RunnerTransactResume {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "runner_transact_trigger" => {
+            let rows = tys(4)?;
+            RtOp::RunnerTransactTrigger {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "runner_transact_attempt" => {
+            let rows = tys(4)?;
+            RtOp::RunnerTransactAttempt {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "runner_query" => {
+            let rows = tys(3)?;
+            RtOp::RunnerQuery {
+                output: rows[0],
+                declarations: rows[1],
+                input: rows[2],
+            }
+        }
+        "runner_fenced_attempt" => {
+            let rows = tys(4)?;
+            RtOp::RunnerFencedAttempt {
+                output: rows[0],
+                draft: rows[1],
+                indexes: rows[2],
+                input: rows[3],
+            }
+        }
+        "front_session" => RtOp::FrontSession,
+        "lifecycle_session" => RtOp::LifecycleSession,
+        "startup_scratch" => RtOp::StartupScratch,
+        "serving_fields" => RtOp::ServingFields { view: tys(1)?[0] },
         "code_bind" => RtOp::CodeBind,
         "code_load" => RtOp::CodeLoad,
         "code_share" => RtOp::CodeShare,
@@ -145,10 +226,83 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::ByteGrant { current: false } => "rt.root_grant".into(),
         RtOp::ByteGrant { current: true } => "rt.current_grant".into(),
         RtOp::LaunchWord => "rt.launch_word".into(),
+        RtOp::InstalledBindings { output } => format!("rt.installed_bindings[t{}]", output.0),
+        RtOp::RunnerCompute { output, input } => {
+            format!("rt.runner_compute[t{}, t{}]", output.0, input.0)
+        }
+        RtOp::RunnerGranted { output, input } => {
+            format!("rt.runner_granted[t{}, t{}]", output.0, input.0)
+        }
+        RtOp::RunnerTransactLocal {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_transact_local[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
+        RtOp::RunnerTransactServe {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_transact_serve[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
+        RtOp::RunnerTransactResume {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_transact_resume[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
+        RtOp::RunnerTransactTrigger {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_transact_trigger[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
+        RtOp::RunnerTransactAttempt {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_transact_attempt[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
+        RtOp::RunnerQuery {
+            output,
+            declarations,
+            input,
+        } => {
+            format!(
+                "rt.runner_query[t{}, t{}, t{}]",
+                output.0, declarations.0, input.0
+            )
+        }
+        RtOp::RunnerFencedAttempt {
+            output,
+            draft,
+            indexes,
+            input,
+        } => format!(
+            "rt.runner_fenced_attempt[t{}, t{}, t{}, t{}]",
+            output.0, draft.0, indexes.0, input.0
+        ),
         RtOp::FrontSession => "rt.front_session".into(),
-        RtOp::LaunchHandle => "rt.launch_handle".into(),
+        RtOp::LifecycleSession => "rt.lifecycle_session".into(),
+        RtOp::StartupScratch => "rt.startup_scratch".into(),
         RtOp::SecretShare => "rt.secret_share".into(),
         RtOp::DescribeEmit => "rt.describe_emit".into(),
+        RtOp::ServingFields { view } => format!("rt.serving_fields[t{}]", view.0),
         RtOp::Flow(op) => format!("rt.{}", op.name()),
         RtOp::Closed(i) => format!("rt.closed_{i}"),
         RtOp::LaunchTarget { view } => format!("rt.launch_target[t{}]", view.0),

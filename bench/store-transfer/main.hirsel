@@ -173,7 +173,7 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection, listen: Addr) -> runner.PlaceConfig[(), Handles, ()] {
     let bind = runner.Mint(seed: (), mint: transfer_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(backing: runner.disk_backing(directory), sizes: store.default_settings(),
+    runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory), sizes: store.default_settings(),
         selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
         schema: code.describe(schema), session: runner.wire_defaults(65536u64,
         std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,

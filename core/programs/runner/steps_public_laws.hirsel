@@ -178,7 +178,7 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
-    runner.PlaceConfig(backing: runner.disk_backing(dir), sizes: {
+    runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
     }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, on_migrate: None,
         schema: code.describe(law_schema), session: wire, max_sessions: 1u64, proxies: list.new(),

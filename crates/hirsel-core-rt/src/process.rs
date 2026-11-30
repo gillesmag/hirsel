@@ -65,56 +65,75 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
     #[cfg(feature = "record")]
     unsafe {
         let files = &mut *host_file::files(context);
-        if files.managed_control.1 != 0 {
+        if files.managed_startup {
             return crate::tape::managed::take_front(context);
         }
     }
-    let fd = if let Some(execution) =
-        crate::run_stop::current_execution().filter(|e| e.is_contained())
-    {
-        execution.take_front_session()
-    } else {
-        // SAFETY: the run pins its configuration and its OS launch state.
-        unsafe { crate::entry::launch_host((*context).run) }
-            .and_then(|host| host.front.lock().unwrap().take())
-    };
+    let fd = crate::run_stop::current_execution()
+        .and_then(|e| e.serving_startup())
+        .and_then(|s| s.front.lock().unwrap().take());
+    unsafe { adopt_startup_stream(context, fd) }
+}
+
+unsafe fn adopt_startup_stream(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {
     let Some(fd) = fd else { return 0 };
     // SAFETY: this worker owns the socket registry through guest return.
     unsafe { crate::os_net::adopt_socket((*context).host_files.open(), fd) }
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
 }
 
-/// Take the place control socket once (field 0) or read the scratch grant (1).
+/// Take this Execution's lifecycle control stream.
 /// # Safety
-/// The context and its configuration are pinned for the current run.
+/// The active worker pins its context and host files.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_launch_handle(context: *mut Context, field: u64) -> u64 {
+pub unsafe extern "C" fn hirsel_core_lifecycle_session(context: *mut Context) -> u64 {
     #[cfg(feature = "record")]
     {
-        // SAFETY: the run pins Files, and its one worker serializes handle transfers.
-        let managed = unsafe { &mut (*host_file::files(context)).managed_control };
-        if managed.1 != 0 {
-            return match field {
-                0 => std::mem::take(&mut managed.0),
-                1 => managed.1,
-                _ => 0,
-            };
+        let files = unsafe { &mut *host_file::files(context) };
+        if files.managed_startup {
+            return std::mem::take(&mut files.managed_control.0);
         }
     }
-    let Some(host) = (unsafe { crate::entry::launch_host((*context).run) }) else {
-        return 0;
-    };
-    match field {
-        0 => {
-            let control = host.control.lock().unwrap().take();
-            control
-                .and_then(|fd| unsafe {
-                    crate::os_net::adopt_socket((*context).host_files.open(), fd).ok()
-                })
-                .unwrap_or(0)
+    let fd = crate::run_stop::current_execution()
+        .and_then(|e| e.serving_startup())
+        .and_then(|s| s.control.lock().unwrap().take());
+    unsafe { adopt_startup_stream(context, fd) }
+}
+
+/// Take this Execution's scratch designation from its pinned capability table.
+/// # Safety
+/// The active worker pins its context and host files.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_startup_scratch(context: *mut Context) -> u64 {
+    #[cfg(feature = "record")]
+    {
+        let files = unsafe { &mut *host_file::files(context) };
+        if files.managed_startup {
+            return std::mem::take(&mut files.managed_control.1);
         }
-        1 => host.scratch,
-        _ => 0,
+    }
+    crate::run_stop::current_execution()
+        .and_then(|e| e.serving_startup())
+        .map_or(0, |s| unsafe { s.take_scratch(&*(*context).run) })
+}
+
+/// Take the typed serving fields as a value-codec view pinned to this Execution.
+/// # Safety
+/// The active worker pins its configuration and owns the fresh output carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_serving_fields(
+    _context: *const Context,
+    output: *mut hirsel_rt_kernel::provider::Buffer,
+) {
+    let fields = crate::run_stop::current_execution()
+        .and_then(|e| e.serving_startup())
+        .map_or(&[][..], |s| s.take_serving_fields());
+    unsafe {
+        *output = hirsel_rt_kernel::provider::Buffer {
+            data: fields.as_ptr().cast_mut(),
+            len: fields.len(),
+            capacity: 0,
+        }
     }
 }
 
@@ -127,9 +146,6 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
     field: u64,
     index: u64,
 ) -> u64 {
-    if let Some(word) = hirsel_core_ids::launch::describe_version_word(field, index) {
-        return word;
-    }
     // SAFETY: the launch owner pins Config and its immutable metadata.
     unsafe {
         let run = (*context).run;
@@ -398,6 +414,12 @@ unsafe fn run_config(
         // SAFETY: `standalone_gen` lives for the entire duration of `run_config`.
         Some(unsafe { crate::run_stop::ExecutionScope::enter(&standalone_gen) })
     };
+    if let Some(startup) = unsafe { crate::entry::launch_host(config) }
+        && let Some(owner) = crate::run_stop::current_execution()
+        && owner.install_serving_startup(startup.clone()).is_err()
+    {
+        return NOT_STARTED;
+    }
     // SAFETY: forwarded caller contract.
     match unsafe { run_config_inner(config, entry, run) } {
         Ok(status) => status,

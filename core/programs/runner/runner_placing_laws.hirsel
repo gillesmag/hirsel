@@ -184,7 +184,8 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
         let Some(check) = argument_check(writers, registered_key) else {
             return Error(13u64)
         }
-        if check.allowance != 65536u64 || check.steps != DEFAULT_STEPS {
+        if check.allowance != 65536u64 || check.steps != DEFAULT_STEPS || entry_recovery(writers,
+            registered_key) != entry.described.recovery {
             return Error(14u64)
         }
     }

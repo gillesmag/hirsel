@@ -22,13 +22,13 @@ mod host;
 mod install;
 mod raw;
 mod serving;
-pub use serving::ServingInstaller;
+pub use serving::{ServingInstallation, ServingInstaller};
 mod retire;
 mod runs;
 mod slot;
 mod table;
 
-pub use bindings::Bindings;
+pub use bindings::{BindingHandoff, Bindings};
 use host::Access;
 pub use raw::RawCode;
 use retire::Retire;

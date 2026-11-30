@@ -1,6 +1,6 @@
 use super::{Fault, Tape};
 use crate::{
-    entry::{self, HostLaunch},
+    entry::{self, ServingStartup},
     host_file,
 };
 use hirsel_rt_kernel::{Context, process::Config};
@@ -10,18 +10,38 @@ use hirsel_rt_kernel::{Context, process::Config};
 pub(super) unsafe fn install(
     context: *mut Context,
     config: *const Config,
-    host: Option<&HostLaunch>,
+    host: Option<&std::sync::Arc<ServingStartup>>,
+    launch: &hirsel_core_ids::launch::Metadata,
     tape: &std::sync::Arc<Tape>,
 ) -> Result<(), Fault> {
     // SAFETY: the caller pins the run's context, provider and launch handles.
     unsafe {
+        let owner = crate::run_stop::current_execution().ok_or(Fault::Corrupt)?;
+        let startup = host
+            .cloned()
+            .unwrap_or_else(|| std::sync::Arc::new(ServingStartup::replay(launch)));
+        if let Some(installed) = owner.serving_startup() {
+            if !std::ptr::eq(installed, &*startup) {
+                return Err(Fault::Corrupt);
+            }
+        } else {
+            owner
+                .install_serving_startup(startup)
+                .map_err(|_| Fault::Corrupt)?;
+        }
         let files = host_file::files(context);
         let provider = *(*config).provider;
         let scratch = match host {
-            Some(host) => (
-                *entry::hirsel_core_capability_provider(context, host.scratch),
-                entry::hirsel_core_capability_handle(context, host.scratch),
-            ),
+            Some(host) => {
+                let scratch = host.take_scratch(&*config);
+                if scratch == 0 {
+                    return Err(Fault::Corrupt);
+                }
+                (
+                    *entry::hirsel_core_capability_provider(context, scratch),
+                    entry::hirsel_core_capability_handle(context, scratch),
+                )
+            }
             None => (provider, 0),
         };
         let (p, h) = tape.on_tape(entry::DIR, scratch)?;
@@ -38,6 +58,7 @@ pub(super) unsafe fn install(
             None => 0,
         };
         let (_, handle) = tape.on_tape(entry::NET, (provider, control))?;
+        (*files).managed_startup = true;
         (*files).managed_control = (u64::from(handle as u32) << 2, scratch);
         let stream = host
             .map(|host| host.front.lock().unwrap().take().ok_or(Fault::Corrupt))

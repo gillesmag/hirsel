@@ -107,6 +107,26 @@ pub(in crate::native) fn collect_bindings(
             if at == 0 {
                 let layout = first_place(module, row)?;
                 found.table = (layout.size, layout.align);
+                found.table_type = Some(module.closure(layout.capture_type).hash);
+            }
+        } else if source == "bound_handoff" {
+            let input = first_place(module, row)?.capture_type;
+            let output = module.signatures[function.signature.index()]
+                .dest
+                .ok_or_else(|| build_error("serving handoff has no result"))?;
+            let handoff = (
+                identity,
+                module.closure(input).hash,
+                module.closure(output).hash,
+            );
+            if found
+                .handoff
+                .replace(handoff)
+                .is_some_and(|prior| prior != handoff)
+            {
+                return Err(build_error(
+                    "serving factory references conflicting handoffs",
+                ));
             }
         } else if let Some((_, operation)) = CANDIDATES.iter().find(|(name, _)| *name == source) {
             let PlaceLayout {
@@ -120,10 +140,7 @@ pub(in crate::native) fn collect_bindings(
                 signature: hirsel_core_ir::normal::signature(module, row),
                 operation: *operation,
                 capture_type: module.closure(capture_type).hash,
-                waits: matches!(
-                    operation,
-                    BindingOperation::Granted | BindingOperation::Query
-                ),
+                waits: operation.waits(),
                 plain,
                 adapter: 0,
                 size,

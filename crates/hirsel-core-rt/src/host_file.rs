@@ -372,6 +372,8 @@ pub(crate) struct Files {
     #[cfg(feature = "record")]
     pub(crate) secret_mac_tape: Option<crate::secret::sink::MacTape>,
     #[cfg(feature = "record")]
+    pub(crate) managed_startup: bool,
+    #[cfg(feature = "record")]
     pub(crate) managed_control: (u64, u64),
     #[cfg(feature = "record")]
     pub(crate) managed_front: Option<(
@@ -726,6 +728,8 @@ impl Files {
             net_tape: None,
             #[cfg(feature = "record")]
             secret_mac_tape: None,
+            #[cfg(feature = "record")]
+            managed_startup: false,
             #[cfg(feature = "record")]
             managed_control: (0, 0),
             #[cfg(feature = "record")]

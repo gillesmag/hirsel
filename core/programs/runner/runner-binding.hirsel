@@ -323,16 +323,18 @@ fn launch_env() -> LaunchEnv {
 fn launch_open_auth(mut opening: store.Opening) -> Result[(), store.Error] {
     let env = launch_env()
     if env.wake || env.install != None {
-        opening.claim_auth = launch_claim_auth()?
+        opening.claim_auth = match env.move_envelope {
+            Some(payload) => decode_claim_auth(launch_bytes(payload))?,
+            None => None,
+        }
     }
     Ok(())
 }
 
-fn launch_claim_auth() -> Result[Option[store.ClaimAuth], store.Error] {
-    let Some(raw_ref) = launch_env().move_envelope else {
+fn decode_claim_auth(raw: Bytes) -> Result[Option[store.ClaimAuth], store.Error] {
+    if list.len(raw) == 0u64 {
         return Ok(None)
     }
-    let raw = launch_bytes(raw_ref)
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     // fleet.md: Adopt (expect None) is a local operator action only, never
     // a remote move command, so a move envelope carrying Adopt is refused.
@@ -453,6 +455,83 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made:
         take other => take other,
     }
     embed_on_result(launch, take funded)
+}
+
+fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv,
+    take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
+    Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
+    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
+    let n_place = if launch.n_place_explicit {
+        launch.n_place
+    } else {
+        p.n_place
+    }
+    // Only dev launches a predecessor install, and it releases (RUNNER-SPEC v2.74 G1).
+    let install = match launch.install {
+        Some(version) => Some(InstallAt(version, fate.none())),
+        None => match launch.predecessor {
+            Some(_) => Some(InstallFrom(fate.Fates(all: Some(Release), entries: list.new()))),
+            None => None
+        },
+    }
+    if let Some(take problem) = serving_grant_refusal(made, p) {
+        if let Some(_) = install {
+            return finish_install(Error(Open(take problem)))
+        }
+        return Error(Open(take problem))
+    }
+    store_op_header(launch.store_op)?
+    let sized_store = reserve_place_store(made, p, n_place, registered, true, scoped fn(
+        short: store.Shortage, cap: Capacity) -> () waits {
+        if let DryRun = launch.store_op {
+            let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
+        } else {
+            report_store_shortage(report, short, cap)
+        }
+    })
+    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) =
+        match take sized_store {
+        Ok(take sized) => take sized,
+        Error(take e) => {
+            if let Some(_) = install {
+                return finish_install(Error(take e))
+            }
+            return Error(take e)
+        },
+    }
+    if operates(launch.store_op) {
+        return run_store_op(p, take options, n_place, launch.store_op)
+    }
+    if let Some((attempt, image, held)) = launch.prepare {
+        return operate_prepare(take p, take options, n_place, attempt, image, held)
+    }
+    if let Some(selection) = install {
+        // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
+        // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
+        return finish_install(operate_install(made, take p, take options, selection, n_place))
+    }
+    let installing = match p.selection {
+        Install(_) => true,
+        InstallAt(_, _) => true,
+        _ => false
+    }
+    if installing {
+        let selection: Selection = clone(p.selection)
+        let _ = operate_install(made, take p, take options, selection, n_place)?
+        return Ok(Unstarted)
+    }
+    let supplied: ServingFields = match p.startup {
+        Some(startup) => clone(startup.fields),
+        None => standalone_fields(launch),
+    }
+    let settings: operator.BoundPlace = clone(made.settings)
+    let registries = ServingRegistries(head: LocalRegistration(share_placing(made)),
+        publisher: LocalRegistration(share_placing(made)), sessions: LocalRegistration(take made))
+    serve_managed_place(take registries, settings, take p, take stop, status, take watching,
+        take observer, report, n_place, take supplied, take options, store_bytes,
+        take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
+        embed_on_ready(launch, frame_limit)
+    })
 }
 
 pub type HttpBindError: send = BindingRefused(BindRefusal) | BindingDeadline | BindingCapacity

@@ -162,5 +162,16 @@ fn guest_loaders_refuse_private_runner_rows() {
             Some(Refusal::Import(row))
         );
     }
-    assert_eq!(checked, ["hirsel_core_front_session"]);
+    let mut expected = vec![
+        "hirsel_core_front_session",
+        "hirsel_core_installed_bindings",
+        "hirsel_core_lifecycle_session",
+        "hirsel_core_serving_fields",
+        "hirsel_core_startup_scratch",
+    ];
+    for kind in hirsel_mod::RegistrationKind::ALL {
+        expected.extend(kind.operations().iter().map(|op| op.symbol().name()));
+    }
+    expected.sort_unstable();
+    assert_eq!(checked, expected);
 }

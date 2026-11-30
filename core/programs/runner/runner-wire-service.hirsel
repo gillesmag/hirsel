@@ -225,6 +225,7 @@ pub opaque type WireSession[G: send]: send {
     tasks: Tasks,
     config: WireConfig,
     target: String,
+    digest: Arc[Bytes],
     n_place: u64,
     me: Option[Sender[WireEvent]],
     publisher: Option[PublisherPost],
@@ -325,24 +326,24 @@ pub fn wire_service[G: send](random: Random, take session_wire: Option[BindGrant
     HeadInput], clock: Clock, tasks: Tasks, config: WireConfig, a: Args) -> Service[WireSession[
     G]] {
     wire_service_with_head(random, take session_wire, None, LifecycleHead(channel.sender(head)),
-        clock, tasks, config, launch_target(a))
+        clock, tasks, config, launch_target(a), arc.new(result.unwrap(launch_digest())))
 }
 
 fn wire_service_with_head[G: send](random: Random, take session_wire: Option[BindGrant[G]],
     take grants: Option[CallGrant[G]], take head: WireHead, clock: Clock, tasks: Tasks,
-    config: WireConfig, take target: String) -> Service[WireSession[G]] {
+    config: WireConfig, take target: String, take digest: Arc[Bytes]) -> Service[WireSession[G]] {
     let anonymous = option.unwrap(anonymous_caller(random))
     let retirement = wire_retirement(head, anonymous)
     let context: WireSession[G] = WireSession(room_link: None, anonymous: take anonymous,
         wire: take session_wire, grants: take grants, head: take head, clock: clock, tasks: tasks,
-        config: clone(config), target: take target, n_place: 0u64, me: None, publisher: None,
-        handshake: AwaitHello, session_reply_max: DEFAULT_REPLY_MAX, launches: list.new(),
-        pending: list.new(), held: map.new(), local_inflight: map.new(), refusals: 0u64, last: 0u64,
-        generation: 0u64, joined: None, joining: None, join_lease: None, marked: false, mark: None,
-        subscription: None, subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(),
-        pub_subs: list.new(), reset_seen: false, holding: false, leaving: list.new(),
-        deferred_subs: list.new(), next_sub: 0u64, progress: None, taken: None, completes: 0u64,
-        told_taken: 0u64)
+        config: clone(config), target: take target, digest: take digest, n_place: 0u64, me: None,
+        publisher: None, handshake: AwaitHello, session_reply_max: DEFAULT_REPLY_MAX,
+        launches: list.new(), pending: list.new(), held: map.new(), local_inflight: map.new(),
+        refusals: 0u64, last: 0u64, generation: 0u64, joined: None, joining: None, join_lease: None,
+        marked: false, mark: None, subscription: None, subscription_room: NoQuota,
+        sub_generation: 0u64, subs: list.new(), pub_subs: list.new(), reset_seen: false,
+        holding: false, leaving: list.new(), deferred_subs: list.new(), next_sub: 0u64,
+        progress: None, taken: None, completes: 0u64, told_taken: 0u64)
     Service(context: take context, step: wire_step, ready: wire_can_read, finish: wire_finish,
         check: wire_check_live, retirement: Some(take retirement),
         flush_subscriptions: wire_flush_subscriptions)
@@ -913,8 +914,8 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                     grant: current.grant, refusal: None, observed: current.observed,
                     reclaim_head: current.reclaim_head, restore: None))
                 return Ok(Some(Welcome(take for_welcome, current.epoch, current.grant, int.narrow(
-                    s.config.socket.max_frame), s.config.budget, result.unwrap(launch_digest()),
-                    clone(s.target), s.n_place, sample.now_ms, sample.retention_ms)))
+                    s.config.socket.max_frame), s.config.budget, clone(s.digest), clone(s.target),
+                    s.n_place, sample.now_ms, sample.retention_ms)))
             }
             let index = next - 1u64
             let wire_slot: u32 = int.narrow(index)
@@ -1149,7 +1150,7 @@ pub fn wire_target_service[G: send](random: Random, take session_wire: Option[Bi
     take grants: Option[CallGrant[G]], head: Sender[HeadInput], clock: Clock, tasks: Tasks,
     config: WireConfig, take target: String) -> Service[WireSession[G]] {
     wire_service_with_head(random, take session_wire, take grants, LifecycleHead(channel.sender(
-        head)), clock, tasks, config, take target)
+        head)), clock, tasks, config, take target, arc.new(result.unwrap(launch_digest())))
 }
 
 // The place's one Registry, built once under `bytes n_place` and owned by the allocation

@@ -253,11 +253,27 @@ fn bound_query[Outer: shareable + inert + send, H: shareable + inert + send, A, 
 
 fn bind_query_slots[G: send, H: shareable + inert + send](mut r: Registry[G, H], h: H) -> Result[(),
     RegisterError] {
-    for i in 0u64 .. list.len(r.slots) {
-        if let Query(_, _, mut entry_query) = r.slots[i].adapter {
-            let bindings = bind_slots(entry_query.slots, h)?
-            entry_query.bindings = Some(take bindings)
-        }
+    match r.slots {
+        CapturedRows(mut rows) => {
+            for i in 0u64 .. list.len(rows) {
+                bind_query_entry(mut rows[i].adapter, h)?
+            }
+        },
+        TaskRows(_, mut rows) => {
+            for i in 0u64 .. list.len(rows) {
+                if let Some(mut entry) = rows[i] {
+                    bind_query_entry(mut entry, h)?
+                }
+            }
+        },
+    }
+    Ok(())
+}
+
+fn bind_query_entry[G: send, H: shareable + inert + send](mut entry: Slot[G, H], h: H) -> Result[(),
+    RegisterError] {
+    if let Query(_, _, mut q) = entry {
+        q.bindings = Some(bind_slots(q.slots, h)?)
     }
     Ok(())
 }

@@ -61,9 +61,9 @@ fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(u32, u32), store.Er
     } else {
         0u32
     }
-    let supported: u32 = int.narrow(launch_word(DESCRIBE_VERSION_FIELD, int.widen(found)))
-    if supported != 0u32 {
-        return Error(UnsupportedDescribeVersion(found, supported))
+    let (base, hooks) = describe_versions()
+    if found != base && found != hooks {
+        return Error(UnsupportedDescribeVersion(found, base))
     }
     Ok((marker, found))
 }
@@ -89,7 +89,8 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
         store.DeclaredCollection])) ?=> Decode
     let bindings = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
         HttpDescribe])) ?=> Decode
-    let hooks: List[HookContract] = if layout.1 == DESCRIBE_HOOKS_VERSION {
+    let (_, hooks_version) = describe_versions()
+    let hooks: List[HookContract] = if layout.1 == hooks_version {
         let records = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
             HookContract])) ?=> Decode
         let count = list.len(records)
@@ -113,7 +114,7 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
         }
     }
     Ok(Describe(layout: layout, digest: take digest, target: take target, n_place: n_place,
-        revision: take revision, exported: take exported, tables: take tables,
+        revision: clone(revision), exported: take exported, tables: take tables,
         bindings: take bindings, hooks: take hooks))
 }
 
@@ -256,9 +257,9 @@ fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceR
 }
 
 fn bucket_not_current(take authority: store.Authority, plan: store.FollowerPlan, tasks: Tasks,
-    clock: Clock, expect: Option[store.StoreId], activation: u64, op_ms: u64) -> OpenError waits {
-    let read = capture_follower(take authority, plan, tasks, clock, expect, launch_env().witness,
-        op_ms)
+    clock: Clock, expect: Option[store.StoreId], activation: u64, witness: u64, op_ms: u64) ->
+    OpenError waits {
+    let read = capture_follower(take authority, plan, tasks, clock, expect, witness, op_ms)
     match take read {
         Ok((version, take description, take report)) => NotCurrent(Active(version, take description,
             take report)),
@@ -298,8 +299,9 @@ fn capture_with_service(take authority: store.Authority, plan: store.FollowerPla
     Ok((version, take selected, encode_place_read(product)?))
 }
 
-fn not_current_activation(db: store.Db, version: u64, take description: Bytes) -> OpenError waits {
-    let read = match capture_release(db, version, launch_env().witness) {
+fn not_current_activation(db: store.Db, version: u64, take description: Bytes, witness: u64) ->
+    OpenError waits {
+    let read = match capture_release(db, version, witness) {
         Ok(take raw) => take raw,
         Error(_) => list.new(),
     }
@@ -347,11 +349,16 @@ fn activation_of[G: send, H: shareable + inert + send](r: Registry[G, H], n_plac
 
 fn trigger_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64) -> Result[
     Bytes, store.Error] {
-    let entry = launch_env().revision
-    if entry.size == 0u64 {
+    serving_stamp(r, n_place, launch_bytes(launch_env().revision))
+}
+
+// An unbound revision has no stamp.
+fn serving_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
+    take revision: Bytes) -> Result[Bytes, store.Error] {
+    if list.len(revision) == 0u64 {
         return Ok(list.new())
     }
-    generation_stamp(r, n_place, launch_bytes(entry))
+    generation_stamp(r, n_place, take revision)
 }
 
 fn generation_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,

@@ -10,8 +10,8 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) 
     (), ()] {
     let mut session_sizes = wire_defaults(65536u64, std.http_origin.native_origin())
     session_sizes.n_pool = 4194304u64
-    PlaceConfig(backing: take disk, sizes: store.default_settings(), selection: Reopen,
-        place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
+    PlaceConfig(startup: None, backing: take disk, sizes: store.default_settings(),
+        selection: Reopen, place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(lag_ms: 0u64,
@@ -286,8 +286,11 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
 fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64) -> u64 waits {
     let made = placing_of(config)
     result.unwrap(bound bytes available {
-        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made, config, None, true,
-            true))
+        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made, config,
+            launch_n_place(config), true, true, scoped fn(short: store.Shortage, cap: Capacity) ->
+            () waits {
+            report_store_shortage(None, short, cap)
+        }))
         opening.share
     })
 }
@@ -431,15 +434,16 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     let mounts: Inline[Option[Dir], 2] =[None, Some(d)]
     for cache in mounts {
         let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache)
-        let db = open_bucket(take backing, options, tasks, c, r) ?=> |problem| start_text(
+        let db = open_bucket(take backing, options, tasks, c, r, false) ?=> |problem| start_text(
             backing_start_error(take problem))
         let mut owned = take db
         let rows = result.unwrap(store.table(mut owned, "data", std.codec.key_u64(),
             std.codec.of_u64()))
         let at = store.main_commit_version(owned)
-        let (take to, take publisher_task) = start_publisher(owned, true, placing_at(code.describe(
-            subs_place), 1048576u64), 1048576u64, arc.new(Qh(t: take rows)), result.unwrap(mailbox(
-            8, RowsOnly)), tasks, 4194304u64, None) ?=> |problem| start_text(Open(take problem))
+        let (take to, take publisher_task) = start_publisher(owned, true, LocalRegistration(
+            placing_at(code.describe(subs_place), 1048576u64)), 1048576u64, arc.new(Qh(
+            t: take rows)), result.unwrap(mailbox(8, RowsOnly)), tasks, 4194304u64,
+            None) ?=> |problem| start_text(Open(take problem))
         let who = fixture_owner(to, law_caller(1))
         fixture_subscribe(who, 1, query_key(code.describe(q1)), no_arg())
         let reply = result.unwrap(fixture_receive(who))
@@ -510,8 +514,11 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
         Error(RequiredOwner(key: take field, ..)) => fail(take field),
         Error(StoreData(report)) => fail(std.data.format(report)),
     }
-    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg, None,
-        true, true))
+    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg,
+        launch_n_place(cfg), true, true, scoped fn(short: store.Shortage, cap: Capacity) ->
+        () waits {
+        report_store_shortage(None, short, cap)
+    }))
     let opened = result.unwrap(store.open(tasks, directory, c, r, opening))
     let frame = store.store_limits(opened).frame
     result.unwrap(store.close(take opened))

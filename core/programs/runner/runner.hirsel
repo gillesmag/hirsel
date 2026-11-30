@@ -115,6 +115,7 @@ pub type Stop: codec + send {
 // An objects@1 place (RUNNER-SPEC v2.50). `credentials.secret` is a sealed
 // grant. The head starts the client and opens it through `open_authority`.
 pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
+    startup: Option[ServingStartup],
     backing: Backing,
     sizes: store.Settings,
     selection: Selection,
@@ -153,32 +154,12 @@ fn launch_word(field: u64, index: u64) -> u64 {
     0u64
 }
 
-fn launch_socket() -> Option[Socket] {
-    None
-}
-
-fn launch_scratch() -> Option[Dir] {
-    None
-}
-
 fn launch_text(a: Args) -> View[String] in a {
     ""
 }
 
 fn launch_target(a: Args) -> String {
     string.from(launch_text(a))
-}
-
-pub fn status_root() -> Result[Latest[Status], Capacity] {
-    let launch = launch_env()
-    let initial = Status(phase: Starting(Recovering), digest: launch_bytes(launch.digest),
-        target: owned_launch_target(launch.target), n_place: launch.n_place, release: list.new(),
-        activation: 0u64, store_id: (0u64, 0u64), addr: None, store: store.Attention(
-        indexes: list.new(), drift: list.new(), reclaim_failures: 0u64, reclaim_pending: false,
-        archive: None), upkeep: UpkeepCounts(swept: 0u64, tours: 0u64, scrub_faults: 0u64,
-        walks: 0u64, walk_findings: 0u64, projected: 0u64))
-    let shared = arc.new(take initial)
-    Ok(latest.new(take shared))
 }
 
 fn status_response(value: Status) -> Result[(bool, String), Capacity] {
@@ -310,93 +291,54 @@ pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made:
         None, false)
 }
 
-fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv,
-    take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
-    Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
-    let n_place = if launch.n_place_explicit {
-        launch.n_place
-    } else {
-        p.n_place
-    }
-    // Only dev launches a predecessor install, and it releases (RUNNER-SPEC v2.74 G1).
-    let install = match launch.install {
-        Some(version) => Some(InstallAt(version, fate.none())),
-        None => match launch.predecessor {
-            Some(_) => Some(InstallFrom(fate.Fates(all: Some(Release), entries: list.new()))),
-            None => None
-        },
-    }
-    let mut refusal = check_keyed_grants(made, p.grants)
-    if none(refusal) {
-        refusal = check_grant_lists(made, p.grants, p.triggers, !none(p.wire))
-    }
-    if let Some(take problem) = take refusal {
-        if let Some(_) = install {
-            return finish_install(Error(Open(take problem)))
-        }
-        return Error(Open(take problem))
-    }
-    store_op_header(launch.store_op)?
-    let sized_store = reserve_place_store(made, p, report, registered, true)
-    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) =
-        match take sized_store {
-        Ok(take sized) => take sized,
-        Error(take e) => {
-            if let Some(_) = install {
-                return finish_install(Error(take e))
-            }
-            return Error(take e)
-        },
-    }
-    if operates(launch.store_op) {
-        return run_store_op(p, take options, n_place, launch.store_op)
-    }
-    if let Some((attempt, image, held)) = launch.prepare {
-        return operate_prepare(take p, take options, n_place, attempt, image, held)
-    }
-    if let Some(selection) = install {
-        // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
-        // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
-        return finish_install(operate_install(made, take p, take options, selection, n_place))
-    }
-    let installing = match p.selection {
-        Install(_) => true,
-        InstallAt(_, _) => true,
-        _ => false
-    }
-    if installing {
-        let selection: Selection = clone(p.selection)
-        let _ = operate_install(made, take p, take options, selection, n_place)?
-        return Ok(Unstarted)
-    }
+fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
+    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
+    H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
+    Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
+    take fields: ServingFields, take options: store.Opening, store_bytes: u64,
+    take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
+    on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    let ServingRegistries(head: take head_registry, publisher: take publisher_registry,
+        sessions: take session_registry) = take registries
+    let report_wake = fields.wake
+    let front_generation = fields.generation
     if p.idle == Some(0u64) {
         return Error(Missing("idle"))
     }
     if p.stop.grace_ms == 0u64 {
         return Error(Missing("grace_ms"))
     }
-    let n_publisher = wire_publisher_allowance(made.settings, p.publisher_bytes)?
-    let PlaceConfig(backing: take backing, selection: selection, on_migrate: on_migrate,
-        schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
-        listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
-        stop: stop_config, wire: take supplied_wire, grants: take place_grants,
+    let n_publisher = wire_publisher_allowance(settings, p.publisher_bytes)?
+    let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
+        on_migrate: on_migrate, schema: schema, session: take supplied_config, max_sessions: limit,
+        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants,
         triggers: take trigger_config, idle: configured_idle, ..) = take p
     let mut wire_config = take supplied_config
-    wire_config.room_policy = operator.room_at_open(made.settings, wire_config.room_policy)?
-    let idle = match launch.idle {
-        Some(ms) => Some(ms),
-        None => configured_idle
+    wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
+    let idle = if fields.idle_ms == 0u64 {
+        configured_idle
+    } else {
+        Some(fields.idle_ms)
     }
-    let credit_window = place_wire_window(wire_config, limit, launch.target.size, made.settings)?
+    let credit_window = place_wire_window(wire_config, limit, list.len(string.as_bytes(
+        fields.target)), settings)?
     let watch = status_watch(take watching)?
     let mut current = copy_status(latest.read(status))
     let mut opening_read: Bytes = list.new()
+    current.digest = clone(fields.digest)
+    current.target = string.from(fields.target)
     current.n_place = n_place
     publish_phase(status, watch, observer, mut current, Starting(Recovering))?
     let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, inbox_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(65u64)
-    let hosting = start_host_control(tasks, clock, n_place, head_to, to)?
+    let (take stream, take lifecycle) = match take startup {
+        Some(ServingStartup(front: take front, lifecycle: take control, ..)) => (Some(take front),
+            Some(take control)),
+        None => (None, None),
+    }
+    let mut connected = take stream
+    let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms,
         wire_owner_bind_bytes(supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
@@ -438,12 +380,13 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let cut = latest.handle(activity.root)
     let head_job = ManagedHead(backing: take backing, options: take options,
         follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
-        random: random, placing: share_placing(made), on_migrate: on_migrate, schema: schema,
-        n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
-        finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
-        head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
-        granting: take granting, idle: idle, expected_store: launch.store_id, generations: None,
-        publishing: None)
+        random: random, head_registry: take head_registry,
+        publisher_registry: take publisher_registry, settings: clone(settings),
+        on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher,
+        inbox: take inbox_head, finish_from: take finish_from, to: channel.sender(to),
+        drain: latest.handle(drain), head_to: channel.sender(head_to), cut: take activity,
+        triggering: take trigger_config, granting: take granting, idle: idle, fields: take fields,
+        generations: None, publishing: None)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
@@ -456,9 +399,10 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     let mut drain_waiter: Option[Task[()]] = None
     let mut ready: Option[(PlaceFront, PublisherPost)] = None
     let mut _front_owner: Option[LocalHttpFront] = None
+    let mut _attached_sessions: Option[FrontTasks] = None
     let mut listening: Option[Listen] = Some(take listen)
     let mut unused_listener_inputs = Some((take proxies, take session_binds, take session_grants,
-        take inbox_serve))
+        take inbox_serve, take session_registry))
     let mut phase: PlacePhase = OpeningPlace
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
@@ -511,7 +455,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 if !place_online(phase) {
                     return Ok(Unstarted)
                 }
-                if launch.wake && fenced_drain {
+                if report_wake && fenced_drain {
                     let Some(take control) = take hosting else {
                         return Error(Missing("wake lifecycle"))
                     }
@@ -544,17 +488,19 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             Some(take received_event) => take received_event,
             None => {
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
-                    let (take addresses, take session_wire, take serve_grants, take from_serve) =
-                        option.unwrap(replace(mut unused_listener_inputs, None))
+                    let (take addresses, take session_wire, take serve_grants, take from_serve,
+                        take for_sessions) = option.unwrap(replace(mut unused_listener_inputs,
+                        None))
                     let target = string.from(current.target)
                     let serving_config = ServePlace(listener: take listener, config: clone(
                         wire_config), window: credit_window, tasks, clock, random,
                         wire: take session_wire, grants: take serve_grants, max_sessions: limit,
                         proxies: take addresses, target: take target, publisher: take pub_to,
-                        placing: share_placing(made), n_place, rooms, head: channel.sender(head_to),
-                        inbox: take from_serve, to: channel.sender(serve_to),
-                        events: channel.sender(to), drain: latest.handle(drain),
-                        status: latest.handle(status), idle, first_write: match hosting {
+                        registration: take for_sessions, digest: arc.new(clone(current.digest)),
+                        n_place, rooms, head: channel.sender(head_to), inbox: take from_serve,
+                        to: channel.sender(serve_to), events: channel.sender(to),
+                        drain: latest.handle(drain), status: latest.handle(status), idle,
+                        first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
                     }, report)
@@ -650,6 +596,20 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
                 take seen, counts)?,
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
+            } else if let Some(take attached) = replace(mut connected, None) {
+                let funding = wire_front_funding(limit) ?=> hosting_shortage
+                match start_front_sessions(Connected(take attached), tasks, front_generation,
+                    limit + 1u64, funding.frame_limit, funding.reader_bytes, funding.writer_bytes,
+                    funding.service_bytes) {
+                    Ok((take intake, take owners)) => {
+                        _attached_sessions = Some(take owners)
+                        ready = Some((take intake, take pub_to))
+                    },
+                    Error(take problem) => {
+                        start_failure = Some(take problem)
+                        let _ = channel.try_send(head_to, HeadClose)
+                    },
+                }
             } else {
                 let source: FrontIntake = match replace(mut listening, None) {
                     Some(Tcp(at)) => match host.listen(net, at, 128u16) {
@@ -689,7 +649,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             },
             StoreAccepted => if !place_online(phase) && !place_stopping(phase) {
                 publish_phase(status, watch, observer, mut current, Ready)?
-                embed_on_ready(launch, wire_config.socket.max_frame)
+                on_ready(wire_config.socket.max_frame)
                 phase = match phase {
                     DeferredStop(_) => DeferredStop(true),
                     _ => OnlinePlace
@@ -1016,17 +976,6 @@ pub fn activation_version(db: store.Db) -> Result[u64, store.Error] waits {
     Ok(latest)
 }
 
-type HostStop: send {
-    process: Process,
-    to: Sender[()]
-}
-
-fn wait_for_host_stop(take stop: HostStop) -> () waits {
-    let HostStop(process: process, to: take to) = take stop
-    host.stopped(process)
-    let _ = take to
-}
-
 pub type MainError: send = Usage(Exit) | Start(StartError)
 
 pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, errors: Stderr,
@@ -1034,13 +983,9 @@ pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, er
     RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     start_server: scoped fn(take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
     Exit] waits {
-    let launch = launch_env()
-    let serving = scoped fn() -> Result[(), Exit] waits {
-        let (take waiting, take stop) = host_stop(process, tasks)
-        let ended = start_server(take stop)
-        finish_hosted(take waiting, take ended, errors)
-    }
-    launch_with(launch, place, clock, schema, serving)
+    launch_with(launch_env(), place, clock, schema, scoped fn() -> Result[(), Exit] waits {
+        serve_main(process, errors, tasks, start_server)
+    })
 }
 
 // The first branch precedes the caller's ordinary serve callback, including its
@@ -1474,16 +1419,16 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
 }
 
 fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
-    placing: Placing[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
-    n_publisher: u64, take generations: Option[PublisherGenerations[G, H]]) -> Result[(
-    PublisherPost, Task[()]), OpenError] waits {
+    take source: TaskRegistry[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox,
+    tasks: Tasks, n_publisher: u64, take generations: Option[PublisherGenerations[G, H]]) -> Result[
+    (PublisherPost, Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
     let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let p = Publish(placing: share_placing(placing), n_place: n_place, staging: n_publisher / 2u64,
-        h: take shared, read_handle: (store.reader(owned, store.VALUE_LIMIT +
-        1048576u64) ?=> Store), base: publisher_base(owned, images), from: take from,
-        rounds: take rounds, ready: take ready, generations: take generations)
+    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
+        read_handle: (store.reader(owned, store.VALUE_LIMIT + 1048576u64) ?=> Store),
+        base: publisher_base(owned, images), from: take from, rounds: take rounds,
+        ready: take ready, generations: take generations)
     let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -1601,13 +1546,11 @@ type HostWriter: send {
     sent: Sender[()]
 }
 
-fn start_host_control(tasks: Tasks, clock: Clock, n_place: u64, to_head: Sender[HeadInput],
-    life: Sender[LifeEvent]) -> Result[Option[HostControl], StartError] {
-    let Some(take control) = launch_socket() else {
+fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, clock: Clock,
+    n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent]) -> Result[Option[
+    HostControl], StartError] {
+    let Some(LifecycleStartup(stream: take control, scratch)) = take startup else {
         return Ok(None)
-    }
-    let Some(scratch) = launch_scratch() else {
-        return Error(Missing("scratch"))
     }
     let (take input, take output) = net.split(take control)
     let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
@@ -1757,12 +1700,13 @@ type HeadDrain {
     n_place: u64,
     cut: CutActivity,
     idle: Option[u64],
+    fields: ServingFields,
 }
 
 fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request: store.Cutover,
-    reg: Registry[G, H], n_place: u64, before_cut: scoped fn() -> bool) -> Result[u64,
-    store.DeployError] waits {
-    let binding = match prepare_activation(reg, n_place, list.new()) {
+    reg: Registry[G, H], n_place: u64, fields: ServingFields, before_cut: scoped fn() -> bool) ->
+    Result[u64, store.DeployError] waits {
+    let binding = match activation_of(reg, n_place, list.new(), release_image(fields)) {
         Ok((_, ReleaseRecord(binding: take binding, ..))) => take binding,
         Error(Full(c)) => {
             store.release_export(mut db, request.attempt);
@@ -1816,7 +1760,8 @@ pub type CutoverOutcome = Installed(u64, Result[(), store.Error]) | Refused(stor
 pub fn cutover[G: send, H: shareable + inert + send](take db: store.Db, request: store.Cutover,
     reg: Registry[G, H], n_place: u64, retire: scoped fn(u64) -> () waits) -> CutoverOutcome waits {
     let mut owned = take db
-    match cutover_store(mut owned, request, reg, n_place, scoped fn() -> bool {
+    match cutover_store(mut owned, request, reg, n_place, standalone_fields(launch_env()),
+        scoped fn() -> bool {
         true
     }) {
         Ok(version) => {
@@ -1980,7 +1925,8 @@ fn pause_progress[G: send, H: shareable + inert + send](mut head: Head[G, H], mu
         latest.publish(control.cut.root, arc.share(control.cut.started))
         true
     }
-    let committed = cutover_store(mut head.db, request, head.r, control.n_place, activate_cut)
+    let committed = cutover_store(mut head.db, request, head.r, control.n_place, control.fields,
+        activate_cut)
     match take committed {
         Ok(version) => {
             let _ = replace(mut pause, None)

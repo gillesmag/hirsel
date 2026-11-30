@@ -337,7 +337,7 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
-    let settings: runner.PlaceConfig[Grants, Tables, Services] = runner.PlaceConfig(
+    let settings: runner.PlaceConfig[Grants, Tables, Services] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
     }, selection: Current(0u64), place: code.describe(place), n_place: PLACE_BYTES,

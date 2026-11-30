@@ -114,6 +114,17 @@ impl Node {
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::LaunchTarget { .. }
+            | RtOp::InstalledBindings { .. }
+            | RtOp::RunnerCompute { .. }
+            | RtOp::RunnerGranted { .. }
+            | RtOp::RunnerTransactLocal { .. }
+            | RtOp::RunnerTransactServe { .. }
+            | RtOp::RunnerTransactResume { .. }
+            | RtOp::RunnerTransactTrigger { .. }
+            | RtOp::RunnerTransactAttempt { .. }
+            | RtOp::RunnerQuery { .. }
+            | RtOp::RunnerFencedAttempt { .. }
+            | RtOp::ServingFields { .. }
             | RtOp::DescribeEmit
             | RtOp::Flow(_)
             | RtOp::Sha1Blocks
@@ -121,7 +132,8 @@ impl Node {
             | RtOp::Xxh3Short
             | RtOp::Xxh3Stripes
             | RtOp::FrontSession
-            | RtOp::LaunchHandle
+            | RtOp::LifecycleSession
+            | RtOp::StartupScratch
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
             | RtOp::Crc32cCombine

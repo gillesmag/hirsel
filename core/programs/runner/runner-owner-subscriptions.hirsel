@@ -126,13 +126,19 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         }
         return Ok(SubscriptionRefusal(sub, take outcome))
     }
-    let Some(Query(_, _, entry)) = registered_adapter(r, key) else {
-        return Ok(SubscriptionRefusal(sub, Refused(NoEntry)))
+    let room_entry: Option[View[RoomEntry]] = match registered_adapter(r, key) {
+        Some(Query(_, _, entry)) => match view entry.ephemeral {
+            Some(room_rule) => Some(room_rule),
+            None => None
+        },
+        Some(SessionQuery(Some(room_rule))) => Some(room_rule),
+        Some(SessionQuery(None)) => None,
+        _ => return Ok(SubscriptionRefusal(sub, Refused(NoEntry))),
     }
     if list.len(s.subs) >= s.config.max_subs {
         return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
     }
-    if let Some(registered) = entry.ephemeral {
+    if let Some(registered) = room_entry {
         if list.len(arg) > registered.arg_limit {
             return Ok(SubscriptionRefusal(sub, Refused(Budget(Room(requested: list.len(arg),
                 available: registered.arg_limit)))))
@@ -149,7 +155,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
     }
     let caller: Caller = clone(subject)
-    let room_req = match entry.ephemeral {
+    let room_req = match room_entry {
         Some(registered) => Some(RoomRequest(key: RoomKey(entry: registered.index, arg: clone(arg)),
             codec: (registered.codecs)(), bounds: registered.bounds)),
         None => None,

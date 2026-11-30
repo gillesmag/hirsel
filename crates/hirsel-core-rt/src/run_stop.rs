@@ -34,7 +34,7 @@ pub struct Execution {
     pub(crate) helper_heaps: crate::task_heap::HelperHeaps,
     // A synchronous Place can lend a guest Map to a later root in this execution.
     map_seed: std::sync::OnceLock<[u8; 16]>,
-    front: std::sync::OnceLock<std::sync::Mutex<Option<std::os::fd::OwnedFd>>>,
+    startup: std::sync::OnceLock<std::sync::Arc<crate::entry::ServingStartup>>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Execution, generation) == 0);
@@ -112,24 +112,22 @@ impl Execution {
                 None
             }),
             map_seed: std::sync::OnceLock::new(),
-            front: std::sync::OnceLock::new(),
+            startup: std::sync::OnceLock::new(),
         }
     }
 
-    /// Attach the connected stream before entering the packed serving factory.
-    pub fn install_front_session(
+    /// Install startup resources after registration and before entering the factory.
+    pub fn install_serving_startup(
         &self,
-        stream: std::os::unix::net::UnixStream,
+        startup: std::sync::Arc<crate::entry::ServingStartup>,
     ) -> std::io::Result<()> {
-        stream.peer_addr()?;
-        stream.set_nonblocking(true)?;
-        self.front
-            .set(std::sync::Mutex::new(Some(stream.into())))
+        self.startup
+            .set(startup)
             .map_err(|_| std::io::ErrorKind::AlreadyExists.into())
     }
 
-    pub(crate) fn take_front_session(&self) -> Option<std::os::fd::OwnedFd> {
-        self.front.get()?.lock().unwrap().take()
+    pub(crate) fn serving_startup(&self) -> Option<&crate::entry::ServingStartup> {
+        self.startup.get().map(std::sync::Arc::as_ref)
     }
 
     /// Release registration scratch when a synchronous execution goes dormant.

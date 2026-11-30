@@ -121,7 +121,9 @@ impl Remap {
                         *output = self.types[output.index()];
                     }
                     RtOp::Join { r } => *r = self.types[r.index()],
-                    RtOp::LaunchTarget { view } => *view = self.types[view.index()],
+                    RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => {
+                        *view = self.types[view.index()]
+                    }
                     RtOp::ByteCapacity { carrier } => *carrier = self.types[carrier.index()],
                     RtOp::ChannelNew { item }
                     | RtOp::HeldNew { item }
@@ -143,7 +145,9 @@ impl Remap {
                     | RtOp::SharedRelease { item } => {
                         *item = self.types[item.index()];
                     }
-                    _ => {}
+                    _ => {
+                        op.map_binding_types(|ty| self.types[ty.index()]);
+                    }
                 },
                 Callee::Indirect(_) | Callee::PackExport(_) => {}
             }

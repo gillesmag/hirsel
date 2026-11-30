@@ -139,7 +139,16 @@ unsafe extern "C" fn query(
     binding: usize,
     call: *const c_void,
 ) -> u8 {
-    unsafe { apply(ctx, out, binding, RunnerOperands::Query { call }) }
+    let state = unsafe { &*(binding as *const ProbeState<'_, '_>) };
+    let declarations = state.call.query_declarations().expect("checked-out query");
+    unsafe {
+        apply(
+            ctx,
+            out,
+            binding,
+            RunnerOperands::Query { declarations, call },
+        )
+    }
 }
 
 fn os_provider() -> hirsel_core_rt::os::OsProvider {

@@ -207,7 +207,8 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     proxies: List[std.net.Prefix],
     target: String,
     publisher: PublisherPost,
-    placing: Placing[G, H],
+    registration: TaskRegistry[G, H],
+    digest: Arc[Bytes],
     n_place: u64,
     rooms: RoomPlan,
     head: Sender[HeadInput],
@@ -231,11 +232,11 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     StartError] waits {
     let ServePlace(listener: take listener, config: config, window, tasks: tasks, clock: clock,
         random: random, wire: take session_wire, grants: take session_grants, max_sessions: limit,
-        proxies: take proxies, target: take target, publisher: take pub_to, placing: take placing,
-        n_place: n_place, rooms, head: take head_to, inbox: take inbox, to: take to,
-        events: take events, drain: take drain, status: take status, idle: idle,
-        first_write: take first_write, report: report) = take seed
-    let registered = match instantiate(placing) {
+        proxies: take proxies, target: take target, publisher: take pub_to,
+        registration: take source, digest: take digest, n_place: n_place, rooms, head: take head_to,
+        inbox: take inbox, to: take to, events: take events, drain: take drain, status: take status,
+        idle: idle, first_write: take first_write, report: report) = take seed
+    let registered = match task_registry(take source) {
         Ok(take r) => take r,
         Error(take problem) => return Error(Open(Place(take problem)))
     }
@@ -247,7 +248,8 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
             None => None
         }
         let mut service = wire_service_with_head(random, copy_bind_grant(session_wire), take grants,
-            LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target))
+            LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target), arc.share(
+            digest))
         if events_enabled {
             enable_event_wire(mut service)
         }

@@ -3,8 +3,10 @@
 pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take attempt: Bytes, take image: Bytes, take fates: fate.Fates, errors: Stderr) -> Result[Ended,
     StartError] waits {
-    let (take options, _, _, _, _) = reserve_place_store(placing_of(p), p, Some(errors), true,
-        true)?
+    let (take options, _, _, _, _) = reserve_place_store(placing_of(p), p, launch_n_place(p), true,
+        true, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+        report_store_shortage(Some(errors), short, cap)
+    })?
     let n_place = p.n_place
     prepare_placed(take p, take options, n_place, take attempt, take image, take fates)
 }

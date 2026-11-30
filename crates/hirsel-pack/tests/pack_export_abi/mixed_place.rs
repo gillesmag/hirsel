@@ -141,7 +141,8 @@ fn public_place(
         "{backend}: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    read_place(&output, &code, &build.stdout, &dir.join("toolchain"))
+    let (bytes, recipe, _) = read_place(&output, &code, &build.stdout, &dir.join("toolchain"));
+    (bytes, recipe)
 }
 
 fn read_place(
@@ -149,7 +150,11 @@ fn read_place(
     code: &Path,
     audit: &[u8],
     prefix: &Path,
-) -> (Vec<u8>, hirsel_mod::ServingRecipe) {
+) -> (
+    Vec<u8>,
+    hirsel_mod::ServingRecipe,
+    hirsel_core_driver::code_admission::VerifiedRelease,
+) {
     use hirsel_core_driver::code_admission::{
         NativeSemantics, admit_local_installed, limits::local_admission_limits,
     };
@@ -190,7 +195,7 @@ fn read_place(
             ("serving_factory", definition(recipe.factory.descriptor())),
         ],
     );
-    (bytes, recipe)
+    (bytes, recipe, release)
 }
 
 fn place_installer() -> &'static hirsel_code::ServingInstaller {
@@ -311,19 +316,38 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
             &read("program.json"),
             [("program", "local/mixed@1/main/program".into())],
         );
-        let (bytes, recipe) = read_place(
+        let (bytes, recipe, release) = read_place(
             &place.join("place.mod"),
             &place.join("release"),
             &read("place.json"),
             &input("HIRSEL_PREPARED_INSTALL"),
         );
         let module = Module::parse(&bytes).unwrap();
+        let starter = artifact("STARTER");
+        let starter_bytes = std::fs::read(starter.join("place.mod")).unwrap();
+        let starter_module = Module::parse(&starter_bytes).unwrap();
+        for (name, candidate) in [("mixed", &module), ("generated starter", &starter_module)] {
+            assert!(
+                candidate.registration().unwrap().is_some(),
+                "{backend} {name}"
+            );
+            assert!(
+                candidate.serving_factory().unwrap().is_some(),
+                "{backend} {name}"
+            );
+            let table = candidate.binding_table().unwrap().unwrap();
+            assert_eq!(
+                table.handoff.is_some(),
+                name == "generated starter",
+                "{backend} {name}: only the factory consuming installed_bindings retains its registration for handoff"
+            );
+        }
         for import in module.imports() {
             if let Import::Row(i) = import {
-                let (symbol, class) = ROWS[i as usize];
+                let (symbol, _) = ROWS[i as usize];
                 assert!(
-                    Mask::PROVIDER.admits(class),
-                    "{backend} linked {symbol} outside the PACK-7 pool mask"
+                    Mask::PROVIDER.admits_row(i, true),
+                    "{backend} linked {symbol} outside the PACK-7 serving mask"
                 );
             }
         }
@@ -409,6 +433,40 @@ fn exercise_mixed_place(pool: &hirsel_core_rt::HostPool) {
         };
         assert_eq!(schema_descriptor.schema_fingerprint(), Some(recipe.schema));
         serving::exercise_factory(pool, loader, &image);
+        {
+            let evaluated = release.evaluator_place().unwrap();
+            let installed = place_installer()
+                .install_place(&recipe, &bytes, hirsel_mod::digest(&bytes))
+                .unwrap();
+            let (front, _front_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (control, _control_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            let metadata = hirsel_core_ids::launch::Metadata::source(
+                "x86_64-unknown-linux-gnu",
+                262144,
+                false,
+            );
+            let mut result = [0u8; 2];
+            evaluated
+                .run(
+                    &installed,
+                    &[0, 1, 2],
+                    64 << 20,
+                    hirsel_core_driver::native::recipe_build::ServingInput {
+                        front,
+                        control,
+                        scratch: 4.try_into().unwrap(),
+                        metadata: &metadata,
+                        argv: &[],
+                    },
+                    &mut result,
+                )
+                .unwrap();
+            assert_eq!(
+                result,
+                [1, 71],
+                "{backend}: evaluator must open and close the same Store"
+            );
+        }
         exercise_checkout(loader, &slot, &image, &probes);
 
         // The serving install does not create an ordinary Loader admission.

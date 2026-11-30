@@ -338,16 +338,18 @@ type WireGrantReport: send {
 
 type JobReport: send = Triggered(TriggerNotice) | WireGrant(WireGrantReport)
 
-type WatchedJob[G: send, A, R]: send {
-    job: Job[G, A, R],
+type WatchedJob[J: send]: send {
+    job: J,
+    run: fn(take J) -> Outcome waits,
     report: JobReport,
     tasks: Tasks,
     allowance: u64
 }
 
-fn watch_granted[G: send, A, R](take watched: WatchedJob[G, A, R]) -> Outcome waits {
-    let WatchedJob(job: take work, report: take report, tasks: tasks, allowance: n) = take watched
-    let finished: Option[Outcome] = match task.spawn(tasks, bytes n, take work, adapt_granted) {
+fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
+    let WatchedJob(job: take work, run, report: take report, tasks: tasks, allowance: n) =
+        take watched
+    let finished: Option[Outcome] = match task.spawn(tasks, bytes n, take work, run) {
         take running => match task.join(take running) {
             Ok(take outcome) => Some(take outcome),
             Error(Failed(causes)) => Some(Failed(Raised(raised(causes)))),

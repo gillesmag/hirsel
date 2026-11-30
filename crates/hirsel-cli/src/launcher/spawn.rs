@@ -204,6 +204,7 @@ pub(super) fn front_session_pair(slots: &mut Vec<(OwnedFd, RawFd)>) -> io::Resul
 
 /// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
+    pub(super) opening: Option<super::store_open::ServingOpen>,
     pub(super) selection: Option<Selection>,
     pub(super) endpoint: Option<Conn>,
     pub(super) front: Option<UnixStream>,
@@ -380,6 +381,14 @@ pub(super) fn spawn_child(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                opening: match &launch.mode {
+                    Mode::Serving(_, serve) => Some(super::store_open::ServingOpen {
+                        version: (serve.activation != 0).then_some(serve.activation),
+                        store: serve.store_id,
+                        n_place: image.n_place,
+                    }),
+                    _ => None,
+                },
                 selection: match &launch.mode {
                     Mode::Serving(_, serve) => {
                         Some(Selection::new(serve.activation, launch.assembly.clone()))

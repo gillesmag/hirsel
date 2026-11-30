@@ -7,27 +7,7 @@ use hirsel_core_rt::run_stop::Execution;
 use hirsel_rt_kernel::Context;
 use std::ffi::c_void;
 
-/// PACK-15 operand places lent by the checked Runner caller. The write call
-/// record carries H by view even when H is empty or has a scalar native ABI.
-pub enum RunnerOperands {
-    Compute { arguments: *const c_void },
-    Granted { job: *mut c_void },
-    TransactLocal(WriteOperands),
-    TransactServe(WriteOperands),
-    TransactResume(WriteOperands),
-    TransactTrigger(WriteOperands),
-    TransactAttempt(WriteOperands),
-    FencedAttempt(WriteOperands),
-    Query { call: *const c_void },
-}
-
-/// The common native operand layout of a Store draft call. The operation's
-/// checked signature fixes the Hirsel type of the call record and result.
-pub struct WriteOperands {
-    pub draft: *mut c_void,
-    pub indexes: *const c_void,
-    pub call: *const c_void,
-}
+pub use hirsel_core_rt::runner_bindings::{RunnerOperands, WriteOperands};
 
 pub struct RunnerCall<'a> {
     execution: &'a Execution,
@@ -51,6 +31,13 @@ impl<'a> RunnerCall<'a> {
     /// The registration bounds to give this task when starting a granted job.
     pub fn entry(&self) -> &Entry {
         self.entry
+    }
+
+    /// The declarations lent by this checked-out Query row.
+    pub fn query_declarations(&self) -> Option<*const c_void> {
+        self.capture
+            .declarations
+            .map(|address| address.get() as *const c_void)
     }
 
     /// Call the selected adapter with its checkout's capture on the current
@@ -138,16 +125,14 @@ impl<'a> RunnerCall<'a> {
                         write.call,
                     )
                 }
-                (Adapters::Query(address), RunnerOperands::Query { call }) => {
-                    let declarations = self
-                        .capture
-                        .declarations
-                        .ok_or(PackedError::Activation(crate::ActivationError::Contract))?;
+                (Adapters::Query(address), RunnerOperands::Query { declarations, call })
+                    if self.query_declarations() == Some(declarations) =>
+                {
                     std::mem::transmute::<usize, Query>(*address)(
                         ctx,
                         out,
                         capture,
-                        declarations.get() as *const c_void,
+                        declarations,
                         call,
                     )
                 }

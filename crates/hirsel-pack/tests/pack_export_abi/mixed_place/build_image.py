@@ -35,13 +35,23 @@ def build(backend, kind, output, base, packages):
         prefix = work / "toolchain"
         prefix.mkdir()
         subprocess.run(["tar", "-m", "-C", prefix, "-xf", base], check=True)
-        for name in ("store-1.hpkg", "runner-1.hpkg"):
-            shutil.copy(packages / name, prefix / "core-packages" / name)
+        for archive in packages.glob("*.hpkg"):
+            shutil.copy(archive, prefix / "core-packages" / archive.name)
+        driver = prefix / "hirsel"
+        if kind == "starter":
+            subprocess.run([driver, "new", "app", "--place"], check=True, cwd=work, env=env)
+            built = subprocess.run([driver, "build", work / "app", "--locked", "--backend", backend,
+                                    "--emit", "module", "--json", "-o", output / "place.mod"],
+                                   cwd=work, env=env, stdout=subprocess.PIPE)
+            if built.returncode:
+                sys.stderr.buffer.write(built.stdout)
+                built.check_returncode()
+            (output / "place.json").write_bytes(built.stdout)
+            return
         package = work / "mixed"
         package.mkdir()
         for name in ("main.hirsel", "hirsel.hcfg"):
             shutil.copy(fixture / name, package / name)
-        driver = prefix / "hirsel"
         subprocess.run([driver, "lock", package], check=True, cwd=work, env=env)
         options = [package, "--backend", backend, "--emit", "module"]
         if kind == "callers":

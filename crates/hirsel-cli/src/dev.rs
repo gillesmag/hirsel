@@ -1,12 +1,13 @@
 use crate::launch_settings::DevTiming;
 use crate::launcher::{
-    dev::{self as launcher, DevChild, Open, StoreId},
+    dev::{self as launcher, DevChild, Open},
     session::{HostReply, InstallRefusal, PlaceReady},
+    store_open::{CurrentStore, StoreId},
 };
 use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_workspace::Workspace;
-use hirsel_sdk::{Describe, Reader};
+use hirsel_sdk::Describe;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -215,48 +216,6 @@ impl Serving {
     }
 }
 
-struct CurrentStore {
-    id: StoreId,
-    binding: [u8; 32],
-    claimed: bool,
-}
-
-impl CurrentStore {
-    fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader::new(bytes);
-        let id = (r.word()?, r.word()?);
-        let binding = r
-            .bytes()?
-            .try_into()
-            .map_err(|_| "store reply has no release identity")?;
-        if r.count()? != 1 {
-            return Err("store reply has no registration allowance".into());
-        }
-        let _ = r.word()?;
-        let _ = r.bytes()?; // Prepared release witness.
-        if r.byte()? > 1 {
-            return Err("invalid store witness".into());
-        }
-        let claimed = match r.count()? {
-            0 => false,
-            1 => {
-                let _ = r.word()?;
-                if r.bytes()?.len() != 16 {
-                    return Err("invalid store claim holder".into());
-                }
-                true
-            }
-            _ => return Err("invalid store claim".into()),
-        };
-        r.done()?;
-        Ok(Self {
-            id,
-            binding,
-            claimed,
-        })
-    }
-}
-
 fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
@@ -317,7 +276,14 @@ impl Supervisor<'_> {
             &self.listener,
             &self.directory.root.join("scratch"),
             self.directory.store_fd(),
-            version,
+            |ready| {
+                ready.check_registration(
+                    version,
+                    store,
+                    self.options.n_place,
+                    image.reference.identity,
+                )
+            },
             self.options.timing,
             stopped,
         )?)
@@ -632,6 +598,7 @@ impl Supervisor<'_> {
                     CurrentStore {
                         id,
                         binding: old.identity,
+                        n_place: self.options.n_place,
                         claimed: false,
                     },
                     Some(old),

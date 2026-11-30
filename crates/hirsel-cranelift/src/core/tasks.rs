@@ -208,11 +208,6 @@ impl Function<'_, '_, '_> {
                 outputs[1] = values[1];
                 2
             }
-            RtOp::FrontSession => {
-                outputs[0] =
-                    self.c_call(hirsel_core_front_session, &[P], &[U], &[self.context])?[0];
-                1
-            }
             RtOp::LaunchWord => {
                 outputs[0] = self.c_call(
                     hirsel_core_launch_word,
@@ -222,22 +217,13 @@ impl Function<'_, '_, '_> {
                 )?[0];
                 1
             }
-            RtOp::LaunchTarget { .. } => {
-                self.c_call(
-                    hirsel_core_launch_target,
-                    &[P, P],
-                    &[],
+            RtOp::SecretShare => {
+                outputs[0] = self.c_call(
+                    hirsel_core_secret_share,
+                    &[P, U],
+                    &[U],
                     &[self.context, args[0]],
-                )?;
-                0
-            }
-            RtOp::LaunchHandle | RtOp::SecretShare => {
-                let name = if matches!(op, RtOp::SecretShare) {
-                    hirsel_core_secret_share
-                } else {
-                    hirsel_core_launch_handle
-                };
-                outputs[0] = self.c_call(name, &[P, U], &[U], &[self.context, args[0]])?[0];
+                )?[0];
                 1
             }
             RtOp::DescribeEmit => {
@@ -972,7 +958,22 @@ impl Function<'_, '_, '_> {
                     self.c_call(hirsel_core_try_receive, &[P, P], &[K], &[args[0], args[1]])?[0];
                 1
             }
-            RtOp::CodeBind
+            RtOp::InstalledBindings { .. }
+            | RtOp::RunnerCompute { .. }
+            | RtOp::RunnerGranted { .. }
+            | RtOp::RunnerQuery { .. }
+            | RtOp::RunnerTransactLocal { .. }
+            | RtOp::RunnerTransactServe { .. }
+            | RtOp::RunnerTransactResume { .. }
+            | RtOp::RunnerTransactTrigger { .. }
+            | RtOp::RunnerTransactAttempt { .. }
+            | RtOp::RunnerFencedAttempt { .. }
+            | RtOp::LaunchTarget { .. }
+            | RtOp::ServingFields { .. }
+            | RtOp::FrontSession
+            | RtOp::LifecycleSession
+            | RtOp::StartupScratch
+            | RtOp::CodeBind
             | RtOp::CodeLoad
             | RtOp::CodeShare
             | RtOp::CodeSlotNew
@@ -980,7 +981,9 @@ impl Function<'_, '_, '_> {
             | RtOp::CodeDispatchBegin
             | RtOp::CodeDispatchEnd
             | RtOp::CodeIdentity
-            | RtOp::CodeRevision => self.pack_code_op(op, &args, &mut outputs)?,
+            | RtOp::CodeRevision => {
+                self.pack_code_op(op, call, inputs.len(), &args, &mut outputs)?
+            }
         };
         for (&id, &value) in call
             .results

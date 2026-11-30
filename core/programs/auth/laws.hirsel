@@ -193,7 +193,7 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
         call: None, claim: None, bind: Some(take bind))
     let mut limits = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     limits.n_pool = 4194304u64
-    let config = runner.PlaceConfig(backing: runner.memory_backing(),
+    let config = runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
         scoped_bind_entries), n_place: 1048576u64, on_migrate: None, schema: code.describe(
         scoped_bind_schema), session: limits, max_sessions: 4u64, proxies: list.new(),

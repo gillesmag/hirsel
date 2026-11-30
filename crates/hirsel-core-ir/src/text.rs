@@ -1665,8 +1665,6 @@ impl BodyParser {
                 "args_len" => RtOp::ArgsLen,
                 "args_get" => RtOp::ArgsGet,
                 "launch_word" => RtOp::LaunchWord,
-                "front_session" => RtOp::FrontSession,
-                "launch_handle" => RtOp::LaunchHandle,
                 "secret_share" => RtOp::SecretShare,
                 "describe_emit" => RtOp::DescribeEmit,
                 "launch_target" => RtOp::LaunchTarget { view: tys(1)?[0] },

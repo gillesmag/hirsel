@@ -14,7 +14,8 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
     options: store.Opening, activation: Bytes) -> () waits {
     let mut submitted = result.unwrap(decode_description(activation))
     let (marker, supported) = submitted.layout
-    let newer = DESCRIBE_HOOKS_VERSION + 1u32
+    let (_, hooks_version) = describe_versions()
+    let newer = hooks_version + 1u32
     submitted.layout = (marker, newer)
     let description = result.unwrap(encode_describe(submitted))
     let release = trigger_scan_law_bytes(32u64, 3u8)
@@ -146,7 +147,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     result.unwrap(store.keep_import(mut db, take imported))
     let reg_old = result.unwrap(placed(code.describe(fate_law_r1), n_place))
     let installed = result.unwrap(cutover_store(mut db, store.Cutover(attempt: take attempt,
-        digest: digest, deadline: 0xffffffffffffffffu64), reg_old, n_place, scoped fn() -> bool {
+        digest: digest, deadline: 0xffffffffffffffffu64), reg_old, n_place, standalone_fields(
+        launch_env()), scoped fn() -> bool {
         true
     }))
     if installed != exported_version + 1u64 || store.version(store.snapshot(db)) != installed ||

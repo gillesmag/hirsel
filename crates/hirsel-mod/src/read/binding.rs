@@ -8,54 +8,22 @@ const WIDTH: usize = 3 * 32 + 5 * 4;
 const FOOTER: usize = 7 * 4;
 const SCHEMA: usize = 32;
 
-/// Wire tags for registration rows and their checked operation families.
-macro_rules! registration_kinds {
-    ($($kind:ident = $kind_tag:literal { $($op:ident = $op_tag:literal),+ }),+ $(,)?) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        #[repr(u32)]
-        pub enum RegistrationKind { $($kind = $kind_tag),+ }
-
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        #[repr(u32)]
-        pub enum BindingOperation { $($($op = $op_tag),+),+ }
-
-        impl RegistrationKind {
-            pub const ALL: &[Self] = &[$(Self::$kind),+];
-
-            pub fn operations(self) -> &'static [BindingOperation] {
-                match self {
-                    $(Self::$kind => &[$(BindingOperation::$op),+]),+
-                }
-            }
-        }
-
-        impl BindingOperation {
-            pub fn kind(self) -> RegistrationKind {
-                match self {
-                    $($(Self::$op)|+ => RegistrationKind::$kind),+
-                }
-            }
-
-            fn from_word(word: u32) -> Option<Self> {
-                match word {
-                    $($($op_tag => Some(Self::$op),)+)+
-                    _ => None,
-                }
-            }
-        }
-    };
+pub fn has_bindings_getter(imports: impl Iterator<Item = crate::Import>) -> bool {
+    let getter = crate::row(hirsel_core_ids::native_import::hirsel_core_installed_bindings.name())
+        .expect("registered Runner getter");
+    imports
+        .into_iter()
+        .any(|row| row == crate::Import::Row(getter))
 }
 
-registration_kinds! {
-    Compute = 0 { Compute = 0 },
-    Granted = 1 { Granted = 1 },
-    Transact = 2 {
-        TransactLocal = 2, TransactServe = 5, TransactResume = 6,
-        TransactTrigger = 7, TransactAttempt = 8
-    },
-    Query = 3 { Query = 3 },
-    FencedAttempt = 4 { FencedAttempt = 4 },
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Handoff {
+    /// Local callable descriptor of the factory's checked ownership transfer.
+    pub descriptor: u32,
+    pub output: ContentHash,
 }
+
+pub use hirsel_core_ids::binding::{BindingOperation, RegistrationKind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BindingCandidate {
@@ -77,6 +45,7 @@ pub struct BindingCandidate {
 pub struct BindingTable {
     /// `fact(table, row, field) -> u64`.
     pub fact: u32,
+    pub handoff: Option<Handoff>,
     /// `key(table, row, at) -> u64`: up to eight key bytes, little-endian.
     pub key: u32,
     /// `release(take table)`.
@@ -115,6 +84,14 @@ impl Image {
             ] {
                 self.data.extend_from_slice(&word.to_le_bytes());
             }
+        }
+        if has_bindings_getter(self.imports.iter().copied()) != table.handoff.is_some() {
+            return Err("serving getter and handoff differ");
+        }
+        if let Some(handoff) = table.handoff {
+            self.data.extend_from_slice(&handoff.output.0);
+            self.data
+                .extend_from_slice(&handoff.descriptor.to_le_bytes());
         }
         if let Some(schema) = table.schema {
             self.data.extend_from_slice(&schema.0);
@@ -221,8 +198,23 @@ impl Module<'_> {
             }
             _ => return Err(Malformed::Bindings),
         };
+        let (records_end, handoff) = if has_bindings_getter(self.imports()) {
+            let at = records_end.checked_sub(36).ok_or(Malformed::Bindings)?;
+            let output = ContentHash(self.data()[at..at + 32].try_into().unwrap());
+            let descriptor =
+                u32::from_le_bytes(self.data()[at + 32..records_end].try_into().unwrap());
+            if !self.entry_records().any(|entry| {
+                entry.role == crate::EntryRole::LocalCallable && entry.descriptor == descriptor
+            }) {
+                return Err(Malformed::Bindings);
+            }
+            (at, Some(Handoff { descriptor, output }))
+        } else {
+            (records_end, None)
+        };
         let table = BindingTable {
             schema,
+            handoff,
             fact: footer(0),
             key: footer(1),
             release: footer(2),

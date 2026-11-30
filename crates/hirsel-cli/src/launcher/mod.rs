@@ -30,6 +30,7 @@ pub(crate) mod session;
 #[cfg(test)]
 mod source_laws;
 pub(crate) mod spawn;
+pub(crate) mod store_open;
 mod stores;
 mod supervision;
 #[cfg(test)]
@@ -550,7 +551,7 @@ impl<I: Images> Launcher<I> {
             Route::Forward(key) => key,
         };
         let accepting = *command == HostCommand::StoreAccepted;
-        if self.supervisor.send_command(&child, command, accepting) {
+        if self.supervisor.send_command(&child, command) {
             if let Some(key) = key {
                 self.cutovers.forwarded(key, command);
             }

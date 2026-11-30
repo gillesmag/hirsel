@@ -61,7 +61,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     } else {
         None
     }
-    Ok(runner.PlaceConfig(backing: runner.bucket_backing(take backing), sizes: {
+    Ok(runner.PlaceConfig(startup: None, backing: runner.bucket_backing(take backing), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.group_bytes = Some(65536u64)
         supplied_store.group_commits = groups
@@ -342,7 +342,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
             runner.MainError] waits {
             let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             wire.n_pool = 4194304u64
-            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(
+            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
                 backing: runner.disk_backing(d), sizes: {
                 let mut supplied_store = store.default_settings()
                 supplied_store.resident_limit = Some(1048576u64)
