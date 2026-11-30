@@ -242,7 +242,7 @@ fn samples_behave_as_derived_by_hand() {
             // refuses the run's K-th admission, `K+` that one and every later one, as
             // the native agreement harnesses' injection (K, later) does. `budget N`
             // runs the pure core with an executed-instruction budget of N on every
-            // engine (`flat::budget`), whose `-> exhausted` is a panic.
+            // engine (`flat::budget`), whose `-> exhausted` is a run stop.
             let Some(run) = line.strip_prefix("; run") else {
                 continue;
             };
@@ -329,9 +329,15 @@ fn samples_behave_as_derived_by_hand() {
                 let tree = pure(false, eval::Engine::Tree);
                 if !matches!(
                     tree.outcome,
-                    eval::Outcome::Stopped("WorldOperation" | "WorldHandle")
+                    eval::Outcome::Stopped(
+                        eval::PureStop::WorldOperation | eval::PureStop::WorldHandle
+                    )
                 ) {
-                    assert_eq!(tree.outcome, got.outcome, "{name}: {run}: pure");
+                    assert_eq!(
+                        tree.outcome,
+                        outcome(&sig.results, expected),
+                        "{name}: {run}: pure"
+                    );
                     assert_eq!(tree.used, got.used, "{name}: {run}: pure used");
                 }
                 for checks in [false, true] {
@@ -343,10 +349,7 @@ fn samples_behave_as_derived_by_hand() {
                     let flat = pure(checks, eval::Engine::Flat);
                     let what = format!("{name}: {run}: flat (checks {checks})");
                     assert_eq!(flat.outcome, tree.outcome, "{what}");
-                    // How deep the host stack goes differs between the engines.
-                    let stack = tree.outcome == eval::Outcome::Stopped("Stack")
-                        || tree.chain.iter().any(|cause| cause.starts_with("Stack"));
-                    if !stack {
+                    if !tree.chain.iter().any(|cause| cause.starts_with("Stack")) {
                         let facts = |r: &eval::PureRun| {
                             (
                                 r.used,
@@ -395,7 +398,7 @@ fn samples_behave_as_derived_by_hand() {
 }
 
 /// A run line's expected outcome: `fail Cause, ...` or results of `types`.
-fn outcome(types: &[Ty], expected: &str) -> eval::Outcome {
+fn outcome<S>(types: &[Ty], expected: &str) -> eval::Outcome<S> {
     match expected.trim() {
         e if e.starts_with("fail") => eval::Outcome::Failed(
             e["fail".len()..]

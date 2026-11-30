@@ -79,14 +79,6 @@ pub(crate) fn run_worker() -> i32 {
 fn execute() -> Result<Vec<u8>, Failure> {
     hirsel_compiler::check_library::seal_worker()
         .map_err(|e| Failure::Unavailable(e.to_string()))?;
-    // The sealed worker starts no thread: constants run on this stack.
-    const {
-        assert!(
-            hirsel_compiler::check_library::WORKER_STACK
-                >= hirsel_core_eval::PURE_STACK as u64 + (16 << 20)
-        )
-    };
-    hirsel_core_eval::run_pure_on_caller();
     let stdin = io::stdin();
     let mut entries = BTreeMap::new();
     let (head, history, reply_limit) =

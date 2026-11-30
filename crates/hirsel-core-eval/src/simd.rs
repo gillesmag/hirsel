@@ -30,8 +30,18 @@ impl Vectors {
     }
 
     pub(super) fn unpack(&mut self, b: &Body, vals: &mut [u64], ids: &[ValueId], words: &[u64]) {
+        self.unpack_ids(b, vals, ids.iter().copied(), words);
+    }
+
+    pub(super) fn unpack_ids(
+        &mut self,
+        b: &Body,
+        vals: &mut [u64],
+        ids: impl Iterator<Item = ValueId>,
+        words: &[u64],
+    ) {
         let mut words = words.iter().copied();
-        for &id in ids {
+        for id in ids {
             if let Ty::Vector(shape) = b.values[id.index()] {
                 let mut bytes = [0; 32];
                 for chunk in bytes[..shape.size() as usize].chunks_exact_mut(8) {

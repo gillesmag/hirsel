@@ -253,12 +253,11 @@ fn add_offset(pieces: &mut Vec<Piece>, off: u64) {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    pub(super) fn lower(&self, b: &Body) -> Option<Lowered> {
-        if b.values.iter().any(|t| matches!(t, Ty::Vector(_))) {
-            return None;
-        }
+    pub(super) fn lower(&self, b: &Body) -> Lowered {
         let ty = |v: ValueId| b.values[v.index()];
+        let sizes: Vec<_> = b.slots.iter().map(|&s| self.place_size(s)).collect();
         let mut l = Lowered {
+            vectors: b.values.iter().any(|t| matches!(t, Ty::Vector(_))),
             ops: Vec::with_capacity(b.insts.len() + b.blocks.len()),
             rest: Vec::with_capacity(b.insts.len() + b.blocks.len()),
             init: vec![0; b.values.len()],
@@ -278,7 +277,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 .iter()
                 .map(|v| v.0)
                 .collect(),
-            sizes: b.slots.iter().map(|&s| self.place_size(s)).collect(),
+            slot_bytes: sizes.iter().sum(),
+            sizes,
             counts: Counts {
                 values: b.values.len(),
                 addresses: b.addresses.len(),
@@ -287,8 +287,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         };
         let mut consts = Vec::new();
         let mut resolved = vec![None; b.addresses.len()];
+        let mut path = Vec::new();
         for a in 0..b.addresses.len() {
-            self.resolve(b, a, &mut resolved, &mut l);
+            let mut next = a;
+            while resolved[next].is_none() {
+                resolved[next] = Some(None);
+                path.push(next);
+                let AddressBase::Address(base) = b.addresses[next].base else {
+                    break;
+                };
+                next = base.index();
+            }
+            while let Some(a) = path.pop() {
+                resolved[a] = Some(self.resolve(b, a, &resolved, &mut l));
+            }
         }
         l.ats = resolved
             .iter()
@@ -407,7 +419,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     },
                     Inst::Read {
                         result, address, ..
-                    } => Op::Read {
+                    } if !matches!(ty(result), Ty::Vector(_)) => Op::Read {
                         result: result.0,
                         address: address.0,
                         n: bytes_of(ty(result)) as u8,
@@ -434,11 +446,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         size: self.place_size(b.slots[slot.index()]),
                     },
                     Inst::StorageDead { slot } => Op::Dead { slot: slot.0 },
-                    Inst::Store { address, value } => Op::Store {
-                        address: address.0,
-                        value: value.0,
-                        ty: ty(value),
-                    },
+                    Inst::Store { address, value } if !matches!(ty(value), Ty::Vector(_)) => {
+                        Op::Store {
+                            address: address.0,
+                            value: value.0,
+                            ty: ty(value),
+                        }
+                    }
                     _ => Op::Generic { at, then: 0 },
                 };
                 l.ops.push(op);
@@ -472,7 +486,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             });
         }
         verify(&l, b, &consts);
-        Some(l)
+        l
     }
 
     /// Block `k`'s terminator, whose block's operations start at `start`, after
@@ -539,14 +553,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         &self,
         b: &Body,
         a: usize,
-        resolved: &mut [Option<Option<(At, Resolution)>>],
+        resolved: &[Option<Option<(At, Resolution)>>],
         l: &mut Lowered,
-    ) -> Option<At> {
-        if let Some(r) = resolved[a] {
-            return r.map(|(at, _)| at);
-        }
-        // Until it is done; an address based on itself stays the tree walker's.
-        resolved[a] = Some(None);
+    ) -> Option<(At, Resolution)> {
         let info = &b.addresses[a];
         let typed = || match info.ty {
             PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
@@ -567,7 +576,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     _ => At::Other,
                 },
             ),
-            AddressBase::Address(x) => (Base::Place(x.0), self.resolve(b, x.index(), resolved, l)?),
+            AddressBase::Address(x) => (Base::Place(x.0), resolved[x.index()].flatten()?.0),
         };
         let mut pieces = Vec::new();
         for step in info.steps.get(&b.pools.steps).unwrap() {
@@ -641,7 +650,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 Resolution::Pieces(l.addresses.len() as u32 - 1)
             }
         };
-        resolved[a] = Some(Some((at, resolution)));
-        Some(at)
+        Some((at, resolution))
     }
 }

@@ -21,9 +21,6 @@ use sha2::{Digest, Sha256};
 pub use wire::canonical_json;
 use wire::{LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX, UNSUPPORTED_PREFIX, write_wire_request};
 
-/// The stack limit of a confined worker, which starts no thread.
-pub const WORKER_STACK: u64 = host::WORKER_STACK;
-
 /// Remove launch-only syscall permissions before processing any worker input.
 pub fn seal_worker() -> std::io::Result<()> {
     host::seal_worker()

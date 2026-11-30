@@ -30,31 +30,18 @@
 //! block's terminator and its instructions up to and including its first call
 //! or generic instruction; after each of those returns, the instructions up to
 //! the next. A run is what the tree walker charges unless an operation in it
-//! stops, and then the rest of the run is given back (`Lowered::rest`). A run stop
-//! unwinding out of a call or a generic instruction ends its run, so the count
-//! it leaves is the tree walker's too.
-//!
-//! An exhausted budget stops where the tree walker's does. The tree walker
-//! charges a block's terminator on entry and each instruction before it runs,
-//! so the first instruction past the budget is the one that does not run. A
-//! run longer than what is left takes all of it and owes the rest
-//! (`Machine::owed`). Register arithmetic past that instruction cannot be
-//! seen, so it runs on; the first memory access, call, generic instruction or
-//! terminator at or past it (its `rest` below what is owed) panics before it
-//! runs, and so does a stop past it. A stop before it gives back the rest of
-//! its run less what is owed.
-//!
-//! The activation's site is written before the operations that read it (a call,
-//! a generic instruction, a step under a bound) and when an operation stops.
-//!
-//! Only a body with no vector value is lowered; a body with one runs on the tree
-//! walker, whose edge words carry vectors.
+//! stops. In that case the unused suffix is refunded. When the remaining
+//! budget cannot cover a run, dispatch checks each operation against its
+//! suffix before touching its operands. Calls and drops save the caller's pc
+//! until the callee or finalizer returns.
 use super::*;
+use crate::pure::Pure;
 
 /// One body lowered.
 pub(super) struct Lowered {
     /// Every block's operations, block after block, its terminator last.
     ops: Vec<Op>,
+    vectors: bool,
     /// By operation, the instructions after it to the end of its run: what is
     /// given back when it stops.
     rest: Vec<u32>,
@@ -80,6 +67,7 @@ pub(super) struct Lowered {
     params: Vec<u32>,
     /// By slot, its size (`place_size`).
     sizes: Vec<u64>,
+    slot_bytes: u64,
     /// The body's value, address and slot counts, which [`lower::verify`] proved
     /// every register, place and slot index of the operations below.
     counts: Counts,
@@ -155,13 +143,6 @@ impl Source {
             Source::Place(a) => get(places, a).0,
         }
     }
-}
-
-/// A frame's arguments: words, or a direct call's sources in its caller's
-/// registers and places.
-pub(super) enum Args<'a> {
-    Words(&'a [u64]),
-    Caller(&'a [Source], &'a [u64], &'a [(u64, At)]),
 }
 
 /// An operation. One that can stop, or reads the site, carries `at`, the
@@ -309,16 +290,6 @@ enum Op {
 
 const NO_FLAG: u32 = u32::MAX;
 
-/// `Machine::settled`'s check, off the dispatch loop.
-#[cold]
-#[inline(never)]
-fn owing(l: &Lowered, pc: usize, owed: u64) {
-    assert!(
-        u64::from(l.rest[pc]) >= owed,
-        "evaluator instruction budget exhausted"
-    );
-}
-
 // The dispatch loop reads one operation per instruction: a wider one costs every
 // instruction (round 2's `Option<u32>` flag made it 32 bytes, crc +5%).
 const _: () = assert!(std::mem::size_of::<Op>() <= 24);
@@ -345,7 +316,7 @@ fn get<T: Copy>(regs: &[T], i: u32) -> T {
     debug_assert!((i as usize) < regs.len(), "register {i} of {}", regs.len());
     // SAFETY: every register, place and slot index an operation, edge, call,
     // piece or return names is below its body's count (`lower::verify`, run on
-    // each lowered body), and `flat_blocks` asserts its register, place and
+    // each lowered body), and `push_activation` asserts its register, place and
     // slot files are those counts long before it runs an operation.
     unsafe { *regs.get_unchecked(i as usize) }
 }
@@ -354,25 +325,27 @@ fn get<T: Copy>(regs: &[T], i: u32) -> T {
 #[inline(always)]
 fn set<T>(regs: &mut [T], i: u32, x: T) {
     debug_assert!((i as usize) < regs.len(), "register {i} of {}", regs.len());
-    // SAFETY: as `get`'s: `lower::verify` proved `i` below the count `flat_blocks`
+    // SAFETY: as `get`'s: `lower::verify` proved `i` below the count `push_activation`
     // asserted `regs`' length equals.
     unsafe { *regs.get_unchecked_mut(i as usize) = x }
 }
 
-/// The per-function lowering cache of a flat run.
-pub(super) type Cache = Vec<std::cell::OnceCell<Option<Arc<Lowered>>>>;
+/// Lowered bodies shared by runs of the same prepared module.
+pub(super) type Cache = Vec<std::sync::OnceLock<Lowered>>;
 
 pub(super) fn cache(m: &Module) -> Cache {
     m.functions
         .iter()
-        .map(|_| std::cell::OnceCell::new())
+        .map(|_| std::sync::OnceLock::new())
         .collect()
 }
 
 mod compare;
 mod lower;
+mod workspace;
 use compare::{arithmetic, compare};
 use lower::int_fast;
+use workspace::{Action, Activation, write_results};
 
 /// An operation's stop or the activation's end.
 enum Flow {
@@ -380,18 +353,7 @@ enum Flow {
     Done(X<()>),
 }
 
-impl<'m, H: Host<'m>> Machine<'m, H> {
-    /// `f`'s body lowered, when this run is flat and the body can be.
-    pub(super) fn lowered(&self, f: FuncId, b: &Body) -> Option<Arc<Lowered>> {
-        #[cfg(feature = "map-observation")]
-        if self.maps.observed.is_some() {
-            return None;
-        }
-        self.flat.as_ref()?[f.index()]
-            .get_or_init(|| self.lower(b).map(Arc::new))
-            .clone()
-    }
-
+impl<'m> Machine<'m, Pure<'m>> {
     /// Charge `n` executed instructions.
     #[inline(always)]
     fn charge(&mut self, n: u32) {
@@ -409,19 +371,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     #[cold]
     #[inline(never)]
     fn overdraw(&mut self, n: u64) {
-        assert!(self.owed == 0, "evaluator instruction budget exhausted");
+        debug_assert_eq!(self.owed, 0);
         self.owed = n - self.instructions;
         self.instructions = 0;
-    }
-
-    /// Panic when the operation at `pc` is at or past the instruction the tree
-    /// walker's exhausted budget stops at: its run owes more than the
-    /// instructions after it.
-    #[inline(always)]
-    fn settled(&self, l: &Lowered, pc: usize) {
-        if self.owed != 0 {
-            owing(l, pc, self.owed);
-        }
     }
 
     /// `Op::Store` of `x`.
@@ -489,86 +441,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Ok(p)
     }
 
-    /// Call `c` of `l`: `call_inst` with the call's registers resolved.
-    fn flat_call(
-        &mut self,
-        t: &mut Task,
-        l: &Lowered,
-        c: &Call,
-        vals: &mut [u64],
-        places: &[(u64, At)],
-    ) -> X<()> {
-        let sources = &l.args[c.args.0 as usize..c.args.1 as usize];
-        if let Callee::Direct(f) = c.callee
-            && !self.checks
-            && let Some(r) = self.flat_direct(t, f, sources, vals, places)
-        {
-            r?;
-            return self.flat_results(l, c, vals);
-        }
-        let mut args = self.take_words();
-        args.extend(sources.iter().map(|s| s.of(vals, places)));
-        let held = self.frozen.len();
-        if self.checks {
-            self.lend(&self.m.signatures[c.signature.index()], &args);
-        }
-        let r = match c.callee {
-            Callee::Direct(f) => self.call(t, f, &args),
-            Callee::Indirect(v) | Callee::PackExport(v) => {
-                self.call(t, FuncId((get(vals, v.0) - FN_BASE) as u32), &args)
-            }
-            Callee::Runtime(op) => self.rt(t, op, &args).map(|r| {
-                self.results.clear();
-                self.results.extend_from_slice(&r);
-            }),
-        };
-        self.frozen.truncate(held);
-        self.words.push(args);
-        r?;
-        self.flat_results(l, c, vals)
-    }
-
-    /// Call `c`'s results, from `results`, to its registers.
-    #[inline(always)]
-    fn flat_results(&mut self, l: &Lowered, c: &Call, vals: &mut [u64]) -> X<()> {
-        let results = &l.results[c.results.0 as usize..c.results.1 as usize];
-        for (&d, &w) in results.iter().zip(&self.results) {
-            set(vals, d, w);
-        }
-        Ok(())
-    }
-
-    /// A direct call of lowered `f` when checks are off: `call` and
-    /// `activation`, with the arguments read from the caller's registers into
-    /// the callee's. None when `f` is not lowered (or this run is observed).
-    fn flat_direct(
-        &mut self,
-        t: &mut Task,
-        f: FuncId,
-        sources: &[Source],
-        vals: &[u64],
-        places: &[(u64, At)],
-    ) -> Option<X<()>> {
-        let m = self.m;
-        let b = m.functions[f.index()]
-            .body
-            .as_ref()
-            .expect("external functions do not run here");
-        let callee = self.lowered(f, b)?;
-        self.enter(t);
-        let mut slots = self.take_words();
-        self.frame_slots(&mut slots, callee.slot_sizes());
-        // FAIL-17: the frame counts toward the allowance as `activation`'s does.
-        let frame_bytes = callee.slot_sizes().iter().sum::<u64>();
-        crate::TASK_FRAME_BYTES.with(|live| live.set(live.get() + frame_bytes));
-        self.enter_frame(t, f);
-        let r = self.flat_blocks(t, &callee, b, &slots, Args::Caller(sources, vals, places));
-        t.at.pop();
-        self.free_slots(slots);
-        crate::TASK_FRAME_BYTES.with(|live| live.set(live.get() - frame_bytes));
-        Some(r)
-    }
-
     /// The operation at `pc` stopped: its run's rest is given back, the cause
     /// recorded at its site, and the run goes on at its failure edge's block,
     /// whose first operation this returns.
@@ -584,7 +456,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     ) -> Option<usize> {
         let at = l.ops[pc].at();
         let rest = u64::from(l.rest[pc]);
-        assert!(rest >= self.owed, "evaluator instruction budget exhausted");
+        debug_assert!(rest >= self.owed);
         self.instructions += rest - self.owed;
         self.owed = 0;
         t.at.last_mut().unwrap().at = Pos::Inst(at);
@@ -609,6 +481,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         slots: &[u64],
         vals: &mut [u64],
         places: &[(u64, At)],
+        vectors: &mut simd::Vectors,
     ) -> Result<usize, X<()>> {
         match &b.terminators[block as usize] {
             Terminator::Switch {
@@ -622,7 +495,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     .iter()
                     .find(|a| a.value == x)
                     .map_or(otherwise, |a| &a.edge);
-                Ok(self.flat_edge(l, edge.0, vals))
+                Ok(self.flat_edge(l, edge.0, vals, vectors, b))
             }
             Terminator::Raise { cause: c, cleanup } => {
                 match self.raise(t, b, slots, vals, places, BlockId(block), c, *cleanup) {
@@ -643,10 +516,23 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     /// Take edge `edge`: its moves, then its target's entry; the target's first
     /// operation.
     #[inline(always)]
-    fn flat_edge(&mut self, l: &Lowered, edge: u32, vals: &mut [u64]) -> usize {
+    fn flat_edge(
+        &mut self,
+        l: &Lowered,
+        edge: u32,
+        vals: &mut [u64],
+        vectors: &mut simd::Vectors,
+        b: &Body,
+    ) -> usize {
         let e = &l.edges[edge as usize];
         let moves = &l.moves[e.moves.0 as usize..e.moves.1 as usize];
-        if e.overlap {
+        if moves.is_empty() {
+            self.charge(e.charge);
+            return e.start as usize;
+        }
+        if l.vectors {
+            self.vector_moves(b, vals, moves, vectors);
+        } else if e.overlap {
             let mut words = self.take_words();
             words.extend(moves.iter().map(|&(_, s)| get(vals, s)));
             for (&(d, _), &w) in moves.iter().zip(&words) {
@@ -662,323 +548,384 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         e.start as usize
     }
 
-    /// The tree walker's `blocks`, run over `l`.
-    pub(super) fn flat_blocks(
+    #[inline(never)]
+    fn vector_moves(
+        &mut self,
+        b: &Body,
+        vals: &mut [u64],
+        moves: &[(u32, u32)],
+        vectors: &mut simd::Vectors,
+    ) {
+        let mut words = self.take_words();
+        for &(_, source) in moves {
+            vectors.push(b, vals, ValueId(source), &mut words);
+        }
+        vectors.unpack_ids(b, vals, moves.iter().map(|&(d, _)| ValueId(d)), &words);
+        self.words.push(words);
+    }
+
+    // The rest counts decrease within one prepaid run. Only a short payment
+    // needs a scan. The ordinary dispatch's slice bound then enforces the
+    // instruction budget before even a register or memory write.
+    #[cold]
+    #[inline(never)]
+    fn admitted_prefix<'a>(&self, l: &'a Lowered, start: usize) -> &'a [Op] {
+        let count = l.rest[start..]
+            .iter()
+            .position(|&rest| u64::from(rest) < self.owed)
+            .expect("a short instruction run");
+        &l.ops[..start + count]
+    }
+
+    fn run_ops<const SCOPED: bool>(
         &mut self,
         t: &mut Task,
-        l: &Lowered,
-        b: &Body,
-        slots: &[u64],
-        args: Args,
-    ) -> X<()> {
-        let depth = t.limits.len();
-        let reserved = t.reserved.len();
-        let mut vals = self.take_words();
-        vals.extend_from_slice(&l.init);
-        let mut vectors = simd::Vectors::default();
-        let mut places = self.places.pop().unwrap_or_default();
-        places.clear();
-        places.resize(b.addresses.len(), (0u64, At::Other));
-        // What `get` and `set` rely on: the files are the verified counts long.
-        assert_eq!(
-            l.counts,
-            Counts {
-                values: vals.len(),
-                addresses: places.len(),
-                slots: slots.len(),
-            },
-            "a flat frame differs from its lowered body"
-        );
-        let mut frame_charges = HashMap::new();
-        match args {
-            Args::Words(args) => {
-                for (&p, &a) in l.params.iter().zip(args) {
-                    set(&mut vals, p, a);
-                }
-            }
-            Args::Caller(sources, from, places) => {
-                for (&p, &s) in l.params.iter().zip(sources) {
-                    set(&mut vals, p, s.of(from, places));
-                }
-            }
-        }
+        frame: &mut Activation<'m>,
+    ) -> X<Action<'m>> {
+        let l = frame.lowered;
+        let b = frame.body;
+        let slots = &frame.slots[..];
+        let vals = frame.vals.as_mut_slice();
+        let places = frame.places.as_mut_slice();
+        let vectors = &mut frame.vectors;
+        let frame_charges = &mut frame.charges;
+        let mut pc = frame.pc;
+        let scope = self.host.scope;
         let site = |t: &mut Task, at: u32| t.at.last_mut().unwrap().at = Pos::Inst(at);
-        let (start, charge) = l.blocks[0];
-        self.charge(charge);
-        let mut pc = start as usize;
-        let r = loop {
-            let r = match l.ops[pc] {
-                Op::Int {
-                    result,
-                    op,
-                    signed,
-                    width,
-                    left,
-                    right,
-                    ..
-                } => {
-                    let (a, c) = (get(&vals, left), get(&vals, right));
-                    match int_fast(op, signed, u32::from(width), a, c) {
-                        Some(x) => {
-                            set(&mut vals, result, x);
-                            pc += 1;
-                            continue;
+        'run: loop {
+            let ops = if self.owed == 0 {
+                &l.ops[..]
+            } else {
+                self.admitted_prefix(l, pc)
+            };
+            loop {
+                if SCOPED && let Some(scope) = scope {
+                    scope
+                        .admit(PureOperation::Instruction(frame.function))
+                        .map_err(|_| Stop::Run(PureStop::Enclosing))?;
+                }
+                let Some(op) = ops.get(pc) else {
+                    debug_assert_ne!(self.owed, 0);
+                    return Err(Stop::Run(PureStop::OutOfTime));
+                };
+                let r = match *op {
+                    Op::Int {
+                        result,
+                        op,
+                        signed,
+                        width,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        let (a, c) = (get(vals, left), get(vals, right));
+                        match int_fast(op, signed, u32::from(width), a, c) {
+                            Some(x) => {
+                                set(vals, result, x);
+                                pc += 1;
+                                continue;
+                            }
+                            None => Flow::Stop(Stop::Cause(arithmetic(op, c))),
                         }
-                        None => Flow::Stop(Stop::Cause(arithmetic(op, c))),
                     }
-                }
-                Op::Wide {
-                    result,
-                    op,
-                    ty,
-                    left,
-                    right,
-                    ..
-                } => {
-                    let (a, c) = (get(&vals, left), get(&vals, right));
-                    match int_binary(ty, op, a, c) {
-                        Some(x) => {
-                            set(&mut vals, result, x);
-                            pc += 1;
-                            continue;
+                    Op::Wide {
+                        result,
+                        op,
+                        ty,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        let (a, c) = (get(vals, left), get(vals, right));
+                        match int_binary(ty, op, a, c) {
+                            Some(x) => {
+                                set(vals, result, x);
+                                pc += 1;
+                                continue;
+                            }
+                            None => Flow::Stop(Stop::Cause(arithmetic(op, c))),
                         }
-                        None => Flow::Stop(Stop::Cause(arithmetic(op, c))),
                     }
-                }
-                Op::Compare {
-                    result,
-                    op,
-                    signed,
-                    shift,
-                    left,
-                    right,
-                } => {
-                    let x = compare(op, signed, shift, get(&vals, left), get(&vals, right));
-                    set(&mut vals, result, u64::from(x));
-                    pc += 1;
-                    continue;
-                }
-                Op::Slot { address, slot } => {
-                    set(
-                        &mut places,
-                        address,
-                        (get(slots, slot), l.ats[address as usize]),
-                    );
-                    pc += 1;
-                    continue;
-                }
-                Op::Value { address, value } => {
-                    set(
-                        &mut places,
-                        address,
-                        (get(&vals, value), l.ats[address as usize]),
-                    );
-                    pc += 1;
-                    continue;
-                }
-                Op::Field {
-                    address,
-                    place,
-                    offset,
-                } => {
-                    let p = get(&places, place).0 + offset;
-                    set(&mut places, address, (p, l.ats[address as usize]));
-                    pc += 1;
-                    continue;
-                }
-                Op::Address {
-                    address, resolved, ..
-                } => {
-                    self.settled(l, pc);
-                    match self.place_of(l, resolved, slots, &vals, &places) {
-                        Ok(p) => {
-                            set(&mut places, address, (p, l.ats[address as usize]));
-                            pc += 1;
-                            continue;
-                        }
-                        Err(stop) => Flow::Stop(stop),
-                    }
-                }
-                Op::Unresolved { address, .. } => {
-                    self.settled(l, pc);
-                    match self.address(b, slots, &vals, &places, AddressId(address)) {
-                        Ok(place) => {
-                            set(&mut places, address, place);
-                            pc += 1;
-                            continue;
-                        }
-                        Err(stop) => Flow::Stop(stop),
-                    }
-                }
-                Op::Read { result, address, n } => {
-                    self.settled(l, pc);
-                    let (p, held) = get(&places, address);
-                    self.touch(AddressId(address), p, n as usize, false);
-                    set(&mut vals, result, self.read_scalar(p, n as usize));
-                    if let At::Word(w, size) = held {
-                        self.check_carrier(p - w.offset(), size, None);
-                    }
-                    pc += 1;
-                    continue;
-                }
-                Op::ReadCode { result, address } => {
-                    self.settled(l, pc);
-                    let (p, _) = get(&places, address);
-                    self.touch(AddressId(address), p, 8, false);
-                    set(&mut vals, result, p.wrapping_add(self.read_scalar(p, 8)));
-                    pc += 1;
-                    continue;
-                }
-                Op::Pointer { result, address } => {
-                    set(&mut vals, result, get(&places, address).0);
-                    pc += 1;
-                    continue;
-                }
-                Op::Convert {
-                    result,
-                    flag,
-                    operand,
-                    mode,
-                    from,
-                    to,
-                } => {
-                    let (r, fl) = convert(mode, from, to, get(&vals, operand));
-                    set(&mut vals, result, r);
-                    if flag != NO_FLAG {
-                        set(&mut vals, flag, fl);
-                    }
-                    pc += 1;
-                    continue;
-                }
-                Op::Store { address, value, ty } => {
-                    self.settled(l, pc);
-                    self.flat_store(&places, address, get(&vals, value), ty);
-                    pc += 1;
-                    continue;
-                }
-                Op::Live { slot, size } => {
-                    self.storage(get(slots, slot), Some(size));
-                    pc += 1;
-                    continue;
-                }
-                Op::Dead { slot } => {
-                    self.storage(get(slots, slot), None);
-                    pc += 1;
-                    continue;
-                }
-                Op::Step { at } => {
-                    if t.step_bounds.is_empty() {
-                        self.steps = self.steps.saturating_add(1);
+                    Op::Compare {
+                        result,
+                        op,
+                        signed,
+                        shift,
+                        left,
+                        right,
+                    } => {
+                        let x = compare(op, signed, shift, get(vals, left), get(vals, right));
+                        set(vals, result, u64::from(x));
                         pc += 1;
                         continue;
                     }
-                    site(t, at);
-                    match self.take_steps(t, 1) {
-                        Ok(()) => {
+                    Op::Slot { address, slot } => {
+                        set(places, address, (get(slots, slot), l.ats[address as usize]));
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Value { address, value } => {
+                        set(places, address, (get(vals, value), l.ats[address as usize]));
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Field {
+                        address,
+                        place,
+                        offset,
+                    } => {
+                        let p = get(places, place).0 + offset;
+                        set(places, address, (p, l.ats[address as usize]));
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Address {
+                        address, resolved, ..
+                    } => match self.place_of(l, resolved, slots, vals, places) {
+                        Ok(p) => {
+                            set(places, address, (p, l.ats[address as usize]));
                             pc += 1;
                             continue;
                         }
                         Err(stop) => Flow::Stop(stop),
+                    },
+                    Op::Unresolved { address, .. } => {
+                        match self.address(b, slots, vals, places, AddressId(address)) {
+                            Ok(place) => {
+                                set(places, address, place);
+                                pc += 1;
+                                continue;
+                            }
+                            Err(stop) => Flow::Stop(stop),
+                        }
                     }
-                }
-                Op::Call { at, call, then } => {
-                    self.settled(l, pc);
-                    site(t, at);
-                    match self.flat_call(t, l, &l.calls[call as usize], &mut vals, &places) {
-                        Ok(()) => {
-                            self.charge(then);
+                    Op::Read { result, address, n } => {
+                        let (p, held) = get(places, address);
+                        self.touch(AddressId(address), p, n as usize, false);
+                        set(vals, result, self.read_scalar(p, n as usize));
+                        if let At::Word(w, size) = held {
+                            self.check_carrier(p - w.offset(), size, None);
+                        }
+                        pc += 1;
+                        continue;
+                    }
+                    Op::ReadCode { result, address } => {
+                        let (p, _) = get(places, address);
+                        self.touch(AddressId(address), p, 8, false);
+                        set(vals, result, p.wrapping_add(self.read_scalar(p, 8)));
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Pointer { result, address } => {
+                        set(vals, result, get(places, address).0);
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Convert {
+                        result,
+                        flag,
+                        operand,
+                        mode,
+                        from,
+                        to,
+                    } => {
+                        let (r, fl) = convert(mode, from, to, get(vals, operand));
+                        set(vals, result, r);
+                        if flag != NO_FLAG {
+                            set(vals, flag, fl);
+                        }
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Store { address, value, ty } => {
+                        self.flat_store(places, address, get(vals, value), ty);
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Live { slot, size } => {
+                        self.storage(get(slots, slot), Some(size));
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Dead { slot } => {
+                        self.storage(get(slots, slot), None);
+                        pc += 1;
+                        continue;
+                    }
+                    Op::Step { at } => {
+                        if t.step_bounds.is_empty() && self.host.scope.is_none() {
+                            self.steps = self.steps.saturating_add(1);
                             pc += 1;
                             continue;
                         }
-                        Err(stop) => Flow::Stop(stop),
-                    }
-                }
-                Op::Generic { at, then } => {
-                    self.settled(l, pc);
-                    site(t, at);
-                    match self.inst(
-                        t,
-                        b,
-                        slots,
-                        &mut vals,
-                        &mut vectors,
-                        &mut places,
-                        &mut frame_charges,
-                        &b.insts[at as usize],
-                    ) {
-                        Ok(()) => {
-                            self.charge(then);
-                            pc += 1;
-                            continue;
+                        site(t, at);
+                        match self.take_steps(t, 1) {
+                            Ok(()) => {
+                                pc += 1;
+                                continue;
+                            }
+                            Err(stop) => Flow::Stop(stop),
                         }
-                        Err(stop) => Flow::Stop(stop),
                     }
-                }
-                Op::Jump { edge } => {
-                    pc = self.flat_edge(l, edge, &mut vals);
-                    continue;
-                }
-                Op::Branch { condition, yes, no } => {
-                    let edge = if get(&vals, condition) != 0 { yes } else { no };
-                    pc = self.flat_edge(l, edge, &mut vals);
-                    continue;
-                }
-                Op::CompareBranch {
-                    op,
-                    signed,
-                    shift,
-                    left,
-                    right,
-                    result,
-                    yes,
-                    no,
-                } => {
-                    let x = compare(op, signed, shift, get(&vals, left), get(&vals, right));
-                    set(&mut vals, result, u64::from(x));
-                    pc = self.flat_edge(l, if x { yes } else { no }, &mut vals);
-                    continue;
-                }
-                Op::Return { results } => {
-                    self.settled(l, pc);
-                    assert_eq!(t.limits.len(), depth, "a return left a bound scope open");
-                    assert_eq!(t.reserved.len(), reserved, "a return left an isolate open");
-                    self.results.clear();
-                    let results = &l.results[results.0 as usize..results.1 as usize];
-                    self.results.extend(results.iter().map(|&v| get(&vals, v)));
-                    Flow::Done(Ok(()))
-                }
-                Op::Exit { block } => {
-                    self.settled(l, pc);
-                    match self.flat_exit(t, l, b, block, slots, &mut vals, &places) {
-                        Ok(next) => {
+                    Op::Call { at, call, then } => {
+                        site(t, at);
+                        let c = &l.calls[call as usize];
+                        let target = match c.callee {
+                            Callee::Direct(f) => Some(f),
+                            Callee::Indirect(v) | Callee::PackExport(v) => {
+                                Some(FuncId((get(vals, v.0) - FN_BASE) as u32))
+                            }
+                            Callee::Runtime(_) => None,
+                        };
+                        if let Some(f) = target {
+                            self.host.admit(PureOperation::Enter(f))?;
+                            self.reserve_frame(t, f)?;
+                            if !self.checks && !l.vectors {
+                                frame.pc = pc;
+                                frame.held = self.frozen.len();
+                                let sources = &l.args[c.args.0 as usize..c.args.1 as usize];
+                                return Ok(Action::Registers(f, sources));
+                            }
+                        }
+                        let mut args = self.take_words();
+                        for &source in &l.args[c.args.0 as usize..c.args.1 as usize] {
+                            if l.vectors
+                                && let Source::Value(v) = source
+                            {
+                                vectors.push(b, vals, ValueId(v), &mut args);
+                            } else {
+                                args.push(source.of(vals, places));
+                            }
+                        }
+                        frame.held = self.frozen.len();
+                        if self.checks {
+                            self.lend(&self.m.signatures[c.signature.index()], &args);
+                        }
+                        frame.pc = pc;
+                        if let Some(f) = target {
+                            return Ok(Action::Call(f, args));
+                        }
+                        let Callee::Runtime(op) = c.callee else {
+                            unreachable!()
+                        };
+                        if let RtOp::SharedRelease { item } = op {
+                            let clean = Action::Release(args[0], TypeRef(item.0), true);
+                            self.words.push(args);
+                            return Ok(clean);
+                        }
+                        let r = self.rt(t, op, &args);
+                        self.frozen.truncate(frame.held);
+                        self.words.push(args);
+                        match r {
+                            Ok(words) => {
+                                write_results(l, b, c, vals, vectors, &words);
+                                self.charge(then);
+                                pc += 1;
+                                continue 'run;
+                            }
+                            Err(stop) => Flow::Stop(stop),
+                        }
+                    }
+                    Op::Generic { at, then } => {
+                        site(t, at);
+                        let inst = &b.insts[at as usize];
+                        let clean = match *inst {
+                            Inst::Drop { address, ty, .. } => {
+                                let at = places[address.index()].0;
+                                self.drop_marked(at, self.held(TypeRef(ty.0)) as usize);
+                                Some(Action::Drop(at, TypeRef(ty.0)))
+                            }
+                            Inst::Release { node, ty, kind } => {
+                                self.kind(vals[node.index()], kind);
+                                Some(Action::Release(vals[node.index()], TypeRef(ty.0), false))
+                            }
+                            _ => None,
+                        };
+                        if let Some(clean) = clean {
+                            frame.pc = pc;
+                            return Ok(clean);
+                        }
+                        match self.inst(t, b, slots, vals, vectors, places, frame_charges, inst) {
+                            Ok(()) => {
+                                self.charge(then);
+                                pc += 1;
+                                continue 'run;
+                            }
+                            Err(stop) => Flow::Stop(stop),
+                        }
+                    }
+                    Op::Jump { edge } => {
+                        pc = self.flat_edge(l, edge, vals, vectors, b);
+                        continue 'run;
+                    }
+                    Op::Branch { condition, yes, no } => {
+                        let edge = if get(vals, condition) != 0 { yes } else { no };
+                        pc = self.flat_edge(l, edge, vals, vectors, b);
+                        continue 'run;
+                    }
+                    Op::CompareBranch {
+                        op,
+                        signed,
+                        shift,
+                        left,
+                        right,
+                        result,
+                        yes,
+                        no,
+                    } => {
+                        let x = compare(op, signed, shift, get(vals, left), get(vals, right));
+                        set(vals, result, u64::from(x));
+                        pc = self.flat_edge(l, if x { yes } else { no }, vals, vectors, b);
+                        continue 'run;
+                    }
+                    Op::Return { results } => {
+                        assert_eq!(
+                            t.limits.len(),
+                            frame.depth,
+                            "a return left a bound scope open"
+                        );
+                        assert_eq!(
+                            t.reserved.len(),
+                            frame.reserved,
+                            "a return left an isolate open"
+                        );
+                        self.results.clear();
+                        let results = &l.results[results.0 as usize..results.1 as usize];
+                        if l.vectors {
+                            for &v in results {
+                                vectors.push(b, vals, ValueId(v), &mut self.results);
+                            }
+                        } else {
+                            self.results.extend(results.iter().map(|&v| get(vals, v)));
+                        }
+                        Flow::Done(Ok(()))
+                    }
+                    Op::Exit { block } => {
+                        match self.flat_exit(t, l, b, block, slots, vals, places, vectors) {
+                            Ok(next) => {
+                                pc = next;
+                                continue 'run;
+                            }
+                            Err(done) => Flow::Done(done),
+                        }
+                    }
+                };
+                match r {
+                    Flow::Stop(stop @ Stop::Run(_)) => {
+                        self.instructions += u64::from(l.rest[pc]) - self.owed;
+                        self.owed = 0;
+                        return Err(stop);
+                    }
+                    Flow::Stop(stop) => match self.flat_stop(t, l, b, pc, stop) {
+                        Some(next) => {
                             pc = next;
-                            continue;
+                            continue 'run;
                         }
-                        Err(done) => Flow::Done(done),
-                    }
+                        None => return Err(Stop::Chained),
+                    },
+                    Flow::Done(done) => return done.map(|()| Action::Return),
                 }
-            };
-            match r {
-                Flow::Stop(stop) => match self.flat_stop(t, l, b, pc, stop) {
-                    Some(next) => pc = next,
-                    None => break Err(Stop::Chained),
-                },
-                Flow::Done(r) => break r,
             }
-        };
-        if r.is_err() {
-            assert_eq!(t.limits.len(), depth, "a failure left a bound scope open");
-            assert_eq!(t.reserved.len(), reserved, "a failure left an isolate open");
         }
-        self.words.push(vals);
-        self.places.push(places);
-        r
-    }
-}
-
-impl Lowered {
-    /// By slot, its size: what `place_size` gives for its type.
-    pub(super) fn slot_sizes(&self) -> &[u64] {
-        &self.sizes
     }
 }

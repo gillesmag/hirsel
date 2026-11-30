@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 # Record each map operation's probes for the map-observation harness.
 map-observation = []
-# PureRun::host: the pure thread's retired host instructions, for the G1 probe
+# PureRun::host: the calling thread's retired host instructions, for the G1 probe
 # (hirsel-core-driver's `comptime-g1` feature).
 host-instructions = ["dep:hirsel-intern"]
 

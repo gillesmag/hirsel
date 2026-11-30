@@ -5,6 +5,9 @@
 ; root as its next (n + 1 boxes, each charged 16 as in box-chain), then drops the
 ; holder. Derived by hand: every box is freed once and refunded, so the run
 ; returns n with nothing used and n + 1 admissions.
+; A finalizer occupies its own activation even during mechanical cleanup.
+; run constant activations 1: f0(0) -> stopped Activations | calls f0
+; run constant activations 2: f0(0) -> 0
 ; run: f0(0) -> 0 | used 0
 ; run: f0(32) -> 32 | used 0
 core v1

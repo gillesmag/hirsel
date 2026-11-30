@@ -1,11 +1,73 @@
 //! A pure run (COMPTIME-DIRECTION 3.2): one call on the pure core with nothing
-//! under it, on a thread of its own, the way a constant's initializer runs.
+//! under it, on the calling thread, the way a constant's initializer runs.
 use super::*;
+
+/// A pure run ends here without taking a guest failure edge.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PureStop {
+    /// The enclosing task retains its own failure or host stop.
+    Enclosing,
+    OutOfTime,
+    Capacity,
+    Activations,
+    HostMemory,
+    Closed,
+    Foreign,
+    WorldOperation,
+    WorldHandle,
+}
+
+/// Admission requests made by a pure run embedded in another task.
+#[derive(Clone, Copy, Debug)]
+pub enum PureOperation {
+    Enter(FuncId),
+    Instruction(FuncId),
+    Steps(u64),
+    Bytes(u64),
+    Cleanup,
+}
+
+/// The enclosing task keeps its own refusal in its ordinary failure channel.
+/// A frame reservation covers the function's registers, slots, return
+/// continuation and scratch. The caller supplies its price for the prepared
+/// function. Standalone computed constants use MEM-34 and have no enclosing task.
+pub trait PureScope {
+    /// Check the enclosing task before this operation. The task retains its
+    /// own step and capacity accounts. Frame storage is leased separately.
+    fn admit(&self, operation: PureOperation) -> Result<(), EnclosingRefusal>;
+    fn reserve(&self, workspace: PureWorkspace) -> Result<(), WorkspaceCapacity>;
+    fn release(&self, workspace: PureWorkspace);
+}
+
+/// Logical evaluator workspace, priced by the enclosing caller independently
+/// of MEM-34 heap charges. A cleanup slot holds one pending traversal item.
+#[derive(Clone, Copy, Debug)]
+pub enum PureWorkspace {
+    Frame(FuncId),
+    CleanupSlots(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EnclosingRefusal;
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkspaceCapacity;
+
+pub(super) struct FrameReservation<'a> {
+    function: FuncId,
+    scope: &'a dyn PureScope,
+}
+
+impl Drop for FrameReservation<'_> {
+    fn drop(&mut self) {
+        self.scope.release(PureWorkspace::Frame(self.function));
+    }
+}
 
 /// What a pure run ended with.
 #[derive(Debug)]
 pub struct PureRun {
-    pub outcome: Outcome,
+    pub outcome: Outcome<PureStop>,
     /// The destination's bytes, when the result is an aggregate.
     pub destination: Option<Vec<u8>>,
     /// The bytes a returned `String` or `FrozenBytes` holds (LANG-20's static
@@ -21,27 +83,47 @@ pub struct PureRun {
     /// site.
     pub chain: Vec<String>,
     /// The closed-list function ([`hirsel_core_ir::CLOSED`]) whose reach stopped
-    /// the run (`Outcome::Stopped("Closed")`).
+    /// the run (`Outcome::Stopped(PureStop::Closed)`).
     pub reached: Option<&'static str>,
     /// The bodiless (foreign) function whose call stopped the run
-    /// (`Outcome::Stopped("Foreign")`).
+    /// (`Outcome::Stopped(PureStop::Foreign)`).
     pub foreign: Option<FuncId>,
     /// The calls from the entry to where the run stopped, or to the site of its
     /// failure's primary cause, innermost first; empty when it returned.
     pub calls: Vec<FuncId>,
-    /// The host instructions the pure thread retired running it (G1).
+    /// The host instructions retired on the caller during the run (G1).
     #[cfg(feature = "host-instructions")]
     pub host: u64,
+}
+
+impl PureRun {
+    fn refused(stop: PureStop, steps: u64) -> Self {
+        Self {
+            outcome: Outcome::Stopped(stop),
+            destination: None,
+            held_bytes: None,
+            used: 0,
+            peak_reserved: 0,
+            steps,
+            instructions: 0,
+            chain: Vec::new(),
+            reached: None,
+            foreign: None,
+            calls: Vec::new(),
+            #[cfg(feature = "host-instructions")]
+            host: 0,
+        }
+    }
 }
 
 /// What a pure run executes on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Engine {
     /// The flat engine (E3, COMPTIME-DIRECTION 3.2): what a pure run, and so a
-    /// constant's initializer, runs on by default. A body with a vector value
-    /// still runs on the tree walker.
+    /// constant's initializer, runs on.
     Flat,
     /// The tree walker: the flat engine's differential oracle, for tests.
+    #[cfg(any(test, feature = "map-observation"))]
     Tree,
 }
 
@@ -54,7 +136,7 @@ pub struct PureInput {
     pub activations: usize,
     /// The test-mode loan and role checks.
     pub checks: bool,
-    /// The run's executed-instruction budget; running past it panics.
+    /// The run's executed-instruction budget; exhaustion stops the run with OutOfTime.
     pub instructions: u64,
     pub engine: Engine,
     /// The run's map hash key; a fresh one when `None`.
@@ -99,6 +181,7 @@ pub struct PureModule<'a> {
     module: std::borrow::Cow<'a, Module>,
     recipes: Vec<RecipeRow>,
     sites: Vec<u64>,
+    lowered: flat::Cache,
 }
 
 impl<'a> PureModule<'a> {
@@ -108,6 +191,7 @@ impl<'a> PureModule<'a> {
             hirsel_core_ir::native_layout::resolve(std::borrow::Cow::Borrowed(m), &recipes);
         let sites = hirsel_core_ir::source::module_sites(&module);
         Self {
+            lowered: flat::cache(&module),
             module,
             recipes,
             sites,
@@ -115,41 +199,26 @@ impl<'a> PureModule<'a> {
     }
 }
 
-/// The host stack a pure run may use.
-pub const PURE_STACK: usize = 128 << 20;
-
-static ON_CALLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// From here on this process runs every pure run on the thread that asks for
-/// it. The caller promises that thread [`PURE_STACK`] bytes of stack below the
-/// call. A process that may start no thread calls this once.
-pub fn run_pure_on_caller() {
-    ON_CALLER.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Run `f` on the pure core alone: no scheduler, threads, network or provider,
 /// so a world operation or handle stops the run.
 pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -> PureRun {
-    let core = Core {
-        checks: input.checks,
-        instructions: input.instructions,
-        activations: input.activations,
-        flat: input.engine == Engine::Flat,
-        map_hash_key: input.map_hash_key,
-        sites: &m.sites,
-        ..Core::default()
+    pure_root(m, f, args, &input, None)
+}
+
+/// Execute inside an enclosing task. An enclosing refusal is terminal and
+/// bypasses guest failure edges just as it does in the standalone executor.
+pub fn run_pure_scoped(
+    m: &PureModule<'_>,
+    f: FuncId,
+    args: &[u64],
+    input: PureInput,
+    scope: &dyn PureScope,
+) -> PureRun {
+    let input = PureInput {
+        engine: Engine::Flat,
+        ..input
     };
-    if ON_CALLER.load(std::sync::atomic::Ordering::Relaxed) {
-        return pure_root(m, f, args, &input, &core);
-    }
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(PURE_STACK)
-            .spawn_scoped(scope, || pure_root(m, f, args, &input, &core))
-            .expect("a pure run's thread")
-            .join()
-            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-    })
+    pure_root(m, f, args, &input, Some(scope))
 }
 
 fn pure_root(
@@ -157,7 +226,7 @@ fn pure_root(
     f: FuncId,
     args: &[u64],
     input: &PureInput,
-    core: &Core<'_>,
+    scope: Option<&dyn PureScope>,
 ) -> PureRun {
     #[cfg(feature = "host-instructions")]
     let (counter, before) = {
@@ -165,56 +234,85 @@ fn pure_root(
         let before = counter.read().unwrap();
         (counter, before)
     };
+    // An entry refused by the parent must not allocate a machine, install
+    // module data or copy the caller's arguments.
+    let mut entry_steps = 0;
+    let entry = (|| {
+        check_enclosing(scope, PureOperation::Enter(f))?;
+        if let Some(left) = input.steps {
+            check_enclosing(scope, PureOperation::Steps(1))?;
+            if left == 0 {
+                return Err(PureStop::OutOfTime);
+            }
+            entry_steps = 1;
+        }
+        admit_frame(
+            scope,
+            f,
+            input.instructions,
+            prepared.module.functions[f.index()].body.is_some(),
+            0,
+            input.activations,
+        )
+    })();
+    let pending = match entry {
+        Ok(lease) => lease,
+        Err(stop) => return PureRun::refused(stop, entry_steps),
+    };
+    let core = Core {
+        checks: input.checks,
+        instructions: input.instructions,
+        activations: input.activations,
+        map_hash_key: input.map_hash_key,
+        sites: &prepared.sites,
+        ..Core::default()
+    };
     let m = prepared.module.as_ref();
     let recipes = std::borrow::Cow::Borrowed(prepared.recipes.as_slice());
     let host = Pure {
+        lowered: &prepared.lowered,
+        scope,
+        pending,
         budget: input.steps.is_some(),
         reached: None,
         foreign: None,
         calls: Vec::new(),
+        stopped_calls: None,
     };
-    let mut mach = Machine::with_host(m, recipes, input.limit, core, host);
-    mach.install_statics();
-    mach.install_descriptors(None);
+    let mut mach = Machine::with_host(m, recipes, input.limit, &core, host);
     let mut t = mach.root_task(0);
     if let Some(left) = input.steps {
-        let id = mach.open_steps(Some(ROOT_STEPS), left, None);
+        let id = mach.open_steps(Some(ROOT_STEPS), left - entry_steps, None);
+        mach.steps = entry_steps;
+        t.slice_steps = entry_steps;
         t.step_bounds.push(StepBound { id });
     }
-    let destination = mach.destination(f, None);
-    let arguments: Vec<u64> = destination
-        .into_iter()
-        .chain(args.iter().copied())
-        .collect();
-    // FAIL-15 stops the run before its thread's stack runs out. An earlier
-    // run on this thread may have stopped with frames entered.
-    let origin = 0u8;
-    TASK_FRAME_BYTES.with(|live| live.set(0));
-    TASK_STACK_RELEASED.with(|released| released.set(false));
-    TASK_STACK_ROOM.with(|room| {
-        room.set((&origin as *const u8 as usize, PURE_STACK - STACK_HEADROOM));
-    });
-    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // MEM-34: entering a constant's initialiser takes a step, as a call does.
-        if input.steps.is_some() {
-            mach.take_steps(&mut t, 1)
-                .expect("the root bound has a step");
+    let mut destination = None;
+    let run = (|| {
+        mach.install_statics();
+        mach.install_descriptors(None);
+        destination = mach.destination(f, None);
+        let arguments: Vec<u64> = destination
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        match input.engine {
+            Engine::Flat => mach.execute(&mut t, f, &arguments),
+            #[cfg(any(test, feature = "map-observation"))]
+            Engine::Tree => mach.call(&mut t, f, &arguments),
         }
-        mach.call(&mut t, f, &arguments)
-            .map(|()| mach.take_host_results(f))
-    }));
+    })();
     let outcome = match run {
-        Ok(Ok(r)) => Outcome::Returned(r),
-        Ok(Err(_)) => Outcome::Failed(t.chain.iter().map(|c| c.kind.into()).collect()),
-        Err(payload) if payload.is::<RunStop>() => {
-            // An unwound run's activations are still on its stack.
-            mach.host.calls = t.at.iter().rev().map(|h| h.f).collect();
-            Outcome::Stopped(payload.downcast::<RunStop>().unwrap().0)
-        }
-        Err(payload) => std::panic::resume_unwind(payload),
+        Ok(()) => Outcome::Returned(std::mem::take(&mut mach.results)),
+        Err(Stop::Run(reason)) => Outcome::Stopped(reason),
+        Err(_) => Outcome::Failed(t.chain.iter().map(|c| c.kind.into()).collect()),
     };
+    if !matches!(outcome, Outcome::Returned(_)) {
+        destination = None;
+    }
     let calls = match outcome {
         Outcome::Returned(_) => Vec::new(),
+        Outcome::Stopped(_) => mach.host.stopped_calls.take().unwrap_or_default(),
         _ => std::mem::take(&mut mach.host.calls),
     };
     #[cfg(feature = "host-instructions")]
@@ -228,7 +326,7 @@ fn pure_root(
         host,
         outcome,
         held_bytes,
-        destination: destination.map(|at| mach.mem[split(at).0].bytes.clone()),
+        destination: destination.map(|at| std::mem::take(&mut mach.mem[split(at).0].bytes)),
         used: mach.root().used(),
         peak_reserved: mach.peak_reserved,
         steps: mach.steps,
@@ -282,17 +380,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
 /// scope's id reaches.
 pub(super) const ROOT_STEPS: u64 = u64::MAX;
 
-/// A step bound with `id` has too few steps left: when it is a constant's root
-/// bound, the run stops (MEM-34), and nothing in it sees an `OutOfTime`.
-pub(super) fn root_steps_out(id: u64) {
-    if id == ROOT_STEPS {
-        std::panic::resume_unwind(Box::new(RunStop("OutOfTime")));
-    }
-}
-
 /// The host of a pure run: one task, no scheduler, threads, network or
 /// provider. A world operation or handle stops the run.
-pub(super) struct Pure {
+pub(super) struct Pure<'m> {
+    pub(super) lowered: &'m flat::Cache,
+    pub(super) scope: Option<&'m dyn PureScope>,
+    pub(super) pending: Option<FrameReservation<'m>>,
     /// The run is a constant's (MEM-34): a refused root admission stops it.
     budget: bool,
     /// The closed-list function that stopped the run.
@@ -301,9 +394,70 @@ pub(super) struct Pure {
     foreign: Option<FuncId>,
     /// The activations, innermost first, when the primary cause was recorded.
     calls: Vec<FuncId>,
+    stopped_calls: Option<Vec<FuncId>>,
 }
 
-impl<'m> Host<'m> for Pure {
+fn check_enclosing(scope: Option<&dyn PureScope>, op: PureOperation) -> Result<(), PureStop> {
+    if let Some(scope) = scope {
+        scope.admit(op).map_err(|_| PureStop::Enclosing)?;
+    }
+    Ok(())
+}
+
+fn admit_frame(
+    scope: Option<&dyn PureScope>,
+    function: FuncId,
+    instructions: u64,
+    has_body: bool,
+    depth: usize,
+    activations: usize,
+) -> Result<Option<FrameReservation<'_>>, PureStop> {
+    if instructions == 0 && has_body {
+        return Err(PureStop::OutOfTime);
+    }
+    let lease = if let Some(scope) = scope {
+        scope
+            .reserve(PureWorkspace::Frame(function))
+            .map_err(|_| PureStop::Capacity)?;
+        Some(FrameReservation { function, scope })
+    } else {
+        None
+    };
+    if depth >= activations {
+        return Err(PureStop::Activations);
+    }
+    Ok(lease)
+}
+
+impl Pure<'_> {
+    pub(super) fn admit(&self, op: PureOperation) -> X<()> {
+        check_enclosing(self.scope, op).map_err(Stop::Run)
+    }
+}
+
+impl<'m> Machine<'m, Pure<'m>> {
+    pub(super) fn reserve_frame(&mut self, t: &Task, f: FuncId) -> X<()> {
+        self.host.pending = admit_frame(
+            self.host.scope,
+            f,
+            self.instructions,
+            self.m.functions[f.index()].body.is_some(),
+            t.at.len(),
+            self.activations,
+        )
+        .map_err(Stop::Run)?;
+        Ok(())
+    }
+}
+
+impl<'m> Host<'m> for Pure<'m> {
+    const PURE: bool = true;
+    fn admit_operation(&self, operation: PureOperation) -> X<()> {
+        self.admit(operation)
+    }
+    fn prepare_finalizer(m: &mut Machine<'m, Self>, t: &Task, f: FuncId) -> X<()> {
+        m.reserve_frame(t, f)
+    }
     fn current(&self) -> usize {
         0
     }
@@ -327,24 +481,30 @@ impl<'m> Host<'m> for Pure {
             RtOp::ByteCapacity { .. } => Ok(vec![a[0]]),
             RtOp::StaticFrozen => Ok(vec![a[0], a[1]]),
             RtOp::ReleaseStaticBytes => Ok(vec![]),
-            _ => std::panic::resume_unwind(Box::new(RunStop("WorldOperation"))),
+            _ => Err(Stop::Run(PureStop::WorldOperation)),
         }
     }
-    fn drop_handle(_: &mut Machine<'m, Self>, _: &mut Task, _: u64, _: Handle) -> bool {
-        std::panic::resume_unwind(Box::new(RunStop("WorldHandle")))
+    fn drop_handle(_: &mut Machine<'m, Self>, _: &mut Task, _: u64, _: Handle) -> X<bool> {
+        Err(Stop::Run(PureStop::WorldHandle))
     }
-    fn refused(m: &mut Machine<'m, Self>, l: &Limit) {
+    fn refused(m: &Machine<'m, Self>, l: &Limit) -> X<()> {
         if m.host.budget && Arc::ptr_eq(&l.0, &m.root().0) {
-            std::panic::resume_unwind(Box::new(RunStop("Capacity")));
+            return Err(Stop::Run(PureStop::Capacity));
         }
+        Ok(())
     }
-    fn closed(m: &mut Machine<'m, Self>, i: u8) {
+    fn closed(m: &mut Machine<'m, Self>, i: u8) -> X<()> {
         m.host.reached = Some(i);
-        std::panic::resume_unwind(Box::new(RunStop("Closed")));
+        Err(Stop::Run(PureStop::Closed))
     }
-    fn bodiless(m: &mut Machine<'m, Self>, _: &Task, f: FuncId) {
+    fn bodiless(m: &mut Machine<'m, Self>, _: &Task, f: FuncId) -> Stop {
         m.host.foreign = Some(f);
-        std::panic::resume_unwind(Box::new(RunStop("Foreign")));
+        Stop::Run(PureStop::Foreign)
+    }
+    fn run_stopped(m: &mut Machine<'m, Self>, t: &Task) {
+        if m.host.stopped_calls.is_none() {
+            m.host.stopped_calls = Some(t.at.iter().rev().map(|here| here.f).collect());
+        }
     }
     fn failing(m: &mut Machine<'m, Self>, t: &Task) {
         if t.chain.is_empty() {

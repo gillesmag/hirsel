@@ -30,7 +30,12 @@ pub(super) fn run(
     }
     let sig = &m.signatures[m.functions[f.index()].signature.index()];
     let want = match expected.trim().strip_prefix("stopped") {
-        Some(kind) => eval::Outcome::Stopped(kind.trim().to_owned().leak()),
+        Some(kind) => eval::Outcome::Stopped(match kind.trim() {
+            "Capacity" => eval::PureStop::Capacity,
+            "OutOfTime" => eval::PureStop::OutOfTime,
+            "Activations" => eval::PureStop::Activations,
+            other => panic!("unknown constant refusal {other}"),
+        }),
         None => outcome(&sig.results, expected),
     };
     let calls = checks.iter().find_map(|c| c.trim().strip_prefix("calls"));
@@ -86,7 +91,7 @@ fn only_a_pure_run_stops_at_a_closed_function() {
         let fresh = eval::run_pure(&prepared, FuncId(1), &[], input);
         assert_eq!(
             fresh.outcome,
-            eval::Outcome::Stopped("Closed"),
+            eval::Outcome::Stopped(eval::PureStop::Closed),
             "{engine:?}"
         );
         assert_eq!(fresh.reached, Some("unique.new"), "{engine:?}");
@@ -97,3 +102,5 @@ fn only_a_pure_run_stops_at_a_closed_function() {
         assert_eq!(world.outcome, eval::Outcome::Returned(vec![want]), "f{f}");
     }
 }
+
+mod limits;

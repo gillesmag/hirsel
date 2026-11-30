@@ -20,43 +20,33 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 .iter()
                 .position(|entry| definition.is_core(entry))
             {
-                Some(i) => H::closed(self, i as u8),
-                None => H::bodiless(self, t, f),
+                Some(i) => H::closed(self, i as u8)?,
+                None => return Err(H::bodiless(self, t, f)),
             }
             unreachable!("external functions do not run here");
         };
         // Measure from inside this shared entry so the root and child dispatch
         // frames below it do not affect the guest allowance.
-        if t.at.is_empty() {
+        if !H::PURE && t.at.is_empty() {
             let base = 0u8;
             TASK_STACK_BASE.with(|stack| stack.set(&base as *const u8 as usize));
         }
-        let l = self.lowered(f, b);
         let mut slots = self.take_words();
-        let frame_bytes = match &l {
-            Some(l) => {
-                self.frame_slots(&mut slots, l.slot_sizes());
-                l.slot_sizes().iter().sum::<u64>()
-            }
-            None => {
-                let mut bytes = 0u64;
-                for s in &b.slots {
-                    let size = self.place_size(*s);
-                    bytes += size;
-                    slots.push(self.block(size, None, 0, None));
-                }
-                bytes
-            }
-        };
-        TASK_FRAME_BYTES.with(|live| live.set(live.get() + frame_bytes));
+        let mut frame_bytes = 0;
+        for slot in &b.slots {
+            let size = self.place_size(*slot);
+            frame_bytes += size;
+            slots.push(self.block(size, None, 0, None));
+        }
+        t.frame_bytes += frame_bytes;
         self.enter_frame(t, f);
-        let r = match l {
-            Some(l) => self.flat_blocks(t, &l, b, &slots, flat::Args::Words(args)),
-            None => self.blocks(t, b, args, &slots),
-        };
+        let r = self.blocks(t, b, args, &slots);
+        if matches!(r, Err(Stop::Run(_))) {
+            H::run_stopped(self, t);
+        }
         t.at.pop();
         self.free_slots(slots);
-        TASK_FRAME_BYTES.with(|live| live.set(live.get() - frame_bytes));
+        t.frame_bytes -= frame_bytes;
         r
     }
 
@@ -67,7 +57,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn stack_check(&mut self, t: &mut Task) -> X<()> {
         use hirsel_core_layout::stack::{ALLOWANCE, MARGIN};
         let frame = 0u8;
-        let released = TASK_STACK_RELEASED.with(std::cell::Cell::get);
+        let released = t.stack_released;
         let base = TASK_STACK_BASE.with(std::cell::Cell::get);
         let used = base.abs_diff(&frame as *const u8 as usize);
         let allowance = if released {
@@ -75,11 +65,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         } else {
             ALLOWANCE
         };
-        let slots = TASK_FRAME_BYTES.with(std::cell::Cell::get);
-        if slots <= allowance && used <= allowance as usize {
+        if t.frame_bytes <= allowance && (H::PURE || used <= allowance as usize) {
             return Ok(());
         }
-        TASK_STACK_RELEASED.with(|r| r.set(true));
+        t.stack_released = true;
         let site = self.site(t);
         self.record(
             t,
@@ -97,7 +86,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     /// and the activation limit end the entire run, bypassing every program
     /// cleanup; then the host's `enter_call`.
     #[inline(always)]
-    pub(super) fn enter(&mut self, t: &Task) {
+    pub(super) fn enter(&mut self, t: &Task) -> X<()> {
+        if H::PURE {
+            return if t.at.len() >= self.activations {
+                Err(Stop::Run(PureStop::Activations))
+            } else {
+                Ok(())
+            };
+        }
         let frame = 0u8;
         let exhausted = TASK_STACK_ROOM.with(|room| {
             let (base, available) = room.get();
@@ -110,6 +106,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             std::panic::resume_unwind(Box::new(RunStop("Activations")));
         }
         H::enter_call(self, t, &frame as *const u8 as usize);
+        Ok(())
     }
 
     /// A frame slot of each size, pushed to `slots`.
@@ -121,7 +118,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
 
     /// `f`'s activation's site record, popped when it ends.
     pub(super) fn enter_frame(&mut self, t: &mut Task, f: FuncId) {
-        if !t.step_bounds.is_empty() && t.at.iter().any(|here| here.f == f) {
+        if !H::PURE && !t.step_bounds.is_empty() && t.at.iter().any(|here| here.f == f) {
             let definition =
                 &self.m.instances[self.m.functions[f.index()].instance.index()].definition;
             if !definition.package_is("core", "1") {
@@ -161,10 +158,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         incoming.extend_from_slice(args);
         let mut outgoing = self.take_words();
         let r = 'blocks: loop {
-            assert!(
-                self.instructions != 0,
-                "evaluator instruction budget exhausted"
-            );
+            if self.instructions == 0 {
+                if H::PURE {
+                    break 'blocks Err(Stop::Run(PureStop::OutOfTime));
+                }
+                panic!("evaluator instruction budget exhausted");
+            }
             self.instructions -= 1;
             let blk = &b.blocks[block.index()];
             vectors.unpack(b, &mut vals, pool(blk.params), &incoming);
@@ -190,10 +189,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     }
                     continue;
                 }
-                assert!(
-                    self.instructions != 0,
-                    "evaluator instruction budget exhausted"
-                );
+                if self.instructions == 0 {
+                    if H::PURE {
+                        break 'blocks Err(Stop::Run(PureStop::OutOfTime));
+                    }
+                    panic!("evaluator instruction budget exhausted");
+                }
                 self.instructions -= 1;
                 t.at.last_mut().unwrap().at = Pos::Inst((first + k) as u32);
                 // Keep the large instruction dispatcher off the recursive call stack.
@@ -217,6 +218,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         inst,
                     ),
                 };
+                if let Err(stop @ Stop::Run(_)) = r {
+                    break 'blocks Err(stop);
+                }
                 if let Err(stop) = r {
                     self.stopped(t, stop);
                     match inst.fail(b) {
@@ -279,7 +283,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             std::mem::swap(&mut incoming, &mut outgoing);
             block = edge.target;
         };
-        if r.is_err() {
+        if matches!(r, Err(Stop::Cause(_) | Stop::Chained)) {
             assert_eq!(t.limits.len(), depth, "a failure left a bound scope open");
             assert_eq!(t.reserved.len(), reserved, "a failure left an isolate open");
         }
@@ -369,7 +373,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         vals: &mut [u64],
         frame_charges: &mut HashMap<AddressId, u64>,
         inst: &Inst,
-    ) {
+    ) -> X<()> {
         match *inst {
             Inst::FrameAdmit {
                 storage,
@@ -381,11 +385,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let limit = t.limits.last().unwrap().clone();
                 let charge = vals[charge.index()];
-                match self.admit_charge(
+                match self.guest_admission(
                     &limit,
                     charge,
                     overflow.is_some_and(|v| vals[v.index()] != 0),
-                ) {
+                )? {
                     Err(room) => (vals[admitted.index()], vals[available.index()]) = (0, room),
                     Ok(()) => {
                         if replace {
@@ -405,5 +409,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             _ => unreachable!(),
         }
+        Ok(())
     }
 }

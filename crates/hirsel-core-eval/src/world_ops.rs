@@ -146,6 +146,8 @@ impl Machine<'_> {
                     (self.share_steps(t), None)
                 };
                 let mut child = Task {
+                    frame_bytes: 0,
+                    stack_released: false,
                     step_bounds,
                     slice_steps: 0,
                     limits: vec![lim],
@@ -616,7 +618,10 @@ impl Machine<'_> {
                     self.cross_discard(&item, &self.cross_owners(r));
                     false
                 } else {
-                    status == 0 && self.drop_value(t, result, r)
+                    status == 0
+                        && self
+                            .clean(t, cleanup::CleanupWork::value(result, r))
+                            .expect("world cleanup")
                 };
                 for c in std::mem::take(&mut self.host.children[i].chain) {
                     if c.message[2] != 0 {
@@ -676,7 +681,9 @@ impl Machine<'_> {
                 while let Some(bytes) = self.host.chans[i].queue.pop_back() {
                     let tmp = self.block(bytes.len() as u64, None, 0, None);
                     self.put(tmp, &bytes);
-                    failed |= self.drop_value(t, tmp, self.host.chans[i].item);
+                    failed |= self
+                        .clean(t, cleanup::CleanupWork::value(tmp, self.host.chans[i].item))
+                        .expect("world cleanup");
                 }
                 self.host.chans[i].receiver = End::Gone;
                 self.chan_freed(i);
@@ -686,7 +693,9 @@ impl Machine<'_> {
             Handle::Held => {
                 let owner = self.load(at, 8);
                 let row = TypeRef(self.load(owner + 32, 8) as u32);
-                let failed = self.drop_value(t, owner + 40, row);
+                let failed = self
+                    .clean(t, cleanup::CleanupWork::value(owner + 40, row))
+                    .expect("world cleanup");
                 self.free(owner);
                 failed
             }
@@ -753,7 +762,9 @@ impl Machine<'_> {
         let place = self.block(8, None, 0, None);
         self.put(place, &node.to_le_bytes());
         assert!(
-            !self.drop_value(t, place, item),
+            !self
+                .clean(t, cleanup::CleanupWork::value(place, item))
+                .expect("world cleanup"),
             "a shareable root's release failed"
         );
     }
@@ -817,7 +828,7 @@ impl<'m> Host<'m> for WorldHost<'m> {
     fn rt(m: &mut Machine<'m, Self>, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
         m.rt_world(t, op, a)
     }
-    fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> bool {
-        m.drop_world_handle(t, at, h)
+    fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> X<bool> {
+        Ok(m.drop_world_handle(t, at, h))
     }
 }

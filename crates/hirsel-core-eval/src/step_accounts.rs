@@ -23,6 +23,7 @@ use super::*;
 pub(super) struct StepBook {
     next: u64,
     open: HashMap<u64, Account>,
+    constant: Option<Account>,
     /// A closed helper root's unused credit, by its id, until the owner settles.
     residuals: HashMap<u64, u64>,
 }
@@ -57,13 +58,21 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             exhausted: false,
         };
         assert!(
-            book.open.insert(id, account).is_none(),
+            if id == pure::ROOT_STEPS {
+                book.constant.replace(account)
+            } else {
+                book.open.insert(id, account)
+            }
+            .is_none(),
             "a step account reopened"
         );
         id
     }
 
     fn account(&mut self, id: u64) -> &mut Account {
+        if id == pure::ROOT_STEPS {
+            return self.step_book.constant.as_mut().expect("constant root");
+        }
         self.step_book
             .open
             .get_mut(&id)
@@ -78,7 +87,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             if account.interest != 0 {
                 return;
             }
-            let account = self.step_book.open.remove(&id).unwrap();
+            let account = if id == pure::ROOT_STEPS {
+                self.step_book.constant.take()
+            } else {
+                self.step_book.open.remove(&id)
+            }
+            .unwrap();
             let Some(parent) = account.parent else {
                 self.step_book.residuals.insert(id, account.left);
                 return;
@@ -89,6 +103,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     }
 
     pub(super) fn take_steps(&mut self, t: &mut Task, mut count: u64) -> X<()> {
+        self.host.admit_operation(PureOperation::Steps(count))?;
         while count != 0 {
             let Some(&StepBound { id }) = t.step_bounds.last() else {
                 self.steps = self.steps.saturating_add(count);
@@ -97,7 +112,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             let account = self.account(id);
             if account.available() == 0 {
                 account.exhausted = true;
-                pure::root_steps_out(id);
+                if id == pure::ROOT_STEPS {
+                    return Err(Stop::Run(PureStop::OutOfTime));
+                }
                 let site = self.site(t);
                 if self.observe_steps && self.step_refusal.is_none() {
                     self.step_refusal = site;
@@ -134,17 +151,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
 
     /// `bound steps n`: false, touching nothing, when the current account
     /// cannot fund n.
-    pub(super) fn step_enter(&mut self, t: &mut Task, n: u64) -> bool {
+    pub(super) fn step_enter(&mut self, t: &mut Task, n: u64) -> X<bool> {
+        self.host.admit_operation(PureOperation::Steps(n))?;
         let n = self.step_injection.take().unwrap_or(n);
         let parent = t.step_bounds.last().map(|b| b.id);
         if let Some(p) = parent {
             let account = self.account(p);
             if account.available() < n {
-                pure::root_steps_out(p);
+                if p == pure::ROOT_STEPS {
+                    return Err(Stop::Run(PureStop::OutOfTime));
+                }
                 if self.observe_steps && self.step_refusal.is_none() {
                     self.step_refusal = self.site(t);
                 }
-                return false;
+                return Ok(false);
             }
             account.left -= n;
             account.interest += 1;
@@ -154,7 +174,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if super::work_tally::enabled() {
             super::work_tally::open(id, n, self.instructions);
         }
-        true
+        Ok(true)
     }
 
     /// The lexical exit of the innermost bound: the entering task's interest.

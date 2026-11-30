@@ -38,7 +38,7 @@ mod flat;
 mod footprint;
 mod frame;
 mod scalar;
-use blocks::{Blk, Blocks};
+use blocks::Blocks;
 use footprint::Footprint;
 use scalar::{float_binary, int_binary};
 mod host;
@@ -73,7 +73,10 @@ mod net;
 mod net_tests;
 #[cfg(test)]
 mod tests;
-pub use pure::{Engine, PURE_STACK, PureInput, PureModule, PureRun, run_pure, run_pure_on_caller};
+pub use pure::{
+    EnclosingRefusal, Engine, PureInput, PureModule, PureOperation, PureRun, PureScope, PureStop,
+    PureWorkspace, WorkspaceCapacity, run_pure, run_pure_scoped,
+};
 
 #[cfg(test)]
 hirsel_guard::install!();
@@ -99,12 +102,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use zeroize::Zeroizing;
 
 #[derive(Debug, PartialEq)]
-pub enum Outcome {
+pub enum Outcome<S = &'static str> {
     Returned(Vec<u64>),
     /// The run failed with this cause chain, primary cause first.
     Failed(Vec<String>),
     /// FAIL-15: the run ends every task without cleanup or a cause chain.
-    Stopped(&'static str),
+    Stopped(S),
 }
 
 pub struct Report {
@@ -543,6 +546,7 @@ use cause_value::*;
 /// Why an instruction stopped: a new cause, or a callee's failure already chained.
 #[derive(Debug)]
 enum Stop {
+    Run(PureStop),
     Cause(&'static str),
     Chained,
 }
@@ -662,6 +666,8 @@ struct StepBound {
     id: u64,
 }
 struct Task {
+    frame_bytes: u64,
+    stack_released: bool,
     step_bounds: Vec<StepBound>,
     slice_steps: u64,
     limits: Vec<Limit>,
@@ -829,8 +835,6 @@ struct Machine<'m, H = WorldHost<'m>> {
     /// Byte buffers of ended slot blocks, reused by the next block.
     spare: Vec<Vec<u8>>,
     places: Vec<Vec<(u64, At)>>,
-    /// A flat run's lowered bodies ([`flat`]), by function; None on the tree walker.
-    flat: Option<flat::Cache>,
     /// What the run sits on: the provider world and its scheduler, or [`Pure`].
     host: H,
 }
@@ -876,6 +880,13 @@ struct WorldHost<'m> {
 /// with its scheduler, tasks and resources ([`WorldHost`]); a pure run has one
 /// task and no world ([`Pure`]).
 trait Host<'m>: Sized {
+    const PURE: bool = false;
+    fn admit_operation(&self, _: PureOperation) -> X<()> {
+        Ok(())
+    }
+    fn prepare_finalizer(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> X<()> {
+        Ok(())
+    }
     /// The running task's index, which a new limit records as its owner.
     fn current(&self) -> usize;
     /// Record an event of the running task (`hirsel_core_layout::event`).
@@ -896,14 +907,21 @@ trait Host<'m>: Sized {
     /// An engine operation the core does not define.
     fn rt(m: &mut Machine<'m, Self>, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>>;
     /// Clean up a handle the core does not define.
-    fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> bool;
+    fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> X<bool>;
     /// An admission against `l` was refused (MEM-34: a constant's root stops).
-    fn refused(_: &mut Machine<'m, Self>, _: &Limit) {}
+    fn refused(_: &Machine<'m, Self>, _: &Limit) -> X<()> {
+        Ok(())
+    }
     /// A function on LANG-20's closed list is reached ([`RtOp::Closed`]).
-    fn closed(_: &mut Machine<'m, Self>, _: u8) {}
+    fn closed(_: &mut Machine<'m, Self>, _: u8) -> X<()> {
+        Ok(())
+    }
     /// A call reached bodiless function `f`, which only a native build links: a
     /// foreign function (FFI-2). A pure run stops at it (LANG-20).
-    fn bodiless(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) {}
+    fn bodiless(_: &mut Machine<'m, Self>, _: &Task, _: FuncId) -> Stop {
+        unreachable!("external functions do not run here")
+    }
+    fn run_stopped(_: &mut Machine<'m, Self>, _: &Task) {}
     /// A cause is about to be recorded on `t`'s chain.
     fn failing(_: &mut Machine<'m, Self>, _: &Task) {}
 }
@@ -941,10 +959,6 @@ thread_local! {
     static TASK_STACK_ROOM: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, usize::MAX)) };
     /// FAIL-17: the host stack position at the first guest activation.
     static TASK_STACK_BASE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// FAIL-17: the frame slot bytes of the thread's running activations.
-    static TASK_FRAME_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// FAIL-17: whether a `Stack` refusal has released the cleanup margin.
-    static TASK_STACK_RELEASED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1298,8 +1312,6 @@ struct Core<'a> {
     checks: bool,
     /// The deepest the activation stack may go; one more call stops the run.
     activations: usize,
-    /// Run bodies on the flat engine ([`flat`]) rather than the tree walker.
-    flat: bool,
 }
 impl Default for Core<'_> {
     fn default() -> Self {
@@ -1315,7 +1327,6 @@ impl Default for Core<'_> {
             sites: &[],
             checks: true,
             activations: usize::MAX,
-            flat: false,
         }
     }
 }
@@ -1715,7 +1726,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             words: Vec::new(),
             spare: Vec::new(),
             places: Vec::new(),
-            flat: input.flat.then(|| flat::cache(m)),
             host,
         }
     }
@@ -1734,6 +1744,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     fn root_task(&self, primary_charge: u64) -> Task {
         let root = self.root().clone();
         Task {
+            frame_bytes: 0,
+            stack_released: false,
             step_bounds: Vec::new(),
             slice_steps: 0,
             limits: vec![root.clone()],
@@ -1843,7 +1855,6 @@ impl<'m> Machine<'m> {
             words: Vec::new(),
             spare: Vec::new(),
             places: Vec::new(),
-            flat: None,
             host: WorldHost {
                 world: World::default(),
                 sched: Sched::default(),
@@ -3648,7 +3659,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             Ok(())
         } else {
             drop(state);
-            H::refused(self, l);
             self.event(CAPACITY, n, room);
             Err(room)
         }
@@ -3659,12 +3669,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if overflowed {
             self.admissions += 1;
             let room = l.0.cap - l.used();
-            H::refused(self, l);
             self.event(CAPACITY, u64::MAX, room);
             return Err(room);
         }
         self.admit(l, n)
     }
+    fn guest_admission(&mut self, limit: &Limit, bytes: u64, overflow: bool) -> X<Result<(), u64>> {
+        self.host.admit_operation(PureOperation::Bytes(bytes))?;
+        let result = self.admit_charge(limit, bytes, overflow);
+        if result.is_err() {
+            H::refused(self, limit)?;
+        }
+        Ok(result)
+    }
+
     /// MEM-20: a refund to a limit the running task owns applies at once; one to
     /// another task's limit waits for that task's next event, so its admissions see
     /// exactly the refunds the event order puts before their task's latest event.
@@ -3802,55 +3820,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     }
 
     // ---- cleanup (FAIL-8, FAIL-12): the walk is in `cleanup`
-    fn drop_resource(&mut self, t: &mut Task, blk: u64, ty: TypeRef) -> bool {
-        let (b, _) = split(blk);
-        // Report::trace names a declared u64 field, never carrier/pointer bytes.
-        if self.trace.is_some()
-            && let Shaped::Record(fields) = &self.shape(ty).body
-            && let Some(i) = fields
-                .iter()
-                .position(|f| f.ty == FieldTy::Scalar(Scalar::U64))
-        {
-            let offset = self.fixed(ty).offsets[0][i];
-            let word = self.load(blk + offset, 8);
-            self.trace.as_mut().unwrap().push(word);
-        }
-        let mut failed = false;
-        if let Some(f) = self.shape(ty).finalizer {
-            let resource = self.mem[b].res.as_ref().expect("a resource block");
-            let (grant, creator) = (resource.grant, resource.creator);
-            let payer = self.mem[b].limit.clone().expect("charged");
-            let g = Limit::new(grant, Some(payer.clone()), self.host.current());
-            t.limits.push(g);
-            t.obligations.push(Some(Cell {
-                limit: payer,
-                amount: charge::CAUSE_CELL,
-                resource: true,
-            }));
-            failed = self.call(t, FuncId(f.0), &[blk]).is_err();
-            // FAIL-10: a used resource cell left with a chain; a cell an isolate
-            // installed in its place (unused) is refunded now.
-            let used = match t.obligations.pop().expect("the finalizer's obligation") {
-                Some(c) if c.resource => false,
-                Some(c) => {
-                    self.refund(c.limit, c.amount);
-                    true
-                }
-                None => true,
-            };
-            self.end_limit(t.limits.pop().unwrap(), Some(creator));
-            let res = self.mem[b].res.as_mut().unwrap();
-            res.settled = true;
-            res.cell_used |= used;
-        }
-        failed |= self.drop_fields(t, blk, ty);
-        let storage = self.recipes[ty.index()]
-            .logical_size
-            .expect("resource storage");
-        let charge = charge::resource(storage, self.shape(ty).grant);
-        self.free_as(blk, charge, None, "a resource");
-        failed
-    }
     /// A cause's `Site` word (SITES.md), as a linked native unit's: the anchor
     /// item's first site word plus the anchor's start, 0 for none.
     fn site_word(&self, site: Option<Anchor>) -> u64 {
@@ -3911,62 +3880,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
-    /// MEM-16: drop one holder; at zero clean the payload and free the node. The
-    /// payload holds no resource, so nothing here fails or runs user code.
-    fn release(&mut self, node: u64, ty: TypeRef) {
-        self.edge(node, &FieldTy::Rc(ty), "a counted node");
-        let count = self.load(node, 8) - 1;
-        self.store(node, 8, count);
-        if self.mem[split(node).0].counted == Some(Counted::Arc) {
-            self.event(ARC_RELEASE, 0, u64::from(count == 0));
-        }
-        if count == 0 {
-            let mut scratch = Task {
-                step_bounds: Vec::new(),
-                slice_steps: 0,
-                limits: Vec::new(),
-                chain: Vec::new(),
-                cells: Vec::new(),
-                obligations: Vec::new(),
-                reserved: Vec::new(),
-                at: Vec::new(),
-                k: 0,
-                shield: 0,
-            };
-            assert!(
-                !self.drop_value(&mut scratch, node + 8, ty),
-                "a counted payload failed"
-            );
-            let charge = charge::counted(self.recipes[ty.index()].logical_size.expect("fixed"));
-            self.free_as(node, charge, None, "a counted node");
-        }
-    }
-    /// CONC-15: drop one holder of a `Shared` node; the last one cleans the
-    /// payload and refunds the node to the limit that admitted it.
-    fn release_shared(&mut self, node: u64, ty: TypeRef) {
-        let count = self.load(node, 8) - 1;
-        self.store(node, 8, count);
-        if count == 0 {
-            let mut scratch = Task {
-                step_bounds: Vec::new(),
-                slice_steps: 0,
-                limits: Vec::new(),
-                chain: Vec::new(),
-                cells: Vec::new(),
-                obligations: Vec::new(),
-                reserved: Vec::new(),
-                at: Vec::new(),
-                k: 0,
-                shield: 0,
-            };
-            assert!(
-                !self.drop_value(&mut scratch, node + 8, ty),
-                "a shared payload failed"
-            );
-            let charge = charge::shared(self.logical(ty));
-            self.free_as(node, charge, None, "a shared node");
-        }
-    }
     // ---- engine operations (CONC-3..6)
     fn rt(&mut self, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
         let cur = t.limits.last().unwrap();
@@ -3977,7 +3890,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.take_work(t, work, &a[..1])?;
                 vec![]
             }
-            RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0]))],
+            RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
             RtOp::StepLeave => {
                 self.step_leave(t);
                 vec![]
@@ -4016,12 +3929,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     t.obligations.last().is_some_and(Option::is_some),
                     "isolate entered with its obligation's cell used"
                 );
-                if let Err(room) = self.admit(cur, charge::CAUSE_CELL) {
+                if let Err(room) = self.guest_admission(cur, charge::CAUSE_CELL, false)? {
                     return Ok(vec![0, room]);
                 }
                 let r = Reservation {
                     limit: cur.clone(),
-                    stack_released: TASK_STACK_RELEASED.with(std::cell::Cell::get),
+                    stack_released: t.stack_released,
                     chain: std::mem::take(&mut t.chain),
                     cells: std::mem::take(&mut t.cells),
                 };
@@ -4030,7 +3943,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             RtOp::IsolateLeave => {
                 let r = t.reserved.pop().expect("isolate_leave with no reservation");
-                TASK_STACK_RELEASED.with(|released| released.set(r.stack_released));
+                t.stack_released = r.stack_released;
                 assert!(t.chain.is_empty(), "isolate_leave during a failure");
                 self.refund(r.limit, charge::CAUSE_CELL);
                 (t.chain, t.cells) = (r.chain, r.cells);
@@ -4038,7 +3951,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             RtOp::IsolateCatch => {
                 let r = t.reserved.pop().expect("isolate_catch with no reservation");
-                TASK_STACK_RELEASED.with(|released| released.set(r.stack_released));
+                t.stack_released = r.stack_released;
                 assert!(!t.chain.is_empty(), "isolate_catch with no failure");
                 if t.chain.first().is_some_and(|cause| {
                     cause.kind == "Cancelled"
@@ -4242,7 +4155,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             | RtOp::P384VerifyDer
             | RtOp::RsaVerifyPkcs1Sha256
             | RtOp::RsaVerifyPssSha256 => vec![u64::from(self.verify_signature(op, a))],
-            RtOp::SharedNew { item } => match self.admit(cur, a[1]) {
+            RtOp::SharedNew { item } => match self.guest_admission(cur, a[1], false)? {
                 Err(room) => vec![0, room],
                 Ok(()) => {
                     // The count and the payload; the native node's bookkeeping
@@ -4257,7 +4170,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             },
             RtOp::SharedRelease { item } => {
-                self.release_shared(a[0], TypeRef(item.0));
+                self.clean(
+                    t,
+                    cleanup::CleanupWork::release(a[0], TypeRef(item.0), true),
+                )?;
                 vec![]
             }
             RtOp::SharedShare => {
@@ -4274,7 +4190,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 unreachable!("returnable waits are native-only")
             }
             RtOp::Closed(i) => {
-                H::closed(self, i);
+                H::closed(self, i)?;
                 vec![]
             }
             // net.class is pure (LANG-20): an initialiser may call it.
@@ -4337,8 +4253,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
     /// Call `f`; its results are left in `results`.
-    fn call(&mut self, t: &mut Task, f: FuncId, args: &[u64]) -> X<()> {
-        self.enter(t);
+    fn begin_roles(&mut self, f: FuncId) {
         let m = self.m;
         if let Some(facts) = &self.facts {
             let roles = self.roles[f.index()]
@@ -4346,6 +4261,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 .clone();
             self.footprints.push(Footprint::new(roles));
         }
+    }
+
+    fn call(&mut self, t: &mut Task, f: FuncId, args: &[u64]) -> X<()> {
+        self.enter(t)?;
+        self.begin_roles(f);
+        #[cfg(feature = "map-observation")]
+        let m = self.m;
         #[cfg(feature = "map-observation")]
         let (probe, rebuild, promotes_rebuild, strong) =
             if let Some(stats) = &mut self.maps.observed {
@@ -4859,7 +4781,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     vals[token.index()] = 0;
                 }
                 let n = vals[charge.index()];
-                match self.admit_charge(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0)) {
+                match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
                     Ok(()) if let AllocPlace::LentFrame(at) = place => {
                         let p = vals[at.index()];
@@ -4950,7 +4872,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             }
             Inst::FrameAdmit { .. } | Inst::FrameActive { .. } | Inst::FrameRefund { .. } => {
-                self.frame_budget(t, vals, frame_charges, inst);
+                self.frame_budget(t, vals, frame_charges, inst)?;
             }
             Inst::Pointer { result, address } => vals[result.index()] = places[address.index()].0,
             Inst::Trim {
@@ -4995,7 +4917,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 let cur = t.limits.last().unwrap();
                 let n = vals[bytes.index()];
-                let (ok, room) = match self.admit(cur, n) {
+                let (ok, room) = match self.guest_admission(cur, n, false)? {
                     Ok(()) => (1, 0),
                     Err(room) => (0, room),
                 };
@@ -5014,7 +4936,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             Inst::Drop { address, ty, .. } => {
                 let at = places[address.index()].0;
                 self.drop_marked(at, self.held(TypeRef(ty.0)) as usize);
-                if self.drop_value(t, at, TypeRef(ty.0)) {
+                if self.clean(t, cleanup::CleanupWork::value(at, TypeRef(ty.0)))? {
                     return Err(Stop::Chained);
                 }
             }
@@ -5098,7 +5020,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.edge(old, &edge, "grow's old storage");
                 let l = t.limits.last().unwrap().clone();
                 let n = vals[charge.index()];
-                match self.admit_charge(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0)) {
+                match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
                     // Refused: the carrier, its block and the block's elements stay.
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
                     Ok(()) => {
@@ -5147,7 +5069,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             Inst::Release { node, ty, kind } => {
                 self.kind(vals[node.index()], kind);
-                self.release(vals[node.index()], TypeRef(ty.0))
+                self.clean(
+                    t,
+                    cleanup::CleanupWork::release(vals[node.index()], TypeRef(ty.0), false),
+                )?;
             }
             Inst::Mark {
                 address,

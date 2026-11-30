@@ -387,10 +387,6 @@ impl Confinement {
                 limit(libc::RLIMIT_CORE, 0, 0)?;
                 lower_limit(libc::RLIMIT_FSIZE, file, file)?;
                 lower_limit(libc::RLIMIT_DATA, memory, memory)?;
-                // The one task evaluates constants on the stack exec gives it.
-                let stack = current_limit(libc::RLIMIT_STACK)?;
-                limit(libc::RLIMIT_STACK, super::WORKER_STACK, stack.rlim_max)?;
-
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                     return Err(io::Error::last_os_error());
                 }

@@ -4,7 +4,7 @@ use super::*;
 /// Bug: the flat engine stops on an exhausted executed-instruction budget at
 /// another instruction than the tree walker, which stops at the first one past
 /// the budget (so a run that returns or fails within it does, and one that does
-/// not panics). `run budget N` lines are derived by hand beside their source;
+/// not stops). `run budget N` lines are derived by hand beside their source;
 /// every engine, with the test-mode checks off and on, must give each one.
 pub(super) fn budget(
     name: &str,
@@ -16,7 +16,11 @@ pub(super) fn budget(
     want: &str,
 ) {
     let sig = &m.signatures[m.functions[f.index()].signature.index()];
-    let want = (want.trim() != "exhausted").then(|| outcome(&sig.results, want));
+    let want = if want.trim() == "exhausted" {
+        eval::Outcome::Stopped(eval::PureStop::OutOfTime)
+    } else {
+        outcome(&sig.results, want)
+    };
     let prepared = eval::PureModule::new(m);
     for engine in [eval::Engine::Tree, eval::Engine::Flat] {
         for checks in [false, true] {
@@ -26,15 +30,7 @@ pub(super) fn budget(
                 engine,
                 ..eval::PureInput::default()
             };
-            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                eval::run_pure(&prepared, f, args, input).outcome
-            }))
-            .map_err(|p| p.downcast_ref::<&str>().copied());
-            let got = match got {
-                Ok(outcome) => Some(outcome),
-                Err(Some("evaluator instruction budget exhausted")) => None,
-                Err(other) => panic!("{name}: {run}: {engine:?} panicked: {other:?}"),
-            };
+            let got = eval::run_pure(&prepared, f, args, input).outcome;
             assert_eq!(got, want, "{name}: {run}: {engine:?} (checks {checks})");
         }
     }

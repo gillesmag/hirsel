@@ -10,7 +10,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         let key = hirsel_core_layout::map_hash::PreparedKey::new(&self.maps.strong_key);
         let payer = t.limits.last().unwrap().clone();
         let mut scratch = hirsel_data::guest::witness_charge(witness_len);
-        if let Err(available) = self.admit(&payer, scratch) {
+        if let Err(available) = self.guest_admission(&payer, scratch, false)? {
             return self.data_refusal(
                 t,
                 ErrorKind::Capacity {
@@ -41,8 +41,15 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         } else {
             &backing[offset..offset + input_len]
         };
+        let mut run_stop = None;
         let image = Image::prepare(&schema, &plan, source, limits, key, &mut |requested| {
-            self.admit(&payer, requested).map_err(|available| {
+            let admission = self
+                .guest_admission(&payer, requested, false)
+                .unwrap_or_else(|stop| {
+                    run_stop = Some(stop);
+                    Err(0)
+                });
+            admission.map_err(|available| {
                 ReadFault::resource(ErrorKind::Capacity {
                     requested,
                     available,
@@ -59,7 +66,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 let mut result = Ok(());
                 for i in 1..image.blocks.len() {
                     let b = &mut image.blocks[i];
-                    if let Err(available) = self.admit(&payer, b.charge) {
+                    let admission = self
+                        .guest_admission(&payer, b.charge, false)
+                        .unwrap_or_else(|stop| {
+                            run_stop = Some(stop);
+                            Err(0)
+                        });
+                    if let Err(available) = admission {
                         let requested = b.charge;
                         for b in &image.blocks[1..i] {
                             self.free(b.address);
@@ -99,6 +112,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             Err(e) => Err(e.kind),
         };
         self.refund(payer, scratch);
+        if let Some(stop) = run_stop {
+            return Err(stop);
+        }
         match result {
             Ok(()) => Ok(Vec::new()),
             Err(kind) => self.data_refusal(t, kind),
@@ -123,6 +139,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 );
                 Err(Stop::Chained)
             }
+            ErrorKind::HostMemory if H::PURE => Err(Stop::Run(PureStop::HostMemory)),
             ErrorKind::HostMemory => std::panic::resume_unwind(Box::new(RunStop("HostMemory"))),
             _ => unreachable!("document errors are guest values"),
         }

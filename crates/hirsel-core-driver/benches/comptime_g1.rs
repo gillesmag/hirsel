@@ -1,5 +1,5 @@
 //! The comptime G1 probe (COMPTIME-DIRECTION 3.2): host instructions retired on
-//! the pure thread for crc, regex and three small loops, on each engine, with
+//! the calling thread for crc, regex and three small loops on the flat executor, with
 //! the module prepared once. It is a measurement, not a test, and builds only
 //! with the `comptime-g1` feature:
 //!
@@ -8,9 +8,8 @@
 //!     --bench comptime_g1
 //! ```
 //!
-//! `COMPTIME_G1_RUNS` (default 3) sets the runs per probe, `COMPTIME_G1_ENGINE`
-//! (`Flat` or `Tree`) keeps one engine, `COMPTIME_G1_PROBE` (`regex_probe`, ...)
-//! one probe, `COMPTIME_G1_PREPARE_EACH` moves the
+//! `COMPTIME_G1_RUNS` (default 3) sets the runs per probe.
+//! `COMPTIME_G1_PROBE` selects one probe (e.g. `regex_probe`), `COMPTIME_G1_PREPARE_EACH` moves the
 //! module's preparation into the measured window, and `COMPTIME_G1=<file>`
 //! writes the rows as JSON. Native regex is 453,268 host instructions, so G1's
 //! 150x is 68.0M; crc's limit is 120 host instructions per executed IR.
@@ -118,7 +117,6 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
-    let only = std::env::var("COMPTIME_G1_ENGINE").ok();
     let probe = std::env::var("COMPTIME_G1_PROBE").ok();
     let prepare = std::env::var_os("COMPTIME_G1_PREPARE_EACH").is_some();
     let dir = tempfile::tempdir().unwrap();
@@ -140,43 +138,36 @@ fn main() {
         let modules = units.modules().unwrap();
         let (module, entry) = hirsel_core_materialize::join(&modules, &identity).unwrap();
         let prepared = hirsel_core_eval::PureModule::new(&module);
-        for engine in [
-            hirsel_core_eval::Engine::Tree,
-            hirsel_core_eval::Engine::Flat,
-        ] {
-            if only.as_ref().is_some_and(|v| *v != format!("{engine:?}")) {
-                continue;
-            }
-            let mut pure = vec![];
-            let mut outcome = String::new();
-            for _ in 0..runs {
-                let input = hirsel_core_eval::PureInput {
-                    engine,
-                    ..Default::default()
-                };
-                let (host, run) = if prepare {
-                    let counter = hirsel_intern::instructions::InstructionCounter::open().unwrap();
-                    let before = counter.read().unwrap();
-                    let each = hirsel_core_eval::PureModule::new(&module);
-                    let setup = counter.read().unwrap() - before;
-                    let run = hirsel_core_eval::run_pure(&each, entry, &[], input);
-                    (run.host + setup, run)
-                } else {
-                    let run = hirsel_core_eval::run_pure(&prepared, entry, &[], input);
-                    (run.host, run)
-                };
-                outcome = format!("{:?}", run.outcome);
-                pure.push((host, run.instructions, run.steps));
-            }
-            let per_ir = pure[0].0 as f64 / pure[0].1.max(1) as f64;
-            eprintln!("G1 {name} {engine:?}: {outcome} {pure:?} {per_ir:.1}/IR");
-            rows.push(serde_json::json!({
-                "name": name,
-                "engine": format!("{engine:?}"),
-                "outcome": outcome,
-                "pure": pure,
-            }));
+        let engine = hirsel_core_eval::Engine::Flat;
+        let mut pure = vec![];
+        let mut outcome = String::new();
+        for _ in 0..runs {
+            let input = hirsel_core_eval::PureInput {
+                engine,
+                ..Default::default()
+            };
+            let (host, run) = if prepare {
+                let counter = hirsel_intern::instructions::InstructionCounter::open().unwrap();
+                let before = counter.read().unwrap();
+                let each = hirsel_core_eval::PureModule::new(&module);
+                let setup = counter.read().unwrap() - before;
+                let run = hirsel_core_eval::run_pure(&each, entry, &[], input);
+                (run.host + setup, run)
+            } else {
+                let run = hirsel_core_eval::run_pure(&prepared, entry, &[], input);
+                (run.host, run)
+            };
+            outcome = format!("{:?}", run.outcome);
+            pure.push((host, run.instructions, run.steps));
         }
+        let per_ir = pure[0].0 as f64 / pure[0].1.max(1) as f64;
+        eprintln!("G1 {name} {engine:?}: {outcome} {pure:?} {per_ir:.1}/IR");
+        rows.push(serde_json::json!({
+            "name": name,
+            "engine": format!("{engine:?}"),
+            "outcome": outcome,
+            "pure": pure,
+        }));
     }
     if let Ok(out) = std::env::var("COMPTIME_G1") {
         std::fs::write(out, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();

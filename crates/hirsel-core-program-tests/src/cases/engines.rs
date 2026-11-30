@@ -23,8 +23,7 @@ fn run(
             ..eval::PureInput::default()
         };
         let r = eval::run_pure(module, f, args, input);
-        let stack = r.outcome == eval::Outcome::Stopped("Stack")
-            || r.chain.iter().any(|cause| cause.starts_with("Stack"));
+        let stack = r.chain.iter().any(|cause| cause.starts_with("Stack"));
         let facts = (!stack).then_some((
             r.used,
             r.peak_reserved,

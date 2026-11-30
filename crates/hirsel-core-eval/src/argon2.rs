@@ -21,7 +21,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         self.take_steps(t, plan.steps())?;
         let payer = t.limits.last().unwrap().clone();
         let charge = plan.memory_bytes();
-        if let Err(available) = self.admit(&payer, charge) {
+        if let Err(available) = self.guest_admission(&payer, charge, false)? {
             return Ok(vec![charge, available, 2]);
         }
 
@@ -63,6 +63,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 Ok(vec![0, 0, 0])
             }
             Err(Error::Params) => Ok(vec![0, 0, 1]),
+            Err(Error::HostMemory) if H::PURE => Err(Stop::Run(PureStop::HostMemory)),
             Err(Error::HostMemory) => std::panic::resume_unwind(Box::new(RunStop("HostMemory"))),
         }
     }

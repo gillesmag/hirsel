@@ -11,10 +11,6 @@ pub(crate) use darwin::*;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::*;
 
-/// The stack limit a confined worker starts with. The worker starts no thread,
-/// so its first stack holds the driver's frames and one pure run.
-pub(crate) const WORKER_STACK: u64 = 144 << 20;
-
 /// Inputs to OS-level confinement for a `check_library` worker (`registry.md` §2).
 pub(crate) struct ConfinementSpec<'a> {
     pub(crate) worker: &'a Path,

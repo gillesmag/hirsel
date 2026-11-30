@@ -254,16 +254,16 @@ fn run(units: &Units, root: &Identity) -> Result<Arc<Value>, Arc<str>> {
                 chain.first().map_or("a failure", String::as_str)
             )
         }
-        hirsel_core_eval::Outcome::Stopped("Closed") => format!(
+        hirsel_core_eval::Outcome::Stopped(hirsel_core_eval::PureStop::Closed) => format!(
             "it reaches {}, on the closed list",
             run.reached.unwrap_or("a closed function")
         ),
-        hirsel_core_eval::Outcome::Stopped("Foreign") => format!(
+        hirsel_core_eval::Outcome::Stopped(hirsel_core_eval::PureStop::Foreign) => format!(
             "it reaches foreign function {}",
             run.foreign.map_or_else(|| "?".to_owned(), name)
         ),
         hirsel_core_eval::Outcome::Stopped(budget) => {
-            format!("it exceeds its budget ({budget}, MEM-34)")
+            format!("it exceeds its budget ({budget:?}, MEM-34)")
         }
     };
     let mut text = cause;
