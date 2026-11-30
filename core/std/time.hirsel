@@ -779,3 +779,59 @@ pub fn push_duration(mut out: String, d: i64) {
         string.push_char(mut out, text.chars[i])
     }
 }
+
+/// A fixed-rate schedule on the monotonic clock: deadlines at `start + k * period`
+/// nanoseconds of `host.mono_ns` for k = 1, 2, 3, and so on. It reads no clock; the
+/// caller passes each reading to `next_tick`. `catch_up` is how many overdue deadlines
+/// a late caller still gets back to back; older overdue ones are dropped and counted.
+pub opaque type Ticker {
+    start: u64,
+    period: u64,
+    catch_up: u64,
+    k: u64
+}
+
+/// The next deadline of a `Ticker`, and how many deadlines `next_tick` skipped
+/// to reach it.
+pub type Tick {
+    deadline: u64,
+    dropped: u64
+}
+
+/// A Ticker whose first deadline is `start + period`.
+/// Fails: None when period is 0. Alloc: nothing. Cost: O(1).
+/// Ex: `time.ticker(host.mono_ns(c), 50_000_000, 2)` ticks every 50 ms and replays at
+/// most 2 missed ticks.
+pub fn ticker(start: u64, period: u64, catch_up: u64) -> Option[Ticker] noalloc {
+    if period == 0 {
+        return None
+    }
+    Some(Ticker(start: start, period: period, catch_up: catch_up, k: 0))
+}
+
+/// The deadline after the last one returned, given the monotonic reading `now`.
+/// Catch-up rule: the overdue deadlines are those after the last one returned and at or
+/// before `now`. When there are more than `catch_up` of them, the oldest are dropped
+/// so that exactly `catch_up` remain, and `dropped` counts them; the result is the oldest
+/// one kept, or with `catch_up` 0 the first deadline after `now`. Otherwise nothing is
+/// dropped and the result is the next deadline on the grid. A deadline at or before
+/// `now` is due at once, so a caller that sleeps until each result replays at most
+/// `catch_up` periods after a stall, then keeps the original phase.
+/// Fails: Overflow (failure) when a deadline passes 2^64 - 1. Alloc: nothing. Cost: O(1).
+/// Ex: start 0, period 10, catch_up 1, after the deadline 10 and with `now` 47:
+/// deadlines 20, 30 and 40 are overdue, so 20 and 30 are dropped and the result is
+/// `Tick(deadline: 40, dropped: 2)`.
+pub fn next_tick(mut t: Ticker, now: u64) -> Tick noalloc {
+    let mut k = t.k + 1
+    let mut dropped: u64 = 0
+    if now >= t.start + k * t.period {
+        // The newest overdue deadline is the grid point at or before now.
+        let overdue = (now - t.start) / t.period - t.k
+        if overdue > t.catch_up {
+            dropped = overdue - t.catch_up
+            k += dropped
+        }
+    }
+    t.k = k
+    Tick(deadline: t.start + k * t.period, dropped: dropped)
+}

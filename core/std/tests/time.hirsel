@@ -503,3 +503,62 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
         _ => None,
     }
 }
+
+// T9. Ticker catch-up rule in core/std/api/time.md, by enumeration: the overdue grid
+// points after the last index j are counted one at a time, the newest `cap` are kept,
+// and the expected index is j + 1 + dropped. The clock readings never decrease.
+// Mutants: catch-up yields more than `cap` periods (dropped off by one or counted
+// from the start); a deadline leaves the start + k * period grid (resynced to now);
+// a stall drops and still returns an older deadline (index not advanced).
+fn ticker_trial(sample: ((u64, u64), (u64, List[u64]))) -> Result[(), String] {
+    let start = sample.0 .0
+    let period = sample.0 .1
+    let cap = sample.1 .0
+    let mut t = match time.ticker(start, period, cap) {
+        Some(take t) => take t,
+        None => return Error(string.from("a nonzero period was refused")),
+    }
+    let mut now = start
+    let mut j: u64 = 0
+    for step in sample.1 .1 {
+        now += step
+        let mut overdue: u64 = 0
+        while start + (j + 1 + overdue) * period <= now {
+            overdue += 1
+        }
+        let skipped = if overdue > cap {
+            overdue - cap
+        } else {
+            0
+        }
+        let index = j + 1 + skipped
+        let tick = time.next_tick(mut t, now)
+        if tick.dropped != skipped {
+            return Error(string.from("catch-up kept a different number of overdue periods"))
+        }
+        if tick.deadline != start + index * period {
+            return Error(string.from("the deadline left the start + k * period grid"))
+        }
+        if tick.deadline <= start + j * period {
+            return Error(string.from("the deadlines did not strictly increase"))
+        }
+        j = index
+    }
+    Ok(())
+}
+
+// expect: run ticker_catch_up_property() = true
+fn ticker_catch_up_property() -> bool {
+    let mut config = prop.config()
+    config.cases = 64
+    let sample = prop.pair(prop.pair(prop.u64_in(0, 1000000), prop.u64_in(1, 1000)), prop.pair(
+        prop.u64_in(0, 5), prop.list_of(prop.u64_in(0, 3000), 1, 16)))
+    if let Some(_) = time.ticker(7, 0, 1) {
+        return false
+    }
+    if let Ok(()) = prop.check(config, take sample, ticker_trial) {
+        true
+    } else {
+        false
+    }
+}

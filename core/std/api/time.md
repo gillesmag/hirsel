@@ -3,8 +3,8 @@
 [API overview](../API.md). [Operations and contracts](../time.hirsel).
 
 `std.time` is calendar arithmetic and timestamp text: instants on the UTC time line, civil
-dates and times at a fixed UTC offset, RFC 3339 text, and Go's duration text. It has no
-capability and reads no clock. An instant comes from `host.wall_ms(c)` or `CallInfo.at`
+dates and times at a fixed UTC offset, RFC 3339 text, and Go's duration text, plus a
+fixed-rate `Ticker` over monotonic readings. It has no capability and reads no clock. An instant comes from `host.wall_ms(c)` or `CallInfo.at`
 through `from_unix_ms`, or from parsed text. It knows no time zones. An offset is a number
 of minutes that the caller supplies or that the text carries. Every operation is pure and
 allocates nothing except the `push_*` appenders, which grow a caller-owned String.
@@ -17,6 +17,8 @@ pub opaque type Date: key { year: u16, month: u8, day: u8 }
 pub opaque type Civil: key { date: Date, hour: u8, minute: u8, second: u8, nanos: u32 }
 pub type Weekday: key = Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday
 pub type Error = Invalid(u64) | Range
+pub opaque type Ticker { start: u64, period: u64, catch_up: u64, k: u64 }
+pub type Tick { deadline: u64, dropped: u64 }
 ```
 
 - `Timestamp` is an instant: seconds since 1970-01-01T00:00:00Z, ignoring leap seconds as
@@ -38,7 +40,28 @@ pub type Error = Invalid(u64) | Range
   the text is well formed but names a value outside its type, such as 2023-02-29, hour 24,
   or a duration past `i64`. A refused allocation raises Capacity rather than returning it.
 
-## Decisions
+## Ticker
+
+`ticker(start, period, catch_up)` makes a fixed-rate schedule on the `host.mono_ns` line:
+the deadlines are `start + k * period` for k = 1, 2, ... A period of 0 gives `None`.
+`next_tick(mut t, now)` takes the caller's monotonic reading and returns the next
+`Tick(deadline, dropped)`. The caller sleeps until `deadline`; one at or before `now` is
+due at once. Every deadline stays on the grid, so the phase never drifts.
+
+**Catch-up rule.** The overdue deadlines are those after the last one returned and at
+or before `now`. When there are at most `catch_up` of them, nothing is dropped and the
+result is the next deadline. When there are more, the oldest are dropped so that exactly
+`catch_up` remain; `dropped` counts them and the result is the oldest one kept. With
+`catch_up` 0 the result is the first deadline after `now`. So after a stall the caller
+runs at most `catch_up` periods back to back, and learns how many it skipped. Example:
+start 0, period 10, `catch_up` 1, after the deadline 10 and with `now` 47, the deadlines
+20, 30 and 40 are overdue; 20 and 30 are dropped, and the result is
+`Tick(deadline: 40, dropped: 2)`. A deadline past 2^64 - 1 fails Overflow.
+
+This is tokio's `Interval` with `MissedTickBehavior::Burst` bounded by `catch_up`
+(ADAPTED): `Burst` replays every missed tick and `Skip` replays none; a cap covers both
+(`catch_up` 0 is `Skip`) and reports the skipped count, which `Interval` does not.
+
 
 - **Durations: Go, ADAPTED.** The grammar, float fraction expression and output
   follow Go. Go's text is what operators write in configs (`30s`, `1h30m`). Matching Go makes
@@ -72,4 +95,5 @@ pub type Error = Invalid(u64) | Range
 Time zones and the tzdb, month and year arithmetic (`add_months`: the day-overflow rule is a
 policy, not a fact), strftime-style patterns, HTTP-date (RFC 9110 §5.6.7, which belongs to
 `http1`), ISO 8601 durations (`PT1H`), ISO week dates, ordinal dates, a monotonic-clock type
-(`host.mono_ns` is already a `u64` of nanoseconds), and leap-second tables.
+(`host.mono_ns` is already a `u64` of nanoseconds, and `Ticker` takes it as one), and
+leap-second tables.
