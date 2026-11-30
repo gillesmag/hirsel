@@ -174,6 +174,21 @@ impl<H: Send + Sync + 'static, T: PooledPort<H>> PortRecord<H, T> {
     pub fn header(&self) -> &PortOwner<H> {
         &self.header
     }
+    /// The typed owner as its pin.
+    pub fn into_raw(self) -> *const Port {
+        self.header.port.into_raw()
+    }
+    /// # Safety
+    /// The pin came from into_raw on a record of these types.
+    pub unsafe fn from_raw(port: *const Port) -> Self {
+        Self {
+            header: PortOwner {
+                port: unsafe { PortRef::from_raw(port) },
+                record: PhantomData,
+            },
+            tail: PhantomData,
+        }
+    }
     pub fn port(&self) -> PortRef {
         self.header.port()
     }

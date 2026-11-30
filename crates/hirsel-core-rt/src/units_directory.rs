@@ -218,11 +218,73 @@ pub(super) enum Dispatch {
     Suspended(UnitStack),
 }
 
+/// The same owners in one word. Each is a pointer aligned to at least eight
+/// bytes, so its low bits name the variant.
+#[derive(Default)]
+pub(super) struct DispatchSlot(Cell<usize>);
+
+const HOST: usize = 1;
+const LAUNCH: usize = 2;
+const RUNNING: usize = 3;
+const SUSPENDED: usize = 4;
+#[cfg(test)]
+const TURNS: usize = 5;
+const OWNER: usize = !7;
+
+impl DispatchSlot {
+    pub(super) fn set(&self, dispatch: Dispatch) {
+        let word = match dispatch {
+            Dispatch::Root => 0,
+            Dispatch::Job(Job::Host(body)) => Box::into_raw(body).addr() | HOST,
+            Dispatch::Job(Job::Helper(helper)) => {
+                let (owner, launch) = helper.into_raw();
+                owner | if launch { LAUNCH } else { RUNNING }
+            }
+            #[cfg(test)]
+            Dispatch::Job(Job::Turns(body)) => Box::into_raw(body).addr() | TURNS,
+            Dispatch::Suspended(stack) => stack.into_raw() | SUSPENDED,
+        };
+        let previous = self.0.replace(word);
+        debug_assert_eq!(previous, 0, "replaced an owned dispatch");
+    }
+
+    pub(super) fn take(&self) -> Dispatch {
+        let word = self.0.take();
+        let owner = word & OWNER;
+        // SAFETY: set stored exactly one owner of the tagged kind.
+        unsafe {
+            match word & !OWNER {
+                HOST => Dispatch::Job(Job::Host(Box::from_raw(ptr::with_exposed_provenance_mut(
+                    owner,
+                )))),
+                LAUNCH => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
+                    owner, true,
+                ))),
+                RUNNING => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
+                    owner, false,
+                ))),
+                SUSPENDED => Dispatch::Suspended(UnitStack::from_raw(owner)),
+                #[cfg(test)]
+                TURNS => Dispatch::Job(Job::Turns(Box::from_raw(
+                    ptr::with_exposed_provenance_mut(owner),
+                ))),
+                _ => Dispatch::Root,
+            }
+        }
+    }
+}
+
+impl Drop for DispatchSlot {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
+}
+
 pub(crate) enum Job {
-    Host(Box<dyn FnOnce() + Send>),
+    Host(Box<Box<dyn FnOnce() + Send>>),
     Helper(crate::units_lang::HelperJob),
     #[cfg(test)]
-    Turns(Box<dyn FnMut() -> crate::tasks::Turn + Send>),
+    Turns(Box<Box<dyn FnMut() -> crate::tasks::Turn + Send>>),
 }
 impl Job {
     pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
@@ -375,13 +437,13 @@ impl Unit {
             observed_queue_ns: AtomicU64::new(0),
             #[cfg(feature = "testing")]
             observed_queue_cpu: AtomicU32::new(u32::MAX),
-            extensions: OnceLock::new(),
+            extensions: OnceBox::new(),
             state: AtomicU64::new(0),
             inside: AtomicBool::new(false),
             #[cfg(any(test, feature = "charge-observation"))]
             observations: Default::default(),
             execution: AtomicPtr::new(ptr::null_mut()),
-            dispatch: Cell::default(),
+            dispatch: DispatchSlot::default(),
             sanitizer: hirsel_stack::sanitizer::FiberState::new(),
         }
     }
@@ -427,3 +489,49 @@ fn publish_unit(
 #[cfg(test)]
 #[path = "units_directory_tests.rs"]
 mod tests;
+
+/// An optional owner installed once by any thread and freed with its record.
+pub(super) struct OnceBox<T>(std::sync::atomic::AtomicPtr<T>);
+
+impl<T> OnceBox<T> {
+    pub(super) const fn new() -> Self {
+        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    pub(super) fn get(&self) -> Option<&T> {
+        // SAFETY: an installed owner lives until the record drops.
+        unsafe { self.0.load(Ordering::Acquire).as_ref() }
+    }
+
+    pub(super) fn get_or_init(&self, make: fn() -> Box<T>) -> &T {
+        if let Some(installed) = self.get() {
+            return installed;
+        }
+        let made = Box::into_raw(make());
+        let installed = match self.0.compare_exchange(
+            std::ptr::null_mut(),
+            made,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => made,
+            Err(first) => {
+                // SAFETY: the losing owner was never shared.
+                drop(unsafe { Box::from_raw(made) });
+                first
+            }
+        };
+        // SAFETY: as in get.
+        unsafe { &*installed }
+    }
+}
+
+impl<T> Drop for OnceBox<T> {
+    fn drop(&mut self) {
+        let installed = *self.0.get_mut();
+        if !installed.is_null() {
+            // SAFETY: the record's last owner frees what get_or_init installed.
+            drop(unsafe { Box::from_raw(installed) });
+        }
+    }
+}

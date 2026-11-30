@@ -217,7 +217,7 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
         for i in 0..UNITS {
             // Each Unit keeps 1 KiB of its own across the park.
             let mut live = Some(vec![(i % 251) as u8; 1024]);
-            let job = crate::units::Job::Turns(Box::new(move || {
+            let job = crate::units::Job::Turns(Box::new(Box::new(move || {
                 let Some(kept) = live.take_if(|_| !UNIT[i].load(Ordering::Acquire).is_null())
                 else {
                     let me = std::ptr::from_ref(&*crate::units::running().unwrap()).cast_mut();
@@ -229,7 +229,7 @@ fn parked_turns_hold_no_stack_and_resume_their_own_state() {
                 ANSWER[i].store(SENT[i].load(Ordering::Acquire) + sum, Ordering::Release);
                 ENDED.fetch_add(1, Ordering::AcqRel);
                 crate::tasks::Turn::Done(())
-            }));
+            })));
             assert!(crate::units::spawn_job(job).is_ok());
         }
         // Only the root, which runs this body, is left on a stack.

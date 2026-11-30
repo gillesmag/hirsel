@@ -412,7 +412,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
     let second = move || {
         let owner = current_execution().unwrap();
         for i in 0..WAITS {
-            let job = crate::units::Job::Turns(Box::new(move || {
+            let job = crate::units::Job::Turns(Box::new(Box::new(move || {
                 if UNIT[i].load(Ordering::Acquire).is_null() {
                     UNIT[i].store(
                         std::ptr::from_ref(&*running().unwrap()).cast_mut(),
@@ -424,7 +424,7 @@ fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net:
                 ANSWER[i].store(SENT[i].load(Ordering::Acquire) + 1, Ordering::Release);
                 STACKLESS.fetch_sub(1, Ordering::AcqRel);
                 crate::tasks::Turn::Done(())
-            }));
+            })));
             assert!(spawn_job(job).is_ok());
         }
         until(|| FIRST_ENDED.load(Ordering::Acquire) == 1);

@@ -228,6 +228,35 @@ pub(super) fn helper_job(
 }
 
 impl HelperJob {
+    /// The owner and whether it is an unstarted launch.
+    pub(crate) fn into_raw(self) -> (usize, bool) {
+        match self {
+            Self::Launch(launch) => (Box::into_raw(launch).expose_provenance(), true),
+            Self::Running(record) => {
+                let record = std::mem::ManuallyDrop::new(record);
+                // SAFETY: the suppressed destructor is the only other reader.
+                let owner = unsafe { std::ptr::read(&record.0) };
+                (owner.into_raw().expose_provenance(), false)
+            }
+        }
+    }
+
+    /// # Safety
+    /// The pair came from into_raw and this is its only owner.
+    pub(crate) unsafe fn from_raw(owner: usize, launch: bool) -> Self {
+        unsafe {
+            if launch {
+                Self::Launch(Box::from_raw(std::ptr::with_exposed_provenance_mut(owner)))
+            } else {
+                Self::Running(HelperRecord(
+                    hirsel_rt_kernel::unit::ledger::PortRecord::from_raw(
+                        std::ptr::with_exposed_provenance(owner),
+                    ),
+                ))
+            }
+        }
+    }
+
     pub(crate) fn directory_record(&self) -> crate::units::UnitPin {
         let record = match self {
             Self::Launch(launch) => &launch.record,

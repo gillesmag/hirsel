@@ -18,6 +18,19 @@ pub(crate) struct UnitStack(NonNull<Header>);
 unsafe impl Send for UnitStack {}
 
 impl UnitStack {
+    pub(crate) fn into_raw(self) -> usize {
+        std::mem::ManuallyDrop::new(self)
+            .0
+            .as_ptr()
+            .expose_provenance()
+    }
+
+    /// # Safety
+    /// The word came from into_raw and its stack has no other owner.
+    pub(crate) unsafe fn from_raw(word: usize) -> Self {
+        Self(unsafe { NonNull::new_unchecked(std::ptr::with_exposed_provenance_mut(word)) })
+    }
+
     pub(super) fn new(usable_bytes: usize) -> Self {
         let guard = hirsel_rt_kernel::extent::page_bytes();
         let len = usable_bytes + guard;

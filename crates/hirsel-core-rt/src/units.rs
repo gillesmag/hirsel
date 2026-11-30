@@ -133,7 +133,7 @@ use hirsel_rt_kernel::unit::atomics::AtomicPtr;
 use hirsel_rt_kernel::unit::atomics::{AtomicBool, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
 
-use directory::Dispatch;
+use directory::{Dispatch, DispatchSlot, OnceBox};
 pub(crate) use directory::{Job, UnitPin};
 use hirsel_rt_kernel::unit::{NONE, UnitKey};
 const WAKE_TAG: u64 = u64::MAX;
@@ -211,7 +211,7 @@ pub(crate) struct Unit {
     observed_queue_ns: AtomicU64,
     #[cfg(feature = "testing")]
     observed_queue_cpu: AtomicU32,
-    extensions: OnceLock<Box<UnitExtensions>>,
+    extensions: OnceBox<UnitExtensions>,
     /// High word identifies the occupant. Wake claims both words with one CAS.
     state: AtomicU64,
     inside: AtomicBool,
@@ -220,7 +220,7 @@ pub(crate) struct Unit {
     /// The execution this unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13).
     execution: AtomicPtr<crate::run_stop::Execution>,
-    dispatch: Cell<Dispatch>,
+    dispatch: DispatchSlot,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
 // PACK-18: the plan charges every Unit this record, parked or not. Test,
@@ -265,7 +265,7 @@ impl Unit {
     }
 }
 pub(crate) fn one_turn(body: impl FnOnce() + Send + 'static) -> Job {
-    Job::Host(Box::new(body))
+    Job::Host(Box::new(Box::new(body)))
 }
 // SAFETY: the Cells are touched only by the one worker inside the unit;
 // entry and exit are ordered by the state word and the queue locks.
