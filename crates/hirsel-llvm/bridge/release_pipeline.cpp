@@ -22,6 +22,7 @@
 #include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/Analysis/InlineCost.h>
 #include <llvm/Analysis/LoopInfo.h>
+#include <llvm/Analysis/MemoryDependenceAnalysis.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/DiagnosticHandler.h>
 #include <llvm/IR/DiagnosticInfo.h>
@@ -288,6 +289,101 @@ public:
             for (Use *use : uses) values.RewriteUse(*use);
         }
         return PreservedAnalyses::none();
+    }
+};
+
+// GVN asks MemoryDependence about a read's pointer and keeps one cached answer
+// per pointer value. Once two reads of one pointer carry different alias
+// metadata, it answers every later read of that pointer with no metadata at
+// all, TBAA included. Inlining a callee with a `noalias` parameter does exactly
+// that to the argument: the callee's reads gain the call's scope and the
+// caller's reads have none. A store TBAA alone keeps apart then clobbers the
+// caller's read (std.omap's `next` reloaded the path length and frame after
+// the inlined `ready`, behind the store to a frame's position: the range walk
+// ran 15% more instructions).
+//
+// After GVN, ask again for the reads of such a pointer, each carrying only the
+// metadata they all share, and forward a read whose every path ends at a
+// store or read of the same value. GVN itself keeps the reads' own metadata:
+// a first answer under a read's own scope proves more than the shared one
+// (awfy/Richards ran 2.4% more instructions when GVN saw only the shared
+// metadata), and a second whole GVN run cost the compiler 1% more
+// instructions on LangArena.
+class SharedTagForwardPass : public PassInfoMixin<SharedTagForwardPass> {
+    // The value `at` leaves in memory for a read of `type`, if it is one.
+    static Value *left_by(Instruction *at, Type *type) {
+        if (auto *write = dyn_cast<StoreInst>(at))
+            return write->isSimple() && write->getValueOperand()->getType() == type
+                       ? write->getValueOperand()
+                       : nullptr;
+        auto *read = dyn_cast<LoadInst>(at);
+        return read && read->isSimple() && read->getType() == type ? read : nullptr;
+    }
+
+public:
+    PreservedAnalyses run(Function &f, FunctionAnalysisManager &analyses) {
+        MapVector<Value *, SmallVector<LoadInst *, 4>> reads;
+        for (Instruction &i : instructions(f))
+            if (auto *read = dyn_cast<LoadInst>(&i))
+                if (read->isSimple()) reads[read->getPointerOperand()].push_back(read);
+        SmallVector<LoadInst *, 16> asked;
+        SmallVector<std::pair<LoadInst *, AAMDNodes>, 16> narrowed;
+        for (auto &[pointer, group] : reads) {
+            AAMDNodes shared = group.front()->getAAMetadata();
+            bool differ = false;
+            for (LoadInst *read : drop_begin(group)) {
+                differ |= read->getAAMetadata() != group.front()->getAAMetadata();
+                shared = shared.intersect(read->getAAMetadata());
+            }
+            if (!differ || (!shared.TBAA && !shared.Scope && !shared.NoAlias)) continue;
+            for (LoadInst *read : group) {
+                asked.push_back(read);
+                AAMDNodes own = read->getAAMetadata();
+                if (own == shared) continue;
+                narrowed.emplace_back(read, own);
+                read->setAAMetadata(shared);
+            }
+        }
+        if (asked.empty()) return PreservedAnalyses::all();
+        // GVN's answers for these pointers are the ones without metadata.
+        PreservedAnalyses stale = PreservedAnalyses::all();
+        stale.abandon<MemoryDependenceAnalysis>();
+        analyses.invalidate(f, stale);
+        auto &dominators = analyses.getResult<DominatorTreeAnalysis>(f);
+        auto &dependence = analyses.getResult<MemoryDependenceAnalysis>(f);
+        SmallPtrSet<LoadInst *, 16> forwarded;
+        for (LoadInst *read : asked) {
+            if (!dominators.isReachableFromEntry(read->getParent()) ||
+                !dependence.getDependency(read).isNonLocal())
+                continue;
+            SmallVector<NonLocalDepResult, 16> sources;
+            dependence.getNonLocalPointerDependency(read, sources);
+            SSAUpdater values;
+            values.Initialize(read->getType(), read->getName());
+            bool whole = !sources.empty() && sources.size() <= 100;
+            for (const NonLocalDepResult &source : sources) {
+                if (!whole) break;
+                Instruction *at = source.getResult().isDef() ? source.getResult().getInst() : nullptr;
+                Value *value = at && at != read ? left_by(at, read->getType()) : nullptr;
+                whole = value && dominators.isReachableFromEntry(source.getBB());
+                if (whole) values.AddAvailableValue(source.getBB(), value);
+            }
+            if (!whole) continue;
+            read->replaceAllUsesWith(values.GetValueInMiddleOfBlock(read->getParent()));
+            dependence.removeInstruction(read);
+            read->eraseFromParent();
+            forwarded.insert(read);
+        }
+        for (auto &[read, own] : narrowed)
+            if (!forwarded.contains(read)) read->setAAMetadata(own);
+        // The cached answers were computed with the shared metadata.
+        PreservedAnalyses preserved = PreservedAnalyses::all();
+        if (!forwarded.empty()) {
+            preserved = PreservedAnalyses::none();
+            preserved.preserveSet<CFGAnalyses>();
+        }
+        preserved.abandon<MemoryDependenceAnalysis>();
+        return preserved;
     }
 };
 
@@ -854,6 +950,10 @@ void registerReleasePasses(PassBuilder &builder, CounterRangeReport report, hirs
                 passes.addPass(SharedFrameCheckPass());
                 return true;
             }
+            if (name == "shared-tag-forward") {
+                passes.addPass(SharedTagForwardPass());
+                return true;
+            }
             if (name == "frame-check-hoist") {
                 passes.addPass(FrameCheckHoistPass());
                 return true;
@@ -1100,7 +1200,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
                       "loop-rotate,licm<allowspeculation>,priced-unswitch),"
             "simplifycfg<switch-range-to-icmp>,instcombine<no-verify-fixpoint>,counted-exit-split,bulk-copy-unroll-limit,"
             "loop(loop-idiom,indvars,simple-loop-unswitch<trivial>,extra-unswitch,loop-deletion,full-unroll),counter-range,"
-            "sroa<modify-cfg>,early-vector-combine,mldst-motion,gvn,sccp,bdce,instcombine<no-verify-fixpoint>,"
+            "sroa<modify-cfg>,early-vector-combine,mldst-motion,gvn,shared-tag-forward,sccp,bdce,instcombine<no-verify-fixpoint>,"
             "dfa-jump-threading,jump-threading,correlated-propagation,adce,memcpyopt,dse,"
             "loop-mssa(licm<allowspeculation>),"
             "simplifycfg<switch-range-to-icmp;switch-to-arithmetic;hoist-common-insts;sink-common-insts>,"
