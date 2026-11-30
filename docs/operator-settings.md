@@ -494,7 +494,7 @@ Registry binds this `u64` at registry startup. Positive connections. Each reader
 
 ## `host.registry.max_body`
 
-Registry binds this `u64` at registry startup. Positive bytes. The decoder reservation must cover this request body. Defaults to 537935876.
+Registry binds this `u64` at registry startup. Positive bytes. The decoder reservation must cover this request body. Defaults to 95436804.
 
 <a id="host-registry-upload-frame-bytes"></a>
 
@@ -506,7 +506,7 @@ Registry binds this `u64` at registry startup. Positive bytes. Compressed bytes 
 
 ## `host.registry.upload.total_bytes`
 
-Registry binds this `u64` at registry startup. Positive bytes. Aggregate compressed bytes for a submission. Defaults to 536870912.
+Registry binds this `u64` at registry startup. Positive bytes. Aggregate compressed bytes for a submission. Defaults to 94371840.
 
 <a id="host-registry-check-cpu-seconds"></a>
 

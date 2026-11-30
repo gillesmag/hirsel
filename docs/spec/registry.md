@@ -166,6 +166,7 @@ Each C occupies one Zstd frame with a declared size, no dictionary and a valid c
 The decoder checks [`host.registry.zstd_window_bytes`](../operator-settings.md#host-registry-zstd-window-bytes) against the advertised frame window. It reserves at most the smaller of the configured window and the declared output size for history, and bounds the output as it decodes.
 
 The registry reserves space for [`host.registry.max_body`](../operator-settings.md#host-registry-max-body) and its incoming chunk before opening the listener.
+`host.registry.max_body` must stay below the request-body cap of any proxy in front of the registry, so the registry's typed refusal is what a client sees.
 Each of the [`host.registry.http_slots`](../operator-settings.md#host-registry-http-slots) readers must have space for a frame and its input chunk.
 The supervisor counts [`host.registry.check.history_bytes`](../operator-settings.md#host-registry-check-history-bytes) separately from package bytes. Worker confinement enforces [`host.registry.check.cpu_seconds`](../operator-settings.md#host-registry-check-cpu-seconds), [`host.registry.check.wall_ms`](../operator-settings.md#host-registry-check-wall-ms) and [`host.registry.check.memory_bytes`](../operator-settings.md#host-registry-check-memory-bytes). The supervisor bounds the result and diagnostic channels with [`host.registry.check.output_bytes`](../operator-settings.md#host-registry-check-output-bytes) and [`host.registry.check.diagnostics_bytes`](../operator-settings.md#host-registry-check-diagnostics-bytes).
 
@@ -511,6 +512,8 @@ accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_siz
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label or predecessor conflicts, 422 for invalid
 input, 413 for size caps and 503 for a temporarily unavailable service or uncertain outcome.
+For a configured byte limit the submission decoder returns `["too-large",setting,decimal_limit]`.
+The publishing CLI reports that limit and the submission's encoded byte length.
 A check worker's `Limit(Cpu)`, `Limit(Memory)` and `Limit(Output)` return 413 with the bodies
 `["limit.cpu"]`, `["limit.memory"]` and `["limit.output"]`, respectively. These are
 per-submission caps. `Limit(Wall)` returns 503 with `["unavailable"]` because host contention
