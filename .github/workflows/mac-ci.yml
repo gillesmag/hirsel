@@ -368,7 +368,7 @@ jobs:
 
   mac_compute:
     name: Qualify freestanding Wasm on the Mac
-    needs: [plan, mac_driver_build]
+    needs: [plan, mac_driver_inputs, mac_driver_build]
     if: ${{ needs.plan.outputs.mac_compute_reason == '' }}
     runs-on: macos-26
     timeout-minutes: 90
@@ -382,6 +382,10 @@ jobs:
         with:
           name: mac-driver-binaries
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-driver-inputs
+          path: ${{ runner.temp }}/driver-inputs
       - name: Build freestanding Wasm with the installed compiler
         run: |
           rustup toolchain install --no-self-update
@@ -392,10 +396,15 @@ jobs:
           tar -xf "$RUNNER_TEMP/mac-driver-binaries.tar" -C "$RUNNER_TEMP/driver-binaries"
           sdk=$(xcrun --sdk macosx --show-sdk-path)
           printf -- '-isysroot\n"%s"\n' "$sdk" > tools/buck2/toolchains/llvm-files/bin/clang.cfg
+          mkdir "$RUNNER_TEMP/driver-binaries/lib"
+          ln -s "$GITHUB_WORKSPACE/tools/buck2/toolchains/llvm-files/lib/libLLVM.23.1.dylib" \
+            "$RUNNER_TEMP/driver-binaries/lib/libLLVM.23.1.dylib"
           compiler="$RUNNER_TEMP/driver-binaries/compiler"
           prefix="$RUNNER_TEMP/compute-prefix"
           "$compiler" core-product --install "$prefix"
-          "$compiler" std-product --install "$prefix"
+          "$compiler" std-product --install "$prefix" \
+            --runtime "$RUNNER_TEMP/driver-inputs/hirsel-core-rt-archives.a" \
+            --link-kit "$RUNNER_TEMP/driver-inputs/kit"
           python3 tools/toolchain-dist/toolchain_programs.py pack "$compiler" core/programs \
             "$prefix/core-packages" "$RUNNER_TEMP/compute-packages" store doc
           tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
