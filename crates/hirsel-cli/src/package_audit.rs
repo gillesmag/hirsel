@@ -1,14 +1,16 @@
 use hirsel_cli_args::{AuditOption, Request};
 use hirsel_pkg::package_content::{Id, Root};
 
-use hirsel_core_driver::reachability::authority::card::{Card, Cards, carried_names, names};
+use hirsel_core_driver::reachability::authority::card::{
+    Card, Cards, Reached, carried_names, names,
+};
 use hirsel_core_driver::{CheckRequest, Driver};
 use hirsel_pkg::package_lock::make_rows;
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 type Failure = Box<dyn std::error::Error>;
@@ -60,7 +62,7 @@ fn check_key(
         hirsel_core_driver::request_record::Limits::current(),
     ))?;
     Ok(Some(hirsel_core_ids::ContentHash::of_parts(
-        "hirsel.package-authority.v1",
+        "hirsel.package-authority.v2",
         [&inputs[..]],
     )))
 }
@@ -262,8 +264,92 @@ pub(crate) fn project_card(card: &Card) -> CardProjection<'_> {
     }
 }
 
-pub(crate) fn card_json(card: &Card) -> serde_json::Value {
-    serde_json::to_value(project_card(card)).expect("authority card projection serializes")
+fn witness_json(reached: &Reached) -> serde_json::Value {
+    reached
+        .witnesses()
+        .map(|(kind, path)| (kind.to_owned(), path.into()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// The card as `audit --json` prints it: the shared projection, and for the package and
+/// each export the witness path of every reached kind. The package's paths are the ones
+/// the `authority exceeded` refusal prints.
+fn card_json(card: &Card) -> serde_json::Value {
+    let mut json =
+        serde_json::to_value(project_card(card)).expect("authority card projection serializes");
+    json["witness"] = witness_json(&card.reached);
+    for (name, export) in &card.exports {
+        json["reached"][name.as_str()]["witness"] = witness_json(&export.reached);
+    }
+    json
+}
+
+/// The cards of the workspace's own packages at `directory`, and the rows they exceed.
+fn member_cards(
+    directory: &Path,
+    frozen: bool,
+    store: PackageStore,
+) -> Result<(BTreeMap<Id, Card>, Vec<String>), Failure> {
+    let workspace =
+        Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
+    let resolution = Resolution::resolve(workspace, store, frozen)?;
+    let mut checked = check(&resolution, resolution.workspace.member.as_ref())?;
+    let cards = resolution
+        .workspace
+        .members
+        .keys()
+        .filter_map(|id| Some((id.clone(), checked.cards.remove(&id.compiler_id())?)))
+        .collect();
+    Ok((cards, checked.authority))
+}
+
+/// `audit --since REV`: the per-export diff of each of the workspace's own packages
+/// between a Git revision and the working tree (packages.md section 12).
+fn since(
+    directory: &Path,
+    revision: &str,
+    json: bool,
+    frozen: bool,
+    store: impl Fn() -> Result<PackageStore, Failure>,
+) -> Result<i32, Failure> {
+    let package = directory.canonicalize()?;
+    let (head, exceeded) = member_cards(&package, frozen, store()?)?;
+    let captured = crate::revision::Captured::of(&package, revision)
+        .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
+    let (base, _) = member_cards(&captured.place(&package)?, frozen, store()?)
+        .map_err(|error| format!("cannot audit revision {revision}: {error}"))?;
+    let gone = Card::default();
+    let mut refused = !exceeded.is_empty();
+    let mut packages = Vec::new();
+    let mut changed = false;
+    for id in head.keys().chain(base.keys()).collect::<BTreeSet<_>>() {
+        let after = head.get(id).unwrap_or(&gone);
+        let diff = crate::package_update::report::Diff::between(base.get(id), after);
+        refused |= diff.widens() || after.reached.unresolved.is_some();
+        if diff.is_empty() {
+            continue;
+        }
+        changed = true;
+        if json {
+            packages.push(serde_json::json!({"id": id.to_string(), "diff": diff}));
+        } else {
+            println!("{id} since {revision}");
+            diff.print();
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"since": revision, "packages": packages})
+        );
+    } else if !changed {
+        println!("hirsel: authority unchanged since {revision}");
+    }
+    for error in &exceeded {
+        eprintln!("hirsel: {error}");
+    }
+    Ok(if refused { 2 } else { 0 })
 }
 
 fn print_card(card: &Card) {
@@ -329,13 +415,25 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     } else {
         hirsel_pkg::package_lock::Mode::Update
     };
-    let mut settings = crate::launch_settings::Assignments::default();
-    for option in &request.options {
-        if let AuditOption::Setting(value) = option {
-            settings.insert(value)?;
+    let open = || -> Result<PackageStore, Failure> {
+        let mut settings = crate::launch_settings::Assignments::default();
+        for option in &request.options {
+            if let AuditOption::Setting(value) = option {
+                settings.insert(value)?;
+            }
         }
+        Ok(
+            PackageStore::with_transport(path.clone(), mode.transport())?
+                .bind_registry(settings)?,
+        )
+    };
+    if let Some(revision) = request.options.iter().find_map(|option| match option {
+        AuditOption::AuditSince(revision) => Some(revision),
+        _ => None,
+    }) {
+        return since(directory, revision, json, frozen, open);
     }
-    let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
+    let store = open()?;
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, frozen)?;
     let selected = resolution.workspace.member.as_ref();

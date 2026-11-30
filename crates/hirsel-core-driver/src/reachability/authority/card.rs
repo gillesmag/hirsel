@@ -35,6 +35,9 @@ pub struct Reached {
     pub provided: u32,
     pub contained: BTreeSet<String>,
     pub unresolved: Option<String>,
+    /// For each reached kind, by grant ordinal, the least path from a root to an operation
+    /// of that kind. For a package this is the map the `authority exceeded` refusal prints.
+    pub witnesses: BTreeMap<u8, String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -80,11 +83,20 @@ impl Card {
     ) {
         for (path, roots) in exports {
             let mut detail = Reached::default();
-            detail.unresolved = reached(graph, roots, Some(&mut detail)).err();
+            match reached(graph, roots, Some(&mut detail)) {
+                Ok(witnesses) => detail.witnesses = witnesses,
+                Err(cause) => detail.unresolved = Some(cause),
+            }
             self.reached.merge(&detail);
             self.exports.entry(export_name(path)).or_default().reached = detail;
         }
-        self.reached.unresolved = facts.as_ref().err().cloned();
+        match facts {
+            Ok(witnesses) => {
+                self.reached.unresolved = None;
+                self.reached.witnesses.clone_from(witnesses);
+            }
+            Err(cause) => self.reached.unresolved = Some(cause.clone()),
+        }
     }
 
     pub fn verdict(&self) -> Verdict {
@@ -115,7 +127,26 @@ impl Card {
 }
 
 impl Reached {
+    /// Each reached kind's name with its witness path, in grant order.
+    pub fn witnesses(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.witnesses
+            .iter()
+            .map(|(kind, path)| (GRANT_NAMES[usize::from(*kind)], path.as_str()))
+    }
+
+    /// Whether two reaches state the same authority, whatever paths witness it.
+    pub fn same_authority(&self, other: &Self) -> bool {
+        self.kinds == other.kinds
+            && self.operations == other.operations
+            && self.provided == other.provided
+            && self.contained == other.contained
+            && self.unresolved == other.unresolved
+    }
+
     fn merge(&mut self, other: &Self) {
+        for (kind, path) in &other.witnesses {
+            self.witnesses.entry(*kind).or_insert_with(|| path.clone());
+        }
         self.operations.extend(other.operations.iter().cloned());
         self.kinds |= other.kinds;
         self.provided |= other.provided;

@@ -1,6 +1,7 @@
 #[test]
 fn l38_l39_update_and_audit() {
     audit_uses_declared_reach();
+    audit_json_witnesses_the_refusal_path();
     l38_aliases_share_nominal_identity();
     l39_selection_rechecks_the_reader();
     update_refuses_widening_and_audit_reports_effects();
@@ -106,6 +107,150 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
             "  Secret: local/declared@1/declared/share -> SecretShare"
         ),
     );
+}
+
+/// `exec.spawn` is a `core` function over the bodiless `ExecSpawn` operation; `host.connect`
+/// is the bodiless `Connect` operation itself.
+const REACH_EXEC: &str =
+    "local/lib@1/lib/ping -> local/lib@1/lib/dial -> core@1/exec/spawn -> ExecSpawn";
+const REACH_BASE: &str = r#"
+pub fn ping(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    dial(n, addr, e, l)
+}
+pub fn relay(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    let _ = exec.spawn(e, l)
+    host.connect(n, addr, Never)
+}
+fn dial(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    host.connect(n, addr, Never)
+}
+"#;
+const REACH_HEAD: &str = r#"
+pub fn ping(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    dial(n, addr, e, l)
+}
+pub fn relay(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    host.connect(n, addr, Never)
+}
+fn dial(n: Net, addr: Addr, e: Exec, l: Launch) -> Result[Socket, NetError] waits {
+    let _ = exec.spawn(e, l)
+    host.connect(n, addr, Never)
+}
+"#;
+
+/// Members `app` and `lib`, with `app` binding `lib` under `authority`.
+fn reach_workspace(law: &PackageLaw, source: &str, authority: &str) {
+    law.write(
+        "hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "lib"])"#,
+    );
+    law.library(
+        "lib",
+        "local/lib",
+        "1.0.0",
+        source,
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,
+    );
+    law.app(
+        "app",
+        &format!(
+            r#"dependencies: [("lib", Path(package: "local/lib", major: 1, path: "../lib", authority: {authority}))],"#
+        ),
+    );
+}
+
+/// The bug: `audit --json` names a different call path than the refusal, or none, for a
+/// kind an export reaches through a private callee. The oracle is the path read off
+/// `REACH_HEAD`.
+fn audit_json_witnesses_the_refusal_path() {
+    let law = PackageLaw::new();
+    reach_workspace(&law, REACH_HEAD, "[Net]");
+    let (status, json, stderr) = law.run(&["audit", "app", "--json"]);
+    assert_eq!(status, Some(2), "{json}\n{stderr}");
+    assert!(
+        stderr.contains(&format!("\n  Exec: {REACH_EXEC}\n")),
+        "{stderr}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let card = &json["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "local/lib@1")
+        .unwrap()["card"];
+    assert_eq!(
+        card["witness"],
+        serde_json::json!({"Net": "local/lib@1/lib/relay -> Connect", "Exec": REACH_EXEC})
+    );
+    assert_eq!(
+        card["reached"]["lib/ping"]["witness"],
+        serde_json::json!({
+            "Net": "local/lib@1/lib/ping -> local/lib@1/lib/dial -> Connect",
+            "Exec": REACH_EXEC,
+        })
+    );
+    assert_eq!(
+        card["reached"]["lib/relay"]["witness"],
+        serde_json::json!({"Net": "local/lib@1/lib/relay -> Connect"})
+    );
+}
+
+/// The bug: a callee's body changes and an export with an unchanged signature starts to
+/// reach `Exec`, while another stops reaching it, and the audit does not show it. The
+/// oracle is the kind set of each revision and the call path, read off the two sources.
+#[test]
+fn audit_since_diffs_own_packages_against_a_revision() {
+    let law = PackageLaw::new();
+    reach_workspace(&law, REACH_BASE, "[Net, Exec]");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(law.dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "hirsel.hcfg", "app", "lib"]);
+    let tree = git(&["write-tree"]);
+    git(&["update-ref", "refs/tags/base", tree.trim()]);
+    let since = |json: &[&str]| law.run(&[&["audit", "app", "--since", "base"], json].concat());
+    assert_eq!(
+        PackageLaw::pass(since(&[])),
+        "hirsel: authority unchanged since base\n"
+    );
+
+    law.write("lib/lib.hirsel", REACH_HEAD);
+    let (status, text, stderr) = since(&[]);
+    assert_eq!(status, Some(2), "{text}\n{stderr}");
+    assert_eq!(
+        text,
+        format!(
+            "local/lib@1 since base\n  lib/ping: + Exec\n    Exec: {REACH_EXEC}\n  lib/relay: - Exec\n"
+        )
+    );
+    let (status, json, stderr) = since(&["--json"]);
+    assert_eq!(status, Some(2), "{json}\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["since"], "base");
+    let packages = json["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 1, "{json}");
+    assert_eq!(packages[0]["id"], "local/lib@1");
+    let exports = &packages[0]["diff"]["exports"];
+    assert_eq!(
+        exports["lib/ping"]["reached"],
+        serde_json::json!({"added": ["Exec"], "removed": []})
+    );
+    assert_eq!(
+        exports["lib/ping"]["witness"],
+        serde_json::json!({"Exec": REACH_EXEC})
+    );
+    assert_eq!(
+        exports["lib/relay"]["reached"],
+        serde_json::json!({"added": [], "removed": ["Exec"]})
+    );
+    assert_eq!(exports["lib/relay"]["witness"], serde_json::json!({}));
 }
 
 fn l38_aliases_share_nominal_identity() {

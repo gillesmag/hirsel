@@ -25,6 +25,7 @@ mod registry_publish;
 mod release_manifest;
 pub mod request;
 mod resident;
+mod revision;
 pub mod sdk_command;
 mod tape_cli;
 mod test_output;

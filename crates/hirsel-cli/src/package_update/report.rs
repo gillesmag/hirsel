@@ -21,8 +21,9 @@ struct Change {
     diff: Diff,
 }
 
+/// The per-export diff of two authority cards (packages.md section 11).
 #[derive(Default, Serialize)]
-pub(super) struct Diff {
+pub(crate) struct Diff {
     before: Option<Verdict>,
     after: Option<Verdict>,
     exports: BTreeMap<String, ExportDiff>,
@@ -32,6 +33,8 @@ pub(super) struct Diff {
 struct ExportDiff {
     change: Option<&'static str>,
     reached: Delta,
+    /// The witness path of each newly reached kind.
+    witness: BTreeMap<&'static str, String>,
     takes: Delta,
     returns: Delta,
     provided: Delta,
@@ -62,7 +65,7 @@ impl Delta {
 }
 
 impl Diff {
-    pub(super) fn between(before: Option<&Card>, after: &Card) -> Self {
+    pub(crate) fn between(before: Option<&Card>, after: &Card) -> Self {
         let mut diff = Self {
             before: before.map(Card::verdict),
             after: Some(after.verdict()),
@@ -74,7 +77,10 @@ impl Diff {
         for name in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
             let left = old.get(name);
             let right = new.get(name);
-            if left == right {
+            if let (Some(left), Some(right)) = (left, right)
+                && left.carried == right.carried
+                && left.reached.same_authority(&right.reached)
+            {
                 continue;
             }
             let change = match (left, right) {
@@ -85,11 +91,19 @@ impl Diff {
             let empty = Default::default();
             let left = left.unwrap_or(&empty);
             let right = right.unwrap_or(&empty);
+            let reached = Delta::of(left.reached.kinds, right.reached.kinds);
+            let witness = right
+                .reached
+                .witnesses()
+                .filter(|(kind, _)| reached.added.contains(kind))
+                .map(|(kind, path)| (kind, path.to_owned()))
+                .collect();
             diff.exports.insert(
                 name.to_owned(),
                 ExportDiff {
                     change,
-                    reached: Delta::of(left.reached.kinds, right.reached.kinds),
+                    reached,
+                    witness,
                     takes: Delta::carried(left.carried.takes, right.carried.takes),
                     returns: Delta::carried(left.carried.returns, right.carried.returns),
                     provided: Delta::of(left.reached.provided, right.reached.provided),
@@ -114,7 +128,18 @@ impl Diff {
         diff
     }
 
-    fn print(&self) {
+    /// Whether some export reaches a kind it did not reach before.
+    pub(crate) fn widens(&self) -> bool {
+        self.exports
+            .values()
+            .any(|delta| !delta.reached.added.is_empty())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exports.is_empty() && self.before == self.after
+    }
+
+    pub(crate) fn print(&self) {
         for (name, delta) in &self.exports {
             let mut parts = Vec::new();
             parts.extend(delta.change.map(str::to_owned));
@@ -130,6 +155,9 @@ impl Diff {
             parts.extend(delta.unresolved.clone());
             if !parts.is_empty() {
                 println!("  {name}: {}", parts.join(", "));
+            }
+            for (kind, path) in &delta.witness {
+                println!("    {kind}: {path}");
             }
         }
         if self.before != self.after {

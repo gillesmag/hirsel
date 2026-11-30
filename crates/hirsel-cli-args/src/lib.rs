@@ -190,8 +190,8 @@ commands! {
         [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
-    "audit", "audit [DIR] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies.";
-        Audit(AuditOption), One: Setting as Repeatable, PackageStore, Frozen, HELP, Json;
+    "audit", "audit [DIR] [--since REV] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
+        Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Frozen, HELP, Json;
     "registry", "registry <publish|rebind>", "Publish packages or change a scope's signing authority.";
         Simple(NoOption), Namespace: HELP;
     "registry publish", "registry publish [package-dir] [--workspace] [options]", "Check and upload library content to its routed registry.";

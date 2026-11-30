@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 mod graph_delta;
 pub(crate) mod plan;
-mod report;
+pub(crate) mod report;
 pub(crate) mod transaction;
 use report::Report;
 use transaction::Edit;

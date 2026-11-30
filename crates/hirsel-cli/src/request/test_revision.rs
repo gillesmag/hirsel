@@ -4,7 +4,6 @@ use super::{Opt, OutputKind, PackageInput, Request, run_compiler_request};
 use hirsel_test_runner::test_run::Snapshot;
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 pub(super) struct Inputs {
     request: Request<Opt>,
@@ -63,31 +62,8 @@ pub(super) fn baseline(
 fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> {
     let package =
         PathBuf::from(inputs.request.positional.as_deref().unwrap_or(".")).canonicalize()?;
-    let root = PathBuf::from(text(git(&package).args(["rev-parse", "--show-toplevel"]))?);
-    let tree = text(git(&root).args([
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        &format!("{base}^{{tree}}"),
-    ]))?;
-    let captured = tempfile::tempdir()?;
-    let mut archive = git(&root)
-        .args(["archive", "--format=tar", &tree])
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let stdin = archive.stdout.take().expect("archive has a pipe");
-    let extracted = Command::new("tar")
-        .args(["-xf", "-"])
-        .current_dir(captured.path())
-        .stdin(stdin)
-        .status();
-    let produced = archive.wait()?;
-    if !extracted?.success() || !produced.success() {
-        return Err("could not extract the revision's sources".into());
-    }
-    let place = |path: &Path| -> Result<PathBuf, Box<dyn Error>> {
-        Ok(captured.path().join(path.strip_prefix(&root)?))
-    };
+    let captured = crate::revision::Captured::of(&package, base)?;
+    let place = |path: &Path| captured.place(path);
     inputs.request.positional = Some(
         place(&package)?
             .to_str()
@@ -104,7 +80,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
         match opt {
             Opt::Libraries(path) | Opt::Inputs(path) => {
                 let current = Path::new(path).canonicalize()?;
-                if current.starts_with(&root) {
+                if captured.holds(&current) {
                     *path = place(&current)?
                         .to_str()
                         .ok_or("comparison path is not UTF-8")?
@@ -141,23 +117,4 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
         Outcome::Exit(0) => snapshot.ok_or_else(|| "comparison produced no checked plan".into()),
         _ => Err("comparison did not check".into()),
     }
-}
-
-fn git(directory: &Path) -> Command {
-    let mut command = Command::new("git");
-    command.arg("--no-replace-objects").arg("-C").arg(directory);
-    command
-}
-
-fn text(command: &mut Command) -> Result<String, Box<dyn Error>> {
-    let output = command.output()?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr)
-            .trim()
-            .to_owned()
-            .into());
-    }
-    Ok(String::from_utf8(output.stdout)?
-        .trim_end_matches('\n')
-        .into())
 }

@@ -1298,7 +1298,10 @@ A card holds three facts:
    handle or a function value, with the kinds of the capabilities it takes. This is authority
    a caller hands B on purpose.
 2. **Reached kinds**: `reached(B)` per export, with the provided kinds marked, and the contained
-   modules B reaches.
+   modules B reaches. Every reached kind has one **witness path**, for the package and for each
+   export: the least path in definition order from an export to an operation of that kind.
+   One function builds every witness path, so the package's paths are the ones
+   `authority exceeded` prints (section 9).
 3. **Verdict**: `pure` when `reached(B)` is empty and no export carries authority;
    `conditional` when `reached(B)` is empty but some export takes a capability or a function
    value, so what happens depends on what the caller passes; `unknown` when reach is
@@ -1306,10 +1309,15 @@ A card holds three facts:
 
 The **per-export diff** compares two cards export by export: an export that appears or goes, a
 kind that appears or goes in its reached kinds or carried authority, and a changed verdict.
+A kind that appears in an export's reached kinds is printed with its witness path in the later
+card. The diff compares kinds, and kinds are coarse (**Kinds**, above: a list never narrows a
+parameter, and `Dir` covers every directory the code is given), so it shows a new kind and
+never a wider directory, address range or foreign interface under a kind already reached.
 `hirsel update` prints it for each package whose root it changes, before it writes anything,
 and a diff that adds a kind outside the row's list is the `authority exceeded` refusal, so an
 update never widens authority silently. `hirsel update` never edits a list; widening one is a
-manifest edit the user makes.
+manifest edit the user makes. `hirsel audit --since REV` prints it for the workspace's own
+packages between a Git revision and the working tree (section 12).
 
 ## 12. Commands
 
@@ -1328,6 +1336,7 @@ manifest edit the user makes.
 | `hirsel add SOURCE` | binds one dependency in a manifest and updates the lock |
 | `hirsel update [ALIAS\|ID[@VERSION]]` | re-reads sources and selects one root per identity (below) |
 | `hirsel audit [DIR]` | prints each bound package's binding, tested root and card (section 11) |
+| `hirsel audit [DIR] --since REV` | prints the per-export diff of the workspace's own packages since a Git revision (below) |
 
 Inspect a dependency by its alias from the package that declares it.
 An archive supplies its head package and verified dependency closure.
@@ -1544,6 +1553,28 @@ reinstatements, takedowns and OSV advisories as [registry §5](registry.md#5-cli
 specifies. Audit writes no manifest or lock.
 A package whose reached kinds exceed a row's list is reported in its card and makes the exit
 status 2, so `audit` and `check` refuse the same workspaces.
+
+With `--json`, a card has `carried`, `reached` and `verdict`, and a `witness` object that maps
+each kind the package reaches to its witness path. Each export under `reached` has a `witness`
+object of the same form for the kinds that export reaches.
+
+`hirsel audit [DIR] --since REV [--json]` compares the workspace's own packages, not their
+dependencies, with themselves at the Git revision REV. It resolves and checks the working tree,
+extracts REV's tree to a temporary directory without touching the checkout, resolves and checks
+the same package directory there with the same package store and input mode, and prints the
+per-export diff (section 11) of every member package whose card differs: the kinds each export
+newly reaches, each with its witness path, the kinds it no longer reaches, the changes in
+carried authority, and a changed verdict. A member's reach follows its calls into its
+dependencies, so a dependency that changed between the two revisions shows in the member's
+diff. A member absent on one side counts as a package with no exports there. With `--json` the
+output is `{"since": REV, "packages": [{"id", "diff"}]}`, where `diff` has `before`, `after`
+and `exports`, and each export has `change`, `reached`, `witness`, `takes`, `returns`,
+`provided`, `contained` and `unresolved`; `reached` and the four after it but `unresolved` are
+`{"added", "removed"}` lists and `witness` maps each added reached kind to its path. This
+mode reads no registry status and writes no manifest. The exit status is 2 when some export
+reaches a kind it did not reach at REV, when a member's reach is unresolved, or when a row's
+list is exceeded in the working tree; otherwise it is 0. A REV that Git cannot resolve to a
+tree, or that does not check, refuses the command.
 
 ## 13. Verification
 

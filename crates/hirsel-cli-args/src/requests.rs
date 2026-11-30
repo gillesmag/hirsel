@@ -100,6 +100,7 @@ pub enum VendorOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuditOption {
     Setting(String),
+    AuditSince(String),
     Frozen,
     Json,
     PackageStore(String),

@@ -36,6 +36,7 @@ flags! {
     AddAs ["--as"] "ALIAS" => "Bind the dependency under this alias.";
     AddWorkspace ["--workspace"] => "Declare the binding in the workspace root's dependencies.";
     PackagePlan ["--plan"] => "Resolve the change without writing the manifest or lock.";
+    AuditSince ["--since"] "REV" => "Report the authority the workspace's own packages gained or lost since this Git revision.";
     PackageStore ["--package-store"] "DIR" => "Select the verified library store.";
     VendorArchive ["--archive"] "FILE" => "Name the single-file form of the locked package closure.";
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";

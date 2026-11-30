@@ -1086,7 +1086,16 @@ whose effective root differs from the one its publisher tested, and its authorit
 carried authority, reached kinds and verdict. It exits 2 when a row's `authority` does not
 cover what its package reaches. For registry roots it checks both logs and reports retirement,
 takedown and active OSV advisories. Failure to verify a fresh complete status prefix refuses
-the audit. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
+the audit. With `--json`, each card maps every reached kind to one witness call path, for the
+package and for each export; the package's paths are the ones the `authority exceeded` refusal
+prints. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
+
+`hirsel audit [DIR] --since REV [--json]`<!-- doc-ref: planned --> compares the workspace's own
+packages with themselves at the Git revision REV, without touching the checkout. For each
+export it lists the kinds newly reached, each with its witness path, and the kinds no longer
+reached. Kinds are coarse, so a wider directory or address range under a kind already reached
+does not show. It exits 2 when an export reaches a new kind, and reads no registry status.
+[Packages](packages.md#auditing-dependencies)
 
 ## CPU profiles
 

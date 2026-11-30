@@ -957,6 +957,15 @@ The law catches a `pack` that publishes a package the toolchain would refuse.
 9. After case 1 passes with `["Net"]`, rebinding `netpkg` to a version whose `ping` also reads
    the environment makes `hirsel update` print the per-export diff `ping: + Env` and exit 2 with
    `authority exceeded`, leaving the manifest and lock as they were.
+10. A workspace member `lib` exports `ping` and `relay`, both taking `Net` and `Exec`. `ping`
+    calls a private `dial`, which connects; `relay` spawns and connects. Bound by `app` under
+    `["Net"]`, the refusal's row and `audit --json`'s `witness.Exec` of `local/lib@1` are the
+    same string, `local/lib@1/lib/ping -> local/lib@1/lib/dial -> core@1/exec/spawn -> ExecSpawn`
+    once `dial` spawns; the path is read off the fixture and `core/exec.hirsel`, where `spawn`
+    is a function over the `ExecSpawn` operation. With the first tree tagged `base` and only the
+    bodies of `dial` and `relay` then swapped, `hirsel audit app --since base` prints
+    `lib/ping: + Exec` with that path beneath it and `lib/relay: - Exec`, and exits 2; before
+    the edit it prints `authority unchanged since base` and exits 0. This half needs `git`.
 
 The unresolved case has no CLI fixture, because no checked program the front end accepts leaves
 a reach unresolved; it is a case in the reachability tests of `hirsel-core-driver`: a program
@@ -965,8 +974,9 @@ whose instance calls a runtime function absent from the runtime's table is refus
 
 The law catches a ceiling that charges the wrong package for a closure, an implementation or an
 instantiation, a handle passed in treated as no authority, a provider not counted, `Exec` or
-`Foreign` missing from the table, a cached build that skips the check, and an unresolved reach
-that passes.
+`Foreign` missing from the table, a cached build that skips the check, an unresolved reach
+that passes, a JSON witness built apart from the refusal's, and an export whose signature is
+unchanged gaining `Exec` or `Net` through a callee without the revision diff naming it.
 
 **L42. `--frozen` makes no connection.** After L17's `hirsel fetch`, with `[cache.remote]`
 configured to `https://cache.invalid`, `hirsel build app --frozen` runs in a new user and

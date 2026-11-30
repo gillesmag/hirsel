@@ -199,6 +199,9 @@ impl Node {
 pub(crate) type Graph = BTreeMap<DefPath, Node>;
 pub type Facts = BTreeMap<PackageId, Result<BTreeMap<u8, String>, String>>;
 
+/// The kinds `roots` reach, each with its least witness path in definition order. This is
+/// the only place a witness path is built: the `authority exceeded` refusal and the card
+/// both print what it returns.
 fn reached(
     graph: &Graph,
     roots: &BTreeSet<DefPath>,
