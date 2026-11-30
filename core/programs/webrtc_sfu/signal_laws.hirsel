@@ -527,11 +527,11 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
     }
     match loss {
         Continued => {
-            enter_room(mut r, Part(inc_of(1), 6, Delta(false), false))
+            enter_room(mut r, Part(inc_of(1), 6, Delta, false))
             enter_room(mut r, Left(1))
             enter_room(mut r, PartEnd)
             chatter_all(mut r, 8)
-            enter_room(mut r, Part(inc_of(1), 7, Delta(false), true))
+            enter_room(mut r, Part(inc_of(1), 7, Delta, true))
             enter_room(mut r, PartEnd)
         },
         Image => {
@@ -549,18 +549,18 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
             }
         },
         LeftInSnapshot => {
-            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta, true))
             enter_room(mut r, Left(1))
             enter_room(mut r, PartEnd)
         },
         Stale => {
-            enter_room(mut r, Part(inc_of(1), 4, Delta(false), true))
+            enter_room(mut r, Part(inc_of(1), 4, Delta, true))
             enter_room(mut r, PartEnd)
             chatter_all(mut r, 40)
             if !signal.lost(r.a) {
                 fail_in(loss, "a stale snapshot resumed the room")
             }
-            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta, true))
             enter_room(mut r, PartEnd)
         },
         Incarnation => {
@@ -573,7 +573,7 @@ fn loss_run(net: Net, clock: Clock, loss: Loss) waits {
         },
         Headless => {
             enter_room(mut r, Joined(4, anon_caller()))
-            enter_room(mut r, Part(inc_of(1), 6, Delta(false), true))
+            enter_room(mut r, Part(inc_of(1), 6, Delta, true))
             enter_room(mut r, PartEnd)
         },
         Unheralded => {

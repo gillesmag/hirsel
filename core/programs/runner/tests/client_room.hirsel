@@ -56,7 +56,7 @@ fn room_exchange(clock: Clock, mut membership: room_client.Membership[List[Bytes
                         fail("unexpected message or destination")
                     }
                 },
-                Full => fail("membership full"),
+                Full(_) => fail("membership full"),
                 Gap(_) => fail("inbound message gap"),
                 Dropped(_) => fail("outbound message dropped"),
                 Lost => fail("membership ended"),
@@ -78,10 +78,10 @@ fn room_status_parts(out: Stdout) waits {
     let mut messages: List[(u32, bool, Bytes)] = list.new()
     list.push(mut messages, (7u32, false, b"\x0b\x00\x00\x00"))
     list.push(mut messages, (7u32, true, b"\x16\x00\x00\x00"))
-    list.push(mut parts, Part(sub: 0, kind: Delta(false), incarnation: (1, 0), revision: 2,
+    list.push(mut parts, Part(sub: 0, kind: Delta, incarnation: (1, 0), revision: 2,
         snapshot: false, joined: list.new(), states: list.new(), msgs: take messages,
         left: list.new(), gap: 2, lost: 3))
-    list.push(mut parts, Part(sub: 0, kind: Delta(true), incarnation: (0, 0), revision: 0,
+    list.push(mut parts, Part(sub: 0, kind: Waiting(RoomSeats), incarnation: (0, 0), revision: 0,
         snapshot: false, joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(),
         gap: 0, lost: 0))
     let mut m: room_client.Member[u32] = room_client.new_member()
@@ -99,7 +99,7 @@ fn room_status_parts(out: Stdout) waits {
             Gap(n) => list.push(mut notices, (0u8, n)),
             Message(_, _, n) => list.push(mut notices, (1u8, n)),
             Dropped(n) => list.push(mut notices, (2u8, n)),
-            Full => list.push(mut notices, (3u8, 0u32)),
+            Full(RoomSeats) => list.push(mut notices, (3u8, 0u32)),
             _ => (),
         }
     }

@@ -284,7 +284,7 @@ position joins a pending answer when its digest matches. A mismatch closes
 the session with 1008. Each send has its own deadline. An unrecovered item
 uses a session-local identifier. `hang_up()` closes the session.
 
-`Frame` is the wire envelope of subprotocol `hirsel.7`. Its declared variants fix tags
+`Frame` is the wire envelope of subprotocol `hirsel.8`. Its declared variants fix tags
 0 through 14 in order. Hello reports the entry Wants and call demand. Welcome carries
 the Caller, epoch, initial credit, frame maximum, budget, executable digest, target,
 `n_place`, keyed time and stream retention. `Window` reports demand and cumulative
@@ -300,7 +300,7 @@ Outcome tags are Returned 0, Failed 1, Refused 2, Abandoned 3 and InDoubt 4.
 Refusal appends RequestMismatch 6, HistoryUnavailable 7 and StreamFuture 8 after NotAllowed 5.
 StreamFuture carries the store's keyed time in milliseconds as a u64.
 Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3 and Conflict 4.
-An upgrade that omits `hirsel.7` receives HTTP 400.
+An upgrade that omits `hirsel.8` receives HTTP 400.
 
 The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.
 Crash-recovery tests run on a disk store under a single-cut crash adapter: at every

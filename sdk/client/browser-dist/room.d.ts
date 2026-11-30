@@ -1,7 +1,8 @@
 import type { Clock } from './browser.js';
 import type { Caller } from './persistence.js';
 import type { Subscription } from './image.js';
-import type { Frame, Part, Row as SlotRow } from './protocol/frame.js';
+import type { Frame, Part, RoomFullReason, Row as SlotRow } from './protocol/frame.js';
+export type { RoomFullReason } from './protocol/frame.js';
 export type PeerId = number;
 export interface ValueCodec<T> {
     encode(value: T): Uint8Array;
@@ -44,7 +45,7 @@ export interface RoomHandlers<S, M> {
     /** Runs before any onMessage callback for the same Part. */
     onGap?: (dropped: number) => void;
     onLost?: (dropped: number) => void;
-    onFull?: () => void;
+    onFull?: (reason: RoomFullReason) => void;
 }
 export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<number, SlotRow>, Keys extends Record<keyof Slots, unknown> = Record<keyof Slots, Uint8Array>> extends Subscription<V, Slots, Keys> {
     readonly self: PeerId | undefined;

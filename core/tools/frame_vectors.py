@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.7 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.8 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -216,7 +216,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC section 3, hirsel.7',
+    document = dict(contract='RUNNER-SPEC section 3, hirsel.8',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

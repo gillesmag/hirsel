@@ -20,6 +20,7 @@ pub mod launch;
 pub(crate) mod measure;
 pub mod registry;
 mod room;
+mod room_part;
 pub mod ws;
 
 #[cfg(test)]

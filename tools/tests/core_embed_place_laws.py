@@ -69,7 +69,7 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.7\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.8\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""

@@ -268,7 +268,7 @@ fn room_law_full(connection: wire_client.Conn) -> bool waits {
         match wire_client.next(connection) {
             Ok(Live(parts)) => {
                 for part in parts {
-                    if part.sub == 0u32 && part.kind == Delta(true) {
+                    if part.sub == 0u32 && part.kind == Waiting(RoomSeats) {
                         return list.len(part.joined) == 0u64
                     }
                 }

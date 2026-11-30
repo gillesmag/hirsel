@@ -398,7 +398,7 @@ fn call_window_codec_range() -> Result[(), String] {
     match window_settings(input, 0u64) {
         Error(Range(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.7 field must refuse"),
+        _ => Error("a share count wider than the hirsel.8 field must refuse"),
     }
 }
 

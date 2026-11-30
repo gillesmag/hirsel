@@ -1,5 +1,5 @@
 // The Hirsel-side room client (docs/spec/webrtc.md RTC-8, follow-up F1): one runner.room
-// membership on a hirsel.7 session (wire_client), the roster as the relay tells it, and the
+// membership on a hirsel.8 session (wire_client), the roster as the relay tells it, and the
 // RoomIn and RoomOut the signaling adapter reads and writes. The roster follows the SDK's
 // (sdk/client/room.ts, docs/spec/sdk.md#rooms), so both clients agree on every Part.
 // One life of a room's roster: the 16 bytes the relay drew, in order.
@@ -9,7 +9,7 @@ pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
 // precede the Part head. Lost ends the membership. Message retains the wire's direct flag.
 pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32,
     store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(
-    u32) | Full | Lost
+    u32) | Full(runner.RoomFullReason) | Lost
 
 pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
@@ -128,7 +128,7 @@ fn forget(mut pending: Option[List[u32]], peer: u32) {
 fn apply_decoded[S: codec](mut r: Roster[S], part: runner.Part, states: List[(u32, Option[S])]) ->
     Result[Change, RoomError] {
     let mut change = Change(renewed: false, joined: list.new(), left: list.new())
-    if part.kind == Delta(true) {
+    if let Waiting(_) = part.kind {
         return Ok(take change)
     }
     if r.incarnation != Some(part.incarnation) {
@@ -219,11 +219,11 @@ pub fn take_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S]
 fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     message: std.codec.Codec[M], part: runner.Part, mut into: List[RoomIn[S, M]],
     mut active: Option[Playback[S]], arrival_us: u64) -> Result[(), RoomError] {
-    if part.kind == Delta(true) {
+    if let Waiting(reason) = part.kind {
         clear_playback(mut active)
         m.full = true
         m.you = None
-        list.push(mut into, Full)
+        list.push(mut into, Full(reason))
         return Ok(())
     }
     let states = decode_states(state, part)?

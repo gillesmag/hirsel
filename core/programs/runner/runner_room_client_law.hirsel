@@ -55,7 +55,8 @@ fn client_take(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: RoomO
     let before = m.roster.revision
     let image = match part.kind {
         Complete(_) => true,
-        Delta(_) => m.roster.incarnation != Some(part.incarnation),
+        Delta => m.roster.incarnation != Some(part.incarnation),
+        Waiting(_) => false,
     }
     if let Error(_) = room_client.take_part(mut m, std.codec.of_u32(), std.codec.of_u32(), part,
         mut into) {
@@ -427,4 +428,45 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
         }
     }
     let _ = result.unwrap(fixture.end(take running, 5000u64))
+}
+
+@test
+fn room_wait_reasons() -> Result[(), u64] {
+    let reasons: Inline[RoomFullReason, 4] =[RoomSeats, RosterBytes, PeerIds, AdmissionIds]
+    for reason in reasons {
+        let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
+        let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+        let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(32u64)
+        let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
+        let peers = if reason == RoomSeats {
+            1u32
+        } else {
+            2u32
+        }
+        let mut seated: Option[RoomOwner] = None
+        match reason {
+            RosterBytes => {
+                relay.room_bytes = 0u64
+            },
+            AdmissionIds => {
+                relay.next_admission = 18446744073709551615u64
+            },
+            _ => {
+                seated = Some(room_law_seed_desk(mut relay, rounds, RoomSession(low: 1u64,
+                    high: 0u64), to, inbox, owner, (peers, 65536u64, Join)))
+                if reason == PeerIds {
+                    relay.rooms[0].next_peer = 4294967295u64
+                }
+            },
+        }
+        let mut waiting = room_law_seed_desk(mut relay, rounds, RoomSession(low: 2u64, high: 0u64),
+            to, inbox, owner, (peers, 65536u64, Join))
+        let Some(part) = room_law_part(mut relay, rounds, mut waiting, None) else {
+            return Error(1u64)
+        }
+        if part.kind != Waiting(reason) {
+            return Error(2u64)
+        }
+    }
+    Ok(())
 }

@@ -25,7 +25,7 @@ const place = await openPlace('/hirsel', {
 });
 try {
   await setImmediate();
-  assert.deepEqual(opened, [['wss://client.test/hirsel', 'hirsel.7']]);
+  assert.deepEqual(opened, [['wss://client.test/hirsel', 'hirsel.8']]);
 } finally {
   await place.close();
 }

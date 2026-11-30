@@ -45,9 +45,9 @@ final class CodecVectors: XCTestCase {
     }
 
     func testFirstFullPartHasNoPeersEvent() throws {
-        let incoming = [hex("05000000")]
-        XCTAssertEqual(try incoming.map(RoomEventCodec.decode), [.full])
-        XCTAssertEqual(try RoomEventCodec.encode(.full), incoming[0])
+        let incoming = [hex("05000000 00000000")]
+        XCTAssertEqual(try incoming.map(RoomEventCodec.decode), [.full(.roomSeats)])
+        XCTAssertEqual(try RoomEventCodec.encode(.full(.roomSeats)), incoming[0])
     }
 
     func testNestedSomeNoneAndMalformedBytes() throws {
@@ -57,7 +57,7 @@ final class CodecVectors: XCTestCase {
         for (bytes, error) in [
             ("01", HirselCodecError.truncated),
             ("07000000", .invalidTag),
-            ("05000000 00", .trailingBytes),
+            ("05000000 00", .truncated),
         ] {
             XCTAssertThrowsError(try RoomEventCodec.decode(hex(bytes))) {
                 XCTAssertEqual($0 as? HirselCodecError, error)

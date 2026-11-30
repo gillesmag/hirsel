@@ -251,7 +251,7 @@ fn per_room_loss_run(net: Net, clock: Clock) waits {
         }
         // A new peer of b joins and offers a second into the loss.
         if k == 200 {
-            signal.enter(mut t.p, b, Part(inc_of(1), 6, Delta(false), false))
+            signal.enter(mut t.p, b, Part(inc_of(1), 6, Delta, false))
             signal.enter(mut t.p, b, Joined(4, anon_caller()))
             signal.enter(mut t.p, b, PartEnd)
             pool_say(mut t, b, 4, Offer(1, unit_offer(2, b"96", b"97", b"1", b"3")))

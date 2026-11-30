@@ -607,7 +607,7 @@ unsafe extern "C" fn mock_place_entry(
                         Frame::Send(sub, to, msg) => {
                             let live = Frame::Live(vec![Part {
                                 sub,
-                                kind: PartKind::Delta(false),
+                                kind: PartKind::Delta,
                                 incarnation: (10, 20),
                                 revision: 2,
                                 snapshot: false,
@@ -627,7 +627,7 @@ unsafe extern "C" fn mock_place_entry(
                         Frame::Set(sub, st) => {
                             let live = Frame::Live(vec![Part {
                                 sub,
-                                kind: PartKind::Delta(false),
+                                kind: PartKind::Delta,
                                 incarnation: (10, 20),
                                 revision: 2,
                                 snapshot: false,

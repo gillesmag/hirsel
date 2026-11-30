@@ -19,7 +19,7 @@ pub(crate) fn upgrade_head_end(input: &[u8]) -> Option<usize> {
 }
 
 // ---------------------------------------------------------------------------
-// One RFC 6455 client session speaking hirsel.7
+// One RFC 6455 client session speaking hirsel.8
 
 pub(super) struct Url {
     host: String,
@@ -108,7 +108,7 @@ impl Session {
         };
         let key = BASE64.encode(&random::<16>()?);
         let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n",
             url.path, url.host, url.port
         );
         session.stream.write_all(request.as_bytes())?;
@@ -142,8 +142,8 @@ impl Session {
         if header("Sec-WebSocket-Accept").as_deref() != Some(accept.as_str()) {
             return Err("server's Sec-WebSocket-Accept does not answer our key".into());
         }
-        if header("Sec-WebSocket-Protocol").as_deref() != Some("hirsel.7") {
-            return Err("server did not select the hirsel.7 subprotocol".into());
+        if header("Sec-WebSocket-Protocol").as_deref() != Some("hirsel.8") {
+            return Err("server did not select the hirsel.8 subprotocol".into());
         }
         Ok(session)
     }

@@ -17,10 +17,44 @@ fn trace_state(tick: u32) -> TraceState {
     TraceState(tick: tick, value: 255u32 - tick)
 }
 
-pub fn replay_playout(take input: Bytes) {
-    let format: std.json.Format[List[Trace]] = result.unwrap(std.json.typed())
-    let traces = result.unwrap(std.json.decode_typed(format, take input, 262144u64))
-    for trace in traces {
+type FullCase: codec {
+    kind: String,
+    reason: String,
+}
+
+type RoomCases: codec {
+    playout: List[Trace],
+    full: List[FullCase],
+}
+
+pub fn replay_room(take input: Bytes) {
+    let format: std.json.Format[RoomCases] = result.unwrap(std.json.typed())
+    let cases = result.unwrap(std.json.decode_typed(format, take input, 262144u64))
+    for test in cases.full {
+        let raw = option.unwrap(std.hex.decode(string.as_bytes(test.kind)))
+        let kind: runner.PartKind = result.unwrap(std.codec.decode(std.codec.of(), raw))
+        let part = runner.Part(sub: 0, kind, incarnation: (0, 0), revision: 0, snapshot: false,
+            joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(), gap: 0,
+            lost: 0)
+        let mut waiting: Member[u32] = new_member()
+        let mut events: List[RoomIn[u32, u32]] = list.new()
+        result.unwrap(take_part(mut waiting, std.codec.of_u32(), std.codec.of_u32(), part,
+            mut events))
+        if list.len(events) != 1 || !waiting.full {
+            fail(clone(test.reason))
+        }
+        let name = match events[0] {
+            Full(RoomSeats) => "RoomSeats",
+            Full(RosterBytes) => "RosterBytes",
+            Full(PeerIds) => "PeerIds",
+            Full(AdmissionIds) => "AdmissionIds",
+            _ => fail(clone(test.reason)),
+        }
+        if name != test.reason {
+            fail(clone(test.reason))
+        }
+    }
+    for trace in cases.playout {
         let mut m: Member[TraceState] = new_member()
         let mut p = Some(playback(int.widen(trace.rate), int.widen(trace.minDelayUs), fn(
             s: TraceState) -> u32 {
@@ -34,7 +68,7 @@ pub fn replay_playout(take input: Bytes) {
             left: list.new(), gap: 0, lost: 0)
         list.push(mut part.joined, (1u32, store.Caller(issuer: 2u8, subject: b"a")))
         result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, 0u64))
-        part.kind = Delta(false)
+        part.kind = Delta
         list.clear(mut part.joined)
         let mut pos = 0u64
         for (now, before, after, fraction) in trace.samples {

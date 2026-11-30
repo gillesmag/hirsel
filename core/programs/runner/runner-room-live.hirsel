@@ -2,12 +2,13 @@
 // the receiver's admission checks, so filtering does not decode any payload.
 const ROOM_LIVE_PREFIX: u64 = 8u64
 
-// The fields shared by both variants occupy 57 bytes, including the u32 tag.
+// The fields shared by all variants occupy 57 bytes, including the u32 tag.
 fn room_part_fixed(kind: PartKind) -> u64 {
     57u64 + match kind {
         Complete(Some(_)) => 8u64,
         Complete(None) => 4u64,
-        Delta(_) => 1u64,
+        Delta => 0u64,
+        Waiting(_) => 4u64,
     }
 }
 
@@ -85,13 +86,11 @@ fn room_part_start(mut out: Bytes, sub: u32, kind: PartKind, incarnation: Inline
                 None => std.codec.put_u32(0u32, mut out),
             }
         },
-        Delta(full) => {
-            std.codec.put_u32(1u32, mut out)
-            list.push(mut out, if full {
-                1u8
-            } else {
-                0u8
-            })
+        Delta => std.codec.put_u32(1u32, mut out),
+        Waiting(reason) => {
+            std.codec.put_u32(2u32, mut out)
+            let codec: std.codec.Codec[RoomFullReason] = std.codec.of()
+            result.unwrap(std.codec.encode(codec, reason, mut out))
         },
     }
     for i in 0u64 .. 16u64 {
@@ -110,9 +109,9 @@ fn room_part_end(mut out: Bytes, gap: u32, lost: u32) {
     std.codec.put_u32(lost, mut out)
 }
 
-fn room_live_full(mut buffer: RoomLiveBuffer, part: RoomPartIdentity) {
+fn room_live_full(mut buffer: RoomLiveBuffer, part: RoomPartIdentity, reason: RoomFullReason) {
     room_live_append(mut buffer, part, scoped fn(mut data: Bytes) {
-        room_part_start(mut data, part.sub, Delta(true),[0u8; 16], 0u64, false)
+        room_part_start(mut data, part.sub, Waiting(reason),[0u8; 16], 0u64, false)
         for _ in 0u64 .. 4u64 {
             std.codec.put_u32(0u32, mut data)
         }

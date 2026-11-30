@@ -171,11 +171,21 @@ pub struct Caller {
     pub issuer: u8,
     pub subject: Vec<u8>,
 }
-/// Only Complete carries the recipient's seat. Delta reports whether a waiter lacks a seat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum RoomFullReason {
+    RoomSeats,
+    RosterBytes,
+    PeerIds,
+    AdmissionIds,
+}
+
+/// Complete assigns the seat. Waiting reports the resource that prevented admission.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartKind {
     Complete(Option<u32>),
-    Delta(bool),
+    Delta,
+    Waiting(RoomFullReason),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,7 +432,8 @@ macro_rules! sum {
     }};
 }
 sum!(Recovery { 0 => Recovered, 1 => Unrecovered, 2 => Participating });
-sum!(PartKind { 0 => Complete(you), 1 => Delta(full) });
+sum!(RoomFullReason { 0 => RoomSeats, 1 => RosterBytes, 2 => PeerIds, 3 => AdmissionIds });
+sum!(PartKind { 0 => Complete(you), 1 => Delta, 2 => Waiting(reason) });
 sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });

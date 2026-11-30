@@ -157,7 +157,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let owner = task.spawn(tasks, bytes allowance, take job, serve)
     let expected = if current {
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
     } else {
         b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     }
@@ -237,18 +237,18 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 @test
 fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), (bool, u64)] waits {
-    let cases =[(b"hirsel.1, hirsel.7, hirsel.2", true), (b"hirsel.7, hirsel.2", true), (
-        b"hirsel.2, hirsel.7", true), (b"", false), (b"unrelated", false), (b"hirsel.3", false), (
-        b"hirsel.1", false), (b"hirsel.5", false), (b"hirsel.6", false)]
+    let cases =[(b"hirsel.1, hirsel.8, hirsel.2", true), (b"hirsel.8, hirsel.2", true), (
+        b"hirsel.2, hirsel.8", true), (b"", false), (b"unrelated", false), (b"hirsel.3", false), (
+        b"hirsel.1", false), (b"hirsel.5", false), (b"hirsel.6", false), (b"hirsel.7", false)]
     for routed in[false, true] {
-        for i in 0u64 .. 8u64 {
+        for i in 0u64 .. 9 {
             if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
                 false) {
                 return Error((routed, i))
             }
         }
     }
-    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.7", true, true) {
+    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.8", true, true) {
         return Error((false, 8u64))
     }
     Ok(())

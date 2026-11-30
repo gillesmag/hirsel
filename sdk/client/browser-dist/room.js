@@ -110,7 +110,7 @@ export class RoomMember {
         const joined = [], set = new Set(), left = [];
         let renewed = false;
         const before = this.revision, seatBefore = this.self;
-        const full = part.kind.tag === 'Delta' && part.kind.value;
+        const fullReason = part.kind.tag === 'Waiting' ? part.kind.value : undefined;
         if (part.kind.tag === 'Complete') {
             const you = part.kind.value;
             this.self = you.tag === 'Some' ? you.value : undefined;
@@ -118,7 +118,7 @@ export class RoomMember {
             if (you.tag === 'Some')
                 this.owed = this.stored !== undefined;
         }
-        if (!full) {
+        if (!fullReason) {
             const incarnation = incarnationHex(part.incarnation);
             if (incarnation !== this.incarnation) {
                 renewed = true;
@@ -133,7 +133,7 @@ export class RoomMember {
                 this.revision = undefined;
             }
         }
-        if (renewed || full)
+        if (renewed || fullReason)
             this.tracks.clear();
         const arrivalUs = this.options && states.length
             ? (this.link.clock.monotonicUs?.() ?? Math.floor(performance.now() * 1000)) : 0;
@@ -174,7 +174,7 @@ export class RoomMember {
                 left.push(peer);
                 set.delete(peer);
             }
-        if (part.snapshot && !full) {
+        if (part.snapshot && !fullReason) {
             for (const peer of this.unconfirmed ?? []) {
                 this.peers.delete(peer);
                 left.push(peer);
@@ -186,7 +186,7 @@ export class RoomMember {
         for (const peer of left)
             if (!this.peers.has(peer))
                 this.tracks.delete(peer);
-        if (full) {
+        if (fullReason) {
             this.full = true;
             this.self = undefined;
         }
@@ -200,8 +200,8 @@ export class RoomMember {
         }
         if (part.lost > 0)
             this.handlers.onLost?.(part.lost);
-        if (full)
-            this.handlers.onFull?.();
+        if (fullReason)
+            this.handlers.onFull?.(fullReason);
         this.flush();
     }
     // A lost membership drops its roster. The latest local state can be sent again

@@ -1,5 +1,5 @@
 {
-  "contract": "RUNNER-SPEC section 3, hirsel.7",
+  "contract": "RUNNER-SPEC section 3, hirsel.8",
   "oracle": "Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.",
   "vectors": [
     {

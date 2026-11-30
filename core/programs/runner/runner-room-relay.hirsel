@@ -196,10 +196,6 @@ fn make_room_roster(mut relay: RoomRelay, take key: RoomKey, peers: u64) -> Opti
 }
 
 fn first_room_vacancy(room_index: RoomRoster) -> Option[u64] {
-    if (room_index.count != 0u64 || room_index.watching != 0u64) && room_index.next_peer >=
-        4294967295u64 {
-        return None
-    }
     for i in 0u64 .. list.len(room_index.peers) {
         if let None = room_index.peers[i] {
             return Some(i)
@@ -561,6 +557,29 @@ fn room_relay_message(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSes
     }
 }
 
+fn room_wait_reason(relay: RoomRelay, seat: RoomSeat, roster: Option[u64]) -> Option[
+    RoomFullReason] {
+    if relay.next_admission == 18446744073709551615u64 {
+        return Some(AdmissionIds)
+    }
+    if let Some(index) = roster {
+        if room_joined(seat.member.grant.grant) {
+            let occupied = view relay.rooms[index]
+            if (occupied.count != 0u64 || occupied.watching != 0u64) && occupied.next_peer >=
+                4294967295u64 {
+                return Some(PeerIds)
+            }
+            if occupied.count == list.len(occupied.peers) {
+                return Some(RoomSeats)
+            }
+        }
+    } else if room_roster_bytes(list.len(seat.key.arg), list.len(seat.member.told)) >
+        relay.room_bytes - relay.used_room_bytes {
+        return Some(RosterBytes)
+    }
+    None
+}
+
 fn room_ready_waiter(relay: RoomRelay) -> Option[(RoomSession, u8)] {
     let mut oldest = 18446744073709551615u64
     let mut chosen: Option[(RoomSession, u8)] = None
@@ -574,13 +593,7 @@ fn room_ready_waiter(relay: RoomRelay) -> Option[(RoomSession, u8)] {
                 seat.member.grant.grant) {
                 continue
             }
-            let ready = match find_room(relay.rooms, seat.key) {
-                Some(room_index) => !room_joined(seat.member.grant.grant) || !none(
-                    first_room_vacancy(relay.rooms[room_index])),
-                None => room_roster_bytes(list.len(seat.key.arg), list.len(seat.member.told)) <=
-                    relay.room_bytes - relay.used_room_bytes,
-            }
-            if ready {
+            if none(room_wait_reason(relay, seat, find_room(relay.rooms, seat.key))) {
                 oldest = seat.wait_order;
                 chosen = Some((id, index))
             }

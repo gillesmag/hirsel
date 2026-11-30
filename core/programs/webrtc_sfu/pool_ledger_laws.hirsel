@@ -78,7 +78,7 @@ fn ledger_run(net: Net, clock: Clock) waits {
     }
     // Peers 2 and 3 offer in one turn: their builds are homed together, and only one
     // unit has a session's bytes left.
-    signal.enter(mut t.p, a, Part(inc_of(1), 6, Delta(false), false))
+    signal.enter(mut t.p, a, Part(inc_of(1), 6, Delta, false))
     signal.enter(mut t.p, a, Joined(2, anon_caller()))
     signal.enter(mut t.p, a, Joined(3, anon_caller()))
     signal.enter(mut t.p, a, PartEnd)

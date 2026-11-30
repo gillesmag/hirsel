@@ -19,7 +19,7 @@ KEY = b'dGhlIHNhbXBsZSBub25jZQ=='
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 REQUEST = (b'GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n'
            b'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
-           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n')
+           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n')
 EMPTY_RESET = struct.pack('<IQII', 8, 0, 0, 0)
 EMPTY_HELLO = struct.pack('<IIIIQI', 0, 0, 0, 0, 0, 0)
 
@@ -77,10 +77,10 @@ def upgrade_response(request):
     key = next(line.split(b':', 1)[1].strip() for line in request.split(b'\r\n')
                if line.lower().startswith(b'sec-websocket-key:'))
     assert len(base64.b64decode(key, validate=True)) == 16
-    assert b'Sec-WebSocket-Protocol: hirsel.7' in request
+    assert b'Sec-WebSocket-Protocol: hirsel.8' in request
     accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
     return (b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-            b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n')
+            b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n')
 
 
 def upgrade(port, tail=b''):

@@ -58,7 +58,7 @@ impl RoomState {
         let mut renewed = false;
         let mut pre_left: Vec<u64> = Vec::new();
 
-        let full = matches!(part.kind, PartKind::Delta(true));
+        let full = matches!(part.kind, PartKind::Waiting(_));
         if let PartKind::Complete(you) = part.kind {
             self.self_peer = you.map(u64::from);
             if you.is_some() {
@@ -222,8 +222,8 @@ impl RoomState {
         if part.lost > 0 {
             events.push(RoomEvent::Lost(u64::from(part.lost)));
         }
-        if full {
-            events.push(RoomEvent::Full);
+        if let PartKind::Waiting(reason) = part.kind {
+            events.push(RoomEvent::Full(reason));
         }
         events
     }
@@ -240,7 +240,7 @@ mod tests {
         // First Full Part (zero incarnation): must emit Full ONLY, no Peers event.
         let full_part = Part {
             sub: 1,
-            kind: PartKind::Delta(true),
+            kind: PartKind::Waiting(super::super::codec::RoomFullReason::RoomSeats),
             incarnation: (0, 0),
             revision: 0,
             snapshot: false,
@@ -251,7 +251,12 @@ mod tests {
             gap: 0,
             lost: 0,
         };
-        assert_eq!(room.apply_part(&full_part), vec![RoomEvent::Full]);
+        assert_eq!(
+            room.apply_part(&full_part),
+            vec![RoomEvent::Full(
+                super::super::codec::RoomFullReason::RoomSeats
+            )]
+        );
         assert_eq!(room.incarnation, None);
 
         // Mixed Part with joined, states, msgs, left, snapshot, gap, lost:

@@ -8,9 +8,9 @@ random client nonces and a fresh four-byte mask for each encoded client frame.
 
 `accept_head` checks a parsed opening head and returns the key span. A route
 can pass a required subprotocol. `server` parses a bounded upgrade and returns
-the response and consumed byte offset. It selects `hirsel.7` wherever it appears in the offer. A missing
-header or an offer without `hirsel.7` gives HTTP 400. `client` checks the 101 challenge and
-requires the selected `hirsel.7` protocol. A 4xx or 5xx answer fails with the
+the response and consumed byte offset. It selects `hirsel.8` wherever it appears in the offer. A missing
+header or an offer without `hirsel.8` gives HTTP 400. `client` checks the 101 challenge and
+requires the selected `hirsel.8` protocol. A 4xx or 5xx answer fails with the
 server's status, so a full place's refusal reads as 503; any other answer that
 is not a valid 101 fails with 400. Preserve `input[end..]` as the
 initial frame input. `request` constructs the fixed

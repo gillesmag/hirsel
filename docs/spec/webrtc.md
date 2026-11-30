@@ -993,7 +993,7 @@ pub fn rights[M](a: Adapter[M], number: u32) -> Option[PeerRights]
 
 ```hirsel signatures runner/room_client
 pub type Incarnation: key + send = Incarnation(Inline[u8, 16])
-pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32, store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(u32) | Full | Lost
+pub type RoomIn[S, M]: send = Part(Incarnation, u64, runner.PartKind, bool) | PartEnd | Joined(u32, store.Caller) | State(u32, Option[S]) | Left(u32) | Message(u32, bool, M) | Gap(u32) | Dropped(u32) | Full(runner.RoomFullReason) | Lost
 pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 ```
 

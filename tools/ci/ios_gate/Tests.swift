@@ -134,7 +134,7 @@ final class RuntimeTests: XCTestCase {
             let fullRoom = try c.api.room.main.room(HirselUnit())
             var fullEvents = fullRoom.events.makeAsyncIterator()
             let first = try await nextLiveEvent(&fullEvents)
-            XCTAssertEqual(first, .full)
+            XCTAssertEqual(first, .full(.roomSeats))
             try await c.close()
 
             try roomB.set(513)

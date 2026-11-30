@@ -440,7 +440,7 @@ A generated binding (Swift in EMB-5, any later language the same way) is a codec
 of typed stubs over these calls, with no protocol logic of its own.
 
 Embedded sessions use the [Runner frame types](../../core/programs/runner/runner-wire-protocol.hirsel)
-for `hirsel.7`. The embedded client spends the session's call and byte grants and
+for `hirsel.8`. The embedded client spends the session's call and byte grants and
 queues later work in submission order. A recovered call holds its stream position
 until its reply settles. An unrecovered call uses a session-local item and sends
 once. Each call keeps its own `deadline_ms` and host observer, which `abandon`
@@ -749,7 +749,7 @@ type RoomEvent: codec =
   | Message(MessageIn)          // sdk.md onMessage
   | Gap(u64)                    // sdk.md onGap: messages to this client the server dropped
   | Lost(u64)                   // sdk.md onLost: messages from this client that were dropped
-  | Full                        // sdk.md onFull
+  | Full(RoomFullReason)        // sdk.md onFull
   | Ended(SubEnd)               // the room's final event; its id is free after it
 type PeersChange: codec {
   incarnation: Option[Bytes],   // None before any non-full Part; Some(16 bytes) once established
@@ -792,7 +792,7 @@ Some semantics are pinned beyond the types:
     `renewed` (with prior-incarnation removals in `left`), `me`, `joined` or `states`
     changed; then emits each `Message` in Part order; then emits a post-message `Peers`
     event if `part.left`, snapshot-unconfirmed removals or `revision` changed.
-  - `Gap(n)` (when `gap > 0`), `Lost(n)` (when `lost > 0`) and `Full` (when `part.full`)
+  - `Gap(n)` (when `gap > 0`), `Lost(n)` (when `lost > 0`) and `Full(reason)` (for `Waiting(reason)`)
     follow in that order.
   - `Admission` and `Peers` events have no order between them, as `Live` and `Batch`
     frames have none.

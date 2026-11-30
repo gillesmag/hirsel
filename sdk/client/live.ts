@@ -18,7 +18,7 @@ import {subscribeHttp} from './http-subscribe.js';
 import type {DecodePayload} from './event.js';
 import {PublicationDriver, intentBytes} from './publication-driver.js';
 export type {DecodePayload, EventGap, Occurrence} from './event.js';
-export type {LiveRoom, PeerId, RoomCodec, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec} from './room.js';
+export type {LiveRoom, PeerId, RoomCodec, RoomFullReason, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec} from './room.js';
 export type {Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
 import {canReconnect, credential, current, laneOwed, ownsHttp, stableMs, type Event, type Phase} from './state.js';
 import {Frame as protocolFrame, initialState, pendingIntents, step, type KernelEvent, type KernelState, type SessionAction} from './kernel.js';

@@ -183,8 +183,13 @@ when the Part changed this membership's peer id; `onSeat(self, previous)`
 after every change to `self`, including admission and reseating, with `self`
 undefined when the seat clears; `onMessage(from, message, direct)`; `onGap(n)` for
 messages to this client the server dropped; `onLost(n)` for ephemeral messages
-from this client that were dropped, never for seat loss; `onFull()` when the
-grant holds but the room has no place yet; and `onEnd` as for a subscription,
+from this client that were dropped, never for seat loss; `onFull(reason)` once per wait while the grant holds.
+The reason’s tag is `RoomSeats` when the registered peer slots are occupied,
+`RosterBytes` when the relay cannot fund a new roster, `PeerIds` when the
+current incarnation has exhausted peer IDs, or `AdmissionIds` when the relay
+has exhausted admission IDs. Hirsel delivers `room_client.Full(reason)`.
+Remote Swift receives `PartKind.waiting(reason)` and embedded Swift receives
+`RoomEvent.full(reason)`. The client calls `onEnd` as for a subscription,
 once after the server's `Ended`. The SDK applies each Part's `joined`, then
 `states`, then `msgs`, then `left`, so a message's sender is in `peers()` when
 `onMessage` runs. For a Part that reports a gap, `onGap` runs before any
@@ -326,14 +331,14 @@ The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
 `@hirsel/client/frame` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
-and BadKind number tables, and `subprotocol = "hirsel.7"`. Frame is a protocol
+and BadKind number tables, and `subprotocol = "hirsel.8"`. Frame is a protocol
 type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
 change. The client checks the negotiated subprotocol. The server answers HTTP
-400 if the offer omits `hirsel.7`. The SDK reports Close 1009 as `ReplyTooLarge`.
+400 if the offer omits `hirsel.8`. The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -611,7 +616,7 @@ VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero, and reads Batch and Reset frames until the
 matching Done arrives. The Place applies its normal credential binding.
-The upgrade offers `hirsel.7`
+The upgrade offers `hirsel.8`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
 connection and supplies the Call's `deadline_ms`. A session that

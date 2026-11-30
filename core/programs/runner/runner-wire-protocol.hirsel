@@ -66,7 +66,9 @@ pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, t
     Call(take items, list.new())
 }
 
-pub type PartKind: codec + key + send = Complete(Option[u32]) | Delta(bool)
+pub type RoomFullReason: codec + key + send = RoomSeats | RosterBytes | PeerIds | AdmissionIds
+
+pub type PartKind: codec + key + send = Complete(Option[u32]) | Delta | Waiting(RoomFullReason)
 
 pub type Part: codec + send {
     sub: u32,

@@ -3,7 +3,7 @@ fn challenge() -> Bytes {
 }
 
 fn request_bytes() -> Bytes {
-    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n"
+    b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
 }
 
 fn response_bytes() -> Bytes {
@@ -11,7 +11,7 @@ fn response_bytes() -> Bytes {
 }
 
 fn selected_response_bytes() -> Bytes {
-    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n"
+    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
 }
 
 fn status(b: Bytes) -> u16 {
@@ -86,15 +86,15 @@ fn upgrade_checks() -> bool {
 // expect: run protocol_and_ambiguity() = true
 fn protocol_and_ambiguity() -> bool {
     for refused in["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
-        "Sec-WebSocket-Protocol: hirsel.7\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-        "Sec-WebSocket-Protocol: hirsel.7\r\nContent-Length: 3\r\n"] {
+        "Sec-WebSocket-Protocol: hirsel.8\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        "Sec-WebSocket-Protocol: hirsel.8\r\nContent-Length: 3\r\n"] {
         if status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
             "dGhlIHNhbXBsZSBub25jZQ==", refused)) != 400 {
             return false
         }
     }
     status(request_with("GET", "/hirsel", "UpGrAdE", "WeBsOcKeT", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "Sec-WebSocket-Protocol: other, hirsel.7\r\n")) == 101
+        "Sec-WebSocket-Protocol: other, hirsel.8\r\n")) == 101
 }
 
 // Mutant: drop_tail. The masked binary frame is hand-derived with zero mask.
@@ -142,7 +142,7 @@ fn client_negotiation_tail() -> bool {
     let mut protocol_response: Bytes = list.new()
     let response = response_bytes()
     list.append(mut protocol_response, list.slice(response, 0, list.len(response) - 2))
-    list.append(mut protocol_response, b"Sec-WebSocket-Protocol: hirsel.7\r\n\r\n")
+    list.append(mut protocol_response, b"Sec-WebSocket-Protocol: hirsel.8\r\n\r\n")
     let offered = match websocket.client(protocol_response, challenge(), true) {
         Ready(_, selected) => selected,
         _ => false
@@ -414,7 +414,7 @@ fn socket_origin_admission(tasks: Tasks) -> bool waits {
         let mut s = take served
         let child = task.spawn(tasks, bytes 65536, (n, c, required), served_origin)
         let base =
-            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.7\r\n"
+            b"GET /hirsel HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.8\r\n"
         let mut head: Bytes = list.with_capacity(256)
         list.append(mut head, base)
         list.append(mut head, string.as_bytes(header))
@@ -589,7 +589,7 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
 
 fn world_route(req: http.Request, scratch: Region, mut out: http.Responder, _state: ()) -> Result[
     http.Outcome, http.HandlerError] {
-    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.7"), 4096, Context(7u64))
+    http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.8"), 4096, Context(7u64))
 }
 
 fn world_context(key: u64, connection: Option[Sender[Sender[Bytes]]]) -> Option[upgrade.Session[

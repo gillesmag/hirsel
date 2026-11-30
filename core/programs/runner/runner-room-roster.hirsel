@@ -29,7 +29,7 @@ fn room_member(sub: u32, take caller: Caller, grant: RoomGrant, room_slot: u8,
     list.fill(mut changed, peers, 0u8)
     RoomMember(sub, caller: take caller, grant, peer: 0u32, admission: 0u64, room_slot,
         state: take state_bytes, state_present: false, told: take told, changed: take changed,
-        cursor: 0u64, state_turn: false, next_part: Delta(false), gap: 0u32, lost: 0u32)
+        cursor: 0u64, state_turn: false, next_part: Delta, gap: 0u32, lost: 0u32)
 }
 
 fn room_install_member(mut member: RoomMember, peer: u32, admission: u64) {

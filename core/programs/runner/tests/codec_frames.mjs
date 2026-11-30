@@ -11,7 +11,7 @@ const wantHex = '02000000 8c00000000000000 5a000000';
 const creditHex = '0400000000000000 c800000000000000 03000000 7800000000000000';
 
 export async function vectors(c,frame,entries,http) {
-  assert.equal(frame.subprotocol,'hirsel.7');
+  assert.equal(frame.subprotocol,'hirsel.8');
   assert.deepEqual(frame.Raised,{Overflow:1,Bounds:2,Division:3,Unwrap:4,Fail:5,Cancelled:6,Capacity:7,OutOfTime:8,Stack:10});
   assert.deepEqual(frame.BadKind,{Truncated:0,Invalid:1,Utf8:2,Duplicate:3,Trailing:4,Schema:5,Value:6});
   assert.deepEqual(entries.identity,{digest:bytes('0102'),target:'t',n_place:16777216n});

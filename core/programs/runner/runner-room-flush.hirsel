@@ -248,18 +248,21 @@ fn room_flush_part(relay: RoomRelay, seat: RoomSeat, room_index: Option[u64], mu
         if seat.full_sent {
             return NoPart
         }
-        if room_live_available(live) < room_part_fixed(Delta(true)) {
+        let Some(reason) = room_wait_reason(relay, seat, room_index) else {
+            return NoPart
+        }
+        if room_live_available(live) < room_part_fixed(Waiting(reason)) {
             return BufferFull(0u32)
         }
-        room_live_full(mut live, identity)
+        room_live_full(mut live, identity, reason)
         return FullPart
     }
     let roster = view relay.rooms[option.unwrap(room_index)]
     let peers = view roster.peers
     let mut gap = member.gap
     let head = room_head_message(relay, peers, member, mut ring, mut gap)
-    if member.next_part == Delta(false) && member.lost == 0u32 && gap == 0u32 && room_no_head(
-        head) && !list.contains(member.changed, ROOM_STATE_PENDING) {
+    if member.next_part == Delta && member.lost == 0u32 && gap == 0u32 && room_no_head(head) &&
+        !list.contains(member.changed, ROOM_STATE_PENDING) {
         return NoPart
     }
     let message: Option[RingMessage] = if member.state_turn {
@@ -313,7 +316,7 @@ fn apply_room_part(mut seat: RoomSeat, part: RoomFlushResult, selected: List[Opt
             seat.full_sent = true
         },
         DataPart(plan) => {
-            seat.member.next_part = Delta(false)
+            seat.member.next_part = Delta
             seat.member.lost = 0u32
             seat.member.gap = 0u32
             seat.member.cursor = plan.next

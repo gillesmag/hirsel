@@ -66,6 +66,30 @@ async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delt
   }
 }
 
+async function roomFull({setup,ready,want,bytes,settle}) {
+  const cases=JSON.parse(await readFile(new URL('./client-room-full.json',import.meta.url),'utf8'));
+  const roomWant={...want,recovery:{tag:'None'}};
+  const value={decode:raw=>raw,encode:raw=>raw};
+  for (const {reason,kind} of cases) {
+    const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
+    await ready(h);
+    const seen=[];
+    const room=h.client.room(roomWant,bytes(),{onFull:r=>seen.push(r)}, {value:raw=>raw},
+      {state:value,message:value,peers:2,stateMax:1,messageMax:1});
+    await settle();
+    const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
+    // Live tag, count and subscription precede PartKind. The waiting Part has a zero head and body.
+    const wire=new Uint8Array(12+8+49);
+    const words=new DataView(wire.buffer);
+    words.setUint32(0,11,true); words.setUint32(4,1,true); words.setUint32(8,sub,true);
+    wire.set(unhex(kind),12);
+    h.server.sockets.at(-1).onmessage({data:wire});
+    await settle();
+    assert.deepEqual(seen,[{tag:reason}],reason);
+    assert.equal(room.full,true,reason);
+  }
+}
+
 async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
   const cases=JSON.parse(await readFile(new URL('./client-room-playout.json',import.meta.url),'utf8'));
   const roomWant={...want,recovery:{tag:'None'}};
@@ -82,7 +106,7 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
     const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
     const emit=async part=>{
       h.server.emit(h.server.sockets.at(-1),{tag:'Live',value:[{sub,incarnation:[1n,0n],revision:1n,
-        kind:{tag:'Delta',value:false},snapshot:true,joined:[],states:[],msgs:[],left:[],gap:0,lost:0,...part}]});
+        kind:{tag:'Delta'},snapshot:true,joined:[],states:[],msgs:[],left:[],gap:0,lost:0,...part}]});
       await settle();
     };
     await emit({kind:{tag:'Complete',value:{tag:'Some',value:1}},joined:[[1,caller]]});
@@ -266,7 +290,7 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
       await down(p,run,observed);
     }
   }
-  const out={corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
+  const out={corpus_room_full:()=>roomFull({setup,ready,want,bytes,settle}),corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
   out.corpus_close_loss_before_welcome=async()=>{
     const cases=JSON.parse(await readFile(new URL('./client-close-loss.json',import.meta.url),'utf8'));
     for (const {name,transportCode,peerCode} of cases) {
@@ -333,14 +357,14 @@ export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,byt
   };
   out.corpus_unknown_room_part=async()=>{
     const p=await peer(true);
-    const part={sub:0, kind:{tag:'Delta',value:true}, incarnation:[0n,0n], revision:0n,
+    const part={sub:0, kind:{tag:'Waiting',value:{tag:'RoomSeats'}}, incarnation:[0n,0n], revision:0n,
       snapshot:false, joined:[], states:[], msgs:[], left:[], gap:0, lost:0};
     const frame={tag:'Live',value:[part]}, raw=codec.encode(frame);
     assert.deepEqual(codec.decode(raw),frame);
     // Live tag, part count and subscription ID precede the u32 variant tag.
     const words=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
-    assert.equal(words.getUint32(12,true),1);
-    words.setUint32(12,2,true);
+    assert.equal(words.getUint32(12,true),2);
+    words.setUint32(12,3,true);
     assert.throws(()=>codec.decode(raw));
     p.socket().onmessage({data:raw});
     await settle();

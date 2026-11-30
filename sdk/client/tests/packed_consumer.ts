@@ -354,7 +354,7 @@ const roomSocket = (): Socket => {
   return socket;
 };
 const live = (part: Partial<Part> & {sub: number}): Frame => ({tag: 'Live', value: [{
-  kind: {tag: 'Delta', value: false}, incarnation: [1n, 2n], revision: 1n, snapshot: true,
+  kind: {tag: 'Delta'}, incarnation: [1n, 2n], revision: 1n, snapshot: true,
   joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0, ...part,
 }]});
 const deliver = async (frame: Frame) => {

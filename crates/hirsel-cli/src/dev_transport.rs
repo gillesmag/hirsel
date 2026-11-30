@@ -13,7 +13,7 @@ use std::{
 
 use super::{Error, STOP};
 
-const PROTOCOL: &str = "hirsel.7";
+const PROTOCOL: &str = "hirsel.8";
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
 struct Reader {
@@ -257,7 +257,7 @@ impl Socket {
                     .any(|part| part.trim().eq_ignore_ascii_case("upgrade"))
             })
         {
-            return Err("expected a hirsel.7 WebSocket upgrade".into());
+            return Err("expected a hirsel.8 WebSocket upgrade".into());
         }
         let key = header(&request, "Sec-WebSocket-Key").ok_or("missing WebSocket key")?;
         write!(
@@ -280,7 +280,7 @@ impl Socket {
             || header(&response, "Sec-WebSocket-Accept") != Some(accept_key(&key).as_str())
             || header(&response, "Sec-WebSocket-Protocol") != Some(PROTOCOL)
         {
-            return Err("the place refused the hirsel.7 WebSocket upgrade".into());
+            return Err("the place refused the hirsel.8 WebSocket upgrade".into());
         }
         Self::new(reader, true)
     }

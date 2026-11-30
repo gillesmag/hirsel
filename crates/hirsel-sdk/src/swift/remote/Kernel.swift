@@ -611,13 +611,13 @@ public struct ClientState: Sendable {
         case let .complete(seat):
             roster = Roster(hi: part.incarnation.item0, lo: part.incarnation.item1,
                             revision: part.revision, seat: seat, members: [])
-        case .delta(true):
+        case .waiting:
             guard part.incarnation.item0 == 0, part.incarnation.item1 == 0,
                   part.revision == 0, !part.snapshot, part.joined.isEmpty,
                   part.states.isEmpty, part.msgs.isEmpty, part.left.isEmpty
             else { throw HirselCodecError.invalidTag }
             roster = nil
-        case .delta(false):
+        case .delta:
             guard let current = sub.roster, current.hi == part.incarnation.item0,
                   current.lo == part.incarnation.item1, part.revision >= current.revision
             else { throw HirselCodecError.invalidTag }

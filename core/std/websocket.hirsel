@@ -5,7 +5,7 @@ pub type Role: key + send = Server | Client
 
 pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Refused(u16)
 
-// Ready carries the consumed head offset and whether hirsel.7 was selected.
+// Ready carries the consumed head offset and whether hirsel.8 was selected.
 pub type Checked = Pending | Ready(u64, bool) | Failed(u16)
 
 fn part(b: Bytes, s: http1.Span) -> View[Bytes] in b {
@@ -170,7 +170,7 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if part(b, h.target) != b"/hirsel" {
         return Refused(404)
     }
-    if let Error(code) = require_protocol(b, h, "hirsel.7") {
+    if let Error(code) = require_protocol(b, h, "hirsel.8") {
         return Refused(code)
     }
     if let Error(code) = route_checks(b, h) {
@@ -181,13 +181,13 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     list.append(mut out, string.as_bytes(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
     list.append(mut out, challenge)
-    list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.7\r\n\r\n")
+    list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n")
     Upgraded(h.end, take out)
 }
 
 /// Validates the client's bounded 101 response against its sent key; a 4xx or 5xx
 /// refusal is Failed with the server's status. The
-/// only supported offer is hirsel.7; no extensions are offered. Ready also
+/// only supported offer is hirsel.8; no extensions are offered. Ready also
 /// reports selection, so the caller decides whether a protocol is required. O(head).
 /// Ex: `websocket.client(input, key, true)`.
 pub fn client(b: Bytes, key: Bytes, offered_protocol: bool) -> Checked {
@@ -220,7 +220,7 @@ pub fn client(b: Bytes, key: Bytes, offered_protocol: bool) -> Checked {
     let selected = match field(b, h, "sec-websocket-protocol") {
         Ok(None) => false,
         Ok(Some(p)) => {
-            if !offered_protocol || part(b, p) != string.as_bytes("hirsel.7") {
+            if !offered_protocol || part(b, p) != string.as_bytes("hirsel.8") {
                 return Failed(400)
             }
             true
@@ -250,7 +250,7 @@ pub fn request(host: Bytes, nonce: Bytes, offer_protocol: bool) -> Result[Bytes,
     base64.encode(nonce, mut out)
     list.append(mut out, string.as_bytes("\r\n"))
     if offer_protocol {
-        list.append(mut out, string.as_bytes("Sec-WebSocket-Protocol: hirsel.7\r\n"))
+        list.append(mut out, string.as_bytes("Sec-WebSocket-Protocol: hirsel.8\r\n"))
     }
     list.append(mut out, string.as_bytes("\r\n"))
     if list.len(out) > http1.HEAD_MAX {

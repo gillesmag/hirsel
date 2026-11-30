@@ -354,7 +354,7 @@ func roomPlayout(_ cases: [PlayoutCase]) throws {
         _ = try peer.input(.received(peer.attempt, initial.live(wire)))
         _ = try peer.page()
         func delta(_ tick: UInt8?, left: [UInt32]) -> Frame {
-            .live([Part(sub: wire, kind: .delta(false), incarnation: .init(item0: 1, item1: 0),
+            .live([Part(sub: wire, kind: .delta, incarnation: .init(item0: 1, item1: 0),
                         revision: 1, snapshot: true, joined: [], states: tick.map { [.init(item0: 1, item1: Data([$0, 255 - $0]))] } ?? [], msgs: [], left: left, gap: 0, lost: 0)])
         }
         try test.replay(arrive: { tick, us in
@@ -366,6 +366,28 @@ func roomPlayout(_ cases: [PlayoutCase]) throws {
             _ = try peer.input(.received(peer.attempt, delta(nil, left: [1])))
             _ = try peer.page()
         })
+    }
+}
+
+struct RoomFullCase: Decodable {
+    let kind: String
+    let reason: String
+}
+
+func roomFull(_ cases: [RoomFullCase]) throws {
+    let (want, place) = roomPlace()
+    for test in cases {
+        var peer = Peer(place: place)
+        try peer.open()
+        _ = try peer.input(.host(.subscribe(90, want, Data())))
+        guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        let part = Part(sub: wire, kind: try PartKindCodec.decode(Data(hex: test.kind)), incarnation: .init(item0: 0, item1: 0),
+                        revision: 0, snapshot: false, joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0)
+        _ = try peer.input(.received(peer.attempt, .live([part])))
+        guard case let .room(parts) = try peer.page(), parts.count == 1,
+              case let .waiting(reason) = parts[0].kind,
+              String(describing: reason) == test.reason.prefix(1).lowercased() + test.reason.dropFirst()
+        else { throw LawFailure(test.reason) }
     }
 }
 
@@ -579,6 +601,9 @@ struct ClientCorpus {
         let grantPath = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-room-grants.json")
         try roomGrantTransitions(JSONDecoder().decode([RoomGrantCase].self, from: Data(contentsOf: grantPath)))
         print("PASS room_grant_transitions")
+        let full = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-full.json")
+        try roomFull(JSONDecoder().decode([RoomFullCase].self, from: Data(contentsOf: full)))
+        print("PASS room_full")
         let playout = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-playout.json")
         try roomPlayout(JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: playout)))
         print("PASS room_playout")

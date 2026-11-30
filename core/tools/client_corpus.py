@@ -12,7 +12,7 @@ from store_tests import ROOT, inputs, place_fixture
 
 
 PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
-    room_client.replay_playout(result.unwrap(std.io.read_all(input)))
+    room_client.replay_room(result.unwrap(std.io.read_all(input)))
     match stdout.write(out, CORPUS_OUTPUT) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),
@@ -55,9 +55,12 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         if runtime:
             command.extend(['--runtime', runtime])
         subprocess.run(command, cwd=work, check=True, stdout=subprocess.DEVNULL)
-        corpus = subprocess.check_output([executable], cwd=work, input=(tests / 'client-room-playout.json').read_bytes())
+        corpus = subprocess.check_output([executable], cwd=work, input=json.dumps({
+            'playout': json.loads((tests / 'client-room-playout.json').read_bytes()),
+            'full': json.loads((tests / 'client-room-full.json').read_bytes()),
+        }).encode())
         if playout_only:
-            print('PASS native room_playout')
+            print('PASS native room_playout and room_full')
             return corpus, None
         if node:
             # Generate once from the compiler and verify the source package uses the same bytes.

@@ -1,5 +1,5 @@
 //! EMB-4 callback payload wire codecs (`Change`, `SubEnd`, `RoomEvent`, `SessionEnd`).
-use super::codec::{DecodeErr, Reader, Writer};
+use super::codec::{DecodeErr, Reader, RoomFullReason, Writer};
 // ---------------------------------------------------------------------------
 // EMB-4 callback payload types (docs/spec/embed.md lines 817-865)
 // ---------------------------------------------------------------------------
@@ -140,7 +140,7 @@ pub enum RoomEvent {
     Message(MessageIn),
     Gap(u64),
     Lost(u64),
-    Full,
+    Full(RoomFullReason),
     Ended(SubEnd),
 }
 
@@ -182,7 +182,10 @@ impl RoomEvent {
                 w.put_u32(4);
                 w.put_u64(*n);
             }
-            Self::Full => w.put_u32(5),
+            Self::Full(reason) => {
+                w.put_u32(5);
+                w.put_u32(*reason as u32);
+            }
             Self::Ended(e) => {
                 w.put_u32(6);
                 e.encode(w);
@@ -226,7 +229,7 @@ impl RoomEvent {
             })),
             3 => Ok(Self::Gap(r.take_u64()?)),
             4 => Ok(Self::Lost(r.take_u64()?)),
-            5 => Ok(Self::Full),
+            5 => Ok(Self::Full(RoomFullReason::decode(r)?)),
             6 => Ok(Self::Ended(SubEnd::decode(r)?)),
             _ => Err(DecodeErr("invalid RoomEvent tag")),
         }

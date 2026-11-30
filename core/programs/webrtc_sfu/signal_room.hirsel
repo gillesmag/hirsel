@@ -76,12 +76,13 @@ pub fn room_in[M: codec](mut a: Adapter[M], take input: runner.room_client.RoomI
         Lost => lose(mut a),
         Gap(_) => lose(mut a),
         Dropped(_) => (),
-        Full => (),
+        Full(_) => (),
         State(_, _) => (),
         Part(inc, revision, kind, snapshot) => {
             let starts_image = match kind {
                 Complete(_) => true,
-                Delta(_) => false
+                Delta => false,
+                Waiting(_) => false
             }
             // Peer numbers belong to an incarnation.
             if a.incarnation != None && a.incarnation != Some(inc) {

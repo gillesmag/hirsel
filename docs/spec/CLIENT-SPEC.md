@@ -1,6 +1,6 @@
 # Hirsel client kernel
 
-The client kernel is the part of a Hirsel client that turns Runner's `hirsel.7` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
+The client kernel is the part of a Hirsel client that turns Runner's `hirsel.8` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
 
 Generated Place code depends on exactly one version of the kernel source in each language. This holds when two bindings share an app and when the app vendors the package byte for byte. A Place binding supplies entry identities, fingerprints, domain codecs and slot order from Describe. Domain types and ordinary HTTP functions work without a session. A remote consumer needs no Rust, Wasm or FFI artifact. Only an embedded Place requires a linked native runtime.
 
@@ -79,7 +79,7 @@ Recovery resends with the original authorized identity, position and arguments. 
 
 ## 5. Room
 
-Room delivers `Live` frame parts in receive order. The step validates a frame's parts together and applies membership, state, messages and departures in Runner order. A `Complete` part starts a roster image and carries the assigned peer ID for a Join. A `Delta` part continues the roster or reports a full room to a waiter. The admission query follows the Batch rules. The roster has its own incarnation and membership revision, and a membership is identified by incarnation and peer ID. A new incarnation replaces the old roster. Snapshot parts establish the complete membership at their revision. A Reset, a transport loss and a revoked admission each clear the old membership.
+Room delivers `Live` frame parts in receive order. The step validates a frame's parts together and applies membership, state, messages and departures in Runner order. A `Complete` part starts a roster image and carries the assigned peer ID for a Join. A `Delta` part continues the roster. A `Waiting(reason)` part tells a waiter which resource prevented admission. The admission query follows the Batch rules. The roster has its own incarnation and membership revision, and a membership is identified by incarnation and peer ID. A new incarnation replaces the old roster. Snapshot parts establish the complete membership at their revision. A Reset, a transport loss and a revoked admission each clear the old membership.
 
 The step may coalesce state to the latest value, because only the latest matters. Messages are ephemeral, so the step reports inbound message gaps and lost outbound messages separately from the loss of a seat or of the roster. Room loss never repairs exact Store events. A Room revision has no Store version and no commit ordering.
 
