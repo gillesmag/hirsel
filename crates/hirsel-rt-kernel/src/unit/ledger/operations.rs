@@ -17,6 +17,7 @@ impl UnitCtx {
             released_own: false,
             helpers: Vec::new(),
             helper: None,
+            #[cfg(feature = "unit-check")]
             cell: None,
             settled: Vec::new(),
             retained: None,
@@ -214,9 +215,9 @@ impl UnitCtx {
         let mut h = UnitCtx::blank(label);
         h.helper = Some(HelperInfo {
             k,
+            #[cfg(feature = "unit-check")]
             cell_res: None,
             owner: self.port.clone(),
-            ret: HelperResult::Ledger(None),
         });
         h
     }
@@ -228,13 +229,20 @@ impl UnitCtx {
     /// the pointer returned may be read only by a caller that knows the end
     /// has not been taken (the single-threaded ledger law).
     pub fn end_helper(
-        mut self: Box<Self>,
+        #[allow(unused_mut)] mut self,
         ret: Option<Value>,
-        with_cell: bool,
+        #[allow(unused)] with_cell: bool,
     ) -> NonNull<UnitCtx> {
         assert!(self.helper.is_some(), "only a helper ends this way");
+        #[cfg(feature = "unit-check")]
+        let ret = self.settle_cell(ret, with_cell);
+        self.publish_end(HelperResult::Ledger(ret))
+    }
+
+    #[cfg(feature = "unit-check")]
+    fn settle_cell(&mut self, ret: Option<Value>, with_cell: bool) -> Option<Value> {
         let cell = self.cell.take();
-        let ret = match cell {
+        match cell {
             Some(cell) if with_cell => Some(match ret {
                 Some(mut v) => {
                     v.push_charge(cell);
@@ -247,36 +255,38 @@ impl UnitCtx {
                 ret
             }
             None => ret,
-        };
-        let info = self.helper.as_mut().unwrap();
-        info.ret = HelperResult::Ledger(ret);
-        self.publish_end()
+        }
     }
 
     /// Publish a completed language result and its ledger forwarding state
     /// together. A discarded arrival drops both without touching its parent.
     /// # Safety
     /// The parent pins the join designated at spawn until this result is taken.
-    pub unsafe fn end_join(mut self, result: Box<dyn JoinResult>) -> NonNull<UnitCtx> {
-        self.helper.as_mut().unwrap().ret = HelperResult::Join(result);
-        Box::new(self).publish_end()
+    pub unsafe fn end_join(self, result: Box<dyn JoinResult>) -> NonNull<UnitCtx> {
+        self.publish_end(HelperResult::Join(result))
     }
 
-    fn publish_end(self: Box<Self>) -> NonNull<UnitCtx> {
+    fn publish_end(self, result: HelperResult) -> NonNull<UnitCtx> {
         let info = self.helper.as_ref().unwrap();
         let owner = info.owner.clone();
         #[cfg(feature = "unit-check")]
         let label = self.label.clone();
         // A publisher that already won the arm retains this generation's wake key.
         self.port.disarm();
-        let p = NonNull::from(Box::leak(self));
+        let finished = Box::leak(Box::new(FinishedHelper {
+            context: self,
+            result,
+        }));
+        let p = NonNull::from(&mut *finished);
+        // SAFETY: the end owns the context through its take or discard.
+        let context = unsafe { NonNull::new_unchecked(&raw mut (*p.as_ptr()).context) };
         let a = named!(
             ArrivalRef::boxed(Body::HelperEnd(HelperEnd(p))),
             format!("helper:{label}"),
             format!("helper_end:{label}")
         );
         owner.publish(a);
-        p
+        context
     }
 
     /// The end take: release the task's 256 bytes, hand over a model
@@ -287,9 +297,12 @@ impl UnitCtx {
         let p = e.0;
         std::mem::forget(e);
         // SAFETY: made by Box::into_raw in `end_helper`; this take owns it.
-        let mut h = unsafe { Box::from_raw(p.as_ptr()) };
+        let FinishedHelper {
+            context: mut h,
+            result,
+        } = *unsafe { Box::from_raw(p.as_ptr()) };
         let info = h.helper.take().unwrap();
-        if matches!(info.ret, HelperResult::Ledger(_)) {
+        if matches!(result, HelperResult::Ledger(_)) {
             let hd = self.helpers[info.k].as_ref().unwrap();
             assert!(
                 matches!(hd.state, HState::Running),
@@ -302,6 +315,7 @@ impl UnitCtx {
         // An ended reservation joins its parent: unused bytes go back now,
         // and its charges are paid there from now on. The union may move
         // the owner's own record, so its handle is brought up to date.
+        #[cfg(feature = "unit-check")]
         if let Some(cell) = info.cell_res {
             // SAFETY: this owner is closing its live reservation.
             unsafe { cell.end() };
@@ -347,7 +361,7 @@ impl UnitCtx {
                 .run_lifetime
                 .append(&mut retained.run_lifetime);
         }
-        match info.ret {
+        match result {
             HelperResult::Ledger(value) => {
                 self.helpers[info.k].as_mut().unwrap().state = HState::Ended(value)
             }
@@ -522,7 +536,7 @@ impl UnitCtx {
             }
             Body::HelperEnd(e) => {
                 // SAFETY: the end arrival owns the ended helper's context.
-                let ident = unsafe { e.0.as_ref() }.helper.as_ref().unwrap().k;
+                let ident = unsafe { e.0.as_ref() }.context.helper.as_ref().unwrap().k;
                 self.end_take(e);
                 (Took::HelperEnd, ident)
             }

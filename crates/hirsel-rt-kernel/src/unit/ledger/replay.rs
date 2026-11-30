@@ -39,7 +39,7 @@ impl UnitCtx {
 
     /// The end of the helper whose context is `helper` reaches the unit.
     pub fn admit_end(&mut self, helper: usize) -> bool {
-        self.admit_parked(|b| matches!(b, Body::HelperEnd(e) if e.0.as_ptr().addr() == helper))
+        self.admit_parked(|b| matches!(b, Body::HelperEnd(e) if unsafe { &raw const (*e.0.as_ptr()).context }.addr() == helper))
     }
 
     /// A recorded item of `bytes` reaches the unit on its own connection `c`,

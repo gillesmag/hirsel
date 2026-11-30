@@ -163,10 +163,8 @@ pub fn main() -> Result[(), Exit] {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    // Native 64-bit replay layout. The box owns the parked run, root phase,
-    // registration, input and result stores, result destination and resume state.
-    // The dispatcher, active Task and ABI Context occupy the worker stack.
-    let root_run = 536;
+    // This root runs on its caller's stack. Its input and result homes own
+    // separate storage and appear in both retained-backing observations.
     // PACK-9.7's cause cell adds an owner word and two inline owner pointers.
     // Both observed builds retain a funding observer (data pointer and vtable)
     // in each cause cell and Region descriptor.
@@ -174,7 +172,7 @@ pub fn main() -> Result[(), Exit] {
     // The 80-byte header also reserves a bounded display in its extent.
     let cause_cell = 80 + observer + 256;
     let region = 272 + observer;
-    let retained = 16 + cause_cell + 16 + 24 + root_run + region + 4096;
+    let retained = 16 + cause_cell + 16 + 24 + region + 4096;
     // The Stamp takes one 24-byte native slot in the first chunk.
     let runtime_peaks = [
         ("charged_bytes", 448),
@@ -217,5 +215,5 @@ pub fn main() -> Result[(), Exit] {
         "SELECT sum(observed_count-freed_count) FROM mem_alloc_agg WHERE allocation_kind='task_storage'",
         [], |row| row.get(0),
     ).unwrap();
-    assert_eq!(task_bytes, 0, "the root run and both stores close");
+    assert_eq!(task_bytes, 0, "both root stores close");
 }

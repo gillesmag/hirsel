@@ -7,7 +7,7 @@ pub(crate) struct Helper {
     _pins: Vec<hirsel_rt_kernel::code::CodePin>,
     parked: Option<hirsel_rt_kernel::ParkedContext>,
     lu: Box<LangUnit>,
-    run: Box<tasks::RootRun>,
+    run: tasks::RootRun,
     grant: Option<Arc<hirsel_rt_kernel::steps::Account>>,
     result: Vec<u8>,
     terms: JoinTerms,
@@ -37,7 +37,42 @@ pub(crate) struct Launch {
 
 pub(crate) enum HelperJob {
     Launch(Box<Launch>),
-    Running(Box<Helper>),
+    Running(HelperRecord),
+}
+
+/// The profiled allocation owns the root run and the helper resources
+/// together. A run on a dedicated stack keeps its own root state on that stack.
+pub(crate) struct HelperRecord(Option<Box<Helper>>);
+
+impl HelperRecord {
+    fn new(helper: Helper) -> Self {
+        let owner = Box::new(helper);
+        crate::backing_observation::observe!(
+            allocate,
+            std::ptr::from_ref(&*owner).cast(),
+            size_of::<Helper>(),
+            TaskStorage,
+        );
+        Self(Some(owner))
+    }
+
+    fn release(&mut self) -> Box<Helper> {
+        let helper = self.0.take().expect("live helper record");
+        crate::backing_observation::observe!(
+            free,
+            std::ptr::from_ref(&*helper).cast(),
+            size_of::<Helper>(),
+        );
+        helper
+    }
+}
+
+impl Drop for HelperRecord {
+    fn drop(&mut self) {
+        if self.0.is_some() {
+            drop(self.release());
+        }
+    }
 }
 
 // SAFETY: a launch transfers its captures to one worker; the Unit's claim
@@ -108,15 +143,17 @@ impl HelperJob {
         self,
         heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
     ) -> Option<(Self, Option<u64>)> {
-        let (mut helper, mut context) = match self {
+        let (mut record, mut context) = match self {
             Self::Launch(launch) => helper_begin(*launch, heap)?,
-            Self::Running(mut helper) => {
+            Self::Running(mut record) => {
+                let helper = record.0.as_mut().unwrap();
                 // SAFETY: the previous worker released the Unit after detaching its heap.
                 let mut context = helper.parked.take().expect("claimed helper").mount();
                 unsafe { helper.run.bind_helper_heap(&mut context, heap) };
-                (helper, context)
+                (record, context)
             }
         };
+        let helper = record.0.as_mut().unwrap();
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
         let turn = unsafe {
             if heap.is_some() {
@@ -131,10 +168,10 @@ impl HelperJob {
                     helper.run.bind_helper_heap(&mut context, None);
                     helper.parked = Some(context.park());
                 }
-                Some((Self::Running(helper), deadline))
+                Some((Self::Running(record), deadline))
             }
             tasks::Turn::Done => {
-                helper_end(*helper, context);
+                helper_end(*record.release(), context);
                 None
             }
         }
@@ -144,7 +181,7 @@ impl HelperJob {
 fn helper_begin(
     launch: Launch,
     heap: Option<&Arc<hirsel_rt_kernel::task_heap::Heap>>,
-) -> Option<(Box<Helper>, Context)> {
+) -> Option<(HelperRecord, Context)> {
     let Launch {
         pool,
         hctx,
@@ -234,7 +271,7 @@ fn helper_begin(
             }
         };
         Some((
-            Box::new(Helper {
+            HelperRecord::new(Helper {
                 _pins: pins,
                 parked: None,
                 lu,
@@ -358,7 +395,7 @@ fn helper_end(helper: Helper, mut context: Context) {
         // reproduces the end independently at its recorded take.
         #[cfg(feature = "record")]
         if tape_group_replaying {
-            Box::new(ctx).end_helper(Some(ret), false);
+            ctx.end_helper(Some(ret), false);
             return;
         }
         // SAFETY: the parent keeps its join slot until this end is taken.

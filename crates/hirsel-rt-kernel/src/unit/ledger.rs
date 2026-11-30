@@ -577,7 +577,12 @@ impl Body {
     }
 }
 
-pub(crate) struct HelperEnd(NonNull<UnitCtx>);
+struct FinishedHelper {
+    context: UnitCtx,
+    result: HelperResult,
+}
+
+pub(crate) struct HelperEnd(NonNull<FinishedHelper>);
 // SAFETY: the helper's context moves to its owner with the arrival.
 unsafe impl Send for HelperEnd {}
 impl Drop for HelperEnd {
@@ -800,9 +805,9 @@ enum HelperResult {
 struct HelperInfo {
     k: usize,
     /// A model helper's cell reservation; its root is the helper's funding.
+    #[cfg(feature = "unit-check")]
     cell_res: Option<Funding>,
     owner: Arc<Port>,
-    ret: HelperResult,
 }
 
 /// A named balance a snapshot reports (test builds).
@@ -865,7 +870,8 @@ pub struct UnitCtx {
     pub released_own: bool,
     helpers: Vec<Option<Handle>>,
     helper: Option<HelperInfo>,
-    /// The active primary cell (helpers only).
+    /// The ledger model reserves its own primary cell. Language tasks use Context.
+    #[cfg(feature = "unit-check")]
     cell: Option<Charge>,
     settled: Vec<(u32, Value)>,
     retained: Option<Box<UnitRetention>>,

@@ -337,12 +337,11 @@ impl super::Body {
             Body::LastRelease(retained, _) => retained.to_string(),
             // SAFETY: the end arrival owns the ended helper's context.
             Body::HelperEnd(e) => {
-                let h = unsafe { e.0.as_ref() };
-                let info = h.helper.as_ref().unwrap();
+                let finished = unsafe { e.0.as_ref() };
                 format!(
                     "root {} ret {}",
-                    h.current_used(),
-                    match &info.ret {
+                    finished.context.current_used(),
+                    match &finished.result {
                         HelperResult::Ledger(value) => value.as_ref().map_or(0, |v| v.bytes()),
                         HelperResult::Join(_) => unreachable!("language helper in model"),
                     }

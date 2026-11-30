@@ -53,7 +53,7 @@ impl RootRun {
         provider: SchedulerProvider,
         unit: Option<&mut crate::units_lang::LangUnit>,
         group: UnitGroup,
-    ) -> Result<Box<Self>, hirsel_rt_kernel::run_stop::EndReason> {
+    ) -> Result<Self, hirsel_rt_kernel::run_stop::EndReason> {
         use hirsel_rt_kernel::run_stop::EndReason;
         let view = unit.as_ref().and_then(|u| u.run_view());
         let root_member = view.is_none().then(|| Member::of(RunView::new()));
@@ -110,7 +110,7 @@ impl RootRun {
             .map_err(EndReason::RunStop)?;
         // SAFETY: the input is pinned by the caller through this copy.
         unsafe { ptr::copy_nonoverlapping(argument, input_storage.as_ptr(), input_bytes) };
-        let owner = Box::new(Self {
+        Ok(Self {
             run: Some(run),
             root: Some(RootPhase::Start(body, root_stack)),
             _registered: registered,
@@ -120,14 +120,7 @@ impl RootRun {
             destination,
             result_bytes,
             resume: Resume::Fresh,
-        });
-        crate::backing_observation::observe!(
-            allocate,
-            (&*owner as *const Self).cast(),
-            size_of::<Self>(),
-            TaskStorage,
-        );
-        Ok(owner)
+        })
     }
 
     /// Switch allocation custody while every task in this helper is off CPU.
@@ -314,12 +307,7 @@ impl RootRun {
         }
     }
 
-    pub(crate) fn finish(mut self: Box<Self>) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-        crate::backing_observation::observe!(
-            free,
-            (&*self as *const Self).cast(),
-            size_of::<Self>()
-        );
+    pub(crate) fn finish(mut self) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
         match self.root.take() {
             Some(RootPhase::Finished(outcome)) => outcome,
             _ => unreachable!("unfinished root run"),
