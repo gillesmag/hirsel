@@ -32,16 +32,31 @@ library("rules", "", "pub fn value() -> u64 { 1 }")
 library("guest", dependency("rules"), "pub fn tick(x: u64) -> u64 { x }")
 (root / "hirsel.hcfg").write_text('''pkg_v1.Workspace(members: ["hostplace", "guest", "rules"],
     dev: Some([("hostplace", DevPlace(arguments: Some([Literal("--origin"), Literal("http://localhost")])))]))''')
-manifest = root / "hostplace/hirsel.hcfg"
-manifest.write_text(manifest.read_text().replace(
-    "dependencies: [", f'guest_archives: Some([("template", "guest")]), dependencies: [{dependency("guest")},'
-).replace('ReadOnlyDir("web"),', 'Dir("web"), Compiler, Loader("visitors"),'))
 
-source = root / "hostplace/main.hirsel"
-source.write_text(source.read_text().replace(
-    "pub fn main(directory: Dir,", "pub fn main(c: Compiler, pool: Loader, directory: Dir,"
-).replace("        let selected = runner.launch_selection", '''        let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
-        let selected = runner.launch_selection''') + '''
+
+def rewrite(path, edits, suffix=""):
+    """Each edit must still find its starter text: a missed one would leave the guest unspawned."""
+    text = path.read_text()
+    for old, new in edits:
+        assert old in text, f"{path.name}: starter no longer has {old!r}"
+        text = text.replace(old, new)
+    path.write_text(text + suffix)
+
+
+rewrite(root / "hostplace/hirsel.hcfg", [
+    ("dependencies: [", f'guest_archives: Some([("template", "guest")]), dependencies: [{dependency("guest")},'),
+    ('ReadOnlyDir("web"),', 'Dir("web"), Compiler, Loader("visitors"),'),
+])
+# The entry and its serving factory take the same grants (launch.md, Place binding),
+# and whichever of them serves compiles the guest first. Joining it returns the
+# task's 16 MiB before the serving task takes its reserve from the same budget.
+rewrite(root / "hostplace/main.hirsel", [
+    ("pub fn main(directory: Dir,", "pub fn main(c: Compiler, pool: Loader, directory: Dir,"),
+    ("\nfn serve(directory: Dir,", "\nfn serve(c: Compiler, pool: Loader, directory: Dir,"),
+    ("        let config = configuration(", '''        let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
+        result.unwrap(task.join(take compiled))
+        let config = configuration('''),
+], '''
 fn compile_guest(take input: (Compiler, Loader, Dir)) -> () waits {
     let (c, pool, web) = input
     let plan = compiler.ModuleClosure(archive: template.archive(), path: "entry.hirsel",
