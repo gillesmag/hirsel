@@ -53,6 +53,42 @@ over core, and no rule is bent to make a signature legal.
 and Goose's standard library, in that order of preference, differing only where a Hirsel rule
 requires it.
 
+## Output buffers
+
+An operation whose result is a run of bytes, text or elements appends it to a buffer the caller
+owns: `mut out: Bytes`, `mut out: String` or `mut out: List[T]`. `out` follows the operation's
+subject, the handle or state it works on, and precedes every input, as in core's
+`list.push(mut xs, x)`. The operation has that one form under its plain name, and a value
+formatter is named `push` or `push_<what>`. A fresh value is a new buffer and the same call:
+
+```hirsel
+let mut text = string.new(); hex.encode(mut text, digest)
+```
+
+- **Append.** The operation neither reads nor clears what `out` holds. The caller clears a
+  buffer it reuses.
+- **Result.** `()`, or `Result[(), E]` when it can fail, with `bool` where the allocating
+  shape would be an `Option`. The appended length is `list.len(out)` after the call less
+  before it and is not returned. A host read returns its count, where zero means end of input.
+- **Failure.** A returned `Error` or `false` leaves `out` at its entry length.
+- **Growth.** Appending grows `out` against the current limit
+  ([growth](../../docs/spec/budgets.md#mem-26-growth-charges-the-current-limit)), and a refused
+  growth is the `Capacity` failure of
+  [admission](../../docs/spec/budgets.md#mem-21-admission), which no result type names. When
+  the appended length follows from the inputs, the operation reserves all of it before its
+  first write and its `Alloc:` line states that length, so a refusal leaves `out` unchanged
+  and a caller that reserved that length admits nothing in the call.
+- **Limits.** Spare capacity never bounds the output. A size limit that is part of the answer
+  is a `max: u64` parameter counted in appended elements, and exceeding it is an error of the
+  module's own type.
+- **Scratch.** Working storage that is not the result is a separate `mut scratch` buffer with
+  unspecified contents.
+
+An operation returns an owned buffer only when ownership is its contract: a constructor, a
+decoded value that becomes a field of the value being built, a transfer of storage that
+already exists, or a value the caller keeps beyond every buffer it holds. A result of fixed
+size is returned by value as `Inline[u8, n]`.
+
 ## Files
 
 A module with a core module's name **extends** it: `list.push` is core's and `list.sort`
