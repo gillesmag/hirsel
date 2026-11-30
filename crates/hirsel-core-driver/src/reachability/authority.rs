@@ -144,7 +144,7 @@ impl Node {
             | RtOp::StepLeave
             | RtOp::StepCatch
             | RtOp::WorkSteps
-            | RtOp::RootLimit
+            | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::LaunchTarget { .. }
             | RtOp::DescribeEmit

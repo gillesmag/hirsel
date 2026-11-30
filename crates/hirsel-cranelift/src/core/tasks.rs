@@ -196,9 +196,17 @@ impl Function<'_, '_, '_> {
                 )?[0];
                 1
             }
-            RtOp::RootLimit => {
-                outputs[0] = self.c_call(hirsel_core_root_limit, &[P], &[U], &[self.context])?[0];
-                1
+            RtOp::ByteGrant { current } => {
+                let scope = self.b.ins().iconst(types::I64, i64::from(current));
+                let values = self.c_call(
+                    hirsel_core_byte_grant,
+                    &[P, U],
+                    &[U, U],
+                    &[self.context, scope],
+                )?;
+                outputs[0] = values[0];
+                outputs[1] = values[1];
+                2
             }
             RtOp::FrontSession => {
                 outputs[0] =

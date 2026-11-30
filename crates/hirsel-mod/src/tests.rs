@@ -259,8 +259,8 @@ fn the_row_table_is_strictly_sorted_for_lookup() {
 fn abi_revision_is_bumped_and_sites_section_is_validated() {
     use hirsel_core_layout::source_positions;
 
-    assert_eq!(crate::ABI, 13);
-    let limit = crate::row("hirsel_core_root_limit").unwrap();
+    assert_eq!(crate::ABI, 14);
+    let limit = crate::row("hirsel_core_byte_grant").unwrap();
     assert_eq!(ROWS[limit as usize].1, crate::Class::Metered);
     let release = crate::row("hirsel_core_arc_decrement_for_replay").unwrap();
     assert_eq!(ROWS[release as usize].1, crate::Class::Metered);

@@ -137,8 +137,10 @@ pub enum RtOp {
     /// Charge MEM-30's logical units. The low six bits of the second operand
     /// name the quantum's exponent. The third operand is the fixed weight.
     WorkSteps,
-    /// The current task's original allowance.
-    RootLimit,
+    /// Read (kind, limit) from the calling task's original or active byte grant.
+    ByteGrant {
+        current: bool,
+    },
     /// Private immutable launch metadata: `(field, index) -> word`.
     LaunchWord,
     /// Private launch target as a borrowed String carrier, anchored to this run.
@@ -476,7 +478,8 @@ impl RtOp {
             RtOp::CauseNext | RtOp::CauseValue => (vec![V(p)], vec![p]),
             RtOp::ArgsLen => (vec![V(u64_)], vec![u64_]),
             RtOp::ArgsGet => (vec![V(u64_), V(u64_)], vec![p]),
-            RtOp::RootLimit | RtOp::FrontSession => (vec![], vec![u64_]),
+            RtOp::ByteGrant { .. } => (vec![], vec![u64_, u64_]),
+            RtOp::FrontSession => (vec![], vec![u64_]),
             RtOp::LaunchWord => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::LaunchHandle | RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_), V(u8_), V(u8_)], vec![p]),
@@ -614,7 +617,7 @@ impl RtOp {
             | RtOp::CauseValue
             | RtOp::ArgsLen
             | RtOp::ArgsGet
-            | RtOp::RootLimit
+            | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::FrontSession
             | RtOp::LaunchHandle

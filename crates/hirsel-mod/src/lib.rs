@@ -106,7 +106,8 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 13 makes PROG-9 descriptors self-relative: their code and revision
 /// words are distances from the descriptor, and a revision carrier holds its
 /// bytes inline.
-pub const ABI: u32 = 13;
+/// Revision 14 returns the kind and limit together from the metered byte-grant query.
+pub const ABI: u32 = 14;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

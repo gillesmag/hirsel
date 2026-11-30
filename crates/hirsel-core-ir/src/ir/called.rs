@@ -165,7 +165,7 @@ fn no_callback(op: RtOp) -> bool {
             | DropStaticStrings
             | ShareStaticFrozen
             | ReleaseStaticBytes
-            | RootLimit
+            | ByteGrant { .. }
             | ArgsLen
             | ArgsGet
             | Host(HostOp::Stdout | HostOp::Stderr)

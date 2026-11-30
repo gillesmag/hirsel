@@ -334,7 +334,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
         n_publisher) ?=> hosting_shortage
     let reserved = add_place_bytes(overhead, template_keep(n_place,
         registered) ?=> hosting_shortage) ?=> hosting_shortage
-    let limit = launch_word(30, 0)
+    let (_, limit) = current_byte_grant()
     let (kind, weak_room) = backing_reservation(p.backing)
     let required = add_place_bytes(reserved, weak_room) ?=> hosting_shortage
     let free = match (bound bytes limit {}) {

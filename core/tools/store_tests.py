@@ -98,6 +98,20 @@ def crash_inputs(root):
     return inputs(root, package='store-crash', with_tests=('store', 'runner'))
 
 
+def runner_manifest(root, work, name, runner=None, extra=(), crash=False):
+    m = crash_inputs(root) if crash else runner_inputs(root)
+    sources = next(p for p in m['packages'] if p['package']['name'] == 'runner')['sources']
+    if runner is not None:
+        for s in sources:
+            if s['file'].endswith('/runner.hirsel'):
+                s['file'] = str(runner)
+    for path, module in extra:
+        m['packages'][-1]['sources'].append(dict(file=str(path), modules=[module], signatures=False))
+    out = work / (name + '.json')
+    out.write_text(json.dumps(m))
+    return out
+
+
 def place_fixture(work, corpus, entry, exports=None):
     """Materialize the law's chosen sources as a named workspace for a Place build."""
     package_name, target = entry.split('@', 1)

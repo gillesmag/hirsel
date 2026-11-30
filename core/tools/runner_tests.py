@@ -35,7 +35,7 @@ from case_progress import run_case
 from std_native import ROOT, simulation_support
 from runner_rest import crash_part, no_jwt_at_rest, no_secret_at_rest
 from runner_host import BUCKET_HOST_LAWS, cold_wake_trigger, cutover_survives_host_loss, runner_idle_stop, unpinned, wait_ready, welcome_n_place
-from store_tests import crash_inputs, place_fixture, runner_inputs
+from store_tests import crash_inputs, place_fixture, runner_inputs, runner_manifest as manifest
 from store_crash_tests import checked, run_crashes
 
 
@@ -753,20 +753,6 @@ def drain_deadline(args, root, work, engine, name, runner=None, part='deadline')
     return crash_part(args, root, work, engine, name, manifest(root, work, name, runner, crash=True), STOP_CASES, part)
 
 
-def manifest(root, work, name, runner=None, extra=(), crash=False):
-    m = crash_inputs(root) if crash else runner_inputs(root)
-    sources = next(p for p in m['packages'] if p['package']['name'] == 'runner')['sources']
-    if runner is not None:
-        for s in sources:
-            if s['file'].endswith('/runner.hirsel'):
-                s['file'] = str(runner)
-    for path, module in extra:
-        m['packages'][-1]['sources'].append(dict(file=str(path), modules=[module], signatures=False))
-    out = work / (name + '.json')
-    out.write_text(json.dumps(m))
-    return out
-
-
 # The evaluator records CONC-10 events only for the laws that read them (counted,
 # children_joined): a wire flood makes about 7,500 per frame.
 EVENT_LAWS = {*(f'runner@1/runner_calls/law_{name}' for name in COUNTS), 'runner@1/runner/law_children_joined_on_close', 'runner@1/runner/law_shared_view_once'}
@@ -814,11 +800,13 @@ pub fn run_simulation({', '.join(others)}) -> {signature[2]} waits {{
     return manifest, '/'.join([package, *modules, 'run_simulation'])
 
 
-def evaluate(evaluator, inputs_path, definition, launch_image=None):
+def evaluate(evaluator, inputs_path, definition, launch_image=None, *, root_limit=None):
     with tempfile.TemporaryDirectory(prefix='runner-simulation-', dir=inputs_path.parent) as directory:
         manifest, entry = simulation_entry(inputs_path, definition, Path(directory),
                                            8192 if definition in WIDE_WINDOW_LAWS else 8)
         request = dict(manifest=str(manifest), entry=entry, events=definition in EVENT_LAWS)
+        if root_limit is not None:
+            request['root_limit'] = root_limit
         if launch_image is not None:
             request['launch_image'] = str(launch_image)
         if definition in WIRE_TEST_INSTRUCTIONS:
@@ -1230,6 +1218,9 @@ def main():
         p19 = work / 'runner_p19.hirsel'
         p19_module(p19)
         if 'evaluator' in engines and r0:
+            value, report = evaluate(evaluator, base, 'runner@1/runner/law_live_byte_grant',
+                                     root_limit=67108864)
+            row(engine='evaluator', law='live_byte_grant', passed=value == 1, result=report)
             for name in LAWS:
                 value, report = evaluate(evaluator, base, 'runner@1/runner_laws/law_' + name)
                 row(engine='evaluator', law=name, passed=value == 1, result=report)

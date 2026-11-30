@@ -1664,7 +1664,6 @@ impl BodyParser {
                 "cause_value" => RtOp::CauseValue,
                 "args_len" => RtOp::ArgsLen,
                 "args_get" => RtOp::ArgsGet,
-                "root_limit" => RtOp::RootLimit,
                 "launch_word" => RtOp::LaunchWord,
                 "front_session" => RtOp::FrontSession,
                 "launch_handle" => RtOp::LaunchHandle,

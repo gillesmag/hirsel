@@ -144,8 +144,10 @@ In ABI revision 6, `hirsel_core_arc_decrement_for_replay` is a `metered` row.
 Compiled Arc cleanup transfers one live holder to the row, which decrements the
 count in replay order and returns whether the caller owns the final release.
 
-ABI revision 7 classifies `hirsel_core_root_limit` as `metered`. It reads the
-original byte limit of the task in the current execution. ABI revision 8 carries PROG-9
+ABI revision 14 extends the metered byte-grant query to read the calling Unit's live meter. Public
+`runtime.root_limit()` returns the Unit's original byte limit. The private Runner
+query returns the current grant kind (executable root, task or enclosing byte
+bound) and its configured limit, including inside a spawned Unit or byte bound. ABI revision 8 carries PROG-9
 version 2 descriptor identities. ABI revision 9 requires the PACK-15 output custody
 check. ABI revision 10 assigns a role to each native entry. ABI revision 11 binds the checked
 Store schema in a packed serving image. ABI revision 12 carries the plain bit of the

@@ -109,7 +109,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ArgsLen
         | RtOp::ArgsGet
         | RtOp::Host(_)
-        | RtOp::RootLimit
+        | RtOp::ByteGrant { .. }
         | RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
         | RtOp::DescribeEmit

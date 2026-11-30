@@ -37,6 +37,8 @@ pub(super) fn parse_pack(
         "resource_origin" => RtOp::ResourceOrigin { item: tys(1)?[0] },
         "static_string" => RtOp::StaticString,
         "static_frozen" => RtOp::StaticFrozen,
+        "root_grant" => RtOp::ByteGrant { current: false },
+        "current_grant" => RtOp::ByteGrant { current: true },
         "byte_capacity" => RtOp::ByteCapacity {
             carrier: tys(1)?[0],
         },
@@ -140,7 +142,8 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::CauseValue => "rt.cause_value".into(),
         RtOp::ArgsLen => "rt.args_len".into(),
         RtOp::ArgsGet => "rt.args_get".into(),
-        RtOp::RootLimit => "rt.root_limit".into(),
+        RtOp::ByteGrant { current: false } => "rt.root_grant".into(),
+        RtOp::ByteGrant { current: true } => "rt.current_grant".into(),
         RtOp::LaunchWord => "rt.launch_word".into(),
         RtOp::FrontSession => "rt.front_session".into(),
         RtOp::LaunchHandle => "rt.launch_handle".into(),

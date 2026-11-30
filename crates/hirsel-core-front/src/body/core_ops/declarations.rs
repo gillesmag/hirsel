@@ -123,7 +123,7 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
         let Some(i) = p.core_operations[f] else {
             continue;
         };
-        if i >= u16::MAX - 5 {
+        if i >= u16::MAX - 6 {
             continue;
         }
         let Lane::Runtime(kernel) = OPERATIONS[i as usize].lane else {

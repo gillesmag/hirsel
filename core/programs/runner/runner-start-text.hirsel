@@ -176,13 +176,19 @@ fn grant_shortage(grant: StartGrant, limit: u64, cap: Capacity) -> StartCapacity
         minimum: int.saturating_add(int.saturating_sub(limit, cap.available), cap.requested))
 }
 
+// The toolchain Runner binds this query to the calling Unit's meter.
+fn current_byte_grant() -> (u64, u64) {
+    fail("current byte grant requires the Runner meter")
+}
+
 fn hosting_grant(cap: Capacity) -> StartCapacity {
-    let grant: StartGrant = match launch_word(31, 0) {
+    let (kind, limit) = current_byte_grant()
+    let grant: StartGrant = match kind {
         0 => ExecutableRoot,
         1 => HostingTask,
         _ => ByteBound,
     }
-    grant_shortage(grant, launch_word(30, 0), cap)
+    grant_shortage(grant, limit, cap)
 }
 
 pub fn hosting_shortage(take cap: Capacity) -> StartError {

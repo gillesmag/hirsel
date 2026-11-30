@@ -446,7 +446,6 @@ tags!(RtOp {
     72 => SharedNew { item },
     73 => SharedShare,
     74 => SharedRelease { item },
-    75 => RootLimit,
     76 => Sha512Blocks,
     77 => P384Verify,
     78 => P384VerifyDer,
@@ -482,6 +481,7 @@ tags!(RtOp {
     108 => ShareStaticFrozen,
     109 => DropStaticStrings,
     110 => FrontSession,
+    111 => ByteGrant { current },
 });
 
 tags!(Wait {

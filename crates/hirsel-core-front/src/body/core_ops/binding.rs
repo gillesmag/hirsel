@@ -568,6 +568,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
                 | "launch_socket"
                 | "launch_scratch"
                 | "front_session"
+                | "current_byte_grant"
         )
     {
         return Some(match f.path.0.name.as_str() {
@@ -576,7 +577,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "launch_emit" => u16::MAX - 2,
             "launch_socket" => u16::MAX - 3,
             "launch_scratch" => u16::MAX - 4,
-            _ => u16::MAX - 5,
+            "front_session" => u16::MAX - 5,
+            _ => u16::MAX - 6,
         });
     }
     if !f.path.package_is("core", "1") || f.body.is_some() {
@@ -625,30 +627,8 @@ impl Cx<'_, '_, '_> {
             return Some(None);
         }
         let binding = self.p.core_operations[f]?;
-        if (u16::MAX - 5..=u16::MAX - 3).contains(&binding) {
-            return self.startup_handle(binding, result, n);
-        }
-        if binding == u16::MAX - 2 {
-            return Some(
-                self.runtime_row(RtOp::DescribeEmit, &[Arg::Value(vals[0]?)], n)
-                    .map(|v| v[0]),
-            );
-        }
-        if binding == u16::MAX - 1 {
-            let view = self.runtime_type(result, n)?;
-            let output = self.new_slot(PlaceTy::Declared(view), n);
-            self.runtime_row(RtOp::LaunchTarget { view }, &[Arg::Address(output)], n)?;
-            return Some(Some(self.pointer(output, n)));
-        }
-        if binding == u16::MAX {
-            return Some(
-                self.runtime_row(
-                    RtOp::LaunchWord,
-                    &[Arg::Value(vals[0]?), Arg::Value(vals[1]?)],
-                    n,
-                )
-                .map(|v| v[0]),
-            );
+        if binding >= u16::MAX - 6 {
+            return self.runner_operation(binding, vals, result, n);
         }
         let entry = &OPERATIONS[binding as usize];
         match entry.lane {

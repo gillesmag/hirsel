@@ -67,7 +67,7 @@ pub fn specialize_stack_leaves<'a>(
                 let chain = match c.callee {
                     Callee::Runtime(
                         RtOp::WorkSteps
-                        | RtOp::RootLimit
+                        | RtOp::ByteGrant { .. }
                         | RtOp::DestId
                         | RtOp::CompareBytes
                         | RtOp::ZeroBytes

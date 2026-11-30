@@ -91,6 +91,7 @@ runner@1/runner/law_trigger_model src=09cdaa36db3ea5e5 sig=fa65fbcbba52cc08 run=
 runner@1/runner/leaving_sub_does_not_block_successor src=985d2a6f1b38bce7 sig=c0875570df2d608c run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/lifecycle_mixed_transport_storm src=3fe26461f5df60ac sig=90d1416f99c317e6 run=8ebc8c33298b93d9 bug=- oracle=- rows=pending
 runner@1/runner/lifecycle_stream_cancellation src=a135fc75ccdb3c5d sig=4392b002cba829e5 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/live_byte_grant src=2bc4f5a6350a89ea sig=34a079b7f78254f9 run=c7b2a52baff70a63 bug=- oracle=- rows=pending
 runner@1/runner/local_front_dial_streams_after_place_admission src=d54e42d3c0ce2fdf sig=2654ffebb6789ed3 run=c9049a952ba23a49 bug=- oracle=- rows=pending
 runner@1/runner/managed_directory_binds_recorded_frame src=70e44b992910c09a sig=e5dc73a0d0105389 run=b8c2d9d0b4181905 bug=- oracle=- rows=pending
 runner@1/runner/message_delivered_under_full_state_churn src=372e2dd53a2a0fc4 sig=3b7c1bd24b64e5e8 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending

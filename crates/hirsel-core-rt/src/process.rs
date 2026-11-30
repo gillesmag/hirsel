@@ -127,18 +127,6 @@ pub unsafe extern "C" fn hirsel_core_launch_word(
     field: u64,
     index: u64,
 ) -> u64 {
-    // SAFETY: the calling task owns its pinned context throughout this call.
-    let current = unsafe { &*context };
-    if field == hirsel_core_ids::launch::CURRENT_GRANT_KIND {
-        return if current.bound_depth != 0 || current.finalizing != 0 {
-            2
-        } else {
-            u64::from(!current.executable_entry)
-        };
-    }
-    if field == hirsel_core_ids::launch::CURRENT_GRANT_LIMIT {
-        return current.current.capacity();
-    }
     if let Some(word) = hirsel_core_ids::launch::describe_version_word(field, index) {
         return word;
     }
@@ -677,14 +665,35 @@ unsafe fn diagnostic(config: &Config, bytes: &[u8]) {
         (config.diagnostic)(config.state, bytes.as_ptr(), bytes.len());
     }
 }
-/// Return the original byte limit of the current task.
+#[repr(C)]
+pub struct ByteGrant {
+    kind: u64,
+    limit: u64,
+}
+
+/// Read the grant of the calling Unit or its innermost byte scope.
 ///
 /// # Safety
-/// The generated call supplies a live context for the running task.
+/// The running Unit owns the context throughout the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_root_limit(context: *const Context) -> u64 {
-    // SAFETY: the generated call runs with its own live context.
-    unsafe { (*context).root_limit }
+pub unsafe extern "C" fn hirsel_core_byte_grant(
+    context: *const Context,
+    current: u64,
+) -> ByteGrant {
+    let context = unsafe { &*context };
+    let nested = current != 0 && (context.bound_depth != 0 || context.finalizing != 0);
+    ByteGrant {
+        kind: if nested {
+            2
+        } else {
+            u64::from(!context.executable_entry)
+        },
+        limit: if current != 0 {
+            context.current.capacity()
+        } else {
+            context.root_limit
+        },
+    }
 }
 
 /// # Safety

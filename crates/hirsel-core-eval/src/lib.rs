@@ -4075,7 +4075,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.dests += 1;
                 vec![self.dests]
             }
-            RtOp::RootLimit => vec![t.limits[0].0.cap],
+            RtOp::ByteGrant { current } => t.byte_grant(current).into(),
             RtOp::CompareBytes => {
                 let range = |p: u64, n: u64| match n {
                     0 => Vec::new(),

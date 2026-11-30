@@ -513,7 +513,11 @@ impl FunctionEmitter<'_> {
             RtOp::ArgsLen => {
                 self.native_call(hirsel_core_args_len, &[U], &[ptr(CONTEXT), u(&args[0])])
             }
-            RtOp::RootLimit => self.native_call(hirsel_core_root_limit, &[U], &[ptr(CONTEXT)]),
+            RtOp::ByteGrant { current } => self.native_call(
+                hirsel_core_byte_grant,
+                &[U, U],
+                &[ptr(CONTEXT), u(&int(u64::from(current)))],
+            ),
             RtOp::LaunchWord => self.native_call(
                 hirsel_core_launch_word,
                 &[U],

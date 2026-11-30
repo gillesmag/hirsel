@@ -42,7 +42,7 @@ fn runtime_probes() -> Module {
         RtOp::StepLeave,
         RtOp::StepCatch,
         RtOp::WorkSteps,
-        RtOp::RootLimit,
+        RtOp::ByteGrant { current: false },
         RtOp::Argon2id,
         RtOp::LaunchWord,
         RtOp::LaunchTarget { view: ITEM },

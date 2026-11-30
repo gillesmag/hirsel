@@ -644,3 +644,33 @@ fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
     }
     Ok(())
 }
+
+// Both engines run this law with a 64 MiB executable root.
+fn task_byte_grant(take _input: ()) -> (u64, u64) {
+    current_byte_grant()
+}
+
+pub fn law_live_byte_grant(tasks: Tasks) -> bool waits {
+    let root = current_byte_grant()
+    let child = task.spawn(tasks, bytes 16384u64, (), task_byte_grant)
+    let lexical = bound bytes 8192u64 {
+        current_byte_grant()
+    }
+    let Ok(inner) = lexical else {
+        return false
+    }
+    let Ok(spawned) = task.join(take child) else {
+        return false
+    }
+    root == (0u64, 67108864u64) && spawned == (1u64, 16384u64) && inner == (2u64, 8192u64) &&
+        current_byte_grant() == root
+}
+
+@test
+fn live_byte_grant(tasks: Tasks) -> Result[(), ()] waits {
+    if law_live_byte_grant(tasks) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

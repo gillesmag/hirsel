@@ -766,14 +766,18 @@ fn check_engine_tags(
             if let Callee::Runtime(operation) = &call.callee {
                 check(EngineTag::Runtime(normal::runtime_tag(operation)))?;
                 match operation {
-                    RtOp::FrontSession
+                    RtOp::ByteGrant { current: true } | RtOp::FrontSession
                         if definition.modules != ["runner"]
                             || !definition.package.is_toolchain_runner(
                                 recipe.toolchain.binary_search(&definition.package).is_ok(),
                             ) =>
                     {
                         return Err(AdmissionError::Binding(
-                            "Front session requires the toolchain Runner",
+                            if matches!(operation, RtOp::ByteGrant { .. }) {
+                                "current byte grant requires the toolchain Runner"
+                            } else {
+                                "Front session requires the toolchain Runner"
+                            },
                         ));
                     }
                     RtOp::Returnable(Wait::Host(host)) if host.returnable_symbol().is_none() => {

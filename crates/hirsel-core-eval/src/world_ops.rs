@@ -48,6 +48,19 @@ impl Condition {
     }
 }
 
+impl Task {
+    pub(super) fn byte_grant(&self, current: bool) -> [u64; 2] {
+        let nested = current && self.limits.len() > 1;
+        let kind = if nested { 2 } else { u64::from(self.k != 0) };
+        let grant = if current {
+            self.limits.last().unwrap()
+        } else {
+            &self.limits[0]
+        };
+        [kind, grant.0.cap]
+    }
+}
+
 impl Machine<'_> {
     pub(super) fn park_receive(&mut self, t: &Task, condition: Condition, until: Option<Due>) {
         let host = match until {
@@ -260,16 +273,6 @@ impl Machine<'_> {
                     .copied()
                     .unwrap_or(0),
             ],
-            RtOp::LaunchWord if a[0] == hirsel_core_ids::launch::CURRENT_GRANT_KIND => {
-                vec![if t.limits.len() > 1 {
-                    2
-                } else {
-                    u64::from(t.k != 0)
-                }]
-            }
-            RtOp::LaunchWord if a[0] == hirsel_core_ids::launch::CURRENT_GRANT_LIMIT => {
-                vec![cur.0.cap]
-            }
             RtOp::LaunchWord => vec![
                 hirsel_core_ids::launch::describe_version_word(a[0], a[1])
                     .unwrap_or_else(|| self.host.world.launch.as_ref().unwrap().word(a[0], a[1])),

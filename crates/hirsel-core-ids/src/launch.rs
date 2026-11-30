@@ -690,7 +690,3 @@ mod tests {
         assert_eq!(embedded.word(5, 0), 1);
     }
 }
-
-/// Private Runner queries of the current execution, independent of launch metadata.
-pub const CURRENT_GRANT_KIND: u64 = 31;
-pub const CURRENT_GRANT_LIMIT: u64 = 30;

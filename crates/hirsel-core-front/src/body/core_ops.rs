@@ -503,7 +503,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.runtime_receive_error(types[0], vals[0]?, until, result, n)
             }
             Kernel::Join => self.runtime_join(types[0], vals[0]?, result, n),
-            Kernel::RootLimit => self.runtime_row(RtOp::RootLimit, &[], n).map(|v| v[0]),
+            Kernel::RootLimit => self
+                .runtime_row(RtOp::ByteGrant { current: false }, &[], n)
+                .map(|v| v[1]),
             Kernel::CodeIdentity => self.runtime_code_identity(vals[0]?, result, n),
             Kernel::CodeRevision => self.runtime_code_revision(vals[0]?, result, n),
             Kernel::CodeCallable => self.runtime_code_callable(vals[0]?, result, n),
