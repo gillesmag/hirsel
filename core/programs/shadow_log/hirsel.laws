@@ -1,5 +1,0 @@
-hirsel.laws 1
-hirsel.ai/shadow_log@1/laws/crash_after_each_ack src=6da4b1b4a3ea6e07 sig=61c7f8cfb06f49a4 run=b8720e32dc0c26eb bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/idle_children_append_steps src=f853b81abdca1481 sig=00e5f6e977eec68a run=9fb8ef06378478a6 bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/live_cursor_and_lease_lifecycle src=1e6072c942f4970f sig=b97420e66e0a07e6 run=5ffc56bae06a36d7 bug=- oracle=- rows=pending
-hirsel.ai/shadow_log@1/laws/retention_and_authority src=b15d10a41378ca8d sig=bc238c2f86655c77 run=5ffc56bae06a36d7 bug=- oracle=- rows=pending

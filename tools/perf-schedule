@@ -140,10 +140,6 @@ class Controller:
         if request["phase"] == "measure":
             self.receiver.issue(request, ancestors)
             request["rows"] = self.receiver.catalog.shard(request["suite"], request["shard"]).get("rows", {})
-            if request["pool"] == "boat-law":
-                from perf_board.check_jobs import law_baseline
-                request["law_baseline"] = law_baseline(self.receiver.store, self.receiver.catalog, ancestors,
-                                                       request["sha"], request["slot"])
         if request.get("external"):
             self.schedule.start(request["id"], int(self.clock()))
             write_json(work / "request.json", request)

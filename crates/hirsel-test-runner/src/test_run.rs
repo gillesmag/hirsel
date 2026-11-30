@@ -21,7 +21,7 @@ use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};
 use launch::Observe;
 pub use launch::{LaunchSpec, Plan, Ran, Steps, drive};
-pub(crate) use laws::{LawReport, LawRow, class_rank};
+pub(crate) use laws::LawReport;
 pub use session::TestSession;
 pub use session::{Prepare, select_tests};
 use slots::InheritedSlots;

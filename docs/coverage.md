@@ -12,8 +12,7 @@ reversible defaults of the same day:
   ([CAP-9](spec/capabilities.md#cap-9-recording-is-outside-the-program),
   [SEM-8](spec/semantics.md#sem-8-determinism)).
 - **D2.** Coverage runs under `hirsel test --coverage`, alone or with `--laws`. Saved
-  profiles are merged and diffed by `hirsel coverage`. `hirsel laws` stays static and about
-  the lock.
+  profiles are merged and diffed by `hirsel coverage`.
 - **D3.** A site is a one-byte reached flag, not a hit counter.
 - **D4.** Sites are function entries and source control-flow arms. Failure edges are not
   sites.
@@ -277,16 +276,14 @@ build. A profile counts how many runs reached each site.
 | `hirsel coverage diff PROFILE --test DEFINITION [--json]` | lists the sites only the other tests reached, and only DEFINITION reached | C7 |
 
 **`--coverage`** composes with `--release`, `--backend`, `--target`, `--sim`, `--seed`,
-`--seeds`, `--filter`, `--exact`, `--laws`, `--laws-baseline`, `--replay`,
-`--property-corpus`, `--rerun`, `--test-timeout` and `-j`. A narrowed run is allowed, unlike
-under `--laws-baseline`, because coverage is not a verdict. The profile records what was
-selected. `--coverage-out`, `--coverage-base`, `--coverage-targets` and `--coverage-runs`
+`--seeds`, `--filter`, `--exact`, `--laws`, `--replay`, `--property-corpus`, `--rerun`,
+`--test-timeout` and `-j`. A narrowed run is allowed, because coverage is not a verdict.
+The profile records what was selected. `--coverage-out`, `--coverage-base`, `--coverage-targets` and `--coverage-runs`
 each imply `--coverage`.
 
 **`--laws --coverage`** builds the recording build with coverage. Each test prints its law
 rows and its coverage row, and `--json` carries both. The two observations are separate.
-Coverage never enters a law row, `law_strength`, `hirsel.laws` or a baseline, and never
-creates a `sometimes`.
+Coverage never enters a law row or `law_strength`, and never creates a `sometimes`.
 
 **`--replay --coverage`.** The profile is taken from the recorded run. The replay writes
 none.
@@ -326,9 +323,6 @@ site only DEFINITION reached, each followed by its shape when it has one. With `
 prints `{"test", "others_only", "test_only"}`. Write DEFINITION as
 `<package>@<major>/<module>/<definition>`. If the profile has no run of DEFINITION,
 Hirsel refuses and suggests the closest test in the profile.
-
-**`hirsel laws`** keeps only `check` and `write`. It runs no test and has no coverage
-option.
 
 **Exit codes.** `hirsel test` exits as it does without coverage. A coverage failure never
 changes the status: an unwritable profile file makes the run `unobserved` and is reported.
@@ -385,7 +379,7 @@ A map is one JSON document:
 - `end_line`/`end_col` is the position of the decision's end offset, so a one-line
   decision `n == 9u64` at column 8 ends at column 17.
 - `src` is the first 8 bytes, in hex, of SHA-256 over the function's source bytes without
-  doc comments, framed by its length in eight little-endian bytes, as in `hirsel.laws`.
+  doc comments, framed by its length in eight little-endian bytes.
 
 The driver builds the map at link by joining the map fragment stored with each linked
 object. A fragment is named by the object's identity, under the domain

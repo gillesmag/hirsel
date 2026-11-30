@@ -114,26 +114,6 @@ impl LawReport {
         })).collect())
     }
 
-    pub(crate) fn merge(&mut self, next: Self) {
-        *self = match (std::mem::take(self), next) {
-            (Self::Observed(rows), Self::Observed(next)) => {
-                let mut all = BTreeMap::new();
-                if rows
-                    .into_iter()
-                    .chain(next)
-                    .try_for_each(|row| combine(&mut all, row))
-                    .is_some()
-                {
-                    Self::Observed(all.into_values().collect())
-                } else {
-                    Self::Unobserved
-                }
-            }
-            (Self::Foreign, Self::Foreign) => Self::Foreign,
-            _ => Self::Unobserved,
-        };
-    }
-
     pub(crate) fn strength(&self) -> &str {
         match self {
             Self::Unobserved => "unobserved",

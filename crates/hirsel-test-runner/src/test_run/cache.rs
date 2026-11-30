@@ -145,16 +145,6 @@ impl TestCache {
         self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()?
     }
 
-    pub(crate) fn static_check(&self, key: ContentHash) -> Option<Vec<String>> {
-        hirsel_core_driver::decode(&self.store.get_bounded(key, EVIDENCE_LIMIT).ok()??)
-    }
-
-    pub(crate) fn save_static_check(&self, key: ContentHash, differences: &[String]) {
-        if let Ok(bytes) = hirsel_core_driver::encode(&differences) {
-            let _ = self.store.put_keyed(key, &bytes);
-        }
-    }
-
     fn record(&self, key: ContentHash) -> Result<Verdict, Miss> {
         let bytes = self
             .store

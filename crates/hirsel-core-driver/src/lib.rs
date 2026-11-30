@@ -161,7 +161,6 @@ pub struct CheckProduct {
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,
     pub(crate) program_exports: Option<BTreeMap<String, ProgramExport>>,
     headers: Arc<reuse::Headers>,
-    constant_constructor_types: BTreeMap<DefPath, BTreeSet<DefPath>>,
     /// Each computed constant's evaluation, by path and target (LANG-20).
     constant_values: Arc<comptime::Values>,
     /// HCFG-VALIDATE-1: each own validation hook's artifact identity and source map.
@@ -892,7 +891,6 @@ impl Driver {
             if let Some((_, editor)) = &mut editor {
                 editor.declarations(&p);
             }
-            result.capture_constant_constructor_types(&p);
             if produce && declarations_accepted {
                 result.library = Some(Arc::new(match &image {
                     Some(image) => p.into_own_library(&*image.toolchain().declarations()?),

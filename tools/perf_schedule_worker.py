@@ -169,16 +169,6 @@ def stage_law_source(request, repository, work, kit, deadline):
                 deadline, cwd=repository)
         with tarfile.open(archive) as tracked:
             tracked.extractall(source, filter="data")
-        if baseline := request["law_baseline"]:
-            locks = command(["git", "ls-tree", "-rz", "--name-only", baseline, "--", "core/programs"],
-                            deadline, cwd=repository, binary=True).stdout
-            for path in map(os.fsdecode, locks.split(b"\0")):
-                if not path.endswith("/hirsel.laws"):
-                    continue
-                output = kit / "baseline-locks" / relative(path)
-                output.parent.mkdir(parents=True, exist_ok=True)
-                output.write_bytes(command(["git", "show", f"{baseline}:{path}"], deadline,
-                                           cwd=repository, binary=True).stdout)
     finally:
         archive.unlink(missing_ok=True)
 
@@ -228,8 +218,7 @@ def prepare_kit(request, repository, work, deadline=None):
     guest = request | {"artifacts": artifacts, "evidence_output": evidence,
                        "evidence_dir": f"dispatch/{request['id']}/returned/{evidence}"}
     if request.get("pool") == "boat-law":
-        guest.update(command=["law-source/tools/perf-check-worker"],
-                     baseline_locks="baseline-locks" if request["law_baseline"] else None)
+        guest.update(command=["law-source/tools/perf-check-worker"])
     write_json(kit / "perf-request.json", guest)
     shutil.copy2(TOOLS / "perf_board_transport.py", kit / "perf-board-emit")
     shutil.copy2(TOOLS / "perf_board_guest.py", kit / "perf_board_guest.py")

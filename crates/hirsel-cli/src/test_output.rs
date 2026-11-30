@@ -65,7 +65,6 @@ impl Reporter for Output {
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&Report>,
-        regressions: Option<Vec<String>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if json {
             let mut report =
@@ -73,15 +72,9 @@ impl Reporter for Output {
             if let Some(coverage) = coverage {
                 report["coverage"] = coverage.document.clone();
             }
-            if let Some(regressions) = regressions {
-                report["law_regressions"] = serde_json::json!(regressions);
-            }
             hirsel_core_driver::meter::law_report::finish(&report)
                 .map_err(|error| format!("write test report: {error}"))?;
         } else {
-            for red in regressions.into_iter().flatten() {
-                println!("{red}");
-            }
             if let Some(coverage) = coverage {
                 print!("{}", coverage.text);
             }

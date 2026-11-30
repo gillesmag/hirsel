@@ -851,8 +851,7 @@ exit code: `hirsel test` exits as it does without it, and `hirsel coverage` exit
 reports, 1 when it refuses an input (another format version, or inputs from builds of
 different sources) and 2 on usage errors.
 
-`hirsel laws` stays static and about the lock: `check` and `write` run no test, and it has
-no coverage option. Coverage never enters a law row or `hirsel.laws`.
+Coverage never enters a law row.
 
 ## Test rounds and explanation
 

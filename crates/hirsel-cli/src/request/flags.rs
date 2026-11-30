@@ -60,8 +60,6 @@ pub(super) struct CompilerFlags {
     pub(super) replay_tape: Option<String>,
     pub(super) test_replay: bool,
     pub(super) test_laws: bool,
-    pub(super) test_write_laws: bool,
-    pub(super) law_baseline: Option<PathBuf>,
     pub(super) test_rerun: bool,
     pub(super) test_explain: bool,
     pub(super) test_since: Option<String>,
@@ -156,8 +154,6 @@ impl CompilerFlags {
                 }
                 Opt::Replay => flags.test_replay = true,
                 Opt::Laws => flags.test_laws = true,
-                Opt::WriteLaws => flags.test_write_laws = true,
-                Opt::LawsBaseline(value) => flags.law_baseline = Some(PathBuf::from(value)),
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::LinkOnly => {}
                 Opt::ExplainTests => flags.test_explain = true,
@@ -302,24 +298,6 @@ impl CompilerFlags {
         }
         if flags.test_filter.is_some() && !flags.test_exact.is_empty() {
             return Err("test: --filter and --exact cannot be combined".into());
-        }
-        if flags.law_baseline.is_some() {
-            for (narrowed, option) in [
-                (flags.test_filter.is_some(), "--filter"),
-                (!flags.test_exact.is_empty(), "--exact"),
-                (flags.test_seed.is_some(), "--seed"),
-                (flags.test_sim, "--sim"),
-                (flags.test_seeds.is_some(), "--seeds"),
-                (flags.corpus_path.is_some(), "--property-corpus"),
-                (flags.test_replay, "--replay"),
-            ] {
-                if narrowed {
-                    return Err(format!(
-                        "test: --laws-baseline compares a full run; drop {option}"
-                    )
-                    .into());
-                }
-            }
         }
         if matches!(command, "check" | "build" | "run") {
             let nodes = settings.number(settings::SCHEMA_NODES)?;

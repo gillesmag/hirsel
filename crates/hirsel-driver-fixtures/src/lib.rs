@@ -167,10 +167,7 @@ impl<C: PackageCommand> PackageLaw<C> {
             "--package-store".into(),
             self.path(store).to_str().unwrap().into(),
         ]);
-        if matches!(
-            arguments[0],
-            "check" | "test" | "run" | "build" | "inspect" | "laws"
-        ) {
+        if matches!(arguments[0], "check" | "test" | "run" | "build" | "inspect") {
             if !arguments.contains(&"--recipe") && !arguments.contains(&"--libraries") {
                 args.extend([
                     "--libraries".into(),
@@ -189,10 +186,7 @@ impl<C: PackageCommand> PackageLaw<C> {
             ]);
         }
         if matches!(arguments[0], "run" | "test" | "build") {
-            let runtime = if arguments
-                .iter()
-                .any(|arg| matches!(*arg, "--laws" | "--write-laws" | "--laws-baseline"))
-            {
+            let runtime = if arguments.iter().any(|arg| *arg == "--laws") {
                 record_runtime(&self.workspace)
             } else {
                 archive(&self.workspace, "HIRSEL_CORE_RT_ARCHIVE")

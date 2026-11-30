@@ -35,7 +35,7 @@ def stage_helper(compiler, sources, work, package, members):
         workspace = root / 'programs'
         for member in members:
             shutil.copytree(sources / member, workspace / member,
-                            ignore=shutil.ignore_patterns('hirsel.lock', 'hirsel.laws', 'corpus'))
+                            ignore=shutil.ignore_patterns('hirsel.lock', 'corpus'))
         hcfg.workspace(workspace, members)
         for library in ('core', 'std'):
             (root / library).symlink_to((sources.parent / library).resolve(strict=True), target_is_directory=True)
@@ -148,7 +148,7 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
             (staged / library).symlink_to((libraries / library).resolve(), target_is_directory=True)
         for package in ('platform', 'runner', 'store'):
             shutil.copytree(libraries / 'programs' / package, programs / package,
-                            ignore=shutil.ignore_patterns('hirsel.lock', 'hirsel.laws', 'corpus'))
+                            ignore=shutil.ignore_patterns('hirsel.lock', 'corpus'))
         (programs / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["platform", "runner", "store"])\n')
         objects = directory / 'objects'
         subprocess.run([compiler, '--emit-store-retain-objects', programs / 'platform',

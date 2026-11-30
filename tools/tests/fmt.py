@@ -76,7 +76,6 @@ else:
         self.write('tools/check_doc_refs.py', '')
         self.write('editors/tree-sitter-hirsel/check-local', '')
         self.write('core/std/API-INDEX.md', 'current')
-        self.write('core/tools/law_board.py', '')
         self.write('core/tools/check_std_api_recipes.py', '')
         self.write('core/tools/std_api_index.py', '''import os, subprocess, sys
 from pathlib import Path
@@ -96,7 +95,6 @@ sys.exit(index.read_text() != 'current')
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
                                check_spec_narration=lambda root, *, blocking: True,
-                               law_lock_plan=lambda changed_only: (set(), 'no law-lock inputs changed', 0),
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
         for active in [patch.multiple(fmt, **self.preflights),
                        patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]:
@@ -169,7 +167,7 @@ sys.exit(index.read_text() != 'current')
                 with patch.dict(os.environ, {'FIXTURE_IMPORT_STATUS': '9'}):
                     status, output = self.run_fmt_result(*args)
                 self.assertEqual((status, sorted(output.strip().splitlines())),
-                                 (9, ['Darwin archive import law', 'fmt: fail via no laws']))
+                                 (9, ['Darwin archive import law', 'fmt: fail']))
                 if path == 'src/lib.rs':
                     self.git('checkout', 'HEAD', '--', path)
                 else:
@@ -216,112 +214,6 @@ sys.exit(index.read_text() != 'current')
         index = self.write('core/std/API-INDEX.md', 'stale')
         self.assertEqual(self.run_fmt('--check'), 1)
         self.assertEqual(index.read_text(), 'stale')
-
-    def law_index(self):
-        packages = {
-            'leaf': {
-                'inputs': {'core/programs/leaf/hirsel.hcfg', 'core/programs/leaf/hirsel.laws',
-                           'core/programs/leaf/leaf.hirsel'},
-                'dependencies': set(),
-            },
-            'dep': {
-                'inputs': {'core/programs/dep/hirsel.hcfg', 'core/programs/dep/hirsel.laws',
-                           'core/programs/dep/dep.hirsel'},
-                'dependencies': set(),
-            },
-            'app': {
-                'inputs': {'core/programs/app/hirsel.hcfg', 'core/programs/app/hirsel.laws',
-                           'core/programs/app/app.hirsel'},
-                'dependencies': {'dep'},
-            },
-            'ffi': {
-                'inputs': {'core/programs/ffi/hirsel.hcfg', 'core/programs/ffi/hirsel.laws',
-                           'core/programs/ffi/native.hirsel', 'core/programs/ffi/libffi.a'},
-                'dependencies': set(),
-            },
-        }
-        return {'packages': packages, 'inputs': fmt.law_lock_input_index(packages)}
-
-    def law_selection(self, index):
-        return fmt.select_law_lock_packages(fmt.changed_paths(), index)
-
-    def test_law_selection_leaf_package_edit_selects_only_that_package(self):
-        index = self.law_index()
-        self.write('core/programs/leaf/leaf.hirsel', 'fn f() {}\n')
-        selected, reason = self.law_selection(index)
-        self.assertEqual((selected, reason), ({'leaf'}, 'affected'))
-
-    def test_law_selection_dependency_edit_selects_dependency_and_consumer(self):
-        index = self.law_index()
-        self.write('core/programs/dep/dep.hirsel', 'fn f() {}\n')
-        selected, reason = self.law_selection(index)
-        self.assertEqual((selected, reason), ({'dep', 'app'}, 'affected'))
-
-    def test_law_selection_compiler_and_std_edits_select_every_package(self):
-        index = self.law_index()
-        for path in ['crates/hirsel-cli/src/request.rs', 'core/std/int.hirsel']:
-            with self.subTest(path=path):
-                self.write(path, 'changed\n')
-                selected, reason = self.law_selection(index)
-                self.assertEqual(selected, set(index['packages']))
-                self.assertTrue(reason.endswith(path), reason)
-                (self.root / path).unlink()
-
-    def test_law_selection_foreign_code_file_selects_its_owner(self):
-        index = self.law_index()
-        self.write('core/programs/ffi/libffi.a', 'archive\n')
-        selected, reason = self.law_selection(index)
-        self.assertEqual((selected, reason), ({'ffi'}, 'affected'))
-
-    def test_fmt_passes_selected_law_packages_and_prints_their_reason(self):
-        self.write('core/tools/law_board.py', '''import sys
-args = sys.argv[1:]
-del args[args.index('--progress'):args.index('--progress') + 2]
-print('law-board-args ' + ' '.join(args))
-''')
-        self.write('core/programs/leaf/leaf.hirsel', 'fn f() {}\n')
-        with patch.object(fmt, 'law_lock_plan', return_value=({'leaf'}, 'affected', 4)):
-            status, output = self.run_fmt_result('--check')
-        self.assertEqual(status, 0)
-        self.assertIn('law locks: affected leaf (1/4 packages)', output)
-        compiler = str(self.root / '.buck2/bin/hirsel')
-        self.assertIn(f'law-board-args check --compiler {compiler} --packages leaf', output)
-
-    def test_spent_budget_kills_the_laws_group_and_reports_unchecked_locks(self):
-        child_pid = self.root / 'law-child.pid'
-        self.write('core/tools/law_board.py', f'''import subprocess, sys, time
-from pathlib import Path
-progress = Path(sys.argv[sys.argv.index('--progress') + 1])
-progress.write_text('plan store checkbox codec\\ndone checkbox 0\\n')
-child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
-Path({str(child_pid)!r}).write_text(str(child.pid))
-time.sleep(600)
-''')
-        with patch.object(fmt, 'law_lock_plan', return_value=(None, 'test full run', None)):
-            started = time.monotonic()
-            status, output = self.run_fmt_result('--check', '--budget', '5')
-        self.assertEqual(status, fmt.INCOMPLETE_EXIT)
-        self.assertNotEqual(fmt.INCOMPLETE_EXIT, 0)
-        self.assertLess(time.monotonic() - started, 60)
-        self.assertEqual(output.strip().splitlines()[-1],
-                         'fmt: INCOMPLETE — 2 law locks unchecked: store, codec')
-        pid = int(child_pid.read_text())
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)
-
-    def test_law_lock_check_covers_the_full_workspace(self):
-        self.write('core/tools/law_board.py', '''import sys
-from pathlib import Path
-
-assert sys.argv[1:4] == ['check', '--compiler', str(Path.cwd() / '.buck2/bin/hirsel')]
-assert '--packages' not in sys.argv
-print('fixture.test/codec@1/vectors/round_trip: stale oracle')
-sys.exit(1)
-''')
-        with patch.object(fmt, 'law_lock_plan', return_value=(None, 'test full run', None)):
-            status, output = self.run_fmt_result('--check')
-        self.assertEqual(status, 1)
-        self.assertIn('fixture.test/codec@1/vectors/round_trip: stale oracle', output)
 
     def test_refusal_fixtures_are_preserved_even_when_their_syntax_parses(self):
         for text in ['// expect: refuse LANG-5 at 2:7\nfn f(\n',

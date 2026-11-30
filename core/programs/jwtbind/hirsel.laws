@@ -1,9 +1,0 @@
-hirsel.laws 1
-jwtbind@1/jwtbind/jwt_caller_map src=bc81b46e5f128b7a sig=36e052dd8ca037ac run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_config_refused src=a96cbd558dd6e272 sig=8424e6c7c91100bc run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_default_place src=27772501df27a385 sig=0b1d98a1c74e1614 run=607dcf6bff52df2b bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_expiry_instant src=d5a4b9f27b63df1f sig=363df6313272cf28 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_hmac_bind src=927d9966f840928f sig=9bb30b695b618aad run=b068454df6ce3cee bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_rotation src=cd25246c6196688f sig=f2fca979bae0ea9a run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_unavailable_remote src=0db2badd4288e385 sig=14dbb0f9285aeae3 run=a58227ecac7d1e85 bug=- oracle=- rows=pending
-jwtbind@1/jwtbind/jwt_unavailable_seed src=fdb92f88841b42cb sig=e46ee131649ff129 run=a58227ecac7d1e85 bug=- oracle=- rows=pending

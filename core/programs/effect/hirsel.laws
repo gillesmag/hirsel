@@ -1,4 +1,0 @@
-hirsel.laws 1
-effect@1/laws/preview_command_without_grant src=37abf8e07d1d4a6e sig=79e647e1a3aab518 run=ad14684581476a83 bug=- oracle=- rows=pending
-effect@1/laws/restored_op_is_inert src=3f6c8745aad5025f sig=92d6d0f7b34e242d run=ba799caff9b50348 bug=- oracle=- rows=pending
-effect@1/laws/sequenced_push src=b098b76806256ecb sig=0c8fb6a039e332fd run=7338608ae6c89dee bug=- oracle=- rows=pending

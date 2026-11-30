@@ -160,67 +160,6 @@ pub fn retained_test_closure(
 }
 
 impl CheckProduct {
-    pub(crate) fn capture_constant_constructor_types(
-        &mut self,
-        program: &hirsel_core_front::Program<'_>,
-    ) {
-        self.constant_constructor_types = program
-            .constants
-            .own_iter()
-            .filter(|c| !c.constructor_types.is_empty())
-            .map(|c| (c.path.clone(), c.constructor_types.clone()))
-            .collect();
-    }
-
-    /// Definitions named by this test-source item after constructor checking.
-    pub fn append_test_definition_reads(
-        &self,
-        id: DefinitionId,
-        pending: &mut Vec<DefinitionId>,
-    ) -> io::Result<()> {
-        let path = self.index.definition_path(id);
-        let header = self
-            .headers
-            .row(id)
-            .ok_or_else(|| io::Error::other(format!("law source is missing for {path}")))?;
-        let candidates = header.contextual_candidates.as_deref().unwrap_or_default();
-        pending.extend(
-            header
-                .reads
-                .iter()
-                .chain(&header.body_reads)
-                .filter(|id| candidates.binary_search(id).is_err())
-                .copied(),
-        );
-        if header.contextual_candidates.is_none() {
-            return Ok(());
-        }
-        let unresolved =
-            || io::Error::other(format!("law lock cannot resolve constructors in {path}"));
-        let body;
-        let types = if let Some(types) = self.constant_constructor_types.get(&path) {
-            types
-        } else {
-            body = self.demand_body(&path).map_err(|_| unresolved())?;
-            let check = &body.check;
-            if check.function.is_none() || !check.refusals.is_empty() {
-                return Err(unresolved());
-            }
-            &check.constructor_types
-        };
-        if types.is_empty() {
-            return Err(unresolved());
-        }
-        for ty in types {
-            pending.push(self.headers.id(ty).ok_or_else(|| {
-                io::Error::other(format!(
-                    "law lock cannot find resolved constructor type {ty} in {path}"
-                ))
-            })?);
-        }
-        Ok(())
-    }
-
     /// Tests declared in this request's source modules. Published dependencies
     /// retain their reference restrictions but are not rediscovered as local tests.
     pub fn tests(&self) -> impl Iterator<Item = &DefPath> {

@@ -1,14 +1,14 @@
 //! A `hirsel test` request as a session (`docs/spec/cli.md`, "The resident
 //! compiler"): the driver checks and builds, and hands each unit's launches
 //! to its caller, which runs them ([`super::launch::drive`]) and steps the unit
-//! with what ran. Its rows print in unit order as units end; coverage and the
-//! law lock fold at [`TestSession::finish`]. A one-shot request drives its
+//! with what ran. Its rows print in unit order as units end; coverage folds
+//! at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
 use super::identity::InstancePlan;
 use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
 use super::snapshot::{Snapshot, TestPlan};
-use super::{LawReport, RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
+use super::{RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
 use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
@@ -367,16 +367,12 @@ pub struct Prepare {
     pub tests: Vec<DefPath>,
     pub owner: Option<PackageId>,
     pub explain: bool,
-    pub law_inventory: Option<crate::law_lock::Inventory>,
-    pub law_directory: PathBuf,
-    pub law_baseline: Option<crate::law_lock::Baseline>,
     pub corpus: Option<Corpus>,
     pub corpus_requested: bool,
     pub cache: Option<TestCache>,
     pub sim: bool,
     pub replay: bool,
     pub laws: bool,
-    pub write_laws: bool,
     pub rerun: bool,
     pub coverage: Option<super::Flags>,
     pub jobs: NonZeroUsize,
@@ -405,7 +401,6 @@ pub struct TestSession {
     cache: Option<TestCache>,
     rerun: bool,
     laws: bool,
-    write_laws: bool,
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
     units: Vec<Unit>,
@@ -415,12 +410,8 @@ pub struct TestSession {
     ended: BTreeMap<usize, TestResult>,
     reported: usize,
     rows: Vec<serde_json::Value>,
-    observations: BTreeMap<String, LawReport>,
     coverage: Option<(super::Session, super::Flags)>,
     no_tests: bool,
-    law_inventory: Option<crate::law_lock::Inventory>,
-    law_directory: PathBuf,
-    law_baseline: Option<crate::law_lock::Baseline>,
     json: bool,
     meter: Meter,
     metrics: Option<PathBuf>,
@@ -517,7 +508,6 @@ impl TestSession {
             cache: prepare.cache,
             rerun: prepare.rerun,
             laws: prepare.laws,
-            write_laws: prepare.write_laws,
             plain_runtime: prepare.plain_runtime,
             corpus: prepare.corpus,
             units,
@@ -526,12 +516,8 @@ impl TestSession {
             ended: BTreeMap::new(),
             reported: 0,
             rows: Vec::new(),
-            observations: BTreeMap::new(),
             coverage,
             no_tests,
-            law_inventory: prepare.law_inventory,
-            law_directory: prepare.law_directory,
-            law_baseline: prepare.law_baseline,
             reporter: prepare.reporter,
             json: prepare.json,
             meter: prepare.meter,
@@ -601,45 +587,25 @@ impl TestSession {
         self.finish()
     }
 
-    /// Fold the law lock, baseline and coverage, print the report, and give
+    /// Fold coverage, print the report, and give
     /// the request's exit status.
     pub fn finish(mut self) -> Result<i32, Box<dyn std::error::Error>> {
         let timing = hirsel_core_driver::meter::law_report::span("reporting");
-        if let Some(current) = &self.law_inventory {
-            crate::law_lock::update(&self.law_directory, |lock| {
-                lock.record(current, &self.observations)
-            })?;
-        }
-        let regressions = self
-            .law_baseline
-            .as_ref()
-            .map(|baseline| baseline.compare(&self.observations));
-        let law_red = regressions.as_ref().is_some_and(|rows| !rows.is_empty());
         let coverage = self.coverage.take().and_then(|(session, flags)| {
             let scope = self.options.coverage.as_ref().unwrap();
             session.finish(&self.product, scope, &mut self.rows, &flags)
         });
         let summary = Summary::from_rows(&self.rows);
-        let failed = law_red || summary.failed != 0 || summary.timed_out != 0;
+        let failed = summary.failed != 0 || summary.timed_out != 0;
         let passed = !self.no_tests && !failed;
         drop(timing);
-        self.reporter.finish(
-            self.json,
-            passed,
-            &summary,
-            &self.rows,
-            coverage.as_ref(),
-            regressions,
-        )?;
+        self.reporter
+            .finish(self.json, passed, &summary, &self.rows, coverage.as_ref())?;
         self.meter.finish("test execution/output");
         if let Some(path) = &self.metrics {
             self.meter.write_metrics(path.clone())?;
         }
-        Ok(if self.no_tests && !law_red {
-            2
-        } else {
-            i32::from(failed)
-        })
+        Ok(if self.no_tests { 2 } else { i32::from(failed) })
     }
 
     fn report(&mut self, unit: usize, result: TestResult) {
@@ -688,16 +654,6 @@ impl TestSession {
                     }
                     row["law_strength"] = strength.into();
                     row["laws"] = outcome.laws.json_rows();
-                }
-                if self.write_laws || self.law_baseline.is_some() {
-                    match self.observations.entry(test.to_string()) {
-                        std::collections::btree_map::Entry::Occupied(mut held) => {
-                            held.get_mut().merge(outcome.laws)
-                        }
-                        std::collections::btree_map::Entry::Vacant(slot) => {
-                            slot.insert(outcome.laws);
-                        }
-                    }
                 }
                 row
             }
@@ -888,6 +844,5 @@ pub trait Reporter: Sync {
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&crate::coverage::Report>,
-        regressions: Option<Vec<String>>,
     ) -> Result<(), Box<dyn std::error::Error>>;
 }

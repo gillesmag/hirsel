@@ -426,7 +426,6 @@ pub enum CompilerOption {
     Interface,
     Json,
     Laws,
-    LawsBaseline(String),
     Libraries(String),
     LinkKit(String),
     LinkOnly,
@@ -477,7 +476,6 @@ pub enum CompilerOption {
     TestTimeout(String),
     Transitive,
     Unused,
-    WriteLaws,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

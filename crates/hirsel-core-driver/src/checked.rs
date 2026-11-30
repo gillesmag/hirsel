@@ -57,7 +57,6 @@ impl CheckProduct {
             export_declarations: BTreeMap::new(),
             program_exports: None,
             headers: Arc::default(),
-            constant_constructor_types: BTreeMap::new(),
             constant_values: Arc::default(),
             validation: Vec::new(),
         }

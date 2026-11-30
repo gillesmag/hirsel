@@ -1,3 +1,0 @@
-hirsel.laws 1
-hirsel.ai/spatial@1/tests/box_query_matches_model src=c9adcff49eca7b61 sig=2a7253a68eb331c1 run=3f8e561022dae48c bug=- oracle=- rows=pending
-hirsel.ai/spatial@1/tests/hilbert_ranges src=e336ae4b8065a5fc sig=fabbe64266827ec5 run=1ddd99282e86b5b8 bug=- oracle=- rows=pending

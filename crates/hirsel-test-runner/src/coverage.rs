@@ -255,8 +255,8 @@ impl Site {
     }
 }
 
-/// A function that holds sites: the hash of its source (as `hirsel.laws`
-/// hashes it) and its place.
+/// A function that holds sites: the short hash of its source without doc
+/// comments, and its place.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Function {
     pub src: Option<String>,
@@ -517,13 +517,13 @@ impl Profile {
         use sha2::Digest as _;
         let mut hash = sha2::Sha256::new();
         for (test, seed) in self.pairs() {
-            crate::law_lock::part(&mut hash, test.as_bytes());
-            crate::law_lock::part(
+            crate::source_hash::part(&mut hash, test.as_bytes());
+            crate::source_hash::part(
                 &mut hash,
                 &seed.map_or_else(Vec::new, |s| s.to_le_bytes().to_vec()),
             );
         }
-        crate::law_lock::short(hash.finalize().as_ref())
+        crate::source_hash::short(hash.finalize().as_ref())
     }
 
     fn selection(&self) -> Value {

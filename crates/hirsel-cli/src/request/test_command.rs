@@ -18,15 +18,11 @@ pub(super) struct Request<'a> {
     pub test_explain: bool,
     pub test_since: Option<String>,
     pub comparison: Option<test_revision::Inputs>,
-    pub law_files: Option<hirsel_test_runner::law_lock::TestFiles>,
-    pub law_directory: PathBuf,
-    pub law_baseline: Option<hirsel_test_runner::law_lock::Baseline>,
     pub corpus_path: Option<PathBuf>,
     pub test_cache: PathBuf,
     pub test_sim: bool,
     pub test_replay: bool,
     pub test_laws: bool,
-    pub test_write_laws: bool,
     pub test_rerun: bool,
     pub test_coverage: bool,
     pub coverage: test_run::Flags,
@@ -61,15 +57,11 @@ impl Request<'_> {
             test_explain,
             test_since,
             comparison,
-            law_files,
-            law_directory,
-            law_baseline,
             corpus_path,
             test_cache,
             test_sim,
             test_replay,
             test_laws,
-            test_write_laws,
             test_rerun,
             test_coverage,
             coverage,
@@ -96,13 +88,6 @@ impl Request<'_> {
                 product, &options, &runs, &tests, json,
             )));
         }
-        let law_inventory = law_files
-            .filter(|_| !test_explain)
-            .as_ref()
-            .map(|files| {
-                hirsel_test_runner::law_lock::Inventory::of(&product, &tests, files, &runs)
-            })
-            .transpose()?;
         let corpus = corpus_path
             .as_deref()
             .filter(|_| !test_explain)
@@ -116,9 +101,6 @@ impl Request<'_> {
                 tests,
                 owner,
                 explain: test_explain,
-                law_inventory,
-                law_directory,
-                law_baseline,
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
                     hirsel_test_runner::test_run::TestCache::read_only(&test_cache)
@@ -135,8 +117,7 @@ impl Request<'_> {
                 sim: test_sim,
                 replay: test_replay,
                 laws: test_laws,
-                write_laws: test_write_laws,
-                rerun: test_rerun || test_write_laws,
+                rerun: test_rerun,
                 coverage: test_coverage.then_some(coverage),
                 jobs: test_jobs.map_or_else(hirsel_test_runner::test_run::affinity_jobs, Ok)?,
                 timeout: test_timeout,

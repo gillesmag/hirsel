@@ -844,7 +844,6 @@ Notes:
 
 Lanes land in order on top of each other. Each lane:
 - updates `hirsel.hcfg`;
-- regenerates `hirsel.laws` (`hirsel laws write core/programs/store --libraries core`);
 - runs its laws, O1 and its O4 control;
 - runs the placement gate and the root surface gate (§9.2);
 - passes `python3 tools/buck2/fmt.py --check`.

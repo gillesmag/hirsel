@@ -78,7 +78,6 @@ fn run_compiler_request(
         .map(PathBuf::from)
         .or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
     let test_command = command == "test";
-    let static_laws = matches!(command, "laws check" | "laws write");
     let recipe_command = command == "build";
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
@@ -134,9 +133,7 @@ fn run_compiler_request(
         replay_outputs,
         replay_tape,
         test_replay,
-        mut test_laws,
-        test_write_laws,
-        law_baseline,
+        test_laws,
         test_rerun,
         test_explain,
         test_since,
@@ -150,15 +147,7 @@ fn run_compiler_request(
     } = flags;
     let diagnostic_paths = DiagnosticPaths::from_env(json)?;
     use hirsel_core_driver::installation::Flavour;
-    let law_baseline = law_baseline
-        .as_deref()
-        .map(hirsel_test_runner::law_lock::Baseline::read)
-        .transpose()?;
-    test_laws |= test_write_laws || law_baseline.is_some();
     let test_coverage = coverage.on();
-    if test_write_laws && manifest.is_some() {
-        return Err("test: --write-laws requires a package directory".into());
-    }
     if expect_verdict.is_some() && !test_replay {
         return Err("--expect-verdict requires --replay".into());
     }
@@ -177,7 +166,7 @@ fn run_compiler_request(
         .filter(|name| name::alias(name) && !Path::new(name).exists());
     let vector = dir
         .as_deref()
-        .filter(|dir| (static_laws || test_explain) && dir.join("test.hcfg").is_file());
+        .filter(|dir| test_explain && dir.join("test.hcfg").is_file());
     let app_directory = if let Some(archive) = archive {
         archive
             .parent()
@@ -193,7 +182,7 @@ fn run_compiler_request(
     .or_else(|| {
         (manifest.is_none()
             && recipe_root.is_none()
-            && (static_laws || matches!(command, "check" | "build" | "run" | "test")))
+            && matches!(command, "check" | "build" | "run" | "test"))
         .then(|| PathBuf::from("."))
     });
     let (package_mode, package_store, mut workspace_app) = match package_input {
@@ -225,11 +214,10 @@ fn run_compiler_request(
             installed_packages,
         )?);
     } else if let Some(package_store) = package_store
-        && (static_laws
-            || matches!(
-                command,
-                "check" | "build" | "run" | "test" | "inspect" | "tape replay"
-            ))
+        && matches!(
+            command,
+            "check" | "build" | "run" | "test" | "inspect" | "tape replay"
+        )
     {
         if let Some(directory) = &app_directory {
             if let Some(workspace) = package_stages.measure("workspace", || {
@@ -257,14 +245,11 @@ fn run_compiler_request(
                 let mut deferred_lock = None;
                 if historical && vector.is_none() {
                     Lock::compare(&resolved, Mode::Frozen)?;
-                } else if vector.is_none()
-                    && ((!static_laws && !test_explain) || package_mode.flag().is_some())
-                {
+                } else if vector.is_none() && (!test_explain || package_mode.flag().is_some()) {
                     deferred_lock =
                         package_stages.lock(&resolved, package_mode, explicit_definition)?;
                 }
-                let include_tests = static_laws
-                    || matches!(command, "check" | "test")
+                let include_tests = matches!(command, "check" | "test")
                     || inspection
                         .as_ref()
                         .is_some_and(|option| option.includes_tests());
@@ -551,7 +536,7 @@ fn run_compiler_request(
         return Err("image production takes sources, not an image".into());
     }
     let mut manifest_runs = None;
-    let (mut test_owner, mut package_root) = (None, None);
+    let mut test_owner = None;
     let mut request = if let Some(manifest) = manifest {
         CheckRequest {
             inputs: serde_json::from_slice::<CorpusManifest>(&std::fs::read(&manifest)?)?,
@@ -576,7 +561,7 @@ fn run_compiler_request(
                 dir.as_deref().ok_or("missing package directory")?,
             )?,
         };
-        (test_owner, package_root) = (Some(app.package.package.clone()), app.manifest.clone());
+        test_owner = Some(app.package.package.clone());
         manifest_runs = app.tests.take();
         app.program_grants(command, &mut grants)?;
         if let Some(root) = libraries {
@@ -617,7 +602,7 @@ fn run_compiler_request(
     }
     // PROG-4: each test's run configuration, from the package's manifest
     // when it declares one, else from the command line.
-    let test_runs = if test_command || static_laws {
+    let test_runs = if test_command {
         request.entry = None;
         Some(match manifest_runs {
             Some(runs) => {
@@ -652,34 +637,6 @@ fn run_compiler_request(
         Driver::new(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(diagnostic_paths.clone());
     if recipe_command && let Some(install) = &installed {
         driver.select_prepared_library(install, &target, &mut request)?;
-    }
-    let law_files = (static_laws || test_write_laws)
-        .then(|| hirsel_test_runner::law_lock::test_files(&request));
-    let law_directory = &vector
-        .map(Path::to_owned)
-        .or(package_root)
-        .or_else(|| dir.clone())
-        .unwrap_or_default();
-    let static_check = (command == "laws check")
-        .then(|| {
-            hirsel_test_runner::law_lock::StaticCheck::read(
-                hirsel_compiler_id::IDENTITY,
-                &request,
-                law_directory,
-                &TestCache::select_root(test_cache.as_deref())?,
-                test_runs.as_ref().unwrap(),
-                image
-                    .as_ref()
-                    .or(installed_std.as_ref())
-                    .map(|image| image.identity),
-            )
-        })
-        .transpose()?;
-    if let Some(exit) = static_check
-        .as_ref()
-        .and_then(hirsel_test_runner::law_lock::StaticCheck::answer_cached)
-    {
-        return conclude(Outcome::Exit(exit));
     }
     let sources = hirsel_core_driver::SourceFiles::of(&request, diagnostic_paths);
     if let Some(owner) = &test_owner {
@@ -790,7 +747,6 @@ fn run_compiler_request(
     let recordable = command != "image"
         && !pack_check
         && !test_command
-        && !static_laws
         && (!recipe_command || dev.is_some())
         && grants.foreign.is_empty()
         && inspection.is_none()
@@ -929,17 +885,6 @@ fn run_compiler_request(
     let accepted = reach
         .as_ref()
         .map_or_else(|| product.accepted(), |r| r.accepted());
-    if static_laws && accepted {
-        let exit = hirsel_test_runner::law_lock::answer_static(
-            &product,
-            test_owner.as_ref(),
-            law_files.as_ref().unwrap(),
-            test_runs.as_ref().unwrap(),
-            law_directory,
-            static_check,
-        )?;
-        return conclude(Outcome::Exit(exit));
-    }
     if accepted && let Some(inspection) = inspection {
         inspection.write(&product, selected_entry.as_ref(), json)?;
         return conclude(Outcome::Exit(0));
@@ -970,15 +915,11 @@ fn run_compiler_request(
             test_explain,
             test_since,
             comparison,
-            law_files,
-            law_directory: law_directory.clone(),
-            law_baseline,
             corpus_path,
             test_cache: TestCache::select_root(test_cache.as_deref())?,
             test_sim,
             test_replay,
             test_laws,
-            test_write_laws,
             test_rerun,
             test_coverage,
             coverage,

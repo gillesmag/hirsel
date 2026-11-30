@@ -167,12 +167,6 @@ commands! {
         Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
     "lean probe", "lean probe DEFINITION --inputs MANIFEST --store DIRECTORY", "Report instructions the Lean extractor excludes.";
         Lean(LeanOption), One: HELP, Store as Once, Inputs as Once;
-    "laws", "laws <check|write> [package-dir] [options]", "Check or refresh the generated law lock.";
-        Simple(NoOption), Namespace: HELP;
-    "laws check", "laws check [package-dir] [options]", "Check the static columns of the law lock without running tests.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store, TestCache;
-    "laws write", "laws write [package-dir] [options]", "Refresh the static columns of the law lock without running tests.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP, Libraries, Store;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
     "cache", "cache <info|export|import>", "Inspect or transfer signed compilation records.";
@@ -381,7 +375,7 @@ commands! {
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
     "test", "test [package-dir] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, WriteLaws, LawsBaseline, HELP,
+            PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, HELP,
             Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestCache, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,

@@ -83,8 +83,6 @@ flags! {
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";
     ExpectVerdict ["--expect-verdict"] "VERDICT" => "With --replay, require each selected test's replay to end with VERDICT.";
     Laws ["--laws"] => "Observe settled law verdicts in the recording build.";
-    WriteLaws ["--write-laws"] => "Observe laws and update the executed tests' rows in hirsel.laws.";
-    LawsBaseline ["--laws-baseline"] "FILE" => "Compare a full observed test run with the law lock at FILE.";
     TapeOut ["--out"] "FILE" => "Create this private export file exclusively.";
     After ["--after"] "POSITION" => "Resume after the reported position.";
     Ready ["--ready"] => "Require fresh positive serving evidence.";

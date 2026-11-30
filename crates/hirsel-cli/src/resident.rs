@@ -33,7 +33,7 @@
 //! connection: the server answers with the session's plan, the client steps
 //! each unit and runs every launch the server hands back (under the client's
 //! directory and environment, which write the pass cache), and the server
-//! folds coverage and the law lock when the client finishes. Hanging up drops
+//! folds coverage when the client finishes. Hanging up drops
 //! the session.
 //!
 //! No request holds the server: [`budget`] refuses a client that waited

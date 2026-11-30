@@ -1,8 +1,0 @@
-hirsel.laws 1
-fleet_kernel@1/laws/advisory_k10_lattice_laws src=f31e1a5d48595b09 sig=4a8a92dc40408fe9 run=5ffc56bae06a36d7 bug=e14b4a927dd5d856 oracle=cc71362f98e760cb rows=pending
-fleet_kernel@1/laws/barrier_freeze_codec_keys_and_k13_outcomes src=f49142c0e6480552 sig=ed87ba13b1913045 run=5ffc56bae06a36d7 bug=9d01041b06ba1d00 oracle=c260ffd58c319cdc rows=pending
-fleet_kernel@1/laws/move_kernel_closes_three_stale_races_and_lost_h src=5f4e5919a1c37118 sig=66277477d3eb099b run=5ffc56bae06a36d7 bug=6b0679117cf1e660 oracle=10ef25ab43d64531 rows=pending
-fleet_kernel@1/laws/origin_wire_49_bytes_and_o3_o4 src=265fc088794027ad sig=3a9251f21b170c21 run=5ffc56bae06a36d7 bug=e470365b53736031 oracle=682b692ae1f95af1 rows=pending
-fleet_kernel@1/laws/register_model_bfs_and_kernel_conforms src=aea96112be16e2b2 sig=a53e1c24cefdbe2e run=5ffc56bae06a36d7 bug=437f0eef619520c3 oracle=39ab6b876450f5b2 rows=pending
-fleet_kernel@1/laws/roster_reordered_revocation src=a759a04928ecc7be sig=55c15613213b5500 run=5ffc56bae06a36d7 bug=4ff0de6ed29578db oracle=5f6160083a7d1c94 rows=pending
-fleet_kernel@1/laws/sim_acto_desired_state_edits_and_conformance src=5795739a082ab21e sig=447925403f8594a2 run=5ffc56bae06a36d7 bug=1f3cac38dff3d8a1 oracle=dd7554272bdaebb6 rows=pending

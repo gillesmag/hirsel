@@ -210,7 +210,7 @@ fn place(product: &CheckProduct, scope: &Scope, records: &[&Record]) -> io::Resu
             .iter()
             .map(|&f| {
                 let function = Function {
-                    src: crate::law_lock::function_src(product, f),
+                    src: crate::source_hash::function_src(product, f),
                     place: places.point(f, 0, true),
                 };
                 (f.to_string(), function)

@@ -42,7 +42,6 @@ class Job:
 JOBS = {
     "fresh-bootstrap": Job(1800),
     "launcher-cgroup": Job(3600),
-    "laws-lock": Job(3600, (TOOLCHAIN,)),
     "laws": Job(7200, (TOOLCHAIN,), "boat-law"),
     "store-retention-trace": Job(2700, (TOOLCHAIN,)),
     "fleet-sm1-trace": Job(2700, (TOOLCHAIN,)),
@@ -101,13 +100,6 @@ def verdict(code):
 
 def python(script, *args):
     return [sys.executable, ROOT / script, *args]
-
-
-def evidence_line(path):
-    if path.is_file():
-        return next((line.strip() for line in path.read_text(errors="replace").splitlines()
-                     if line.strip()), None)
-    return None
 
 
 def printable(message):
@@ -256,15 +248,12 @@ def law_receipt(logs, code):
             continue
         reports += 1
         expected += len(tests)
-        regressions = report.get("law_regressions", [])
         for test in tests:
             expired = test.get("timed_out", False)
             timed_out |= expired
             checked += not expired
             if test.get("passed") is False:
                 first_red = first_red or test["definition"]
-        if regressions:
-            first_red = first_red or str(regressions[0])
     if timed_out:
         return Result("timed-out", checked, None, first_red or "package wall budget expired (exit 124)")
     if code or first_red:
@@ -283,42 +272,25 @@ def law_package(w, subject, output, seconds):
     scratch.mkdir()
     law_tmp = os.environ.get("HIRSEL_LAWS_SCRATCH_DIR", "/dev/shm")
     env = w.env | {"HIRSEL_LAWS_SCRATCH_DIR": law_tmp}
-    mode = "check" if w.job == "laws-lock" else "nightly"
-    args = [mode, "--compiler", w.toolchain(), "--compiler-scratch", scratch, "--logs", logs]
+    args = ["nightly", "--compiler", w.toolchain(), "--compiler-scratch", scratch, "--logs", logs]
     kind, _, package = subject.partition("/")
-    if kind == "pins" and mode == "nightly":
+    if kind == "pins":
         args += ["--pinset", package]
     elif kind == "package" and package:
         args += ["--packages", package]
     else:
-        raise ValueError(f"invalid {mode} law subject {subject!r}")
-    if mode == "nightly":
-        baseline = w.request["law_baseline"]
-        if baseline is not None:
-            args += ["--commit", wire.digest(baseline, "law baseline", (40,))]
-            if locks := w.request.get("baseline_locks"):
-                args += ["--baseline-locks", Path(locks).resolve()]
-        if w.request.get("pool") == "boat-law":
-            args += ["--test-cache", w.out / "pass-cache"]
-        (logs / "baseline.json").write_bytes(wire.canonical({"commit": baseline}))
+        raise ValueError(f"invalid law subject {subject!r}")
+    if w.request.get("pool") == "boat-law":
+        args += ["--test-cache", w.out / "pass-cache"]
     # Leave time for the package receipt to reach the controller before the outer
     # unit budget stops the worker. No law action gets a larger deadline.
     name = str((output / "run").relative_to(w.out))
     code = w.command(python("core/tools/law_board.py", *args), timeout=seconds, name=name,
                      env=env, affinity=None if w.emit else CPUS)
-    if mode == "check":
-        result = verdict(code)
-        if code == 1:
-            result = Result("failed", 1, reason=evidence_line(output / "run.log") or "law lock check failed",
-                            complete=True)
-        return result
     if kind == "pins":
         for output in sorted((logs / "pins" / package).glob("*/tests.jsonl")):
             exit_file = output.parent / "exit.json"
             report = law_receipt(output.parent, json.loads(exit_file.read_text()) if exit_file.exists() else code)
-            lock_error = evidence_line(output.parent / "lock-error.log")
-            if lock_error:
-                report = Result("failed", report.checked, report.expected, lock_error, report.complete)
             w.status(report, subject=f"{subject}/{output.parent.name}",
                      path=output.relative_to(w.out).as_posix())
     return law_receipt(logs, code)
@@ -463,7 +435,7 @@ def decoders(w):
 
 
 CHECKS = {
-    "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws-lock": laws, "laws": laws,
+    "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws": laws,
     "store-retention-trace": trace, "fleet-sm1-trace": trace, "s4-counts": s4_counts,
     "store-proofs": proofs, "fleet-proofs": proofs, "lean-proofs": proofs,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
@@ -477,42 +449,9 @@ def law_queue():
 
     workspace = law_board.hcfg.projected(law_board.WORKSPACE / "hirsel.hcfg", "pkg_v1.Workspace")["value"]
     return {
-        "laws-lock": [f"package/{name}" for name in law_board.lock_packages()],
         "laws": [f"package/{name}" for name in workspace["members"]] +
                 [f"pins/{file.parent.name}" for file in sorted(law_board.external_pins.PINS.glob("*/hirsel.hcfg"))],
     }
-
-
-def law_baseline(store, catalog, ancestors, commit, slot):
-    """Select the nearest ancestor with a fully green law generation."""
-    expected = {(job, subject) for job in ("laws", "laws-lock")
-                for shard in catalog.suites.get(job, {}).get("shards", {}).values()
-                for subject in shard["subjects"]}
-    if not expected:
-        return None
-    with store._write() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS law_baseline_selection (
-            commit_sha TEXT NOT NULL, slot INTEGER NOT NULL, baseline TEXT,
-            PRIMARY KEY (commit_sha, slot))""")
-        saved = db.execute("SELECT baseline FROM law_baseline_selection WHERE commit_sha=? AND slot=?",
-                           (commit, slot)).fetchone()
-        if saved is not None:
-            return saved["baseline"]
-        rows = db.execute("""SELECT * FROM (
-            SELECT c.job, c.subject, c.outcome, c.complete, a.commit_sha, a.slot,
-                ROW_NUMBER() OVER (PARTITION BY c.job,c.subject,a.commit_sha,a.slot
-                    ORDER BY a.generation DESC,a.retry DESC,c.finished_at IS NOT NULL DESC,c.observed_at DESC) AS latest
-            FROM check_status c JOIN attempt a USING (attempt_id)
-            WHERE c.job IN ('laws', 'laws-lock') AND a.purpose='ordinary' AND a.fenced_at IS NULL
-        ) WHERE latest=1 AND complete=1 AND outcome='ok'""")
-        greens = {}
-        for row in rows:
-            key = row["commit_sha"], row["slot"]
-            greens.setdefault(key, set()).add((row["job"], row["subject"]))
-        completed = {sha for (sha, _), subjects in greens.items() if expected <= subjects}
-        baseline = next((sha for sha in ancestors if sha in completed), None)
-        db.execute("INSERT INTO law_baseline_selection VALUES (?, ?, ?)", (commit, slot, baseline))
-        return baseline
 
 
 def manifest():
@@ -564,7 +503,6 @@ def main():
     command.add_argument("--manifest", action="store_true")
     parser.add_argument("--state", type=Path)
     parser.add_argument("--peers", type=Path)
-    parser.add_argument("--law-baseline", help="Frozen prior law SHA, or 'none' for the first nightly selection")
     parser.add_argument("request", nargs="?", type=Path)
     args = parser.parse_args()
     if args.law_queue:
@@ -582,8 +520,6 @@ def main():
         request["state"] = args.request.resolve().parents[2]
     if args.peers is not None:
         request["peers"] = args.peers
-    if args.law_baseline is not None:
-        request["law_baseline"] = None if args.law_baseline == "none" else args.law_baseline
     if "evidence_output" not in request:
         request["evidence_output"] = args.request.resolve().parent / "returned/perf-evidence"
         request["evidence_dir"] = f"dispatch/{request['ticket']['attempt_id']}/returned/perf-evidence"

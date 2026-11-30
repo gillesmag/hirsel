@@ -316,12 +316,8 @@ Each row says `cached` or `executed`. See [test rounds and explanation](spec/cli
 for pass lookup, forced execution and seed options. Use `-j N` to run tests in parallel.
 
 `hirsel test app --laws` adds a strength column (held, truncated, vacuous, …) beside pass
-and fail ([law table](laws.md)). `--write-laws` rewrites the rows
-of the tests it ran in `hirsel.laws`; `--laws-baseline FILE`
-compares a full run with a lock from main and exits 1 on a weaker
-row. `hirsel laws check app` checks lock currency without running tests, and
-`hirsel laws write app` refreshes its static columns.
-`--locked` keeps its package meaning.
+and fail, and lists the tripwires and `sometimes` labels no test reached
+([law table](laws.md)). `--locked` keeps its package meaning.
 
 Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock`, `fetch`,
 `pack`, `publish`, `--locked`, `--frozen`; [Packages](spec/packages.md)), inspection and

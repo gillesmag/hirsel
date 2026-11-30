@@ -95,7 +95,7 @@ class BoardHistoryTest(unittest.TestCase):
     def test_independent_correctness_outcomes_keep_prior_completion(self):
         from perf_board import wire
         from perf_board.catalog import Catalog
-        from perf_board.check_jobs import Worker, law_baseline, laws, verdict
+        from perf_board.check_jobs import Worker, laws, verdict
         from perf_board.store import Store
 
         previous, current = "a" * 40, "b" * 40
@@ -119,8 +119,7 @@ class BoardHistoryTest(unittest.TestCase):
                 ticket = store.claim(catalog, "verification", job, shard, sha, attempt_id=ticket["attempt_id"])
                 return Worker(dict(ticket=ticket, sha=sha, evidence_output=base / ticket["attempt_id"],
                                    evidence_dir=f"dispatch/{ticket['attempt_id']}", state=base,
-                                   artifacts={"//:hirsel-toolchain": {"paths": [str(base)]}},
-                                   law_baseline=previous if generation == 2 else None))
+                                   artifacts={"//:hirsel-toolchain": {"paths": [str(base)]}}))
 
             def package_result(w, code):
                 result = w.out / "laws/archive"
@@ -146,7 +145,6 @@ class BoardHistoryTest(unittest.TestCase):
                 with patch.object(green, "command", side_effect=lambda *_args, **_kw: package_result(green, 0)):
                     self.assertEqual(green.run(laws), 0)
                 old, = store.check_status(job="laws")
-                self.assertEqual(law_baseline(store, catalog, [previous], current, 2), previous)
                 expired = worker("laws", current, 2)
                 with patch.object(expired, "command", side_effect=lambda *_args, **_kw: package_result(expired, 124)):
                     self.assertEqual(expired.run(laws), 124)
@@ -164,7 +162,6 @@ class BoardHistoryTest(unittest.TestCase):
                                      (current, subject, outcome, checked))
             self.assertEqual(statuses["laws"]["first_error"], "archive@1/archive/replay")
             self.assertEqual(statuses["laws"]["last_completed_at"], old["finished_at"])
-            self.assertEqual(law_baseline(store, catalog, [], current, 2), previous)
             self.assertIsNone(statuses["decoder"]["last_completed_at"])
             trace = store.schedule(catalog, "law-traces", "main", current, "host", 2, "2")
             with store.snapshot() as db:
