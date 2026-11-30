@@ -107,6 +107,28 @@ pub struct History {
     pub previous: Option<String>,
     pub tags: TagHistory,
     pub inventory_sha256: TagHistory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enrolled: Option<Tag>,
+}
+
+impl History {
+    pub(crate) fn enrollment_is_bound(&self) -> bool {
+        self.enrolled
+            .as_ref()
+            .is_none_or(|tag| self.tags.contains_key(&tag.canonical()))
+    }
+
+    pub(crate) fn inventory_mode(&self, version: &str) -> crate::tree::InventoryMode {
+        if self
+            .enrolled
+            .as_ref()
+            .is_some_and(|tag| tag.version().to_string() == version)
+        {
+            crate::tree::InventoryMode::Legacy
+        } else {
+            crate::tree::InventoryMode::Managed
+        }
+    }
 }
 
 pub struct Install {
@@ -191,6 +213,7 @@ impl Install {
                 if history.v != 1
                     || history.install_id != receipt.install_id
                     || history.tags.keys().ne(history.inventory_sha256.keys())
+                    || !history.enrollment_is_bound()
                     || history
                         .previous
                         .as_deref()

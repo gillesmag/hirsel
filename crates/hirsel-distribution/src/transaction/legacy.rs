@@ -7,7 +7,7 @@ use crate::{
     Code, Digest, Effect, Failure, Member, Owner, PathPolicy, PathStatus, Receipt, ReceiptPath,
     Result, Tag,
     install::{BuildRecord, display_path, install_command, valid_hex},
-    tree::inventory_differences,
+    tree::{InventoryMode, inventory_differences},
 };
 use rustix::{
     fd::OwnedFd,
@@ -159,7 +159,7 @@ fn prefix_name(prefix: &Path) -> Result<&str> {
 }
 
 fn verify_members(tree: &OwnedFd, members: &[Member], has_receipt: bool) -> Result<()> {
-    let differences = inventory_differences(tree, members, has_receipt)?;
+    let differences = inventory_differences(tree, members, InventoryMode::Legacy, has_receipt)?;
     if let Some(path) = differences.first() {
         return Err(Failure::integrity(format!(
             "legacy generation differs from the verified release at {}",

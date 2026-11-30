@@ -62,7 +62,8 @@ impl Locked {
                 }
                 Err(error) => return Err(error),
             };
-            let differences = inventory_differences(&tree, &inventory, true)?;
+            let mode = history.inventory_mode(version);
+            let differences = inventory_differences(&tree, &inventory, mode, true)?;
             if !differences.is_empty() {
                 result.kept.extend(
                     differences
@@ -73,7 +74,7 @@ impl Locked {
             }
 
             let mut kept = Vec::new();
-            remove_inventory(&tree, &base, &inventory, &mut kept)?;
+            remove_inventory(&tree, &base, &inventory, mode, &mut kept)?;
             if kept.is_empty() {
                 fsx::remove(&tree, RECEIPT)?;
                 if fsx::remove_dir(&versions, &name).map_err(fs("remove generation"))? {
@@ -205,7 +206,8 @@ impl Locked {
                     }
                     Err(error) => return Err(error),
                 };
-                remove_inventory(&tree, &path, &inventory, &mut kept)?;
+                let mode = history.inventory_mode(&receipt.version);
+                remove_inventory(&tree, &path, &inventory, mode, &mut kept)?;
                 fsx::remove(&tree, RECEIPT)?;
                 drop(tree);
                 if !fsx::remove_dir(&versions, &name).map_err(fs("remove generation"))? {

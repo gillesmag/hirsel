@@ -137,7 +137,7 @@ fn archive_admission() {
         0o755
     );
     assert!(inventory.iter().any(|member| matches!(member.kind,
-        MemberKind::File { executable: 0o111, sha256 } if sha256 == Digest::of(b"synthetic darwin-cc"))));
+        MemberKind::File { executable: 0o111, sha256, .. } if sha256 == Digest::of(b"synthetic darwin-cc"))));
 
     for (name, cap, message) in [
         (

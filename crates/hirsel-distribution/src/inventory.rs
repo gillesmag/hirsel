@@ -14,7 +14,7 @@ fn byte_limit(limits: ArchiveLimits) -> u64 {
     // Six bytes per byte of a JSON-escaped path. Extraction charges all paths
     // and link targets, including full paths of implicitly created directories.
     // The fixed part is largest for an executable regular file plus a comma.
-    const ROW: u64 = br#"{"path":"","kind":"file","executable":73,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"},"#.len() as u64;
+    const ROW: u64 = br#"{"path":"","kind":"file","executable":73,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","group_other_write":18},"#.len() as u64;
     3 + limits.expanded * 6 + limits.members as u64 * ROW
 }
 

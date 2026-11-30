@@ -56,9 +56,23 @@ pub struct Member {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MemberKind {
-    Directory,
-    File { executable: u32, sha256: Digest },
-    Symlink { target: PathBuf },
+    Directory {
+        #[serde(default, skip_serializing_if = "mode_is_zero")]
+        group_other_write: u32,
+    },
+    File {
+        executable: u32,
+        sha256: Digest,
+        #[serde(default, skip_serializing_if = "mode_is_zero")]
+        group_other_write: u32,
+    },
+    Symlink {
+        target: PathBuf,
+    },
+}
+
+fn mode_is_zero(mode: &u32) -> bool {
+    *mode == 0
 }
 
 pub fn verify_archive(file: &mut File, expected: Digest, limits: ArchiveLimits) -> Result<()> {
@@ -168,8 +182,12 @@ pub fn extract(
         let name = path.file_name().expect("nonempty normalized member");
         let member = match kind {
             EntryType::Directory => {
+                let kind = MemberKind::Directory {
+                    group_other_write: entry.header().mode().map_err(invalid_tar)? & 0o022,
+                };
                 match tree.members.get_mut(&path) {
                     Some(record) if !record.explicit => {
+                        record.kind = kind;
                         record.explicit = true;
                         continue;
                     }
@@ -177,10 +195,11 @@ pub fn extract(
                     None => mkdirat(&parent, name, Mode::from_bits_truncate(0o755))
                         .map_err(member_error)?,
                 }
-                MemberKind::Directory
+                kind
             }
             EntryType::Regular => {
-                let executable = entry.header().mode().map_err(invalid_tar)? & 0o111;
+                let mode = entry.header().mode().map_err(invalid_tar)?;
+                let executable = mode & 0o111;
                 let fd = openat(
                     &parent,
                     name,
@@ -193,7 +212,11 @@ pub fn extract(
                 )
                 .map_err(member_error)?;
                 let sha256 = extract_file(&mut entry, File::from(fd), size, executable)?;
-                MemberKind::File { executable, sha256 }
+                MemberKind::File {
+                    executable,
+                    sha256,
+                    group_other_write: mode & 0o022,
+                }
             }
             EntryType::Symlink => {
                 let target = entry
@@ -389,14 +412,20 @@ impl Tree {
             relative.push(part);
             match self.members.get(&relative) {
                 Some(Record {
-                    kind: MemberKind::Directory,
+                    kind: MemberKind::Directory { .. },
                     ..
                 }) => {}
                 Some(_) => return Err(collision()),
                 None => {
                     mkdirat(&directory, part, Mode::from_bits_truncate(0o755))
                         .map_err(member_error)?;
-                    self.insert(relative.clone(), MemberKind::Directory, false)?;
+                    self.insert(
+                        relative.clone(),
+                        MemberKind::Directory {
+                            group_other_write: 0,
+                        },
+                        false,
+                    )?;
                 }
             }
             directory = openat(&directory, part, DIR_FLAGS, Mode::empty()).map_err(member_error)?;
@@ -465,7 +494,8 @@ impl Tree {
             }
             let kind = self.members.get(&resolved).map(|record| &record.kind);
             if steps.peek().is_some() {
-                if !resolved.as_os_str().is_empty() && !matches!(kind, Some(MemberKind::Directory))
+                if !resolved.as_os_str().is_empty()
+                    && !matches!(kind, Some(MemberKind::Directory { .. }))
                 {
                     return Err(invalid());
                 }

@@ -416,10 +416,12 @@ impl Locked {
             previous: None,
             tags: BTreeMap::new(),
             inventory_sha256: BTreeMap::new(),
+            enrolled: None,
         });
         if history.v != 1
             || history.install_id != install_id
             || history.tags.keys().ne(history.inventory_sha256.keys())
+            || !history.enrollment_is_bound()
             || history
                 .previous
                 .as_ref()
@@ -623,6 +625,14 @@ impl Locked {
         smoke(&staged, &version, &self.target)?;
         step(hooks, Barrier::Receipt, || fsx::sync_tree(&tree))?;
         self.record_inventory(pending, &members)?;
+        // The destination was absent when this transaction started. Drop the
+        // legacy comparison rule before publishing a replacement, even if an
+        // interruption leaves that new tree in versions/ before activation.
+        let mut history = self.history(&receipt.install_id)?;
+        if history.inventory_mode(&version) == crate::tree::InventoryMode::Legacy {
+            history.enrolled = None;
+            fsx::write_record(&self.state, HISTORY, &history)?;
+        }
         let versions =
             fsx::owned_dir(&self.dir, "versions", Some(0o755))?.expect("created versions");
         step(hooks, Barrier::Publish, || {
@@ -697,6 +707,9 @@ impl Locked {
         inventory::read(&self.state, archive, digest)?;
         history.tags.insert(key.clone(), archive);
         history.inventory_sha256.insert(key, digest);
+        if pending.operation == Operation::Enroll {
+            history.enrolled = Some(tag.clone());
+        }
         if pending.operation == Operation::Upgrade
             && let Some(old) = &pending.old
         {
@@ -749,7 +762,9 @@ impl Locked {
             self.record_inventory(pending, &inventory)?;
             inventory
         };
-        if !inventory_differences(tree, &inventory, true)?.is_empty() {
+        if !inventory_differences(tree, &inventory, history.inventory_mode(version), true)?
+            .is_empty()
+        {
             return Err(foreign());
         }
         Ok(())

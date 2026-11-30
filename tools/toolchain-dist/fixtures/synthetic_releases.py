@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 
 VERSIONS = ("1.0.0", "1.1.0-rc.10")
@@ -98,8 +99,8 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
             # The original installer checks these bundle paths before laying out v0.
             for name in ("bin/ld.lld", "compute/bin/clang", "compute/bin/wasm-ld"):
                 member(name, b"#!/bin/sh\nexit 0\n", 0o755)
-            for name in ("link/kit/SYNTHETIC", "compute/compute-rt.a",
-                         "lib/libLLVM.so.23.1", "lib/libLLVM.23.1.dylib"):
+            member("link/kit/SYNTHETIC", b"SYNTHETIC old-installer fixture\n", 0o664)
+            for name in ("compute/compute-rt.a", "lib/libLLVM.so.23.1", "lib/libLLVM.23.1.dylib"):
                 member(name, b"SYNTHETIC old-installer fixture\n")
             member("lib/libLLVM.so.23", b"SYNTHETIC LLVM\n")
             _link(archive, "lib/libLLVM.so", "libLLVM.so.23")
@@ -117,12 +118,12 @@ def write_release(directory, version, targets=TARGETS, *, reported_version=None,
     return sums
 
 
-def write_v0_tree(prefix, release, version, target):
+def write_v0_tree(prefix, release, version, target, *, umask=0o022):
     """Create the original installer's on-disk layout from the original tar bytes."""
     tree = prefix / "versions" / version
     tree.mkdir(parents=True)
-    with tarfile.open(release / f"hirsel-v{version}-{target}.tar.gz", "r:gz") as archive:
-        archive.extractall(tree, filter="data")
+    archive = release / f"hirsel-v{version}-{target}.tar.gz"
+    subprocess.run(["tar", "-xzf", str(archive), "-C", str(tree)], check=True, umask=umask)
     (prefix / "bin").mkdir()
     (prefix / "bin/hirsel").symlink_to("../current/hirsel")
     (prefix / "current").symlink_to(f"versions/{version}")

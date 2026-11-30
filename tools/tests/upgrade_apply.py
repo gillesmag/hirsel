@@ -441,7 +441,7 @@ def legacy_laws(fx):
     old = fx.release(A)
     old_installer = os.environ.get("HIRSEL_UPGRADE_TEST_V0_INSTALLER")
 
-    def setup(label):
+    def setup(label, umask=0o022):
         prefix = fx.root / label
         home = fx.root / f"{label} home"
         home.mkdir()
@@ -449,11 +449,11 @@ def legacy_laws(fx):
             args = ["/bin/sh", old_installer]
             env = fx.env(home, HIRSEL_INSTALL_DIR=str(prefix), HIRSEL_VERSION=A,
                          HIRSEL_DOWNLOAD_BASE=f"file://{old}")
-            result = subprocess.run(args, env=env, input=b"", capture_output=True)
+            result = subprocess.run(args, env=env, input=b"", capture_output=True, umask=umask)
             assert result.returncode == 0, result
             tree = prefix / "versions" / A
         else:
-            tree = write_v0_tree(prefix, old, A, fx.target)
+            tree = write_v0_tree(prefix, old, A, fx.target, umask=umask)
             (home / ".bashrc").write_text(f'[ -f "{prefix}/env" ] && . "{prefix}/env"\n')
         return prefix, home, tree
 
@@ -491,6 +491,33 @@ def legacy_laws(fx):
     again = fx.call("uninstall", "--quiesced", "--prefix", prefix, home=home)
     assert again.returncode == 0 and "is not installed" in again.stdout.decode(), again
 
+    prefix, home, tree = setup("legacy restrictive umask", umask=0o077)
+    linker = tree / "bin/ld.lld"
+    assert linker.stat().st_mode & 0o777 == 0o700
+    before = snapshot(tree)
+    enrolled = fx.install(prefix, A, home=home)
+    assert enrolled.startswith(f"Enrolled legacy Hirsel {A} in {prefix}.\n"), enrolled
+    assert {key: value for key, value in snapshot(tree).items()
+            if key != "install-receipt.json"} == before
+    fx.install(prefix, B, home=home)
+    fx.install(prefix, A, home=home, expect=f"Installed Hirsel {A} (was {B}).\n")
+    assert linker.stat().st_mode & 0o777 == 0o700 and public_version(prefix) == A
+    fx.install(prefix, B, home=home)
+    fx.install(prefix, C, home=home)
+    pruned = fx.call("prune", "--quiesced", "--prefix", prefix, home=home)
+    assert pruned.returncode == 0 and pruned.stdout.decode() == f"Pruned '{tree}'.\n", pruned
+    fx.install(prefix, A, home=home)
+    assert linker.stat().st_mode & 0o777 == 0o755 and "enrolled" not in history(prefix)
+    linker.chmod(0o700)
+    fx.install(prefix, B, home=home)
+    fx.refused(prefix, A, 1, "IntegrityFailure", home=home)
+
+    prefix, home, tree = setup("legacy archive group-write")
+    resource = tree / "link/kit/SYNTHETIC"
+    resource.chmod(0o664)
+    fx.install(prefix, A, home=home)
+    assert resource.stat().st_mode & 0o777 == 0o664 and public_version(prefix) == A
+
     def refused(label, modify, code, named):
         prefix, home, tree = setup(label)
         modify(prefix, tree)
@@ -502,6 +529,11 @@ def legacy_laws(fx):
         assert b"next curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR=" in result.stderr
         assert snapshot(prefix) == before and public_version(prefix) == A
 
+    for permission in (0o775, 0o757):
+        refused(f"legacy added write mode {permission:o}", lambda _, tree: (tree / "bin/ld.lld").chmod(permission),
+                1, "bin/ld.lld")
+    refused("legacy missing owner execute", lambda _, tree: (tree / "bin/ld.lld").chmod(0o655),
+            1, "bin/ld.lld")
     refused("legacy modified", lambda _, tree: (tree / RESOURCE).write_text("tampered"), 1, RESOURCE)
     refused("legacy extra link", lambda _, tree: (tree / "extra").symlink_to("hirsel"), 1, "extra")
     refused("legacy extra bin link", lambda prefix, _: (prefix / "bin/extra").symlink_to("hirsel"),
