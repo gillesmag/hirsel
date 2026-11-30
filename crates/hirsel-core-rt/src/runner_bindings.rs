@@ -1,11 +1,64 @@
 //! Runner-only imports on the current Execution's pinned serving installation.
+use crate::entry::ServingStartup;
 use hirsel_core_ids::ContentHash;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::run_stop::Execution;
 use std::ffi::c_void;
+use std::io;
+use std::sync::Arc;
+mod adopted;
 mod leases;
-pub(crate) use leases::Registrations;
+pub use adopted::{Adapters, RowCall};
 pub use leases::{RegistrationLease, StagedRegistration};
+
+/// Runner's record on one Execution, made at its first use: the serving
+/// startup, the installed generations of a hosted Place, and the tables of the
+/// Places a Program started itself.
+#[derive(Default)]
+pub(crate) struct Runner {
+    pub(crate) startup: std::sync::OnceLock<std::sync::Arc<ServingStartup>>,
+    generations: leases::Generations,
+    adopted: std::sync::OnceLock<Box<adopted::Directory>>,
+}
+
+impl Runner {
+    fn adopted(&self) -> &adopted::Directory {
+        self.adopted.get_or_init(Default::default)
+    }
+}
+
+pub(crate) fn runner(execution: &Execution) -> &Runner {
+    execution
+        .record_or(|| std::sync::Arc::new(Runner::default()))
+        .downcast_ref()
+        .expect("the Execution's record is Runner's")
+}
+
+/// Runner's record, if this Execution ever served, installed or adopted.
+#[inline]
+pub(crate) fn installed(execution: &Execution) -> Option<&Runner> {
+    execution.record()?.downcast_ref()
+}
+
+/// Reads back the startup resources this runtime installed on an Execution.
+pub trait ServingExecution {
+    /// Install startup resources after registration and before entering the factory.
+    fn install_serving_startup(&self, startup: Arc<ServingStartup>) -> io::Result<()>;
+    fn serving_startup(&self) -> Option<&ServingStartup>;
+}
+impl ServingExecution for Execution {
+    fn install_serving_startup(&self, startup: Arc<ServingStartup>) -> io::Result<()> {
+        runner(self)
+            .startup
+            .set(startup)
+            .map_err(|_| io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn serving_startup(&self) -> Option<&ServingStartup> {
+        let runner = installed(self)?;
+        runner.startup.get().map(Arc::as_ref)
+    }
+}
 
 /// PACK-15 operand places lent by the checked Runner caller. The write call
 /// record carries H by view even when H is empty or has a scalar native ABI.
@@ -118,10 +171,51 @@ unsafe fn invoke(
     let Some(execution) = owner(unsafe { &*context }) else {
         return unsafe { no_entry(context) };
     };
+    if handle & adopted::ADOPTED != 0 {
+        let table = installed(execution).and_then(|runner| runner.adopted.get()?.find(handle));
+        return match table {
+            // SAFETY: the task that adopted the table holds it through this call.
+            Some(table) => unsafe { (*table).invoke(context, out, slot, operands) },
+            None => unsafe { no_entry(context) },
+        };
+    }
     let Some(installed) = leases::dispatch(execution, handle) else {
         return unsafe { no_entry(context) };
     };
     unsafe { (&*installed).invoke(execution, context, out, slot, operands) }
+}
+
+/// Adopt the registered table of a Place this Program starts, and write its
+/// handle. The table's rows then answer the Runner calls that name the handle.
+///
+/// # Safety
+/// The linked Runner supplies its `BoundTable`, that table's `fact` descriptor
+/// and a place for the handle, and holds the table until it releases the handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_adopt_bindings(
+    context: *mut Context,
+    out: *mut u64,
+    table: u64,
+    fact: u64,
+) -> u8 {
+    let Some(execution) = owner(unsafe { &*context }) else {
+        return unsafe { no_entry(context) };
+    };
+    unsafe { adopted::adopt(execution, context, out, table as *const u8, fact) }
+}
+
+/// Forget an adopted table. A handle this Execution does not hold is ignored.
+///
+/// # Safety
+/// The context belongs to the active task, and no task can still call the handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_release_bindings(context: *mut Context, handle: u64) {
+    let directory = owner(unsafe { &*context })
+        .and_then(installed)
+        .and_then(|runner| runner.adopted.get());
+    if let Some(directory) = directory {
+        directory.release(handle);
+    }
 }
 
 macro_rules! runner_call {

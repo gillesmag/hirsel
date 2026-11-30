@@ -125,6 +125,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
         | RtOp::InstalledBindings { .. }
+        | RtOp::AdoptBindings { .. }
+        | RtOp::ReleaseBindings
         | RtOp::RunnerCompute { .. }
         | RtOp::RunnerGranted { .. }
         | RtOp::RunnerTransactLocal { .. }

@@ -47,6 +47,8 @@ fn outside(callee: Callee) -> Option<&'static str> {
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
         | RtOp::InstalledBindings { .. }
+        | RtOp::AdoptBindings { .. }
+        | RtOp::ReleaseBindings
         | RtOp::RunnerCompute { .. }
         | RtOp::RunnerGranted { .. }
         | RtOp::RunnerTransactLocal { .. }

@@ -163,9 +163,11 @@ fn guest_loaders_refuse_private_runner_rows() {
         );
     }
     let mut expected = vec![
+        "hirsel_core_adopt_bindings",
         "hirsel_core_front_session",
         "hirsel_core_installed_bindings",
         "hirsel_core_lifecycle_session",
+        "hirsel_core_release_bindings",
         "hirsel_core_serving_fields",
         "hirsel_core_startup_scratch",
     ];

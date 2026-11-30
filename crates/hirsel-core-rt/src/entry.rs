@@ -146,26 +146,21 @@ pub struct OsProcess {
     pub(crate) config: Config,
     _launch: Box<Metadata>,
     describe_out: Option<OwnedFd>,
-    host: Option<std::sync::Arc<ServingStartup>>,
+    host: Option<(std::sync::Arc<ServingStartup>, InstallServing)>,
 }
 
 pub use launch_options::ServingStartup;
+/// Installs a serving launch's startup on the Execution that runs it.
+pub(crate) type InstallServing =
+    fn(&hirsel_rt_kernel::run_stop::Execution, std::sync::Arc<ServingStartup>) -> io::Result<()>;
 pub(crate) type ServingSlots = fn((OwnedFd, OwnedFd), u64, &Metadata) -> ServingStartup;
 
-/// Reads back the startup resources this runtime installed on an Execution.
-pub(crate) trait ServingExecution {
-    fn serving_startup(&self) -> Option<&ServingStartup>;
-}
-impl ServingExecution for hirsel_rt_kernel::run_stop::Execution {
-    fn serving_startup(&self) -> Option<&ServingStartup> {
-        self.startup()?.downcast_ref()
-    }
-}
+pub use crate::runner_bindings::ServingExecution;
 
 /// The callback and its state are installed together by the OS launcher.
 pub(crate) unsafe fn launch_host<'a>(
     run: *const Config,
-) -> Option<&'a std::sync::Arc<ServingStartup>> {
+) -> Option<&'a (std::sync::Arc<ServingStartup>, InstallServing)> {
     let run = unsafe { run.as_ref()? };
     let writer = run.describe_output?;
     if !std::ptr::fn_addr_eq(
@@ -197,7 +192,7 @@ pub(crate) use launch_options::prepare_hex;
 impl OsProcess {
     #[cfg(feature = "record")]
     pub(crate) fn host_launch(&self) -> Option<&std::sync::Arc<ServingStartup>> {
-        self.host.as_ref()
+        self.host.as_ref().map(|(startup, _)| startup)
     }
     /// Builds the grants a launch record names from an explicit scope. A
     /// dedicated process and a packed host both end here.
@@ -272,7 +267,7 @@ impl OsProcess {
                 let path = scratch
                     .as_deref()
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-                Some(((ops.host_scratch)(&mut os, path)?, ops.serving_startup))
+                Some(((ops.host_scratch)(&mut os, path)?, ops))
             } else {
                 None
             };
@@ -424,14 +419,15 @@ impl OsProcess {
             });
             let host = host_control
                 .zip(host_scratch)
-                .map(|(streams, (handle, startup))| {
+                .map(|(streams, (handle, ops))| {
                     metadata.push(Grant {
                         kind: DIR,
                         provider: provider_pointer,
                         handle,
                         terminal: false,
                     });
-                    std::sync::Arc::new(startup(streams, metadata.len() as u64, &launch))
+                    let startup = (ops.serving_startup)(streams, metadata.len() as u64, &launch);
+                    (std::sync::Arc::new(startup), ops.install_serving)
                 });
             let metadata = metadata.into_boxed_slice();
             let config = Config {

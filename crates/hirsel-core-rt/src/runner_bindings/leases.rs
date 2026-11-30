@@ -1,10 +1,11 @@
 //! Registration owners stay on the host across contained stops. Each entry
 //! belongs to the resident Execution and borrows a generation's installed table.
-use super::{ContentHash, Context, Execution, Installed, c_void, no_entry};
+use super::adopted::Slot;
+use super::{ContentHash, Context, Execution, Installed, c_void, installed, no_entry, runner};
 use crate::entry::ServingExecution as _;
 use std::io::{self, ErrorKind};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 const AVAILABLE: u8 = 0;
 const TAKEN: u8 = 1;
@@ -17,11 +18,41 @@ struct Registration {
 }
 
 #[derive(Default)]
-pub(crate) struct Registrations {
+struct Registrations {
     last_id: u64,
-    owner: Weak<Execution>,
     current: Option<Weak<Registration>>,
     other: Option<Other>,
+}
+
+/// The generations of one Execution. Installation, staging, the cut and
+/// retirement serialize on `records`. A generation is in `serving` exactly while
+/// its rows may be called: from its handoff (and, for a candidate, the cut)
+/// until its lease drops. Dispatch reads only `serving`.
+pub(crate) struct Generations {
+    records: Mutex<Registrations>,
+    serving: [Slot<Registration>; 2],
+}
+
+impl Default for Generations {
+    fn default() -> Self {
+        Self {
+            records: Mutex::default(),
+            serving: [const { Slot::empty() }; 2],
+        }
+    }
+}
+
+impl Generations {
+    fn records(&self) -> MutexGuard<'_, Registrations> {
+        self.records.lock().unwrap()
+    }
+
+    /// Begin dispatch to a transferred generation. The caller holds `records`.
+    fn serve(&self, record: &Registration) {
+        let free = self.serving.iter().find(|slot| slot.is_free());
+        free.expect("a current and a draining generation")
+            .fill(record.id, record);
+    }
 }
 
 enum Other {
@@ -58,13 +89,12 @@ pub struct RegistrationLease {
 
 impl Drop for RegistrationLease {
     fn drop(&mut self) {
-        self.execution
-            .serving_startup()
-            .expect("installed startup")
-            .bindings
-            .lock()
-            .unwrap()
-            .remove(&self.record);
+        let generations = &runner(&self.execution).generations;
+        let mut records = generations.records();
+        for slot in &generations.serving {
+            slot.clear(self.record.id);
+        }
+        records.remove(&self.record);
     }
 }
 
@@ -78,17 +108,12 @@ impl RegistrationLease {
         execution: &Arc<Execution>,
         installed: Arc<dyn Installed>,
     ) -> io::Result<RegistrationLease> {
-        let mut records = execution
-            .serving_startup()
-            .ok_or(ErrorKind::NotFound)?
-            .bindings
-            .lock()
-            .unwrap();
+        execution.serving_startup().ok_or(ErrorKind::NotFound)?;
+        let mut records = runner(execution).generations.records();
         if records.last_id != 0 {
             return Err(ErrorKind::AlreadyExists.into());
         }
         let record = records.allocate(installed)?;
-        records.owner = Arc::downgrade(execution);
         records.current = Some(Arc::downgrade(&record));
         Ok(RegistrationLease {
             execution: execution.clone(),
@@ -113,12 +138,7 @@ impl StagedRegistration {
         execution: &Arc<Execution>,
         installed: Arc<dyn Installed>,
     ) -> io::Result<StagedRegistration> {
-        let mut records = execution
-            .serving_startup()
-            .ok_or(ErrorKind::NotFound)?
-            .bindings
-            .lock()
-            .unwrap();
+        let mut records = runner(execution).generations.records();
         if records.last_id == 0 {
             return Err(ErrorKind::NotFound.into());
         }
@@ -154,13 +174,8 @@ impl StagedRegistration {
     where
         E: From<io::Error>,
     {
-        let execution = &self.0.execution;
-        let mut records = execution
-            .serving_startup()
-            .expect("installed startup")
-            .bindings
-            .lock()
-            .unwrap();
+        let generations = &runner(&self.0.execution).generations;
+        let mut records = generations.records();
         if !matches!(&records.other, Some(Other::Staged(r)) if std::ptr::eq(r.as_ptr(), &*self.0.record))
             || records.current.is_none()
             || self.0.record.take_state.load(Ordering::Acquire) != TRANSFERRED
@@ -168,6 +183,7 @@ impl StagedRegistration {
             return Err(io::Error::from(ErrorKind::InvalidInput).into());
         }
         let result = publish_checkout_and_routes()?;
+        generations.serve(&self.0.record);
         records.other = records
             .current
             .replace(Arc::downgrade(&self.0.record))
@@ -204,11 +220,9 @@ pub(super) unsafe fn take(
     out: *mut c_void,
     witness: (usize, ContentHash),
 ) -> u8 {
-    let record = execution.serving_startup().and_then(|s| {
-        let records = s.bindings.lock().unwrap();
-        if !std::ptr::eq(records.owner.as_ptr(), execution) {
-            return None;
-        }
+    let generations = installed(execution).map(|runner| &runner.generations);
+    let record = generations.and_then(|generations| {
+        let records = generations.records();
         let current = records.current.as_ref().map(Weak::as_ptr)?;
         // SAFETY: a listed record is alive until its lease removes it under this lock.
         if unsafe { &*current }.take_state.load(Ordering::Acquire) == AVAILABLE {
@@ -219,36 +233,38 @@ pub(super) unsafe fn take(
             _ => None,
         }
     });
-    if let Some(record) = record {
+    if let (Some(generations), Some(record)) = (generations, record) {
         let record = unsafe { &*record };
         if record.installed.handoff() == witness {
-            return unsafe { record.take(context, out) };
+            let status = unsafe { record.take(context, out) };
+            // The handoff has returned, so no guard is left on a guest stack. A
+            // candidate waits for its cut.
+            let records = generations.records();
+            let current = records.current.as_ref().map(Weak::as_ptr);
+            if status == 0 && current == Some(std::ptr::from_ref(record)) {
+                generations.serve(record);
+            }
+            return status;
         }
     }
     unsafe { no_entry(context) }
 }
 
+/// The transferred current or draining generation `id` names. The lease's owner
+/// keeps it until every Unit of that generation retires, which pins the result
+/// for the call. This takes no lock and writes no shared line.
+#[inline]
 pub(super) fn dispatch(execution: &Execution, id: u64) -> Option<*const dyn Installed> {
-    let records = execution.serving_startup()?.bindings.lock().unwrap();
-    if !std::ptr::eq(records.owner.as_ptr(), execution) {
-        return None;
-    }
-    let draining = match &records.other {
-        Some(Other::Draining(r)) => Some(r),
-        _ => None,
-    };
-    for candidate in records.current.iter().chain(draining) {
-        let record = candidate.upgrade()?;
-        if record.id == id && record.take_state.load(Ordering::Acquire) == TRANSFERRED {
-            return Some(Arc::as_ptr(&record.installed));
-        }
-    }
-    None
+    let generations = &installed(execution)?.generations;
+    let record = generations.serving.iter().find_map(|slot| slot.find(id))?;
+    // SAFETY: the pin above.
+    Some(Arc::as_ptr(unsafe { &(*record).installed }))
 }
 
 #[cfg(test)]
 mod laws {
     use super::*;
+    use crate::entry::ServingExecution as _;
     use crate::runner_bindings::RunnerOperands;
     use std::os::unix::net::UnixStream;
     use std::ptr::null_mut;

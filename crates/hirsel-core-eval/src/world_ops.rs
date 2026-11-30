@@ -280,6 +280,14 @@ impl Machine<'_> {
                 self.take_installed(t, output, a[0], a[1])?;
                 vec![]
             }
+            RtOp::AdoptBindings { .. } => {
+                self.adopt_bindings(t, a[0], a[1], a[2])?;
+                vec![]
+            }
+            RtOp::ReleaseBindings => {
+                self.release_bindings(a[0]);
+                vec![]
+            }
             op if op.binding_operation().is_some() => {
                 self.invoke_installed(
                     t,

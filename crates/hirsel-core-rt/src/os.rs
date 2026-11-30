@@ -48,6 +48,8 @@ pub struct DirectoryOperations {
     pub(crate) host_scratch: fn(&mut OsProvider, &Path) -> io::Result<u64>,
     /// A serving launch's startup resources, built only beside its scratch.
     pub(crate) serving_startup: crate::entry::ServingSlots,
+    /// Its installation on the Execution that runs it, which links Runner's record.
+    pub(crate) install_serving: crate::entry::InstallServing,
     /// A directory the launch passed as an inherited descriptor.
     pub(crate) adopt: fn(&mut OsProvider, OwnedFd) -> io::Result<u64>,
     pub(crate) probe: fn(&OsProvider, u64) -> io::Result<()>,
@@ -59,6 +61,7 @@ pub static hirsel_core_os_directory_ops: DirectoryOperations = DirectoryOperatio
     open_slots: crate::entry::startup::open_slots,
     host_scratch: crate::entry::startup::host_scratch,
     serving_startup: crate::entry::ServingStartup::from_slots,
+    install_serving: crate::runner_bindings::ServingExecution::install_serving_startup,
     adopt: OsProvider::adopt,
     probe: OsProvider::probe_directory,
     issue: issue_file,

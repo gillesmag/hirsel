@@ -199,7 +199,10 @@ impl ExecutionGrants {
 
     /// The startup resources to install on the Execution before its root runs.
     pub fn serving_startup(&self) -> Option<Arc<ServingStartup>> {
-        self.process.host.clone()
+        self.process
+            .host
+            .as_ref()
+            .map(|(startup, _)| startup.clone())
     }
 
     /// Present when the entry takes a Process grant.

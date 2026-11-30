@@ -41,6 +41,9 @@ pub(crate) fn visit(
                 | RtOp::StartupScratch
                 | RtOp::ServingFields { .. }
                 | RtOp::InstalledBindings { .. } => require(Requirement::StartupGetter)?,
+                RtOp::AdoptBindings { .. } | RtOp::ReleaseBindings => {
+                    require(Requirement::InstalledBinding)?
+                }
                 op if op.binding_operation().is_some() => require(Requirement::InstalledBinding)?,
                 RtOp::Returnable(Wait::Host(host)) if host.returnable_symbol().is_none() => {
                     require(Requirement::NoReturnableSymbol)?

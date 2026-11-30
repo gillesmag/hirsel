@@ -197,6 +197,63 @@ fn placing_law_duplicate(mut reg: Registry[(), ()]) -> Result[(), RegisterError]
     placing_law_single(mut reg)
 }
 
+// Row `row` of the table `handle` names, called with 7; zero when nothing answers.
+fn adopted_law_reply(handle: u64, row: u64) -> u64 {
+    let mut arg: Bytes = list.new()
+    std.codec.put_u64(7u64, mut arg)
+    let ran = isolate(scoped fn() -> Outcome {
+        installed_compute(handle, row, arg)
+    })
+    match take ran {
+        Ok(Ok(Returned(reply))) => match std.codec.decode(std.codec.of_u64(), reply) {
+            Ok(v) => v,
+            Error(_) => 0u64,
+        },
+        _ => 0u64,
+    }
+}
+
+// A Program adopts the table of each Place it starts. A handle reaches only its own
+// table's rows and none once released, a refused registration is not adopted, and a
+// handle still held when the Execution ends (`second` here) is the runtime's to forget.
+@test
+fn adopted_tables_dispatch_by_handle() -> Result[(), u64] {
+    let single = bound_place(code.describe(placing_law_single), 262144u64)
+    let swapped = bound_place(code.describe(placing_law_swapped), 262144u64)
+    let first = adopt_table(single)
+    let second = adopt_table(swapped)
+    if adopted_law_reply(first, 0u64) != 14u64 || adopted_law_reply(first, 1u64) != 0u64 {
+        return Error(1u64)
+    }
+    if adopted_law_reply(second, 0u64) != 7u64 || adopted_law_reply(second, 1u64) != 14u64 {
+        return Error(2u64)
+    }
+    release_bindings(first)
+    if adopted_law_reply(first, 0u64) != 0u64 || adopted_law_reply(second, 0u64) != 7u64 {
+        return Error(3u64)
+    }
+    let again = adopt_table(single)
+    if again == first || adopted_law_reply(first, 0u64) != 0u64 || adopted_law_reply(again,
+        0u64) != 14u64 {
+        return Error(4u64)
+    }
+    release_bindings(again)
+    let refused = bound_place(code.describe(placing_law_duplicate), 262144u64)
+    let adopted = isolate(scoped fn() -> u64 {
+        adopt_table(refused)
+    })
+    if let Ok(Ok(_)) = adopted {
+        return Error(5u64)
+    }
+    if adopted_law_reply(second, 1u64) != 14u64 {
+        return Error(6u64)
+    }
+    bound_release(take refused)
+    bound_release(take single)
+    bound_release(take swapped)
+    Ok(())
+}
+
 fn choose_registration_order(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
     let allowance = bound bytes 1048576u64 {
         ()

@@ -563,6 +563,9 @@ operations! {
 const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
 /// The ingress rights sit below every installed Runner call.
 pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
+/// After the nine Runner call members.
+pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
+pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
 
 pub(in crate::body) fn runner_call(
     binding: u16,
@@ -593,6 +596,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_session" => INGRESS_SESSION,
             "ingress_listener" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
+            "adopt_bindings" => ADOPT_BINDINGS,
+            "release_bindings" => RELEASE_BINDINGS,
             name => {
                 let wanted = name.strip_prefix("installed_")?;
                 let op = hirsel_core_ids::binding::RegistrationKind::ALL

@@ -723,16 +723,7 @@ impl Function<'_, '_, '_> {
                 1
             }
             RtOp::ConnSend { .. } | RtOp::ConnTrySend { .. } => {
-                let wait = matches!(op, RtOp::ConnSend { .. });
-                let wait = self.b.ins().iconst(types::I8, i64::from(wait));
-                let values = self.c_call(
-                    hirsel_core_conn_send,
-                    &[P, P, P, U, B],
-                    &[K, K],
-                    &[self.context, args[0], args[1], site, wait],
-                )?;
-                self.call_failure(values[1], call.fail)?;
-                outputs[0] = values[0];
+                outputs[0] = self.conn_send(op, &args, site, call.fail)?;
                 1
             }
             RtOp::ConnReceive { .. }
@@ -903,6 +894,8 @@ impl Function<'_, '_, '_> {
                 1
             }
             RtOp::InstalledBindings { .. }
+            | RtOp::AdoptBindings { .. }
+            | RtOp::ReleaseBindings
             | RtOp::RunnerCompute { .. }
             | RtOp::RunnerGranted { .. }
             | RtOp::RunnerQuery { .. }

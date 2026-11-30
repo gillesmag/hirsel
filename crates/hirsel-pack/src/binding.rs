@@ -40,22 +40,8 @@ pub enum ActivationError {
     Layout,
 }
 
-/// Entry points resolved while the installation pins the image. Each write
-/// member has the checked capture type of the registration's local member.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum Adapters {
-    Compute(usize),
-    Granted(usize),
-    Query(usize),
-    FencedAttempt(usize),
-    Transact {
-        local: usize,
-        serve: usize,
-        resume: usize,
-        trigger: usize,
-        attempt: usize,
-    },
-}
+/// Entry points resolved while the installation pins the image.
+pub(super) use hirsel_core_rt::runner_bindings::Adapters;
 
 /// One registration, in the order the Place made it.
 #[derive(Clone, Debug, Eq, PartialEq)]

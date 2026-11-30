@@ -1,6 +1,5 @@
 //! The native call side of Runner's checked binding adapters. Only the
 //! checked Hirsel caller constructs Store drafts, handles, grants and results.
-use crate::binding::Adapters;
 use crate::packed_place::{Capture, Entry, PackedError};
 use hirsel_code::Refusal;
 use hirsel_rt_kernel::Context;
@@ -56,88 +55,18 @@ impl<'a> RunnerCall<'a> {
         out: *mut c_void,
         operands: RunnerOperands,
     ) -> Result<(), PackedError> {
-        type Compute =
-            unsafe extern "C" fn(*mut Context, *mut c_void, *const c_void, *const c_void) -> u8;
-        type Granted =
-            unsafe extern "C" fn(*mut Context, *mut c_void, *const c_void, *mut c_void) -> u8;
-        type Write = unsafe extern "C" fn(
-            *mut Context,
-            *mut c_void,
-            *const c_void,
-            *mut c_void,
-            *const c_void,
-            *const c_void,
-        ) -> u8;
-        type Query = unsafe extern "C" fn(
-            *mut Context,
-            *mut c_void,
-            *const c_void,
-            *const c_void,
-            *const c_void,
-        ) -> u8;
         if !self.execution.owns_context(unsafe { &*ctx }) {
             return Err(PackedError::Entry(Refusal::Mismatch("Place execution")));
         }
-        let capture = self.capture.address as *const c_void;
+        let call = hirsel_core_rt::runner_bindings::RowCall {
+            adapters: &self.entry.adapters,
+            capture: self.capture.address,
+            declarations: self.capture.declarations,
+        };
         // SAFETY: the image directory selects the closed adapter. Store supplies
         // its checked operands, and with_entry pins both the image and capture.
-        let status = unsafe {
-            match (&self.entry.adapters, operands) {
-                (Adapters::Compute(address), RunnerOperands::Compute { arguments }) => {
-                    std::mem::transmute::<usize, Compute>(*address)(ctx, out, capture, arguments)
-                }
-                (Adapters::Granted(address), RunnerOperands::Granted { job }) => {
-                    std::mem::transmute::<usize, Granted>(*address)(ctx, out, capture, job)
-                }
-                (
-                    Adapters::Transact { local: address, .. },
-                    RunnerOperands::TransactLocal(write),
-                )
-                | (
-                    Adapters::Transact { serve: address, .. },
-                    RunnerOperands::TransactServe(write),
-                )
-                | (
-                    Adapters::Transact {
-                        resume: address, ..
-                    },
-                    RunnerOperands::TransactResume(write),
-                )
-                | (
-                    Adapters::Transact {
-                        trigger: address, ..
-                    },
-                    RunnerOperands::TransactTrigger(write),
-                )
-                | (
-                    Adapters::Transact {
-                        attempt: address, ..
-                    },
-                    RunnerOperands::TransactAttempt(write),
-                )
-                | (Adapters::FencedAttempt(address), RunnerOperands::FencedAttempt(write)) => {
-                    std::mem::transmute::<usize, Write>(*address)(
-                        ctx,
-                        out,
-                        capture,
-                        write.draft,
-                        write.indexes,
-                        write.call,
-                    )
-                }
-                (Adapters::Query(address), RunnerOperands::Query { declarations, call })
-                    if self.query_declarations() == Some(declarations) =>
-                {
-                    std::mem::transmute::<usize, Query>(*address)(
-                        ctx,
-                        out,
-                        capture,
-                        declarations,
-                        call,
-                    )
-                }
-                _ => return Err(PackedError::Entry(Refusal::NoEntry)),
-            }
+        let Some(status) = (unsafe { call.invoke(ctx, out, operands) }) else {
+            return Err(PackedError::Entry(Refusal::NoEntry));
         };
         if status == 0 {
             Ok(())

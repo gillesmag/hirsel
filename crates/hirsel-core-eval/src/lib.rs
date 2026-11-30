@@ -205,7 +205,7 @@ pub struct MapObservation {
 #[derive(Default)]
 struct World {
     startup: serving::Startup,
-    serving: Option<serving::Activation>,
+    serving: serving::Bindings,
     compiler: Option<CompilerGrant>,
     launch_target: (u64, u64),
     launch: Option<hirsel_core_ids::launch::Metadata>,
@@ -1357,7 +1357,7 @@ fn run_world(
         }
     }
     mach.install_descriptors(input.revisions);
-    mach.host.world.serving = input.serving.take();
+    mach.host.world.serving.place = input.serving.take();
     let root = mach.root().clone();
     let primary_charge = if input.process_entry {
         mach.admit(&root, charge::TASK_RECORD + charge::CAUSE_CELL)

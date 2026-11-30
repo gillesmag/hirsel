@@ -1250,6 +1250,19 @@ publisher and the session pool to the candidate and resume writes. A host that i
 lost between the answer and `HostPublished` ends the head; the next open reads the
 durable activation. `HostPublished` with no installed candidate is ignored.
 
+A Program that starts a Place in its own Execution adopts that Place's registered
+table. `adopt_bindings` reads the rows through the table's own fact adapter and
+returns a handle. A Runner call that names the handle reaches that table's row by
+ordinal, under the same operation and Query declaration checks as a row of an
+installed generation. The handle differs from every lease and from every handle the
+Execution issued before, so a call that names a released handle refuses `NoEntry`.
+A refused registration is not adopted. The Program holds the table until it has
+joined every task that can name the handle and has called `release_bindings`. An
+Execution forgets the handles still held when it ends. It may hold many adopted
+tables at once. Their directory is allocated at the first adoption and adds nothing
+to the frozen instance or to a dormant Place. A Runner call finds its lease or its
+adopted table without taking a lock.
+
 The launcher keeps a stop handle for each installed Place. For a registration
 whose captures freeze into host storage, that handle names the dormant successor.
 Taking the handle or checking for a stop leaves the Place dormant. A Kill before

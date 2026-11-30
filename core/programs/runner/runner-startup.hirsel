@@ -139,6 +139,27 @@ pub fn serve_installed[G: send, H: shareable + inert + send, S: send](a: Args,
     serve_registration(take activation, take startup, take cfg, take stop, status, errors)
 }
 
+// Private compiler operations (PACK-17) for the Places a Program starts itself. The bodies
+// are declaration placeholders. `adopt_bindings` reads the table's rows through its `fact`
+// adapter and returns the handle that names them in the `installed_*` calls;
+// `release_bindings` forgets the handle.
+type Adopted {
+    handle: u64,
+}
+
+fn adopt_bindings(table: u64, fact: u64) -> Adopted {
+    fail("NoEntry")
+}
+
+fn release_bindings(handle: u64) {
+}
+
+// The caller holds `table` until it releases the handle and has joined every task that
+// can still name it.
+fn adopt_table[G: send, H: shareable + inert + send](table: BoundTable[G, H]) -> u64 {
+    adopt_bindings(capture_word(table), table.fact).handle
+}
+
 fn installed_compute(handle: u64, ordinal: u64, raw: Bytes) -> Outcome {
     fail("NoEntry")
 }

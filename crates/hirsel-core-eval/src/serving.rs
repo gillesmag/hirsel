@@ -32,6 +32,15 @@ pub(super) struct Startup {
     pub(super) fields: (u64, u64),
 }
 
+/// What Runner calls reach in this World: the hosted Place's registration, and
+/// the tables of the Places the Program started itself, by handle (PACK-17).
+#[derive(Default)]
+pub(super) struct Bindings {
+    pub(super) place: Option<Activation>,
+    adopted: BTreeMap<u64, Vec<InstalledRow>>,
+    adoptions: u64,
+}
+
 pub(super) struct Activation {
     activate: FuncId,
     accessors: [FuncId; 3],
@@ -49,6 +58,9 @@ struct Candidate {
     operation: BindingOperation,
     capture_type: ContentHash,
 }
+
+/// A handle with this bit names an adopted table, as in the native runtime.
+const ADOPTED: u64 = 1 << 63;
 
 struct InstalledRow {
     capture: u64,
@@ -203,7 +215,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn run_root(&mut self, task: &mut Task, entry: FuncId, args: &[u64]) -> X<Vec<u64>> {
-        let Some(mut activation) = self.host.world.serving.take() else {
+        let Some(mut activation) = self.host.world.serving.place.take() else {
             self.call(task, entry, args)?;
             return Ok(self.take_host_results(entry));
         };
@@ -217,7 +229,7 @@ impl Machine<'_> {
         activation.table = Some(table);
         let [fact, _, release] = activation.accessors;
         let result = self.read_registration(task, &mut activation, fact, table);
-        self.host.world.serving = Some(activation);
+        self.host.world.serving.place = Some(activation);
         let outcome = result.and_then(|()| {
             self.call(task, entry, args)?;
             Ok(self.take_host_results(entry))
@@ -232,7 +244,7 @@ impl Machine<'_> {
             helper += 1;
         }
         let released = self.call(task, release, &[table]);
-        self.host.world.serving = None;
+        self.host.world.serving.place = None;
         self.free(table);
         released?;
         outcome
@@ -245,6 +257,27 @@ impl Machine<'_> {
         fact: FuncId,
         table: u64,
     ) -> X<()> {
+        let candidates = &activation.candidates;
+        activation.rows =
+            self.read_rows(task, fact, table, "Registration", |cx, operation, at| {
+                candidates
+                    .iter()
+                    .find(|c| c.operation == operation && cx.descriptors[c.function.index()] == at)
+                    .map(|c| (c.function, Some(c.capture_type)))
+            })?;
+        Ok(())
+    }
+
+    /// Read a registered table's rows through its `fact` function. `resolve`
+    /// names the function a row's descriptor selects for one operation.
+    fn read_rows(
+        &mut self,
+        task: &mut Task,
+        fact: FuncId,
+        table: u64,
+        refused: &'static str,
+        resolve: impl Fn(&Self, BindingOperation, u64) -> Option<(FuncId, Option<ContentHash>)>,
+    ) -> X<Vec<InstalledRow>> {
         let out = self.destination(fact, None).ok_or(Stop::Cause("NoEntry"))?;
         let result = (|| {
             let mut word = |cx: &mut Self, row, field| -> X<u64> {
@@ -252,9 +285,10 @@ impl Machine<'_> {
                 Ok(cx.load(out, 8))
             };
             if word(self, 0, 0)? != 0 {
-                return Err(Stop::Cause("Registration"));
+                return Err(Stop::Cause(refused));
             }
             let count = word(self, 0, 1)?;
+            let mut rows = Vec::new();
             for row in 0..count {
                 let tag = word(self, row, 2)?;
                 let kind = RegistrationKind::ALL
@@ -273,32 +307,60 @@ impl Machine<'_> {
                         _ => 3,
                     };
                     let descriptor = word(self, row, field)?;
-                    let candidate = activation
-                        .candidates
-                        .iter()
-                        .find(|c| {
-                            c.operation == operation
-                                && self.descriptors[c.function.index()] == descriptor
-                        })
-                        .ok_or(Stop::Cause("NoEntry"))?;
-                    if capture_type
-                        .replace(candidate.capture_type)
-                        .is_some_and(|ty| ty != candidate.capture_type)
+                    let (function, capture) =
+                        resolve(self, operation, descriptor).ok_or(Stop::Cause("NoEntry"))?;
+                    if let Some(capture) = capture
+                        && capture_type
+                            .replace(capture)
+                            .is_some_and(|ty| ty != capture)
                     {
                         return Err(Stop::Cause("NoEntry"));
                     }
-                    functions.push((operation, candidate.function));
+                    functions.push((operation, function));
                 }
-                activation.rows.push(InstalledRow {
+                rows.push(InstalledRow {
                     capture: word(self, row, 4)?,
                     declarations: word(self, row, 8)?,
                     functions,
                 });
             }
-            Ok(())
+            Ok(rows)
         })();
         self.free(out);
         result
+    }
+
+    fn described(&self, descriptor: u64) -> Option<FuncId> {
+        let at = self
+            .descriptors
+            .iter()
+            .position(|&at| at != 0 && at == descriptor)?;
+        Some(FuncId(at as u32))
+    }
+
+    /// Adopt the registered table of a Place this Program starts. The handle is
+    /// local to this World and never reused.
+    pub(super) fn adopt_bindings(
+        &mut self,
+        task: &mut Task,
+        out: u64,
+        table: u64,
+        fact: u64,
+    ) -> X<()> {
+        let fact = self.described(fact).ok_or(Stop::Cause("NoEntry"))?;
+        let rows = self.read_rows(task, fact, table, "NoEntry", |cx, _, at| {
+            Some((cx.described(at)?, None))
+        })?;
+        let bindings = &mut self.host.world.serving;
+        bindings.adoptions += 1;
+        let handle = ADOPTED | bindings.adoptions;
+        bindings.adopted.insert(handle, rows);
+        self.store(out, 8, handle);
+        Ok(())
+    }
+
+    pub(super) fn release_bindings(&mut self, handle: u64) {
+        self.host.world.serving.adopted.remove(&handle);
     }
 
     pub(super) fn take_installed(
@@ -312,6 +374,7 @@ impl Machine<'_> {
             .host
             .world
             .serving
+            .place
             .as_mut()
             .ok_or(Stop::Cause("NoEntry"))?;
         let (handoff, checked) = active.handoff.ok_or(Stop::Cause("NoEntry"))?;
@@ -329,6 +392,7 @@ impl Machine<'_> {
         self.host
             .world
             .serving
+            .place
             .as_mut()
             .ok_or(Stop::Cause("NoEntry"))?
             .ready = true;
@@ -344,13 +408,18 @@ impl Machine<'_> {
         out: u64,
         operands: &[u64],
     ) -> X<()> {
-        let row = self
-            .host
-            .world
-            .serving
-            .as_ref()
-            .filter(|active| active.ready && handle == 1)
-            .and_then(|active| active.rows.get(usize::try_from(slot).ok()?))
+        let bindings = &self.host.world.serving;
+        let rows = if handle & ADOPTED != 0 {
+            bindings.adopted.get(&handle)
+        } else {
+            bindings
+                .place
+                .as_ref()
+                .filter(|active| active.ready && handle == 1)
+                .map(|active| &active.rows)
+        };
+        let row = rows
+            .and_then(|rows| rows.get(usize::try_from(slot).ok()?))
             .ok_or(Stop::Cause("NoEntry"))?;
         let &(_, f) = row
             .functions

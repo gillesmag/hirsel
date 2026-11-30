@@ -55,6 +55,8 @@ fn runtime_probes() -> Module {
         RtOp::LifecycleSession,
         RtOp::StartupScratch,
         RtOp::InstalledBindings { output: ITEM },
+        RtOp::AdoptBindings { output: ITEM },
+        RtOp::ReleaseBindings,
         RtOp::RunnerCompute {
             output: ITEM,
             input: ITEM,

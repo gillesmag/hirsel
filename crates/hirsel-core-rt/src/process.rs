@@ -429,9 +429,9 @@ unsafe fn run_config(
         // SAFETY: `standalone_gen` lives for the entire duration of `run_config`.
         Some(unsafe { hirsel_rt_kernel::run_stop::ExecutionScope::enter(&standalone_gen) })
     };
-    if let Some(startup) = unsafe { crate::entry::launch_host(config) }
+    if let Some((startup, install)) = unsafe { crate::entry::launch_host(config) }
         && let Some(owner) = hirsel_rt_kernel::run_stop::current_execution()
-        && owner.install_serving_startup(startup.clone()).is_err()
+        && install(owner, startup.clone()).is_err()
     {
         return NOT_STARTED;
     }

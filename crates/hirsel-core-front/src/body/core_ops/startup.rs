@@ -27,6 +27,24 @@ impl Cx<'_, '_, '_> {
             )?;
             return Some(Some(self.pointer(out, n)));
         }
+        if binding == binding::ADOPT_BINDINGS {
+            let output = self.runtime_type(result, n)?;
+            let out = self.new_slot(PlaceTy::Declared(output), n);
+            self.runtime_row(
+                RtOp::AdoptBindings { output },
+                &[
+                    Arg::Address(out),
+                    Arg::Value(vals[0]?),
+                    Arg::Value(vals[1]?),
+                ],
+                n,
+            )?;
+            return Some(Some(self.pointer(out, n)));
+        }
+        if binding == binding::RELEASE_BINDINGS {
+            self.runtime_row(RtOp::ReleaseBindings, &[Arg::Value(vals[0]?)], n)?;
+            return Some(None);
+        }
         if let Some(operation) = binding::runner_call(binding) {
             use hirsel_core_ids::binding::BindingOperation as Op;
             let output = self.runtime_type(result, n)?;

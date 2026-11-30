@@ -175,6 +175,13 @@ pub enum RtOp {
     InstalledBindings {
         output: TypeId,
     },
+    /// Adopt the registered table of a Place this Program starts (PACK-17):
+    /// `(out handle, table address, fact descriptor)`.
+    AdoptBindings {
+        output: TypeId,
+    },
+    /// Forget an adopted table's handle.
+    ReleaseBindings,
     RunnerCompute {
         output: TypeId,
         input: TypeId,
@@ -369,7 +376,9 @@ impl RtOp {
 
     pub fn map_binding_types(&mut self, mut map: impl FnMut(TypeId) -> TypeId) -> bool {
         match self {
-            RtOp::InstalledBindings { output } => *output = map(*output),
+            RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => {
+                *output = map(*output)
+            }
             RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
                 *output = map(*output);
                 *input = map(*input);
@@ -628,6 +637,8 @@ impl RtOp {
             RtOp::ArgsLen => (vec![V(u64_)], vec![u64_]),
             RtOp::ArgsGet => (vec![V(u64_), V(u64_)], vec![p]),
             RtOp::InstalledBindings { output } => (vec![out(output), V(u64_)], vec![]),
+            RtOp::AdoptBindings { output } => (vec![out(output), V(u64_), V(u64_)], vec![]),
+            RtOp::ReleaseBindings => (vec![V(u64_)], vec![]),
             RtOp::RunnerQuery {
                 output,
                 declarations,
@@ -765,7 +776,7 @@ impl RtOp {
                 bytes,
                 output,
             } => vec![witness, bytes, output],
-            RtOp::InstalledBindings { output } => vec![output],
+            RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => vec![output],
             RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
                 vec![output, input]
             }
@@ -885,6 +896,7 @@ impl RtOp {
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::IngressRight
+            | RtOp::ReleaseBindings
             | RtOp::FrontSession
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
@@ -931,6 +943,7 @@ impl RtOp {
                     | RtOp::Spawn { .. }
                     | RtOp::CheckCancel
                     | RtOp::InstalledBindings { .. }
+                    | RtOp::AdoptBindings { .. }
                     | RtOp::DataDecode { .. }
                     | RtOp::Argon2id
                     | RtOp::WorkSteps

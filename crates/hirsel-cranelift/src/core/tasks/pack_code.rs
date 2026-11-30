@@ -38,6 +38,25 @@ impl Function<'_, '_, '_> {
                 self.call_failure(status, call.fail)?;
                 0
             }
+            RtOp::AdoptBindings { .. } => {
+                let status = self.c_call(
+                    hirsel_core_adopt_bindings,
+                    &[P, P, U, U],
+                    &[K],
+                    &[self.context, args[0], args[1], args[2]],
+                )?[0];
+                self.call_failure(status, call.fail)?;
+                0
+            }
+            RtOp::ReleaseBindings => {
+                self.c_call(
+                    hirsel_core_release_bindings,
+                    &[P, U],
+                    &[],
+                    &[self.context, args[0]],
+                )?;
+                0
+            }
             RtOp::RunnerCompute { .. }
             | RtOp::RunnerGranted { .. }
             | RtOp::RunnerQuery { .. }

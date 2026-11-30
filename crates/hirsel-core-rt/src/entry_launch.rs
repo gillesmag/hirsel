@@ -10,7 +10,6 @@ pub struct ServingStartup {
     scratch: std::sync::atomic::AtomicU64,
     serving_fields: Box<[u8]>,
     fields_taken: std::sync::atomic::AtomicBool,
-    pub(crate) bindings: std::sync::Mutex<crate::runner_bindings::Registrations>,
 }
 
 impl ServingStartup {
@@ -43,7 +42,6 @@ impl ServingStartup {
             scratch: scratch.into(),
             serving_fields: metadata.serving_fields().into_boxed_slice(),
             fields_taken: false.into(),
-            bindings: Default::default(),
         }
     }
 
@@ -66,7 +64,6 @@ impl ServingStartup {
             scratch: 0.into(),
             serving_fields: metadata.serving_fields().into_boxed_slice(),
             fields_taken: false.into(),
-            bindings: Default::default(),
         }
     }
 

@@ -281,8 +281,8 @@ pub struct Execution {
     pub(crate) helper_heaps: crate::task_heap::executing::HelperHeaps,
     // A synchronous Place can lend a guest Map to a later root in this execution.
     map_seed: std::sync::OnceLock<[u8; 16]>,
-    // The owner's serving startup resources; only the owner knows their type.
-    startup: std::sync::OnceLock<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+    // The owner's record of what it serves; only the owner knows its type.
+    record: std::sync::OnceLock<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Execution, generation) == 0);
@@ -360,22 +360,21 @@ impl Execution {
                 None
             }),
             map_seed: std::sync::OnceLock::new(),
-            startup: std::sync::OnceLock::new(),
+            record: std::sync::OnceLock::new(),
         }
     }
 
-    /// Install startup resources after registration and before entering the factory.
-    pub fn install_serving_startup(
+    /// The owner's record, made by `make` at the first call.
+    pub fn record_or(
         &self,
-        startup: std::sync::Arc<dyn std::any::Any + Send + Sync>,
-    ) -> std::io::Result<()> {
-        self.startup
-            .set(startup)
-            .map_err(|_| std::io::ErrorKind::AlreadyExists.into())
+        make: impl FnOnce() -> std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    ) -> &(dyn std::any::Any + Send + Sync) {
+        self.record.get_or_init(make).as_ref()
     }
 
-    pub fn startup(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
-        self.startup.get().map(std::sync::Arc::as_ref)
+    #[inline]
+    pub fn record(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        self.record.get().map(std::sync::Arc::as_ref)
     }
 
     /// Release registration scratch when a synchronous execution goes dormant.

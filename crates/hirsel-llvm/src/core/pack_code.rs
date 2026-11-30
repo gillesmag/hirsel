@@ -99,6 +99,16 @@ impl FunctionEmitter<'_> {
                 );
                 self.native_call(hirsel_core_installed_bindings, &[K], &operands)
             }
+            RtOp::AdoptBindings { .. } => self.native_call(
+                hirsel_core_adopt_bindings,
+                &[K],
+                &[ptr(CONTEXT), p(&args[0]), u(&args[1]), u(&args[2])],
+            ),
+            RtOp::ReleaseBindings => self.native_call(
+                hirsel_core_release_bindings,
+                &[],
+                &[ptr(CONTEXT), u(&args[0])],
+            ),
             RtOp::RunnerCompute { .. }
             | RtOp::RunnerGranted { .. }
             | RtOp::RunnerQuery { .. }

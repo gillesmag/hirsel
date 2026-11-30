@@ -497,6 +497,8 @@ tags!(RtOp {
     125 => IngressRight,
     126 => ReserveSteps,
     127 => RefundSteps,
+    128 => AdoptBindings { output },
+    129 => ReleaseBindings,
 });
 
 tags!(Wait {

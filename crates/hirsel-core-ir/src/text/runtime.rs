@@ -16,6 +16,7 @@ pub(super) fn parse_pack(
 ) -> Result<Option<RtOp>, String> {
     Ok(Some(match name {
         "installed_bindings" => RtOp::InstalledBindings { output: tys(1)?[0] },
+        "adopt_bindings" => RtOp::AdoptBindings { output: tys(1)?[0] },
         "runner_compute" => {
             let rows = tys(2)?;
             RtOp::RunnerCompute {
@@ -96,6 +97,7 @@ pub(super) fn parse_pack(
         "ingress_right" => RtOp::IngressRight,
         "lifecycle_session" => RtOp::LifecycleSession,
         "startup_scratch" => RtOp::StartupScratch,
+        "release_bindings" => RtOp::ReleaseBindings,
         "serving_fields" => RtOp::ServingFields { view: tys(1)?[0] },
         "code_bind" => RtOp::CodeBind,
         "code_load" => RtOp::CodeLoad,
@@ -240,6 +242,8 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::ByteGrant { current: true } => "rt.current_grant".into(),
         RtOp::LaunchWord => "rt.launch_word".into(),
         RtOp::InstalledBindings { output } => format!("rt.installed_bindings[t{}]", output.0),
+        RtOp::AdoptBindings { output } => format!("rt.adopt_bindings[t{}]", output.0),
+        RtOp::ReleaseBindings => "rt.release_bindings".into(),
         RtOp::RunnerCompute { output, input } => {
             format!("rt.runner_compute[t{}, t{}]", output.0, input.0)
         }
