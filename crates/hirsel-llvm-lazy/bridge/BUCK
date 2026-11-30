@@ -51,6 +51,7 @@ cxx_binary(
     name = "tail-context-test",
     srcs = ["tail_context_test.cpp", "key.cpp"],
     headers = {
+        "builder.h": "builder.h",
         "key.h": "key.h",
         "frame_bound.h": "//crates/hirsel-llvm/bridge:frame_bound.h",
         "parts.cpp": "parts.cpp",
