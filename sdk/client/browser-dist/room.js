@@ -4,10 +4,12 @@ class PeerPlayout {
     states = [];
     transits = [];
     originUs = 0;
+    cursor;
     observe(tick, state, arrivalUs, rate, minDelayUs) {
         if (this.states.length && tick < this.states[0].tick) {
             this.states = [];
             this.transits = [];
+            this.cursor = undefined;
         }
         const mediaUs = Math.floor(tick * 1_000_000 / rate);
         const point = { tick, mediaUs, state };
@@ -32,7 +34,16 @@ class PeerPlayout {
             this.states.shift();
     }
     sample(nowUs) {
-        const at = nowUs - this.originUs;
+        const now = Math.max(nowUs, this.cursor?.now ?? nowUs);
+        let at = now - this.originUs;
+        if (this.cursor) {
+            const elapsed = now - this.cursor.now;
+            const step = Math.floor(elapsed / 10);
+            const nominal = this.cursor.media + elapsed;
+            at = Math.max(nominal - step, Math.min(at, nominal + step));
+        }
+        at = Math.min(at, this.states[this.states.length - 1].mediaUs);
+        this.cursor = { now, media: at };
         let previous = this.states[0];
         for (const next of this.states) {
             if (at <= previous.mediaUs)

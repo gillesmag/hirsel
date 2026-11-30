@@ -349,7 +349,7 @@ func roomPlayout(_ cases: [PlayoutCase]) throws {
         let id = UUID()
         _ = try peer.input(.host(.subscribe(handle, want, Data())))
         guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
-        try peer.state.playout(handle, want: want, rate: 1000, minDelayUs: test.minDelayUs, id: id) { UInt32($0[0]) }
+        try peer.state.playout(handle, want: want, rate: test.rate, minDelayUs: test.minDelayUs, id: id) { UInt32($0[0]) }
         let initial = RoomGrantCase.Image(seat: 1, peers: [1], revision: 1)
         _ = try peer.input(.received(peer.attempt, initial.live(wire)))
         _ = try peer.page()

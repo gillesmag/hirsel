@@ -70,13 +70,14 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
   const cases=JSON.parse(await readFile(new URL('./client-room-playout.json',import.meta.url),'utf8'));
   const roomWant={...want,recovery:{tag:'None'}};
   const state={decode:raw=>({tick:raw[0], value:raw[1]}),encode:s=>bytes(s.tick,s.value)};
+  const observed=[], expected=[];
   for (const test of cases) {
     let arrivalUs=0;
     const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
     h.time.monotonicUs=()=>arrivalUs;
     await ready(h);
     const room=h.client.room(roomWant,bytes(),{},{value:raw=>raw},{state,message:state,peers:2,stateMax:2,messageMax:2});
-    room.playout({tick:s=>s.tick,rate:1000,minDelayUs:test.minDelayUs});
+    room.playout({tick:s=>s.tick,rate:test.rate,minDelayUs:test.minDelayUs});
     await settle();
     const sub=h.server.sent.findLast(f=>f.tag==='Subscribe').values[0];
     const emit=async part=>{
@@ -85,19 +86,23 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
       await settle();
     };
     await emit({kind:{tag:'Complete',value:{tag:'Some',value:1}},joined:[[1,caller]]});
-    for (const [tick,us] of test.arrivals) {
-      arrivalUs=us;
-      await emit({states:[[1,{tag:'Some',value:state.encode({tick,value:255-tick})}]]});
-    }
+    let pos=0;
     for (const [now,before,after,fraction] of test.samples) {
+      while (pos<test.arrivals.length && test.arrivals[pos][1]<=now) {
+        const [tick,us]=test.arrivals[pos++];
+        arrivalUs=us;
+        await emit({states:[[1,{tag:'Some',value:state.encode({tick,value:255-tick})}]]});
+      }
       const sample=room.sample(1,now);
-      assert.deepEqual(sample,{before:{tick:before,value:255-before},after:{tick:after,value:255-after},fraction},test.name);
+      observed.push([test.name,sample]);
+      expected.push([test.name,{before:{tick:before,value:255-before},after:{tick:after,value:255-after},fraction}]);
     }
     if (test.leave) {
       await emit({left:[1]});
       assert.equal(room.sample(1,arrivalUs),undefined,test.name);
     }
   }
+  assert.deepEqual(observed,expected);
 }
 
 export function corpusLaws({setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}) {

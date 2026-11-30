@@ -23,6 +23,7 @@ struct RoomPlayback: Sendable {
         var states: [Point] = []
         var transits: [Int64] = []
         var originUs: Int64 = 0
+        var cursor: (now: UInt64, media: Int64)?
     }
 
     let rate: UInt32
@@ -60,12 +61,21 @@ struct RoomPlayback: Sendable {
         tracks[peer] = track
     }
 
-    func sample(_ peer: UInt32, at nowUs: UInt64) -> RoomSample<Data>? {
-        guard let track = tracks[peer], var previous = track.states.first else { return nil }
-        if let last = track.states.last, nowUs >= UInt64(last.mediaUs + track.originUs) {
-            return RoomSample(before: last.state, after: last.state, fraction: 0)
+    mutating func sample(_ peer: UInt32, at nowUs: UInt64) -> RoomSample<Data>? {
+        guard let track = tracks[peer], var previous = track.states.first, let last = track.states.last else { return nil }
+        let now = max(nowUs, track.cursor?.now ?? nowUs)
+        let end = UInt64(last.mediaUs) &+ UInt64(bitPattern: track.originUs)
+        var at = now >= end ? last.mediaUs : Int64(bitPattern: now &- UInt64(bitPattern: track.originUs))
+        if let cursor = track.cursor {
+            let d = now - cursor.now
+            let q = d / 10
+            let remaining = UInt64(last.mediaUs - cursor.media)
+            let low = min(remaining, d - q)
+            let (fast, overflow) = d.addingReportingOverflow(q)
+            let high = overflow ? remaining : min(remaining, fast)
+            at = max(cursor.media + Int64(low), min(at, cursor.media + Int64(high)))
         }
-        let at = Int64(nowUs) - track.originUs
+        tracks[peer]?.cursor = (now, at)
         for next in track.states {
             if at <= previous.mediaUs { break }
             if at < next.mediaUs {

@@ -95,7 +95,7 @@ final class RuntimeTests: XCTestCase {
         let traces = try JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: url))
         for test in traces {
             let buffer = EmbedRoomPlayback()
-            try buffer.configure(rate: 1000, minDelayUs: test.minDelayUs) { UInt32($0[0]) }
+            try buffer.configure(rate: test.rate, minDelayUs: test.minDelayUs) { UInt32($0[0]) }
             func peers(joined: [Peer] = [], states: [PeerState] = [], left: [UInt64] = []) -> RoomEvent {
                 .peers(PeersChange(incarnation: Data(repeating: 1, count: 16), revision: 1,
                                    renewed: !joined.isEmpty, me: 1, joined: joined, states: states, left: left))

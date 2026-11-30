@@ -132,10 +132,10 @@ public struct ClientState: Sendable {
         subscriptions[index].playback = try RoomPlayback(rate: rate, minDelayUs: minDelayUs, id: id, tick: tick)
     }
 
-    package func roomSample(_ handle: UInt32, id: UUID, peer: UInt32, nowUs: UInt64) -> RoomSample<Data>? {
-        guard let playback = subscriptions.first(where: { $0.handle == handle })?.playback,
-              playback.id == id else { return nil }
-        return playback.sample(peer, at: nowUs)
+    package mutating func roomSample(_ handle: UInt32, id: UUID, peer: UInt32, nowUs: UInt64) -> RoomSample<Data>? {
+        guard let index = subscriptions.firstIndex(where: { $0.handle == handle }),
+              subscriptions[index].playback?.id == id else { return nil }
+        return subscriptions[index].playback?.sample(peer, at: nowUs)
     }
 
     public var pending: [PendingIntent] {

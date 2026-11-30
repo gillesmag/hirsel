@@ -5,14 +5,19 @@ struct PlayoutCase: Decodable {
     let name: String
     let arrivals: [[UInt32]]
     let samples: [[Double]]
+    let rate: UInt32
     let minDelayUs: UInt32
     let leave: Bool
 
     func replay(arrive: (UInt8, UInt64) throws -> Void,
                 sample: (UInt64) throws -> (Data, Data, Double)?,
                 depart: () throws -> Void) throws {
-        for row in arrivals { try arrive(UInt8(row[0]), UInt64(row[1])) }
+        var pos = 0
         for row in samples {
+            while pos < arrivals.count && Double(arrivals[pos][1]) <= row[0] {
+                try arrive(UInt8(arrivals[pos][0]), UInt64(arrivals[pos][1]))
+                pos += 1
+            }
             let before = UInt8(row[1]), after = UInt8(row[2])
             guard let (a, b, fraction) = try sample(UInt64(row[0])),
                   a == Data([before, 255 - before]), b == Data([after, 255 - after]),

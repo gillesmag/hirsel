@@ -5,6 +5,7 @@ type Trace: codec {
     samples: List[(u32, u32, u32, f64)],
     leave: bool,
     minDelayUs: u32,
+    rate: u32,
 }
 
 type TraceState: codec + key {
@@ -21,7 +22,8 @@ pub fn replay_playout(take input: Bytes) {
     let traces = result.unwrap(std.json.decode_typed(format, take input, 262144u64))
     for trace in traces {
         let mut m: Member[TraceState] = new_member()
-        let mut p = Some(playback(1000u64, int.widen(trace.minDelayUs), fn(s: TraceState) -> u32 {
+        let mut p = Some(playback(int.widen(trace.rate), int.widen(trace.minDelayUs), fn(
+            s: TraceState) -> u32 {
             s.tick
         }))
         let mut events: List[RoomIn[TraceState, u32]] = list.new()
@@ -34,18 +36,19 @@ pub fn replay_playout(take input: Bytes) {
         result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, 0u64))
         part.kind = Delta(false)
         list.clear(mut part.joined)
-        for (tick, us) in trace.arrivals {
-            let mut raw: Bytes = list.new()
-            result.unwrap(std.codec.encode(state, trace_state(tick), mut raw))
-            list.clear(mut part.states)
-            list.push(mut part.states, (1u32, Some(take raw)))
-            result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, int.widen(us)))
-        }
+        let mut pos = 0u64
         for (now, before, after, fraction) in trace.samples {
-            let Some(active) = view p else {
-                fail(clone(trace.name))
+            while pos < list.len(trace.arrivals) && trace.arrivals[pos].1 <= now {
+                let (tick, us) = trace.arrivals[pos]
+                pos += 1
+                let mut raw: Bytes = list.new()
+                result.unwrap(std.codec.encode(state, trace_state(tick), mut raw))
+                list.clear(mut part.states)
+                list.push(mut part.states, (1u32, Some(take raw)))
+                result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, int.widen(
+                    us)))
             }
-            let Some(got) = sample_track(active, 1u32, int.widen(now)) else {
+            let Some(got) = sample_peer(mut p, 1u32, int.widen(now)) else {
                 fail(clone(trace.name))
             }
             if got.before != trace_state(before) || got.after != trace_state(after) ||
@@ -57,10 +60,7 @@ pub fn replay_playout(take input: Bytes) {
             list.clear(mut part.states)
             list.push(mut part.left, 1u32)
             result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, 0u64))
-            let Some(active) = view p else {
-                fail(clone(trace.name))
-            }
-            if let Some(_) = sample_track(active, 1u32, 0u64) {
+            if let Some(_) = sample_peer(mut p, 1u32, 0u64) {
                 fail(clone(trace.name))
             }
         }

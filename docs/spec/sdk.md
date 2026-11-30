@@ -245,8 +245,24 @@ in `std.playout`. It needs only arrivals and ticks.
 
 `room.sample(peer, nowUs)` uses the same monotonic microsecond clock as
 arrival. In the browser, pass `Math.floor(performance.now() * 1000)`, or use
-the injected `Clock.monotonicUs()` for both. At media time
-`nowUs - offset - delay`, two neighbouring states produce
+the injected `Clock.monotonicUs()` for both. The target media time is
+`nowUs - offset - delay`. Each peer has its own sampling clock because its
+arrivals and delay estimate are independent. The first sample on a fresh
+timeline starts at the current target. Reconfiguring or clearing a timeline
+also discards its clock.
+
+For subsequent samples, let `d` be the elapsed whole microseconds since the
+previous sample and `q = floor(d / 10)`. Advance the previous media time by
+`d`, then correct toward the current target by at most `q` in either direction.
+An offset change or a change of delay bucket thus adjusts the clock at up to
+10% of real time. A 30 ms correction can take 300 ms, and a 16.667 ms frame
+can absorb at most 1.666 ms. Cap the clock at the newest retained media time
+on every sample, including the first. When states run dry it holds there and
+resumes from that position when another state arrives. Monotonic sampling
+times give a nondecreasing media clock. Inside available history it runs at
+0.9× to 1.1× real time. Repeated samples at the same time spend no correction.
+
+At the sampled media time, two neighbouring states produce
 `{before, after, fraction}`, where the fraction is elapsed media time divided
 by their separation. At an exact tick, before the first state, or past the
 last state, both fields hold the corresponding endpoint and the fraction is
@@ -261,7 +277,7 @@ shown again and forgets absent peers at the snapshot. A new incarnation, full ro
 The configuration survives a new membership on the same subscription.
 
 In Hirsel use `runner.room_client.playout(mut room, rate, min_delay_us, tick)`
-and `runner.room_client.sample(room, peer, now_us)`, with
+and `runner.room_client.sample(mut room, peer, now_us)`, with
 `host.mono_ns(clock) / 1000`. In Swift,
 `try await remote.playout(handle, binding, rate: rate, minDelayUs: delay, tick: { $0.tick })`
 attaches to the existing subscription. Call `try await playout.sample(peer, nowUs: now)`
