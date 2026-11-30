@@ -1,5 +1,5 @@
-// LANG-1: invalid source scalar; LANG-5 also records grammar recovery at that token.
+// LANG-1: invalid source scalar. LANG-1 is the specific rule at that token, so
+// the parser names no LANG-5 there as well (PROG-7: one rule per site; LANG-5
+// is malformed syntax with no more specific rule).
 // expect: refuse LANG-1 at 5:10
-// expect: refuse LANG-5 at 5:10
-// expect: compared LANG-5 at 5:10 | $ | non-keyword identifier
 fn f() { $ }

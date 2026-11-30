@@ -1,7 +1,10 @@
 // library: std
-// The split pair and its trimmed subview retain the original string's anchor.
-// expect: refuse OWN-10 at 14:17
-// expect: refuse OWN-10 at 22:17
+// The split pair and its trimmed subview retain the original string's anchor:
+// each push names the view that froze s (OWN-10), the call or the copied binding.
+// expect: refuse OWN-10 at 17:17
+// expect: cause OWN-10 at 17:17 from 16:17
+// expect: refuse OWN-10 at 25:17
+// expect: cause OWN-10 at 25:17 from 22:15
 fn tail(s: String) -> View[String] in s {
     let Some((_, right)) = std.string.rsplit_once(s, ":") else {
         return std.string.trim(s)
