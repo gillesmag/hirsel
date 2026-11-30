@@ -838,13 +838,6 @@ fn digest_for(args: String) -> RequestDigest {
     request_digest(key, string.as_bytes(args))
 }
 
-fn missing_is(r: Result[(), Error], name: String) -> bool {
-    match r {
-        Error(Missing(n)) => n == name,
-        _ => false
-    }
-}
-
 fn seq_lineages(mut db: Db, fixture: SeqFixture, mut model: SeqModel) -> Result[(), Error] waits {
     let base = snapshot(db)
     let read_handle = reader(db, 0)?

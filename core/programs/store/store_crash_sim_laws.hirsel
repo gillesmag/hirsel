@@ -123,25 +123,6 @@ fn csim_head_tiered(st: CsimState, name: String) -> bool {
     }
 }
 
-// Whether any live head or pin catalog may hold the table as Tiered, so
-// export may refuse.
-fn csim_tiered_holder(st: CsimState, cur: CsimWorld) -> bool {
-    if st.tiered != 0 {
-        return true
-    }
-    for i in 0u64 .. 3 {
-        let f = csim_fork_name(i)
-        if map.contains(cur.heads, f) && map.contains(st.tiered_names, f) {
-            return true
-        }
-        let p = csim_pin_name(i)
-        if map.contains(cur.pins, p) && map.contains(st.tiered_names, p) {
-            return true
-        }
-    }
-    false
-}
-
 // An acknowledged durable point: short of D6 no recovery shows an older
 // world.
 fn csim_ack(mut st: CsimState) {

@@ -150,10 +150,6 @@ pub fn validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] waits {
     validate_prepared_inner(None, d)
 }
 
-fn validate_prepared_on(db: Db, d: Dir) -> Result[ValidatedImport, DeployError] waits {
-    validate_prepared_inner(Some(view db), d)
-}
-
 fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedImport,
     DeployError] waits {
     let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",

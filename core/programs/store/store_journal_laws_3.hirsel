@@ -136,17 +136,6 @@ fn fixture_reply_present(db: Db, i: u64) -> bool {
     true
 }
 
-fn put_run(mut db: Db, k: u64, v: u64) -> bool waits {
-    let outcome = run(mut db, None, (copy_env(k), copy_env(v)), fn(mut tx, call_env) -> Result[(),
-        Error] {
-        put_bytes(mut tx, 1, types.key_word(call_env.0), types.key_word(call_env.1))
-    })
-    match take outcome {
-        Ok(Committed(_)) => true,
-        _ => false
-    }
-}
-
 fn journal_mark(t: Ticket) -> u64 {
     match t.mark {
         Journal(m, _, _) => m,

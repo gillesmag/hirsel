@@ -123,18 +123,3 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         _ => fail("unknown MUST=1 frame kind was accepted"),
     }
 }
-
-fn history_check_malformed(encoded: String, expected_at: u64, take description: String) {
-    let raw = option.unwrap(std.base64.decode(string.as_bytes(encoded)))
-    match failure_result_from_rep(history.history_decode_head(raw)) {
-        Error(Corrupt(Fault(file: bad_file, offset: at, why: Malformed))) if bad_file == "head" &&
-            at == expected_at => (),
-        _ => fail(take description),
-    }
-}
-
-fn history_check_vector(raw: Bytes, expected: String) {
-    if raw != option.unwrap(std.base64.decode(string.as_bytes(expected))) {
-        fail("the HEAD wire bytes differ from the L60 vector")
-    }
-}

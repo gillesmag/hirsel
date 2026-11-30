@@ -20,16 +20,6 @@ fn arch_law_put_garbage(mut sink: std.object.Client, key: String, fill: u8, len:
     }
 }
 
-fn arch_law_count_sink_requests(report: std.sim.s3.Report, prefix: String) -> u64 {
-    let mut n = 0u64
-    for entry in report.requests {
-        if string.starts_with(entry.key, prefix) {
-            n += 1
-        }
-    }
-    n
-}
-
 fn arch_law_text_contains(hay: String, needle: String) -> bool {
     let hb = string.as_bytes(hay)
     let nb = string.as_bytes(needle)
