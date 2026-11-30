@@ -584,7 +584,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "front_session" => u16::MAX - 5,
             "current_byte_grant" => u16::MAX - 6,
             "serving_fields_view" => u16::MAX - 7,
-            "describe_versions" => u16::MAX - 8,
+            "describe_version" => u16::MAX - 8,
             "installed_bindings" => u16::MAX - 9,
             "ingress_session" => INGRESS_SESSION,
             "ingress_listener" => INGRESS_SESSION - 1,

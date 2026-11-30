@@ -37,10 +37,8 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     let codec: std.codec.Codec[ReleaseIdentity] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, identity, mut payload) ?=> |_| Bounds
-    if list.len(description.hooks) != 0u64 {
-        std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
-            mut payload) ?=> |_| Bounds
-    }
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
+        mut payload) ?=> |_| Bounds
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.identity.v1")
     std.sha256.add_byte(mut hash, 18u8)
@@ -54,18 +52,18 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     Ok(take out)
 }
 
-fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(u32, u32), store.Error] {
+fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(), store.Error] {
     let marker = std.codec.take_u32(raw, mut at) ?=> Decode
     let found = if marker == DESCRIBE_MAGIC {
         std.codec.take_u32(raw, mut at) ?=> Decode
     } else {
         0u32
     }
-    let (base, hooks) = describe_versions()
-    if found != base && found != hooks {
-        return Error(UnsupportedDescribeVersion(found, base))
+    let supported = describe_version()
+    if found != supported {
+        return Error(UnsupportedDescribeVersion(found, supported))
     }
-    Ok((marker, found))
+    Ok(())
 }
 
 pub fn decode_description(raw: Bytes) -> Result[Describe, store.Error] {
@@ -78,7 +76,7 @@ pub fn decode_description(raw: Bytes) -> Result[Describe, store.Error] {
 }
 
 fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
-    let layout = check_describe_layout(raw, mut at)?
+    check_describe_layout(raw, mut at)?
     let digest = std.codec.take_bytes(raw, mut at) ?=> Decode
     let target = std.codec.take_string(raw, mut at) ?=> Decode
     let n_place = std.codec.take_u64(raw, mut at) ?=> Decode
@@ -89,33 +87,26 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
         store.DeclaredCollection])) ?=> Decode
     let bindings = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
         HttpDescribe])) ?=> Decode
-    let (_, hooks_version) = describe_versions()
-    let hooks: List[HookContract] = if layout.1 == hooks_version {
-        let records = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
-            HookContract])) ?=> Decode
-        let count = list.len(records)
-        if count == 0u64 || count > 2u64 || (count == 2u64 && (records[0u64].role != Connect ||
-            records[1u64].role != Disconnect)) {
+    let hooks = std.codec.take_list(raw, mut at, (std.codec.of() : std.codec.Codec[
+        HookContract])) ?=> Decode
+    let count = list.len(hooks)
+    if count > 2u64 || (count == 2u64 && (hooks[0u64].role != Connect || hooks[1u64].role !=
+        Disconnect)) {
+        return Error(Decode(Invalid(at)))
+    }
+    for hook in hooks {
+        if list.len(hook.identity) == 0u64 || hook.byte_limit == 0u64 || hook.step_limit == 0u64 {
             return Error(Decode(Invalid(at)))
         }
-        for record in records {
-            if list.len(record.identity) == 0u64 || record.byte_limit == 0u64 ||
-                record.step_limit == 0u64 {
-                return Error(Decode(Invalid(at)))
-            }
-        }
-        take records
-    } else {
-        list.new()
     }
     for entry in exported {
         if entry.described.kind == Event {
             let _ = event_payload_schema(entry) ?=> Decode
         }
     }
-    Ok(Describe(layout: layout, digest: take digest, target: take target, n_place: n_place,
-        revision: clone(revision), exported: take exported, tables: take tables,
-        bindings: take bindings, hooks: take hooks))
+    Ok(Describe(digest: take digest, target: take target, n_place: n_place, revision: clone(
+        revision), exported: take exported, tables: take tables, bindings: take bindings,
+        hooks: take hooks))
 }
 
 pub type ReleaseRecord: codec + send {
@@ -333,9 +324,9 @@ fn activation_of[G: send, H: shareable + inert + send](r: Registry[G, H], n_plac
     let release = contract_release(r.t.exported, r.t.bindings, hooks) ?=> |_| Bounds
     let ReleaseImage(revision: take revision, digest: take pack, target: take target) = take image
     let unbound = list.len(revision) == 0u64
-    let description = Describe(layout: describe_session_layout(hooks), digest: take pack,
-        target: take target, n_place: n_place, revision: take revision, exported: clone(
-        r.t.exported), tables: take tables, bindings: clone(r.t.bindings), hooks: take hooks)
+    let description = Describe(digest: take pack, target: take target, n_place: n_place,
+        revision: take revision, exported: clone(r.t.exported), tables: take tables,
+        bindings: clone(r.t.bindings), hooks: take hooks)
     let binding: Bytes = if unbound {
         list.new()
     } else {
@@ -364,8 +355,8 @@ fn serving_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_plac
 fn generation_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
     take revision: Bytes) -> Result[Bytes, store.Error] {
     let hooks = session_contracts(r)
-    let identity = Describe(layout: describe_session_layout(hooks), digest: list.new(),
-        target: string.new(), n_place: n_place, revision: take revision, exported: clone(
-        r.t.exported), tables: list.new(), bindings: clone(r.t.bindings), hooks: take hooks)
+    let identity = Describe(digest: list.new(), target: string.new(), n_place: n_place,
+        revision: take revision, exported: clone(r.t.exported), tables: list.new(), bindings: clone(
+        r.t.bindings), hooks: take hooks)
     Ok(identity_digest(identity) ?=> |_| Limit(Value))
 }

@@ -44,26 +44,11 @@ pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.Encod
 const DESCRIBE_MAGIC: u32 = 0xffffffffu32
 
 // CoreIR literals from the description format shared with the SDK reader.
-fn describe_versions() -> (u32, u32) {
-    fail("Runner description versions require the toolchain")
-}
-
-pub fn describe_layout() -> (u32, u32) {
-    let (base, _) = describe_versions()
-    (DESCRIBE_MAGIC, base)
-}
-
-fn describe_session_layout(hooks: List[HookContract]) -> (u32, u32) {
-    if list.len(hooks) == 0u64 {
-        describe_layout()
-    } else {
-        let (_, hooks_version) = describe_versions()
-        (DESCRIBE_MAGIC, hooks_version)
-    }
+fn describe_version() -> u32 {
+    fail("Runner description version requires the toolchain")
 }
 
 pub type Describe: send {
-    layout: (u32, u32),
     digest: Bytes,
     target: String,
     n_place: u64,
@@ -190,8 +175,8 @@ fn launch_emit(data: Bytes) -> bool {
 
 pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
     let mut out: Bytes = list.new()
-    std.codec.put_u32(description.layout.0, mut out)
-    std.codec.put_u32(description.layout.1, mut out)
+    std.codec.put_u32(DESCRIBE_MAGIC, mut out)
+    std.codec.put_u32(describe_version(), mut out)
     std.codec.encode(std.codec.of_bytes(), description.digest, mut out)?
     std.codec.encode(std.codec.of_string(), description.target, mut out)?
     std.codec.put_u64(description.n_place, mut out)
@@ -202,11 +187,8 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
         description.tables, mut out)?
     std.codec.encode((std.codec.of() : std.codec.Codec[List[HttpDescribe]]), description.bindings,
         mut out)?
-    let (_, hooks_version) = describe_versions()
-    if description.layout.1 == hooks_version {
-        std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
-            mut out)?
-    }
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
+        mut out)?
     Ok(take out)
 }
 
@@ -217,10 +199,10 @@ fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, 
         None => None
     }
     let hooks = session_contracts(r)
-    let description = Describe(layout: describe_session_layout(hooks), digest: launch_bytes(
-        launch.digest), target: owned_launch_target(launch.target), n_place: launch.n_place,
-        revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
-        bindings: clone(r.t.bindings), hooks: take hooks)
+    let description = Describe(digest: launch_bytes(launch.digest), target: owned_launch_target(
+        launch.target), n_place: launch.n_place, revision: launch_bytes(launch.revision),
+        exported: clone(r.t.exported), tables: take tables, bindings: clone(r.t.bindings),
+        hooks: take hooks)
     if let Some(take answers) = take preview {
         return encode_preview(take description, take answers)
     }

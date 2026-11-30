@@ -12,12 +12,9 @@ fn settle_refused(checked: Result[(), store.DeployError]) -> bool {
 
 fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Tasks,
     options: store.Opening, activation: Bytes) -> () waits {
-    let mut submitted = result.unwrap(decode_description(activation))
-    let (marker, supported) = submitted.layout
-    let (_, hooks_version) = describe_versions()
-    let newer = hooks_version + 1u32
-    submitted.layout = (marker, newer)
-    let description = result.unwrap(encode_describe(submitted))
+    let supported = describe_version()
+    let newer = supported + 1u32
+    let description = describe_law_version(activation, newer)
     let release = trigger_scan_law_bytes(32u64, 3u8)
     let digest = trigger_scan_law_bytes(32u64, 4u8)
     let attempt = trigger_scan_law_bytes(16u64, 6u8)

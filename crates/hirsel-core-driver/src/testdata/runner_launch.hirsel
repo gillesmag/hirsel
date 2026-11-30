@@ -61,6 +61,23 @@ pub fn law_main(a: Args, d: Dir, c: Clock) -> u64 waits {
     status(main(a, d, c))
 }
 
+fn connect(mut _tx: store.Tx, _h: (), _caller: store.Caller, _id: runner.SessionId) -> Result[(),
+    runner.ConnectRefusal] {
+    Ok(())
+}
+
+fn hooked_place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    place(mut r)?
+    runner.on_connect(mut r, code.describe(connect), 65536u64, runner.DEFAULT_STEPS)
+}
+
+pub fn law_hooked(a: Args, d: Dir, c: Clock) -> u64 waits {
+    let start = scoped fn() -> Result[(), Exit] waits {
+        serve(d)
+    }
+    status(runner.launch_server(a, c, code.describe(hooked_place), code.describe(schema), start))
+}
+
 pub fn law_duplicate(a: Args, d: Dir, c: Clock) -> u64 waits {
     status(main_duplicate(a, d, c))
 }

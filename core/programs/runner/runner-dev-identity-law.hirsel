@@ -33,8 +33,7 @@ fn dev_vector_description(which: u64) -> Describe {
     } else {
         (1u8, "cranelift")
     }
-    Describe(layout: describe_layout(), digest: dev_vector_bytes(image), target: target,
-        n_place: if which == 1u64 {
+    Describe(digest: dev_vector_bytes(image), target: target, n_place: if which == 1u64 {
         8388608u64
     } else {
         16777216u64
@@ -71,16 +70,40 @@ fn recovery_in_key() -> bool {
         result.unwrap(release_digest(replacement.t.exported))
 }
 
+fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
+    let mut replaced: Bytes = list.with_capacity(list.len(raw))
+    std.codec.put_u32(DESCRIBE_MAGIC, mut replaced)
+    std.codec.put_u32(version, mut replaced)
+    for i in 8u64 .. list.len(raw) {
+        list.push(mut replaced, raw[i])
+    }
+    take replaced
+}
+
 fn describe_version_refuses() -> bool {
-    let mut description = dev_vector_description(0u64)
-    let (marker, supported) = description.layout
-    if let Error(_) = decode_description(result.unwrap(encode_describe(description))) {
+    let description = dev_vector_description(0u64)
+    let empty_payload = result.unwrap(encode_describe(description))
+    let supported = describe_version()
+    let Ok(empty) = decode_description(empty_payload) else {
         return false
     }
-    let (_, hooks_version) = describe_versions()
-    for found in[supported - 1u32, hooks_version + 1u32] {
-        description.layout = (marker, found)
-        match decode_description(result.unwrap(encode_describe(description))) {
+    if list.len(empty.hooks) != 0u64 {
+        return false
+    }
+    let hook = HookContract(role: Connect, identity: b"example/connect", revision: list.new(),
+        byte_limit: 1024u64, step_limit: 100u64)
+    let mut hooked = dev_vector_description(0u64)
+    list.push(mut hooked.hooks, clone(hook))
+    let hooked_payload = result.unwrap(encode_describe(hooked))
+    let Ok(decoded) = decode_description(hooked_payload) else {
+        return false
+    }
+    if list.len(decoded.hooks) != 1u64 || decoded.hooks[0u64] != hook || result.unwrap(
+        identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
+        return false
+    }
+    for found in[3u32, 4u32, supported + 1u32] {
+        match decode_description(describe_law_version(hooked_payload, found)) {
             Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==
                 supported => (),
             _ => return false,

@@ -49,7 +49,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     };
     // Describe: digest, target, n_place, revision, one compute export
     // (kind, identity, args, result, no recovery, reply bound, fingerprints,
-    // revision, no slots, no value), no tables, no HTTP bindings.
+    // revision, no slots, no value), no tables, no HTTP bindings, no hooks.
     describe.extend(u32::MAX.to_le_bytes());
     describe.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
     blob(&mut describe, &[]);
@@ -68,6 +68,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     blob(&mut describe, &[]);
     describe.extend(0u32.to_le_bytes());
     blob(&mut describe, &[]);
+    describe.extend(0u32.to_le_bytes());
     describe.extend(0u32.to_le_bytes());
     describe.extend(0u32.to_le_bytes());
     let server = dir.path().join("server");

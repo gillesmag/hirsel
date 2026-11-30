@@ -139,9 +139,9 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
 }
 
 fn dry_run_collection(mut text: String, item: store.DeclaredCollection) {
-    string.push(mut text, match item.kind {
-        2 => "index ",
-        6 => "sequence table ",
+    string.push(mut text, match store.catalog.decode_kind(item.kind) {
+        Ok(IndexKind) => "index ",
+        Ok(SequenceKind) => "sequence table ",
         _ => "table ",
     })
     string.push(mut text, item.name)

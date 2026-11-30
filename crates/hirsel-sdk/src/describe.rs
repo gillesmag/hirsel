@@ -16,14 +16,13 @@ pub(super) fn read_slot(r: &mut Reader<'_>) -> Result<ExportedSlot, Error> {
     })
 }
 
-fn check_describe_layout(r: &mut Reader<'_>) -> Result<u32, Error> {
+fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
     let found = if r.count()? == DESCRIBE_MAGIC {
         r.count()? as u32
     } else {
         0
     };
-    hirsel_core_ids::launch::check_describe_version(found)?;
-    Ok(found)
+    Ok(hirsel_core_ids::launch::check_describe_version(found)?)
 }
 
 impl Describe {
@@ -54,7 +53,7 @@ impl Describe {
         r: &mut Reader<'_>,
         mut identity: Option<&mut Sha256>,
     ) -> Result<Self, Error> {
-        let layout = check_describe_layout(r)?;
+        check_describe_layout(r)?;
         let digest = r.bytes()?;
         let target = r.name()?;
         let n_place = r.word()?;
@@ -139,31 +138,29 @@ impl Describe {
         }
         let hooks_start = r.at;
         let mut hooks = Vec::new();
-        if layout == hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION {
-            let count = r.count()?;
-            if !(1..=2).contains(&count) {
-                return Err("Malformed: session hook count".into());
+        let n_hooks = r.count()?;
+        if n_hooks > 2 {
+            return Err("Malformed: session hook count".into());
+        }
+        for _ in 0..n_hooks {
+            let role = HookRole::try_from(r.count()? as u32)?;
+            // Two hooks are connect then disconnect.
+            if hooks.last().is_some_and(|first: &Hook| {
+                (first.role, role) != (HookRole::Connect, HookRole::Disconnect)
+            }) {
+                return Err("Malformed: session hook role".into());
             }
-            for _ in 0..count {
-                let role = HookRole::try_from(r.count()? as u32)?;
-                // Two hooks are connect then disconnect.
-                if hooks.last().is_some_and(|first: &Hook| {
-                    (first.role, role) != (HookRole::Connect, HookRole::Disconnect)
-                }) {
-                    return Err("Malformed: session hook role".into());
-                }
-                let hook = Hook {
-                    role,
-                    identity: r.bytes()?,
-                    revision: r.bytes()?,
-                    byte_limit: r.word()?,
-                    step_limit: r.word()?,
-                };
-                if hook.identity.is_empty() || hook.byte_limit == 0 || hook.step_limit == 0 {
-                    return Err("Malformed: session hook identity or bounds".into());
-                }
-                hooks.push(hook);
+            let hook = Hook {
+                role,
+                identity: r.bytes()?,
+                revision: r.bytes()?,
+                byte_limit: r.word()?,
+                step_limit: r.word()?,
+            };
+            if hook.identity.is_empty() || hook.byte_limit == 0 || hook.step_limit == 0 {
+                return Err("Malformed: session hook identity or bounds".into());
             }
+            hooks.push(hook);
         }
         if let Some(hash) = identity {
             hash.update(&r.bytes[bindings_start..hooks_start]);

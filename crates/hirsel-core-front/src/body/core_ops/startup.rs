@@ -99,18 +99,8 @@ impl Cx<'_, '_, '_> {
             return Some(Some(self.pointer(out, n)));
         }
         if binding == u16::MAX - 8 {
-            use hirsel_core_ids::launch::{DESCRIBE_HOOKS_VERSION, DESCRIBE_VERSION};
-            let ty = self.runtime_type(result, n)?;
-            let out = self.new_slot(PlaceTy::Declared(ty), n);
-            let word = Ty::Scalar(Scalar::U32);
-            for (i, version) in [DESCRIBE_VERSION, DESCRIBE_HOOKS_VERSION]
-                .into_iter()
-                .enumerate()
-            {
-                let value = self.konst(word, u64::from(version), n)?;
-                self.runtime_store(out, &[Step::Field(i as u32)], word, value, n);
-            }
-            return Some(Some(self.pointer(out, n)));
+            let version = u64::from(hirsel_core_ids::launch::DESCRIBE_VERSION);
+            return Some(Some(self.konst(Ty::Scalar(Scalar::U32), version, n)?));
         }
         if binding == u16::MAX - 6 {
             let [kind, limit, ..] = self.runtime_row(RtOp::ByteGrant { current: true }, &[], n)?;

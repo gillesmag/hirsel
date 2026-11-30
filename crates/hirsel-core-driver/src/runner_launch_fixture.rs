@@ -100,6 +100,31 @@ fn runner_describe_capture_matches_reply_schema() {
     let product = runner_launch_fixture(directory.path(), None);
     let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
+    // The launch writer uses one layout whether or not the Place has hooks.
+    assert_eq!(&report.stdout[4..8], &5u32.to_le_bytes());
+    for old in [3u32, 4] {
+        let mut raw = report.stdout.clone();
+        raw[4..8].copy_from_slice(&old.to_le_bytes());
+        assert_eq!(
+            hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
+            format!("UnsupportedDescribeVersion({old}, 5)")
+        );
+    }
+    let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);
+    assert_eq!(hooked.outcome, eval::Outcome::Returned(vec![0]));
+    assert_eq!(&hooked.stdout[4..8], &5u32.to_le_bytes());
+    let with_hooks = hirsel_sdk::Describe::read(&hooked.stdout).unwrap();
+    let [connect] = with_hooks.hooks.as_slice() else {
+        panic!("expected the registered connect hook");
+    };
+    assert_eq!(connect.role, hirsel_sdk::HookRole::Connect);
+    assert!(
+        connect
+            .identity
+            .starts_with(b"\x02runner@1/runner_launch/connect(")
+    );
+    assert_eq!(connect.byte_limit, 65536);
+
     let describe = hirsel_sdk::Describe::read(&report.stdout).unwrap();
     assert_eq!(describe.digest, [7; 32]);
     assert_eq!(describe.target, "test-target");

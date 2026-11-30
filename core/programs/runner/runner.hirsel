@@ -943,7 +943,7 @@ fn current_description(db: store.Db) -> Result[Option[Bytes], store.Error] waits
         return Ok(None)
     }
     let mut at = 0u64
-    let _ = check_describe_layout(raw, mut at)?
+    check_describe_layout(raw, mut at)?
     Ok(Some(take raw))
 }
 

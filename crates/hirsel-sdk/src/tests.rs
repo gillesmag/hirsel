@@ -266,10 +266,10 @@ fn sdk_open_place_exposes_every_bound_namespace() {
 
 #[test]
 fn sdk_describe_and_nominal_schemas() {
-    // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: []}.
+    // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: [], hooks: []}.
     let bytes = [
-        255, 255, 255, 255, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        255, 255, 255, 255, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     let describe = Describe::read(&bytes).unwrap();
     assert_eq!(describe.target, "t");
@@ -283,13 +283,14 @@ fn sdk_describe_and_nominal_schemas() {
     assert!(Describe::read(&extra).is_err());
     assert_eq!(
         Describe::read(&bytes[8..]).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(0, 3)"
+        "UnsupportedDescribeVersion(0, 5)"
     );
     let mut newer = bytes;
-    newer[4] = 5;
+    // Layout 4 was the old hooks layout; it is refused like any other version.
+    newer[4] = 4;
     assert_eq!(
         Describe::read(&newer).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(5, 3)"
+        "UnsupportedDescribeVersion(4, 5)"
     );
     // One nominal record R{x:u32}, root reference 0.
     let schema = [
@@ -319,7 +320,7 @@ fn sdk_describe_names_or_refuses_every_collection_kind_hook_role_and_http_mode()
     // runner-http-binding.hirsel `Mode` (Read, Subscribe, Stream, Keyed).
     fn describe(collection: u8, mode: u32, role: u32) -> Vec<u8> {
         let mut wire = vec![255, 255, 255, 255];
-        wire.extend(hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION.to_le_bytes());
+        wire.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
         blob(&mut wire, &[]);
         blob(&mut wire, b"t");
         wire.extend(17u64.to_le_bytes());
@@ -398,7 +399,7 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
         out.extend_from_slice(value);
     }
     let e = entry("m", "commit");
-    let mut bytes = vec![255, 255, 255, 255, 3, 0, 0, 0];
+    let mut bytes = vec![255, 255, 255, 255, 5, 0, 0, 0];
     blob(&mut bytes, &[]);
     blob(&mut bytes, b"t");
     bytes.extend_from_slice(&17u64.to_le_bytes());
@@ -416,6 +417,7 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     blob(&mut bytes, &e.revision);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut bytes, &[]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     let description = Describe::read(&bytes).unwrap();
@@ -443,7 +445,7 @@ fn sdk_event_entry_contract() {
     blob(&mut result, &scalar(0));
     result.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut result, &scalar(3));
-    let mut wire = vec![255, 255, 255, 255, 3, 0, 0, 0];
+    let mut wire = vec![255, 255, 255, 255, 5, 0, 0, 0];
     blob(&mut wire, &[]);
     blob(&mut wire, b"test");
     wire.extend_from_slice(&1048576u64.to_le_bytes());
@@ -464,6 +466,8 @@ fn sdk_event_entry_contract() {
     blob(&mut wire, &scalar(0));
     wire.extend_from_slice(&0u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
+    // The empty session hook list.
+    wire.extend_from_slice(&0u32.to_le_bytes());
     let description = Describe::read(&wire).unwrap();
     let manifest: serde_json::Value =
         serde_json::from_str(&manifest_json(&description).unwrap()).unwrap();
@@ -477,7 +481,7 @@ fn sdk_event_entry_contract() {
     wire[domain] = b'x';
     assert!(Describe::read(&wire).is_err());
     wire[domain] = b'h';
-    wire[4] = hirsel_core_ids::launch::DESCRIBE_HOOKS_VERSION as u8;
+    wire.truncate(wire.len() - 4);
     wire.extend_from_slice(&1u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut wire, b"\x02app@1/main/admit");
