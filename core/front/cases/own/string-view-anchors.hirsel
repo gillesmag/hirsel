@@ -1,0 +1,24 @@
+// library: std
+// The split pair and its trimmed subview retain the original string's anchor.
+// expect: refuse OWN-10 at 14:17
+// expect: refuse OWN-10 at 22:17
+fn tail(s: String) -> View[String] in s {
+    let Some((_, right)) = std.string.rsplit_once(s, ":") else {
+        return std.string.trim(s)
+    }
+    std.string.trim(right)
+}
+
+fn bad_tail(mut s: String) -> u64 {
+    let right = tail(s)
+    string.push(mut s, "!")
+    string.byte_len(right)
+}
+
+fn bad_split(mut s: String) -> u64 {
+    let Some((left, _)) = std.string.rsplit_once(s, ":") else {
+        return 0
+    }
+    string.push(mut s, "!")
+    string.byte_len(left)
+}

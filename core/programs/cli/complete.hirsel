@@ -44,34 +44,34 @@ fn cmd_label(s: Spec, cmd: u64) -> String {
 
 // The flags completed for `cmd` after a `-`: short names first, then long names and
 // negations, with help and version.
-fn flags_of(s: Spec, cmd: u64) -> String {
-    let mut out: List[String] = list.new()
-    for j in 0 .. list.len(s.slots) {
-        if active(s, cmd, j) {
-            if let Some(c) = s.slots[j].short {
-                let mut t = string.from("-")
-                string.push_char(mut t, c)
-                list.push(mut out, take t)
+fn append_flags(mut out: String, s: Spec, cmd: u64) {
+    string.join_with(mut out, " ", scoped fn(accept_item: scoped fn(String)) {
+        for j in 0 .. list.len(s.slots) {
+            if active(s, cmd, j) {
+                if let Some(c) = s.slots[j].short {
+                    let mut t = string.from("-")
+                    string.push_char(mut t, c)
+                    accept_item(t)
+                }
             }
         }
-    }
-    list.push(mut out, string.from("-h"))
-    if cmd == 0 && has(s.version) {
-        list.push(mut out, string.from("-V"))
-    }
-    for j in 0 .. list.len(s.slots) {
-        if active(s, cmd, j) {
-            list.push(mut out, joined("--", s.slots[j].long))
-            if s.slots[j].negatable {
-                list.push(mut out, joined("--", negation(s.slots[j].long)))
+        accept_item("-h")
+        if cmd == 0 && has(s.version) {
+            accept_item("-V")
+        }
+        for j in 0 .. list.len(s.slots) {
+            if active(s, cmd, j) {
+                accept_item(joined("--", s.slots[j].long))
+                if s.slots[j].negatable {
+                    accept_item(joined("--", negation(s.slots[j].long)))
+                }
             }
         }
-    }
-    list.push(mut out, string.from("--help"))
-    if cmd == 0 && has(s.version) {
-        list.push(mut out, string.from("--version"))
-    }
-    string.join(out, " ")
+        accept_item("--help")
+        if cmd == 0 && has(s.version) {
+            accept_item("--version")
+        }
+    })
 }
 
 // The `case "${prev}"` arms of `cmd`: a choice flag completes its choices, another flag
@@ -89,7 +89,7 @@ fn value_arms(mut out: String, s: Spec, cmd: u64) {
             string.push(mut out, ")\n                    COMPREPLY=($(compgen ")
             if list.len(f.choices) > 0 {
                 string.push(mut out, "-W \"")
-                string.push(mut out, string.join(f.choices, " "))
+                string.join_into(mut out, f.choices, " ")
                 string.push(mut out, "\"")
             } else {
                 string.push(mut out, "-f")
@@ -132,20 +132,20 @@ pub fn bash_completion(s: Spec) -> String {
         string.push(mut out, "        ")
         string.push(mut out, cmd_label(s, c))
         string.push(mut out, ")\n            opts=\"")
-        string.push(mut out, flags_of(s, c))
+        append_flags(mut out, s, c)
         string.push(mut out,
             "\"\n            if [[ ${cur} == -* ]]; then\n                COMPREPLY=($(compgen -W \"${opts}\" -- \"${cur}\"))\n                return 0\n            fi\n            case \"${prev}\" in\n")
         value_arms(mut out, s, c)
         string.push(mut out, "                *)\n                    ;;\n            esac\n")
         if s.commands[c].subs > 0 {
-            let mut names: List[String] = list.new()
-            for k in 1 .. list.len(s.commands) {
-                if s.commands[k].parent == c {
-                    list.push(mut names, string.from(s.commands[k].name))
-                }
-            }
             string.push(mut out, "            COMPREPLY=($(compgen -W \"")
-            string.push(mut out, string.join(names, " "))
+            string.join_with(mut out, " ", scoped fn(accept_item: scoped fn(String)) {
+                for k in 1 .. list.len(s.commands) {
+                    if s.commands[k].parent == c {
+                        accept_item(s.commands[k].name)
+                    }
+                }
+            })
             string.push(mut out, "\" -- \"${cur}\"))\n")
         }
         string.push(mut out, "            return 0\n            ;;\n")

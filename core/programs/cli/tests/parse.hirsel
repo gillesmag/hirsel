@@ -206,7 +206,7 @@ fn token_table() -> Result[(), ()] {
                     None => string.push(mut t, "-"),
                 }
                 string.push(mut t, " files=")
-                string.push(mut t, string.join(rest_of(m, files), ","))
+                string.join_into(mut t, rest_of(m, files), ",")
                 t
             }
             Failed(f) => failure_text(f),
@@ -275,7 +275,7 @@ fn commands_and_limits() -> Result[(), ()] {
                 })
                 if command_of(m, top) == Some(add) {
                     string.push(mut t, " paths=")
-                    string.push(mut t, string.join(rest_of(m, paths), ","))
+                    string.join_into(mut t, rest_of(m, paths), ",")
                 }
                 if command_of(m, top) == Some(commit) {
                     string.push(mut t, " msg=")

@@ -301,7 +301,7 @@ fn find_start_past_end() -> u64 {
 }
 
 // The first complete bytewise match, checked in order at every possible offset.
-fn find_oracle(s: String, start: u64, pat: String) -> Option[u64] {
+fn find_oracle(s: String, start: u64, pat: String, last: bool) -> Option[u64] {
     let hay = string.as_bytes(s)
     let needle = string.as_bytes(pat)
     let n = list.len(hay)
@@ -309,16 +309,31 @@ fn find_oracle(s: String, start: u64, pat: String) -> Option[u64] {
     if m > n - start {
         return None
     }
+    let mut last_match: Option[u64] = None
     for at in start .. n - m + 1 {
         let mut matched: u64 = 0
         while matched < m && hay[at + matched] == needle[matched] {
             matched += 1
         }
         if matched == m {
-            return Some(at)
+            if !last {
+                return Some(at)
+            }
+            last_match = Some(at)
         }
     }
-    None
+    last_match
+}
+
+// Scan every candidate in the oracle, including overlapping occurrences. Compare
+// the actual views so a valid offset alone cannot hide a bad split boundary.
+fn reverse_split_matches(s: String, pat: String) -> bool {
+    match (string.rsplit_once(s, pat), find_oracle(s, 0, pat, true)) {
+        (Some((before, after)), Some(at)) => before == string.slice(s, 0, at) && after ==
+            string.slice(s, at + string.byte_len(pat), string.byte_len(s)),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn find_binary_text(n: u64, seed: u64) -> String {
@@ -351,12 +366,14 @@ fn find_binary_differential() -> bool {
             return false
         }
         for start in 0u64 .. 5 {
-            if string.find(s, start, pat) != find_oracle(s, start, pat) || string.find(suffix,
-                start, pat) != find_oracle(suffix, start, pat) {
+            if string.find(s, start, pat) != find_oracle(s, start, pat, false) || string.find(
+                suffix, start, pat) != find_oracle(suffix, start, pat, false) {
                 return false
             }
         }
-        if string.find("", 0, pat) != find_oracle("", 0, pat) {
+        if string.find("", 0, pat) != find_oracle("", 0, pat, false) || !reverse_split_matches("",
+            pat) || !reverse_split_matches(s, pat) || !reverse_split_matches(prefix, pat) ||
+            !reverse_split_matches(suffix, pat) {
             return false
         }
         if m >= 3 {
@@ -375,11 +392,15 @@ fn find_binary_differential() -> bool {
                     })
                 }
                 let mut hay = string.repeat("a", 67)
-                if string.find(hay, 0, needle) != None {
+                if string.find(hay, 0, needle) != None || !reverse_split_matches(hay, needle) {
                     return false
                 }
                 string.push(mut hay, needle)
-                if string.find(hay, 0, needle) != find_oracle(hay, 0, needle) {
+                if string.find(hay, 0, needle) != find_oracle(hay, 0, needle, false) {
+                    return false
+                }
+                string.push(mut hay, string.repeat("a", 67))
+                if !reverse_split_matches(hay, needle) {
                     return false
                 }
             }
@@ -390,7 +411,8 @@ fn find_binary_differential() -> bool {
     let mut hay = string.repeat("a", 62)
     string.push(mut hay, string.slice(periodic, 2, 15))
     string.push(mut hay, "aba")
-    string.find(hay, 0, periodic) == find_oracle(hay, 0, periodic)
+    string.find(hay, 0, periodic) == find_oracle(hay, 0, periodic, false) && reverse_split_matches(
+        hay, periodic) && reverse_split_matches("ééé🧪", "éé") && reverse_split_matches("aaa", "aa")
 }
 
 // Equal endpoints alone can be false matches. The true match can start in
@@ -424,7 +446,7 @@ fn find_short_endpoint_groups() -> bool {
                 string.push(mut hay, string.repeat("z", 128))
             }
             for start in 0u64 .. 3 {
-                if string.find(hay, start, pat) != find_oracle(hay, start, pat) {
+                if string.find(hay, start, pat) != find_oracle(hay, start, pat, false) {
                     return false
                 }
             }
@@ -531,8 +553,19 @@ fn next_line_endings() -> bool {
 // "\n" is one empty line; "\r\n" one empty line; "x\n\n" is x then one empty line.
 // expect: run next_line_edges() = true
 fn next_line_edges() -> bool {
+    // Bracketing every visit exposes an extra empty line or a lost interior one.
+    let mut visited = string.new()
+    let visit = scoped fn(line: String) {
+        string.push(mut visited, "[")
+        string.push(mut visited, line)
+        string.push(mut visited, "]")
+    }
+    string.each_line("", visit)
+    string.each_line("é\r\n\n🧪\r\n", visit)
+    string.each_line("a\rb\r", visit)
     same(pieces("", ""), "") && same(pieces("a\n", ""), "[a]") && same(pieces("\n", ""), "[]") &&
-        same(pieces("\r\n", ""), "[]") && same(pieces("x\n\n", ""), "[x][]")
+        same(pieces("\r\n", ""), "[]") && same(pieces("x\n\n", ""), "[x][]") && pieces("é\n",
+        "\n") == "[é][]" && visited == "[é][][🧪][a\rb\r]"
 }
 
 // A cursor inside é (bytes 1 and 2 of "aé") is refused.
@@ -618,10 +651,14 @@ fn trim_all_space() -> u64 {
     string.byte_len(string.trim_ascii(" \n\t "))
 }
 
-// Only ASCII whitespace is trimmed; É is kept.
+// Unicode trim must use scalar boundaries, trim White_Space only and avoid a copy.
 // expect: run trim_keeps_other_scalars() = true
 fn trim_keeps_other_scalars() -> bool {
-    same(string.trim_ascii(" É "), "É")
+    result.unwrap(bound bytes 0 {
+        same(string.trim_ascii(" É "), "É") && same(string.trim("\u{a0}🧪\u{200b}é\u{3000}\u{85}"),
+            "🧪\u{200b}é") && same(string.trim("\u{a0}\u{202f}\u{b}"), "") && same(string.trim(""),
+            "")
+    })
 }
 
 // Core operations with bodies (core/core/string.hirsel), against core.md and RFC 3629.
@@ -1563,6 +1600,9 @@ fn unicode_push_refusal_is_atomic() -> bool {
     count == 1
 }
 
+// An exact reservation fits an 11-byte result within its 16-byte charge.
+// Empty items still separate adjacent positions. The producer must run once
+// and may emit a borrowed substring without building a list of copies.
 // expect: run micro_string() = true
 fn micro_string() -> bool {
     let mut parts: List[String] = list.new()
@@ -1570,7 +1610,31 @@ fn micro_string() -> bool {
     list.push(mut parts, "")
     list.push(mut parts, "é")
     let empty: List[String] = list.new()
+    let mut appended = string.from("prefix:")
+    string.join_into(mut appended, empty, "§")
+    string.join_into(mut appended, parts, "§")
+    let mut streamed = string.from("prefix:")
+    let mut producer_state = "ready"
+    let source = "xé"
+    string.join_with(mut streamed, "§", scoped fn(accept_item: scoped fn(String)) {
+        if producer_state != "ready" {
+            fail("join repeated the producer")
+        }
+        producer_state = "sent"
+        accept_item("")
+        accept_item(string.slice(source, 1, 3))
+        accept_item("")
+    })
+    let mut measured: List[String] = list.new()
+    list.push(mut measured, "abc")
+    list.push(mut measured, "é")
+    list.push(mut measured, "🧪")
+    let fits = result.unwrap(bound bytes 16 {
+        string.join(measured, "/") == "abc/é/🧪"
+    })
     string.join(parts, "") == "abé" && string.join(parts, "/") == "ab//é" && string.join(empty,
-        "/") == "" && string.replace("éa", "", "-") == "-é-a-" && string.replace("", "", "-") ==
-        "-" && string.replace("aaaaa", "aa", "b") == "bba" && string.replace("é", "a", "-") == "é"
+        "/") == "" && appended == "prefix:ab§§é" && streamed == "prefix:§é§" && fits &&
+        string.contains("aé🧪b", "é🧪") && string.contains("", "") && !string.contains("aé🧪b",
+        "🧪é") && string.replace("éa", "", "-") == "-é-a-" && string.replace("", "", "-") == "-" &&
+        string.replace("aaaaa", "aa", "b") == "bba" && string.replace("é", "a", "-") == "é"
 }

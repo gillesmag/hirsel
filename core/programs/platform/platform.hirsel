@@ -494,7 +494,10 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)
-            let destination = joined(joined(joined(r.dir, "/"), std.hex.encode(id)), ".tape")
+            let mut destination = string.from(r.dir)
+            string.push(mut destination, "/")
+            string.push(mut destination, std.hex.encode(id))
+            string.push(mut destination, ".tape")
             Some(launcher.Recording(id: take id, destination: take destination))
         },
         None => None,
@@ -2653,12 +2656,6 @@ fn is_none[T](o: Option[T]) -> bool {
         None => true,
         Some(_) => false
     }
-}
-
-fn joined(head: String, tail: String) -> String {
-    let mut out = string.from(head)
-    string.push(mut out, tail)
-    out
 }
 
 fn abort_command(attempt: launcher.Attempt, retry_of: Option[launcher.Attempt]) ->

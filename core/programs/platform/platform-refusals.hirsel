@@ -24,6 +24,12 @@ fn class_of(e: Refused) -> operator.Class {
     }
 }
 
+fn joined(head: String, tail: String) -> String {
+    let mut out = string.from(head)
+    string.push(mut out, tail)
+    out
+}
+
 fn refused_text(e: Refused) -> String {
     match e {
         Full(_) => "full",

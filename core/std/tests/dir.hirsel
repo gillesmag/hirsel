@@ -291,7 +291,7 @@ fn glob_matches_walk(d: Dir) -> bool waits {
                     string.push(mut message, ". Walk matched ")
                     string.push(mut message, e.name)
                     string.push(mut message, ". Glob returned ")
-                    string.push(mut message, string.join(actual, ", "))
+                    string.join_into(mut message, actual, ", ")
                     fail(take message)
                 }
                 index += 1
@@ -301,7 +301,7 @@ fn glob_matches_walk(d: Dir) -> bool waits {
             let mut message = string.from("glob returned extra paths for ")
             string.push(mut message, pattern)
             string.push(mut message, ": ")
-            string.push(mut message, string.join(actual, ", "))
+            string.join_into(mut message, actual, ", ")
             fail(take message)
         }
     }

@@ -586,11 +586,15 @@ fn html_block_type(s: String, paragraph: bool) -> u8 {
     if starts(s, 0, "<![CDATA[") {
         return 5
     }
-    if (delim == 0 || delim == 62 || whitespace(delim) || starts(s, end, "/>")) && tag != "" &&
-        contains(
-        "|address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|search|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul|",
-        concat(concat("|", tag), "|")) {
-        return 6
+    if (delim == 0 || delim == 62 || whitespace(delim) || starts(s, end, "/>")) && tag != "" {
+        let mut padded = string.from("|")
+        string.push(mut padded, tag)
+        string.push(mut padded, "|")
+        if string.contains(
+            "|address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|search|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul|",
+            padded) {
+            return 6
+        }
     }
     if !paragraph {
         let mut missing: Inline[bool, 4] =[false; 4]
@@ -605,16 +609,16 @@ fn html_block_type(s: String, paragraph: bool) -> u8 {
 fn html_closed(s: String, tag: u8) -> bool {
     if tag == 1 {
         let lower = lower_ascii(s)
-        contains(lower, "</script>") || contains(lower, "</pre>") || contains(lower, "</style>") ||
-            contains(lower, "</textarea>")
+        string.contains(lower, "</script>") || string.contains(lower, "</pre>") || string.contains(
+            lower, "</style>") || string.contains(lower, "</textarea>")
     } else if tag == 2 {
-        contains(s, "-->")
+        string.contains(s, "-->")
     } else if tag == 3 {
-        contains(s, "?>")
+        string.contains(s, "?>")
     } else if tag == 4 {
-        contains(s, ">")
+        string.contains(s, ">")
     } else if tag == 5 {
-        contains(s, "]]>")
+        string.contains(s, "]]>")
     } else {
         false
     }
@@ -780,7 +784,7 @@ fn start_block(mut budget: ParseState, mut p: Parser, container: u64) -> Result[
         }
         if c == 96 || c == 126 {
             let n = run(s, 0, c)
-            if n >= 3 && (c != 96 || !contains(piece(s, n, size(s)), "`")) {
+            if n >= 3 && (c != 96 || !string.contains(piece(s, n, size(s)), "`")) {
                 close_unmatched(mut budget, mut p)?
                 let id = add_block(mut budget, mut p, 6)?
                 p.nodes[id].fence = n
@@ -1803,7 +1807,9 @@ fn parse_inlines(mut budget: ParseState, mut p: Parser, parent: u64) -> Result[(
                     let value = unescape(content, false)
                     let id = new_child(mut budget, mut p, parent, 16)?
                     p.nodes[id].info = if email {
-                        normalize_uri(concat("mailto:", value))
+                        let mut uri = string.from("mailto:")
+                        string.push(mut uri, value)
+                        normalize_uri(uri)
                     } else {
                         normalize_uri(value)
                     }
@@ -2280,16 +2286,6 @@ fn finish(take b: Bytes) -> String {
 
 fn append(mut out: Bytes, value: String) {
     list.append(mut out, string.as_bytes(value))
-}
-
-fn concat(a: String, b: String) -> String {
-    let mut out = string.from(a)
-    string.push(mut out, b)
-    take out
-}
-
-fn contains(s: String, pat: String) -> bool {
-    string.find(s, 0, pat) != None
 }
 
 fn find_any(s: Bytes, markers: Bytes, at: u64) -> u64 {

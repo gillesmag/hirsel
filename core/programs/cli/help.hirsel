@@ -64,18 +64,29 @@ pub fn usage(s: Spec, at: Cmd) -> String {
 
 fn notes_of(s: Spec, slot: u64) -> String {
     let f = s.slots[slot]
-    let mut parts: List[String] = list.new()
+    let mut out = string.new()
     if let Some(v) = f.env {
-        list.push(mut parts, joined(joined("[env: ", v), "]"))
+        string.push(mut out, "[env: ")
+        string.push(mut out, v)
+        string.push(mut out, "]")
     }
     if let Some(d) = f.fallback {
-        list.push(mut parts, joined(joined("[default: ", d), "]"))
+        if out != "" {
+            string.push(mut out, " ")
+        }
+        string.push(mut out, "[default: ")
+        string.push(mut out, d)
+        string.push(mut out, "]")
     }
     if list.len(f.choices) > 0 {
-        list.push(mut parts, joined(joined("[possible values: ", string.join(f.choices, ", ")),
-            "]"))
+        if out != "" {
+            string.push(mut out, " ")
+        }
+        string.push(mut out, "[possible values: ")
+        string.join_into(mut out, f.choices, ", ")
+        string.push(mut out, "]")
     }
-    string.join(parts, " ")
+    take out
 }
 
 fn row(take left: String, about: String, take notes: String) -> Row {
