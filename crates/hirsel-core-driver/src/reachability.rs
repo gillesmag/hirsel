@@ -177,13 +177,21 @@ impl Reachable<'_> {
                 .collect::<Vec<_>>();
             let sources = product.native_sources(&items)?;
             let positions = sources.positions();
-            if let Some((file, line, column)) = anchors
+            if let Some(((file, line, column), item)) = anchors
                 .iter()
                 .zip(&items)
-                .filter_map(|(anchor, item)| positions.position(item, anchor.start))
-                .min_by_key(|(file, line, column)| (&file.path, *line, *column))
+                .filter_map(|(anchor, item)| Some((positions.position(item, anchor.start)?, item)))
+                .min_by_key(|((file, line, column), _)| (&file.path, *line, *column))
             {
-                return Ok(format!("{}:{line}:{column}", file.path));
+                let disk_path = product
+                    .headers
+                    .get(item)
+                    .and_then(|header| product.diagnostic_files.get(&header.anchor.1))
+                    .map(PathBuf::as_path);
+                let path = product
+                    .diagnostic_paths
+                    .display(Path::new(&file.path), disk_path);
+                return Ok(format!("{path}:{line}:{column}"));
             }
         }
         // An implicit release can contribute a slot without a source call.

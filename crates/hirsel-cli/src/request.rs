@@ -3,6 +3,7 @@
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::code_store::CodeStore;
+use hirsel_core_driver::diagnostics::DiagnosticPaths;
 use hirsel_core_driver::installation::installed_packages;
 use hirsel_core_driver::native::recipe_build::Publication;
 use hirsel_core_driver::product::ProductLibraries;
@@ -147,6 +148,7 @@ fn run_compiler_request(
         mut grants,
         json,
     } = flags;
+    let diagnostic_paths = DiagnosticPaths::from_env(json)?;
     use hirsel_core_driver::installation::Flavour;
     let law_baseline = law_baseline
         .as_deref()
@@ -348,9 +350,6 @@ fn run_compiler_request(
         .is_some_and(crate::prof_command::Run::observes);
     let charge_observation = logical_charge_report.is_some();
     let flavour = output::flavour(observe, charge_observation, needs_recording, output_kind);
-    let env_recording_runtime = installed
-        .as_ref()
-        .and_then(|installed| installed.runtime(&target, Flavour::RECORDING));
     let source_tree = libraries.is_some();
     let source_libraries = source_core || source_std || source_tree;
     if let Some(installed) = &installed {
@@ -363,21 +362,14 @@ fn run_compiler_request(
         }
     }
     if command == "env" {
-        let cache = environment::core_product(core_product)?;
-        let report = hirsel_core_driver::installation::environment(
-            hirsel_compiler_id::IDENTITY,
+        environment::report(
             &executable,
             installed.as_ref(),
-            &cache,
+            core_product,
             &target,
             runtime.as_deref(),
-            env_recording_runtime.as_deref(),
+            json,
         )?;
-        if json {
-            println!("{}", serde_json::to_string(&report)?);
-        } else {
-            crate::request::environment::print_environment(&report);
-        }
         return conclude(Outcome::Exit(0));
     }
     if install_root.is_some() && (store.is_some() || image_path.is_some()) {
@@ -613,8 +605,13 @@ fn run_compiler_request(
     if let Some((module, print)) = inspect_foreign {
         let manifested =
             foreign_symbols.ok_or("inspect --foreign-header requires a foreign manifest")?;
-        let text =
-            hirsel_core_driver::foreign_header::header(request.inputs, module, &manifested, print)?;
+        let text = hirsel_core_driver::foreign_header::header(
+            request.inputs,
+            module,
+            &manifested,
+            print,
+            &diagnostic_paths,
+        )?;
         print!("{text}");
         return conclude(Outcome::Exit(0));
     }
@@ -651,7 +648,8 @@ fn run_compiler_request(
     }
     let selected_entry = request.entry.clone();
     request.capture_sources()?;
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver =
+        Driver::new(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(diagnostic_paths.clone());
     if recipe_command && let Some(install) = &installed {
         driver.select_prepared_library(install, &target, &mut request)?;
     }
@@ -683,7 +681,7 @@ fn run_compiler_request(
     {
         return conclude(Outcome::Exit(exit));
     }
-    let sources = hirsel_core_driver::SourceFiles::of(&request);
+    let sources = hirsel_core_driver::SourceFiles::of(&request, diagnostic_paths);
     if let Some(owner) = &test_owner {
         if let Some(image) = image {
             if !request.use_image(image)? {

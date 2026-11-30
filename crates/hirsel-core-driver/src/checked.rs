@@ -32,6 +32,8 @@ impl CheckProduct {
             authority_refusal: None,
             files: vec![],
             unparsed_sources: vec![],
+            diagnostic_paths: Default::default(),
+            diagnostic_files: BTreeMap::new(),
             definitions: BTreeMap::new(),
             columns_refused: BTreeMap::new(),
             diagnostics: vec![],
@@ -533,6 +535,7 @@ impl Driver {
 
 pub struct Driver {
     pub(crate) prepared_image: Option<ContentHash>,
+    pub(crate) diagnostic_paths: crate::diagnostics::DiagnosticPaths,
     pub compiler: hirsel_core_ids::CompilerIdentity,
     pub schema_limits: hirsel_data::SchemaLimits,
     pub(crate) package_check: bool,
@@ -544,6 +547,11 @@ pub struct Driver {
 }
 
 impl Driver {
+    pub fn with_diagnostic_paths(mut self, paths: crate::diagnostics::DiagnosticPaths) -> Self {
+        self.diagnostic_paths = paths;
+        self
+    }
+
     pub fn for_package_check(compiler: hirsel_core_ids::CompilerIdentity) -> Self {
         Self {
             package_check: true,
@@ -555,6 +563,7 @@ impl Driver {
             compiler,
             schema_limits: Default::default(),
             prepared_image: None,
+            diagnostic_paths: Default::default(),
             package_check: false,
             #[cfg(test)]
             layers: Default::default(),

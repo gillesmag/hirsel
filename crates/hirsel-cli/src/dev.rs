@@ -763,6 +763,9 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
 }
 
 fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
+    hirsel_core_driver::diagnostics::DiagnosticPaths::from_env(
+        invocation.options.contains(&Opt::Json),
+    )?;
     if hirsel_core_driver::working_sets::serving() {
         return Err("dev must run in the terminal process".into());
     }

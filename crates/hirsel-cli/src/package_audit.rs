@@ -81,7 +81,9 @@ pub(crate) fn check_with_libraries(
     libraries: Option<&Path>,
 ) -> Result<Checked, Failure> {
     let mut checked = Checked::default();
-    let mut driver = Driver::for_package_check(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::for_package_check(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(
+        hirsel_core_driver::diagnostics::DiagnosticPaths::from_env(false)?,
+    );
     let verified = resolved
         .published
         .iter()

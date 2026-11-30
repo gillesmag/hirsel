@@ -158,6 +158,151 @@ fn definition_path_diagnostics_corpus() {
 }
 
 #[test]
+fn terminal_diagnostics_resolve_the_served_request_file() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    // Bug: an annotation consumer outside the invocation directory opens the
+    // wrong file; a resident could also resolve it against its startup directory.
+    const VARIABLE: &str = "HIRSEL_DIAGNOSTIC_PATHS";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let caller = root.join("ci");
+    let app = caller.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let source = app.join("main.hirsel");
+    std::fs::write(
+        &source,
+        "pub fn main() -> Result[(), Exit] waits {\n    missing\n}\n",
+    )
+    .unwrap();
+    let command = |args: &[&str], setting: Option<&str>| {
+        let mut command = Command::new(hirsel_bin());
+        command
+            .current_dir(&caller)
+            .env("XDG_RUNTIME_DIR", root.join("run"))
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env_remove("HIRSEL_TRACE_REQUEST_PHASES")
+            .env_remove(VARIABLE)
+            .args(args);
+        if let Some(setting) = setting {
+            command.env(VARIABLE, setting);
+        }
+        command
+    };
+    let assert_site = |route: &str, text: &str, expected: &Path| {
+        // The unresolved name begins after four spaces on the second line.
+        let (path, _) = text
+            .lines()
+            .find_map(|line| line.split_once(":2:5-12: LANG-7 "))
+            .unwrap_or_else(|| panic!("{route}: {text}"));
+        assert_eq!(Path::new(path), expected, "{route}: {text}");
+        assert_eq!(caller.join(path).canonicalize().unwrap(), source);
+    };
+    let run = |args: &[&str], setting, resident: bool| {
+        let mut request = command(args, setting);
+        if resident {
+            request.env("HIRSEL_TRACE_REQUEST_PHASES", "1");
+        }
+        let output = request.output().unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {text}");
+        text
+    };
+    let relative = Path::new("app/main.hirsel");
+    for action in ["check", "build", "run"] {
+        let args = [action, "app"];
+        assert_site(action, &run(&args, None, false), relative);
+        assert_site(action, &run(&args, Some("absolute"), false), &source);
+    }
+    let resident = ["build", "app", "--resident"];
+    let default = run(&resident, None, true);
+    let absolute = run(&resident, Some("absolute"), true);
+    let next_default = run(&resident, None, true);
+    let stop = command(&["serve", "--stop"], None).output().unwrap();
+    assert!(stop.status.success(), "{}", stderr(&stop));
+    let traces: Vec<Value> = [&default, &absolute, &next_default]
+        .into_iter()
+        .map(|text| {
+            let trace = text
+                .lines()
+                .find_map(|line| line.strip_prefix("hirsel-request-phases "))
+                .unwrap_or_else(|| panic!("not served: {text}"));
+            serde_json::from_str(trace).unwrap()
+        })
+        .collect();
+    for (i, (text, path)) in [
+        (&default, relative),
+        (&absolute, &source),
+        (&next_default, relative),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(traces[i]["pid"], traces[0]["pid"]);
+        assert_eq!(traces[i]["request"], i + 1);
+        assert_site("resident", text, path);
+    }
+
+    let json_site = |setting| {
+        let output = command(&["check", "app", "--json"], setting)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        result["diagnostics"][0]["primary"].clone()
+    };
+    let relative_json = json_site(None);
+    assert_eq!(relative_json["module"], "local/app@1/main");
+    assert_eq!(json_site(Some("absolute")), relative_json);
+
+    let invalid = command(&["check", "app"], Some("invalid"))
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2), "{}", stderr(&invalid));
+    assert_eq!(
+        stderr(&invalid),
+        "hirsel: HIRSEL_DIAGNOSTIC_PATHS must be unset or `absolute`\n"
+    );
+
+    // Dev sends a package request to its own long-lived compiler, unlike the
+    // ordinary resident route. Its manifest is outside the compiler's cwd.
+    std::fs::write(
+        app.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+    sources: [("main.hirsel", "main")], dependencies: [])"#,
+    )
+    .unwrap();
+    for mode in [None, Some("absolute")] {
+        let mut dev = command(&["dev", "app", "--listen", "127.0.0.1:0"], mode)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut text = String::new();
+        let mut stderr_pipe = BufReader::new(dev.stderr.take().unwrap());
+        let mut line = String::new();
+        while stderr_pipe.read_line(&mut line).unwrap() != 0 {
+            text.push_str(&line);
+            if line.starts_with("hirsel dev:") {
+                let stop = command(&["dev", "stop", "app"], None).output().unwrap();
+                if !stop.status.success() {
+                    dev.kill().unwrap();
+                }
+                break;
+            }
+            line.clear();
+        }
+        assert!(dev.wait().unwrap().success(), "{text}");
+        assert_eq!(
+            line,
+            "hirsel dev: build failed: the compiler refused the package\n"
+        );
+        assert_site("dev worker", &text, &source);
+    }
+}
+
+#[test]
 fn hirsel_build_refuses_ios_executables_before_reading_source() {
     let dir = tempfile::tempdir().unwrap();
     for target in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {

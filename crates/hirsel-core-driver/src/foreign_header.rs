@@ -284,22 +284,30 @@ pub fn header(
     module: &DefPath,
     manifested: &Manifested,
     print: Print,
+    paths: &crate::diagnostics::DiagnosticPaths,
 ) -> io::Result<String> {
     let Manifested { prefix, contained } = manifested;
     let corpus = inputs.load()?;
     let parsed = corpus.parse();
-    for (source, output) in corpus.sources.iter().zip(&parsed.files) {
+    let inputs: Vec<_> = corpus
+        .manifest
+        .packages
+        .iter()
+        .flat_map(|p| &p.sources)
+        .collect();
+    for ((source, output), input) in corpus.sources.iter().zip(&parsed.files).zip(&inputs) {
         if let Some(error) = &output.resource_refusal {
             return Err(io::Error::other(format!(
                 "{}: {error}",
-                source.file.display()
+                paths.display(&source.file, input.disk_path())
             )));
         }
         if let Some(error) = output.diagnostics.first() {
             return Err(io::Error::other(format!(
                 "{}: {}: {}",
-                crate::diagnostics::render_span(
+                paths.render_span(
                     &source.file,
+                    input.disk_path(),
                     source.text.as_bytes(),
                     error.primary
                 ),
@@ -341,7 +349,12 @@ pub fn header(
                 start: base + site.span.start,
                 end: base + site.span.end,
             };
-            crate::diagnostics::render_span(&source.file, source.text.as_bytes(), span)
+            paths.render_span(
+                &source.file,
+                inputs[file].disk_path(),
+                source.text.as_bytes(),
+                span,
+            )
         } else {
             module.to_string()
         };

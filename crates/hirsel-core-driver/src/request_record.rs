@@ -375,7 +375,11 @@ impl Value {
                 .map_or_else(|| File::Named(module.to_owned()), |p| File::Request(*p))
         };
         let site = |site: &SourceSite| StoredSite {
-            file: file(&site.module),
+            file: if site.request_file {
+                file(&site.module)
+            } else {
+                File::Named(site.module.clone())
+            },
             span: site.span,
             line: site.line,
             column: site.column,
@@ -512,6 +516,7 @@ impl Hit {
             line: site.line,
             column: site.column,
             line_text: site.line_text.clone(),
+            request_file: matches!(&site.file, File::Request(_)) && site.line.is_some(),
         }
     }
     pub fn render(&self) -> Rendered<'_> {

@@ -1,5 +1,5 @@
 //! User formatting and explanations call the canonical syntax/spec libraries.
-use hirsel_core_driver::diagnostics::render_span;
+use hirsel_core_driver::diagnostics::DiagnosticPaths;
 use hirsel_core_syntax::{
     Diagnostic, FormatAction, ParseMode, ResourceRefusal, Symbols, format_paths, format_verified,
     parse_bytes,
@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Result<i32> {
+    let diagnostic_paths = DiagnosticPaths::from_env(false)?;
     let report = format_paths(paths, action)?;
     if report.files.is_empty() {
         let paths: Vec<_> = paths
@@ -26,7 +27,9 @@ pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Resul
     for refusal in &report.refused {
         let bytes = std::fs::read(&refusal.path)?;
         print_format_refusal(
+            &diagnostic_paths,
             &refusal.path,
+            Some(&refusal.path),
             &bytes,
             &refusal.diagnostics,
             refusal.resource_refusal.as_ref(),
@@ -44,13 +47,16 @@ pub fn format(paths: &[(PathBuf, ParseMode)], action: FormatAction) -> io::Resul
 }
 
 pub fn format_stdin(action: FormatAction, mode: ParseMode) -> io::Result<i32> {
+    let paths = DiagnosticPaths::from_env(false)?;
     let mut bytes = Vec::new();
     io::stdin().lock().read_to_end(&mut bytes)?;
     let mut symbols = Symbols::default();
     let parsed = parse_bytes(&bytes, mode, &mut symbols);
     let Some(output) = format_verified(&parsed, mode, &mut symbols)? else {
         print_format_refusal(
+            &paths,
             Path::new("<stdin>"),
+            None,
             &bytes,
             &parsed.diagnostics,
             parsed.resource_refusal.as_ref(),
@@ -69,17 +75,19 @@ pub fn format_stdin(action: FormatAction, mode: ParseMode) -> io::Result<i32> {
 }
 
 fn print_format_refusal(
-    path: &Path,
+    paths: &DiagnosticPaths,
+    label: &Path,
+    disk_path: Option<&Path>,
     bytes: &[u8],
     diagnostics: &[Diagnostic],
     resource: Option<&ResourceRefusal>,
 ) {
     for diagnostic in diagnostics {
-        let site = render_span(path, bytes, diagnostic.primary);
+        let site = paths.render_span(label, disk_path, bytes, diagnostic.primary);
         eprintln!("{site}: {}: {}", diagnostic.rule, diagnostic.message);
     }
     if let Some(error) = resource {
-        let site = render_span(path, bytes, error.site());
+        let site = paths.render_span(label, disk_path, bytes, error.site());
         eprintln!("{site}: resource: {error}");
     }
 }

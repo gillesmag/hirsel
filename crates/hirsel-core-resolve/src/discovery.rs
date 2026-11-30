@@ -19,6 +19,8 @@ pub struct ModuleSource {
 pub struct CapturedSource {
     pub bytes: bytes::Bytes,
     pub name: Option<String>,
+    /// Whether `ModuleSource::file` names a disk file rather than a synthetic label.
+    pub on_disk: bool,
     /// The path in a package inventory, independent of its diagnostic label.
     pub package_path: Option<String>,
     pub test: bool,
@@ -33,6 +35,13 @@ impl ModuleSource {
         } else {
             ParseMode::Source
         }
+    }
+
+    pub fn disk_path(&self) -> Option<&Path> {
+        self.captured
+            .as_ref()
+            .is_none_or(|source| source.on_disk)
+            .then_some(self.file.as_path())
     }
 
     pub fn read(&self) -> std::io::Result<bytes::Bytes> {

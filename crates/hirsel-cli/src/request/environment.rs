@@ -66,7 +66,34 @@ pub(super) fn print_version(compiler: hirsel_core_ids::CompilerIdentity) -> io::
     }
     Ok(())
 }
-pub(super) fn print_environment(report: &Environment) {
+pub(super) fn report(
+    executable: &Path,
+    installed: Option<&Installed>,
+    cache: Option<PathBuf>,
+    target: &str,
+    runtime: Option<&Path>,
+    json: bool,
+) -> io::Result<()> {
+    let recording_runtime =
+        installed.and_then(|installed| installed.runtime(target, Flavour::RECORDING));
+    let report = hirsel_core_driver::installation::environment(
+        hirsel_compiler_id::IDENTITY,
+        executable,
+        installed,
+        &core_product(cache)?,
+        target,
+        runtime,
+        recording_runtime.as_deref(),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string(&report)?);
+    } else {
+        print_environment(&report);
+    }
+    Ok(())
+}
+
+fn print_environment(report: &Environment) {
     println!("version: {}", report.version);
     println!("docs: {}", report.docs);
     println!("compiler: {}", report.executable.display());

@@ -43,6 +43,7 @@ impl PackageProduct {
                     captured: Some(hirsel_core_resolve::CapturedSource {
                         bytes: bytes::Bytes::copy_from_slice(text.as_bytes()),
                         name: None,
+                        on_disk: false,
                         package_path: Some(format!("{module}.hirsel")),
                         test: false,
                     }),

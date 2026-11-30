@@ -26,6 +26,7 @@ impl CheckRequest {
             for source in &mut package.sources {
                 if source.captured.is_none() {
                     source.captured = Some(hirsel_core_resolve::CapturedSource {
+                        on_disk: true,
                         bytes: source.read()?,
                         name: source.name(self.manifest.as_deref())?,
                         package_path: None,

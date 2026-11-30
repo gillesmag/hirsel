@@ -67,8 +67,9 @@ pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 pub mod meter;
 pub use diagnostics::{
-    Applicability, AvailableMember, Diagnostic, DiagnosticCause, Edit, Fix, IncompleteDiagnostic,
-    ResourceDiagnostic, SourceFiles, SourceSite, line_column,
+    Applicability, AvailableMember, Diagnostic, DiagnosticCause, Edit, Fix, Incomplete,
+    IncompleteDiagnostic, ResourceDiagnostic, ResourceRefusal, SourceFiles, SourceSite,
+    line_column,
 };
 pub use image::{CoreImage, LibraryInput};
 pub use instances::{InstanceStop, Units, collect_instances};
@@ -115,20 +116,6 @@ pub struct FileProduct {
     type_bindings: BTreeMap<hirsel_core_syntax::NodeId, hirsel_core_resolve::Target>,
     pub names: Vec<Definition>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Incomplete {
-    pub primary: Site,
-    pub causal: Vec<Site>,
-    pub message: String,
-}
-/// The implementation's resource refusal (PROG-6): a parser, resolver, layout or
-/// instance-collection limit is exceeded. It names no rule and is neither a rule
-/// refusal nor an unbuilt construct; the message names the amount and the limit.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ResourceRefusal {
-    pub primary: Site,
-    pub message: String,
-}
 pub use body::DefinitionProduct;
 mod body;
 pub mod compute;
@@ -145,6 +132,8 @@ pub struct CheckProduct {
     pub index: Arc<NameIndex>,
     pub files: Vec<Arc<FileProduct>>,
     unparsed_sources: Vec<(SourceId, bytes::Bytes)>,
+    diagnostic_paths: diagnostics::DiagnosticPaths,
+    diagnostic_files: BTreeMap<SourceId, PathBuf>,
     pub definitions: BTreeMap<DefPath, Arc<DefinitionProduct>>,
     columns_refused: BTreeMap<DefPath, String>,
     pub diagnostics: Vec<Refusal>,
@@ -392,6 +381,17 @@ impl Driver {
         }
         let index = Arc::new(index);
         let mut result = CheckProduct::empty(self.compiler, Arc::clone(&index));
+        if self.diagnostic_paths.absolute() {
+            result.diagnostic_paths = self.diagnostic_paths.clone();
+            result.diagnostic_files = request
+                .inputs
+                .packages
+                .iter()
+                .flat_map(|package| &package.sources)
+                .zip(&modules)
+                .filter_map(|(input, module)| Some((module.source, input.disk_path()?.to_owned())))
+                .collect();
+        }
         result.bytes = bytes_total;
         result.image = image.clone();
         result.prepared_image = prepared_image;

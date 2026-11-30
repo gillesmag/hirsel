@@ -8,6 +8,22 @@ pub use name_candidates::spelling_distance;
 mod ownership_fixes;
 mod refusal_fixes;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Incomplete {
+    pub primary: Site,
+    pub causal: Vec<Site>,
+    pub message: String,
+}
+
+/// The implementation's resource refusal (PROG-6): a parser, resolver, layout or
+/// instance-collection limit is exceeded. It names no rule and is neither a rule
+/// refusal nor an unbuilt construct; the message names the amount and the limit.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceRefusal {
+    pub primary: Site,
+    pub message: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SourceSite {
     /// The file: its path relative to the request's manifest, or without a
@@ -17,9 +33,11 @@ pub struct SourceSite {
     pub line: Option<usize>,
     pub column: Option<usize>,
     pub line_text: Option<String>,
+    #[serde(skip)]
+    pub(crate) request_file: bool,
 }
 impl SourceSite {
-    fn new(module: String, span: Span, bytes: Option<&[u8]>) -> Self {
+    fn new(module: String, span: Span, bytes: Option<&[u8]>, request_file: bool) -> Self {
         let (line, column, line_text) = bytes.map_or((None, None, None), |text| {
             let offset = (span.start as usize).min(text.len());
             let (line, column) = line_column(text, offset);
@@ -49,7 +67,12 @@ impl SourceSite {
             line,
             column,
             line_text,
+            request_file,
         }
+    }
+
+    fn render_named(&self) -> String {
+        format!("{} {}..{}", self.module, self.span.start, self.span.end)
     }
 }
 
@@ -199,6 +222,7 @@ impl CheckProduct {
                 end: base + site.span.end,
             },
             bytes,
+            own.is_some(),
         ))
     }
     fn source_bytes<'a>(&'a self, file: &'a FileProduct) -> &'a [u8] {
@@ -271,12 +295,13 @@ impl CheckProduct {
             .source
             .and_then(|source| self.files.iter().find(|f| f.file == source));
         Ok(match file {
-            Some(file) => render_span(
+            Some(file) => self.diagnostic_paths.render_span(
                 Path::new(&location.module),
+                self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
                 self.source_bytes(file),
                 location.span,
             ),
-            None => SourceFiles::none().render(&location),
+            None => location.render_named(),
         })
     }
     pub fn diagnostics_for<'a>(
@@ -620,13 +645,63 @@ pub(crate) fn resolve_method_edits(program: &hirsel_core_front::Program<'_>, row
     }
 }
 
-/// The terminal form of PROG-7 sites: `path:line:column`, from the request's
-/// own source files. A site whose file the request did not read (an image's
-/// library source) keeps its module and byte span.
-pub struct SourceFiles(Vec<(String, PathBuf, bytes::Bytes)>);
+/// Terminal path policy, bound to the working directory of this request.
+/// A relative input path already includes any package or member directory.
+#[derive(Clone, Default)]
+pub struct DiagnosticPaths(Option<PathBuf>);
+
+impl DiagnosticPaths {
+    pub fn from_env(json: bool) -> io::Result<Self> {
+        match std::env::var_os("HIRSEL_DIAGNOSTIC_PATHS") {
+            None => Ok(Self::default()),
+            Some(value) if value == "absolute" && json => Ok(Self::default()),
+            Some(value) if value == "absolute" => Ok(Self(Some(std::env::current_dir()?))),
+            Some(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HIRSEL_DIAGNOSTIC_PATHS must be unset or `absolute`",
+            )),
+        }
+    }
+
+    pub(crate) fn absolute(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn display(&self, label: &Path, disk_path: Option<&Path>) -> String {
+        match (&self.0, disk_path) {
+            (Some(root), Some(path)) => root.join(path).display().to_string(),
+            _ => label.display().to_string(),
+        }
+    }
+
+    pub fn render_span(
+        &self,
+        label: &Path,
+        disk_path: Option<&Path>,
+        text: &[u8],
+        span: Span,
+    ) -> String {
+        let (line, column) = line_column(text, span.start as usize);
+        let (end_line, end_column) = line_column(text, span.end as usize);
+        let path = self.display(label, disk_path);
+        if span.end <= span.start || (line, column) == (end_line, end_column) {
+            format!("{path}:{line}:{column}")
+        } else if line == end_line {
+            format!("{path}:{line}:{column}-{end_column}")
+        } else {
+            format!("{path}:{line}:{column}-{end_line}:{end_column}")
+        }
+    }
+}
+
+/// Source snapshots used to render PROG-7 sites, including request record hits.
+pub struct SourceFiles {
+    paths: DiagnosticPaths,
+    files: Vec<(String, PathBuf, bool, bytes::Bytes)>,
+}
 
 impl SourceFiles {
-    pub fn of(request: &CheckRequest) -> Self {
+    pub fn of(request: &CheckRequest, paths: DiagnosticPaths) -> Self {
         let mut files = Vec::new();
         for package in &request.inputs.packages {
             for source in &package.sources {
@@ -641,34 +716,25 @@ impl SourceFiles {
                         source.modules.join("/")
                     )
                 });
-                files.push((name, source.file.clone(), captured.bytes.clone()));
+                files.push((
+                    name,
+                    source.file.clone(),
+                    captured.on_disk,
+                    captured.bytes.clone(),
+                ));
             }
         }
-        Self(files)
-    }
-
-    pub fn none() -> Self {
-        Self(Vec::new())
+        Self { paths, files }
     }
 
     pub fn render(&self, site: &SourceSite) -> String {
-        let Some((_, path, text)) = self.0.iter().find(|(name, _, _)| *name == site.module) else {
-            return format!("{} {}..{}", site.module, site.span.start, site.span.end);
+        let Some((_, path, on_disk, text)) =
+            self.files.iter().find(|(name, ..)| *name == site.module)
+        else {
+            return site.render_named();
         };
-        render_span(path, text, site.span)
-    }
-}
-
-pub fn render_span(path: &Path, text: &[u8], span: Span) -> String {
-    let (line, column) = line_column(text, span.start as usize);
-    let (end_line, end_column) = line_column(text, span.end as usize);
-    let path = path.display();
-    if span.end <= span.start || (line, column) == (end_line, end_column) {
-        format!("{path}:{line}:{column}")
-    } else if line == end_line {
-        format!("{path}:{line}:{column}-{end_column}")
-    } else {
-        format!("{path}:{line}:{column}-{end_line}:{end_column}")
+        let disk_path = (*on_disk && site.request_file).then_some(path.as_path());
+        self.paths.render_span(path, disk_path, text, site.span)
     }
 }
 
@@ -708,7 +774,7 @@ mod tests {
         let source = "// \u{fc}\r\nfn good() -> u64 { 42 }\r\nfn bad() -> u64 { let _ = \"\u{e9}\u{2192}\u{1f600}\"; let n: u16 = 7; n }\r\n";
         let mut req = request(source, dir.path());
         req.capture_sources().unwrap();
-        let files = super::SourceFiles::of(&req);
+        let files = super::SourceFiles::of(&req, super::DiagnosticPaths::default());
         let path = req.inputs.packages[0].sources[0].file.clone();
         let result = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(req, &mut Meter::new(false))

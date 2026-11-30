@@ -645,6 +645,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
                             .into_bytes()
                             .into(),
                         name: Some(name.into()),
+                        on_disk: true,
                         package_path: None,
                         test: false,
                     }),

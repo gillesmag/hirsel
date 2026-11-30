@@ -468,6 +468,7 @@ impl PackageDir {
                     captured: Some(CapturedSource {
                         bytes: source.bytes.clone(),
                         name: Some(logical),
+                        on_disk: false,
                         package_path: Some(file.clone()),
                         test,
                     }),
@@ -632,14 +633,9 @@ impl crate::package_resolve::Resolution {
             if let Some(member) = self.workspace.members.get(&id) {
                 let directory = self.workspace.directory.join(&member.directory);
                 for source in &mut package.sources {
-                    let path = source
-                        .captured
-                        .as_ref()
-                        .unwrap()
-                        .package_path
-                        .as_ref()
-                        .unwrap();
-                    source.file = directory.join(path);
+                    let capture = source.captured.as_mut().unwrap();
+                    source.file = directory.join(capture.package_path.as_ref().unwrap());
+                    capture.on_disk = true;
                 }
             }
             if let Some(rows) = ceilings.remove(&id) {
