@@ -239,7 +239,24 @@ impl Code<'_> {
                 Terminator::Raise { cause, cleanup } => {
                     let at = self.site(block.anchor);
                     match cause {
-                        RaiseCause::Unwrap => writeln!(self.out, "cause(3, {at});").unwrap(),
+                        RaiseCause::Unwrap(address) => {
+                            let value =
+                                address.map_or_else(|| "0".into(), |a| self.registers.address(a));
+                            let program = hirsel_core_ir::unwrap_program(
+                                address,
+                                self.body,
+                                &self.module.types,
+                                self.recipes,
+                                PHYSICAL,
+                            );
+                            write!(self.out, "{{ static const unsigned char program[] = {{")
+                                .unwrap();
+                            for byte in program {
+                                write!(self.out, "{byte},").unwrap();
+                            }
+                            writeln!(self.out, "}}; record_unwrap({at}, {value}, program); }}")
+                                .unwrap();
+                        }
                         RaiseCause::Bounds => writeln!(self.out, "cause(1, {at});").unwrap(),
                         RaiseCause::Capacity {
                             requested,
@@ -348,6 +365,8 @@ pub(super) fn program(
         hirsel_core_layout::charge::CAUSE_CELL
     )
     .unwrap();
+    out.push_str("#define HIRSEL_ABORT_FREESTANDING\n");
+    out.push_str(hirsel_core_layout::show::PORTABLE_RENDERER);
     out.push_str(include_str!("causes.h"));
     out.push_str(include_str!("steps.h"));
     out.push_str(include_str!("resource.h"));

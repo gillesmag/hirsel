@@ -91,6 +91,19 @@ two fields ([MEM-21](budgets.md#mem-21-admission)). When the refusing limit was
 the run's root limit `L`, the line goes on with
 ` (root limit L bytes; raise it in the launch settings)`.
 
+An unwrap failure's line is `Unwrap at SITE: DETAIL`. `option.unwrap` writes `None`.
+`result.unwrap` writes the error value inside `Error`, including its variant name when
+present. For example, a payloadless `IoError.NotFound` writes `NotFound`, and a variant
+carrying the string `"missing"` can write `NotFound("missing")`. The run captures this
+text before cleaning the failing operand. The failure kind, source site and cleanup order
+follow [FAIL-2](failure.md#fail-2-causes).
+
+The detail is at most 256 UTF-8 bytes and visits at most five nested values along any
+path. `...` marks a byte or depth limit. Rendering uses prepaid storage. A memory refusal
+can report the variant name by itself. Secret and credential handles appear as `[secret]`
+and opaque values appear as `<Name>`. Float details show the exact finite bit pattern in
+hexadecimal. Wasm32 compute returns the same detail in its `Unwrap` cause's message fields.
+
 The text of an error value is the value written as Hirsel source, from `E`'s declarations:
 
 - A record is `Name(field: v, ..)`, a tuple `(v, ..)` and the unit `()`.
@@ -527,12 +540,13 @@ constant numbered at its first reference, in number order.
 
 Every enumeration is written with a tag from a fixed, append-only table, and every count and
 index as unsigned LEB128. The body starts with the seven ASCII bytes `HIRBODY`, a zero byte
-and its normal-form version as a 16-bit little-endian number. The current version is 5, whose bodies hold
-retained code ([PROG-6](#prog-6-one-meaning)) and constant slots; a reader accepts version 5 only.
+and its normal-form version as a 16-bit little-endian number. Version 6 bodies hold
+retained code ([PROG-6](#prog-6-one-meaning)), constant slots and typed unwrap operands. A
+reader accepts version 6 only.
 Each value has exactly one encoding: a reader refuses a LEB128 number with a redundant byte,
 an unknown tag, a list out of its required order or with a repeat, or bytes left over at the
 end. Decoding and re-encoding a body gives the same bytes. Its
-**body hash** is `H("hirsel.code-body.v5", body)`. Positions and hints go to the body's
+**body hash** is `H("hirsel.code-body.v6", body)`. Positions and hints go to the body's
 **annex** instead, in the body's order: each entry names a position of that body, and an annex
 whose entries do not match its body's instructions, terminators and calls in number and kind is
 malformed. Each terminator's entry also says whether it is a source decision (a coverage site,
@@ -541,8 +555,8 @@ entry's annex in a recipe also carries the entry's checked parameter types and t
 startup diagnostics, and,
 when its error type is not `Exit`, the description of that type its PROG-3 line is written from;
 no other annex carries either. The annex
-starts with `HIRANNEX`, a zero byte and its version 5 as a 16-bit little-endian number, is
-hashed under `hirsel.code-annex.v5` and never enters an address.
+starts with `HIRANNEX`, a zero byte and its version 6 as a 16-bit little-endian number, is
+hashed under `hirsel.code-annex.v6` and never enters an address.
 
 **Groups.** Addresses are computed for each build from the whole reach of its program, after
 the reach walk, from each instance's body hash and the ordered identities of its slots. They are
@@ -652,8 +666,8 @@ The current code domains are:
 
 | input | domain |
 |---|---|
-| annex | `hirsel.code-annex.v4` |
-| body | `hirsel.code-body.v5` |
+| annex | `hirsel.code-annex.v6` |
+| body | `hirsel.code-body.v6` |
 | group | `hirsel.code-group.v2` |
 | address | `hirsel.code-address.v1` |
 | builtin | `hirsel.code-builtin.v1` |

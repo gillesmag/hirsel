@@ -499,6 +499,39 @@ pub unsafe extern "C" fn hirsel_core_raise_string(
     }
 }
 
+/// Capture the typed unwrap operand before its failure cleanup.
+/// # Safety
+/// The emitter pins an initialized operand matching the trusted static Show
+/// program, and the context has its unused obligation cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_raise_unwrap(
+    context: *mut Context,
+    site: u64,
+    value: *const u8,
+    program: *const u8,
+    len: usize,
+) {
+    use hirsel_core_layout::show::{AbortDetail, Memory, render_abort};
+    struct Native;
+    impl Memory for Native {
+        fn read(&self, at: u64, out: &mut [u8]) {
+            // SAFETY: the compiler pairs the renderer with the live typed value.
+            unsafe { std::ptr::copy_nonoverlapping(at as *const u8, out.as_mut_ptr(), out.len()) };
+        }
+    }
+    let mut detail = AbortDetail::default();
+    // SAFETY: both input regions remain valid for the synchronous render.
+    unsafe {
+        render_abort(
+            &mut detail,
+            std::slice::from_raw_parts(program, len),
+            value.expose_provenance() as u64,
+            &Native,
+        );
+        causes::record_unwrap(&mut *context, site, detail);
+    }
+}
+
 /// Free a wholly destructured own value or resource.
 /// # Safety
 /// The block is exclusively owned, all fields have moved or been cleaned, and a

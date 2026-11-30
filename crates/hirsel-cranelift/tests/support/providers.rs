@@ -507,6 +507,7 @@ fn every_host_row_preserves_c_fields_and_status() {
                     stdout: vec![],
                     stderr: vec![],
                     sites: vec![],
+                    unwrap_details: vec![],
                     events: vec![],
                 },
                 matrix: Some((op, failing)),

@@ -233,6 +233,7 @@ impl Default for Report {
             stdout: Vec::new(),
             stderr: Vec::new(),
             sites: Vec::new(),
+            unwrap_details: Vec::new(),
             events: Vec::new(),
         }
     }

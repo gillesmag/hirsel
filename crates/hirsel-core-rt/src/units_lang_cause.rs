@@ -3,6 +3,7 @@
 //! while loaded-release R/NX data owners transfer their counts cleanly (PACK-9.7).
 use super::Held;
 use hirsel_core_layout::charge;
+use hirsel_core_layout::show::AbortDetail;
 use hirsel_rt_kernel::{
     Context, block,
     cause::{self, Cause, StringMessage},
@@ -17,6 +18,7 @@ pub(super) struct CrossedCause {
     pub(super) message_charge: u64,
     site_owner: Option<CauseDataRef>,
     literal_owner: Option<CauseDataRef>,
+    unwrap_detail: AbortDetail,
 }
 
 // SAFETY: owned bytes are copied into the Vec, `CauseDataRef` is Send + Sync
@@ -45,6 +47,8 @@ impl CrossedCause {
                 unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec()
             };
             (ptr::null_mut(), content, charge::seq(capacity, 1).unwrap())
+        } else if cause.kind() == cause::UNWRAP {
+            (ptr::null_mut(), Vec::new(), 0)
         } else {
             // Static message bytes live through the run or are pinned by `literal_owner`.
             // Other causes carry scalar payloads in these words.
@@ -57,7 +61,11 @@ impl CrossedCause {
             cause: Cause {
                 message: StringMessage {
                     data,
-                    len,
+                    len: if cause.kind() == cause::UNWRAP {
+                        0
+                    } else {
+                        len
+                    },
                     capacity,
                 },
                 site: cause.site,
@@ -66,6 +74,7 @@ impl CrossedCause {
             message_charge,
             site_owner,
             literal_owner,
+            unwrap_detail: cell.unwrap_detail(),
         }
     }
 
@@ -110,6 +119,7 @@ impl CrossedCause {
             message_charge,
             site_owner: None,
             literal_owner: None,
+            unwrap_detail: AbortDetail::default(),
         }
     }
 
@@ -141,6 +151,7 @@ impl CrossedCause {
         // SAFETY: `cell` is fresh and exclusively owned; ownership of both counts transfers.
         unsafe {
             (*cell).set_cause(cause);
+            Cell::set_unwrap_detail(cell, self.unwrap_detail);
             Cell::install_owners(cell, site_owner, literal_owner, true, true);
         }
     }

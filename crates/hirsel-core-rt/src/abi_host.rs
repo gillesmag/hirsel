@@ -97,6 +97,10 @@ pub(crate) unsafe fn format_cause_at(
                 std::str::from_utf8_unchecked(data),
                 site
             )
+        } else if cause.kind() == cause::UNWRAP && cause.message.len != 0 {
+            let bytes = std::slice::from_raw_parts(cause.message.data, cause.message.len as usize);
+            let detail = std::str::from_utf8_unchecked(bytes);
+            format!("{name} at {site}: {detail}")
         } else if cause.kind() == cause::CAPACITY {
             // `Cause::capacity` keeps `c`'s words in the carrier's data and length.
             let (requested, available) = (cause.message.data.addr(), cause.message.len);

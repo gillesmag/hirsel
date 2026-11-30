@@ -216,6 +216,7 @@ macro_rules! native_imports {
             hirsel_core_raise Metered,
             hirsel_core_raise_capacity Metered,
             hirsel_core_raise_string Metered,
+            hirsel_core_raise_unwrap Metered,
             hirsel_core_receive Task,
             hirsel_core_receive_rec Task,
             hirsel_core_receive_until Task,

@@ -250,6 +250,8 @@ void hirsel_core_raise(HirselCoreContext *, HirselCoreCause);
 void hirsel_core_raise_builtin(HirselCoreContext *, uint8_t kind, uint64_t site);
 void hirsel_core_raise_string(HirselCoreContext *, uint64_t site,
     uint8_t *data, uint64_t len, uint64_t capacity);
+void hirsel_core_raise_unwrap(HirselCoreContext *, uint64_t site,
+    const uint8_t *value, const uint8_t *program, size_t program_len);
 /* Capacity(c) for a refused admission: requested and available at 0 and 8. */
 void hirsel_core_raise_capacity(HirselCoreContext *, uint64_t site,
     uint64_t requested, uint64_t available);

@@ -17,6 +17,7 @@ mod own;
 pub(crate) mod own_flow;
 mod own_names;
 mod places;
+mod raised;
 mod simd;
 mod written;
 
@@ -644,24 +645,7 @@ fn body_with_layouts(
                 }
                 c.edge(*otherwise).map_err(Error::Invalid)?;
             }
-            Terminator::Raise { cause, cleanup } => {
-                c.fail(*cleanup, true).map_err(Error::Invalid)?;
-                match cause {
-                    RaiseCause::Fail(a) => {
-                        c.place(*a).map_err(Error::Invalid)?;
-                    }
-                    RaiseCause::Capacity {
-                        requested,
-                        available,
-                    } => {
-                        c.is(*requested, Ty::Scalar(Scalar::U64))
-                            .map_err(Error::Invalid)?;
-                        c.is(*available, Ty::Scalar(Scalar::U64))
-                            .map_err(Error::Invalid)?;
-                    }
-                    RaiseCause::Unwrap | RaiseCause::Bounds => {}
-                }
-            }
+            Terminator::Raise { cause, cleanup } => c.raise(*cause, *cleanup, bi)?,
             Terminator::Propagate | Terminator::Unreachable => {}
             Terminator::Return(r) => {
                 need(!sig.never, || format!("b{bi}: a never function returns"))

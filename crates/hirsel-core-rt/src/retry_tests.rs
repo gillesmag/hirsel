@@ -29,6 +29,7 @@ const BOX_BYTES: [u64; 2] = [16, 32];
 fn job_cleanup() -> Vec<u32> {
     use hirsel_core_layout::{Body, Carried, Field, FieldTy, Repr, Scalar, Shape, TypeRef};
     let row = |name: &str, fields: Vec<(&str, FieldTy)>| Shape {
+        presentation: Default::default(),
         name: name.into(),
         repr: Repr::Own,
         carried: Carried::Address,

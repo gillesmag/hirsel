@@ -130,6 +130,8 @@ pub struct Report {
     /// the anchor of the raising operation, or of the call that reached it when
     /// that operation is core's or unanchored; `None` when no such anchor exists.
     pub sites: Vec<Option<Anchor>>,
+    /// Captured diagnostic text, parallel to the causes of a failed run.
+    pub unwrap_details: Vec<Option<String>>,
     /// The run's CONC-10 event list, in the native recorder's kinds and ids. Empty
     /// unless the run asked for events: a long run makes millions of them.
     pub events: Vec<Event>,
@@ -535,34 +537,8 @@ const LATEST_BASE: u64 = 0x40_0000;
 /// name for that row's fixed descriptor.
 const ENV_BASE: u64 = 0x70_0000;
 
-/// One cause of a chain: its `CauseKind` case and, for `Fail`, the message's
-/// `String` carrier `{data, length, capacity}`, which the cause owns (FAIL-10).
-#[derive(Clone, Copy, Debug)]
-struct Cause {
-    kind: &'static str,
-    message: [u64; 3],
-    site: Option<Anchor>,
-}
-/// `CauseKind` in declaration order, its case ordinals.
-const CAUSE_KINDS: [&str; 9] = [
-    "Overflow",
-    "Bounds",
-    "Division",
-    "Unwrap",
-    "Fail",
-    "Cancelled",
-    "Capacity",
-    "OutOfTime",
-    "Stack",
-];
-/// A cause cell: core's `Cause` (32 bytes: the `Fail` carrier at 0, `Site` at 24),
-/// then the next cell's pointer. `CauseKind` is the carrier's capacity niche (FORM
-/// #75): another kind `k` is the capacity `CAUSE_KIND_START + k`.
-const CELL_NEXT: u64 = 32;
-const CAUSE_CAPACITY: u64 = 16;
-const CAUSE_SITE: u64 = 24;
-
-const CAUSE_KIND_START: u64 = 1 << 63;
+mod cause_value;
+use cause_value::*;
 
 /// Why an instruction stopped: a new cause, or a callee's failure already chained.
 #[derive(Debug)]
@@ -786,6 +762,7 @@ struct Machine<'m, H = WorldHost<'m>> {
     m: &'m Module,
     /// The module's layouts; a pure run borrows its [`PureModule`]'s.
     recipes: std::borrow::Cow<'m, [RecipeRow]>,
+    unwrap_programs: HashMap<Option<TypeId>, Vec<u8>>,
     mem: Blocks,
     root: Option<Limit>,
     step_book: step_accounts::StepBook,
@@ -1486,6 +1463,7 @@ fn run_world(
         stdout: mach.host.world.stdout,
         stderr: mach.host.world.stderr,
         sites,
+        unwrap_details: unwrap_details(&chain),
         events: mach.host.sched.events.take().unwrap_or_default(),
     };
     (report, checked)
@@ -1664,7 +1642,7 @@ fn bytes_of(t: Ty) -> usize {
 }
 fn cause(r: RaiseCause) -> &'static str {
     match r {
-        RaiseCause::Unwrap => "Unwrap",
+        RaiseCause::Unwrap(_) => "Unwrap",
         RaiseCause::Bounds => "Bounds",
         RaiseCause::Fail(_) => "Fail",
         RaiseCause::Capacity { .. } => "Capacity",
@@ -1687,6 +1665,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Self {
             step_book: step_accounts::StepBook::default(),
             m,
+            unwrap_programs: unwrap_programs(m, &recipes),
             recipes,
             mem: Blocks::default(),
             peak_reserved: 0,
@@ -1823,6 +1802,7 @@ impl<'m> Machine<'m> {
             step_book: step_accounts::StepBook::default(),
             m: self.m,
             recipes: std::borrow::Cow::Borrowed(&[]),
+            unwrap_programs: HashMap::new(),
             mem: Blocks::default(),
             root: None,
             peak_reserved: 0,

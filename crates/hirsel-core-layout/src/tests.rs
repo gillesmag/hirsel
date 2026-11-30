@@ -13,6 +13,7 @@ fn field(name: &str, ty: FieldTy) -> Field {
 }
 fn record(name: &str, repr: Repr, fields: Vec<Field>) -> Row {
     Row::new(Shape {
+        presentation: Default::default(),
         name: name.into(),
         repr,
         carried: Carried::Address,
@@ -28,6 +29,7 @@ fn record(name: &str, repr: Repr, fields: Vec<Field>) -> Row {
 }
 fn variant(name: &str, repr: Repr, cases: Vec<(&str, Vec<Field>)>) -> Row {
     Row::new(Shape {
+        presentation: Default::default(),
         name: name.into(),
         repr,
         carried: Carried::Address,
@@ -58,7 +60,6 @@ fn fixed(r: &Recipe) -> &Fixed {
 fn u(s: Scalar) -> FieldTy {
     FieldTy::Scalar(s)
 }
-
 /// See docs/internal/map-index.md for the lane mask rule, including adjacent tags.
 /// Using an inexact zero-byte mask can include a neighboring nonmatch.
 #[test]
@@ -66,7 +67,6 @@ fn map_group_masks_match_byte_loop() {
     use map_index::{
         DELETED, EMPTY, GROUP_WIDTH, match_mask, match_swar, vacant_mask, vacant_swar,
     };
-
     fn oracle(group: &[u8; GROUP_WIDTH], predicate: impl Fn(u8) -> bool) -> u16 {
         let mut mask = 0;
         for (lane, &byte) in group.iter().enumerate() {

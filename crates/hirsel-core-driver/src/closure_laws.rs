@@ -67,6 +67,7 @@ fn imported(identity: &Identity, closure: &hirsel_core_ir::Closure) -> hirsel_co
 }
 fn module_pad() -> hirsel_core_ir::Shape {
     hirsel_core_ir::Shape {
+        presentation: Default::default(),
         name: String::new(),
         repr: Repr::Own,
         carried: Carried::Nothing,

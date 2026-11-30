@@ -87,6 +87,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 kind: "Stack",
                 message: [0, 0, 0],
                 site,
+                unwrap_detail: Default::default(),
             },
         );
         Err(Stop::Chained)
@@ -295,6 +296,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 kind: c,
                 message: [0; 3],
                 site,
+                unwrap_detail: Default::default(),
             };
             self.record(t, cause);
         }
@@ -315,6 +317,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         cleanup: Option<BlockId>,
     ) -> X<BlockId> {
         let mut message = [0; 3];
+        let mut unwrap_detail = hirsel_core_layout::show::AbortDetail::default();
         match c {
             RaiseCause::Fail(a) => {
                 let (p, _) = self.address(b, slots, vals, places, *a)?;
@@ -325,7 +328,29 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 requested,
                 available,
             } => message = [vals[requested.index()], vals[available.index()], 0],
-            RaiseCause::Unwrap | RaiseCause::Bounds => {}
+            RaiseCause::Unwrap(address) => {
+                struct Memory<'a, 'm, H>(&'a Machine<'m, H>);
+                impl<'m, H: Host<'m>> hirsel_core_layout::show::Memory for Memory<'_, 'm, H> {
+                    fn read(&self, at: u64, out: &mut [u8]) {
+                        out.copy_from_slice(self.0.get(at, out.len()));
+                    }
+                }
+                let ty = address.map(|a| unwrap_result_type(b, a));
+                let value = match address {
+                    Some(a) => self.address(b, slots, vals, places, *a)?.0,
+                    None => 0,
+                };
+                // SAFETY: the machine prepared the program for this typed operand.
+                unsafe {
+                    hirsel_core_layout::show::render_abort(
+                        &mut unwrap_detail,
+                        &self.unwrap_programs[&ty],
+                        value,
+                        &Memory(self),
+                    );
+                }
+            }
+            RaiseCause::Bounds => {}
         }
         t.at.last_mut().unwrap().at = Pos::Block(block.0);
         let site = self.site(t);
@@ -333,6 +358,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             kind: cause(*c),
             message,
             site,
+            unwrap_detail,
         };
         self.record(t, cause);
         cleanup.ok_or(Stop::Chained)

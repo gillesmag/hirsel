@@ -28,6 +28,12 @@ EXTERNAL = {'third_party_rust_library', 'third_party_rust_binary', 'third_party_
 # RUNTIME_TARGETS), and nothing else is configured for Darwin.
 CROSS_ONLY_PLATFORMS = {'macos-arm64', 'ios-arm64', 'ios-sim-arm64'}
 
+EXTRA_NATIVE_DEPS = {
+    'hirsel-llvm': '//crates/hirsel-llvm/bridge:bridge',
+    'hirsel-core-layout': '//:hirsel-abort-renderer',
+}
+CARGO_ONLY_BUILD_SCRIPTS = {*EXTRA_NATIVE_DEPS, 'hirsel-llvm-lazy'}
+
 
 class PlatformValue:
     def __init__(self, values):
@@ -385,7 +391,7 @@ class Resolution:
             # Reindeer's exact base label is filled in from its manifest env.
             return None
         if kind == 'custom-build':
-            return name + '-build-script' if mode == 'run-custom-build' and name not in ('hirsel-llvm', 'hirsel-llvm-lazy') else None
+            return name + '-build-script' if mode == 'run-custom-build' and name not in CARGO_ONLY_BUILD_SCRIPTS else None
         if kind in ('lib', 'rlib', 'staticlib', 'proc-macro'):
             return name + ('-unittest' if mode == 'test' else '')
         if kind == 'bin':
@@ -454,14 +460,14 @@ class Resolution:
                     if call.func.id == 'hirsel_build_script':
                         compiled = self.units[unit['edges'][0][1]]
                         deps = [self.label(dep) for _, dep in compiled['edges'] if dep in self.names]
-                    if self.packages[unit['pkg_id']]['name'] == 'hirsel-llvm':
-                        deps.append('//crates/hirsel-llvm/bridge:bridge')
+                    native_dep = EXTRA_NATIVE_DEPS.get(self.packages[unit['pkg_id']]['name'])
+                    extra = [native_dep] if native_dep else []
+                    deps += extra
                     fields = dict(name=name, features=self.values(key, lambda u: u['features']),
                                   deps=self.values(key, lambda u: sorted(
                                       [self.label(dep) for _, dep in u['edges'] if dep in self.names
                                        and self.units[dep]['target']['kind'] != ['custom-build']]
-                                      + (['//crates/hirsel-llvm/bridge:bridge']
-                                         if self.packages[u['pkg_id']]['name'] == 'hirsel-llvm' else [])))
+                                      + extra))
                                   if 'variants' in unit else sorted(deps))
                     if call.func.id == 'hirsel_build_script':
                         fields['compile_features'] = compiled['features']
@@ -500,7 +506,7 @@ class Resolution:
                 if unit['mode'] != 'run-custom-build':
                     expected = sorted(self.deps(key, platform))
                     actual = sorted(dep for dep in configured(attrs['deps'], platform)
-                                    if dep != '//crates/hirsel-llvm/bridge:bridge')
+                                    if dep not in EXTRA_NATIVE_DEPS.values())
                     if actual != expected:
                         raise ValueError(f'{self.names[key]}: dependencies differ from package-local Cargo unit')
 

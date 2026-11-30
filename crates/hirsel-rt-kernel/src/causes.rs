@@ -69,6 +69,7 @@ pub struct Cell {
     pub(crate) reserved: bool,
     /// The cell has no charge against its funding record.
     startup: bool,
+    unwrap_detail: hirsel_core_layout::show::AbortDetail,
     #[cfg(any(
         feature = "unit-check",
         feature = "charge-observation",
@@ -164,6 +165,27 @@ impl Drop for ReservedStorage {
 }
 
 impl Cell {
+    /// The diagnostic stays in the cell across cleanup and task join.
+    pub fn unwrap_detail(&self) -> hirsel_core_layout::show::AbortDetail {
+        self.unwrap_detail
+    }
+
+    /// # Safety
+    /// `cell` must be live, exclusively owned and pinned until dropped.
+    pub unsafe fn set_unwrap_detail(
+        cell: *mut Self,
+        detail: hirsel_core_layout::show::AbortDetail,
+    ) {
+        // SAFETY: the cell is pinned, so its view can borrow the inline bytes.
+        unsafe {
+            (*cell).unwrap_detail = detail;
+            let text = (*cell).unwrap_detail.as_str();
+            if !text.is_empty() {
+                (*cell).cause.message.data = text.as_ptr().cast_mut();
+                (*cell).cause.message.len = text.len() as u64;
+            }
+        }
+    }
     /// # Safety
     /// The caller transfers every backing reference encoded by the value and has
     /// disposed of any previous message in the cell.
@@ -191,6 +213,7 @@ impl Cell {
             pair: OwnerPair::EMPTY,
             reserved: false,
             startup: false,
+            unwrap_detail: Default::default(),
         });
         #[cfg(any(
             feature = "unit-check",
@@ -220,6 +243,7 @@ impl Cell {
             pair: OwnerPair::EMPTY,
             reserved: true,
             startup: false,
+            unwrap_detail: Default::default(),
         }
     }
 
@@ -238,6 +262,7 @@ impl Cell {
             pair: OwnerPair::EMPTY,
             reserved: false,
             startup: true,
+            unwrap_detail: Default::default(),
         })
     }
 
@@ -654,6 +679,30 @@ fn take_cell(context: &mut Context) -> OwnedCell {
         reservation.used = true;
     }
     cell
+}
+
+/// Record a rendered unwrap in the current unused obligation cell.
+/// # Safety
+/// Same obligation and source ownership contract as [`record`].
+pub unsafe fn record_unwrap(
+    context: &mut Context,
+    site: u64,
+    detail: hirsel_core_layout::show::AbortDetail,
+) {
+    let site_owner = if site == 0 {
+        ptr::null()
+    } else {
+        context.site_owner
+    };
+    let cell = take_cell(context);
+    let raw = cell.as_ptr();
+    // SAFETY: the freshly taken cell is pinned and `site_owner` is live.
+    unsafe {
+        (*raw).cause = Cause::new(crate::cause::UNWRAP, site);
+        Cell::set_unwrap_detail(raw, detail);
+        Cell::install_owners(raw, site_owner, ptr::null(), false, false);
+    }
+    context.causes.append(cell);
 }
 
 /// Retain a moved String without allocating after failure or keeping a frame

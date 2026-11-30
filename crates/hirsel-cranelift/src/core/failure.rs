@@ -104,6 +104,39 @@ impl Function<'_, '_, '_> {
         self.calls
             .raise(self.object, &mut self.b, self.context, addr)
     }
+    pub fn record_unwrap(&mut self, address: Option<AddressId>) -> Result<()> {
+        let program = c::unwrap_program(
+            address,
+            self.body,
+            &self.input.types,
+            self.layouts,
+            hirsel_core_layout::PhysicalLayout::Native64,
+        );
+        let len = self.b.ins().iconst(types::I64, program.len() as i64);
+        let id = self
+            .object
+            .declare_anonymous_data(false, false)
+            .map_err(error)?;
+        let mut data = DataDescription::new();
+        data.define(program.into_boxed_slice());
+        self.object.define_data(id, &data).map_err(error)?;
+        let global = self.object.declare_data_in_func(id, self.b.func);
+        let program = self.b.ins().symbol_value(types::I64, global);
+        let site = self.site()?;
+        let value = match address {
+            Some(address) => self.addr(address),
+            None => self.b.ins().iconst(types::I64, 0),
+        };
+        let u = Ty::Scalar(Scalar::U64);
+        self.c_call(
+            hirsel_core_raise_unwrap,
+            &[Ty::Ptr, u, Ty::Ptr, Ty::Ptr, u],
+            &[],
+            &[self.context, site, value, program, len],
+        )?;
+        Ok(())
+    }
+
     pub fn record_string(&mut self, address: AddressId) -> Result<()> {
         let carrier = self.addr(address);
         let data = self

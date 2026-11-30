@@ -894,6 +894,7 @@ mod kernel_clone_tests {
         };
         let row = |name: &str, fields, finalizer| {
             hirsel_core_layout::Row::new(Shape {
+                presentation: Default::default(),
                 name: name.into(),
                 repr: Repr::Own,
                 carried: Carried::Address,

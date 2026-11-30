@@ -37,6 +37,9 @@ through the value, and where the function was named is not recorded: with `fn ap
 fn(take Option[u64]) -> u64, take x: Option[u64]) -> u64 { f(take x) }`, `apply(option.unwrap,
 None)` fails with `Unwrap` at `apply`'s `f(take x)`.
 
+The run captures the failed unwrap operand's bounded display before running cleanup.
+[PROG-3](programs.md#prog-3-entry) specifies the diagnostic's text.
+
 ```hirsel
 fn mean(xs: List[i64]) -> i64 { list.sum(xs) / int.narrow(list.len(xs)) }   // Division when xs is empty
 ```

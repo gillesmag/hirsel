@@ -87,7 +87,7 @@ function instance(module, descriptor) {
         const cause = {kind:kindNames[kind], site};
         if (kind === 7) Object.assign(cause, {requested:a, available:b});
         if (kind === 8) cause.steps = a;
-        if (kind === 5) cause.message = utf8.decode(span(row.getUint32(24,true), row.getUint32(28,true)));
+        if (kind === 4 || kind === 5) cause.message = utf8.decode(span(row.getUint32(24,true), row.getUint32(28,true)));
         causes.push(cause);
       }
     }

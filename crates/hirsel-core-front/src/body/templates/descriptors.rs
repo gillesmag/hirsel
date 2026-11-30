@@ -100,3 +100,66 @@ impl Substitution<'_> {
         })
     }
 }
+
+impl Substitution<'_> {
+    pub(super) fn substitute_shape_fields(
+        &mut self,
+        old: TypeId,
+        row: TypeId,
+        shape: &mut hirsel_core_layout::Shape,
+    ) {
+        shape.held = shape.held.take().map(|held| self.field(&held, false));
+        std::sync::Arc::make_mut(&mut self.module.types[row.index()]).held = shape.held.clone();
+        let compact = matches!(shape.repr, hirsel_core_layout::Repr::Compact(_));
+        let mut position = 0;
+        let mut hints = Vec::new();
+        let mut fields = |fields: &mut Vec<hirsel_core_layout::Field>, s: &mut Self| {
+            for x in fields {
+                use hirsel_core_layout::show::Hint;
+                let hint = shape
+                    .presentation
+                    .fields
+                    .get(position)
+                    .unwrap_or(&Hint::Layout);
+                hints.push(s.presentation_hint(&x.ty, hint));
+                position += 1;
+                x.ty = s.field(&x.ty, compact);
+            }
+        };
+        match &mut shape.body {
+            ShapeBody::Record(xs) => fields(xs, self),
+            ShapeBody::Variant(cases) => cases.iter_mut().for_each(|c| fields(&mut c.fields, self)),
+        }
+        if let Some(old) = &self.module.types[old.index()].held.clone() {
+            shape.presentation.value = self.presentation_hint(old, &shape.presentation.value);
+        }
+        shape.presentation.fields(hints);
+    }
+
+    fn presentation_hint(
+        &self,
+        field: &FieldTy,
+        hint: &hirsel_core_layout::show::Hint,
+    ) -> hirsel_core_layout::show::Hint {
+        use hirsel_core_layout::show::Hint;
+        match (field, hint) {
+            (FieldTy::Inline(id), Hint::Layout)
+                if let Some(i) = self
+                    .parameters
+                    .iter()
+                    .position(|p| *p == Some(TypeId(id.0))) =>
+            {
+                self.module.types[self.arguments[i].index()]
+                    .presentation
+                    .value
+                    .clone()
+            }
+            (
+                FieldTy::Seq(element) | FieldTy::Array(element, _),
+                Hint::Element(_) | Hint::Layout,
+            ) => Hint::element(self.presentation_hint(element, hint.element_hint())),
+            (FieldTy::View(field), _) => self.presentation_hint(field, hint),
+            _ => hint.clone(),
+        }
+    }
+}

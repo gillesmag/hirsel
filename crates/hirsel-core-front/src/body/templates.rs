@@ -420,18 +420,7 @@ impl Substitution<'_> {
         if !added {
             return row;
         }
-        shape.held = shape.held.map(|held| self.field(&held, false));
-        std::sync::Arc::make_mut(&mut self.module.types[row.index()]).held = shape.held.clone();
-        let compact = matches!(shape.repr, hirsel_core_layout::Repr::Compact(_));
-        let fields = |fields: &mut Vec<hirsel_core_layout::Field>, s: &mut Self| {
-            for x in fields {
-                x.ty = s.field(&x.ty, compact);
-            }
-        };
-        match &mut shape.body {
-            ShapeBody::Record(xs) => fields(xs, self),
-            ShapeBody::Variant(cases) => cases.iter_mut().for_each(|c| fields(&mut c.fields, self)),
-        }
+        self.substitute_shape_fields(old, row, &mut shape);
         // A generic row's finalizer, clone body and codec maker are the instances at
         // the substituted arguments.
         shape.finalizer = shape
@@ -559,6 +548,7 @@ impl Substitution<'_> {
             other => other.clone(),
         }
     }
+
     fn place(&mut self, ty: &mut PlaceTy) {
         if let PlaceTy::Declared(id) = ty {
             *id = self.ty(*id);
@@ -1147,6 +1137,7 @@ mod tests {
             .unwrap();
         let ty = template.parameters[0].unwrap();
         let shape = Shape {
+            presentation: Default::default(),
             name: "Padded".into(),
             repr: LRepr::Own,
             carried: hirsel_core_layout::Carried::Address,
@@ -1192,6 +1183,7 @@ mod tests {
         }
 
         let empty = Shape {
+            presentation: Default::default(),
             name: "Empty".into(),
             repr: LRepr::Own,
             carried: hirsel_core_layout::Carried::Address,

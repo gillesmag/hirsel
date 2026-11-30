@@ -5,6 +5,7 @@ struct Cell {
     word value[4]; // message data, length, capacity/kind and source site
     Cell *next;
     word account;
+    unsigned char unwrap_detail[HIRSEL_ABORT_BYTES];
 };
 typedef struct { Cell *head, *tail; } Chain;
 typedef struct Isolation Isolation;
@@ -52,6 +53,18 @@ static void record(word site, word data, word length, word tag, word account) {
 
 static void cause(unsigned kind, word site) {
     record(site, 0, 0, CAUSE_KIND_START + kind, 0);
+}
+
+static void abort_memory(void *unused, uint64_t at, unsigned char *out, unsigned n) {
+    (void)unused;
+    __builtin_memcpy(out, (const unsigned char *)(uintptr_t)at, n);
+}
+
+static void record_unwrap(word site, addr value, const unsigned char *program) {
+    cause(3, site);
+    Cell *cell = causes.tail;
+    cell->value[0] = (uintptr_t)cell->unwrap_detail;
+    cell->value[1] = hirsel_abort_render(cell->unwrap_detail, program, value, 0, abort_memory);
 }
 
 static void drop_chain(Cell *cell) {

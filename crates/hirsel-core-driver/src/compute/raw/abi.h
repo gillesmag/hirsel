@@ -110,6 +110,7 @@ unsigned hc_detail(unsigned index) {
                 detail_record.a = cell->value[0];
                 break;
             case FAIL:
+            case UNWRAP:
                 detail_record.message_offset = cell->value[0];
                 detail_record.message_bytes = cell->value[1];
                 break;

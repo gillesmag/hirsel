@@ -459,6 +459,7 @@ pub enum Body {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Shape {
     pub name: String,
+    pub presentation: crate::show::Presentation,
     pub repr: Repr,
     /// How a signature carries a value of this row (see [`Carried`]).
     pub carried: Carried,

@@ -637,7 +637,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let cleanup = self.fail_to(n);
         self.end(
             Terminator::Raise {
-                cause: hirsel_core_ir::RaiseCause::Unwrap,
+                cause: hirsel_core_ir::RaiseCause::Unwrap((!option).then_some(address)),
                 cleanup,
             },
             Some(n),

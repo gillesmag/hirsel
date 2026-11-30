@@ -25,6 +25,21 @@ pub(crate) fn charge_identity(
 }
 
 pub(crate) fn charge_shape(shape: &Shape, budget: &Debit<'_>) -> DecodeResult<()> {
+    use hirsel_core_layout::show::Hint;
+    fn presentation(hint: &Hint, budget: &Debit<'_>) -> DecodeResult<()> {
+        match hint {
+            Hint::Fixed(text) => budget.charge_bytes(text.len()),
+            Hint::Element(element) => {
+                budget.allocation::<Hint>(1)?;
+                presentation(element, budget)
+            }
+            Hint::Layout | Hint::String => Ok(()),
+        }
+    }
+    budget.allocation::<Hint>(shape.presentation.fields.len())?;
+    for hint in std::iter::once(&shape.presentation.value).chain(&shape.presentation.fields) {
+        presentation(hint, budget)?;
+    }
     fn field(ty: &FieldTy, budget: &Debit<'_>) -> DecodeResult<()> {
         match ty {
             FieldTy::Seq(element)

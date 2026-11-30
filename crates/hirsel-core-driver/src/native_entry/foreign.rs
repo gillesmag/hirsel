@@ -553,6 +553,7 @@ fn slot(
 
 fn option(f: &mut Code<'_, '_>, dest: Value, bits: Value) -> Result<()> {
     let shape = Shape {
+        presentation: Default::default(),
         name: "Option[foreign.Ptr]".into(),
         repr: Repr::Own,
         carried: Carried::Address,

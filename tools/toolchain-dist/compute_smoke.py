@@ -70,6 +70,16 @@ const binding = await load(bytes, {crypto: webcrypto}), other = await renamed(ch
 const descriptor = bytes => JSON.parse(new TextDecoder().decode(
     WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v1')[0])).descriptor;
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
+for (const [name, args, message] of [
+    ['abort_missing', [], 'NotFound("missing")'],
+    ['abort_depth', [], 'Deep(A(B(C(D(...)))))'],
+    ['abort_long', ['é'.repeat(300)], 'NotFound("' + 'é'.repeat(121) + '...'],
+    ['abort_private', [], 'Private(<AbortPrivate>)'],
+]) {
+    const outcome = binding.call.ledger[name](...args, limits);
+    assert.equal(outcome.tag, 'Failed');
+    assert.deepEqual(outcome.causes.map(({kind, message}) => [kind, message]), [['Unwrap', message]]);
+}
 const value = {
     postings: [{tag: 'Debit', values: [0x01020304, 9n]}, {tag: 'Credit', values: [2, 10n]}],
     nested: [[7]], payload: Uint8Array.of(120), token: 17n,
@@ -117,14 +127,16 @@ def check_dx(compiler, scratch, node, tsc):
             '("overlap.hirsel", "labels.apply")], '
             f'dependencies: [{STD}], compute_exports: Some({json.dumps(entries)}))\n')
 
-    (package / 'ledger.hirsel').write_text(LEDGER)
+    aborts = (ROOT / 'core/front/fixtures/unwrap-abort.hirsel').read_text()
+    (package / 'ledger.hirsel').write_text(LEDGER + '\n' + aborts)
     (package / 'overlap.hirsel').write_text('pub fn leaf() -> u32 { 0 }\n')
     labels = package / 'labels.hirsel'
     source = '''pub fn apply(shard: u32, debit: u32, credit: u32, limits: u32, class: u32) -> u32 {
         shard + debit * 2u32 + credit * 3u32 + limits * 5u32 + class * 7u32
     }\n'''
     labels.write_text(source)
-    selected = ['ledger.echo', 'ledger.expected', 'labels.apply']
+    selected = ['ledger.echo', 'ledger.expected', 'labels.apply', 'ledger.abort_missing',
+                'ledger.abort_depth', 'ledger.abort_long', 'ledger.abort_private']
     manifest(selected)
 
     def run(command, output, entries=(), target='wasm32'):

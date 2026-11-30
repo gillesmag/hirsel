@@ -75,6 +75,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             &mut self.e.module.types,
             &mut self.e.types,
             hirsel_core_layout::Shape {
+                presentation: Default::default(),
                 name: names[which].into(),
                 repr: hirsel_core_layout::Repr::Scoped,
                 carried: hirsel_core_layout::Carried::Address,
@@ -129,7 +130,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::Store { address: at, value }, n);
         Some(())
     }
-
     fn words(&mut self, k: u64, n: NodeId) -> Option<AddressId> {
         let ty = self.t.mk(TyKind::Array(scalar(Scalar::U64), k));
         let id = self.place_row(ty, "a built-in operand without a place is not built", n)?;

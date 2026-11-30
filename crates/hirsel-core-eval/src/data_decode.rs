@@ -118,6 +118,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         kind: "Capacity",
                         message: [requested, available, 0],
                         site,
+                        unwrap_detail: Default::default(),
                     },
                 );
                 Err(Stop::Chained)

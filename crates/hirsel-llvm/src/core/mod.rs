@@ -2370,7 +2370,7 @@ impl FunctionEmitter<'_> {
             Terminator::Raise { cause, cleanup } => {
                 self.step_refund();
                 match cause {
-                    RaiseCause::Unwrap => self.raise(3),
+                    RaiseCause::Unwrap(address) => self.record_unwrap(address),
                     RaiseCause::Bounds => self.raise(1),
                     RaiseCause::Fail(address) => {
                         let at = self.address(address);

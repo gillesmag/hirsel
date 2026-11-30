@@ -1,0 +1,32 @@
+type AbortA = A(AbortB)
+type AbortB = B(AbortC)
+type AbortC = C(AbortD)
+type AbortD = D(AbortE)
+type AbortE = E(String)
+pub opaque type AbortPrivate { value: String }
+type AbortProblem = NotFound(String) | Deep(AbortA) | Private(AbortPrivate)
+
+fn abort_unwrap[E](take problem: E) -> u32 {
+    let value: Result[u32, E] = Error(take problem)
+    result.unwrap(take value)
+}
+
+pub fn abort_missing() -> u32 {
+    let problem: AbortProblem = NotFound("missing")
+    abort_unwrap(take problem)
+}
+
+pub fn abort_depth() -> u32 {
+    let problem: AbortProblem = Deep(A(B(C(D(E("beyond the depth bound"))))))
+    abort_unwrap(take problem)
+}
+
+pub fn abort_long(take message: String) -> u32 {
+    let problem: AbortProblem = NotFound(take message)
+    abort_unwrap(take problem)
+}
+
+pub fn abort_private() -> u32 {
+    let problem: AbortProblem = Private(AbortPrivate(value: "opaque contents"))
+    abort_unwrap(take problem)
+}

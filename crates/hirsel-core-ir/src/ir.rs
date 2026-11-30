@@ -623,22 +623,8 @@ pub enum LayoutQuery {
 /// (crate docs, "Zero fill"); shorter fills keep their store loop.
 pub const ZERO_FILL_MIN: u64 = 1 << 16;
 
-/// The primary cause a `Raise` records (FAIL-2). Overflow, Bounds and Division are
-/// recorded by the instructions that raise them; Cancelled by the engine operations
-/// that observe it.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum RaiseCause {
-    Unwrap,
-    Bounds,
-    /// `fail(msg)`: takes the `String` at the address.
-    Fail(AddressId),
-    /// A refused admission (MEM-21): `Capacity(c)` with `c`'s two `u64` words, the
-    /// refused charge and the room left in the limit tried (MEM-22).
-    Capacity {
-        requested: ValueId,
-        available: ValueId,
-    },
-}
+mod raise;
+pub use raise::*;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Callee {

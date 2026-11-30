@@ -55,7 +55,7 @@ from generated import write
 import prepare
 import rust_environment
 import supply_chain
-from cargo_units import PlatformValue, Resolution, configured, relocate
+from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, EXTRA_NATIVE_DEPS, PlatformValue, Resolution, configured, relocate
 from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
@@ -436,6 +436,9 @@ def first_party(meta: dict, fixture_deps) -> str:
         'load("//tools/buck2:defs.bzl", "cargo_platforms", "hirsel_binary", "hirsel_build_script", "hirsel_core_llvm_native_test", "hirsel_core_driver_native_test", "hirsel_driver_archive_test", "hirsel_core_image", "hirsel_library", "hirsel_pic_staticlib", "hirsel_core_runtime_archives", "hirsel_script_test", "hirsel_toolchain_package", "hirsel_toolchain_packages", "hirsel_test", "hirsel_toolchain_base", "hirsel_toolchain_bundle", "hirsel_toolchain_helpers", "hirsel_store_retain", "hirsel_std_release", "hirsel_darwin_foreign_kit", "hirsel_dev_fixture_cache")\n',
     ]
     out.append(apple_metadata_gate(READS, starlark))
+    out.append("\n" + call("cxx_library", name="hirsel-abort-renderer",
+                            srcs=["crates/hirsel-core-layout/src/show/abort.c"],
+                            compiler_flags=["-std=c11", "-ffreestanding"], preferred_linkage="static"))
     out.append("\n" + call("export_file", name="reviewed-http1-bundle", src="core/tests/decoder-corpus/http1.json", visibility=["PUBLIC"]))
     out.append("\n" + call("hirsel_core_image", name="hirsel-core-image", srcs=Raw('glob(["core/core/*.hirsel", "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"])')))
     out.append("\n" + call("hirsel_script_test", name="test-native-scratch-tools", script="tools/tests/buck2_sync.py",
@@ -504,7 +507,7 @@ def first_party(meta: dict, fixture_deps) -> str:
         lib = next((t for t in package["targets"] if set(t["kind"]) & {"lib", "rlib", "staticlib"}), None)
         build = next((t for t in package["targets"] if t["kind"] == ["custom-build"]), None)
         build_script = None
-        if build and name not in ("hirsel-llvm", "hirsel-llvm-lazy"):
+        if build and name not in CARGO_ONLY_BUILD_SCRIPTS:
             build_script = f"{name}-build-script"
             src = pathlib.Path(build["src_path"])
             script_srcs = BUILD_SCRIPT_SOURCES.get(name)
@@ -520,8 +523,8 @@ def first_party(meta: dict, fixture_deps) -> str:
                 features=features,
                 **common,
             ))
-        if name == "hirsel-llvm":
-            deps["normal"].add("//crates/hirsel-llvm/bridge:bridge")
+        if name in EXTRA_NATIVE_DEPS:
+            deps["normal"].add(EXTRA_NATIVE_DEPS[name])
         normal = sorted(deps["normal"])
         test_deps = sorted(deps["normal"] | deps["dev"])
         if lib:
@@ -929,6 +932,8 @@ def check_production_features(buck: str, policy: dict, strict: bool = False, pla
             if name in seen:
                 continue
             seen.add(name)
+            if name == "hirsel-abort-renderer":
+                continue
             if name not in rules:
                 raise SystemExit(f"production feature audit has no first-party target: {name}")
             attrs = rules[name]

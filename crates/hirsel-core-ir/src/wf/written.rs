@@ -428,7 +428,7 @@ pub(super) fn check(m: &Module, b: &Body, budget: &Debit<'_>) -> Result<(), Erro
             apply(&mut now, t);
         }
         if let Terminator::Raise {
-            cause: RaiseCause::Fail(a),
+            cause: RaiseCause::Fail(a) | RaiseCause::Unwrap(Some(a)),
             ..
         } = b.terminators[bi]
         {

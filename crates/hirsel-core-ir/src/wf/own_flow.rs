@@ -214,7 +214,7 @@ impl Own<'_> {
                 }
             } else {
                 if let Terminator::Raise {
-                    cause: RaiseCause::Fail(a),
+                    cause: RaiseCause::Fail(a) | RaiseCause::Unwrap(Some(a)),
                     ..
                 } = b.terminators[bi]
                 {

@@ -14,6 +14,55 @@
 
 use crate::{Scalar, Tag, case_of};
 
+mod abort;
+mod placed;
+pub use abort::{AbortDetail, PORTABLE_RENDERER, render_abort};
+
+/// Presentation facts erased by the physical layout, such as whether a byte
+/// sequence is a String and which capabilities are secret.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Hint {
+    #[default]
+    Layout,
+    String,
+    Fixed(String),
+    Element(Box<Hint>),
+}
+
+impl Hint {
+    pub fn element(hint: Self) -> Self {
+        if hint == Self::Layout {
+            Self::Layout
+        } else {
+            Self::Element(Box::new(hint))
+        }
+    }
+
+    pub fn element_hint(&self) -> &Self {
+        match self {
+            Self::Element(hint) => hint,
+            _ => &Self::Layout,
+        }
+    }
+}
+
+/// A shape's own presentation and those of its fields, in declaration order.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Presentation {
+    pub value: Hint,
+    pub fields: Vec<Hint>,
+}
+
+impl Presentation {
+    pub fn fields(&mut self, fields: Vec<Hint>) {
+        self.fields = if fields.iter().all(|hint| *hint == Hint::Layout) {
+            Vec::new()
+        } else {
+            fields
+        };
+    }
+}
+
 /// A value's text program: its nodes and the root's offset from the address
 /// the run passes (the entry's `Result`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

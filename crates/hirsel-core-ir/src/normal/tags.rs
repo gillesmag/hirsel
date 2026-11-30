@@ -666,7 +666,7 @@ tags!(HostOp {
 });
 
 tags!(RaiseCause {
-    0 => Unwrap,
+    0 => Unwrap(part0),
     1 => Bounds,
     2 => Fail(part0),
     3 => Capacity { requested, available },

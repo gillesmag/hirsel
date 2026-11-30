@@ -443,7 +443,7 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
     for (block, term) in body.terminators.iter().enumerate() {
         match *term {
             Terminator::Raise {
-                cause: RaiseCause::Fail(address),
+                cause: RaiseCause::Fail(address) | RaiseCause::Unwrap(Some(address)),
                 ..
             } => {
                 if !definitions[address.index()].is_some_and(|definition| {
@@ -453,7 +453,7 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                 }
             }
             Terminator::Raise {
-                cause: RaiseCause::Bounds | RaiseCause::Unwrap | RaiseCause::Capacity { .. },
+                cause: RaiseCause::Bounds | RaiseCause::Unwrap(None) | RaiseCause::Capacity { .. },
                 ..
             }
             | Terminator::Jump(_)

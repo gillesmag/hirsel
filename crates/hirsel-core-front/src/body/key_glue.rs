@@ -1324,6 +1324,7 @@ impl Derive<'_> {
         self.module
             .types
             .push(hirsel_core_layout::Row::new(hirsel_core_layout::Shape {
+                presentation: Default::default(),
                 name: NAME.into(),
                 repr: LRepr::Scoped,
                 carried: Carried::Address,
@@ -1346,7 +1347,6 @@ impl Derive<'_> {
             .map_err(|_| "map hash scratch layout is not built")?;
         Ok(state)
     }
-
     fn fold_type(
         &mut self,
         c: &mut Code,

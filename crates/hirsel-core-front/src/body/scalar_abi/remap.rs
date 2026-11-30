@@ -509,7 +509,7 @@ pub(super) fn compact(
     }
     for term in &body.terminators {
         if let Terminator::Raise {
-            cause: hirsel_core_ir::RaiseCause::Fail(a),
+            cause: hirsel_core_ir::RaiseCause::Fail(a) | hirsel_core_ir::RaiseCause::Unwrap(Some(a)),
             ..
         } = term
         {
@@ -555,7 +555,7 @@ pub(super) fn compact(
     }
     for term in &mut body.terminators {
         if let Terminator::Raise {
-            cause: hirsel_core_ir::RaiseCause::Fail(a),
+            cause: hirsel_core_ir::RaiseCause::Fail(a) | hirsel_core_ir::RaiseCause::Unwrap(Some(a)),
             ..
         } = term
         {

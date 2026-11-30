@@ -4,6 +4,8 @@
 //! instances of generic declarations included (FORM v1b: `Option` and `Result` are
 //! ordinary variant rows, one per instantiation).
 
+mod presentation;
+
 use crate::Program;
 use crate::decls::{DeclBody, LayoutKinds, Repr, Role};
 use crate::types::*;
@@ -198,6 +200,7 @@ impl<T: TyRead> Shapes<'_, T> {
             self.shapes,
             self.of,
             Shape {
+                presentation: Default::default(),
                 name,
                 repr: LRepr::Own,
                 carried: carried(self.decls, &*self.types, ty).unwrap_or(Carried::Address),
@@ -503,6 +506,7 @@ impl<T: TyRead> Shapes<'_, T> {
             self.shapes,
             self.of,
             Shape {
+                presentation: Default::default(),
                 name,
                 repr: LRepr::Compact(width),
                 carried: Carried::Address,
@@ -567,39 +571,6 @@ impl<T: TyRead> Shapes<'_, T> {
             DeclBody::Alias(_) => return None,
         })
     }
-    /// Finish `ty`'s row `r`. `held` is how a holder writes a field of `ty` when that
-    /// is not `Inline(r)`, which a substituted generic row writes the same (FORM #109).
-    /// Each branch of [`Self::shape`] states it from the field it built, so it is not
-    /// derived again per row: it is [`Self::field`] of `ty` (asserted in checked builds).
-    fn fill(
-        &mut self,
-        r: TypeRef,
-        ty: TyId,
-        repr: LRepr,
-        body: Body,
-        finalizer: Option<FuncRef>,
-        held: Option<FieldTy>,
-    ) -> Option<TypeRef> {
-        let shape = Row::make_mut(&mut self.shapes[r.index()]);
-        shape.repr = repr;
-        shape.body = body;
-        shape.finalizer = finalizer;
-        word_carriage(self.shapes, r.index());
-        #[cfg(debug_assertions)]
-        {
-            let rows = self.shapes.len();
-            let derived = match self.field(ty) {
-                Some(FieldTy::Inline(x)) if x == r => None,
-                derived => derived,
-            };
-            assert_eq!(held, derived, "held of {}", self.shapes[r.index()].name);
-            assert_eq!(rows, self.shapes.len(), "deriving held adds no row");
-        }
-        #[cfg(not(debug_assertions))]
-        let _ = ty;
-        Row::make_mut(&mut self.shapes[r.index()]).held = held;
-        Some(r)
-    }
     /// Forget the rows from `mark` on: a type whose parts do not all map leaves no
     /// partial rows behind.
     pub fn truncate(&mut self, mark: usize) {
@@ -609,7 +580,6 @@ impl<T: TyRead> Shapes<'_, T> {
         self.tuple_codecs.retain(|(r, _)| (r.0 as usize) < mark);
         self.key_codecs.retain(|(r, _)| (r.0 as usize) < mark);
     }
-
     /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
     /// locator at 0, the count at 16, then `count` u64 offsets of each element from
     /// the span's first element byte, at 24 (outside the row, inside the block,
@@ -634,6 +604,7 @@ impl<T: TyRead> Shapes<'_, T> {
             self.shapes,
             self.of,
             Shape {
+                presentation: Default::default(),
                 name,
                 repr: LRepr::Region,
                 carried: Carried::Address,

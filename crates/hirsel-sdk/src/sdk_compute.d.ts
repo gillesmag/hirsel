@@ -2,8 +2,9 @@ export type Option<T> = {tag:'None'} | {tag:'Some'; value:T};
 export type Result<T,E> = {tag:'Ok'; value:T} | {tag:'Error'; value:E};
 export interface Limits {bytes:bigint; steps:bigint}
 export type Cause = {site:number} & (
-  {kind:'Overflow'|'Bounds'|'Division'|'Unwrap'|'Cancelled'|'Stack'} |
-  {kind:'Fail'; message:string} | {kind:'Capacity'; requested:bigint; available:bigint} |
+  {kind:'Overflow'|'Bounds'|'Division'|'Cancelled'|'Stack'} |
+  {kind:'Unwrap'; message:string} | {kind:'Fail'; message:string} |
+  {kind:'Capacity'; requested:bigint; available:bigint} |
   {kind:'OutOfTime'; steps:bigint});
 export type BoundaryError = {kind:'WireLimit'} |
   {kind:'Truncated'|'Invalid'|'Utf8'|'Duplicate'|'Trailing'|'Schema'|'Value'|'CountOverflow'; offset:bigint};

@@ -725,7 +725,7 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
             assert_eq!(output.status.code(), Some(101), "{case}: {output:?}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                format!("Unwrap at app@1/main.hirsel:{line}:{column}\n"),
+                format!("Unwrap at app@1/main.hirsel:{line}:{column}: None\n"),
                 "{case}"
             );
             if macho && debug_lines {
@@ -740,6 +740,113 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
 #[ignore = "explicit native integration target"]
 fn failure_sites_adapter_cranelift_dev() {
     failure_sites_adapter(Backend::Cranelift, false, false);
+    unwrap_diagnostics();
+}
+
+fn unwrap_diagnostics() {
+    use hirsel_core_eval::{self as eval, Outcome};
+    const FIXTURE: &str = include_str!("../../../core/front/fixtures/unwrap-abort.hirsel");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let long = "é".repeat(300);
+    let truncated = format!("NotFound(\"{}...", "é".repeat(121));
+    let cases = [
+        ("abort_missing()".into(), "NotFound(\"missing\")"),
+        ("abort_depth()".into(), "Deep(A(B(C(D(...)))))"),
+        (format!("abort_long(\"{long}\")"), truncated.as_str()),
+        ("abort_private()".into(), "Private(<AbortPrivate>)"),
+    ];
+    let mut programs: Vec<_> = cases.into_iter().map(|(expr, want)| {
+        (format!("{FIXTURE}\npub fn main() -> Result[(), Exit] {{\n    let _ = {expr}\n    Ok(())\n}}\n"),
+         "result.unwrap(take value)", want, false)
+    }).collect();
+    programs.push((
+        r#"fn absent(take p: Served[DirOp]) waits {
+    let mut port = take p
+    if let Some(take call) = provide.next(mut port) {
+        let _ = provide.reply(mut port, take call, provide.dir_reply(Failed(NotFound)))
+    }
+}
+pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
+    let (dir, port) = provide.dir(bytes 4096)
+    let child = task.spawn(tasks, bytes 65536, take port, absent)
+    let _ = result.unwrap(std.dir.narrow(dir, "missing"))
+    let _ = task.join(take child)
+    Ok(())
+}
+"#
+        .into(),
+        r#"let _ = result.unwrap(std.dir.narrow(dir, "missing"))"#,
+        "NotFound",
+        true,
+    ));
+    programs.push((
+        r#"type Problem = Key(Secret)
+pub fn main() -> Result[(), Exit] {
+    let material = string.into_bytes("unwrapped secret")
+    let key = result.unwrap(secret.seal(take material, "mac"))
+    let value: Result[(), Problem] = Error(Key(take key))
+    result.unwrap(take value)
+    Ok(())
+}
+"#
+        .into(),
+        "result.unwrap(take value)",
+        "Key([secret])",
+        false,
+    ));
+    for (source, raising, want, directory) in programs {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = source_request(&source, dir.path());
+        request.inputs.packages[1] =
+            PackageManifest::directory(&root.join("core"), package("core"), true).unwrap();
+        if directory {
+            request.inputs.packages[0].dependencies.push(package("std"));
+            request
+                .inputs
+                .packages
+                .push(CheckRequest::source_std(&root.join("std")).unwrap());
+        }
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(
+            product.accepted(),
+            "{:?} {:?}",
+            product.diagnostics,
+            product.incomplete
+        );
+        let root = Identity::plain(entry.clone());
+        let units = product.units(vec![root.clone()], 1024).unwrap();
+        let (module, function) =
+            hirsel_core_materialize::join(&units.modules().unwrap(), &root).unwrap();
+        let grants: &[u64] = if directory { &[0] } else { &[] };
+        let report = eval::run(&module, function, grants, 1 << 20);
+        assert_eq!(report.outcome, Outcome::Failed(vec!["Unwrap".into()]));
+        assert_eq!(report.unwrap_details, [Some(want.into())]);
+        let line = source
+            .lines()
+            .position(|line| line.trim() == raising)
+            .unwrap()
+            + 1;
+        // `let _ = ` precedes the failure in the directory probe.
+        let column = if directory { 13 } else { 5 };
+        for backend in [Backend::Cranelift, Backend::Llvm] {
+            let mut options = native_options(backend, dir.path());
+            if directory {
+                options.grant_mask = 1 << grant_kind("Tasks").unwrap();
+            }
+            let built = product.build(&entry, &options).unwrap();
+            let output = Command::new(&built.executable).output().unwrap();
+            assert_eq!(output.status.code(), Some(101), "{backend:?}: {output:?}");
+            let expected = format!("Unwrap at app@1/main.hirsel:{line}:{column}: {want}\n");
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                expected,
+                "{backend:?}"
+            );
+        }
+    }
 }
 #[test]
 #[ignore = "explicit native integration target"]

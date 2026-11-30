@@ -537,3 +537,44 @@ impl ReleaseDebug {
         self.sites
     }
 }
+
+impl FunctionEmitter<'_> {
+    pub(super) fn record_unwrap(&mut self, address: Option<AddressId>) {
+        let bytes = unwrap_program(
+            address,
+            self.body,
+            &self.module.types,
+            self.recipes,
+            hirsel_core_layout::PhysicalLayout::Native64,
+        );
+        let len = bytes.len() as u64;
+        let name = format!(
+            "hirsel.core.unwrap.{}",
+            hirsel_core_ids::ContentHash::of_bytes(&bytes)
+        );
+        self.items.global(Global {
+            name: name.clone().into(),
+            linkage: Linkage::Private,
+            constant: true,
+            externally_initialized: false,
+            ty: Type::bytes(len),
+            init: Some(Value::Bytes(bytes)),
+            align: 1,
+            absolute_symbol: false,
+            section: None,
+        });
+        let site = self.site_word();
+        let value = address.map_or(Value::Null, |address| self.address(address));
+        self.intrinsic(
+            hirsel_core_raise_unwrap.name(),
+            Type::Void,
+            &[
+                ptr(CONTEXT),
+                word(site),
+                ptr(value),
+                ptr(Value::global(name)),
+                word(int(len)),
+            ],
+        );
+    }
+}

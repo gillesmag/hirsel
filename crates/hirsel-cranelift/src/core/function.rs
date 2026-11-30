@@ -181,7 +181,7 @@ pub(super) fn emit(
             }
         }
         if let Terminator::Raise {
-            cause: RaiseCause::Fail(address),
+            cause: RaiseCause::Fail(address) | RaiseCause::Unwrap(Some(address)),
             ..
         } = body.terminators[block]
         {
@@ -502,7 +502,7 @@ pub(super) fn emit(
             }
             Terminator::Raise { cause, cleanup } => {
                 match cause {
-                    RaiseCause::Unwrap => f.record_failure(3)?,
+                    RaiseCause::Unwrap(address) => f.record_unwrap(*address)?,
                     RaiseCause::Bounds => f.record_failure(1)?,
                     RaiseCause::Fail(address) => f.record_string(*address)?,
                     RaiseCause::Capacity {

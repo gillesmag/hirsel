@@ -108,6 +108,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         kind: "OutOfTime",
                         message: [id, 0, 0],
                         site,
+                        unwrap_detail: Default::default(),
                     },
                 );
                 return Err(Stop::Chained);
