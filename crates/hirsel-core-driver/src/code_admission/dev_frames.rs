@@ -57,6 +57,7 @@ impl<'a> Frames<'a> {
         budget: &Debit<'_>,
         rows: &mut std::collections::HashSet<hirsel_core_layout::Row>,
         row_memory: &Debit<'_>,
+        prepared: Option<&PreparedObjects>,
         mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
     ) -> Result<Body, AdmissionError> {
         let core_key = key(&pair.body);
@@ -80,6 +81,13 @@ impl<'a> Frames<'a> {
                 Arc::new(Core::new(decoded, budget)?)
             }
         };
+        let decode_annex = |bytes: &[u8]| {
+            if prepared.is_some_and(|p| p.covers_pair(pair)) {
+                Annex::read_frame(bytes, core.decoded.module.functions.len(), budget)
+            } else {
+                Annex::decode(bytes, &core.decoded.module, budget)
+            }
+        };
         let annex = if let Some(prior) = self.previous {
             let bytes = match self.next.annex_bytes.entry(annex_key) {
                 Entry::Occupied(slot) => slot.into_mut(),
@@ -91,7 +99,7 @@ impl<'a> Frames<'a> {
             let pair_key = (core_key, annex_key);
             let annex = match prior.annexes.get(&pair_key) {
                 Some(annex) => annex.clone(),
-                None => Arc::new(Annex::decode(bytes, &core.decoded.module, budget)?),
+                None => Arc::new(decode_annex(bytes)?),
             };
             self.next.annexes.insert(pair_key, annex.clone());
             self.next.cores.insert(core_key, core.clone());
@@ -99,7 +107,7 @@ impl<'a> Frames<'a> {
         } else {
             let bytes = load(ObjectKind::Annex, &pair.annex, budget)?;
             charge_rows::<(Annex, usize, usize)>(budget, 1)?;
-            Arc::new(Annex::decode(&bytes, &core.decoded.module, budget)?)
+            Arc::new(decode_annex(&bytes)?)
         };
         Ok(Body {
             core,

@@ -111,8 +111,15 @@ impl CheckProduct {
             image.identity,
             &options.target,
         );
+        let mut items = Vec::new();
         for identity in &instances {
-            prepared.verify_body(&materialized.get(identity).code)?;
+            items.extend(materialized.get(identity).anchored_items()?);
+        }
+        let sources = self.native_sources(&items)?;
+        let positions = sources.positions();
+        for identity in &instances {
+            let instance = materialized.get(identity);
+            prepared.verify_unit(&instance.code, instance.annex(&positions)?.encode())?;
         }
         let (objects, _) =
             self.emit_instances(&instances, &materialized, &inputs, None, options)?;

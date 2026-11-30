@@ -138,45 +138,8 @@ impl Annex {
 
     /// Read the annex sections and check their shape against the decoded body.
     pub fn decode(bytes: &[u8], body: &Module, budget: &Debit<'_>) -> DecodeResult<Self> {
-        let mut input = Read::new(bytes, ANNEX_MAGIC, budget)?;
-        let files = input.count()?;
-        input.site_files =
-            input.read_vec(files, |input| Ok((Wire::read(input)?, Wire::read(input)?)))?;
-        let len = input.count()?;
-        if len != body.functions.len() {
-            return Err(DecodeError::Malformed("annex does not match body"));
-        }
-        let mut functions = input.read_vec(len, |input| {
-            bool::read(input)?
-                .then(|| {
-                    Ok(FunctionAnnex {
-                        instructions: Wire::read(input)?,
-                        terminators: Wire::read(input)?,
-                        decisions: vec![],
-                        cold_calls: vec![],
-                        cold_edges: vec![],
-                        callable_parameters: vec![],
-                    })
-                })
-                .transpose()
-        })?;
-        for function in functions.iter_mut().flatten() {
-            function.decisions = Wire::read(&mut input)?;
-            function.cold_calls = Wire::read(&mut input)?;
-            function.cold_edges = Wire::read(&mut input)?;
-            let len = input.count()?;
-            function.callable_parameters = input.read_vec(len, Read::index)?;
-        }
-        let parameters: Option<Vec<EntryParameter>> = Wire::read(&mut input)?;
-        let error = bool::read(&mut input)?
-            .then(|| {
-                let n = input.count()?;
-                input.budget.charge_bytes(n)?;
-                Ok(input.take(n)?.to_vec())
-            })
-            .transpose()?;
-        let export = Option::<ExportDeclaration>::read(&mut input)?;
-        input.end()?;
+        let annex = Self::read_frame(bytes, body.functions.len(), budget)?;
+        let Self(functions, parameters, error, export) = &annex;
         let parameters_match = (error.is_none() || parameters.is_some())
             && parameters.as_ref().is_none_or(|parameters| {
                 body.functions.first().is_some_and(|entry| {
@@ -233,6 +196,51 @@ impl Annex {
         if !matches {
             return Err(DecodeError::Malformed("annex does not match body"));
         }
+        Ok(annex)
+    }
+
+    /// Decode a frame whose shape was already verified against the exact body
+    /// at installation. Both content digests must match the installation record.
+    pub fn read_frame(bytes: &[u8], functions: usize, budget: &Debit<'_>) -> DecodeResult<Self> {
+        let mut input = Read::new(bytes, ANNEX_MAGIC, budget)?;
+        let files = input.count()?;
+        input.site_files =
+            input.read_vec(files, |input| Ok((Wire::read(input)?, Wire::read(input)?)))?;
+        let len = input.count()?;
+        if len != functions {
+            return Err(DecodeError::Malformed("annex does not match body"));
+        }
+        let mut functions = input.read_vec(len, |input| {
+            bool::read(input)?
+                .then(|| {
+                    Ok(FunctionAnnex {
+                        instructions: Wire::read(input)?,
+                        terminators: Wire::read(input)?,
+                        decisions: vec![],
+                        cold_calls: vec![],
+                        cold_edges: vec![],
+                        callable_parameters: vec![],
+                    })
+                })
+                .transpose()
+        })?;
+        for function in functions.iter_mut().flatten() {
+            function.decisions = Wire::read(&mut input)?;
+            function.cold_calls = Wire::read(&mut input)?;
+            function.cold_edges = Wire::read(&mut input)?;
+            let len = input.count()?;
+            function.callable_parameters = input.read_vec(len, Read::index)?;
+        }
+        let parameters: Option<Vec<EntryParameter>> = Wire::read(&mut input)?;
+        let error = bool::read(&mut input)?
+            .then(|| {
+                let n = input.count()?;
+                input.budget.charge_bytes(n)?;
+                Ok(input.take(n)?.to_vec())
+            })
+            .transpose()?;
+        let export = Option::<ExportDeclaration>::read(&mut input)?;
+        input.end()?;
         Ok(Self(functions, parameters, error, export))
     }
 

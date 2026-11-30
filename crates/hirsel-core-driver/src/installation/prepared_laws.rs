@@ -18,10 +18,17 @@ fn installed_record_checks_the_selected_digest_and_body() {
         kind: ObjectKind::Body,
         hash: body.hash,
     };
+    let annex = ObjectKey {
+        kind: ObjectKind::Annex,
+        hash: fixture.recipe.bodies[0].annex.hash,
+    };
     let image = ContentHash::of_bytes(b"checked image");
     let mut record = PreparedLibrary::new(hirsel_compiler_id::IDENTITY.0, image, TARGET);
     record
-        .verify_body(&std::sync::Arc::from(fixture.objects[&key].as_slice()))
+        .verify_unit(
+            &std::sync::Arc::from(fixture.objects[&key].as_slice()),
+            fixture.objects[&annex].clone(),
+        )
         .unwrap();
     let digest = record.publish(prefix.path()).unwrap();
     let mut registration = Registration::default();
@@ -54,7 +61,11 @@ fn installed_record_checks_the_selected_digest_and_body() {
         kind: ObjectKind::Group,
         hash: fixture.recipe.groups[0].hash,
     };
-    crate::code_admission::code_store::assert_installed_delta(&fixture, &installed, &[key, group]);
+    crate::code_admission::code_store::assert_installed_delta(
+        &fixture,
+        &installed,
+        &[key, group, annex],
+    );
     fixture.recipe.prepared[0].0[0] ^= 1;
     assert!(matches!(
         admit(&fixture.recipe),
@@ -127,13 +138,22 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
     let image = ContentHash::of_bytes(b"checked mutually recursive definitions");
     let mut library = PreparedLibrary::new(hirsel_compiler_id::IDENTITY.0, image, TARGET);
     let mut imported = Vec::new();
-    for (&key, bytes) in &fixture.objects {
-        if key.kind == ObjectKind::Body {
-            library
-                .verify_body(&std::sync::Arc::from(bytes.as_slice()))
-                .unwrap();
-            imported.push(key);
-        }
+    for pair in &fixture.recipe.bodies {
+        let body = ObjectKey {
+            kind: ObjectKind::Body,
+            hash: pair.body.hash,
+        };
+        let annex = ObjectKey {
+            kind: ObjectKind::Annex,
+            hash: pair.annex.hash,
+        };
+        library
+            .verify_unit(
+                &std::sync::Arc::from(fixture.objects[&body].as_slice()),
+                fixture.objects[&annex].clone(),
+            )
+            .unwrap();
+        imported.extend([body, annex]);
     }
     let digest = library.publish(dir.path()).unwrap();
     let mut registration = Registration::default();
@@ -158,6 +178,21 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
     for (key, bytes) in &fixture.objects {
         code.put(key.kind, bytes).unwrap();
     }
+    let mut substituted = fixture.recipe.clone();
+    substituted
+        .bodies
+        .iter_mut()
+        .find(|pair| pair.body.hash == f.body.hash)
+        .unwrap()
+        .annex = h.annex;
+    let forged = code
+        .put(ObjectKind::Recipe, &substituted.encode())
+        .unwrap()
+        .hash;
+    assert!(matches!(
+        admit_local_installed(&code, forged, &limits(), &NativeSemantics, &installed),
+        Err(AdmissionError::Malformed("annex does not match body"))
+    ));
     let root = code
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
         .unwrap()

@@ -100,7 +100,10 @@ impl Installed {
         let mut library = PreparedLibrary::new(compiler.0, image.identity, triple);
         let mut resolver = hirsel_core_materialize::Resolver::default();
         let mut verified = BTreeSet::new();
-        for definition in image.directory()?.definitions.keys() {
+        let definitions: Vec<_> = image.directory()?.definitions.keys().cloned().collect();
+        let sources = checked.native_sources(&definitions)?;
+        let positions = sources.positions();
+        for definition in &definitions {
             let body = checked.demand_body(definition)?;
             if body.check.function.is_none() || body.check.template.is_some() {
                 continue;
@@ -122,8 +125,9 @@ impl Installed {
             };
             for identity in reached {
                 if verified.insert(identity.clone()) {
+                    let instance = set.get(&identity);
                     library
-                        .verify_body(&set.get(&identity).code)
+                        .verify_unit(&instance.code, instance.annex(&positions)?.encode())
                         .map_err(io::Error::other)?;
                 }
             }
@@ -143,8 +147,13 @@ impl Installed {
 }
 
 impl Driver {
-    pub(crate) fn take_prepared_library(&mut self, image: Option<&CoreImage>) -> Option<ContentHash> {
-        self.prepared_image.take().or_else(|| image.map(|i| i.identity))
+    pub(crate) fn take_prepared_library(
+        &mut self,
+        image: Option<&CoreImage>,
+    ) -> Option<ContentHash> {
+        self.prepared_image
+            .take()
+            .or_else(|| image.map(|i| i.identity))
     }
 
     /// Prefer the largest registered input set matching this request's captured

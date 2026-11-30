@@ -559,8 +559,13 @@ fn verify_release(
     let decode = crate::meter::trace::span("admission decode bodies and contracts");
     let row_memory = budget.scratch();
     let mut rows = std::collections::HashSet::new();
+    let trusted = match verify_core {
+        VerifyCore::Admission | VerifyCore::Dev(_) => prepared,
+        #[cfg(test)]
+        VerifyCore::Strict => None,
+    };
     let bodies = decode_rows(&recipe.bodies, budget, |pair, budget| {
-        frames.body(pair, budget, &mut rows, &row_memory, &mut load)
+        frames.body(pair, budget, &mut rows, &row_memory, trusted, &mut load)
     })?;
     drop((rows, row_memory, decode));
     let bindings = crate::meter::trace::span("admission check bindings");
@@ -572,11 +577,7 @@ fn verify_release(
         semantics,
         budget,
         &mut closure,
-        match verify_core {
-            VerifyCore::Admission | VerifyCore::Dev(_) => prepared,
-            #[cfg(test)]
-            VerifyCore::Strict => None,
-        },
+        trusted,
     )?;
     let values = decode_rows(&recipe.values, budget, |object, budget| {
         frames.value(object, budget, || load(ObjectKind::Value, object, budget))

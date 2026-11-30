@@ -11,11 +11,18 @@ use std::sync::Arc;
 mod contracts;
 mod projections;
 
+struct PreparedBody {
+    code: Arc<[u8]>,
+    annex: ContentHash,
+    requirements: [u8; engine::ROW],
+}
+
 pub(crate) struct PreparedLibrary {
     compiler: ContentHash,
     image: ContentHash,
     target: String,
-    bodies: BTreeMap<ContentHash, (Arc<[u8]>, [u8; engine::ROW])>,
+    bodies: BTreeMap<ContentHash, PreparedBody>,
+    annexes: BTreeMap<ContentHash, Vec<u8>>,
     contracts: BTreeMap<Identity, contracts::Contract>,
 }
 
@@ -26,27 +33,40 @@ impl PreparedLibrary {
             image,
             target: target.to_owned(),
             bodies: BTreeMap::new(),
+            annexes: BTreeMap::new(),
             contracts: BTreeMap::new(),
         }
     }
 
-    pub(crate) fn verify_body(&mut self, code: &Arc<[u8]>) -> Result<(), AdmissionError> {
+    pub(crate) fn verify_unit(
+        &mut self,
+        code: &Arc<[u8]>,
+        annex: Vec<u8>,
+    ) -> Result<(), AdmissionError> {
         let budget = Debit::unlimited();
         let mut decoded = normal::decode(code, &budget)?;
         if decoded.constant_slots.is_empty() {
             hirsel_core_ir::wf::metering_with_budget(&decoded.module, &budget)?;
             let hash = ObjectKind::Body.hash(code);
             let identity = decoded.identity(FuncId(0), &budget)?;
-            self.contracts.insert(
-                identity,
-                contracts::Contract::read(&mut decoded, hash, &budget)?,
-            );
+            let contract = contracts::Contract::read(&mut decoded, hash, &budget)?;
             let mut requirements = [0; engine::ROW];
             engine::visit(&decoded.module, |r| {
                 r.insert(&mut requirements);
                 Ok(())
             })?;
-            self.bodies.insert(hash, (Arc::clone(code), requirements));
+            normal::Annex::decode(&annex, &decoded.module, &budget)?;
+            let annex_hash = ObjectKind::Annex.hash(&annex);
+            self.contracts.insert(identity, contract);
+            self.annexes.entry(annex_hash).or_insert(annex);
+            self.bodies.insert(
+                hash,
+                PreparedBody {
+                    code: code.clone(),
+                    annex: annex_hash,
+                    requirements,
+                },
+            );
         }
         Ok(())
     }
@@ -57,6 +77,7 @@ impl PreparedLibrary {
         let groups = contracts::groups(&self.contracts)?;
         bytes.extend_from_slice(&(groups.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&(self.bodies.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.annexes.len() as u64).to_le_bytes());
         for (hash, group) in groups
             .iter()
             .map(|(hash, bytes)| (hash, bytes))
@@ -65,12 +86,19 @@ impl PreparedLibrary {
             install_file(group, &store.path(ObjectKind::Group, *hash), 0o444)?;
             bytes.extend_from_slice(&hash.0);
         }
-        for (&body, (code, _)) in &self.bodies {
-            install_file(code, &store.path(ObjectKind::Body, body), 0o444)?;
+        for (&body, unit) in &self.bodies {
+            install_file(&unit.code, &store.path(ObjectKind::Body, body), 0o444)?;
             bytes.extend_from_slice(&body.0);
         }
-        for (_, requirements) in self.bodies.values() {
-            bytes.extend_from_slice(requirements);
+        for (&hash, annex) in &self.annexes {
+            install_file(annex, &store.path(ObjectKind::Annex, hash), 0o444)?;
+            bytes.extend_from_slice(&hash.0);
+        }
+        for unit in self.bodies.values() {
+            bytes.extend_from_slice(&unit.annex.0);
+        }
+        for unit in self.bodies.values() {
+            bytes.extend_from_slice(&unit.requirements);
         }
         projections::write(&groups, &mut bytes)?;
         let digest = digest(self.compiler, &self.target, &bytes);
@@ -81,7 +109,7 @@ impl PreparedLibrary {
 
 fn digest(compiler: ContentHash, target: &str, bytes: &[u8]) -> ContentHash {
     ContentHash::of_parts(
-        "hirsel.prepared-library.v3",
+        "hirsel.prepared-library.v4",
         [compiler.0.as_slice(), target.as_bytes(), bytes],
     )
 }
@@ -101,6 +129,8 @@ fn object_store(root: &Path) -> CodeStore {
 pub(crate) struct PreparedObjects {
     index: Vec<u8>,
     body_offset: usize,
+    annex_offset: usize,
+    pair_offset: usize,
     engine_offset: usize,
     projection_offset: usize,
     member_offset: usize,
@@ -112,7 +142,7 @@ impl PreparedObjects {
         &self,
         group: ContentHash,
     ) -> Option<impl Iterator<Item = ContentHash> + '_> {
-        let hashes = self.index[48..self.body_offset].as_chunks::<32>().0;
+        let hashes = self.index[56..self.body_offset].as_chunks::<32>().0;
         let at = hashes.binary_search(&group.0).ok()?;
         let offsets = self.index[self.projection_offset..self.member_offset]
             .as_chunks::<8>()
@@ -129,12 +159,24 @@ impl PreparedObjects {
     }
 
     pub(crate) fn engine_row(&self, body: ContentHash) -> Option<&[u8]> {
-        let hashes = self.index[self.body_offset..self.engine_offset]
+        let hashes = self.index[self.body_offset..self.annex_offset]
             .as_chunks::<32>()
             .0;
         let i = hashes.binary_search(&body.0).ok()?;
         let start = self.engine_offset + i * engine::ROW;
         Some(&self.index[start..start + engine::ROW])
+    }
+
+    pub(crate) fn covers_pair(&self, pair: &BodyRef) -> bool {
+        let bodies = self.index[self.body_offset..self.annex_offset]
+            .as_chunks::<32>()
+            .0;
+        bodies.binary_search(&pair.body.hash.0).is_ok_and(|i| {
+            self.index[self.pair_offset..self.engine_offset]
+                .as_chunks::<32>()
+                .0[i]
+                == pair.annex.hash.0
+        })
     }
 
     pub(crate) fn covers(&self, body: &BodyRef) -> bool {
@@ -143,8 +185,9 @@ impl PreparedObjects {
 
     pub(crate) fn contains(&self, kind: ObjectKind, hash: ContentHash) -> bool {
         let rows = match kind {
-            ObjectKind::Group => &self.index[48..self.body_offset],
-            ObjectKind::Body => &self.index[self.body_offset..self.engine_offset],
+            ObjectKind::Group => &self.index[56..self.body_offset],
+            ObjectKind::Body => &self.index[self.body_offset..self.annex_offset],
+            ObjectKind::Annex => &self.index[self.annex_offset..self.pair_offset],
             _ => return false,
         };
         rows.as_chunks::<32>().0.binary_search(&hash.0).is_ok()
@@ -179,7 +222,7 @@ impl Installed {
         let mut file = std::fs::File::open(path(&self.root, expected))?;
         let len = usize::try_from(file.metadata()?.len())
             .map_err(|_| AdmissionError::Limit(crate::code_admission::Limit::DecodeBytes))?;
-        if len < 56 || !len.is_multiple_of(4) {
+        if len < 64 || !len.is_multiple_of(4) {
             return Err(AdmissionError::Binding("prepared library length"));
         }
         let mut bytes = Vec::new();
@@ -197,6 +240,8 @@ impl Installed {
             .map_err(|_| invalid())?;
         let bodies = usize::try_from(u64::from_le_bytes(bytes[40..48].try_into().unwrap()))
             .map_err(|_| invalid())?;
+        let annexes = usize::try_from(u64::from_le_bytes(bytes[48..56].try_into().unwrap()))
+            .map_err(|_| invalid())?;
         let end = |start: usize, count: usize, width: usize| {
             count
                 .checked_mul(width)
@@ -204,8 +249,10 @@ impl Installed {
                 .filter(|&end| end <= len)
                 .ok_or_else(invalid)
         };
-        let body_offset = end(48, groups, 32)?;
-        let engine_offset = end(body_offset, bodies, 32)?;
+        let body_offset = end(56, groups, 32)?;
+        let annex_offset = end(body_offset, bodies, 32)?;
+        let pair_offset = end(annex_offset, annexes, 32)?;
+        let engine_offset = end(pair_offset, bodies, 32)?;
         let projection_offset = end(engine_offset, bodies, engine::ROW)?;
         let member_offset = end(
             projection_offset,
@@ -216,6 +263,8 @@ impl Installed {
         Ok(PreparedObjects {
             index: bytes,
             body_offset,
+            annex_offset,
+            pair_offset,
             engine_offset,
             projection_offset,
             member_offset,

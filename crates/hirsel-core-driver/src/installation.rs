@@ -44,7 +44,7 @@ mod profiles;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
 const FILE: &str = "hirsel-core-toolchain.json";
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
