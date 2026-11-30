@@ -743,6 +743,7 @@ fn work(
             Some(&foreign),
             Some((&exec, &workdir)),
             attested,
+            recovered.as_ref().map(|prior| prior.record.link_closure),
             &ad.passes,
         );
         match &admitted {
@@ -782,6 +783,16 @@ fn work(
         Err(why) => return fail(why),
     };
     let mut display = deploy_foreign_lines(recipe, root);
+    for audit in admitted.release().foreign_audits() {
+        match serde_json::to_string(audit) {
+            Ok(row) => {
+                display.push_str("FFI-3 ");
+                display.push_str(&row);
+                display.push('\n');
+            }
+            Err(error) => return fail(Failure::Invalid(error.to_string())),
+        }
+    }
     display.push_str(&std::mem::take(&mut admitted.exec_lines));
     if Instant::now() >= deadline {
         return fail(Failure::Invalid(
@@ -872,6 +883,7 @@ fn assemble<'a>(
     let (verified, lease) = admitted.into_parts();
     lease.publish(&ad.code, verified.recipe_bytes())?;
     let publication = Publication::from_runtime(verified, &lease)?;
+    let audit = hirsel_core_driver::foreign_archive::late_load::selected(publication.recipe())?;
     let launch = &publication.recipe().launch;
     let executable = hirsel_host_tools::compiler_executable()?;
     let installed = hirsel_core_driver::installation::Installed::discover(&executable)?
@@ -909,6 +921,9 @@ fn assemble<'a>(
         .assemble_image(&native, Default::default(), library.as_deref())
         .map_err(|e| e.to_string())?;
     let record = product.assembly.ok_or("assembly returned no record")?;
+    if let Some(audit) = audit {
+        audit.require_p3(record.link_closure)?;
+    }
     let image = fs::read(product.executable)?;
     let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
     ad.records.put_assembly(&record, &image)?;

@@ -87,6 +87,10 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
 # projection of the driver harness, so its ignored native::tests bodies have no
 # second shards under hirsel-core-driver-unittest.
 OPENAT2_TEST_CASES = {
+    # The native closure trace must open SQLite's WAL through the real Linux VFS.
+    "core-driver-static-pie": [
+        "tool_inputs::tests::static_pie::closure_review::audited_closures_match_traced_launch",
+    ],
     "core-driver-backend-native": [
         "startup::prog3_startup_refusals_llvm",
         "startup::prog3_startup_refusals_cranelift",

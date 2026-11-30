@@ -125,12 +125,16 @@ of one takes one step, as a core function's call does, whatever the native code 
 ### FFI-3: Archives are admitted by their pin, before linking
 
 On a Linux Place subject to P3, each selected native archive needs a launcher-trusted
-closure audit bound to its target and SHA-256. It accounts for direct loads, transitive
+closure audit bound to its target, SHA-256, the native archive set and the resolved link
+closure. The closure digest hashes the selected link recipe identity and runtime identity
+as two parts under `hirsel.foreign-link-closure.v1`. The audit records direct loads, transitive
 and indirect loader calls, and executable allocation. A recorded requirement for any
 of these refuses admission. A pin without a qualified closure audit also refuses
 admission, including reuse of a stored assembly. The package cannot vouch for its own
-archive. Contained WebAssembly has no native archive row.
-
+archive. For each sealed native archive the admission display appends an `FFI-3 ` line
+with the JSON audit record. The review names the target, archive and link closure, with
+arrays for direct loads, transitive loads, indirect loads and executable allocations.
+Contained WebAssembly has no native archive row.
 
 A build whose checked reach (FFI-8) holds a foreign function of module `M` needs `M`'s
 archive for the build's target. Before the linker runs, and before any object is written

@@ -115,9 +115,12 @@ impl LinkArchives {
     pub(crate) fn link_recipe<'a>(
         &self,
         recipe: &'a crate::tool_inputs::LinkRecipe,
+        runtime: ContentHash,
         output: hirsel_core_layout::OutputKind,
     ) -> &'a crate::tool_inputs::LinkRecipe {
-        if !self.0.is_empty() || output == hirsel_core_layout::OutputKind::StaticLibrary {
+        if output == hirsel_core_layout::OutputKind::StaticLibrary
+            || self.require_place_p3(recipe, runtime).is_err()
+        {
             recipe.native_foreign.as_deref().unwrap_or(recipe)
         } else {
             recipe
@@ -146,11 +149,8 @@ impl LinkArchives {
         row.archive.check_headers(object, leaf, target, path)
     }
 
-    pub(crate) fn require_p3(&self) -> Result<(), AdmissionError> {
-        for row in self.0.values() {
-            row.late_load.require_p3()?;
-        }
-        Ok(())
+    pub(crate) fn closure_audits(&self) -> impl Iterator<Item = &late_load::ArchiveAudit> {
+        self.0.values().map(|row| &row.late_load)
     }
 
     pub(crate) fn pins(&self) -> impl Iterator<Item = ContentHash> + '_ {

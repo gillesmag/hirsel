@@ -141,6 +141,13 @@ impl RuntimeRelease {
         &self.recipe
     }
 
+    /// Trusted FFI-3 reviews for the verified archives selected on this target.
+    pub fn foreign_audits(
+        &self,
+    ) -> impl Iterator<Item = &crate::foreign_archive::late_load::ArchiveAudit> {
+        self.link_archives.closure_audits()
+    }
+
     pub fn recipe_bytes(&self) -> &[u8] {
         &self.recipe_bytes
     }
@@ -161,6 +168,7 @@ impl AdmissionStore {
         foreign: Option<&BTreeSet<String>>,
         exec: Option<(&BTreeSet<String>, &Path)>,
         attested: Option<ContentHash>,
+        retained_link: Option<ContentHash>,
         passes: &Verdicts,
     ) -> Result<AdmittedRelease<'_, RuntimeRelease>, AdmissionError> {
         self.admit_exchange(
@@ -171,7 +179,12 @@ impl AdmissionStore {
             foreign,
             exec,
             attested,
-            crate::foreign_archive::late_load::require_stored_p3,
+            |recipe| match retained_link {
+                Some(closure) => {
+                    crate::foreign_archive::late_load::require_stored_p3(recipe, closure)
+                }
+                None => crate::foreign_archive::late_load::require_installed_p3(recipe, recording),
+            },
             |root, recipe_bytes, recipe, reservation, held| {
                 let hit = passes
                     .0
@@ -242,7 +255,6 @@ impl AdmissionStore {
                     *passes.0.lock().unwrap() = Some(pass);
                     release
                 };
-                release.link_archives.require_p3()?;
                 Ok(release)
             },
         )

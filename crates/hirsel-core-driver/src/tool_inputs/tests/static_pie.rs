@@ -1,4 +1,5 @@
 use super::*;
+mod closure_review;
 use crate::native::Backend;
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::release_recipe::GrantKind;
@@ -68,6 +69,7 @@ fn check_elf(path: &Path, machine: elf::Machine) {
 }
 
 fn check_place(image: &Path, revision: ContentHash) {
+    crate::test_fixtures::assert_no_place_resolver(image);
     let file = std::fs::File::open(image).unwrap();
     assert!(crate::native_entry::launch_config::is_place(&file));
     let bytes = std::fs::read(image).unwrap();
@@ -108,7 +110,14 @@ fn sample(image: &Path) {
     assert!(executable.len() <= 4);
 }
 
-fn foreign_link(prefix: &Path, target: Target, recipe: &LinkRecipe, runtime: &Path, clang: &Path) {
+fn foreign_link(
+    prefix: &Path,
+    target: Target,
+    recipe: &LinkRecipe,
+    runtime_hash: ContentHash,
+    runtime: &Path,
+    clang: &Path,
+) {
     use crate::foreign_archive::LinkArchives;
     use hirsel_core_ir::decode::Debit;
     use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ObjectRef};
@@ -118,7 +127,7 @@ fn foreign_link(prefix: &Path, target: Target, recipe: &LinkRecipe, runtime: &Pa
     archives.contain(ContentHash::default(), Vec::new());
     assert_eq!(
         archives
-            .link_recipe(recipe, OutputKind::Executable)
+            .link_recipe(recipe, runtime_hash, OutputKind::Executable)
             .identity,
         recipe.identity
     );
@@ -127,12 +136,16 @@ fn foreign_link(prefix: &Path, target: Target, recipe: &LinkRecipe, runtime: &Pa
         Target::Aarch64Linux => "libhirsel_sqlite-aarch64-unknown-linux-gnu.a",
         Target::Aarch64Darwin | Target::Aarch64Ios | Target::Aarch64IosSim => unreachable!(),
     };
-    let bytes = std::fs::read(
+    let mut bytes = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../core/programs/sqlite")
             .join(archive),
     )
     .unwrap();
+    // Change only the ar index member's timestamp. The objects remain
+    // linkable, but this is a different, unreviewed SHA-256 on either target.
+    assert_eq!(bytes[24], b'0');
+    bytes[24] = b'1';
     let pin = ObjectRef {
         hash: crate::code_store::ObjectKind::ForeignArchive.hash(&bytes),
         len: bytes.len() as u64,
@@ -153,7 +166,15 @@ fn foreign_link(prefix: &Path, target: Target, recipe: &LinkRecipe, runtime: &Pa
             || Ok(bytes),
         )
         .unwrap();
-    let dynamic = archives.link_recipe(recipe, OutputKind::Executable);
+    let refused = archives
+        .require_place_p3(recipe, runtime_hash)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("no qualified late-load closure audit")
+            && refused.contains(&pin.hash.to_string())
+    );
+    let dynamic = archives.link_recipe(recipe, runtime_hash, OutputKind::Executable);
     assert_ne!(dynamic.identity, recipe.identity);
     let c = prefix.join("foreign.c");
     std::fs::write(
@@ -326,9 +347,16 @@ fn ordinary_linux_place_static_pie() {
         let prefix = dir.join(target.triple());
         let installed = install_recipe(&kit, &linker, &llvm, target.triple(), &prefix).unwrap();
         let runtime = input(runtime);
-        let (_, recipe) =
+        let (tools, recipe) =
             installed_toolchain(&prefix.join(&installed), target.triple(), &runtime).unwrap();
-        foreign_link(&prefix, target, &recipe, &runtime, &llvm.join("clang"));
+        foreign_link(
+            &prefix,
+            target,
+            &recipe,
+            tools.runtime,
+            &runtime,
+            &llvm.join("clang"),
+        );
         thread_law(
             &prefix,
             target,
@@ -338,11 +366,16 @@ fn ordinary_linux_place_static_pie() {
             &llvm.join("clang"),
             &input("HIRSEL_TOOLCHAIN_ARM").join("aarch64-none-linux-gnu/libc"),
         );
-        for backend in [Backend::Cranelift, Backend::Llvm] {
+        for (backend, optimize) in [
+            (Backend::Cranelift, false),
+            (Backend::Cranelift, true),
+            (Backend::Llvm, false),
+            (Backend::Llvm, true),
+        ] {
             let mut options =
                 crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir);
             options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
-            options.optimize = matches!(backend, Backend::Llvm);
+            options.optimize = optimize;
             options.link = Link::Installed(prefix.join(&installed));
             options.target = target.triple().into();
             options.runtime = runtime.clone();
@@ -351,7 +384,7 @@ fn ordinary_linux_place_static_pie() {
             check_elf(&built.executable, machine);
             check_place(&built.executable, built.revision);
             eprintln!(
-                "{} {backend:?} ordinary Place passed the ELF law",
+                "{} {backend:?} optimize={optimize} ordinary Place passed the ELF law",
                 target.triple()
             );
             if target == crate::host::HOST_TARGET {

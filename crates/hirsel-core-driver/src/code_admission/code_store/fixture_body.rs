@@ -235,6 +235,7 @@ fn recorded_closure_requires_the_current_annex() {
                         None,
                         None,
                         None,
+                        None,
                         &passes,
                     )
                     .map(|admitted| admitted.release().closure.clone())

@@ -34,15 +34,19 @@ pub extern "C" fn run_threads() {
     for first in [2, 4] {
         let barrier = Barrier::new(3);
         std::thread::scope(|workers| {
-            for id in first..first + 2 {
+            let handles = [first, first + 1].map(|id| {
                 let barrier = &barrier;
                 workers.spawn(move || {
                     enter(id);
                     barrier.wait();
                     leave(id);
-                });
-            }
+                })
+            });
             barrier.wait();
+            // An explicit join also waits for the worker's TLS destructors.
+            for handle in handles {
+                handle.join().unwrap();
+            }
         });
         assert_eq!(DROPPED.load(Ordering::SeqCst), (1 << (first + 2)) - 4);
     }

@@ -6,8 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, serde::Serialize)]
+pub(super) struct AssemblyIdentity {
+    pub recipe: ContentHash,
+    pub toolchain: ContentHash,
+    pub link_closure: ContentHash,
+}
+
 pub(super) struct Assembly {
-    pub identity: (ContentHash, ContentHash),
+    pub identity: AssemblyIdentity,
     /// The key that missed before object loading. Remote object loads can
     /// add builder identities and change the final key.
     pub early_miss: Option<ContentHash>,
@@ -16,7 +23,7 @@ pub(super) struct Assembly {
 impl Assembly {
     pub fn key(&self, options: &NativeOptions) -> std::io::Result<ContentHash> {
         key(
-            "hirsel.recipe-final-link.v5",
+            "hirsel.recipe-final-link.v6",
             &(self.identity, options.output_kind),
         )
         .map(|key| crate::store::remote::bind(options, key))
@@ -36,7 +43,7 @@ pub(super) fn deliver(
     options: &NativeOptions,
     identity: ContentHash,
     address: ContentHash,
-    assembly: Option<(ContentHash, ContentHash)>,
+    assembly: Option<AssemblyIdentity>,
     work: Work,
 ) -> Result<BuildProduct, NativeStop> {
     let product = BuildProduct {
@@ -44,11 +51,12 @@ pub(super) fn deliver(
         executable: options.output.clone(),
         identity,
         address,
-        recipe: assembly.map(|(root, _)| root),
-        assembly: assembly.map(|(root, toolchain)| {
+        recipe: assembly.map(|identity| identity.recipe),
+        assembly: assembly.map(|identity| {
             super::recipe_build::AssemblyRecord::new(
-                root,
-                toolchain,
+                identity.recipe,
+                identity.toolchain,
+                identity.link_closure,
                 &binary.bytes,
                 options.recording,
             )

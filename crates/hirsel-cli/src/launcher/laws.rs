@@ -315,7 +315,13 @@ int main(int argc, char **argv) {
         .unwrap()
         .hash;
     let toolchain = ContentHash([0; 32]);
-    let record = hirsel_core_driver::AssemblyRecord::new(recipe, toolchain, &bytes, false);
+    let record = hirsel_core_driver::AssemblyRecord::new(
+        recipe,
+        toolchain,
+        ContentHash::default(),
+        &bytes,
+        false,
+    );
     let identity = record.identity;
     assert_eq!(record.digest, digest);
     records.put_assembly(&record, &bytes).unwrap();

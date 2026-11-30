@@ -1,75 +1,208 @@
-//! P3 uses the archive pin verified by FFI-3. An unreviewed pin can still
-//! build as a standalone Foreign image, but cannot enter a Linux Place.
+//! FFI-3 closure reviews are part of the launcher. A native package supplies
+//! bytes and declarations, never its own P3 verdict.
 use crate::code_admission::AdmissionError;
+use crate::installation::{Flavour, Installed};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::Recipe;
 use hirsel_core_layout::{Os, Target};
 
 #[derive(Clone, Debug, serde::Serialize)]
-pub(super) struct ArchiveAudit {
-    target: String,
+pub struct ArchiveAudit {
     archive: ContentHash,
-    evidence: Option<&'static Requirements>,
+    target: String,
+    review: Option<&'static Review>,
 }
 
-/// Requirements found in a trusted review of the whole native closure.
 #[derive(Debug, serde::Serialize)]
-struct Requirements {
+struct Review {
+    archive: &'static str,
+    target: &'static str,
+    link_closure: &'static str,
     direct_loads: &'static [&'static str],
     transitive_loads: &'static [&'static str],
     indirect_loads: &'static [&'static str],
     executable_allocations: &'static [&'static str],
 }
 
+// laws.c uses a private normal mutex, an unnamed semaphore and write(2).
+// Its only indirect callback is initialize_semaphore. The static pthread
+// cancellation paths use the kit's linked unwinder. The trace exercises
+// both uncontended and blocked waits, including forced unwind of a waiter.
+const X86_CLOSURE: &str = "0e0572e2f105d4936fc75f32d2da48a50c7ad3e9d28b8d650f811f64a5fe229c";
+const REVIEWS: &[Review] = &[
+    Review {
+        archive: "8cf28137f7cca16f2d5dd8f1dec8b08b0690cce125e8b5891cb64029c20eef04",
+        target: "x86_64-unknown-linux-gnu",
+        link_closure: X86_CLOSURE,
+        direct_loads: &[],
+        transitive_loads: &[],
+        indirect_loads: &[],
+        executable_allocations: &[],
+    },
+    // The amalgamation omits load_extension and localtime. SQL reaches the
+    // registered in-image VFS, mutex and authorizer callbacks. The Linux VFS
+    // uses openat2 and maps WAL-index bytes only as READ|WRITE. Its snprintf
+    // formats are fixed narrow strings and a serial. It exports no callback
+    // registration or sqlite3_auto_extension interface.
+    Review {
+        archive: "80f9e1f8c16c39dcca9fc65fae993adf0c8999d0b14e26f6a3e299d3800ea383",
+        target: "x86_64-unknown-linux-gnu",
+        link_closure: X86_CLOSURE,
+        direct_loads: &[],
+        transitive_loads: &[],
+        indirect_loads: &[],
+        executable_allocations: &[],
+    },
+];
+
+/// The two identities cover the resolved link operands, including static
+/// libc and unwind, and every byte of the selected runtime archive.
+pub(crate) fn link_closure(link: ContentHash, runtime: ContentHash) -> ContentHash {
+    ContentHash::of_parts("hirsel.foreign-link-closure.v1", [&link.0[..], &runtime.0])
+}
+
 impl ArchiveAudit {
     pub(super) fn admitted(target: &str, archive: ContentHash) -> Self {
-        // No native archive has qualified against the installed static kit.
+        let pin = archive.to_string();
         Self {
+            review: REVIEWS
+                .iter()
+                .find(|r| r.target == target && r.archive == pin),
             target: target.to_owned(),
             archive,
-            evidence: None,
         }
     }
 
-    pub(super) fn require_p3(&self) -> Result<(), AdmissionError> {
-        if match Target::from_triple(&self.target).map(Target::os) {
-            Some(Os::Linux) => true,
-            Some(Os::Macos | Os::Ios) | None => false,
-        } {
-            let reason = match self.evidence {
-                None => "no qualified late-load closure audit",
-                Some(requirements)
-                    if requirements.direct_loads.is_empty()
-                        && requirements.transitive_loads.is_empty()
-                        && requirements.indirect_loads.is_empty()
-                        && requirements.executable_allocations.is_empty() =>
-                {
-                    return Ok(());
-                }
-                Some(_) => "the closure requires late loads or executable allocation",
-            };
-            return Err(AdmissionError::Refused(format!(
-                "FFI-3: P3 refuses native archive sha256 {} for {}: {reason}",
-                self.archive, self.target
-            )));
+    fn review(&self) -> Result<&Review, AdmissionError> {
+        self.review
+            .ok_or_else(|| self.refused("no qualified late-load closure audit"))
+    }
+
+    fn refused(&self, reason: &str) -> AdmissionError {
+        AdmissionError::Refused(format!(
+            "FFI-3: P3 refuses native archive sha256 {} for {}: {reason}",
+            self.archive, self.target
+        ))
+    }
+
+    pub fn require_p3(&self, closure: ContentHash) -> Result<(), AdmissionError> {
+        let review = self.review()?;
+        if review.link_closure != closure.to_string() {
+            return Err(self.refused("the selected link closure is unqualified"));
+        }
+        if !(review.direct_loads.is_empty()
+            && review.transitive_loads.is_empty()
+            && review.indirect_loads.is_empty()
+            && review.executable_allocations.is_empty())
+        {
+            return Err(self.refused("the closure requires late loads or executable allocation"));
         }
         Ok(())
     }
 }
 
-/// A retained assembly can survive a launcher upgrade. Reapply the same
-/// trusted review to the exact native target pins in its verified recipe.
-pub fn require_stored_p3(recipe: &Recipe) -> Result<(), AdmissionError> {
-    for leaf in &recipe.foreign_modules {
-        if leaf.wasm().is_some() {
-            continue;
-        }
+/// A review covers the complete native archive set. Joining separately reviewed
+/// archives can change how their imports resolve.
+pub(super) fn one_review(
+    selected: &mut Option<ArchiveAudit>,
+    archive: &ArchiveAudit,
+) -> Result<(), AdmissionError> {
+    archive.review()?;
+    if selected
+        .as_ref()
+        .is_some_and(|prior| prior.archive != archive.archive)
+    {
+        return Err(archive.refused("the combined archive set is unqualified"));
+    }
+    *selected = Some(archive.clone());
+    Ok(())
+}
+
+pub(super) fn linux(target: &str) -> bool {
+    match Target::from_triple(target).map(Target::os) {
+        Some(Os::Linux) => true,
+        Some(Os::Macos | Os::Ios) | None => false,
+    }
+}
+
+pub fn selected(recipe: &Recipe) -> Result<Option<ArchiveAudit>, AdmissionError> {
+    if !linux(&recipe.launch.target) {
+        return Ok(None);
+    }
+    let mut selected = None;
+    for leaf in recipe
+        .foreign_modules
+        .iter()
+        .filter(|leaf| leaf.wasm().is_none())
+    {
         let row = leaf
             .targets()
             .iter()
             .find(|row| row.target == recipe.launch.target)
             .ok_or(AdmissionError::Binding("missing native archive target"))?;
-        ArchiveAudit::admitted(&row.target, row.archive.hash).require_p3()?;
+        one_review(
+            &mut selected,
+            &ArchiveAudit::admitted(&row.target, row.archive.hash),
+        )?;
+    }
+    Ok(selected)
+}
+
+impl super::LinkArchives {
+    pub(crate) fn require_place_p3(
+        &self,
+        recipe: &crate::tool_inputs::LinkRecipe,
+        runtime: ContentHash,
+    ) -> Result<(), AdmissionError> {
+        if !linux(&recipe.target) || self.0.is_empty() {
+            return Ok(());
+        }
+        let mut selected = None;
+        for archive in self.closure_audits() {
+            one_review(&mut selected, archive)?;
+        }
+        if let Some(audit) = selected {
+            audit.require_p3(link_closure(recipe.identity, runtime))?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn require_installed_p3(recipe: &Recipe, recording: bool) -> Result<(), AdmissionError> {
+    let Some(audit) = selected(recipe)? else {
+        return Ok(());
+    };
+    let missing = || audit.refused("the launcher has no qualified installed link closure");
+    let executable = hirsel_host_tools::compiler_executable()?;
+    let installed = Installed::discover(&executable)?.ok_or_else(missing)?;
+    let runtime = installed
+        .runtime(
+            &audit.target,
+            Flavour {
+                record: recording,
+                ..Flavour::PLAIN
+            },
+        )
+        .ok_or_else(missing)?;
+    let link = installed.link(&audit.target).ok_or_else(missing)?;
+    let (tools, recipe) =
+        crate::tool_inputs::toolchain(&crate::Link::Installed(link), &audit.target, &runtime)?;
+    audit.require_p3(link_closure(recipe.identity, tools.runtime))
+}
+
+/// A retained image is bound to the closure actually linked, even if its
+/// launcher's current installation has changed.
+pub fn require_stored_p3(recipe: &Recipe, closure: ContentHash) -> Result<(), AdmissionError> {
+    if let Some(audit) = selected(recipe)? {
+        audit.require_p3(closure)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn reviewed_pins(target: &str) -> impl Iterator<Item = &'static str> + '_ {
+    REVIEWS
+        .iter()
+        .filter(move |review| review.target == target)
+        .map(|review| review.archive)
 }

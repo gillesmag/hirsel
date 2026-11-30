@@ -268,6 +268,11 @@ pub type VerifiedParts = (
 );
 
 impl VerifiedRelease {
+    pub fn foreign_audits(
+        &self,
+    ) -> impl Iterator<Item = &crate::foreign_archive::late_load::ArchiveAudit> {
+        self.link_archives.closure_audits()
+    }
     pub fn root(&self) -> ContentHash {
         self.root
     }

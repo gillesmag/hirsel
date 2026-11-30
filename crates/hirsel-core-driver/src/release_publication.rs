@@ -43,17 +43,25 @@ pub struct AssemblyRecord {
     pub identity: ContentHash,
     pub recipe: ContentHash,
     pub toolchain: ContentHash,
+    pub link_closure: ContentHash,
     pub digest: ContentHash,
     pub recording: bool,
 }
 
 impl AssemblyRecord {
-    pub fn new(recipe: ContentHash, toolchain: ContentHash, bytes: &[u8], recording: bool) -> Self {
+    pub fn new(
+        recipe: ContentHash,
+        toolchain: ContentHash,
+        link_closure: ContentHash,
+        bytes: &[u8],
+        recording: bool,
+    ) -> Self {
         let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
         let mut record = Self {
             identity: ContentHash([0; 32]),
             recipe,
             toolchain,
+            link_closure,
             digest,
             recording,
         };
@@ -61,17 +69,18 @@ impl AssemblyRecord {
         record
     }
 
-    pub fn encode(&self) -> [u8; 97] {
-        let mut bytes = [0; 97];
+    pub fn encode(&self) -> [u8; 129] {
+        let mut bytes = [0; 129];
         bytes[..32].copy_from_slice(&self.recipe.0);
         bytes[32..64].copy_from_slice(&self.toolchain.0);
         bytes[64..96].copy_from_slice(&self.digest.0);
-        bytes[96] = u8::from(self.recording);
+        bytes[96..128].copy_from_slice(&self.link_closure.0);
+        bytes[128] = u8::from(self.recording);
         bytes
     }
 
-    pub fn decode(identity: ContentHash, bytes: &[u8; 97]) -> Option<Self> {
-        let recording = match bytes[96] {
+    pub fn decode(identity: ContentHash, bytes: &[u8; 129]) -> Option<Self> {
+        let recording = match bytes[128] {
             0 => false,
             1 => true,
             _ => return None,
@@ -81,12 +90,13 @@ impl AssemblyRecord {
             recipe: ContentHash(bytes[..32].try_into().unwrap()),
             toolchain: ContentHash(bytes[32..64].try_into().unwrap()),
             digest: ContentHash(bytes[64..96].try_into().unwrap()),
+            link_closure: ContentHash(bytes[96..128].try_into().unwrap()),
             recording,
         })
     }
 
-    fn key(bytes: &[u8; 97]) -> ContentHash {
-        ContentHash::of_parts("hirsel.assembly-record.v2", [bytes.as_slice()])
+    fn key(bytes: &[u8; 129]) -> ContentHash {
+        ContentHash::of_parts("hirsel.assembly-record.v3", [bytes.as_slice()])
     }
 }
 

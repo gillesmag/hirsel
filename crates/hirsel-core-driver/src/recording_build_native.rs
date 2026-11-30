@@ -2115,7 +2115,7 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
         .unwrap(),
     ];
     let build = product.build(&entry, &options).unwrap();
-    assert_no_place_resolver(&build.executable);
+    crate::test_fixtures::assert_no_place_resolver(&build.executable);
     let raw = Command::new(&build.executable)
         .env_remove(hirsel_core_net::resolver::INSTANCE_ENV)
         .output()

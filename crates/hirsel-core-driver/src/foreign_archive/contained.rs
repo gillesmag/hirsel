@@ -65,6 +65,7 @@ fn engine(target: Target) -> Result<&'static Engine, AdmissionError> {
 /// A build's link inputs: its runtime, link recipe and part cache.
 pub(crate) type Link<'a> = (
     &'a std::path::Path,
+    ContentHash,
     &'a crate::tool_inputs::LinkRecipe,
     &'a PartCache,
 );

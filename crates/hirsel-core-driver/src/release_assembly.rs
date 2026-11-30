@@ -515,9 +515,16 @@ impl Publication {
                 crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?
             }
         };
+        let is_place = crate::native_entry::reaches_place(
+            self.addresses.keys().map(|i| &i.definition),
+            |package| self.recipe.toolchain.contains(package),
+        );
+        if is_place && options.output_kind == OutputKind::Executable {
+            self.link_archives.require_place_p3(&link, tools.runtime)?;
+        }
         let link = self
             .link_archives
-            .link_recipe(&link, options.output_kind)
+            .link_recipe(&link, tools.runtime, options.output_kind)
             .clone();
         let optimised = options.llvm_release();
         if optimised != std.is_some() {
@@ -577,14 +584,7 @@ impl Publication {
                     .map(|path| path.as_os_str().as_bytes()),
             ),
         )?;
-        let is_place = crate::native_entry::reaches_place(
-            self.addresses.keys().map(|i| &i.definition),
-            |package| self.recipe.toolchain.contains(package),
-        );
         if is_place {
-            if options.output_kind == OutputKind::Executable {
-                self.link_archives.require_p3()?;
-            }
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;
@@ -605,7 +605,14 @@ impl Publication {
         // grants. The fingerprint names the emitter and external link inputs.
         // Coverage needs its object rows.
         let mut assembly = link::Assembly {
-            identity: (self.root, fingerprint),
+            identity: link::AssemblyIdentity {
+                recipe: self.root,
+                toolchain: fingerprint,
+                link_closure: crate::foreign_archive::late_load::link_closure(
+                    link.identity,
+                    tools.runtime,
+                ),
+            },
             early_miss: None,
         };
         if options.output_kind == OutputKind::Executable && options.coverage.is_none() {

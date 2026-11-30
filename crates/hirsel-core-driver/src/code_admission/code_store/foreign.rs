@@ -141,6 +141,32 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     let body = fixture.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
     fixture.recipe.exports[0].address =
         fixture.group(&[(body, vec![Binding::External(address)])], 0);
+    // P3 checks the pinned closure before asking the sender for any object.
+    thread::scope(|scope| {
+        let host = scope.spawn(|| {
+            let mut connection = ControlConnection::accept(&harness.control).unwrap();
+            let limits = limits();
+            let admitted = harness.store.admit_for_runtime(
+                &mut connection,
+                &limits,
+                deadline(&limits).unwrap(),
+                &NativeSemantics,
+                false,
+                None,
+                None,
+                None,
+                None,
+                &Verdicts::default(),
+            );
+            assert!(matches!(admitted, Err(AdmissionError::Refused(reason))
+                if reason.contains("no qualified late-load closure audit") && reason.contains(&archive.hash.to_string())));
+        });
+        let mut peer = UnixStream::connect(harness.root.path().join("control")).unwrap();
+        let bytes = fixture.recipe.encode();
+        request(&mut peer, Recipe::hash(&bytes), &bytes);
+        assert!(read_need(&mut peer).is_none());
+        host.join().unwrap();
+    });
     let error = failure(admit(&fixture, b"abc")).to_string();
     assert!(error.ends_with("is not an indexed ar archive"), "{error}");
     let mut with_replay = Fixture {

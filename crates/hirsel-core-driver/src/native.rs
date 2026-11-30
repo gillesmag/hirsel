@@ -754,6 +754,8 @@ impl CheckProduct {
             } else {
                 vec![]
             };
+        let runtime = inputs.toolchain.runtime;
+        let link = link_archives.link_recipe(&inputs.recipe, runtime, options.output_kind);
         link_objects(
             &entry_plan,
             &module_exports,
@@ -770,9 +772,7 @@ impl CheckProduct {
                 Ok((std::sync::Arc::new(map?), None))
             },
             inputs.toolchain.image,
-            link_archives
-                .link_recipe(&inputs.recipe, options.output_kind)
-                .clone(),
+            link.clone(),
             false,
             counters,
             record,

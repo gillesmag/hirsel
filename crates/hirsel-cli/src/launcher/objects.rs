@@ -56,7 +56,7 @@ impl Records {
 
     pub(crate) fn assembly(&self, identity: ContentHash) -> io::Result<AssemblyRecord> {
         let mut file = File::open(self.key("assemblies", identity))?;
-        let mut bytes = [0; 97];
+        let mut bytes = [0; 129];
         file.read_exact(&mut bytes)?;
         if file.read(&mut [0])? != 0 {
             return Err(io::Error::new(

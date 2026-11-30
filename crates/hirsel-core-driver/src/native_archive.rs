@@ -525,7 +525,7 @@ pub(super) fn pack(
     mut counters: crate::reach::ReachCounters,
     address: ContentHash,
     revisions: impl FnOnce() -> Result<BTreeMap<Identity, ContentHash>, NativeStop>,
-    assembly: Option<(ContentHash, ContentHash)>,
+    assembly: Option<super::link::AssemblyIdentity>,
 ) -> Result<super::Linked, NativeStop> {
     use super::{BuildProduct, Linked};
     let build_text = build.to_string();
@@ -581,7 +581,7 @@ pub(super) fn pack(
         executable: options.output.clone(),
         identity: key,
         address,
-        recipe: assembly.map(|(root, _)| root),
+        recipe: assembly.map(|identity| identity.recipe),
         assembly: None,
         revision,
         compiled,

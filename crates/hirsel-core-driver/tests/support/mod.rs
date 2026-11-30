@@ -62,3 +62,40 @@ pub fn source_request(
         entry: Some(hirsel_core_ids::DefPath::from_full("app@1/main/main").unwrap()),
     }
 }
+
+#[cfg(test)]
+/// A Place with both NET-11 and STS reachable must link without a resolver.
+/// Inspect both tables because static PIE has no imported libc functions.
+pub(crate) fn assert_no_place_resolver(image: &std::path::Path) {
+    use object::{Object, ObjectSymbol};
+    let bytes = std::fs::read(image).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    let mut forbidden = std::collections::BTreeSet::new();
+    for symbol in file.symbols().chain(file.dynamic_symbols()) {
+        let Ok(name) = symbol.name() else { continue };
+        let name = name.split('@').next().unwrap().trim_start_matches('_');
+        if matches!(
+            name,
+            "getaddrinfo" | "freeaddrinfo" | "getnameinfo" | "getipnodebyname"
+        ) || name.starts_with("gethostby")
+            || (name.starts_with("nss_") && name.contains("gethostby"))
+            || [
+                "res_query",
+                "res_nquery",
+                "res_search",
+                "res_nsearch",
+                "res_send",
+                "res_nsend",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            forbidden.insert(name);
+        }
+    }
+    assert!(
+        forbidden.is_empty(),
+        "{} contains Place-side resolver symbols: {forbidden:?}",
+        image.display()
+    );
+}

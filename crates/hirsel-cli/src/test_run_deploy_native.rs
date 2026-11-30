@@ -148,6 +148,7 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
                 Some(&approved),
                 None,
                 None,
+                None,
                 &Default::default(),
             ) {
                 Err(AdmissionError::RecordingForeign(reason)) => {

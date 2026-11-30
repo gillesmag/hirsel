@@ -839,7 +839,7 @@ typed key. The root occurs exactly once. The last payload ends at end of input.
 | 0 body, 1 annex, 2 group, 3 recipe, 4 foreign archive, 5 value | The canonical object bytes and digest of that kind under [release admission](#release-recipe-and-host-assembly). The recipe key is R. |
 | 6 library | One Zstandard frame under [Packages §7](packages.md#7-package-archives-fetching-and-the-store). The key is P over the expanded C under [Packages §1](packages.md#1-canonical-library-content). |
 | 7 incident | The assembly-record digest followed by the tape digest, each 32 bytes. Hash the concatenation as one part under `hirsel.retained-incident.v1` with PROG-10 framing. |
-| 8 assembly record | The assembly record's three digests in order (R, toolchain fingerprint, image digest), followed by a byte (0 ordinary, 1 recording). Hash the payload as one part under `hirsel.assembly-record.v2`. |
+| 8 assembly record | The assembly record's four digests in order (R, toolchain fingerprint, image digest, resolved native link closure), followed by a byte (0 ordinary, 1 recording). Hash the payload as one part under `hirsel.assembly-record.v3`. |
 | 9 recording image, 10 tape | The exact file bytes, keyed by ordinary SHA-256 within each kind. The tape has the [recording format](../recording.md#format). |
 
 Only library, recipe and incident are bundle roots. An unsupported envelope version,
