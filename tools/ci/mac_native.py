@@ -264,10 +264,10 @@ def run_driver_case(harness, env, case, *, cwd=DRIVER_DIR):
     command = [harness, "--exact", case, "--test-threads=1"]
     timeout = 720 if case in MULTI_BUILD_DEV_CASES else 300
     if case == PLACE_STARTER_CASE:
-        # A cold native std install took 379 seconds on the Mac runner,
-        # including 349 seconds in the release std prebuild. Allow 420
-        # seconds for that setup before the case's usual 300-second budget.
-        timeout += 420
+        # The starter took 624 seconds to reach first dev serving on Mac.
+        # Allow 660 seconds for setup before the browser check's existing
+        # 300-second deadline.
+        timeout += 660
         env = dict(env, RUST_TEST_NOCAPTURE="1")
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         with subprocess.Popen(command, cwd=cwd, env=env, stdout=log,
