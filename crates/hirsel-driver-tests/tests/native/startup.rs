@@ -71,7 +71,7 @@ fn startup_refusals(backend: Backend) {
     assert_not_started(
         &Command::new(built.executable).output().unwrap(),
         "not started: grant `files` is not in the run's configuration\n\
-         not started: grant `key` [secret] has no readable nonempty source\n\
+         not started: grant `key` is not in the run's configuration\n\
          not started: grant `output` is not in the run's configuration\n",
     );
 

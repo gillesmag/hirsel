@@ -102,8 +102,9 @@ const START_UNDER_LAUNCHER: &str = "; start it with `hirsel run` or `hirsel laun
 pub(crate) enum Missing {
     /// The run's configuration has no grant for it.
     Grant(usize),
-    /// Its Secret grant has no readable nonempty source.
-    Secret(usize, Option<Box<str>>),
+    /// Its Secret grant's source is missing, unreadable or empty: the
+    /// refusal names that environment variable or file.
+    Secret(usize, Box<str>),
     /// Its grant needs a launcher service the run was not given.
     Launcher(usize, LauncherService),
 }
@@ -184,11 +185,7 @@ impl Services {
                 }
             };
             if let Err(detail) = binding {
-                unread.push(if requirement.kind == SECRET {
-                    Missing::Secret(i, detail)
-                } else {
-                    Missing::Grant(i)
-                });
+                unread.push(Missing::unbound(i, detail));
             }
         }
         unread
@@ -196,6 +193,14 @@ impl Services {
 }
 
 impl Missing {
+    /// A grant the binding refused, with its Secret source's refusal if any.
+    pub(crate) fn unbound(index: usize, detail: Option<Box<str>>) -> Self {
+        match detail {
+            Some(detail) => Self::Secret(index, detail),
+            None => Self::Grant(index),
+        }
+    }
+
     fn index(&self) -> usize {
         match self {
             Self::Grant(index) | Self::Secret(index, _) | Self::Launcher(index, _) => *index,
@@ -278,10 +283,7 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                     Missing::Grant(_) => {
                         line.extend_from_slice(b" is not in the run's configuration")
                     }
-                    Missing::Secret(_, None) => {
-                        line.extend_from_slice(b" [secret] has no readable nonempty source");
-                    }
-                    Missing::Secret(_, Some(detail)) => {
+                    Missing::Secret(_, detail) => {
                         line.push(b' ');
                         line.extend_from_slice(detail.as_bytes());
                     }

@@ -504,24 +504,45 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     assert_eq!(std::fs::read("pinned/.data/note").unwrap(), b"grant note");
     assert!(!outside.path().join(".data").exists());
 
-    let mut fixture = Fixture::new();
-    fixture.secret_source = Some("file:no-such-secret-grant-file-6108");
-    assert_eq!(
-        fixture.run(&[SECRET], 0, 4096, |_, _| panic!("no Dir"), entered),
-        103
-    );
-    let resolved = std::env::current_dir()
-        .unwrap()
-        .join("no-such-secret-grant-file-6108");
-    assert_eq!(
-        String::from_utf8(fixture.stderr()).unwrap(),
-        format!(
-            "not started: grant `scratch` [secret] source file `no-such-secret-grant-file-6108` ({}): expected a readable, nonempty file\n",
-            resolved.display()
-        )
-    );
-    assert!(!fixture.root.path().join("main-ran").exists());
+    // Bug (8035): a Secret refusal named only the grant, so an operator could
+    // not tell which environment variable or file would satisfy it, nor
+    // whether that source was missing or empty.
+    std::fs::write("empty-secret-grant-file-6235", b"").unwrap();
+    let here = std::env::current_dir().unwrap();
+    for (source, refusal) in [
+        (
+            "file:no-such-secret-grant-file-6108",
+            format!(
+                "source file `no-such-secret-grant-file-6108` ({}): is missing",
+                here.join("no-such-secret-grant-file-6108").display()
+            ),
+        ),
+        (
+            "file:empty-secret-grant-file-6235",
+            format!(
+                "source file `empty-secret-grant-file-6235` ({}): is empty",
+                here.join("empty-secret-grant-file-6235").display()
+            ),
+        ),
+        (
+            "env:HIRSEL_UNSET_SECRET_6235",
+            "source environment variable `HIRSEL_UNSET_SECRET_6235` is not set".to_owned(),
+        ),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.secret_source = Some(source);
+        assert_eq!(
+            fixture.run(&[SECRET], 0, 4096, |_, _| panic!("no Dir"), entered),
+            103
+        );
+        assert_eq!(
+            String::from_utf8(fixture.stderr()).unwrap(),
+            format!("not started: grant `scratch` [secret] {refusal}\n")
+        );
+        assert!(!fixture.root.path().join("main-ran").exists());
+    }
 
+    let fixture = Fixture::new();
     let request = hirsel_core_net::exec::Request::parse("missing.hcfg tool").unwrap();
     let Err(refusal) = request.load_from(fixture.root.path()) else {
         panic!("opened a missing Exec policy");

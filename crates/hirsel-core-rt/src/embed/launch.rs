@@ -388,7 +388,7 @@ fn build_embed_process(
             [s.param.as_bytes(), src.as_bytes(), s.policy.as_bytes()],
             idx as u64,
         )
-        .ok_or_else(|| format!("SecretSource(Secret:{}={src})", s.param))?;
+        .map_err(|detail| format!("Secret grant `{}` {detail}", s.param))?;
         secrets.push(granted);
     }
 

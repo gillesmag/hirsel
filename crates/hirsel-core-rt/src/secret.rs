@@ -29,7 +29,8 @@ pub(crate) mod sink;
 pub use mac::*;
 pub(crate) mod p256_generation;
 use hirsel_core_net::{
-    Name, Pattern, SecretGrant, SecretPolicy, SecretSource, SecretUse, secret_aead::SecretBytes,
+    Name, Pattern, SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse,
+    secret_aead::SecretBytes,
 };
 pub use kdf::hirsel_core_secret_derive_hmac_sha256;
 use std::{
@@ -157,54 +158,76 @@ pub(crate) struct Granted {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
     bind: |bindings, views, index| {
-        use std::path::Path;
-
-        if bindings.add(read_grant(views, index)) {
-            return Ok(());
-        }
-        let detail = std::str::from_utf8(views[1]).ok().and_then(|source| {
-            if source.starts_with("dotenv:") {
-                return Some(hirsel_core_net::SecretGrantError::Source(source.into()).to_string());
-            }
-            source.strip_prefix("file:").map(|path| {
-                hirsel_core_ids::launch::path_grant_refusal(
-                    "[secret] source file",
-                    Path::new(path),
-                    Path::new(""),
-                    "expected a readable, nonempty file",
-                )
-            })
-        });
-        Err(detail.map(String::into_boxed_str))
+        let granted = read_grant(views, index).map_err(|detail| Some(detail.into_boxed_str()))?;
+        bindings.add(Some(granted));
+        Ok(())
     },
 };
 
-pub(crate) fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Option<Granted> {
+/// Reads one Secret grant record, or says why it has no usable bytes: the
+/// refusal names the environment variable or file that would satisfy it and
+/// whether that source is missing, unreadable or empty.
+pub(crate) fn read_grant(
+    [name, source, patterns]: [&[u8]; 3],
+    index: u64,
+) -> Result<Granted, String> {
     let text = |view| std::str::from_utf8(view).ok();
-    let record = SecretGrant::new(text(name)?, text(source)?, text(patterns)?)?;
+    let invalid =
+        || SecretGrantError::Source(String::from_utf8_lossy(source).into_owned()).to_string();
+    let record = SecretGrant::new(
+        text(name).ok_or_else(invalid)?,
+        text(source).ok_or_else(invalid)?,
+        text(patterns).ok_or_else(invalid)?,
+    )
+    .ok_or_else(invalid)?;
     Granted::read(record, index)
 }
 
 impl Granted {
-    pub(crate) fn read(record: SecretGrant, index: u64) -> Option<Self> {
-        let bytes = match SecretSource::parse(&record.source)? {
+    pub(crate) fn read(record: SecretGrant, index: u64) -> Result<Self, String> {
+        let unusable = || SecretGrantError::Source(record.source.clone()).to_string();
+        let bytes = match SecretSource::parse(&record.source).ok_or_else(unusable)? {
             SecretSource::Env(name) => {
                 use std::os::unix::ffi::OsStringExt;
-                Zeroizing::new(std::env::var_os(name)?.into_vec())
+                let value = std::env::var_os(name).ok_or_else(|| {
+                    format!("[secret] source environment variable `{name}` is not set")
+                })?;
+                let value = Zeroizing::new(value.into_vec());
+                if value.is_empty() {
+                    return Err(format!(
+                        "[secret] source environment variable `{name}` is empty"
+                    ));
+                }
+                value
             }
-            SecretSource::File(path) => read_file(path)?,
+            SecretSource::File(path) => {
+                let bytes = read_file("[secret] source file", path)?;
+                if bytes.is_empty() {
+                    return Err(file_refusal("[secret] source file", path, "is empty"));
+                }
+                bytes
+            }
             SecretSource::Dotenv { path, field } => {
-                let file = read_file(path)?;
-                Zeroizing::new(field.select(&file)?.to_vec())
+                let file = read_file("[secret] source dotenv file", path)?;
+                let name = record.source.rsplit_once('#').map_or("", |(_, name)| name);
+                let refusal = |reason: &str| {
+                    file_refusal(
+                        "[secret] source dotenv file",
+                        path,
+                        &format!("field `{name}` {reason}"),
+                    )
+                };
+                let value = field.select(&file).ok_or_else(|| refusal("is missing"))?;
+                if value.is_empty() {
+                    return Err(refusal("is empty"));
+                }
+                Zeroizing::new(value.to_vec())
             }
         };
-        if bytes.is_empty() {
-            return None;
-        }
-        Some(Self {
+        Ok(Self {
             secret: Secret::new(
                 Origin::root(Made::Granted(index)),
-                SecretPolicy::parse(&record.policy)?,
+                SecretPolicy::parse(&record.policy).ok_or_else(unusable)?,
                 Some(Arc::new(SecretBytes::new(bytes))),
                 None,
             ),
@@ -213,24 +236,38 @@ impl Granted {
     }
 }
 
-fn read_file(path: &str) -> Option<Zeroizing<Vec<u8>>> {
-    let mut file = std::fs::File::open(path).ok()?;
+fn file_refusal(what: &str, path: &str, reason: &str) -> String {
+    use std::path::Path;
+    hirsel_core_ids::launch::path_grant_refusal(what, Path::new(path), Path::new(""), reason)
+}
+
+fn read_file(what: &str, path: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let unreadable = |error: std::io::Error| {
+        let reason = if error.kind() == std::io::ErrorKind::NotFound {
+            "is missing".to_owned()
+        } else {
+            format!("is unreadable: {error}")
+        };
+        file_refusal(what, path, &reason)
+    };
+    let mut file = std::fs::File::open(path).map_err(unreadable)?;
     let mut bytes = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0; 8192]);
     loop {
         let n = match file.read(&mut *chunk) {
-            Ok(0) => return Some(bytes),
+            Ok(0) => return Ok(bytes),
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
+            Err(e) => return Err(unreadable(e)),
         };
-        let need = bytes.len().checked_add(n)?;
+        let too_large = || unreadable(std::io::ErrorKind::OutOfMemory.into());
+        let need = bytes.len().checked_add(n).ok_or_else(too_large)?;
         if need > bytes.capacity() {
             // Keep ownership of the old allocation until it has been wiped.
             let mut grown = Zeroizing::new(Vec::new());
             grown
                 .try_reserve_exact(need.max(bytes.capacity().saturating_mul(2)))
-                .ok()?;
+                .map_err(|_| too_large())?;
             grown.extend_from_slice(&bytes);
             bytes = grown;
         }
