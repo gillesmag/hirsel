@@ -77,6 +77,7 @@ impl RootRun {
             net: ptr::null_mut(),
             shared: Default::default(),
             probes_left: LIVE_PROBE_INTERVAL,
+            tasks: Continuations::default(),
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
@@ -105,12 +106,7 @@ impl RootRun {
         let root_stack = run.stacks.try_take().map_err(EndReason::RunStop)?;
         let mut root = Box::new(Task {
             run: &raw mut *run,
-            ready: ptr::null_mut(),
-            waiters: Waiters::default(),
-            waiting_on: ptr::null_mut(),
-            wait_previous: ptr::null_mut(),
-            wait_next: ptr::null_mut(),
-            timer: Default::default(),
+            key: TaskKey::ROOT,
             operation: ptr::null_mut(),
             all: ptr::null_mut(),
             all_previous: ptr::null_mut(),
@@ -175,6 +171,7 @@ impl RootRun {
             root.sanitizer.reset();
             #[cfg(feature = "prof")]
             prof_created(root_pointer, ptr::null_mut());
+            run.tasks.mount_root(root_pointer);
             run.all = root_pointer;
             root.running.arc_hooks = run.arc_hooks(&root);
             run.ready(root_pointer);

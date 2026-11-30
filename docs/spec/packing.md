@@ -1129,6 +1129,12 @@ completion can queue only that occupant. The worker claims the wake and checks t
 generation in the same atomic transition. Retirement excludes a slot from reuse
 when it reaches its last generation.
 
+Within a Unit, the dispatcher identifies each task by its slot and generation.
+A queued wake can resolve only the task that registered it. A timer captured
+before a rearm or cancellation can claim only its original registration.
+A refund sent by a later occupant of a pooled Unit slot still goes to the
+original funding domain.
+
 A pooled helper borrows its allocator's size-class lists for one turn. Each Place keeps
 up to one unused heap per worker. A parked helper retains its live slots at their
 original addresses. Each slot records its payer, and a worker that resumes the

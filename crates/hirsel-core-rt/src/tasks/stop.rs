@@ -252,6 +252,15 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
     }
     // SAFETY: exclusive ownership after dispatch_serial exited.
     unsafe {
+        let mut waiting = run.all;
+        while !waiting.is_null() {
+            if (*Task::continuation(waiting)).waiting_on.is_null() {
+                run.disarm(waiting);
+            } else {
+                super::Waiters::remove(waiting);
+            }
+            waiting = (*waiting).all;
+        }
         let mut task = run.all;
         while !task.is_null() {
             let next = (*task).all;

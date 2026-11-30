@@ -40,12 +40,21 @@ struct Arm<T> {
     last_turn: u64,
 }
 
-#[derive(Default)]
 pub struct WaitArms<T> {
     // Only runtime-issued tokens become keys. Providers can submit lookups.
     live: std::collections::HashMap<ReadyToken, Arm<T>, foldhash::fast::RandomState>,
     next_identity: u64,
     turn: u64,
+}
+
+impl<T> Default for WaitArms<T> {
+    fn default() -> Self {
+        Self {
+            live: Default::default(),
+            next_identity: 0,
+            turn: 0,
+        }
+    }
 }
 
 impl<T> WaitArms<T> {
@@ -70,9 +79,6 @@ impl<T> WaitArms<T> {
             .checked_add(1)
             .unwrap_or_else(|| crate::run_stop::stop_static(b"HostHandles"));
         captured.extend(tokens.into_iter().filter_map(|token| {
-            if token & CHANNEL_TOKEN_TAG != 0 {
-                return Some(ReadyArm { token, identity: 0 });
-            }
             let arm = self.live.get_mut(&ReadyToken(token))?;
             if arm.last_turn == self.turn {
                 return None;
@@ -93,8 +99,11 @@ impl<T> WaitArms<T> {
         }
     }
 
-    pub fn tasks(&self) -> impl Iterator<Item = &T> {
-        self.live.values().map(|arm| &arm.task)
+    pub fn providers(&self) -> impl Iterator<Item = &T> {
+        self.live
+            .iter()
+            .filter(|(token, _)| token.0 & CHANNEL_TOKEN_TAG == 0)
+            .map(|(_, arm)| &arm.task)
     }
 
     pub fn is_empty(&self) -> bool {

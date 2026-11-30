@@ -372,7 +372,7 @@ struct Domain {
     // The scheduler publishes its trait object once; each Domain holds one word.
     operations: &'static &'static dyn Operations,
     /// Zero for native domains, otherwise the same unique Unit or tied thread.
-    owner: usize,
+    owner: u64,
     handles: Cell<usize>,
     zeros: Cell<usize>,
     run_owned: AtomicU64,

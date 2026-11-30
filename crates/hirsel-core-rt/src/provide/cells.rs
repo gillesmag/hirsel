@@ -232,8 +232,7 @@ impl Cells {
                 tokens.extend(clock.wall_timers.iter().map(|&(_, t)| t));
                 tokens.extend(clock.idle.iter().map(|&(t, _)| t));
                 while clock.channel_timers.first().is_some() {
-                    // SAFETY: the clock lock pins the nonempty arm list.
-                    unsafe { clock.channel_timers.fire_first() };
+                    clock.channel_timers.fire_first();
                 }
                 *clock = ClockCell::default();
             }

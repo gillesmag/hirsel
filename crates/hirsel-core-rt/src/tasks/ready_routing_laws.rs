@@ -83,6 +83,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             tape: None,
             net: ptr::null_mut(),
             probes_left: LIVE_PROBE_INTERVAL,
+            tasks: Continuations::default(),
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,
@@ -112,12 +113,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             .map(|i| {
                 Box::new(Task {
                     run: &mut run,
-                    ready: ptr::null_mut(),
-                    waiters: Waiters::default(),
-                    waiting_on: ptr::null_mut(),
-                    wait_previous: ptr::null_mut(),
-                    wait_next: ptr::null_mut(),
-                    timer: Default::default(),
+                    key: TaskKey::ROOT,
                     operation: &mut operations[i],
                     all: ptr::null_mut(),
                     all_previous: ptr::null_mut(),
@@ -167,7 +163,12 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         let mut tags = Vec::new();
         let mut peers = Vec::new();
         for (i, task) in tasks.iter_mut().enumerate() {
-            run.parked.insert(i as u64 + 1, &mut **task);
+            if i == 0 {
+                run.tasks.mount_root(&mut **task);
+            } else {
+                task.key = run.tasks.insert(&mut **task);
+            }
+            run.parked.insert(i as u64 + 1, task.key);
             let (socket, peer) = UnixStream::pair().unwrap();
             socket.set_nonblocking(true).unwrap();
             let key = sockets.insert(socket.into()).unwrap();
@@ -200,7 +201,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         );
         assert_eq!(counters[0], 1);
         assert_eq!(ROUTE_WAKES.get(), 1);
-        assert_eq!(run.runnable.first(), &mut *tasks[selected] as *mut Task);
+        assert_eq!(run.runnable.first(), Some(tasks[selected].key));
         for (i, task) in tasks.iter().enumerate() {
             assert!(
                 task.state
@@ -255,7 +256,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             operations[0].token = 4;
             operations[0].state = OperationState::Issued { deadline: 0 };
             tasks[0].state = State::Provider;
-            run.parked.insert(4, &mut *tasks[0]);
+            run.parked.insert(4, tasks[0].key);
             sockets.arm(replacement, false, 4).unwrap();
             sockets.dispatch(stale, hirsel_core_net::ready::Ready::READABLE, |token| {
                 run.readies.push(token)
@@ -272,6 +273,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             assert_eq!(ROUTE_WAKES.get(), 4);
             assert_eq!(counters[0], 4);
             assert!(run.parked.is_empty());
+            captured_waits_across_rearm_and_reuse(&mut run, &mut tasks);
         } else {
             ROUTE_WORK.set(0);
             for token in 1..=n as u64 {
@@ -299,4 +301,51 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             );
         }
     }
+}
+
+// The three tasks' bodies are paused. The first callback rearms a peer and
+// retires the other peer before their captured expiries are dispatched.
+fn captured_waits_across_rearm_and_reuse(run: &mut Scheduler, tasks: &mut [Box<Task>]) {
+    let [first, rearmed, retired] = std::array::from_fn(|i| tasks[i].key);
+    for key in [first, rearmed, retired] {
+        run.timers.insert(&mut run.tasks, key, 10);
+    }
+    run.parked.insert(99, retired);
+    let mut ready = Vec::new();
+    run.parked.capture([99], &mut ready);
+    hirsel_rt_kernel::tasks::clock::with_sample(10, || {
+        let count = run.timers.capture_due(&mut run.tasks, TimerSample::now());
+        assert_eq!(count, 3);
+        let (key, arm) = run.timers.captured(0);
+        assert_eq!(key, first);
+        assert_eq!(
+            run.tasks.take_timer(key, arm).unwrap().as_ptr(),
+            &mut *tasks[0] as *mut Task
+        );
+        run.timers.remove(&mut run.tasks, rearmed);
+        run.timers.insert(&mut run.tasks, rearmed, 10);
+        run.timers.remove(&mut run.tasks, retired);
+        run.tasks.retire(retired);
+        let successor = run.tasks.insert(&mut *tasks[2]);
+        tasks[2].key = successor;
+        assert_ne!(retired, successor);
+        run.timers.insert(&mut run.tasks, successor, 10);
+        let before = ROUTE_WAKES.get();
+        unsafe { run.apply_ready(ready.pop().unwrap()) };
+        assert_eq!(ROUTE_WAKES.get(), before);
+        for i in 1..count {
+            let (key, arm) = run.timers.captured(i);
+            assert!(run.tasks.take_timer(key, arm).is_none());
+        }
+        assert_eq!(
+            run.timers.capture_due(&mut run.tasks, TimerSample::now()),
+            2
+        );
+        for (i, expected) in [rearmed, successor].into_iter().enumerate() {
+            let (key, arm) = run.timers.captured(i);
+            assert_eq!(key, expected);
+            assert!(run.tasks.take_timer(key, arm).is_some());
+            assert!(run.tasks.take_timer(key, arm).is_none());
+        }
+    });
 }

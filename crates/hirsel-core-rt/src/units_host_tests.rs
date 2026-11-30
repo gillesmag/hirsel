@@ -207,8 +207,16 @@ fn replay_verdicts() -> ! {
 // retirement finishes on that same slot before another root can spawn.
 fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Poller>>, reuse: bool) {
     use crate::run_stop::{Execution, current_execution};
+    use hirsel_rt_kernel::funding::{Funding, charge::Charge};
     use hirsel_rt_kernel::run_stop::EndReason;
     use std::sync::OnceLock;
+    // The case runs the old and new Unit on one worker. The retained handle
+    // lets the test observe the old account before its next owner take.
+    thread_local! {
+        static SURVIVOR: std::cell::RefCell<Option<(Funding, Charge)>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
     static FIRST: OnceLock<&Execution> = OnceLock::new();
     static SECOND: OnceLock<&Execution> = OnceLock::new();
     static STALE_POST_QUEUED: std::sync::atomic::AtomicBool =
@@ -234,6 +242,10 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
                         ))
                         .is_ok()
                 );
+                // SAFETY: this Unit owns the new account and its outstanding charge.
+                let old = unsafe { Funding::root(193, &crate::limit::OPERATIONS) };
+                let payer = unsafe { old.unit_charge(37).unwrap() };
+                SURVIVOR.with_borrow_mut(|slot| *slot = Some((old, Charge::new(payer, 37))));
                 OLD_ID.set(running().unwrap().id).unwrap();
             });
         }
@@ -254,6 +266,25 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Vec<Arc<hirsel_core_net::Polle
             let id = running().unwrap().id;
             if reuse {
                 assert_eq!(Some(&id), OLD_ID.get());
+                // SAFETY: this Unit owns its sibling account; the old account is idle.
+                let sibling = unsafe { Funding::root(271, &crate::limit::OPERATIONS) };
+                let sibling_charge = unsafe { sibling.unit_charge(13).unwrap() };
+                sibling.bind();
+                let (old, charge) = SURVIVOR.take().unwrap();
+                drop(charge);
+                assert_eq!(
+                    old.available(),
+                    156,
+                    "the reused Unit credited a foreign payer"
+                );
+                assert!(old.pending());
+                assert_eq!(sibling.available(), 258);
+                sibling_charge.settle_at_unit(13);
+                assert_eq!(sibling.available(), 271);
+                old.bind();
+                old.drain_at_bind();
+                assert_eq!(old.available(), 193);
+                Funding::unbind();
             }
             assert!(std::ptr::eq(current_execution().unwrap(), owner));
             LIVE_ID.set(id).unwrap();

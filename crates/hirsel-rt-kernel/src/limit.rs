@@ -48,9 +48,9 @@ impl LimitRecord {
 
 const PAGE_LEN: usize = 64;
 
-/// Payer slots following the domain's embedded first slot. Every allocated
-/// chunk has a stable address until its domain retires.
-pub(crate) struct SlotPages<T> {
+/// One-based slots with stable addresses. Small tables grow geometrically,
+/// then in fixed pages. The owner's slot zero is kept inline.
+pub struct SlotPages<T> {
     length: usize,
     pages: Vec<Box<[T; PAGE_LEN]>>,
     one: Option<Box<[T; 1]>>,
@@ -147,6 +147,17 @@ impl<T> SlotPages<T> {
             .try_into()
             .unwrap_or_else(|_| unreachable!())
     }
+    pub fn get(&self, id: usize) -> Option<&T> {
+        if id == 0 || id > self.length {
+            return None;
+        }
+        if id >= PAGE_LEN {
+            return Some(&self.pages[id / PAGE_LEN - 1][id % PAGE_LEN]);
+        }
+        let group = id.ilog2() as usize;
+        Some(&self.slices()[group][id - (1 << group)])
+    }
+
     pub fn len(&self) -> usize {
         self.length
     }

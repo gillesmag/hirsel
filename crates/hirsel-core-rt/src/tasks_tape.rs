@@ -248,13 +248,17 @@ impl Scheduler {
         }
         // SAFETY: idle owns tasks; retirement removes queued requests.
         unsafe {
-            for task in std::mem::take(&mut self.outside_cancels) {
+            for key in std::mem::take(&mut self.outside_cancels) {
+                let Some(task) = self.tasks.resolve(key) else {
+                    continue;
+                };
+                let task = task.as_ptr();
                 if let Some(group) = (*task).running.group
                     && group.cancel(None)
                 {
                     cancel_flag(task).store(true, Ordering::Release);
                     if (*task).state == State::Provider {
-                        self.cancels.push(task);
+                        self.cancels.push(key);
                     }
                     self.wake_cancelled(task);
                 }

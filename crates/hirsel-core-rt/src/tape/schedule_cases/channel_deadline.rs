@@ -74,6 +74,7 @@ struct TimedSend {
     sender: *mut Channel,
     hand: u64,
     send_first: bool,
+    after_timeout: *mut Channel,
 }
 
 unsafe extern "C" fn send_near_deadline(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
@@ -90,7 +91,17 @@ unsafe extern "C" fn send_near_deadline(context: *mut Context, _: *mut u8, input
         }
         crate::provide::hirsel_core_clock_advance_to(context, job.hand, 1, 0);
         if !job.send_first {
-            checkpoint();
+            // A checkpoint can select this sender again before the receiver polls.
+            // The acknowledgement places publication after the observed timeout.
+            let mut acknowledged = 0u64;
+            let result = hirsel_core_receive(
+                context,
+                job.after_timeout,
+                (&raw mut acknowledged).cast(),
+                0,
+            );
+            assert!(result.transferred && result.status == 0);
+            assert_eq!(acknowledged, 1);
             send();
         }
     }
@@ -103,10 +114,15 @@ unsafe fn competing_deadline(context: *mut Context, send_first: bool) {
     unsafe {
         let clock = crate::provide::hirsel_core_provide_clock(context, 0, 0, 0);
         let queue = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
+        let acknowledgement =
+            (!send_first).then(|| hirsel_core_channel_new(context, 1, value::<u64>(8), 0));
         let mut job = TimedSend {
             sender: queue.sender,
             hand: clock.written,
             send_first,
+            after_timeout: acknowledgement
+                .as_ref()
+                .map_or(ptr::null_mut(), |queue| queue.receiver),
         };
         let task = hirsel_core_spawn(
             context,
@@ -133,11 +149,19 @@ unsafe fn competing_deadline(context: *mut Context, send_first: bool) {
             (outcome.status, outcome.kind, item),
             if send_first { (0, 0, 26) } else { (0, 1, 0) },
         );
+        if let Some(ack) = &acknowledgement {
+            let mut value = 1u64;
+            assert_eq!(hirsel_core_try_send(ack.sender, (&raw mut value).cast()), 0);
+        }
         let joined = hirsel_core_join(context, task, ptr::null_mut(), 0);
         assert_eq!((joined.status, joined.kind), (0, 0));
         if !send_first {
             let after = hirsel_core_receive(context, queue.receiver, (&raw mut item).cast(), 0);
             assert_eq!((after.status, after.transferred, item), (0, true, 26));
+        }
+        if let Some(ack) = acknowledgement {
+            hirsel_core_sender_drop(ack.sender);
+            hirsel_core_receiver_drop(context, ack.receiver);
         }
         hirsel_core_sender_drop(queue.sender);
         hirsel_core_receiver_drop(context, queue.receiver);

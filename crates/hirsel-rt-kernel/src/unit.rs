@@ -17,7 +17,7 @@ static UNTIED: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static CURRENT: Cell<*mut ()> = const { Cell::new(ptr::null_mut()) };
     static KEY: Cell<UnitKey> = const { Cell::new(UnitKey::NONE) };
-    static THREAD: u8 = const { 0 };
+    static THREAD: u64 = next_tied_owner();
 }
 
 #[inline]
@@ -50,16 +50,28 @@ pub unsafe fn bind(unit: *mut (), key: UnitKey) {
     KEY.set(key);
 }
 
-/// A domain follows its unit across workers. Tied domains belong to a thread.
+// The network tag reserves its upper bits for the Unit slot. This leaves
+// the high bit of a funding owner available for tied executions.
+const _: () = assert!(hirsel_core_net::RESERVED_UNIT < i32::MAX as u32);
+const TIED_OWNER: u64 = 1 << 63;
+
+fn next_tied_owner() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(TIED_OWNER);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .unwrap_or_else(|_| crate::run_stop::stop_static(b"FundingOwners"))
+}
+
+/// A domain follows its Unit across workers, including while posted refunds
+/// keep a retired payer alive. Tied owners survive OS thread address reuse.
 #[inline(always)]
-pub fn funding_owner() -> usize {
+pub fn funding_owner() -> u64 {
     if untied() {
-        let unit = current();
-        if !unit.is_null() {
-            return unit.addr();
+        let key = current_key();
+        if key != UnitKey::NONE {
+            return (u64::from(key.slot()) + 1) << 32 | u64::from(key.generation());
         }
     }
-    THREAD.with(|v| ptr::from_ref(v).addr())
+    THREAD.with(|owner| *owner)
 }
 
 #[inline(never)]

@@ -1,91 +1,54 @@
-//! Virtual clocks keep intrusive arms in each waiting task's timer slot.
-//! Expiry publishes the arm's unique token to the ordinary ready inbox.
+//! A provided clock owns pending deadlines. A waiting task retains the arm
+//! that withdraws its unique token before its next wait.
 use crate::{provider::Provider, readiness::Readies};
-use std::ptr;
 
-pub struct Arm {
-    next: *mut Arm,
-    at: u64,
-    sequence: u64,
-    token: u64,
-    readies: *const Readies,
-}
-
-impl Arm {
-    /// An arm outside every list: `token` is readied on `readies` at `at`.
-    pub fn new(at: u64, token: u64, readies: *const Readies) -> Self {
-        Self {
-            next: ptr::null_mut(),
-            at,
-            sequence: 0,
-            token,
-            readies,
-        }
-    }
-
-    pub fn token(&self) -> u64 {
-        self.token
-    }
-}
-
-pub type Link = *mut Arm;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
-pub struct Arms(Link);
+pub struct Arms(BTreeMap<(u64, u64), Delivery>);
 
-// SAFETY: the clock mutex owns the links. A parked task pins its own arm and
-// its scheduler until the task takes the same lock to retire it.
-unsafe impl Send for Arms {}
+struct Delivery {
+    readies: Arc<Readies>,
+    token: u64,
+}
 
 impl Arms {
     pub fn first(&self) -> Option<(u64, u64)> {
-        // SAFETY: the clock lock pins the list.
-        unsafe { self.0.as_ref().map(|arm| (arm.at, arm.sequence)) }
+        self.0.first_key_value().map(|(&key, _)| key)
     }
 
-    /// # Safety
-    /// The clock lock is held and the given arm has just been initialized.
-    pub unsafe fn insert(&mut self, arm: Link, sequence: u64) {
-        // SAFETY: the clock lock controls these links and the new arm is private.
-        unsafe {
-            (*arm).sequence = sequence;
-            let mut link = &raw mut self.0;
-            while !(*link).is_null() && (**link).at <= (*arm).at {
-                link = &raw mut (**link).next;
-            }
-            (*arm).next = *link;
-            *link = arm;
-        }
+    pub fn insert(&mut self, key: (u64, u64), target: &Arc<Readies>, token: u64) {
+        self.0.insert(
+            key,
+            Delivery {
+                readies: target.clone(),
+                token,
+            },
+        );
     }
 
-    /// # Safety
-    /// The clock lock pins all these arms, including the nonempty head.
-    pub unsafe fn fire_first(&mut self) {
-        // SAFETY: readiness is posted before the arm can be retired.
-        unsafe {
-            let arm = self.0;
-            self.0 = (*arm).next;
-            (&*(*arm).readies).push((*arm).token);
-        }
+    pub fn fire_first(&mut self) {
+        let (_, target) = self.0.pop_first().unwrap();
+        target.readies.push(target.token);
     }
 
-    /// # Safety
-    /// The clock lock is held and the running task still owns this arm.
-    pub unsafe fn retire(&mut self, arm: Link) {
-        // SAFETY: the clock lock guards all chain edits. Once the arm is out
-        // of the chain the clock can no longer publish this token.
-        unsafe {
-            let mut link = &raw mut self.0;
-            while !(*link).is_null() {
-                if *link == arm {
-                    *link = (*arm).next;
-                    return;
-                }
-                link = &raw mut (**link).next;
-            }
-            (&*(*arm).readies).posted.withdraw((*arm).token);
+    pub fn retire(&mut self, key: (u64, u64), readies: &Readies, token: u64) {
+        // A retired clock cell can already have a newer generation's arm at
+        // this same deadline and sequence. A process-wide token is never reused.
+        if let std::collections::btree_map::Entry::Occupied(entry) = self.0.entry(key)
+            && entry.get().token == token
+        {
+            entry.remove();
+        } else {
+            readies.posted.withdraw(token);
         }
     }
+}
+
+pub struct Arm {
+    pub cell: *const (),
+    pub key: (u64, u64),
+    pub token: u64,
 }
 
 /// A provided clock pinned by a live run's capability registry, and the
@@ -100,14 +63,19 @@ unsafe extern "Rust" {
     /// The provider is live and belongs to a Clock capability.
     #[link_name = "hirsel_rt_channel_clock_of"]
     pub unsafe fn of(provider: &Provider, handle: u64) -> Option<ChannelClock>;
-    /// Register `arm` at `at`. False means the deadline has already passed
-    /// and nothing was registered.
+    /// Register a keyed wake, or return None when its deadline already passed.
     /// # Safety
     /// The waiting task owns this arm and the run pins this clock.
     #[link_name = "hirsel_rt_channel_clock_arm"]
-    pub unsafe fn arm(clock: ChannelClock, arm: Link, at: u64, observed: bool) -> bool;
+    pub unsafe fn arm(
+        clock: ChannelClock,
+        at: u64,
+        observed: bool,
+        readies: &Arc<Readies>,
+        token: u64,
+    ) -> Option<Arm>;
     /// # Safety
     /// The running task still owns the arm and pins this clock.
     #[link_name = "hirsel_rt_channel_clock_retire"]
-    pub unsafe fn retire(clock: ChannelClock, arm: Link);
+    pub unsafe fn retire(arm: Arm, readies: &Readies);
 }
