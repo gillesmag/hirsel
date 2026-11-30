@@ -102,6 +102,8 @@ A recording holds the values the run receives at the replay point, in the run's 
   build's;
 - each provider operation's issue: its operation, its object and its canonical arguments;
 - each delivery: its result, error, bytes or committed count;
+- for [guest source](#guest-source), each compile request in full and each closure
+  archive once, by its closure digest;
 - each scheduler choice ([event order](spec/tasks.md#conc-10-event-order));
 - the run's outcome: the exit status it returned, or the causes it failed or was cancelled
   with.
@@ -308,6 +310,37 @@ is attributed to the build and not read as a bug in the program.
 another code revision and still refuses the other differences. It writes
 `replay: revision differs` first, and reports the first divergent issue at its source
 position. It always replays and never continues with live effects.
+
+### Guest source
+
+`compiler.closure`, `compiler.evaluate`, `compiler.compile_module` and
+`compiler.admit_module` ([PACK-3](spec/packing.md#guest-source)) are provider
+operations. Each passes the replay point at issue and at delivery like any other.
+The rules here state what the recorder keeps for them and what a replay does at
+delivery. They add no ordering between operations.
+
+**Evaluate replays its value.** The delivery of `compiler.evaluate` is its reply:
+the encoded value, the report or the stop, with the steps the evaluation spent. A
+replay delivers the recorded reply and charges the recorded steps. It designates no
+compiler, starts no worker and needs no archive for it.
+
+**Compile recompiles.** The recorder keeps each `compiler.compile_module` request
+with its reply, and the archive of each `compiler.closure` once, by closure digest.
+A replay that reaches a recorded closure designates its own compiler and builds the
+closure from the kept archive. At a `compile_module` delivery whose recorded reply
+is a reference, the replay compiles the kept request under that designation and
+compares the reference it gets, by `key`, `digest` and `entry`, with the recorded
+one. An equal reference is delivered, and `admit_module` then admits the module the
+replay compiled. A different reference, or no reference, ends the replay with
+`replay: refused: REASON` and exit status 2, where REASON names a toolchain
+mismatch. The refusal is the tool's and is no verdict on the program. A recorded
+reply that is a report or a refusal is delivered as recorded.
+
+A recording holds no module bytes, and a replay never reads module bytes from a
+recording or from another host: every module a replay loads is one its own
+designation compiled and admitted
+([PACK-1](spec/packing.md#pack-1-trust)). A recording that lacks the archive or
+the request of a compile it replays is `Truncated` at that delivery.
 
 ### Desk replay
 

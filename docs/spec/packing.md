@@ -226,61 +226,222 @@ A selected Place registration has the activation role and a private activator. R
 the selection preserves the module bytes and key. An empty selection builds the
 program entry. Policy bit 0 selects the same recording instrumentation as
 `hirsel build --emit module --set build.recording=true`. It participates in the module key for both
-program roots and typed exports. A reply is a module (its bytes, digest and key) or one refusal:
+program roots and typed exports. A reply is a module (its bytes, digest and key) or one refusal.
+A reply that is a function of the request is cached by request digest. A reply that
+reports a cap, the queue or the host is never cached:
 
 | refusal | when | cached |
 |---|---|---|
 | `Rejected(diagnostics)` | the typed module build result reports checker rejection | by request digest |
 | `Unsupported(reason)` | the typed module build result gives the reason the release cannot be a module: it reaches a `foreign` or `exec` row, needs writable or thread-local data, needs an import outside the row table, or asks for policy bits or a target the `Compiler` does not build | by request digest |
 | `Limit(Input)` | the request exceeds `input_bytes` | no |
-| `Limit(Cpu)` | the worker used more than `cpu_seconds` of processor time | by request digest and caps |
-| `Limit(Memory)` | the worker needed more than `memory_bytes` | by request digest and caps |
+| `Limit(Cpu)` | the worker used more than `cpu_seconds` of processor time | no |
+| `Limit(Memory)` | the worker needed more than `memory_bytes` | no |
 | `Limit(Wall)` | the worker ran longer than `wall_ms` | no |
-| `Limit(Output)` | the module exceeds `output_bytes` | by request digest and caps |
+| `Limit(Output)` | the module exceeds `output_bytes` | no |
 | `Busy` | the service's bounded queue is full | no |
 | `ToolRefusal` | the typed module build result reports an explicit tool refusal | no |
 | `Unavailable` | the host cannot prepare or start the worker, or cannot collect its reply due to a host I/O failure | no |
 | `Internal` | a started worker crashes or returns a missing, malformed or mismatched reply | no |
 
-**Guest compilation.** `compiler.compile_module(c, closure, abi, source)` takes
-a Compiler grant, a `compiler.ModuleClosure`, a checker-produced
-`compiler.ExportAbi[F]` from `compiler.export_abi()`, and UTF-8 source.
-The caller supplies a [declared guest archive or a verified archive file](packages.md#preparing-an-archive-for-guest-compilation)
-as `ModuleClosure.archive`. The caller chooses the relative source path, full export
-definition path in the archive head, source ceiling and Compiler grant. The
-archive carries every member of the verified closure. The worker verifies the
-archive and replaces only the named source member in its head. All published
-dependency bytes come from that archive. The caller supplies the bytes and the
-guest compiler takes no filesystem or registry authority from this handoff.
-The worker checks the public callable against the closed PACK-14 signature
-of `F`, including types reached through its parameters and result.
+### Guest source
 
-A checker refusal returns `Diagnostics` with the original file, one-based
-line and Unicode scalar column, and message. A closure mismatch names the
-export at its declaration, or at the beginning of the submitted file when
-the declaration is absent. Identical inputs under the same toolchain, target
-and policy yield the same reference identity or checker diagnostics.
-The caller's `source_limit` bounds the submitted text. The grant's
-`compiler.limits(c)` gives the process and byte limits. Its `raw_bytes` bounds
-the whole framed request. The worker also bounds the expanded archive by the
-bytes available after the request's other fields. An oversized request returns
-`Refused(Limit(Input))`. A missing, corrupt, extra or oversized expanded closure
-returns a named archive diagnostic before the worker checks the source.
-Guest allocations and traversal take their ordinary byte and step charges.
+A program runs guest source through one of two operations. Each has one engine and
+one contract, and the caller names no engine. `compiler.evaluate` returns the value of
+one call of a guest export. The worker interprets the call. It needs no `Loader` and
+stores nothing. `compiler.compile_module` returns a reference to native code that the
+program admits, loads and calls as `Code[F]` (PACK-6). No evaluation is promoted to
+native code, and no compiled call falls back to interpretation.
 
-A successful `compiler.ExportRef[F]` carries the module `key`, module
-`digest` and callable `entry` identity, each 32 bytes. The issuing
-designation holds the local PACK-1 binding and exact module bytes for its
-lifetime. Distinct admitted modules consume their size against its
-`output_bytes` allowance in private storage. Repeated admission of the
-same binding consumes no additional storage. Exhaustion returns
-`Refused(Limit(Output))`. The host resolves the key and digest through
-the issuing designation, admits those bytes to the designated pool, and
-loads the entry under PACK-14 with the caller's `F`. The caller holding the
-Compiler and Loader grants calls `compiler.admit_module(c, pool, reference)`, then
-calls `code.load(pool, reference.key, reference.entry)` with the expected `Code[F]`.
-An unknown key or digest on the issuing Compiler returns `NotAdmitted` before the
-pool receives any bytes.
+```hirsel core
+pub opaque resource type Closure
+
+pub type Source { path: String, text: String }
+pub type Guest { sources: List[Source], module: String, export: String, source_limit: u64 }
+
+pub type Span { file: String, line: u64, column: u64, end_line: u64, end_column: u64 }
+pub type Related { at: Span, role: String }
+pub type Edit { at: Span, text: String }
+pub type Applicability = Safe | Maybe | Placeholder
+pub type Fix { applicability: Applicability, edits: List[Edit] }
+pub type Diagnostic { rule: String, at: Span, message: String, declared: Option[String], required: Option[String], related: List[Related], fixes: List[Fix] }
+pub type Report { rows: List[Diagnostic], dropped: u64 }
+
+pub type CompileError = Diagnostics(Report) | Refused(compiler.Refusal)
+pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(Capacity) | Failed(Causes) | Refused(compiler.Refusal)
+
+pub fn closure(c: Compiler, archive: Bytes) -> Result[Closure, CompileError] waits
+pub fn evaluate[I: cross, O: cross](k: Closure, guest: Guest, abi: compiler.ExportAbi[fn(I) -> O], input: I, step_limit: u64, byte_limit: u64) -> Result[O, EvaluateError] waits
+pub fn compile_module[F](k: Closure, guest: Guest, abi: compiler.ExportAbi[F]) -> Result[compiler.ExportRef[F], CompileError] waits
+```
+
+These declarations belong to the `compiler` module beside `ExportAbi`, `ExportRef`,
+`Refusal`, `limits` and `admit_module`.
+
+**Closure.** `compiler.closure(c, archive)` takes a Compiler grant and the bytes of a
+[declared guest archive or a verified archive file](packages.md#preparing-an-archive-for-guest-compilation).
+The archive carries every member of the verified closure, so all published
+dependency bytes come from it, and the handoff gives the guest compiler no
+filesystem or registry authority. The designation verifies the archive, checks its
+packages once and holds the result under the returned `Closure`. A `Closure`
+belongs to the designation that made it and carries that designation, so the two
+operations take no separate Compiler grant. Its **closure digest** is the archive's
+content root. The held bytes count against the designation's
+[`host.compiler.output_bytes`](../launch-settings.md#host-compiler-output-bytes);
+a closure that does not fit returns `Refused(Limit(Output))`. Dropping the `Closure`
+releases the hold. References issued under it stay valid.
+
+The grant's `compiler.limits(c)` gives the process and byte limits. Its `raw_bytes`
+bounds each framed request, the archive included, and the worker bounds the
+expanded archive by the same allowance. An oversized request returns
+`Refused(Limit(Input))`. A missing, corrupt, extra or oversized expanded member
+returns `Diagnostics` with one row whose `rule` names the archive refusal and
+whose `at.file` is the member path, with every position zero.
+
+The held closure contains the checked form of each package in the archive. A
+request therefore checks only the head package with the guest's sources. The held
+form is a function of the toolchain and the archive and of no guest, so requests
+that share it learn nothing about each other from it. Workers read it and cannot
+write it.
+
+**Guest.** `sources` gives Hirsel source members of the archive's head package by
+relative path. A path that names an existing Hirsel member takes that member's
+place, and a new path adds a member. A path that names a member of another
+package, or a member that is not Hirsel source, is refused with a diagnostic at
+that path. A repeated path is refused. `module` is the module path that declares
+the export and `export` is its name there. `source_limit` bounds the summed UTF-8
+length of the texts. A request over it returns `Refused(Limit(Input))` before any
+worker starts. The guest declares no dependency: its imports resolve only to
+packages in the closure.
+
+**Shared types.** The `abi` argument is the checker-produced
+`compiler.ExportAbi[F]` from `compiler.export_abi()`. It pins the closed PACK-14
+signature of `F`, with the types reached through its parameters and result and with
+its effects (`waits`, `noalloc`). The worker requires the export to be public and
+to have exactly that signature. A type that both sides name comes from one package
+that the host program depends on and the closure pins, so nominal identity
+([PROG-9](programs.md#prog-9-code-descriptors)) decides whether the two signatures
+are equal. A mismatch is a diagnostic at the export's declaration, or at the
+beginning of the first submitted source when the declaration is absent, with
+`required` holding the pinned signature and `declared` the export's when it exists.
+
+**Diagnostics.** A checker rejection returns `Diagnostics(report)`. Each row is
+the checker's diagnostic: its rule ID ([diagnostics](diagnostics.md)), primary
+span, message, the related sites with their roles, and the fixes with their
+applicability and edits. `declared` and `required` hold the two types or
+signatures of a mismatch and are `None` otherwise. Lines are one-based and columns
+count Unicode scalars from one. A span covers `line:column` up to and excluding
+`end_line:end_column`. `file` is the submitted path for a submitted source and the
+package member path for any other member. The row carries no source text, which
+the caller cuts from the sources it submitted. Rows are in checker order. When the
+encoded rows exceed
+[`host.compiler.diagnostics_bytes`](../launch-settings.md#host-compiler-diagnostics-bytes),
+the report keeps the longest prefix of rows that fits and `dropped` counts the
+rest. A report with rejections always has at least one row or a positive
+`dropped`. Neither guest operation returns `Rejected`.
+
+**`evaluate`.** The request is the pinned signature, the guest, the canonical
+encoding of `input` and the two limits. `I` and `O` are plain `cross` data and the
+export is `fn(I) -> O` with no `waits`. The worker checks the guest and admits the
+entry's whole call graph under the
+[closed call graph rule](hcfg.md#hcfg-validate-1-witnessed-document-validation)
+of validation hooks: an entry that reaches a closed-list function, a function with
+no body, a host operation, a granted authority, a wait or task channel, `isolate`,
+a `bound` scope, or a call through a function value whose target is not named in
+the calling function is refused with a diagnostic that names the offending
+function and the calls that reach it. Nothing of a refused guest runs.
+
+The worker decodes the input and runs the entry on the executor that runs
+validation hooks, under `step_limit`, `byte_limit` and that executor's activation
+allowance. Steps are the entry's core instructions, terminators and byte work
+under the executor's cost schedule. They do not depend on the host, the target or
+the build, so one request has one value, one step count and one stop on every
+host. The reply is the canonical encoding of the result or one **canonical stop**:
+`Compute(OutOfTime)` at the step limit, `Memory(Capacity)` at the byte limit, or
+`Failed(causes)` when the guest fails or exceeds the activation allowance. The
+steps the evaluation spent are charged to the caller's own step bound when the
+reply is delivered. A cached reply charges the same steps.
+
+`step_limit` and `byte_limit` may not exceed the designation's
+[`host.compiler.evaluate_steps` and `host.compiler.evaluate_bytes`](hcfg.md#pack-host-compiler-settings).
+A larger request returns `Refused(Limit(Input))`. A worker that a process cap stops
+during an evaluation returns that cap's refusal, never a canonical stop.
+
+**`compile_module`.** The worker checks the guest as above, links the export's
+reachable units with its PACK-15 adapter and builds a module for the host target.
+A successful `compiler.ExportRef[F]` carries the module `key`, module `digest` and
+callable `entry` identity, each 32 bytes. The issuing designation holds the local
+PACK-1 binding and the exact module bytes in private storage. The caller holding
+the Compiler and Loader grants calls `compiler.admit_module(c, pool, reference)`,
+then `code.load(pool, reference.key, reference.entry)` with the expected `Code[F]`.
+The host resolves the key and digest through the issuing designation, admits those
+bytes to the designated pool, and loads the entry under PACK-14 with the caller's
+`F`. An unknown key or digest on the issuing Compiler returns `NotAdmitted` before
+the pool receives any bytes. Guest allocations and traversal in a compiled call
+take their ordinary byte and step charges, and the caller bounds them with
+`bound bytes`, `isolate` and `bound steps` (`code.run_step`).
+
+**Request cache.** A designation keeps one cache of guest replies. The key is the
+digest of the whole request under the designation's toolchain identity, target and
+policy bits: the operation, the closure digest, each source path and text in path
+order, `module`, `export`, the pinned signature, and for `evaluate` the encoded
+input and both limits. Identical requests under one key yield the same reference,
+value, report or stop.
+
+| reply | cached |
+|---|---|
+| a reference, a value, a report, a canonical stop, `Unsupported(reason)` | yes |
+| `Limit(_)`, `Busy`, `Unavailable`, `Internal` | never |
+
+Requests for one key are single-flight: concurrent requests share one worker and
+receive its reply. A reply that is never cached is delivered to the requests that
+shared the worker, and the next request starts a new one.
+
+The cache belongs to its designation and lives in that designation's scratch
+storage. No other designation reads it. It ends with the designation, and nothing
+of it persists: a program that must keep a result across designations stores the
+source and closure digest, or the evaluated value, and never module bytes. Callers
+that share a designation can learn from timing that an identical request was made
+before. A program that must hide that holds one designation for each class of
+caller it keeps apart.
+
+**Stored modules.** Cached replies and stored module bytes count against the
+designation's `output_bytes`. Storing the same binding again consumes nothing. When
+a new reply needs room, the designation drops cached replies in least recently
+used order, where issuing a reply from the cache or admitting its module is a use.
+It never drops a module that a pool holds (PACK-6). A dropped module's reference
+answers `NotAdmitted` at `admit_module`, and compiling the same request again
+yields the same reference, which admits and loads. `Refused(Limit(Output))` is
+returned only when a single reply, or a closure, exceeds the room that dropping
+every droppable reply leaves.
+
+**Authority and bounds.**
+
+| concern | rule | enforced by |
+|---|---|---|
+| authority while compiling | source names no file, socket or registry; imports resolve inside the verified archive; foreign members are refused; computed constants run on the hook executor | the checker (PACK-1 item 3) |
+| cost of compiling | processor seconds, memory, wall time, output bytes, input bytes, seats and queue of the designation | the caps below and the refusal table |
+| authority of an evaluated call | none: the entry reaches no wait, host operation or grant, and `I` and `O` are plain `cross` data | the closed call graph rule, as a diagnostic |
+| authority of a compiled call | exactly the parameters of `F`; the pool's import mask (PACK-7) refuses a module with an import outside its classes | the pinned signature and the loader |
+| effects (`waits`, `noalloc`) | part of `F` and of its signature digest; an export with another effect does not match | the export check |
+| steps, bytes and depth of a guest call | the caller's: `step_limit` and `byte_limit` on `evaluate`; `bound bytes`, `isolate` and `bound steps` around a compiled call | the executor; the runtime |
+| stops a guest can cause | evaluated: a typed error, or a refusal when a cap stops the worker; compiled: the table of PACK-13 | PACK-13 |
+
+**Hosts.**
+
+| host | `evaluate` | `compile_module` and `Code[F]` |
+|---|---|---|
+| Linux x86-64 and aarch64 | yes | yes |
+| macOS | yes | `Refused(Unsupported(reason))` |
+| iOS, and any host with no compiler worker | `Refused(Unavailable(reason))` | prelinked code only (PACK-5) |
+| freestanding `wasm32` | no grants | no grants |
+| a program run by the evaluator engine | yes, when its world designates a compiler | `compile_module` compiles; `admit_module` and `code.load` answer `Unsupported` |
+
+The worker is a separate process on every host that has one. Only an admitted
+module enters a pool. No host builds a `Code[F]` from source without loading a
+native module.
+
+### Worker seats and caps
 
 At open a pack host binds [`host.compiler.workers`](../operator-settings.md#host-compiler-workers) worker seats and
 [`host.compiler.queue`](../operator-settings.md#host-compiler-queue) waiting seats. It funds worker memory, replies, diagnostics,
@@ -298,7 +459,7 @@ The local pack host reads `host_v1.PackSession` and accepts scoped `--set KEY=VA
 - **Output.** The kernel's file size limit (`RLIMIT_FSIZE`) is `output_bytes + 1`, and the
   supervisor refuses a module longer than [`host.compiler.output_bytes`](../launch-settings.md#host-compiler-output-bytes).
 - **Wall.** The supervisor kills the worker's process group at [`host.compiler.wall_ms`](../launch-settings.md#host-compiler-wall-ms).
-- Source paths, contents and encoded export selections count toward [`host.compiler.input_bytes`](../launch-settings.md#host-compiler-input-bytes). The supervisor checks the complete input before allocating a job. [`host.compiler.diagnostics_bytes`](../launch-settings.md#host-compiler-diagnostics-bytes) bounds retained worker diagnostics.
+- Source paths, contents and encoded export selections count toward [`host.compiler.input_bytes`](../launch-settings.md#host-compiler-input-bytes). The supervisor checks the complete input before allocating a job. [`host.compiler.diagnostics_bytes`](../launch-settings.md#host-compiler-diagnostics-bytes) bounds the diagnostic rows a reply retains. Rows past it are counted in the reply and are never a refusal.
 - **Core dumps** are off in the worker (`RLIMIT_CORE = 0`).
 
 A refusal never ends, stalls or grows the pack host: the host waits on the worker's pipe until
@@ -457,6 +618,17 @@ entry whose `signature` digest equals the digest of `F`.
 7. **Unload.** When an image's count reaches zero it is handed to the loader, which
    retires it at its next reclaim and recycles its cohort when the cohort is dead
    (PACK-4 step 5). Until that reclaim, a load of the same digest installs a new image.
+8. **Guest modules.** `compiler.admit_module` binds a module that a designation stores
+   (PACK-3) into the pool's admission table. The pool **holds** that module from a
+   successful `admit_module` until the pool has recycled its last image of the digest,
+   or until the pool closes when it never loaded one. A held module is never dropped
+   from the designation's storage, so a `code.load` of its key and entry finds its
+   bytes for as long as the pool holds it. When no pool holds a module, the
+   designation may drop it for room, least recently used first. `admit_module` with
+   a dropped module's reference answers `NotAdmitted` and gives the pool no bytes.
+   Dropping changes no installed image, slot, count or handle. Compiling the same
+   request again yields a reference equal in `key`, `digest` and `entry`, which
+   admits and loads.
 
 ## PACK-7: The import mask
 

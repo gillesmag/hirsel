@@ -560,8 +560,22 @@ a 128 KiB window and consecutive 128 KiB raw blocks (the final block contains
 the remainder). This produces the same module from every verified encoding
 of the dependency closure.
 Dev watches the ordinary workspace dependency inputs and rebuilds the archive
-when the content root changes. A package may supply these bytes as
-`compiler.ModuleClosure.archive`.
+when the content root changes. A package gives these bytes to `compiler.closure`.
+
+**The host fixes the closure.** The archive is the whole set of packages a guest
+can import. The host chooses it: a declared guest archive for a package of its
+workspace, or a file from `hirsel prepare-closure` for a published package. Guest
+source declares no dependency, adds no package and reaches no registry or package
+store. An import outside the closure is an ordinary unresolved-import diagnostic.
+
+**Shared types come from one pinned package.** A type that the host program and
+the guest both name is declared in one package that the host depends on and that
+the closure pins. The guest archive is prepared from the same lock entry as the
+host's dependency, so both sides hold the same package content and the same
+nominal identities ([PROG-9](programs.md#prog-9-code-descriptors)). The host names
+those types in the signature it pins ([PACK-3](packing.md#guest-source)), and a
+guest export either has that signature or is refused. A guest that declares a type
+of the same shape in its own source has a different type.
 
 `hirsel prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N` verifies
 the package archive under §7 and atomically publishes those exact bytes to `FILE`.
@@ -574,8 +588,8 @@ in §7.
 The archive reader names a missing or extra root, a digest mismatch or a malformed
 entry. A stored size, expanded size or package count over its bound reports that
 bound. A verification refusal publishes no file and leaves an existing output
-intact. Give the prepared file's bytes to `compiler.ModuleClosure.archive` as
-described in [PACK-3](packing.md#pack-3-the-compiler-service).
+intact. Give the prepared file's bytes to `compiler.closure` as
+described in [PACK-3](packing.md#guest-source).
 
 ### Git sources
 
