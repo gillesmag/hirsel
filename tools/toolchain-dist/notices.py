@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Collect release notices from the configured link graph, pinned crate archives and native pins.
 
-    notices.py --write [--bundle DIR]   rewrite NOTICES.md
-    notices.py --check-crates           check crate texts and the bundle-free inventory
+    notices.py --write [--bundle DIR]   rewrite every Linux host's record (NOTICES.md, NOTICES-aarch64.md)
+    notices.py --check-crates           check crate texts and every Linux host's bundle-free inventory
 
 No SPDX-to-text substitution: retain the actual upstream texts, including nested
 C/assembly notices. Paths in the result are relative and timestamps are absent.
@@ -37,8 +37,7 @@ def notice_sources(target=None):
     sources = json.loads(SOURCES.read_text())
     product = hcfg.product(SOURCES.with_name('product.hcfg'))
     if target is None:
-        from product import host_target
-        target = host_target(product['hosts'])
+        target = host_target()
     llvm = product['hosts'][target]['llvm_library']
     files = sources['files']
     files[llvm] = files.pop('@llvm_library@')
@@ -52,6 +51,17 @@ def notice_sources(target=None):
                 components[pin] = components[name] | host['components'].get(name, {})
                 entry['native'] = pin
     return sources, llvm
+
+
+def record_hosts():
+    """The Linux hosts, each with a committed record: NOTICES.md or its `host_overrides` notice_record."""
+    hosts = hcfg.product(SOURCES.with_name('product.hcfg'))['hosts']
+    return [target for target, host in hosts.items() if host['platform'].startswith('Linux-')]
+
+
+def host_target():
+    from product import host_target
+    return host_target(hcfg.product(SOURCES.with_name('product.hcfg'))['hosts'])
 
 
 def sha256(path):
@@ -519,7 +529,7 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
     else:
         stale = stale_diff(current, written, text)
         if stale:
-            raise ValueError(f'{NOTICES} is stale: run tools/toolchain-dist/notices.py --write\n{stale}')
+            raise ValueError(f"{sources.get('notice_record', NOTICES)} is stale: run tools/toolchain-dist/notices.py --write\n{stale}")
     destination = bundle / 'notices'
     if destination.exists():
         raise ValueError('notices already exists; use a fresh bundle')
@@ -594,11 +604,13 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
     return manifest
 
 
-def facts(mode='off'):
+def facts(mode='off', target=None):
     """The link graph of every `crates` root and Cargo's metadata: the inputs only Buck and Cargo know."""
-    sources, _ = notice_sources()
+    sources, _ = notice_sources(target)
     roots = [entry['crates'] for entry in sources['files'].values() if 'crates' in entry]
-    configuration = ['--target-platforms', '//tools/buck2:dist', '-c', 'hirsel.dist_pgo=' + mode]
+    # `dist` is the host's CPU; another Linux host's record is configured for its own CPU.
+    platform = '//tools/buck2:dist' if target in (None, host_target()) else '//tools/buck2:dist-' + target.split('-')[0]
+    configuration = ['--target-platforms', platform, '-c', 'hirsel.dist_pgo=' + mode]
     graph = json.loads(subprocess.check_output([
         str(ROOT / '.buck2/bin/buck2'), 'cquery', *configuration,
         ' + '.join(f'deps({root})' for root in roots),
@@ -609,16 +621,16 @@ def facts(mode='off'):
     return graph, metadata
 
 
-def bundle_free_inventory(sources=None):
-    """NOTICES.md's current inventory without an installation bundle."""
-    sources = sources or notice_sources()[0]
-    graph, metadata = facts('off')
+def bundle_free_inventory(target=None):
+    """A Linux host record's sources and current inventory, without an installation bundle."""
+    sources = notice_sources(target)[0]
+    graph, metadata = facts('off', target)
     linked = {pattern: linked_crates(graph, entry['crates'])
               for pattern, entry in sources['files'].items() if 'crates' in entry}
     pins = lock_records(ROOT / sources['llvm_lock'])
     current = inventory(ROOT, sources, linked=linked, metadata=metadata,
                         texts=native_texts(llvm_archive(pins), sources))
-    return metadata, linked, current
+    return sources, metadata, linked, current
 
 
 def collect(bundle, mode):
@@ -662,29 +674,32 @@ def collect_darwin(bundle, llvm_tree):
 
 
 def check_crates():
-    """Run the packaging crate scan for both hosts and check the inventory without building a bundle."""
-    sources, _ = notice_sources()
+    """Run the packaging crate scan for every host and check each Linux record without building a bundle."""
+    stale = False
+    for target in record_hosts():
+        sources, metadata, linked, current = bundle_free_inventory(target)
+        counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(linked, metadata, sources)]
+        print(f'{target}: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
+        written, text = recorded(ROOT, sources.get('notice_record', NOTICES))
+        if diff := stale_diff(current, written, text):
+            print(diff, end='')
+            stale = True
     entries = {pattern: entry for pattern, entry in sources['files'].items() if 'crates' in entry}
-    metadata, linux, current = bundle_free_inventory(sources=sources)
     mac_metadata = darwin_metadata()
     darwin = {pattern: cargo_linked_crates(mac_metadata, entry['package']) for pattern, entry in entries.items()}
-    for host, links, meta in [('Linux', linux, metadata), ('Darwin', darwin, mac_metadata)]:
-        counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(links, meta, sources)]
-        print(f'{host}: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
-    written, text = recorded(ROOT, sources.get('notice_record', NOTICES))
-    stale = stale_diff(current, written, text)
+    counts = [bool(record.get('archive_omission')) for _, record, _ in crate_notices(darwin, mac_metadata, sources)]
+    print(f'Darwin: verified {len(counts)} crate archives, {sum(counts)} upstream license fallbacks')
     if stale:
-        print(stale, end='')
         raise SystemExit(1)
 
 
 def write(bundle=None):
-    """Rewrite NOTICES.md from the lock files, Buck, Cargo and the source archive."""
-    sources, _ = notice_sources()
-    _, _, current = bundle_free_inventory(sources=sources)
-    if bundle is not None:
-        check_bundle(bundle, sources, current)
-    (ROOT / sources.get('notice_record', NOTICES)).write_text(render(current))
+    """Rewrite every Linux host's record from the lock files, Buck, Cargo and the source archive."""
+    for target in record_hosts():
+        sources, _, _, current = bundle_free_inventory(target)
+        if bundle is not None and target == host_target():
+            check_bundle(bundle, sources, current)
+        (ROOT / sources.get('notice_record', NOTICES)).write_text(render(current))
 
 
 if __name__ == '__main__':

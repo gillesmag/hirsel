@@ -465,19 +465,24 @@ class Citations(unittest.TestCase):
 
 
 class Repository(unittest.TestCase):
-    """The checked-in NOTICES.md against this tree's lock files and the built installation."""
+    """Every Linux host's checked-in record against this tree's lock files, and the host's against the built installation."""
 
     def test_notices_cover_every_locked_crate_and_shipped_file(self):
-        sources, _ = notices.notice_sources()
-        written, text = notices.recorded(ROOT, sources.get('notice_record', notices.NOTICES))
-        derived = notices.inventory(ROOT, sources, written)
         crates = lambda inventory: {(row['crate'], row['checksum']) for row in inventory['crates']}
-        self.assertEqual(crates(derived) - crates(written), set(), 'locked crates NOTICES.md does not cover')
-        self.assertEqual(derived, written, 'NOTICES.md is stale: run tools/toolchain-dist/notices.py --write')
-        self.assertEqual(notices.render(written), text)
-        tree = os.environ.get('HIRSEL_DISTRIBUTION_LLVM')
-        notices.check_bundle(Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']), sources, written,
-                             bootstrap_tree=Path(tree) if tree else None)
+        for target in notices.record_hosts():
+            with self.subTest(target):
+                sources, _ = notices.notice_sources(target)
+                name = sources.get('notice_record', notices.NOTICES)
+                self.assertTrue((ROOT / name).is_file(), f'{name} is missing: run tools/toolchain-dist/notices.py --write')
+                written, text = notices.recorded(ROOT, name)
+                derived = notices.inventory(ROOT, sources, written)
+                self.assertEqual(crates(derived) - crates(written), set(), f'locked crates {name} does not cover')
+                self.assertEqual(derived, written, f'{name} is stale: run tools/toolchain-dist/notices.py --write')
+                self.assertEqual(notices.render(written), text)
+                if target == notices.host_target():
+                    tree = os.environ.get('HIRSEL_DISTRIBUTION_LLVM')
+                    notices.check_bundle(Path(os.environ['HIRSEL_TOOLCHAIN_BUNDLE']), sources, written,
+                                         bootstrap_tree=Path(tree) if tree else None)
 
     def test_adapted_sources_cite_files_in_this_tree(self):
         for source, paths in notices.citations((ROOT / notices.ADAPTED).read_text()):

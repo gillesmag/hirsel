@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 import bootstrap_store
@@ -21,12 +23,27 @@ def digest(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
+def download(url, archive, attempts=3):
+    """Fetch url into archive, retrying a transient refusal: a 5xx, an expired CDN redirect (618) or a URL error."""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as source, archive.open('wb') as output:
+                shutil.copyfileobj(source, output)
+            return
+        except urllib.error.HTTPError as error:
+            if attempt == attempts or error.code < 500:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        time.sleep(2 * attempt)
+
+
 def install(root, pin):
     def fetch(tree):
         tree.mkdir()
         archive = tree.parent / 'cargo-deny.tar.gz'
-        with urllib.request.urlopen(pin['url'], timeout=60) as source, archive.open('wb') as output:
-            shutil.copyfileobj(source, output)
+        download(pin['url'], archive)
         if digest(archive) != pin['archive_sha256']:
             raise SystemExit('cargo-deny release archive checksum mismatch')
         with tarfile.open(archive, 'r:gz') as bundle:
