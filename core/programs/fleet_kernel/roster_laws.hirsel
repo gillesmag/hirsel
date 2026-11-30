@@ -5,11 +5,30 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
     let a = roster.listen_addr(std.net.localhost(9101))
     let pin = roster.spki([1u8; 32])
-    let permitted = result.unwrap(roster.enroll(mut r, 1, pin, a))
-    if let Ok(_) = roster.enroll(mut r, 2, pin, a) {
+    let permitted = result.unwrap(roster.enroll(mut r, 1, pin, a, Some(1000000000), Some(
+        2000000000)))
+    if let Ok(_) = roster.enroll(mut r, 2, pin, a, None, None) {
         fail("one pin enrolled under two node identities")
     }
+    let joined = result.unwrap(roster.join(mut r, 1, 5, pin))
+    let draining = result.unwrap(roster.drain(mut r, 1, true))
     let revoked = result.unwrap(roster.revoke(mut r, 1))
+    let codec: std.codec.Codec[roster.Member] = std.codec.of()
+    for row in[permitted, joined, draining, revoked] {
+        let mut wire: Bytes = list.new()
+        result.unwrap(std.codec.encode(codec, row, mut wire))
+        let decoded = result.unwrap(std.codec.decode(codec, wire))
+        if decoded.compute_egress_bps != Some(1000000000) || decoded.compute_ingress_bps != Some(
+            2000000000) {
+            fail("membership edit or wire round trip changed the enrolled rates")
+        }
+        // Omit the two new Option[u64] fields from the end of the row.
+        let short = list.len(wire) - 24
+        list.truncate(mut wire, short)
+        if let Ok(_) = std.codec.decode(codec, wire) {
+            fail("old enrollment row was accepted")
+        }
+    }
     let mut replay = roster.empty()
     result.unwrap(roster.apply(mut replay, revoked))
     result.unwrap(roster.apply(mut replay, permitted))
@@ -24,7 +43,7 @@ fn check_health_boundaries(addr: roster.Listen) {
     let mut members = roster.empty()
     for node in 1u64 .. 4 {
         let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
-        let _ = result.unwrap(roster.enroll(mut members, node, pin, addr))
+        let _ = result.unwrap(roster.enroll(mut members, node, pin, addr, None, None))
         let _ = result.unwrap(roster.join(mut members, node, 1, pin))
     }
     let controller = health.LocalHost(node: 1, incarnation: 1, controller: 1)

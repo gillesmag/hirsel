@@ -50,11 +50,14 @@ fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits
     let table = result.unwrap(live.control_declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
-        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0))))
+        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
-        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1))))
+        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
-        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2))))
+        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let mut root = test_host(clock, random, 0, 5, take k0, take s0, result.unwrap(host_links.load(
         db, cell)))
     let own = result.unwrap(host_links.bootstrap(root.hub))

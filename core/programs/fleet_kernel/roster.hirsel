@@ -57,7 +57,9 @@ pub type Member: codec + key + send {
     pin: Pin,
     listen: Listen,
     revision: u64,
-    status: Status
+    status: Status,
+    compute_egress_bps: Option[u64],
+    compute_ingress_bps: Option[u64],
 }
 
 pub type Roster: codec + send {
@@ -113,11 +115,13 @@ pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
 }
 
 /// Operator enrollment binds the pinned key to its node before any network join.
-pub fn enroll(mut r: Roster, node: u64, pin: Pin, listen: Listen) -> Result[Member, RosterError] {
+pub fn enroll(mut r: Roster, node: u64, pin: Pin, listen: Listen, compute_egress_bps: Option[u64],
+    compute_ingress_bps: Option[u64]) -> Result[Member, RosterError] {
     if let Some(_) = r.slots[advisory.roster_slot(node)] {
         return Error(Full)
     }
-    let m = Member(node, incarnation: 0, pin, listen, revision: 1, status: Invited)
+    let m = Member(node, incarnation: 0, pin, listen, revision: 1, status: Invited,
+        compute_egress_bps, compute_ingress_bps)
     apply(mut r, m)?
     Ok(m)
 }

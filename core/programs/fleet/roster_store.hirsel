@@ -1,5 +1,6 @@
 pub type Change: send = Invite(node: u64, pin: fleet_kernel.roster.Pin,
-    listen: fleet_kernel.roster.Listen) | Admit(JoinRequest) | SetDrain(u64, bool) | Revoke(u64)
+    listen: fleet_kernel.roster.Listen, compute_egress_bps: Option[u64],
+    compute_ingress_bps: Option[u64]) | Admit(JoinRequest) | SetDrain(u64, bool) | Revoke(u64)
 
 /// The peer pin in this request comes from QUIC CertificateVerify. Its constructor
 /// is private so a decoded application frame cannot supply the pin to Admit.
@@ -27,8 +28,9 @@ pub fn load(db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) -> Resul
 fn edit(mut r: fleet_kernel.roster.Roster, change: Change) -> Result[fleet_kernel.roster.Member,
     fleet_kernel.roster.RosterError] {
     match change {
-        Invite(node: node, pin: pin, listen: at) => fleet_kernel.roster.enroll(mut r, node, pin,
-            at),
+        Invite(node: node, pin: pin, listen: at, compute_egress_bps: egress,
+            compute_ingress_bps: ingress) => fleet_kernel.roster.enroll(mut r, node, pin, at,
+            egress, ingress),
         Admit(req) => fleet_kernel.roster.join(mut r, req.node, req.incarnation, req.pin),
         SetDrain(node, value) => fleet_kernel.roster.drain(mut r, node, value),
         Revoke(node) => fleet_kernel.roster.revoke(mut r, node),

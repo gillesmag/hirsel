@@ -373,7 +373,9 @@ revocations. Fleet's `host_links` module persists those changes in the control P
 `fleet.roster` cell. An invitation assigns a NodeId, an IPv4 or IPv6
 listen address and a SHA-256 SPKI pin. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
-over mutually pinned QUIC with ALPN `hirsel-fleet-2`. The controller compares the NodeId
+over mutually pinned QUIC with ALPN `hirsel-fleet-3`. The roster row includes the optional
+Compute ingress and egress rates from enrollment (COMP-10); earlier row formats are not
+accepted. The controller compares the NodeId
 in the request with the enrollment for the authenticated connection pin. It acknowledges
 the join after the Store durability barrier. Retrying the same incarnation returns the same
 row. A lower incarnation is stale and a revocation is terminal.

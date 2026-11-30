@@ -290,11 +290,14 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let cell = result.unwrap(host_links.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 0, pin: result.unwrap(
-        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0))))
+        host_links.identity_pin(k0)), listen: fleet_kernel.roster.listen_addr(a0),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 1, pin: result.unwrap(
-        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1))))
+        host_links.identity_pin(k1)), listen: fleet_kernel.roster.listen_addr(a1),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: 2, pin: result.unwrap(
-        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2))))
+        host_links.identity_pin(k2)), listen: fleet_kernel.roster.listen_addr(a2),
+        compute_egress_bps: None, compute_ingress_bps: None)))
     let initial_root = result.unwrap(host_links.load(db, cell))
     let policy = fleet_transport_settings(clock, random, k0, initial_root)
     let root_links = result.unwrap(host_links.open_links(clock, random, 0, 5, 0, take k0,
