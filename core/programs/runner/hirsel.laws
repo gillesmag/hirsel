@@ -40,7 +40,7 @@ runner@1/runner/event_feed_admission src=bed18116acc8d9cb sig=94356a5114b819cc r
 runner@1/runner/event_full_handoff src=2e83a5391d21bcb2 sig=f0c128a0122649ff run=dbf6722727633166 bug=- oracle=- rows=pending
 runner@1/runner/event_group_contract src=01db3450b34e270e sig=ba45bdfdd66ab046 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
 runner@1/runner/event_index_capacity src=17ea23b87cfcdc85 sig=8cefe975aae59e8a run=b1818af2b24835d3 bug=- oracle=- rows=pending
-runner@1/runner/event_managed_sse src=21c7f449f8b3d36e sig=5aa6989004ca9404 run=4c3ef853c7dc0c9d bug=- oracle=- rows=pending
+runner@1/runner/event_managed_sse src=180c6c291dfb75b8 sig=be99fdbd98797ba5 run=4c3ef853c7dc0c9d bug=181976f8a63d61b3 oracle=9db57f527cf69ec7 rows=pending
 runner@1/runner/event_nested_rows src=68ac1c3b5245dc49 sig=48c7c651806f9498 run=b1818af2b24835d3 bug=- oracle=- rows=pending
 runner@1/runner/event_poison_before_ack src=35d44325ca97d466 sig=3962a2e1494b3ccf run=ea720f3846592392 bug=- oracle=- rows=pending
 runner@1/runner/event_publication_socket src=66fb4fd0cf802d97 sig=3962a2e1494b3ccf run=ea720f3846592392 bug=- oracle=- rows=pending

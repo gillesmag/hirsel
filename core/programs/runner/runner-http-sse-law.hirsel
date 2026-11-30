@@ -1100,9 +1100,11 @@ fn sse_event_batch(mut client: std.http_client.Connection) -> Bytes waits {
     take line
 }
 
+/// bug: A measured writer can run out of bytes while emitting group punctuation or event ordinals.
+/// oracle: HTTP B-9 requires whole complete and delta groups and preserves equal occurrences
+/// in order. The delta crosses from one-digit ordinals to two digits, and reconnect starts fresh.
 @test
 fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    // DESIGN E6 and REPORT-1's E2 transcript: unit R and two equal u8 payloads.
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 67108864u64,
         store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
@@ -1144,16 +1146,19 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     sse_law_update(mut db, tables, false)
     let snap = store.snapshot(db)
     let version = store.version(snap)
-    let first_event = arc.new(Emission(prior: None, feed_id: 0u32, topic: list.new(),
-        payload: b"A"))
-    let tail = arc.new(Emission(prior: Some(take first_event), feed_id: 0u32, topic: list.new(),
-        payload: b"A"))
+    let mut emissions: Option[Arc[Emission]] = None
+    for _ in 0u64 .. 11u64 {
+        let prior = replace(mut emissions, None)
+        emissions = Some(arc.new(Emission(prior: take prior, feed_id: 0u32, topic: list.new(),
+            payload: b"A")))
+    }
+    let tail = option.unwrap(take emissions)
     result.unwrap(send_boundary(pub_in, box.new(EventBoundary(image: take snap, tail: take tail,
         answers: list.new()))))
     let delta =
-        "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"delta\",\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65}]}],\"outcomes\":[]}\n\n"
+        "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"delta\",\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65},{\"order\":2,\"payload\":65},{\"order\":3,\"payload\":65},{\"order\":4,\"payload\":65},{\"order\":5,\"payload\":65},{\"order\":6,\"payload\":65},{\"order\":7,\"payload\":65},{\"order\":8,\"payload\":65},{\"order\":9,\"payload\":65},{\"order\":10,\"payload\":65}]}],\"outcomes\":[]}\n\n"
     if sse_event_batch(mut first) != sse_law_vector(delta, version) {
-        fail("E6 one managed batch with both occurrences")
+        fail("E6 one managed batch with all eleven occurrences")
     }
     std.http_client.close(take first)
     let mut resumed = sse_law_dial(n, c, address, "/occurrences", true)

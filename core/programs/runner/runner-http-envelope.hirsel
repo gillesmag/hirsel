@@ -5,15 +5,25 @@ type HttpBatchPlan: send {
     event: Option[Arc[std.json.JsonPlan]],
 }
 
-type HttpBatchHeader {
-    version: Inline[u8, 64],
-    first: u64,
+fn http_decimal(n: u64) -> (Inline[u8, 64], u64) {
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let first = int.radix_digits(n, 10u32, mut digits)
+    (digits, first)
 }
 
-fn http_batch_header(version: u64) -> HttpBatchHeader {
-    let mut digits: Inline[u8, 64] =[0; 64]
-    let first = int.radix_digits(version, 10u32, mut digits)
-    HttpBatchHeader(version: digits, first: first)
+fn http_write_decimal(n: u64, mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) -> bool waits {
+    let (digits, first) = http_decimal(n)
+    list.clear(mut out)
+    for index in first .. 64u64 {
+        if list.len(out) == list.capacity(out) {
+            if !flush(out) {
+                return false
+            }
+            list.clear(mut out)
+        }
+        list.push(mut out, digits[index])
+    }
+    flush(out)
 }
 
 type HttpGroupRow {
@@ -207,7 +217,7 @@ fn http_group_write(plan: HttpBatchPlan, g: OwedGroup, mut out: Bytes, flush: sc
         let row = result.unwrap(http_envelope_row(g.payload, mut at))
         let slot_plan = view plan.slots[row.slot]
         let table_name = option.unwrap(map.get(plan.tables, row.table))
-        if i != 0u64 && !flush(b",") {
+        if i != 0u64 && !flush(string.as_bytes(",")) {
             return false
         }
         if !flush(string.as_bytes(HTTP_ROW_START)) || !flush(string.as_bytes(slot_plan.name)) ||
@@ -218,14 +228,14 @@ fn http_group_write(plan: HttpBatchPlan, g: OwedGroup, mut out: Bytes, flush: sc
         }
         if let Some(value_span) = row.value {
             if !flush(string.as_bytes(HTTP_ROW_PRESENT)) || !http_value_write(slot_plan.value,
-                g.payload, value_span, mut out, flush) || !flush(b"}") {
+                g.payload, value_span, mut out, flush) || !flush(string.as_bytes("}")) {
                 return false
             }
         } else if !flush(string.as_bytes(HTTP_ROW_REMOVED)) {
             return false
         }
     }
-    if !flush(b"]") {
+    if !flush(string.as_bytes("]")) {
         return false
     }
     if !g.complete {
@@ -235,7 +245,7 @@ fn http_group_write(plan: HttpBatchPlan, g: OwedGroup, mut out: Bytes, flush: sc
             }
         }
     }
-    flush(b"}")
+    flush(string.as_bytes("}"))
 }
 
 fn http_event_write(payload: Bytes, plan: std.json.JsonPlan, events_at: u64, mut out: Bytes,
@@ -248,15 +258,14 @@ fn http_event_write(payload: Bytes, plan: std.json.JsonPlan, events_at: u64, mut
     for i in 0u64 .. count {
         let order = result.unwrap(std.codec.take_u32(payload, mut at))
         let span = result.unwrap(http_counted_span(payload, mut at))
-        let mut ordinal = string.new()
-        string.push_u64(mut ordinal, int.widen(order))
-        if (i != 0u64 && !flush(b",")) || !flush(string.as_bytes(HTTP_EVENT_ORDER)) || !flush(
-            string.as_bytes(ordinal)) || !flush(string.as_bytes(HTTP_EVENT_PAYLOAD)) ||
-            !http_value_write(plan, payload, span, mut out, flush) || !flush(b"}") {
+        if (i != 0u64 && !flush(string.as_bytes(","))) || !flush(string.as_bytes(
+            HTTP_EVENT_ORDER)) || !http_write_decimal(int.widen(order), mut out, flush) || !flush(
+            string.as_bytes(HTTP_EVENT_PAYLOAD)) || !http_value_write(plan, payload, span, mut out,
+            flush) || !flush(string.as_bytes("}")) {
             return false
         }
     }
-    flush(b"]")
+    flush(string.as_bytes("]"))
 }
 
 fn http_value_write(plan: std.json.JsonPlan, payload: Bytes, span: std.http1.Span, mut out: Bytes,
@@ -278,8 +287,8 @@ fn http_batch_plan(operation: HttpQueryPlan, tables: Arc[Map[u32, String]]) -> H
 
 fn http_batch_size(plan: HttpBatchPlan, groups: List[OwedGroup], version: u64) -> Result[u64,
     std.json.TypedWriteError] {
-    let header = http_batch_header(version)
-    let mut length = string.byte_len(HTTP_BATCH_START) + 64u64 - header.first + string.byte_len(
+    let (_, first) = http_decimal(version)
+    let mut length = string.byte_len(HTTP_BATCH_START) + 64u64 - first + string.byte_len(
         HTTP_BATCH_GROUPS) + string.byte_len(HTTP_BATCH_END)
     for i in 0u64 .. list.len(groups) {
         if i != 0u64 {
@@ -292,25 +301,13 @@ fn http_batch_size(plan: HttpBatchPlan, groups: List[OwedGroup], version: u64) -
 
 fn http_batch_write(plan: HttpBatchPlan, groups: List[OwedGroup], version: u64, mut out: Bytes,
     flush: scoped fn(Bytes) -> bool waits) -> bool waits {
-    let header = http_batch_header(version)
-    if !flush(string.as_bytes(HTTP_BATCH_START)) {
-        return false
-    }
-    list.clear(mut out)
-    for index in header.first .. 64u64 {
-        if list.len(out) == list.capacity(out) {
-            if !flush(out) {
-                return false
-            }
-            list.clear(mut out)
-        }
-        list.push(mut out, header.version[index])
-    }
-    if !flush(out) || !flush(string.as_bytes(HTTP_BATCH_GROUPS)) {
+    if !flush(string.as_bytes(HTTP_BATCH_START)) || !http_write_decimal(version, mut out, flush) ||
+        !flush(string.as_bytes(HTTP_BATCH_GROUPS)) {
         return false
     }
     for i in 0u64 .. list.len(groups) {
-        if (i != 0u64 && !flush(b",")) || !http_group_write(plan, groups[i], mut out, flush) {
+        if (i != 0u64 && !flush(string.as_bytes(","))) || !http_group_write(plan, groups[i],
+            mut out, flush) {
             return false
         }
     }
@@ -344,7 +341,7 @@ fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], versi
     let body: std.http.BodyWriter = fn(mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
         bool waits {
         flush(string.as_bytes(prefix)) && http_batch_write(plan, groups, version, mut out, flush) &&
-            flush(b"\n\n")
+            flush(string.as_bytes("\n\n"))
     }
     Ok(HttpEventBody(length: length, retained: 0u64, body: take body))
 }
@@ -399,7 +396,7 @@ fn http_sse_control(owner: HttpOwner, format: Arc[std.json.JsonPlan], take frame
                 bool waits) -> bool waits {
                 let value = std.http1.Span(start: 0u64, end: list.len(payload))
                 flush(string.as_bytes(prefix)) && http_value_write(shape, payload, value, mut out,
-                    flush) && flush(b"}\n\n")
+                    flush) && flush(string.as_bytes("}\n\n"))
             }
             Ok(std.stream.MeasuredEvent(length: length, body: take body, gate: http_stream_gate(
                 owner, at, retry_s)))
