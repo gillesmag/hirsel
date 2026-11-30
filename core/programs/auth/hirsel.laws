@@ -11,4 +11,4 @@ auth@1/laws/scoped_credential_binding src=2bf0fd79ac5ce225 sig=37e7e0ac930ebec4 
 auth@1/laws/scoped_invalidation src=f5df15cdd4f4071d sig=e2ac22b4d0891927 run=2f2681ca48ebe043 bug=- oracle=- rows=pending
 auth@1/laws/scoped_token_limits src=8fe705c9828ed7dd sig=b7c2757c9dea3ffd run=2c429cb51b7fff22 bug=- oracle=- rows=pending
 auth@1/laws/session_lifecycle src=a4bac12043935941 sig=3eb209afab7b407e run=7338608ae6c89dee bug=- oracle=- rows=pending
-auth@1/laws/transact_authority src=a21134aa275152af sig=bfb5f444d3b4047f run=2f2681ca48ebe043 bug=- oracle=- rows=pending
+auth@1/laws/transact_authority src=a21134aa275152af sig=b8f9be8a46132ef2 run=2f2681ca48ebe043 bug=- oracle=- rows=pending

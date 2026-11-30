@@ -1,0 +1,204 @@
+fn generation_law_old_write(mut tx: store.Tx, h: TriggerLawTables, author: Caller, take v: u64) ->
+    Result[u64, u32] {
+    result.unwrap(store.put(mut tx, h.effects, 7u64, v))
+    Ok(1u64)
+}
+
+fn generation_law_new_write(mut tx: store.Tx, h: TriggerLawTables, author: Caller, take v: u64) ->
+    Result[u64, u32] {
+    result.unwrap(store.put(mut tx, h.effects, 7u64, v))
+    Ok(2u64)
+}
+
+fn generation_law_old(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
+    RegisterError] {
+    use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
+        clone(h.triggers)
+    })
+    transact_recovered(mut reg, code.describe(generation_law_old_write), 131072u64, DEFAULT_STEPS)
+}
+
+fn generation_law_new(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
+    RegisterError] {
+    use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
+        clone(h.triggers)
+    })
+    transact_recovered(mut reg, code.describe(generation_law_new_write), 131072u64, DEFAULT_STEPS)
+}
+
+fn generation_law_key(identity: View[Bytes]) -> Bytes {
+    let reply: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+    entry_key(identity, result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64())),
+        result.unwrap(std.codec.schema_fingerprint(reply)), Some(Recovered))
+}
+
+// One call on its own stream, answered through the head's publisher.
+fn generation_law_call(to: Sender[HeadInput], birth: u64, stream: u64, take key: Bytes,
+    value: u64) -> Outcome waits {
+    let (reply_to, reply_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
+    let mut argument: Bytes = list.new()
+    std.codec.put_u64(value, mut argument)
+    let author = store.Caller(issuer: 1u8, subject: list.new())
+    result.unwrap(channel.send(to, RunRequest(head_request(take author, store.StreamId(t: birth,
+        n: stream), 0u64, take key, take argument, take reply_to))))
+    let KeyedDone(outcome: take outcome, ..) = option.unwrap(head_outcome(result.unwrap(
+        channel.receive(reply_from))))
+    take outcome
+}
+
+fn generation_law_returned(outcome: Outcome) -> Option[u64] {
+    let reply: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+    if let Returned(raw) = outcome {
+        if let Ok(Ok(value)) = std.codec.decode(reply, raw) {
+            return Some(value)
+        }
+    }
+    None
+}
+
+fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext,
+    TriggerLawTables]]], head_to: Sender[HeadInput], store_id: (u64, u64), activation: u64,
+    take predecessor: Bytes, revision: u8) -> (Result[u64, GenerationRefusal], Bytes) waits {
+    let n_place = 1048576u64
+    let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
+        digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())
+    let (take next, take description, take record) = result.unwrap(stage_resident(code.describe(
+        generation_law_new), c, code.describe(trigger_law_schema), n_place, take image))
+    let binding: Bytes = clone(record.binding)
+    let stamp = result.unwrap(generation_stamp(next, n_place, trigger_scan_law_bytes(32u64,
+        revision)))
+    let (answer, verdict): (Sender[Result[u64, GenerationRefusal]], Receiver[Result[u64,
+        GenerationRefusal]]) = channel.new(1u64)
+    result.unwrap(channel.send(to, box.new(StagedGeneration(head: take next, expected: store_id,
+        activation: activation, predecessor: take predecessor, fates: fate.Fates(all: Some(Release),
+        entries: list.new()), description: take description, record: take record, stamp: take stamp,
+        deadline: host.mono_ns(c) + 5000000000u64, answer: take answer))))
+    result.unwrap(channel.send(head_to, StageGeneration))
+    (result.unwrap(channel.receive(verdict)), take binding)
+}
+
+// The resident head dispatches to a staged generation only after the Store
+// acknowledged its activation, and a refused candidate leaves the current one
+// answering on the same writer.
+@test
+fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let (take old, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), true,
+        code.describe(generation_law_old), None, code.describe(trigger_law_schema), n_place, tasks))
+    let (_, take old_record) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let installed = result.unwrap(activation_version(db))
+    let store_id = store.identity_words(db)
+    result.unwrap(store.close(take db))
+    let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (stage_to, staged_from): (Sender[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+        Receiver[Box[StagedGeneration[TriggerContext, TriggerLawTables]]]) = channel.new(1u64)
+    let initial_window: Option[DrainWindow] = None
+    let drain = latest.new(arc.new(initial_window))
+    let job: ManagedHead[TriggerContext, TriggerLawTables, ()] = ManagedHead(backing: disk_backing(
+        dir), options: clone(options), follower_plan: None, selection: Current(installed),
+        tasks: tasks, clock: c, random: r, placing: placing_at(code.describe(generation_law_old),
+        n_place), on_migrate: None, schema: code.describe(trigger_law_schema), n_place: n_place,
+        n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
+        drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
+        triggering: None, granting: None, idle: None, expected_store: None, generations: Some(
+        take staged_from))
+    let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
+    let allowance = writer + job.n_place + job.n_publisher
+    let server = task.spawn(tasks, bytes allowance, take job, head_ended)
+    if let Ok(Recovered) = channel.receive(events) {} else {
+        fail("resident head did not recover")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    if let Ok(Activated(_, _, _, _)) = channel.receive(events) {} else {
+        fail("resident head did not activate")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    match next_life_event(events) {
+        Ok(Published(_)) => (),
+        Ok(HeadEnded(Error(Open(Place(_))))) => fail("DBG place"),
+        Ok(HeadEnded(Error(Open(Store(Full(_)))))) => fail("DBG store full"),
+        Ok(HeadEnded(Error(Open(Store(Missing(_)))))) => fail("DBG store missing"),
+        Ok(HeadEnded(Error(Open(Store(Stale(_)))))) => fail("DBG store stale"),
+        Ok(HeadEnded(Error(Open(Store(Io(_)))))) => fail("DBG store io"),
+        Ok(HeadEnded(Error(Open(Store(_))))) => fail("DBG store"),
+        Ok(HeadEnded(Error(Open(_)))) => fail("DBG open other"),
+        Ok(HeadEnded(Error(_))) => fail("DBG start error"),
+        Ok(HeadEnded(Ok(_))) => fail("DBG ended ok"),
+        _ => fail("resident head did not publish"),
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let birth = host.wall_ms(c)
+    let old_key = generation_law_key(code.identity(code.describe(generation_law_old_write)))
+    let new_key = generation_law_key(code.identity(code.describe(generation_law_new_write)))
+    if generation_law_returned(generation_law_call(head_to, birth, 1u64, clone(old_key), 11u64)) !=
+        Some(1u64) {
+        fail("the current generation did not answer its own entry")
+    }
+    if !none(generation_law_returned(generation_law_call(head_to, birth, 2u64, clone(new_key),
+        12u64))) {
+        fail("a generation that is not staged answered")
+    }
+    let (stale, new_binding) = generation_law_stage(c, stage_to, head_to, store_id, installed,
+        trigger_scan_law_bytes(32u64, 9u8), 23u8)
+    if let Error(GenerationRefused(PredecessorChanged(found))) = stale {
+        if found != old_record.binding {
+            fail("stale predecessor refusal lost the resident binding")
+        }
+    } else {
+        fail("the head did not refuse a candidate staged on another predecessor")
+    }
+    if !none(generation_law_returned(generation_law_call(head_to, birth, 3u64, clone(new_key),
+        13u64))) {
+        fail("a refused candidate answered")
+    }
+    if generation_law_returned(generation_law_call(head_to, birth, 4u64, clone(old_key), 14u64)) !=
+        Some(1u64) {
+        fail("a refused candidate stopped the current generation")
+    }
+    let (switched, _) = generation_law_stage(c, stage_to, head_to, store_id, installed, clone(
+        old_record.binding), 23u8)
+    let Ok(activated) = switched else {
+        fail("the head refused the staged generation")
+    }
+    if generation_law_returned(generation_law_call(head_to, birth, 5u64, clone(new_key), 15u64)) !=
+        Some(2u64) {
+        fail("the head did not dispatch to the activated generation")
+    }
+    if !none(generation_law_returned(generation_law_call(head_to, birth, 6u64, clone(old_key),
+        16u64))) {
+        fail("the replaced generation still answers")
+    }
+    result.unwrap(channel.send(head_to, HeadClose))
+    loop {
+        match next_life_event(events) {
+            Ok(Settled) => break,
+            Ok(WritesPaused) => continue,
+            Ok(WritesResumed) => continue,
+            _ => fail("resident head did not settle"),
+        }
+    }
+    result.unwrap(channel.send(finish_to, ()))
+    result.unwrap(channel.send(head_to, HeadFinish))
+    if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
+        fail("resident head did not close")
+    }
+    result.unwrap(task.join(take server))
+    let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
+    let handles = result.unwrap(open_place_schema(mut reopened, code.describe(trigger_law_schema)))
+    let current = result.unwrap(activation_version(reopened))
+    let persisted = option.unwrap(result.unwrap(release_record(reopened, current)))
+    let effect = result.unwrap(store.get(result.unwrap(store.reader(reopened, 0u64)),
+        store.snapshot(reopened), handles.effects, 7u64))
+    result.unwrap(store.close(take reopened))
+    if current != activated || current <= installed || persisted.binding != new_binding || effect !=
+        Some(15u64) {
+        fail("the reopened Store disagrees with the switched generation")
+    }
+    Ok(())
+}

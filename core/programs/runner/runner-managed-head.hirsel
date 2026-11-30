@@ -100,6 +100,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     granting: Option[GrantStart[G, H, S]],
     idle: Option[u64],
     expected_store: Option[(u64, u64)],
+    generations: Option[Generations[G, H]],
 }
 
 fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress: LifeEvent) ->
@@ -116,13 +117,15 @@ fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress
 fn head_ended[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H, S]) ->
     () waits {
     let to = channel.sender(job.to)
-    let ended: Result[Option[u64], StartError] = match open_managed_head(take job) {
+    let mut owned = take job
+    let generations = replace(mut owned.generations, None)
+    let ended: Result[Option[u64], StartError] = match open_managed_head(take owned) {
         Error(take problem) => Error(take problem),
         Ok(None) => Ok(None),
         Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
             drain: take drain, tasks: tasks, grants: take grants, temporary: take temporary))) => {
             let mut head = take hd
-            let exit = drive_started_head(mut head, take inbox, tasks, take drain)
+            let exit = drive_started_head(mut head, take inbox, tasks, take drain, take generations)
             let ended = finish_started_head(take head, take publishing, take exit)
             stop_grants(take grants)
             let _ = take temporary
@@ -266,7 +269,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
-        idle: idle, expected_store: expected_store) = take job
+        idle: idle, expected_store: expected_store, ..) = take job
     let persistent = persistent_backing(backing)
     let mut opening = take options
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
@@ -501,7 +504,7 @@ fn serve_started_head[G: send, H: shareable + inert + send](take head: Head[G, H
     take publisher_task: Task[()], take inbox: Receiver[HeadInput], tasks: Tasks,
     take drain: Option[HeadDrain]) -> Result[Option[u64], OpenError] waits {
     let mut hd = take head
-    let exit = drive_started_head(mut hd, take inbox, tasks, take drain)
+    let exit = drive_started_head(mut hd, take inbox, tasks, take drain, None)
     finish_started_head(take hd, take publisher_task, take exit)
 }
 
@@ -512,13 +515,14 @@ type HeadExit {
 }
 
 fn drive_started_head[G: send, H: shareable + inert + send](mut hd: Head[G, H],
-    take inbox: Receiver[HeadInput], tasks: Tasks, take drain: Option[HeadDrain]) ->
-    HeadExit waits {
+    take inbox: Receiver[HeadInput], tasks: Tasks, take drain: Option[HeadDrain],
+    take generations: Option[Generations[G, H]]) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
     let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let served = match take health_setup {
-        Ok(()) => serve_head(mut hd, take woken, take drain, mut tables, mut failed_cleanup),
+        Ok(()) => serve_generations(mut hd, take woken, take drain, mut tables, mut failed_cleanup,
+            take generations),
         Error(take problem) => Error(take problem),
     }
     if let Error(_) = served {

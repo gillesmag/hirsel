@@ -19,6 +19,14 @@ type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
 fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take inbox: Receiver[
     HeadInput], take drain: Option[HeadDrain], mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)]) -> Result[bool, store.Error] waits {
+    serve_generations(mut head, take inbox, take drain, mut tables, mut failed_cleanup, None)
+}
+
+fn serve_generations[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    take inbox: Receiver[HeadInput], take drain: Option[HeadDrain], mut tables: Option[
+    triggers.Tables], mut failed_cleanup: Option[(SessionId, CloseCause)], take generations: Option[
+    Generations[G, H]]) -> Result[bool, store.Error] waits {
+    let mut staged: Option[Box[StagedGeneration[G, H]]] = None
     let mut state = HeadLoop(closed: false, settled: false, live_sessions: 0u64, pause: None,
         held_write: false, resuming: false, idle: false, ended: false, reported: None,
         waiting: deque.new(), take_waiter: false, group_limit: store.manage_journal_groups(
@@ -29,7 +37,7 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
     }
     loop {
         let wait = head_until_wait(mut head, inbox, drain, mut tables, mut failed_cleanup,
-            mut state, mut input)?
+            mut state, mut input, generations, mut staged)?
         match wait {
             HeadDone(done) => return Ok(done),
             _ => match head_next(inbox, true) {
@@ -50,7 +58,8 @@ fn serve_head[G: send, H: shareable + inert + send](mut head: Head[G, H], take i
 fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], inbox: Receiver[
     HeadInput], drain: Option[HeadDrain], mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)], mut state: HeadLoop, mut input: Option[
-    HeadInput]) -> Result[HeadWait, store.Error] waits {
+    HeadInput], generations: Option[Generations[G, H]], mut staged: Option[Box[StagedGeneration[G,
+    H]]]) -> Result[HeadWait, store.Error] waits {
     loop {
         check_store_health(head.db)?
         report_attention(head.db, head.upkeep, drain, mut state.reported)
@@ -184,7 +193,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 let work = box.unbox(take boxed)
                 let host_result = channel.sender(work.result_to)
                 if let Some(control) = drain {
-                    if state.closed || !none(drain_window(latest.read(control.window))) {
+                    if state.closed || !none(staged) || !none(drain_window(latest.read(
+                        control.window))) {
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
                     } else if let Error(take why) = start_write_pause(mut state.pause, take work,
                         control) {
@@ -224,7 +234,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             Some(ExportCommand(take command)) => {
                 let ExportCommand(scratch: scratch, attempt: take attempt, retry: retry,
                     answer: take host_result) = box.unbox(take command)
-                let allowed: Result[(), store.DeployError] = if none(drain) || state.closed {
+                let allowed: Result[(), store.DeployError] = if none(drain) || state.closed ||
+                    !none(staged) {
                     Error(AttemptBusy)
                 } else if retry {
                     retry_export(mut state.pause, attempt)
@@ -304,6 +315,16 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 gate(mut head)?;
                 return Ok(HeadDone(false))
             },
+            Some(StageGeneration) => {
+                if let Some(from) = generations {
+                    if let Some(control) = drain {
+                        stage_generation(mut head, mut state, control, from, mut staged)
+                    } else if let Ok(take unserved) = channel.try_receive(from) {
+                        refuse_generation(take unserved, GenerationBusy)
+                    }
+                }
+                continue
+            },
             Some(SyncWake) => {
                 release_held(mut head, false)?;
                 continue
@@ -356,6 +377,10 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             continue
         }
         if let Some(control) = drain {
+            if !none(staged) {
+                switch_generation(mut head, mut state, control, mut staged)?
+                continue
+            }
             if pause_has_work(state.pause) {
                 if pause_progress(mut head, mut state.pause, control, state.held_write)? {
                     let _ = send_input(head.out, Halt)

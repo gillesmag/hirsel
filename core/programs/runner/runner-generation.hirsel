@@ -1,0 +1,150 @@
+// A resident head serves one generation and holds at most one staged
+// candidate. The candidate registered while the current generation served;
+// the head installs it at its own write fence and dispatches to it only after
+// the Store acknowledged the activation.
+pub type GenerationRefusal: send = GenerationBusy | GenerationExpired | GenerationUncertain
+    | GenerationRefused(OpenError)
+
+type StagedGeneration[G: send, H: shareable + inert + send]: send {
+    head: Registry[G, H],
+    expected: (u64, u64),
+    activation: u64,
+    predecessor: Bytes,
+    fates: fate.Fates,
+    description: Bytes,
+    record: ReleaseRecord,
+    stamp: Bytes,
+    deadline: u64,
+    answer: Sender[Result[u64, GenerationRefusal]],
+}
+
+type Generations[G: send, H: shareable + inert + send] = Receiver[Box[StagedGeneration[G, H]]]
+
+fn refuse_generation[G: send, H: shareable + inert + send](take boxed: Box[StagedGeneration[G, H]],
+    take why: GenerationRefusal) {
+    let StagedGeneration(answer: take answer, ..) = box.unbox(take boxed)
+    let _ = channel.try_send(answer, Error(take why))
+}
+
+// Takes the candidate a `StageGeneration` wake announced and fences new writes
+// until the candidate's deadline. A head that is closing, draining, paused for a
+// cutover or already holding a candidate refuses it.
+fn stage_generation[G: send, H: shareable + inert + send](mut head: Head[G, H], mut state: HeadLoop,
+    control: HeadDrain, from: Generations[G, H], mut staged: Option[Box[StagedGeneration[G, H]]]) ->
+    () waits {
+    let Ok(take boxed) = channel.try_receive(from) else {
+        return
+    }
+    if state.closed || !none(state.pause) || !none(staged) || !none(drain_window(latest.read(
+        control.window))) {
+        refuse_generation(take boxed, GenerationBusy)
+        return
+    }
+    let deadline = boxed.deadline
+    if host.mono_ns(control.clock) >= deadline {
+        refuse_generation(take boxed, GenerationExpired)
+        return
+    }
+    let timer = std.clock.alarm(control.tasks, control.clock, deadline, control.head_to,
+        PauseDeadline(deadline))
+    state.pause = Some(WritePause(deadline: deadline, attempt: list.new(),
+        deadline_task: take timer, work: None))
+    let _ = channel.send(control.events, WritesPaused)
+    state.held_write = list.len(head.waiting) != 0u64
+    for i in 0u64 .. list.len(head.waiting) {
+        head.waiting[i].held_by_pause = true
+    }
+    staged = Some(take boxed)
+}
+
+fn resume_generation_writes[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    mut state: HeadLoop, control: HeadDrain) -> () waits {
+    end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
+    refresh_waiting(mut head, true)
+    state.resuming = true
+}
+
+// Runs attempts of the new generation only: a run the old generation started
+// lost its row to the activation's fates, so its task is cancelled here.
+fn restamp_triggers[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    take stamp: Bytes) -> () waits {
+    let Some(take selected) = replace(mut head.trigger_drive, None) else {
+        return
+    }
+    let mut drive = take selected
+    let active = replace(mut drive.active, map.new())
+    for take (_, take watcher) in take active {
+        let _ = task.cancel_join(take watcher)
+    }
+    drive.deferred = map.new()
+    drive.retries = deque.new()
+    if let Some(ArmedTimer(at: _, task_handle: take armed)) = replace(mut drive.retry_alarm, None) {
+        let _ = task.cancel_join(take armed)
+    }
+    if let Some(ArmedTimer(at: _, task_handle: take armed)) = replace(mut drive.timer, None) {
+        let _ = task.cancel_join(take armed)
+    }
+    drive.revision = take stamp
+    head.trigger_drive = Some(take drive)
+}
+
+// The writer boundary of a generation switch. Outstanding syncs and parked
+// attempts finish on the current generation first. A refusal before the Store
+// commit leaves the current generation serving. An uncertain commit ends the
+// head, and the next open reads which activation is durable.
+fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
+    mut state: HeadLoop, control: HeadDrain, mut staged: Option[Box[StagedGeneration[G, H]]]) ->
+    Result[(), store.Error] waits {
+    let now = host.mono_ns(control.clock)
+    if none(state.pause) {
+        let ended = option.unwrap(replace(mut staged, None))
+        let why = if now >= ended.deadline {
+            GenerationExpired
+        } else {
+            GenerationBusy
+        }
+        refuse_generation(take ended, take why)
+        return Ok(())
+    }
+    if list.len(head.parked) != 0u64 || !store.cutover_settled(mut head.db)? {
+        host.sleep_until(control.clock, int.saturating_add(now, 1000000u64))
+        return Ok(())
+    }
+    if unreleased(head) {
+        gate(mut head)?
+    }
+    let StagedGeneration(head: take reg, expected: expected, activation: activation,
+        predecessor: take predecessor, fates: take fates, description: take description,
+        record: take record, stamp: take stamp, answer: take answer, ..) = box.unbox(option.unwrap(
+        replace(mut staged, None)))
+    let mut next = take reg
+    if let Error(cap) = prepare_event_writers(mut next) {
+        let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
+        resume_generation_writes(mut head, mut state, control)
+        return Ok(())
+    }
+    let installed = install_resident(mut head.db, next, head.h, expected, activation, predecessor,
+        fates, description, record)
+    match take installed {
+        Ok(version) => {
+            head.r = take next
+            restamp_triggers(mut head, take stamp)
+            resume_generation_writes(mut head, mut state, control)
+            let _ = channel.try_send(answer, Ok(version))
+            Ok(())
+        },
+        Error(InstallUncertain(take problem)) => {
+            let _ = channel.try_send(answer, Error(GenerationUncertain))
+            Error(take problem)
+        },
+        Error(Store(Poisoned(e))) => {
+            let _ = channel.try_send(answer, Error(GenerationUncertain))
+            Error(Poisoned(e))
+        },
+        Error(take why) => {
+            let _ = channel.try_send(answer, Error(GenerationRefused(take why)))
+            resume_generation_writes(mut head, mut state, control)
+            Ok(())
+        },
+    }
+}

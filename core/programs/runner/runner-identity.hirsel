@@ -351,7 +351,11 @@ fn trigger_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_plac
     if entry.size == 0u64 {
         return Ok(list.new())
     }
-    let revision = launch_bytes(entry)
+    generation_stamp(r, n_place, launch_bytes(entry))
+}
+
+fn generation_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_place: u64,
+    take revision: Bytes) -> Result[Bytes, store.Error] {
     let hooks = session_contracts(r)
     let identity = Describe(layout: describe_session_layout(hooks), digest: list.new(),
         target: string.new(), n_place: n_place, revision: take revision, exported: clone(
