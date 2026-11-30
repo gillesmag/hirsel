@@ -82,6 +82,7 @@ jobs:
           cargo fetch --locked
           HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
           export HIRSEL_CONFIG_EXPORTER
+          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, subprocess
           entries = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'matrix'], text=True))['include']
