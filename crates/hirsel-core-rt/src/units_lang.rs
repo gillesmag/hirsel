@@ -80,11 +80,16 @@ struct SendWait {
 }
 
 struct SchedulerHooks {
+    attach: fn(&LangUnit, &Arc<Readies>),
     pump: unsafe fn(&mut LangUnit),
     drop_root: unsafe fn(*mut LangUnit),
 }
 
 static SCHEDULER_HOOKS: SchedulerHooks = SchedulerHooks {
+    attach: |unit, readies| {
+        unit.ctx.port.set_waker(readies);
+        unit.ctx.port.arm();
+    },
     pump,
     drop_root: drop_root_unit,
 };
@@ -131,8 +136,7 @@ impl LangUnit {
     }
 
     pub(crate) fn attach(&self, readies: &Arc<Readies>) {
-        self.ctx.port.set_waker(readies);
-        self.ctx.port.arm();
+        (self.hooks.attach)(self, readies);
     }
 
     /// # Safety
