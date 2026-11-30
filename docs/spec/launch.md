@@ -1544,9 +1544,9 @@ uses the same `Dir` path. The store backup and restore helper's two `Dir` grants
 Nothing in the host changes its working directory. A missing host image ends the launcher
 with status 74.
 
-**The admission envelope.** FILE declares the published-release admission bounds as
-`recipe_bytes`, `closure_objects`, `object_bytes`, `decoded_bytes`, `members` and `edges`,
-as positive integer fields of a `host_v1.Admission` document. `closure_objects` also fixes the redundant
+**The admission envelope.** FILE declares the published-release admission bounds
+[`recipe_bytes`](../launch-settings.md#admission-recipe-bytes), [`closure_objects`](../launch-settings.md#admission-closure-objects), [`object_bytes`](../launch-settings.md#admission-object-bytes), [`decoded_bytes`](../launch-settings.md#admission-decoded-bytes), [`members`](../launch-settings.md#admission-members) and [`edges`](../launch-settings.md#admission-edges)
+as required fields of a `host_v1.Admission` document. `closure_objects` also fixes the redundant
 object-count reservation, while the decoder keeps its own hard nesting ceiling. The
 launcher refuses a missing, repeated or unknown key. Before it opens the operator socket
 it writes the effective envelope to `S/admission`, so an attested publisher reads the

@@ -509,7 +509,53 @@ pub const SCHEMA_DEPTH: Number = Number {
     omitted: "",
     effect: "The source lowerer refuses a traversal beyond this depth before constructing the witness.",
 };
+const ADDRESSABLE_MAX: u64 = usize::MAX as u64;
+const ADMISSION_REQUIRED: &str = "Required in the launcher's admission file. New admissions use the envelope. Admitted releases keep their assembly records.";
+pub const ADMISSION_RECIPE: Number = Number {
+    key: "admission.recipe_bytes",
+    unit: "bytes",
+    min: 1,
+    max: ADDRESSABLE_MAX,
+    default: None,
+    omitted: ADMISSION_REQUIRED,
+    effect: "Bounds the encoded release recipe of one admission.",
+};
+pub const ADMISSION_CLOSURE: Number = Number {
+    key: "admission.closure_objects",
+    unit: "objects",
+    effect: "Bounds the members of one release closure besides its root and fixes the outstanding object-count reservation.",
+    ..ADMISSION_RECIPE
+};
+pub const ADMISSION_OBJECT: Number = Number {
+    key: "admission.object_bytes",
+    max: u64::MAX,
+    effect: "Bounds the bytes of one uploaded closure bundle.",
+    ..ADMISSION_RECIPE
+};
+pub const ADMISSION_DECODED: Number = Number {
+    key: "admission.decoded_bytes",
+    effect: "Bounds the bytes the admission decoder allocates for one release.",
+    ..ADMISSION_RECIPE
+};
+pub const ADMISSION_MEMBERS: Number = Number {
+    key: "admission.members",
+    unit: "groups",
+    effect: "Bounds the groups of one release recipe.",
+    ..ADMISSION_RECIPE
+};
+pub const ADMISSION_EDGES: Number = Number {
+    key: "admission.edges",
+    unit: "references",
+    effect: "Bounds the decoded reference slots of one release.",
+    ..ADMISSION_RECIPE
+};
 pub const NUMERIC: &[Number] = &[
+    ADMISSION_RECIPE,
+    ADMISSION_CLOSURE,
+    ADMISSION_OBJECT,
+    ADMISSION_DECODED,
+    ADMISSION_MEMBERS,
+    ADMISSION_EDGES,
     SCHEMA_NODES,
     SCHEMA_DEPTH,
     BUILD_ROOT,
@@ -624,7 +670,7 @@ pub fn reference() -> String {
         }
         writeln!(out, "\n\n{}", setting.effect).unwrap();
     }
-    writeln!(out, "\n<a id=\"build-recording\"></a>\n\n## `{RECORDING}`\n\nAccepts a boolean and defaults to false. Binds when building an artifact. True requires a recording runtime and does not activate a tape.").unwrap();
+    writeln!(out, "\n<a id=\"build-recording\"></a>\n\n## `{RECORDING}`\n\nAccepts a boolean and defaults to false. Binds when building an executable from source or from a recipe. True requires a recording runtime and does not activate a tape. Emitting a recipe or static library refuses true.").unwrap();
     writeln!(out, "\n<a id=\"host-lifecycle\"></a>\n\n## `{LIFECYCLE}`\n\nAccepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.").unwrap();
     out
 }

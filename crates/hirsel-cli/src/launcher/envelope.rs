@@ -15,24 +15,23 @@ use hirsel_config_schema::host_v1::Host;
 fn parse_envelope(text: &str) -> Result<(AdmissionLimits, Option<Host>), String> {
     use hirsel_config_schema::{Config, host_v1::Admission};
     let v = Admission::read(text.as_bytes(), Default::default()).map_err(|e| e.to_string())?;
-    let positive = |value: u64, field: &str| {
-        usize::try_from(value)
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| format!("{field} must be a positive addressable size"))
+    use hirsel_config_schema::launch::{
+        ADMISSION_CLOSURE, ADMISSION_DECODED, ADMISSION_EDGES, ADMISSION_MEMBERS, ADMISSION_OBJECT,
+        ADMISSION_RECIPE, Number,
     };
-    let closure_objects = positive(v.closure_objects, "closure_objects")?;
-    if v.object_bytes == 0 {
-        return Err("object_bytes must be positive".into());
-    }
+    let size = |setting: Number, value: u64| {
+        let n = setting.check(value)?;
+        usize::try_from(n).map_err(|_| format!("{}: {n} is not addressable", setting.key))
+    };
+    let closure_objects = size(ADMISSION_CLOSURE, v.closure_objects)?;
     Ok((
         AdmissionLimits {
-            recipe_bytes: positive(v.recipe_bytes, "recipe_bytes")?,
+            recipe_bytes: size(ADMISSION_RECIPE, v.recipe_bytes)?,
             closure_objects,
-            object_bytes: v.object_bytes,
-            decoded_bytes: positive(v.decoded_bytes, "decoded_bytes")?,
-            members: positive(v.members, "members")?,
-            edges: positive(v.edges, "edges")?,
+            object_bytes: ADMISSION_OBJECT.check(v.object_bytes)?,
+            decoded_bytes: size(ADMISSION_DECODED, v.decoded_bytes)?,
+            members: size(ADMISSION_MEMBERS, v.members)?,
+            edges: size(ADMISSION_EDGES, v.edges)?,
             nesting: DECODER_NESTING,
             outstanding: closure_objects,
             timeout: None,

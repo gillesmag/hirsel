@@ -331,10 +331,10 @@ profiling (`inspect`, `prof`, `primer`; [Profiling](spec/profiling.md)), residen
 `manifest show`; [Launch](spec/launch.md), [CLI](spec/cli.md)).
 
 Use `hirsel host --state DIR --admission FILE --set host.max_places=N --set host.lifecycle=MODE`
-on Linux. `host.max_places` is a required positive count of live groups with no
-default. Linux requires an explicit lifecycle: `managed` requires a delegated
-cgroup v2 subtree, and `leader` tracks direct children using pidfds. On macOS the mode
-defaults to `leader` and startup refuses `managed`. `host.idle_ms` defaults to 30000.
+on Linux. [`host.max_places`](launch-settings.md#host-max-places) and
+[`host.lifecycle`](launch-settings.md#host-lifecycle) are required: `managed` requires a delegated
+cgroup v2 subtree, and `leader` tracks direct children using pidfds. Startup accepts
+[`host.idle_ms`](launch-settings.md#host-idle-ms).
 The launcher starts the `platform_main` image embedded in the released executable.
 [Host startup](spec/launch.md#starting-the-host) describes direct launcher use.
 

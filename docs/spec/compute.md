@@ -639,13 +639,7 @@ lists the safety obligations and placement oracles.
 | `worker_exchange_limit` | 3 exchanges per invocation | COMP-4 |
 | `placement_timeout` | Placement profile input | COMP-4 |
 | `worker_exchange_timeout` | Placement profile input | COMP-4 |
-| `control_slack` (`host.compute.transport.control_slack_ms`) | 50 ms | COMP-10 |
 | `compute_egress_bps`, `compute_ingress_bps` | Enrollment record input with no default; without both, the host opens no Compute link | COMP-10 |
-| `host.compute.transport.send_bytes` | 1 MiB per link | COMP-10 |
-| `host.compute.transport.streams` | 256 concurrent exchanges per link | COMP-10 |
-| `host.compute.transport.frame_bytes` | 64 KiB | COMP-10 |
-| `host.compute.transport.stream_window`, `host.compute.transport.link_window` | 256 KiB per stream, 1 MiB per link | COMP-10 |
 
-The Compute link binds the remaining QUIC profile values (idle time, gap limit, congestion
-controller) under `host.compute.transport` with the names and defaults of the Fleet
-transport profile. The burst cap, the two clocks and the wire format are not settings.
+The Compute link binds its host settings at link opening (COMP-10):
+[`host.compute.transport.control_slack_ms`](../operator-settings.md#host-compute-transport-control-slack-ms), [`host.compute.transport.send_bytes`](../operator-settings.md#host-compute-transport-send-bytes), [`host.compute.transport.streams`](../operator-settings.md#host-compute-transport-streams), [`host.compute.transport.frame_bytes`](../operator-settings.md#host-compute-transport-frame-bytes), [`host.compute.transport.stream_window`](../operator-settings.md#host-compute-transport-stream-window), [`host.compute.transport.link_window`](../operator-settings.md#host-compute-transport-link-window), [`host.compute.transport.max_idle_ms`](../operator-settings.md#host-compute-transport-max-idle-ms), [`host.compute.transport.max_gaps`](../operator-settings.md#host-compute-transport-max-gaps) and [`host.compute.transport.congestion_controller`](../operator-settings.md#host-compute-transport-congestion-controller). The burst cap, the two clocks and the wire format are not settings.
