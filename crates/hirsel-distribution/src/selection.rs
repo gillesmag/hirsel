@@ -5,7 +5,11 @@ mod local;
 pub use directory::{Invocation, Override, Source, Winner, discover};
 pub use local::LocalCompiler;
 
-use crate::{Digest, Failure, Result, Tag, install::valid_hex};
+use crate::{
+    Digest, Failure, Result, Tag,
+    install::valid_hex,
+    statements::{Class, valid_tag},
+};
 use hirsel_config_schema::pkg_v1::ToolchainPin;
 use std::{path::PathBuf, str::FromStr};
 
@@ -15,6 +19,8 @@ pub enum Selector {
     Series(u64, u64),
     Stable,
     Pre,
+    Canary,
+    Nightly,
     Commit(String),
 }
 
@@ -25,6 +31,8 @@ impl FromStr for Selector {
         match text {
             "stable" => return Ok(Self::Stable),
             "pre" => return Ok(Self::Pre),
+            "canary" => return Ok(Self::Canary),
+            "nightly" => return Ok(Self::Nightly),
             _ => {}
         }
         if let Some(oid) = text.strip_prefix("commit:") {
@@ -49,13 +57,16 @@ impl FromStr for Selector {
 impl Selector {
     pub fn matches(&self, tag: &Tag, commit: &str) -> bool {
         let version = tag.version();
+        let class = Class::of_tag(tag);
         match self {
             Self::Exact(wanted) => wanted == tag,
             Self::Series(major, minor) => {
-                version.pre.is_empty() && (*major, *minor) == (version.major, version.minor)
+                class == Class::Stable && (*major, *minor) == (version.major, version.minor)
             }
-            Self::Stable => version.pre.is_empty(),
-            Self::Pre => !version.pre.is_empty(),
+            Self::Stable => class == Class::Stable,
+            Self::Pre => class == Class::Pre,
+            Self::Canary => class == Class::Canary && valid_tag(tag),
+            Self::Nightly => class == Class::Nightly && valid_tag(tag),
             Self::Commit(oid) => oid == commit,
         }
     }
@@ -150,6 +161,8 @@ impl std::fmt::Display for Selector {
             Self::Series(a, b) => write!(f, "{a}.{b}"),
             Self::Stable => f.write_str("stable"),
             Self::Pre => f.write_str("pre"),
+            Self::Canary => f.write_str("canary"),
+            Self::Nightly => f.write_str("nightly"),
             Self::Commit(oid) => write!(f, "commit:{oid}"),
         }
     }

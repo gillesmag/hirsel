@@ -232,7 +232,7 @@ The shared fixture corpus
 under `crates/hirsel-distribution/src/statements/fixtures/` contains original envelope strings
 and an independent table of expected outcomes. Test Ed25519 seeds are SHA-256 of the UTF-8
 string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next`, `pointer`,
-`other` or `limited`.
+`other`, `limited` or `rolling`.
 
 ## Promote `v0.4.3-pre` and later releases
 

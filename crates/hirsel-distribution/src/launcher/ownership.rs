@@ -127,7 +127,7 @@ fn image(authority: &super::Authority<'_>, release: &Release, offline: bool) -> 
             "launcher image is unavailable offline",
         ));
     }
-    let (body, length) = authority.assets.asset(&release.tag.canonical(), name)?;
+    let (body, length) = authority.assets.asset(&release.tag, name)?;
     let bytes = crate::transport::metadata(body, length, 64 << 20, name)?;
     if Digest::of(&bytes) != *digest {
         return Err(Failure::integrity("launcher checksum mismatch"));

@@ -1,5 +1,5 @@
 use crate::release::{Catalog, Pointer, checksum};
-use crate::{ArchiveLimits, Channel, Code, Digest, Failure, Plan, Result};
+use crate::{ArchiveLimits, Channel, Code, Digest, Failure, Plan, Result, Tag, statements::Class};
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -12,11 +12,13 @@ use tempfile::NamedTempFile;
 use ureq::{Agent, config::RedirectAuthHeaders, http::Uri};
 
 const CATALOG: &str = "https://hirsel.ai/releases/v1/channels.json";
-const ASSETS: &str = "https://github.com/hirsel-lang/hirsel/releases/download";
+const TAGGED_ASSETS: &str = "https://github.com/hirsel-lang/hirsel/releases/download";
+const ROLLING_ASSETS: &str = "https://dl.hirsel.ai/assets";
 const CATALOG_LIMIT: u64 = 16 * 1024;
 const SUMS_LIMIT: u64 = 1024 * 1024;
 
 enum Assets {
+    Published,
     Https(String),
     Directory(File),
 }
@@ -33,7 +35,7 @@ pub struct ReleaseSource {
 
 impl ReleaseSource {
     pub fn published() -> Self {
-        Self::new(Assets::Https(ASSETS.into()), Some(CATALOG))
+        Self::new(Assets::Published, Some(CATALOG))
     }
 
     pub fn pinned_https(base: &str) -> Result<Self> {
@@ -86,6 +88,9 @@ impl ReleaseSource {
             .resolve(
                 |tag| Ok((tag.clone(), None)),
                 |name| {
+                    if !matches!(name, "stable" | "latest") {
+                        return Err(rolling_requires_signature());
+                    }
                     if catalog.is_none() {
                         let url = self.catalog.ok_or_else(|| {
                             Failure::input(
@@ -105,13 +110,16 @@ impl ReleaseSource {
                 },
             )?
             .ok_or_else(|| Failure::new(Code::ReleaseMissing, "the release channel is empty"))?;
+        if matches!(self.assets, Assets::Published) && Class::of_tag(&selected).is_rolling() {
+            return Err(rolling_requires_signature());
+        }
         let asset = selected.asset(target);
-        let tag = selected.canonical();
-        let (body, length) = self.asset(&tag, "SHA256SUMS")?;
+        let (body, length) = self.asset(&selected, "SHA256SUMS")?;
         let sums = metadata(body, length, SUMS_LIMIT, "SHA256SUMS")?;
         if sums_digest.is_some_and(|digest| digest != Digest::of(&sums)) {
             return Err(Failure::integrity(format!(
-                "SHA256SUMS checksum changed for {tag}"
+                "SHA256SUMS checksum changed for {}",
+                selected.canonical()
             )));
         }
         let sha256 = checksum(&sums, &asset, &selected, target)?;
@@ -160,7 +168,7 @@ impl ReleaseSource {
     ) -> Result<()> {
         supported_host(&plan.target)?;
         let asset = plan.selected.asset(&plan.target);
-        let (body, length) = self.asset(&plan.selected.canonical(), &asset)?;
+        let (body, length) = self.asset(&plan.selected, &asset)?;
         let digest = stream(body, length, limits.compressed, &asset, file)?;
         if digest != plan.sha256 {
             return Err(Failure::integrity(format!("{asset} checksum mismatch")));
@@ -168,11 +176,11 @@ impl ReleaseSource {
         Ok(())
     }
 
-    pub(crate) fn asset(&self, tag: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
-        match &self.assets {
-            Assets::Https(base) => {
-                self.get(&format!("{base}/{}/{}", segment(tag), segment(name)), name)
-            }
+    pub(crate) fn asset(&self, tag: &Tag, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
+        let base = match &self.assets {
+            Assets::Published if Class::of_tag(tag).is_rolling() => ROLLING_ASSETS,
+            Assets::Published => TAGGED_ASSETS,
+            Assets::Https(base) => base,
             Assets::Directory(directory) => {
                 let fd = openat(
                     directory,
@@ -182,7 +190,10 @@ impl ReleaseSource {
                 )
                 .map_err(|error| {
                     if error == rustix::io::Errno::NOENT {
-                        Failure::new(Code::ReleaseMissing, format!("{tag} is missing {name}"))
+                        Failure::new(
+                            Code::ReleaseMissing,
+                            format!("{} is missing {name}", tag.canonical()),
+                        )
                     } else {
                         Failure::filesystem("open local release asset", error.into())
                     }
@@ -194,9 +205,13 @@ impl ReleaseSource {
                 if !meta.is_file() {
                     return Err(Failure::integrity(format!("{name} must be a regular file")));
                 }
-                Ok((Box::new(file), Some(meta.len())))
+                return Ok((Box::new(file), Some(meta.len())));
             }
-        }
+        };
+        self.get(
+            &format!("{base}/{}/{}", segment(&tag.canonical()), segment(name)),
+            name,
+        )
     }
 
     pub(crate) fn get(&self, url: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
@@ -249,6 +264,13 @@ impl ReleaseSource {
         let length = response.body().content_length();
         Ok((Box::new(response.into_body().into_reader()), length))
     }
+}
+
+fn rolling_requires_signature() -> Failure {
+    Failure::input(
+        "version",
+        "rolling releases require the signed release catalog",
+    )
 }
 
 fn invalid_base() -> Failure {

@@ -138,6 +138,7 @@ impl Catalog for ReleaseSource {
             Lookup::Authorization => "keys".into(),
             Lookup::Record(d) => format!("records/{d}"),
             Lookup::Tag(t) => format!("tags/{}", t.canonical().replace('+', "%2B")),
+            Lookup::Pointer(name @ ("canary" | "nightly")) => format!("rolling/{name}"),
             Lookup::Pointer(name) => {
                 if let Some(commit) = name.strip_prefix("commit:") {
                     format!("commits/{commit}")

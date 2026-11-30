@@ -284,10 +284,10 @@
     "expect": "unauthorized signer"
   },
   {
-    "name": "duplicate key in one role",
+    "name": "two scopes for the same key and role",
     "op": "keys",
-    "input": "duplicate-grant-role",
-    "expect": "invalid or duplicate delegated key",
+    "input": "multiple-grants",
+    "expect": "ok",
     "previous": 1
   },
   {
@@ -297,5 +297,245 @@
     "trust": "keys2-host",
     "expect": "ok",
     "pin": "988988a35a4c9702583939ddbba810e54efb87c750e9c5f14985f84871baa790"
+  },
+  {
+    "name": "exact duplicate grant",
+    "op": "keys",
+    "input": "keys-duplicate",
+    "expect": "invalid or duplicate delegated key",
+    "previous": 1
+  },
+  {
+    "name": "reader imports authorization with unknown scope",
+    "op": "keys",
+    "input": "keys-unknown",
+    "expect": "ok",
+    "previous": 1
+  },
+  {
+    "name": "unknown scope confers no pointer authority",
+    "op": "pointer",
+    "input": "future-pointer",
+    "expect": "unauthorized signer",
+    "trust": "keys-unknown",
+    "selector": "future"
+  },
+  {
+    "name": "recognized scope works beside unknown scope",
+    "op": "pointer",
+    "input": "pointer",
+    "expect": "ok",
+    "trust": "keys-unknown"
+  },
+  {
+    "name": "root signer refuses unknown scope",
+    "op": "authorize",
+    "input": "keys-unknown",
+    "expect": "invalid key scope"
+  },
+  {
+    "name": "root signer accepts rolling grants",
+    "op": "authorize",
+    "input": "keys-rolling",
+    "expect": "ok"
+  },
+  {
+    "name": "pre-to-canary",
+    "op": "pointer",
+    "input": "pre-to-canary",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "pre",
+    "record": "canary-release"
+  },
+  {
+    "name": "latest-to-canary",
+    "op": "pointer",
+    "input": "latest-to-canary",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "latest",
+    "record": "canary-release"
+  },
+  {
+    "name": "stable-to-canary",
+    "op": "pointer",
+    "input": "stable-to-canary",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "stable",
+    "record": "canary-release"
+  },
+  {
+    "name": "series-to-canary",
+    "op": "pointer",
+    "input": "series-to-canary",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "2.3",
+    "record": "canary-release"
+  },
+  {
+    "name": "canary-to-pre",
+    "op": "pointer",
+    "input": "canary-to-pre",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "canary",
+    "record": "pre-release"
+  },
+  {
+    "name": "nightly-to-canary",
+    "op": "pointer",
+    "input": "nightly-to-canary",
+    "expect": "selector or tag",
+    "trust": "keys-rolling",
+    "selector": "nightly",
+    "record": "canary-release"
+  },
+  {
+    "name": "canary class pointer",
+    "op": "pointer",
+    "input": "canary-pointer",
+    "expect": "ok",
+    "trust": "keys-rolling",
+    "selector": "canary",
+    "record": "canary-release",
+    "pin": "331750884a30e7b893060157cb402ffb2490a3ff50e98359ffd7ea989f5e2976"
+  },
+  {
+    "name": "nightly class pointer at leap-day UTC instant",
+    "op": "pointer",
+    "input": "nightly-pointer",
+    "expect": "ok",
+    "trust": "keys-rolling",
+    "selector": "nightly",
+    "record": "nightly-release",
+    "pin": "599e23135bc54272926ecb70cd88212188d8f908e48c459d1fb7de67271a2a14"
+  },
+  {
+    "name": "channel-and-series cannot sign a canary pointer",
+    "op": "pointer",
+    "input": "channel-key-canary",
+    "expect": "unauthorized signer",
+    "trust": "keys-rolling",
+    "selector": "canary",
+    "record": "canary-release"
+  },
+  {
+    "name": "commit grant covers a rolling commit pointer",
+    "op": "pointer",
+    "input": "commit-only-canary",
+    "expect": "ok",
+    "trust": "keys-commit-only",
+    "selector": "commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "record": "canary-release",
+    "pin": "331750884a30e7b893060157cb402ffb2490a3ff50e98359ffd7ea989f5e2976"
+  },
+  {
+    "name": "commit grant cannot sign stable pointer",
+    "op": "pointer",
+    "input": "commit-only-stable",
+    "expect": "unauthorized signer",
+    "trust": "keys-commit-only"
+  },
+  {
+    "name": "rolling key cannot sign tagged pre record",
+    "op": "record",
+    "input": "rolling-signed-pre",
+    "expect": "unauthorized signer",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-pre"
+  },
+  {
+    "name": "rolling record publication instant must match tag",
+    "op": "record",
+    "input": "rolling-wrong-instant",
+    "expect": "instant mismatch",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-canary.20231114221320.gaaaaaaa"
+  },
+  {
+    "name": "rolling record commit prefix must match tag",
+    "op": "record",
+    "input": "rolling-wrong-prefix",
+    "expect": "commit prefix mismatch",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-canary.20231114221320.gaaaaaaa"
+  },
+  {
+    "name": "rolling record class is derived from tag",
+    "op": "record",
+    "input": "rolling-wrong-class",
+    "expect": "class mismatch",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-canary.20231114221320.gaaaaaaa"
+  },
+  {
+    "name": "reserved canary prefix requires a full rolling tag",
+    "op": "record",
+    "input": "rolling-short-tag",
+    "expect": "invalid rolling tag",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-canary.1"
+  },
+  {
+    "name": "rolling tag refuses build metadata",
+    "op": "record",
+    "input": "rolling-build-metadata",
+    "expect": "invalid rolling tag",
+    "trust": "keys-rolling",
+    "tag": "v2.3.5-nightly.20240229010203.gaaaaaaa+build"
+  },
+  {
+    "name": "pre grant covers tagged prereleases",
+    "op": "record",
+    "input": "pre-release",
+    "expect": "ok",
+    "tag": "v2.3.5-pre",
+    "trust": "keys-pre-only",
+    "pin": "8af1c3bbb7029ec76c75d851ab589c40c11ede8bbbab4f3c9085f7f5c58c96cb"
+  },
+  {
+    "name": "pre grant does not cover stable records",
+    "op": "record",
+    "input": "release",
+    "expect": "unauthorized signer",
+    "trust": "keys-pre-only"
+  },
+  {
+    "name": "pre selector excludes rolling prereleases",
+    "op": "selector",
+    "input": "pre",
+    "expect": "selector class mismatch",
+    "tag": "v2.3.5-canary.20231114221320.gaaaaaaa"
+  },
+  {
+    "name": "pre selector retains tagged prereleases",
+    "op": "selector",
+    "input": "pre",
+    "expect": "ok",
+    "tag": "v2.3.5-pre"
+  },
+  {
+    "name": "canary selector selects canary",
+    "op": "selector",
+    "input": "canary",
+    "expect": "ok",
+    "tag": "v2.3.5-canary.20231114221320.gaaaaaaa"
+  },
+  {
+    "name": "nightly selector selects nightly",
+    "op": "selector",
+    "input": "nightly",
+    "expect": "ok",
+    "tag": "v2.3.5-nightly.20240229010203.gaaaaaaa"
+  },
+  {
+    "name": "nightly selector cannot select a malformed nightly tag",
+    "op": "selector",
+    "input": "nightly",
+    "expect": "selector class mismatch",
+    "tag": "v2.3.5-nightly.20240229010203.gaaaaaaa+build"
   }
 ]

@@ -1,6 +1,6 @@
 //! Signed release statements. Verification takes bytes, caller-owned trust state
 //! and lookup identity. It never opens a file, reads a clock or contacts a server.
-use crate::{Digest, Failure, Result, Tag};
+use crate::{Digest, Failure, Result, Tag, install::valid_hex};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -144,6 +144,23 @@ struct Grant {
     role: Role,
     scope: String,
 }
+
+impl Grant {
+    fn known_scope(&self) -> bool {
+        let scope = self.scope.as_str();
+        scope == "*"
+            || match self.role {
+                Role::Record => {
+                    matches!(scope, "stable" | "pre" | "canary" | "nightly")
+                        || Tag::try_from(self.scope.clone()).is_ok_and(|tag| valid_tag(&tag))
+                }
+                Role::Pointer => {
+                    matches!(scope, CHANNEL_AND_SERIES | "commit") || valid_selector(scope)
+                }
+            }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Keys {
@@ -153,8 +170,14 @@ struct Keys {
     keys: Vec<Grant>,
 }
 
+struct Delegation {
+    public: [u8; 32],
+    role: Role,
+    scope: String,
+}
+
 pub struct Trust {
-    keys: Keys,
+    grants: Vec<Delegation>,
     pub sequence: u64,
     pub payload_digest: Digest,
 }
@@ -163,28 +186,44 @@ impl Trust {
     /// Import a new root-signed version. Persist its bytes and high-water mark atomically.
     pub fn update(root: &[u8; 32], bytes: &[u8], previous_sequence: u64) -> Result<Self> {
         let raw = Envelope::read(bytes)?.open(KEYS, root)?;
-        let keys: Keys = parse(&raw)?;
+        Self::from_payload(root, &raw, previous_sequence, false)
+    }
+
+    fn from_payload(
+        root: &[u8; 32],
+        raw: &[u8],
+        previous_sequence: u64,
+        strict_scopes: bool,
+    ) -> Result<Self> {
+        let keys: Keys = parse(raw)?;
         require(
             keys.schema == 2 && keys.sequence > previous_sequence,
             "stale or unsupported key authorization",
         )?;
-        let mut ids = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut grants = Vec::new();
         for grant in &keys.keys {
-            let public = b64(&grant.public_key)?;
+            let public: [u8; 32] = b64(&grant.public_key)?
+                .try_into()
+                .map_err(|_| Failure::integrity("invalid or duplicate delegated key"))?;
             require(
-                public.len() == 32 && public != root && ids.insert((public, grant.role)),
+                &public != root && seen.insert((public, grant.role, grant.scope.as_str())),
                 "invalid or duplicate delegated key",
             )?;
-            let valid = match grant.role {
-                Role::Record => Tag::try_from(grant.scope.clone()).is_ok(),
-                Role::Pointer => grant.scope == CHANNEL_AND_SERIES || valid_selector(&grant.scope),
-            };
-            require(grant.scope == "*" || valid, "invalid key scope")?;
+            if grant.known_scope() {
+                grants.push(Delegation {
+                    public,
+                    role: grant.role,
+                    scope: grant.scope.clone(),
+                });
+            } else {
+                require(!strict_scopes, "invalid key scope")?;
+            }
         }
         Ok(Self {
             sequence: keys.sequence,
-            keys,
-            payload_digest: Digest::of(&raw),
+            grants,
+            payload_digest: Digest::of(raw),
         })
     }
 
@@ -198,21 +237,20 @@ impl Trust {
         Ok(trust)
     }
 
-    fn open(&self, bytes: &[u8], role: Role, scope: &str, domain: &[u8]) -> Result<Vec<u8>> {
+    fn open(
+        &self,
+        bytes: &[u8],
+        role: Role,
+        domain: &[u8],
+        covers: impl Fn(&str) -> bool,
+    ) -> Result<Vec<u8>> {
         let envelope = Envelope::read(bytes)?;
-        for grant in &self.keys.keys {
-            let in_scope = grant.scope == "*"
-                || grant.scope == scope
-                || (role == Role::Pointer
-                    && grant.scope == CHANNEL_AND_SERIES
-                    && channel_or_series(scope));
-            if grant.role == role && in_scope {
-                let public: [u8; 32] = b64(&grant.public_key)?
-                    .try_into()
-                    .map_err(|_| Failure::integrity("invalid Ed25519 key"))?;
-                if envelope.key_id == Digest::of(&public) {
-                    return envelope.open(domain, &public);
-                }
+        for grant in &self.grants {
+            if grant.role == role
+                && (grant.scope == "*" || covers(&grant.scope))
+                && envelope.key_id == Digest::of(&grant.public)
+            {
+                return envelope.open(domain, &grant.public);
             }
         }
         Err(Failure::integrity("unauthorized signer for release scope"))
@@ -224,7 +262,11 @@ impl Trust {
         tag: &Tag,
         expected: Option<Digest>,
     ) -> Result<(Record, Digest)> {
-        let raw = self.open(bytes, Role::Record, &tag.canonical(), RECORD)?;
+        let canonical = tag.canonical();
+        let class = Class::of_tag(tag);
+        let raw = self.open(bytes, Role::Record, RECORD, |scope| {
+            scope == canonical || scope == class.name()
+        })?;
         let digest = Digest::of(&raw);
         require(
             expected.is_none_or(|d| d == digest),
@@ -243,7 +285,11 @@ impl Trust {
         now: u64,
         previous_sequence: u64,
     ) -> Result<Pointer> {
-        let raw = self.open(bytes, Role::Pointer, selector, POINTER)?;
+        let raw = self.open(bytes, Role::Pointer, POINTER, |scope| {
+            scope == selector
+                || (scope == CHANNEL_AND_SERIES && channel_or_series(selector))
+                || (scope == "commit" && commit_selector(selector))
+        })?;
         let p: Pointer = parse(&raw)?;
         require(
             p.schema == 2 && p.selector == selector && p.matches_tag(),
@@ -276,6 +322,91 @@ pub struct Record {
 pub enum Class {
     Stable,
     Pre,
+    Canary,
+    Nightly,
+}
+
+impl Class {
+    pub(crate) fn of_tag(tag: &Tag) -> Self {
+        match tag.version().pre.as_str().split('.').next() {
+            Some("") => Self::Stable,
+            Some("canary") => Self::Canary,
+            Some("nightly") => Self::Nightly,
+            _ => Self::Pre,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Pre => "pre",
+            Self::Canary => "canary",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    pub(crate) fn is_rolling(self) -> bool {
+        matches!(self, Self::Canary | Self::Nightly)
+    }
+}
+
+pub(crate) fn valid_tag(tag: &Tag) -> bool {
+    !Class::of_tag(tag).is_rolling() || rolling_identity(tag).is_some()
+}
+
+fn rolling_identity(tag: &Tag) -> Option<(u64, &str)> {
+    let version = tag.version();
+    let mut pre = version.pre.as_str().split('.');
+    pre.next()?;
+    let instant = utc_instant(pre.next()?)?;
+    let prefix = pre.next()?.strip_prefix('g')?;
+    (version.build.is_empty() && pre.next().is_none() && valid_hex(prefix, 7))
+        .then_some((instant, prefix))
+}
+
+// Convert the four-digit Gregorian UTC date in a rolling tag to Unix seconds.
+fn utc_instant(text: &str) -> Option<u64> {
+    if text.len() != 14 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: u64 = text[..4].parse().ok()?;
+    let month: usize = text[4..6].parse().ok()?;
+    let day: u64 = text[6..8].parse().ok()?;
+    let hour: u64 = text[8..10].parse().ok()?;
+    let minute: u64 = text[10..12].parse().ok()?;
+    let second: u64 = text[12..].parse().ok()?;
+    let leap = |y: u64| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    let months = [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let month = month.checked_sub(1)?;
+    if year < 1970
+        || day == 0
+        || day > *months.get(month)?
+        || hour >= 24
+        || minute >= 60
+        || second >= 60
+    {
+        return None;
+    }
+    let leap_days_before = |y| (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400;
+    let days = (year - 1970) * 365 + leap_days_before(year) - leap_days_before(1970)
+        + months[..month].iter().sum::<u64>()
+        + day
+        - 1;
+    let seconds = ((days * 24 + hour) * 60 + minute) * 60 + second;
+    (seconds > 0).then_some(seconds)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -325,9 +456,7 @@ fn triple(s: &str) -> bool {
         })
 }
 fn commit(s: &str) -> bool {
-    s.len() == 40
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    valid_hex(s, 40)
 }
 impl Record {
     fn validate(&self) -> Result<()> {
@@ -336,9 +465,18 @@ impl Record {
             "invalid release identity",
         )?;
         require(
-            (self.class == Class::Stable) == self.tag.version().pre.is_empty(),
+            self.class == Class::of_tag(&self.tag),
             "release class mismatch",
         )?;
+        if self.class.is_rolling() {
+            let (instant, prefix) = rolling_identity(&self.tag)
+                .ok_or_else(|| Failure::integrity("invalid rolling tag"))?;
+            require(instant == self.published_at, "rolling tag instant mismatch")?;
+            require(
+                self.commit.starts_with(prefix),
+                "rolling tag commit prefix mismatch",
+            )?;
+        }
         let mut hosts = BTreeSet::new();
         require(!self.hosts.is_empty(), "missing release hosts")?;
         for h in &self.hosts {
@@ -387,7 +525,11 @@ pub struct Pointer {
 }
 
 fn valid_selector(s: &str) -> bool {
-    channel_or_series(s) || s.strip_prefix("commit:").is_some_and(commit)
+    matches!(s, "canary" | "nightly") || channel_or_series(s) || commit_selector(s)
+}
+
+fn commit_selector(s: &str) -> bool {
+    s.strip_prefix("commit:").is_some_and(commit)
 }
 
 fn channel_or_series(s: &str) -> bool {
@@ -400,13 +542,16 @@ fn channel_or_series(s: &str) -> bool {
 }
 impl Pointer {
     fn matches_tag(&self) -> bool {
+        let class = Class::of_tag(&self.tag);
         let v = self.tag.version();
         match self.selector.as_str() {
-            "stable" => v.pre.is_empty(),
-            "pre" => !v.pre.is_empty(),
-            "latest" => true,
-            s if s.starts_with("commit:") => valid_selector(s),
-            s => v.pre.is_empty() && s == format!("{}.{}", v.major, v.minor),
+            "stable" => class == Class::Stable,
+            "pre" => class == Class::Pre,
+            "latest" => !class.is_rolling(),
+            "canary" => class == Class::Canary && valid_tag(&self.tag),
+            "nightly" => class == Class::Nightly && valid_tag(&self.tag),
+            s if commit_selector(s) => valid_tag(&self.tag),
+            s => class == Class::Stable && s == format!("{}.{}", v.major, v.minor),
         }
     }
 
@@ -423,16 +568,16 @@ impl Pointer {
     }
 }
 
-/// Sign root metadata only after validating its grants with the same reader.
+/// Sign root metadata only if every grant is valid and its scope is known.
 pub fn authorize(key: &Ed25519KeyPair, bytes: &[u8]) -> Result<Vec<u8>> {
-    let envelope = seal(KEYS, key, bytes)?;
+    require(bytes.len() <= ENVELOPE_LIMIT, "oversize release payload")?;
     let root = key
         .public_key()
         .as_ref()
         .try_into()
         .map_err(|_| Failure::integrity("invalid root key"))?;
-    Trust::update(root, &envelope, 0)?;
-    Ok(envelope)
+    Trust::from_payload(root, bytes, 0, true)?;
+    seal(KEYS, key, bytes)
 }
 
 /// The producer has already checked the qualification evidence and asset bytes.
