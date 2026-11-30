@@ -316,3 +316,7 @@ mod tests {
         eprintln!("100 fresh names: {peak} peak retained parse bytes");
     }
 }
+
+#[cfg(test)]
+#[path = "parse_cache/dev_parity.rs"]
+mod dev_parity;

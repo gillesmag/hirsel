@@ -363,7 +363,8 @@ impl Selection<'_> {
         if !product.accepted() {
             return Ok(product);
         }
-        let product = crate::checked::finish_authority(product, inputs, false, tests.clone())?;
+        let product =
+            crate::checked::finish_authority(product, inputs, false, tests.clone(), None)?;
         let mut tests: BTreeSet<_> = tests.collect();
         if let Some(image) = &product.image {
             tests.extend(&image.directory()?.test_sources);

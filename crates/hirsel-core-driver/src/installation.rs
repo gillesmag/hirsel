@@ -181,6 +181,15 @@ impl Installed {
         compiler: hirsel_core_ids::CompilerIdentity,
         name: &str,
     ) -> io::Result<Option<std::sync::Arc<CoreImage>>> {
+        self.selected_product(compiler, name, None)
+    }
+
+    pub(crate) fn selected_product(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        name: &str,
+        previous: Option<&std::sync::Arc<CoreImage>>,
+    ) -> io::Result<Option<std::sync::Arc<CoreImage>>> {
         let Some(path) = self.registration.products.get(name) else {
             return Ok(None);
         };
@@ -191,6 +200,12 @@ impl Installed {
                 directory.display()
             ))
         })?;
+        let image = previous
+            .filter(|prior| {
+                prior.identity == image.identity && prior.store_root() == image.store_root()
+            })
+            .cloned()
+            .unwrap_or(image);
         let has_package = image
             .directory()?
             .inputs

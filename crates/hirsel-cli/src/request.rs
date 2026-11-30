@@ -47,7 +47,7 @@ fn run_compiler_request(
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
-    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+    mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let historical = capture.is_some();
     let conclude = |outcome| {
@@ -236,11 +236,7 @@ fn run_compiler_request(
     {
         if let Some(directory) = &app_directory {
             if let Some(workspace) = package_stages.measure("workspace", || {
-                if let Some(vector) = vector {
-                    hirsel_pkg::package_workspace::Workspace::discover_vector(directory, vector)
-                } else {
-                    hirsel_pkg::package_workspace::Workspace::discover(directory)
-                }
+                packages::discover(directory, vector, dev.as_deref_mut())
             })? {
                 let member = workspace.selected()?;
                 let selected = if let Some(name) = dependency {
@@ -429,6 +425,7 @@ fn run_compiler_request(
         image_path.as_deref(),
         workspace_app.as_ref(),
         installed.as_ref(),
+        dev.as_deref_mut(),
     )?;
     // A checkout supplies sources when requested. Default native builds
     // use the bundled libraries even when invoked from the checkout.

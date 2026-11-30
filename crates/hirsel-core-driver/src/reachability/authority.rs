@@ -3,13 +3,15 @@ use super::*;
 use hirsel_core_ir::{Callee, FuncId, HostOp, Inst, Module, RtOp, release_recipe::GrantKind};
 
 pub mod card;
+mod summary;
 pub(crate) use card::{
     Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
 };
 use hirsel_core_materialize::{Child, Resolver};
 use std::collections::VecDeque;
+pub(crate) use summary::Summary;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct Node {
     pub(crate) children: BTreeSet<Identity>,
     operations: BTreeMap<u8, String>,
@@ -216,6 +218,7 @@ fn reached(
     closure: &BTreeSet<PackageId>,
     roots: &BTreeSet<Identity>,
     mut detail: Option<&mut card::Reached>,
+    mut consulted: Option<&mut BTreeSet<Identity>>,
 ) -> Result<BTreeMap<u8, String>, String> {
     let mut witnesses = BTreeMap::new();
     let mut parent = BTreeMap::new();
@@ -225,6 +228,9 @@ fn reached(
         queue.push_back(root);
     }
     while let Some(id) = queue.pop_front() {
+        if let Some(reads) = consulted.as_deref_mut() {
+            reads.insert(id.clone());
+        }
         let node = graph.get(id).ok_or_else(|| {
             format!(
                 "what {} reaches cannot be resolved: missing checked instance",
@@ -340,7 +346,7 @@ pub(crate) fn test_check(
     root: Identity,
     mask: u32,
 ) -> io::Result<()> {
-    let facts = reached(graph, &[package.clone()].into(), &[root].into(), None);
+    let facts = reached(graph, &[package.clone()].into(), &[root].into(), None, None);
     check_row(&facts, package, "row", mask)
 }
 
@@ -349,6 +355,8 @@ struct Walk<'a> {
     resolver: Resolver,
     graph: Graph,
     pending: BTreeSet<Identity>,
+    expansions: Option<summary::Expansions>,
+    packages: BTreeMap<PackageId, summary::PackageWalk>,
 }
 
 impl Walk<'_> {
@@ -358,6 +366,27 @@ impl Walk<'_> {
             self.graph.insert(id.clone(), Node::default());
             return Ok(());
         }
+        let expansion = self.expansion(id)?;
+        if let Some(expansions) = &mut self.expansions
+            && self.product.definitions.contains_key(&id.definition)
+        {
+            expansions
+                .entry(id.definition.clone())
+                .or_default()
+                .push((id.clone(), Arc::clone(&expansion)));
+        }
+        self.resolver.add(&expansion.children);
+        self.pending
+            .extend(expansion.children.iter().map(|c| c.identity.clone()));
+        self.graph.extend(
+            expansion
+                .nodes
+                .iter()
+                .map(|(id, node)| (id.clone(), node.clone())),
+        );
+        Ok(())
+    }
+    fn expansion(&self, id: &Identity) -> Result<Arc<Expansion>, String> {
         let args = self
             .resolver
             .arguments(id)
@@ -373,7 +402,7 @@ impl Walk<'_> {
         };
         let own = body.as_ref().map(|body| body.record);
         let key = (own != Some(ContentHash::default())).then(|| (id.clone(), own));
-        let expansion = crate::working_sets::AUTHORITY.get_or(key, || {
+        crate::working_sets::AUTHORITY.get_or(key, || {
             let expansion = match body.as_deref() {
                 None => {
                     let (module, root) = hirsel_core_front::materialize_glue(id, &args)?;
@@ -401,17 +430,7 @@ impl Walk<'_> {
                 }
             };
             Ok::<_, String>(Arc::new(expansion))
-        })?;
-        self.resolver.add(&expansion.children);
-        self.pending
-            .extend(expansion.children.iter().map(|c| c.identity.clone()));
-        self.graph.extend(
-            expansion
-                .nodes
-                .iter()
-                .map(|(id, node)| (id.clone(), node.clone())),
-        );
-        Ok(())
+        })
     }
     fn missing_body(&self, definition: &DefPath) -> String {
         match self.product.body_source_stop(definition) {
@@ -468,8 +487,9 @@ impl Expansion {
 pub(crate) fn collect(
     product: &CheckProduct,
     inputs: &CorpusManifest,
-    mut cards: Option<&mut Cards>,
+    cards: Option<&mut Cards>,
     tests: impl Iterator<Item = SourceId>,
+    cache: Option<(&mut Option<Summary>, ContentHash)>,
 ) -> io::Result<Facts> {
     if !inputs.packages.iter().any(|p| p.namespace.is_some()) {
         return Ok(Facts::new());
@@ -479,8 +499,9 @@ pub(crate) fn collect(
         resolver: Resolver::default(),
         graph: Graph::new(),
         pending: BTreeSet::new(),
+        expansions: None,
+        packages: BTreeMap::new(),
     };
-    let mut exports = BTreeSet::new();
     let image = product.image.as_ref().map(|i| i.directory()).transpose()?;
     let mut test_sources = image
         .as_ref()
@@ -494,6 +515,61 @@ pub(crate) fn collect(
             .filter(|f| f.test_source)
             .map(|f| f.file),
     );
+    let cache = cache.filter(|_| cards.is_none() && product.accepted());
+    if let Some((prior, shape)) = cache {
+        let policy_inputs: Vec<_> = inputs
+            .packages
+            .iter()
+            .map(|p| {
+                (
+                    &p.package,
+                    p.sources.iter().map(|s| s.foreign).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let key = crate::native::key(
+            "hirsel.dev-authority-context.v1",
+            &(shape, &test_sources, policy_inputs),
+        )?;
+        if let Some(summary) = prior
+            && summary.key == key
+            && summary.refresh(&mut walk)
+        {
+            return Ok(summary.facts.clone());
+        }
+        walk.expansions = Some(Default::default());
+        let facts = collect_walk(
+            &mut walk,
+            inputs,
+            cards,
+            &test_sources,
+            image.as_deref(),
+            prior.as_ref(),
+        )?;
+        *prior = Summary::new(key, walk, &facts);
+        Ok(facts)
+    } else {
+        collect_walk(
+            &mut walk,
+            inputs,
+            cards,
+            &test_sources,
+            image.as_deref(),
+            None,
+        )
+    }
+}
+
+fn collect_walk(
+    walk: &mut Walk<'_>,
+    inputs: &CorpusManifest,
+    mut cards: Option<&mut Cards>,
+    test_sources: &BTreeSet<SourceId>,
+    image: Option<&crate::image::ImageDirectory>,
+    prior: Option<&Summary>,
+) -> io::Result<Facts> {
+    let product = walk.product;
+    let mut exports = BTreeSet::new();
     for (key, def) in product.index.definitions() {
         if !matches!(
             def.kind,
@@ -562,6 +638,7 @@ pub(crate) fn collect(
         if !walk.graph.contains_key(&id)
             && let Err(e) = walk.expand(&id)
         {
+            walk.expansions = None;
             walk.graph.insert(
                 id,
                 Node {
@@ -601,7 +678,29 @@ pub(crate) fn collect(
                 );
             }
         }
-        let facts = reached(&walk.graph, &closure, &roots, None);
+        let facts = if walk.expansions.is_some() {
+            let (facts, reads) = match prior
+                .and_then(|p| p.package(&bound.package, &closure, &roots, &walk.graph))
+            {
+                Some((facts, reads)) => (facts.clone(), reads.clone()),
+                None => {
+                    let mut reads = BTreeSet::new();
+                    let facts = reached(&walk.graph, &closure, &roots, None, Some(&mut reads));
+                    (facts, reads)
+                }
+            };
+            walk.packages.insert(
+                bound.package.clone(),
+                summary::PackageWalk {
+                    closure: closure.clone(),
+                    roots: roots.clone(),
+                    reads,
+                },
+            );
+            facts
+        } else {
+            reached(&walk.graph, &closure, &roots, None, None)
+        };
         if let Some(cards) = cards.as_deref_mut() {
             let card = cards.entry(bound.package.clone()).or_default();
             card.set_reach(&walk.graph, &closure, &roots, &exports, &facts);

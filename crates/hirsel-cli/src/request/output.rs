@@ -242,13 +242,18 @@ pub(super) fn installed_std_image(
     image_path: Option<&std::path::Path>,
     workspace_app: Option<&hirsel_pkg::package_dir::PackageDir>,
     installed: Option<&hirsel_core_driver::installation::Installed>,
+    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> std::io::Result<Option<std::sync::Arc<hirsel_core_driver::CoreImage>>> {
     let installed_std = if !source_libraries
         && image_path.is_none()
         && workspace_app.as_ref().is_none_or(|app| app.needs_std())
         && let Some(installed) = installed
     {
-        installed.product(hirsel_compiler_id::IDENTITY, "std")?
+        if let Some(build) = dev {
+            build.installed_product(installed, hirsel_compiler_id::IDENTITY, "std")?
+        } else {
+            installed.product(hirsel_compiler_id::IDENTITY, "std")?
+        }
     } else {
         None
     };

@@ -180,7 +180,7 @@ impl Driver {
             eprintln!(
                 "hirsel-build-work {}",
                 serde_json::json!({
-                    "parse_retained_bytes": build.parse.retained_bytes(),
+                    "parse_retained_bytes": build.session.parse.retained_bytes(),
                     "library_selection": meter.result.image_selection,
                 })
             );
@@ -296,6 +296,7 @@ pub(super) fn finish_authority(
     resolution_inputs: &CorpusManifest,
     report_authority: bool,
     tests: impl Iterator<Item = hirsel_core_resolve::SourceId>,
+    cache: Option<(&mut Option<reachability::authority::Summary>, ContentHash)>,
 ) -> io::Result<CheckProduct> {
     let mut cards = std::mem::take(&mut result.authority_cards);
     match reachability::authority::collect(
@@ -303,6 +304,7 @@ pub(super) fn finish_authority(
         resolution_inputs,
         report_authority.then_some(&mut cards),
         tests,
+        cache,
     ) {
         Ok(facts) => result.authority = facts,
         Err(error) => return Err(RejectedCheck::with_product(result, error)),
@@ -507,4 +509,41 @@ pub(super) fn resolution_inputs(
         }
     }
     Ok(resolution_inputs)
+}
+
+pub(super) fn resolve_modules(
+    index: &crate::NameIndex,
+    modules: &[ModuleInput],
+    symbol_assignment: Option<ContentHash>,
+    shape: ContentHash,
+    parse_keys: &[ContentHash],
+) -> Vec<Vec<Arc<crate::Resolution>>> {
+    use crate::{ResolutionScratch, working_sets};
+    let mut resolution_scratch = ResolutionScratch::default();
+    modules
+        .iter()
+        .enumerate()
+        .map(|(file, m)| {
+            let key =
+                symbol_assignment.map(|symbols| (shape, parse_keys[file], symbols, m.id, m.source));
+            let resolve = || {
+                let rows: Vec<_> = m
+                    .syntax
+                    .items()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        Arc::new(resolution_scratch.resolve(index, m.id, m.source, i as u32, item))
+                    })
+                    .collect();
+                if key.is_some() && rows.iter().any(|row| !row.diagnostics.is_empty()) {
+                    Err(rows)
+                } else {
+                    Ok(rows)
+                }
+            };
+            working_sets::RESOLVED
+                .get_or(key, resolve)
+                .unwrap_or_else(|rows| rows)
+        })
+        .collect()
 }

@@ -111,6 +111,7 @@ pub enum Dependency {
     Inherited,
 }
 
+#[derive(Clone)]
 pub struct Archive {
     pub file: String,
     pub pin: [u8; 32],
@@ -118,16 +119,19 @@ pub struct Archive {
 
 /// A foreign module's pinned code: archives per target, or one contained
 /// WebAssembly module for every target (FFI-10).
+#[derive(Clone)]
 pub enum Code {
     Native(BTreeMap<String, Archive>),
     Wasm(Archive),
 }
 
+#[derive(Clone)]
 pub struct Foreign {
     pub symbols: String,
     pub code: Code,
 }
 
+#[derive(Clone)]
 pub struct Package {
     pub id: Id,
     pub version: Version,

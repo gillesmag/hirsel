@@ -253,3 +253,16 @@ impl PackageStages {
         self.0.unwrap_or_default()
     }
 }
+
+pub(super) fn discover(
+    directory: &std::path::Path,
+    vector: Option<&std::path::Path>,
+    dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+) -> Result<Option<hirsel_pkg::package_workspace::Workspace>, Box<dyn std::error::Error>> {
+    use hirsel_pkg::package_workspace::Workspace;
+    match (vector, dev) {
+        (Some(vector), _) => Workspace::discover_vector(directory, vector),
+        (_, Some(build)) => build.discover_workspace(directory),
+        _ => Workspace::discover(directory),
+    }
+}

@@ -494,68 +494,9 @@ pub(crate) fn implicit_reads(
     }
     (prelude, by_form)
 }
-/// The gate's inputs (OPTION-L L2): the environment, and every module's
-/// identity and item header digests in order. Both read the manifests and the
-/// parse, and a module's path from the index, never a resolution, so the gate
-/// decides after the index and before resolve.
-pub(crate) struct Shape {
-    environment: ContentHash,
-    items: ContentHash,
-    modules: Demand<ContentHash>,
-    /// Each item's header end and signature digest.
-    headers: Vec<Vec<(usize, ContentHash)>>,
-}
-impl Shape {
-    pub(crate) fn new(
-        index: &NameIndex,
-        modules: &[ModuleInput],
-        environment: ContentHash,
-    ) -> io::Result<Self> {
-        let identities = Demand::new(index.modules.base_len(), index.modules.len());
-        let mut headers = Vec::with_capacity(modules.len());
-        let mut bindings = Vec::new();
-        let items = ContentHash::of_parts_stream("hirsel.key-items.v1", |parts| {
-            for m in modules {
-                let module = identities.get_or_try_init(m.id.0 as u64, || {
-                    Ok(ContentHash::of_parts(
-                        "hirsel.key-identity.module.v1",
-                        [&encode(&index.module_path(m.id))?[..]],
-                    ))
-                })?;
-                parts.part_byte_slice(0, &module.0);
-                let mut row = Vec::with_capacity(m.syntax.items.len());
-                for item in m.syntax.items() {
-                    let end = header_end(item);
-                    let tokens = header_tokens(item, end);
-                    let digest = header_identity(item, tokens.clone());
-                    parts.part_byte_slice(1, &digest.0);
-                    row.push((end, signature_identity(item, tokens, digest, &mut bindings)));
-                }
-                headers.push(row);
-            }
-            Ok(())
-        })?;
-        Ok(Self {
-            environment,
-            items,
-            modules: identities,
-            headers,
-        })
-    }
-    /// The key shape: the environment, every module's item headers in order,
-    /// and `request` (entry, image identity, library mode and parse modes).
-    /// Two requests with one shape resolve every unchanged item alike and
-    /// derive every closure alike, so an unchanged body keeps its key: its
-    /// candidate sets, negative, ambiguous and shadowed probes, prelude, and
-    /// generic, glue, clone-hook and drop edges all read headers, manifests or
-    /// the image, never another item's body.
-    pub(crate) fn key(&self, request: &[u8]) -> ContentHash {
-        ContentHash::of_parts(
-            "hirsel.key-shape.v1",
-            [&self.environment.0[..], &self.items.0[..], request],
-        )
-    }
-}
+mod shape;
+use shape::ItemDigest;
+pub(crate) use shape::{FileHeaders, Shape};
 impl Keys {
     pub fn new(
         index: &NameIndex,
@@ -577,8 +518,18 @@ impl Keys {
         let mut direct = Vec::new();
         let mut candidates = Vec::new();
         for ((m, rows), digests) in modules.iter().zip(resolutions).zip(shape.headers) {
-            for (ordinal, ((item, resolution), (end, digest))) in
-                m.syntax.items().zip(rows).zip(digests).enumerate()
+            for (
+                ordinal,
+                (
+                    (item, resolution),
+                    &ItemDigest {
+                        end,
+                        signature: digest,
+                        source,
+                        ..
+                    },
+                ),
+            ) in m.syntax.items().zip(rows).zip(digests.iter()).enumerate()
             {
                 let Some(definition) = index.item_definition(m.id, m.source, ordinal as u32, item)
                 else {
@@ -653,7 +604,7 @@ impl Keys {
                 headers.names.insert(path, definition);
                 headers.rows[definition.0 as usize] = Some(Header {
                     digest,
-                    source: body_identity(item),
+                    source,
                     has_body: end < item.source_text().len(),
                     header_end: end as u32,
                     site: index.get(definition).site,

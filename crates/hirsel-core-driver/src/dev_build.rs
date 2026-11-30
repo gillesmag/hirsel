@@ -3,23 +3,64 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_resolve::CorpusManifest;
 use std::io;
 
-/// One build and the parse cache shared by the dev session's requests.
+/// Content-derived products retained by one dev compiler worker.
+pub struct Session {
+    installed: Option<std::sync::Arc<crate::CoreImage>>,
+    workspace: hirsel_pkg::package_workspace::WorkspaceCache,
+    pub(crate) parse: ParseCache,
+    pub(crate) headers: crate::reuse::FileHeaders,
+    pub(crate) authority: Option<crate::reachability::authority::Summary>,
+    pub(crate) declared: Option<(ContentHash, hirsel_core_front::Declared)>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            installed: None,
+            workspace: Default::default(),
+            parse: ParseCache::new(128 << 20),
+            headers: Default::default(),
+            declared: None,
+            authority: None,
+        }
+    }
+}
+
+/// The candidate identity belongs to one request.
 pub struct Build<'a> {
-    pub(crate) parse: &'a mut ParseCache,
+    pub(crate) session: &'a mut Session,
     active: Option<ContentHash>,
     candidate: Option<ContentHash>,
     unchanged: bool,
 }
 
 impl<'a> Build<'a> {
-    pub fn new(parse: &'a mut ParseCache, active: Option<ContentHash>) -> Self {
+    pub fn new(session: &'a mut Session, active: Option<ContentHash>) -> Self {
         Self {
-            parse,
+            session,
             active,
             candidate: None,
             unchanged: false,
         }
     }
+    pub fn discover_workspace(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<Option<hirsel_pkg::package_workspace::Workspace>, Box<dyn std::error::Error>> {
+        self.session.workspace.discover(path)
+    }
+
+    pub fn installed_product(
+        &mut self,
+        install: &crate::installation::Installed,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        name: &str,
+    ) -> io::Result<Option<std::sync::Arc<crate::CoreImage>>> {
+        let image = install.selected_product(compiler, name, self.session.installed.as_ref())?;
+        self.session.installed.clone_from(&image);
+        Ok(image)
+    }
+
     pub fn candidate(&self) -> Option<ContentHash> {
         self.candidate
     }

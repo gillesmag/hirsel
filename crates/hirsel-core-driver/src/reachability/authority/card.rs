@@ -90,7 +90,7 @@ impl Card {
         }
         for (path, roots) in grouped {
             let mut detail = Reached::default();
-            detail.unresolved = reached(graph, closure, &roots, Some(&mut detail)).err();
+            detail.unresolved = reached(graph, closure, &roots, Some(&mut detail), None).err();
             self.reached
                 .operations
                 .extend(detail.operations.iter().cloned());

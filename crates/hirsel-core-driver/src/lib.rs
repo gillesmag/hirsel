@@ -369,7 +369,9 @@ impl Driver {
             p.intern(&mut symbols);
         }
         let resident_parse = working_sets::serving() && editor.is_none() && dev.is_none();
-        let revision = dev.as_ref().map(|(build, _)| build.parse.revision());
+        let revision = dev
+            .as_ref()
+            .map(|(build, _)| build.session.parse.revision());
         let parse = meter::trace::span("parse");
         let mut parse_keys = Vec::new();
         let mut parsed_files = Vec::new();
@@ -382,7 +384,9 @@ impl Driver {
             let (output, parsed) = if let Some((cache, check)) = &mut editor {
                 check.parse(cache, &mut symbols, *hash, bytes, *mode, derive.as_ref())?
             } else if let Some((build, _)) = &mut dev {
+                parse_keys.push(parse_cache::key(*hash, *mode, derive.as_ref())?);
                 build
+                    .session
                     .parse
                     .parse(&mut symbols, *hash, bytes, *mode, derive.as_ref())?
             } else if resident_parse {
@@ -407,7 +411,7 @@ impl Driver {
             modules.push(output.syntax);
         }
         if let (Some(start), Some((build, _))) = (revision, &mut dev) {
-            build.parse.finish_revision(start);
+            build.session.parse.finish_revision(start);
         }
         meter.finish_parse::<MEASURE>(trace_work, sources.len(), &parsed_files, &modules);
         drop(parse);
@@ -505,7 +509,13 @@ impl Driver {
         // The gate (OPTION-L L2): the shape reads the environment and every
         // item header, never a resolution, so it is decided before resolve.
         // The store selects this shape's record of declared tables, or not.
-        let shape = reuse::Shape::new(&index, &modules, environment)?;
+        let shape = reuse::Shape::new(
+            &index,
+            &modules,
+            environment,
+            dev.as_mut()
+                .map(|(build, _)| (&mut build.session.headers, parse_keys.as_slice())),
+        )?;
         publication.shape = shape.key(&encode(&(
             &request.entry,
             image.as_ref().map(|i| i.identity),
@@ -516,35 +526,13 @@ impl Driver {
         let layer = layers::Layer::read(&store, publication.shape)?;
         layer.measure(&mut meter.result, reachable_only);
         meter.finish("gate");
-        let mut resolution_scratch = ResolutionScratch::default();
-        let resolutions: Vec<Vec<Arc<Resolution>>> = modules
-            .iter()
-            .enumerate()
-            .map(|(file, m)| {
-                let key = symbol_assignment
-                    .map(|symbols| (publication.shape, parse_keys[file], symbols, m.id, m.source));
-                let resolve = || {
-                    let rows: Vec<_> = m
-                        .syntax
-                        .items()
-                        .enumerate()
-                        .map(|(i, item)| {
-                            Arc::new(
-                                resolution_scratch.resolve(&index, m.id, m.source, i as u32, item),
-                            )
-                        })
-                        .collect();
-                    if key.is_some() && rows.iter().any(|row| !row.diagnostics.is_empty()) {
-                        Err(rows)
-                    } else {
-                        Ok(rows)
-                    }
-                };
-                working_sets::RESOLVED
-                    .get_or(key, resolve)
-                    .unwrap_or_else(|rows| rows)
-            })
-            .collect();
+        let resolutions = checked::resolve_modules(
+            &index,
+            &modules,
+            symbol_assignment,
+            publication.shape,
+            &parse_keys,
+        );
         for rows in &resolutions {
             for row in rows {
                 if let Some((site, depth)) = &row.resource_refusal {
@@ -567,19 +555,7 @@ impl Driver {
             .as_deref()
             .zip(image.as_deref().map(|i| i as &dyn DataDeclarations));
         meter.finish("package declarations demand");
-        let mut keys = if MEASURE {
-            meter.measure("body keys/new", || {
-                Keys::new(
-                    &index,
-                    &modules,
-                    &resolutions,
-                    shape,
-                    image.as_ref().map(|i| i.identity),
-                    image_directory.as_ref().map(|i| &*i.headers),
-                    image_directory.as_ref().map(|i| &i.anchors),
-                )
-            })?
-        } else {
+        let prepare_keys = || {
             Keys::new(
                 &index,
                 &modules,
@@ -588,7 +564,12 @@ impl Driver {
                 image.as_ref().map(|i| i.identity),
                 image_directory.as_ref().map(|i| &*i.headers),
                 image_directory.as_ref().map(|i| &i.anchors),
-            )?
+            )
+        };
+        let mut keys = if MEASURE {
+            meter.measure("body keys/new", prepare_keys)?
+        } else {
+            prepare_keys()?
         };
         // A body whose own source is unchanged under the prior shape keeps the
         // key its record holds: no closure walk and no lookup rows.
@@ -598,16 +579,20 @@ impl Driver {
         // is damage, and the request declares as if no record were selected.
         let mut layer_record = None;
         {
-            let installed = if layer.selected {
-                store
-                    .get(layer.key)?
-                    .and_then(|bytes| decode::<hirsel_core_front::Declared>(&bytes))
-                    .and_then(|record| {
-                        Program::install(&index, &modules, resolutions.clone(), library, record)
-                    })
+            let retained = dev
+                .as_ref()
+                .and_then(|(build, _)| build.session.declared.as_ref())
+                .filter(|(key, _)| *key == publication.shape);
+            let record = if let Some((_, declared)) = retained {
+                Some(declared.clone())
+            } else if layer.selected {
+                store.get(layer.key)?.and_then(|bytes| decode(&bytes))
             } else {
                 None
             };
+            let installed = record.and_then(|declared| {
+                Program::install(&index, &modules, resolutions.clone(), library, declared)
+            });
             if installed.is_some() {
                 meter::count(meter::Count::DeclaredInstalls, 1);
             }
@@ -615,9 +600,13 @@ impl Driver {
             {
                 self.layers.shape = Some(publication.shape);
             }
+            let retain_declarations = dev.is_some() && retained.is_none();
             let mut p = installed.unwrap_or_else(|| {
                 Program::declare_with_library(&index, &modules, resolutions.clone(), library)
             });
+            if retain_declarations && let Some((build, _)) = &mut dev {
+                build.session.declared = p.declared().map(|d| (publication.shape, d));
+            }
             p.schema_limits = self.schema_limits;
             p.entry = request.entry.clone();
             if report_authority {
@@ -943,6 +932,7 @@ impl Driver {
         }
         meter.finish("publish/assemble products");
         result.headers = Arc::new(std::mem::take(&mut keys.headers));
+        let authority_shape = publication.shape;
         result.root = publication.publish(&store, &prior)?;
         meter.finish("publish/program index");
         if result.accepted() && !reachable_only {
@@ -955,6 +945,8 @@ impl Driver {
                 &resolution_inputs,
                 report_authority,
                 std::iter::empty(),
+                dev.as_mut()
+                    .map(|(build, _)| (&mut build.session.authority, authority_shape)),
             )?;
         }
         let result = Arc::new(result);

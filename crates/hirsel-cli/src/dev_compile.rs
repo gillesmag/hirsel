@@ -125,12 +125,12 @@ fn work() -> Result<(), Error> {
     let mut channel = BufReader::new(socket);
     let mut line = Vec::new();
     // A dev build can check the whole source closure in one request.
-    let mut parse = ParseCache::new(128 << 20);
+    let mut session = Session::default();
     let tracing = trace::enabled();
     while channel.read_until(b'\n', &mut line)? != 0 {
         let (args, active) = serde_json::from_slice(&line)?;
         line.clear();
-        let mut build = Build::new(&mut parse, active);
+        let mut build = Build::new(&mut session, active);
         if tracing {
             trace::begin();
         }
@@ -156,4 +156,4 @@ fn work() -> Result<(), Error> {
     Ok(())
 }
 
-use hirsel_core_driver::{dev_build::Build, parse_cache::ParseCache};
+use hirsel_core_driver::dev_build::{Build, Session};
