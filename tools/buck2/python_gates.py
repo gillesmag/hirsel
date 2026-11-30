@@ -191,9 +191,10 @@ def python_gates(out, call, Raw, reads, root):
                            files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel"}))
     out.append("\n" + call("hirsel_script_test", name="test-upgrade-apply", script="tools/tests/upgrade_apply.py",
                            host=True, needs_llvm=False,
-                           data=["tools/tests/upgrade_read.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
+                           data=["tools/tests/upgrade_read.py", "tools/tests/upgrade_launcher.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
                            files_env={"HIRSEL_UPGRADE_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
                                       "HIRSEL_UPGRADE_TEST_WORKER": "//:hirsel-distribution-bin-hirsel-install",
+                                      "HIRSEL_UPGRADE_TEST_LAUNCHER": "//:hirsel-distribution-bin-hirsel-launcher",
                                       "HIRSEL_UPGRADE_TEST_FAULT_WORKER": "//:hirsel-distribution-example-fault-worker"}))
     out.append("\n" + call("hirsel_script_test", name="test-buck2-client", script="tools/tests/buck2_client.py",
                            files_env=exporter, data=["tools/tests/llvm_projection_fixture.py",

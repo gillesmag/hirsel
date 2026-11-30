@@ -87,7 +87,7 @@ pub fn project_toolchain(
     bytes: &[u8],
     root_only: bool,
 ) -> Result<(bool, Option<pkg_v1::ToolchainPin>), Report> {
-    let (root, value) = hirsel_data::project_field(
+    let (root, value, _) = hirsel_data::project_field(
         bytes,
         &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],
         (!root_only).then_some("toolchain"),
@@ -97,4 +97,26 @@ pub fn project_toolchain(
         optional(&v, pkg_v1::ToolchainPin::project).expect("checked toolchain field")
     });
     Ok((root.root() == "Workspace", pin))
+}
+
+/// Replace only the projected field. Unrelated future fields stay byte-exact.
+pub fn set_project_toolchain(bytes: &[u8], pin: &pkg_v1::ToolchainPin) -> Result<Vec<u8>, Report> {
+    let roots = [pkg_v1::Package::schema(), pkg_v1::Workspace::schema()];
+    let (_, existing, span) =
+        hirsel_data::project_field(bytes, &roots, Some("toolchain"), Limits::default())?;
+    let value = format!(
+        "Some(ToolchainPin(request: {}, release: {}, record_sha256: {}))",
+        quote(&pin.request),
+        quote(&pin.release),
+        quote(&pin.record_sha256)
+    );
+    let text = if existing.is_some() {
+        value
+    } else {
+        format!("toolchain: {value}, ")
+    };
+    let mut output = bytes.to_vec();
+    output.splice(span.start as usize..span.end as usize, text.bytes());
+    project_toolchain(&output, false)?;
+    Ok(output)
 }

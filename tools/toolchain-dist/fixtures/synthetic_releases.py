@@ -40,6 +40,18 @@ elif sys.argv[1:] == ["env", "--json"]:
                           installed_root=str(root), target=target,
                           products={{name: dict(registered=True, directory=str(root / "products" / name))
                                      for name in ("core", "std")}})))
+elif sys.argv[1:2] in (["serve"], ["build"]) and (root / "native/hirsel").is_file():
+    import os
+    os.execv(root / "native/hirsel", [str(root / "native/hirsel"), *sys.argv[1:]])
+elif sys.argv[1:] == ["synthetic-read-after"]:
+    import os
+    # The direct compiler exits. Only its child retains the inherited lease.
+    child = os.fork()
+    if child:
+        os._exit(0)
+    print(root, flush=True)
+    input()
+    print((root / {resource!r}).read_text(), end="")
 elif sys.argv[1:2] == ["synthetic-resource"]:
     # Resolve the root once, then open a sibling late, as a running compiler does.
     # The generation name comes from that root, not from this script's text, so

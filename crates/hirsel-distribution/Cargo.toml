@@ -34,3 +34,7 @@ path = "examples/fault-worker.rs"
 [[bin]]
 name = "hirsel-release"
 path = "src/bin/hirsel-release.rs"
+
+[[bin]]
+name = "hirsel-launcher"
+path = "src/bin/hirsel-launcher.rs"

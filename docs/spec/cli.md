@@ -50,6 +50,8 @@ running tool call without a reply. Closing stdin ends every open session.
 
 ## Toolchain selection
 
+The [inline toolchain floor](inline-toolchain-floor) names the first compiler that accepts a project pin. A pinned compiler below this release exits 2 with `UnsupportedInlineToolchain`, naming the requested tag and the minimum before opening a catalog.
+
 The public launcher at `$HIRSEL_HOME/bin/hirsel` selects a physical compiler
 before contacting a resident. The managed home defaults to `~/.hirsel`.
 Invoking a physical compiler directly runs that compiler. The launcher passes
@@ -193,22 +195,25 @@ progress messages. Recovery text is in `next`. Externally managed installations
 are refused locally with the appropriate package-manager action when known.
 A legacy standalone installation must be enrolled through the shell installer.
 
-Without a mode, `hirsel upgrade` applies an available change to the prefix of
-the running compiler. It downloads the verified archive into a private
-temporary directory, extracts it under `.install/`, runs the staged compiler's
-`--version` and `env --json` in a clean environment, and publishes the tree as
-`versions/<version>` with its receipt and member inventory. One atomic rename
-of `current` is the commit point. Running processes keep the generation they
-started from, and earlier generations stay on disk. A tag already published in
-the prefix is reused after its tree matches the recorded inventory. Upgrades
-never edit shell startup files.
+The standalone launcher upgrades its user default. A signed release record
+binds the tag, commit, host archive and launcher. Production uses the
+embedded release root. The qualification harness takes its root explicitly.
+An invalid signature or a record outside the delegated scope fails before
+archive admission.
 
-One writer holds the prefix's `.install/lock`. A second writer fails at once
-with exit 75 instead of waiting. The journal `.install/pending.json` records
-the old and new `current` targets before any change. The next writer, or the
-next `hirsel upgrade`, compares them with `current`: the old target discards
-the partial work, the new target finishes the bookkeeping, and any other
-target exits 2 as a stale installation. Reads never recover.
+The worker extracts a verified archive under the private prefix lock, checks
+the registered resources and runs the staged compiler's `--version` and
+`env --json` in a clean environment. It syncs the files, receipt and member
+inventory before renaming the generation into its physical directory.
+Activation verifies the retained tree, compares the previous default under
+the lock and atomically replaces the default decision. A concurrent writer
+gets exit 75. A changed default invalidates an outstanding upgrade plan.
+
+The launcher holds a shared lease across exec. A managed compiler acquires
+a lease on startup and passes it to its children. Collection needs an
+exclusive lease. Historical compilers require explicit quiesced pruning,
+which also retains the previous default. An explicit keep protects a
+physical root. The tag and digest history survives collection.
 
 The apply document has contract `submit` and outcome `Installed` with effect
 `committed`. Its result adds `status`, one of `installed`, `upgraded`,
@@ -524,8 +529,8 @@ endpoint marked down.
 process answers `build`, `run` and `test` requests from every directory and
 store, and keeps in memory the state those requests derive from unchanged
 inputs, shared between working copies of the same sources. A toolchain is
-named by the content identity of its compiler executable: two copies of one
-compiler build share a server. The process listens on `<toolchain>.sock`
+named by the linker identity and physical path of its compiler executable.
+Separate installations of the same compiler build have independent servers. The process listens on `<toolchain>.sock`
 in a directory private to the user and holds `<toolchain>.lock` there while
 it runs. It uses `hirsel/` under an absolute `XDG_RUNTIME_DIR`, or under
 the host's private per-user runtime directory when available. Linux uses

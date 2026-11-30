@@ -67,6 +67,8 @@ def apple_metadata_checks(targets):
         "//tools/decoder-fuzz:host_target.rs",
         "//tools/buck2/native-toolchain:private_fma.py",
         "//tools/toolchain-dist:product.hcfg",
+        "//tools/toolchain-dist:release-trust/root.pub",
+        "//tools/toolchain-dist:release-trust/keys.json",
     ]
     checks = []
     for triple, args in targets.items():

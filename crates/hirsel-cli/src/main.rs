@@ -16,5 +16,20 @@ fn main() {
     // would pass on to every tool it starts. Mark them all close-on-exec, so
     // a child tool inherits stdin, stdout and stderr only.
     hirsel_host_tools::close_inherited_descriptors();
+    let _generation = match std::env::current_exe()
+        .map_err(|e| {
+            hirsel_distribution::Failure::new(
+                hirsel_distribution::Code::Filesystem,
+                format!("locate running compiler: {e}"),
+            )
+        })
+        .and_then(|path| hirsel_distribution::launcher::compiler_lease(&path))
+    {
+        Ok(lease) => lease,
+        Err(failure) => {
+            eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
+            std::process::exit(failure.code.exit());
+        }
+    };
     hirsel_cli::request::main(std::env::args().skip(1).collect())
 }

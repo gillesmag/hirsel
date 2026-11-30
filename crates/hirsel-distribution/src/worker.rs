@@ -98,6 +98,19 @@ pub fn install(
 pub fn main(args: Vec<OsString>, hooks: &dyn Hooks) -> i32 {
     let mut args = args.into_iter();
     let result = match args.next().as_ref().and_then(|verb| verb.to_str()) {
+        Some("install-signed") => {
+            let args: Vec<_> = args.collect();
+            match args.as_slice() {
+                [prefix, tag] => tag
+                    .to_str()
+                    .ok_or_else(|| Failure::input("version", "expected a release tag"))
+                    .and_then(|tag| {
+                        crate::launcher::install_signed(Path::new(prefix), tag.parse()?)
+                    })
+                    .map(|()| 0),
+                _ => Err(Failure::input("arguments", "use install-signed PREFIX TAG")),
+            }
+        }
         Some("prepare") => options(args).and_then(prepare),
         Some("apply") => options(args).and_then(|options| apply(options, hooks)),
         Some("prune") => options(args).and_then(|options| prune(options, hooks)),
@@ -662,6 +675,9 @@ fn prune(options: Options, hooks: &dyn Hooks) -> Result<i32> {
         ));
     }
     if let Some(locked) = Locked::open(&prefix, HOST, false)? {
+        if crate::launcher::prune_managed(&locked)? {
+            return Ok(0);
+        }
         let pruned = locked.prune(hooks)?;
         for path in pruned.removed {
             println!("Pruned {}.", shell_quote(&display_path(&path)));
@@ -682,7 +698,12 @@ fn uninstall(options: Options, hooks: &dyn Hooks) -> Result<i32> {
         println!("Hirsel is not installed in {}.", display_path(&prefix));
         return Ok(0);
     };
-    let Some(removed) = locked.uninstall(options.no_modify_path, hooks)? else {
+    let removed = if let Some(removed) = crate::launcher::remove_managed(&locked)? {
+        Some(removed)
+    } else {
+        locked.uninstall(options.no_modify_path, hooks)?
+    };
+    let Some(removed) = removed else {
         println!(
             "Hirsel is not installed in {}.",
             display_path(locked.prefix())

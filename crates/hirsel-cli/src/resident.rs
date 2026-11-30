@@ -14,7 +14,7 @@
 //!
 //! The server listens on `<toolchain>.sock` in the user's runtime directory
 //! (see [`hirsel_host_tools::runtime_directory`]), named by the content
-//! identity of its compiler executable, and holds `<toolchain>.lock` there
+//! identity of its compiler executable and its physical product path, and holds `<toolchain>.lock` there
 //! while it runs. It re-reads its executable's identity on each request and
 //! exits once that changed. A request that panics fails alone: its client is
 //! answered 101, and the server forgets every working set, since what the
@@ -84,6 +84,14 @@ thread_local! {
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
 struct Toolchain(ContentHash);
 impl Toolchain {
+    fn at(executable: &Path, image: &Path) -> io::Result<ContentHash> {
+        let identity = hirsel_native_link::link_identity::read(&mut std::fs::File::open(image)?)?;
+        Ok(ContentHash::of_parts(
+            "hirsel.resident.product.v1",
+            [identity.0.as_slice(), executable.as_os_str().as_bytes()],
+        ))
+    }
+
     fn loaded() -> io::Result<Self> {
         static LOADED: std::sync::LazyLock<io::Result<ContentHash>> =
             std::sync::LazyLock::new(|| {
@@ -92,9 +100,7 @@ impl Toolchain {
                 hirsel_host_tools::require_named_compiler(&executable)?;
                 // The linker has already identified this executable. Read that
                 // immutable note, rather than hashing the whole compiler.
-                hirsel_native_link::link_identity::read(&mut std::fs::File::open(
-                    hirsel_host_tools::current_image()?,
-                )?)
+                Toolchain::at(&executable, &hirsel_host_tools::current_image()?)
             });
         LOADED
             .as_ref()
@@ -105,8 +111,8 @@ impl Toolchain {
     /// The toolchain the executable's file holds now: a rebuilt or replaced
     /// one has another, and a deleted one none.
     fn on_disk() -> io::Result<Self> {
-        hirsel_native_link::link_identity::read(&mut std::fs::File::open(std::env::current_exe()?)?)
-            .map(Self)
+        let path = hirsel_host_tools::compiler_executable()?;
+        Self::at(&path, &path).map(Self)
     }
     /// The name of its server's `suffix` file: 128 bits of the identity.
     fn file(self, suffix: &str) -> String {

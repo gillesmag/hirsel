@@ -186,6 +186,10 @@ impl Install {
         }
     }
 
+    pub(crate) fn manager_refusal(executable: &Path) -> Option<Failure> {
+        managers::classify(executable, true).and_then(|install| install.refusal)
+    }
+
     pub fn into_active(self) -> Result<Active> {
         if let Some(refusal) = self.refusal {
             return Err(refusal);
@@ -344,6 +348,27 @@ fn standalone(
     let directory = executable
         .parent()
         .ok_or("executable has no toolchain directory")?;
+    if let Some(receipt) =
+        crate::launcher::observed(executable, version, target).map_err(|e| e.detail)?
+    {
+        if !recognized_build || !same_inode(&owned(executable, false)?, executable_metadata) {
+            return Err("running compiler differs from its managed generation".into());
+        }
+        let public = receipt.prefix.join("bin/hirsel");
+        return Ok(Install {
+            method: Method::Standalone,
+            prefix: Some(receipt.prefix.clone()),
+            commit: None,
+            receipt: Some((directory.join(RECEIPT), receipt)),
+            refusal: Some(Failure {
+                next: vec![format!("{} upgrade", shell_quote(&display_path(&public)))],
+                ..Failure::new(
+                    Code::StaleInstall,
+                    "upgrade the user default through the public launcher",
+                )
+            }),
+        });
+    }
     let versions = directory
         .parent()
         .filter(|path| path.file_name() == Some(OsStr::new("versions")))
@@ -457,7 +482,7 @@ pub(crate) fn validate_receipt(
         || receipt.prefix.as_os_str() != prefix.as_os_str()
         || !matches!(
             receipt.installed_by.as_str(),
-            "install.sh" | "hirsel upgrade"
+            "install.sh" | "hirsel upgrade" | "hirsel toolchain"
         )
     {
         return Err(

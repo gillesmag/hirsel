@@ -65,6 +65,36 @@ struct Envelope {
     signature: String,
 }
 
+/// The site serves all three channel slots in one bounded object. Each
+/// populated slot carries a separately signed pointer.
+pub(crate) fn channel_envelope(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
+    fn slot<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<Option<Envelope>, D::Error> {
+        Ok(Option::<Object<Envelope>>::deserialize(d)?.map(|object| object.0))
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Channels {
+        #[serde(deserialize_with = "slot")]
+        latest: Option<Envelope>,
+        #[serde(deserialize_with = "slot")]
+        stable: Option<Envelope>,
+        #[serde(deserialize_with = "slot")]
+        pre: Option<Envelope>,
+    }
+    let channels: Channels = parse(bytes)?;
+    let selected = match name {
+        "stable" => channels.stable,
+        "latest" => channels.latest,
+        "pre" => channels.pre,
+        _ => return Err(Failure::input("channel", "unknown release channel")),
+    };
+    selected
+        .map(|value| serde_json::to_vec(&value).map_err(|e| Failure::integrity(e.to_string())))
+        .transpose()
+}
+
 fn b64(text: &str) -> Result<Vec<u8>> {
     STANDARD
         .decode(text)

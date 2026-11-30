@@ -146,19 +146,29 @@ impl ReleaseSource {
                 "download directory must be private and owned",
             ));
         }
-        supported_host(&plan.target)?;
-        let asset = plan.selected.asset(&plan.target);
-        let (body, length) = self.asset(&plan.selected.canonical(), &asset)?;
         let mut file = NamedTempFile::new_in(private)
             .map_err(|error| Failure::filesystem("create archive download", error))?;
-        let digest = stream(body, length, limits.compressed, &asset, &mut file)?;
-        if digest != plan.sha256 {
-            return Err(Failure::integrity(format!("{asset} checksum mismatch")));
-        }
+        self.download_to(plan, limits, &mut file)?;
         Ok(file)
     }
 
-    fn asset(&self, tag: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
+    pub(crate) fn download_to(
+        &self,
+        plan: &Plan,
+        limits: ArchiveLimits,
+        file: &mut impl std::io::Write,
+    ) -> Result<()> {
+        supported_host(&plan.target)?;
+        let asset = plan.selected.asset(&plan.target);
+        let (body, length) = self.asset(&plan.selected.canonical(), &asset)?;
+        let digest = stream(body, length, limits.compressed, &asset, file)?;
+        if digest != plan.sha256 {
+            return Err(Failure::integrity(format!("{asset} checksum mismatch")));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn asset(&self, tag: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
         match &self.assets {
             Assets::Https(base) => {
                 self.get(&format!("{base}/{}/{}", segment(tag), segment(name)), name)
@@ -189,7 +199,7 @@ impl ReleaseSource {
         }
     }
 
-    fn get(&self, url: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
+    pub(crate) fn get(&self, url: &str, name: &str) -> Result<(Box<dyn Read>, Option<u64>)> {
         let agent = self.agent.get_or_init(|| {
             Agent::config_builder()
                 .tls_config(hirsel_http::native_tls())
@@ -279,7 +289,12 @@ fn request_failure(name: &str, error: ureq::Error) -> Failure {
     Failure::new(Code::Unavailable, format!("{name}: {reason}"))
 }
 
-fn metadata(body: Box<dyn Read>, length: Option<u64>, limit: u64, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn metadata(
+    body: Box<dyn Read>,
+    length: Option<u64>,
+    limit: u64,
+    name: &str,
+) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     stream(body, length, limit, name, &mut bytes)?;
     Ok(bytes)

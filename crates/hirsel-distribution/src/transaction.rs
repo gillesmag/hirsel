@@ -227,6 +227,10 @@ impl Locked {
         }
     }
 
+    pub(crate) fn state(&self) -> &OwnedFd {
+        &self.state
+    }
+
     pub fn prefix(&self) -> &Path {
         &self.prefix
     }

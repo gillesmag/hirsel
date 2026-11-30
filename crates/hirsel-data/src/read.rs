@@ -264,7 +264,7 @@ pub fn project_field<'s>(
     roots: &[&'s Descriptor],
     name: Option<&str>,
     limits: Limits,
-) -> Result<(&'s Descriptor, Option<Value>), Report> {
+) -> Result<(&'s Descriptor, Option<Value>, Span), Report> {
     let mut pay = |_| Ok(());
     let mut collector = Collector::new(limits, &mut pay);
     let result = (|| {
@@ -277,8 +277,16 @@ pub fn project_field<'s>(
         }
         let mut kids = root.kids();
         let schema = nominal(kids.next().unwrap(), roots)?;
+        let insert = root
+            .kids()
+            .nth(1)
+            .map_or(root.span().end - 1, |arg| arg.span().start);
+        let mut span = Span {
+            start: insert,
+            end: insert,
+        };
         let Some(name) = name else {
-            return Ok(Some((schema, None)));
+            return Ok(Some((schema, None, span)));
         };
         let Body::Record(fields) = &schema.types[0].body else {
             unreachable!()
@@ -325,17 +333,17 @@ pub fn project_field<'s>(
                 )?;
             } else {
                 first = Some(key);
-                value = reader
-                    .check(arg.kids().next().unwrap(), &field.shape, 2)?
-                    .map(|(v, _)| v);
+                let node = arg.kids().next().unwrap();
+                span = node.span();
+                value = reader.check(node, &field.shape, 2)?.map(|(v, _)| v);
             }
             reader.collector.path.pop();
         }
-        Ok(Some((schema, value)))
+        Ok(Some((schema, value, span)))
     })();
     collector
         .finish(result)
-        .map(|(schema, value)| (schema, value.map(Decoded::projection)))
+        .map(|(schema, value, span)| (schema, value.map(Decoded::projection), span))
 }
 
 struct Reader<'s, 'a, 'p> {

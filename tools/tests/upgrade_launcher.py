@@ -1,0 +1,295 @@
+"""Signed generation cases in the upgrade apply harness."""
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+
+from synthetic_releases import RESOURCE, write_release
+
+
+def signed_launcher_law(root, target, launcher, fault, worker, versions):
+    """A qualification grant must never authorize the installed production launcher."""
+    import base64
+    import shlex
+    import signal
+    import time
+    A, B, C = versions
+
+    assets = root / "assets"
+    catalog = root / "catalog"
+    prefix = root / "managed"
+    bin_dir = root / "bin"
+    for path in (assets, catalog / "tags", catalog / "records", bin_dir):
+        path.mkdir(parents=True)
+    environment = dict(HOME=str(root), HIRSEL_HOME=str(prefix), XDG_RUNTIME_DIR=str(root / "runtime"),
+                       PATH=f"{bin_dir}:/usr/bin:/bin", LC_ALL="C")
+    def openssl(*args):
+        return subprocess.check_output(["openssl", *map(str, args)], cwd=root)
+    def key(name):
+        secret = root / name
+        openssl("genpkey", "-algorithm", "ED25519", "-out", secret)
+        der = openssl("pkey", "-in", secret, "-pubout", "-outform", "DER")
+        assert der[:-32] == bytes.fromhex("302a300506032b6570032100")
+        return secret, der[-32:]
+    def signed(domain, payload, keypair):
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        message = root / "signing-input"
+        message.write_bytes(b"hirsel.release." + domain + b".v2\0" + raw)
+        signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", keypair[0], "-in", message)
+        return sha256(raw).hexdigest(), json.dumps(dict(key_id=sha256(keypair[1]).hexdigest(),
+            payload=base64.b64encode(raw).decode(), signature=base64.b64encode(signature).decode()))
+    root_key, delegate = key("qualification-root.pem"), key("qualification-delegate.pem")
+    public = root / "qualification-root.pub"
+    public.write_bytes(root_key[1])
+    keys = catalog / "keys.json"
+    def authorization(sequence, grants):
+        return signed(b"keys", dict(schema=2, sequence=sequence, keys=grants), root_key)[1]
+    grant = dict(role="record", scope="*", public_key=base64.b64encode(delegate[1]).decode())
+    embedded = root / "qualification-grants.json"
+    helper = assets / f"hirsel-launcher-{target}"
+    shutil.copyfile(launcher, helper)
+    worker_name = f"hirsel-install-{target}"
+    shutil.copyfile(worker, assets / worker_name)
+    helpers = [dict(role=role, host=target, name=path.name, sha256=sha256(path.read_bytes()).hexdigest())
+               for role, path in (("launcher",helper),("worker", assets / worker_name))]
+    projects = {}
+    digests = {}
+    # A distribution may replace its launcher independently of the selected project.
+    first_image = helper.read_bytes()
+    update_image = first_image + b"qualified-test-image"
+    pointer_key = key("qualification-pointer.pem")
+    pointers = catalog / "pointers"
+    pointers.mkdir()
+    pointer_grant = dict(role="pointer",scope="*",public_key=base64.b64encode(pointer_key[1]).decode())
+    keys.write_text(authorization(1,[grant,pointer_grant]))
+    embedded.write_bytes(keys.read_bytes())
+    for version in (A, B, C):
+        solo = root / version
+        def native(archive):
+            source = Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"])
+            member = tarfile.TarInfo("native/hirsel")
+            member.mode, member.size = 0o755, source.stat().st_size
+            with source.open("rb") as stream:
+                archive.addfile(member, stream)
+            manifest = b"InvalidLateSibling(\n"
+            member = tarfile.TarInfo("late-project/hirsel.hcfg")
+            member.mode, member.size = 0o644, len(manifest)
+            archive.addfile(member, io.BytesIO(manifest))
+        sums = write_release(solo, version, (target,), extra=native if version == A else None)
+        tag = f"v{version}"
+        archive = next(solo.glob("*.tar.gz"))
+        host = dict(name=archive.name, size=archive.stat().st_size, host=target, targets=[target],
+                    assets=helpers, sha256=sha256(archive.read_bytes()).hexdigest())
+        shutil.copyfile(archive, assets / archive.name)
+        if version == C:
+            host["assets"] = [{**a,"sha256":sha256(update_image).hexdigest()} if a["role"] == "launcher"
+                              else a for a in helpers]
+        record = dict(schema=2, tag=tag, commit="0"*40, published_at=1700000000,
+                      sums_sha256=sha256(sums).hexdigest(), hosts=[host],
+                      **{"class": "pre" if "-" in version else "stable"})
+        digest, envelope = signed(b"record",record,delegate)
+        (catalog / "tags" / f"{tag}.json").write_text(envelope)
+        (catalog / "records" / f"{digest}.json").write_text(envelope)
+        project = root / f"project-{version}"
+        project.mkdir()
+        (project / "hirsel.hcfg").write_text(f'pkg_v1.Package(future: Extension(42), toolchain: '
+            f'Some(ToolchainPin(request: "{version}", release: "{version}", record_sha256: "{digest}")))')
+        projects[version], digests[version] = project, digest
+
+    qualification = [fault, "qualify", public, embedded, catalog, assets, "--"]
+    def command(args, code=0, cwd=root, **env):
+        done = subprocess.run(args,cwd=cwd,env={**environment, **env},capture_output=True,text=True,timeout=120)
+        assert done.returncode == code, (args,done.returncode,done.stdout,done.stderr)
+        return done
+    def run(*args, **kwargs):
+        return command(["hirsel",*args],**kwargs)
+    installed = prefix / "bin/hirsel"
+    command([*qualification,"install-signed",prefix,A])
+    assert installed.read_bytes() == launcher.read_bytes()
+    production = command([installed,"--version"],code=1,HIRSEL_OFFLINE="1")
+    assert "IntegrityFailure" in production.stderr and "unauthorized signer" in production.stderr, production
+
+    shim = bin_dir / "hirsel"
+    shim.write_text("#!/bin/sh\nexec " + shlex.join([str(p) for p in qualification]
+                        + ["--as-launcher",str(installed)]) + ' "$@"\n')
+    shim.chmod(0o755)
+    edit = root / "edit"
+    edit.mkdir()
+    manifest = edit / "hirsel.hcfg"
+    opaque = "future: Extension(42)"
+    original = f"pkg_v1.Package({opaque})"
+    manifest.write_text(original)
+    run("toolchain","pin",A,"--frozen",cwd=edit)
+    first_pin = manifest.read_text()
+    assert first_pin.replace(f'toolchain: Some(ToolchainPin(request: "v{A}", release: "{A}", record_sha256: "{digests[A]}")), ', "") == original
+    run("toolchain","pin","--update","--frozen",cwd=edit)
+    assert manifest.read_text() == first_pin
+    manifest.write_text(original.replace(opaque,
+        f'toolchain: Some(ToolchainPin(request: "0.4.2-pre", release: "0.4.2-pre", record_sha256: "{"0"*64}")), {opaque}'))
+    invalid = run("toolchain","show","--json",cwd=edit,code=2)
+    assert json.loads(invalid.stdout)["error"]["code"] == "UnsupportedInlineToolchain"
+    old = (prefix / ".install/default.json").read_bytes()
+    def upgrade(version, mode, status, code=0):
+        output = run("upgrade","--version",version,*mode,"--json",code=code,cwd=projects[A])
+        result = json.loads(output.stdout)
+        assert (result["exit"],result["result"]["status"],result["result"]["selected"]) == (code,status,version), result
+    upgrade(A,(),"current")
+    upgrade(B,("--check",),"available",1)
+    upgrade(B,("--dry-run",),"planned")
+    assert (prefix / ".install/default.json").read_bytes() == old
+    bad = assets / f"hirsel-v{B}-{target}.tar.gz"
+    good = bad.read_bytes()
+    bad.write_bytes(good[:len(good)//2])
+    refusal = run("toolchain","default",B,code=1)
+    assert "IntegrityFailure" in refusal.stderr and (prefix / ".install/default.json").read_bytes() == old
+    bad.write_bytes(good)
+    for barrier in ("extract","publish"):
+        run("toolchain","default",B,code=-signal.SIGKILL,HIRSEL_FAULT=f"kill-after:{barrier}")
+        assert (prefix / ".install/default.json").read_bytes() == old
+    upgrade(B,(),"upgraded")
+    upgrade(A,(),"downgraded")
+    upgrade(B,(),"upgraded")
+    run("toolchain","default",C)
+    readers = []
+    for version in (A,B):
+        proc = subprocess.Popen(["hirsel","synthetic-read-after"], cwd=projects[version], env=environment,
+                                stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        physical = Path(proc.stdout.readline().strip())
+        assert physical.parent.parent.name == "v" + version, physical
+        readers.append((proc,physical,version))
+    # Maintenance has an explicit quiescence declaration for raw historical
+    # consumers. The manager must still protect the readers it can see.
+    command([worker,"prune","--quiesced","--prefix",prefix])
+    for proc, physical, version in readers:
+        stdout,_ = proc.communicate("read\n",timeout=30)
+        assert proc.returncode == 0 and stdout == (physical / RESOURCE).read_text(), (stdout,version)
+    # Once those children exit, hold A solely through a real resident. Its
+    # first build after prune must still read the archived project's manifest.
+    physical = readers[0][1]
+    resident = subprocess.Popen(["hirsel","serve"],cwd=projects[A],env=environment)
+    try:
+        deadline = time.monotonic() + 30
+        while not list((root/"runtime/hirsel").glob("*.sock")):
+            if resident.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError("resident did not start")
+            time.sleep(.02)
+        command([worker,"prune","--quiesced","--prefix",prefix])
+        output = subprocess.run(["hirsel","build",physical/"late-project"],cwd=projects[A],env=environment,
+                                capture_output=True,text=True,timeout=60)
+        expected = f'{physical}/late-project/hirsel.hcfg: Invalid("data syntax") at  (bytes 18..19)'
+        assert output.returncode == 2 and expected in output.stderr, output
+        run("serve","--stop",cwd=projects[A])
+        assert resident.wait(timeout=10) == 0
+    finally:
+        if resident.poll() is None:
+            resident.terminate()
+            resident.wait(timeout=10)
+    command([worker,"prune","--quiesced","--prefix",prefix])
+    assert not readers[0][1].exists() and readers[1][1].exists()
+    run("toolchain","install",A,"--frozen")
+    assert readers[0][1].is_dir()
+    assert run("--version",cwd=projects[A]).stdout.splitlines()[0] == "hirsel " + A
+    candidate = prefix / ".install" / f"record-{digests[A]}.json"
+    authentic = candidate.read_bytes()
+    candidate.write_bytes(base64.b64decode(json.loads(authentic)["payload"]))
+    assert "IntegrityFailure" in run("--version",cwd=projects[A],code=1).stderr
+    candidate.write_bytes(authentic)
+    now = int(time.time())
+    pointer = dict(schema=2,sequence=1,valid_from=now-60,expires=now+3600,selector="stable",
+                   tag="v"+C,record_sha256=digests[C])
+    (pointers / "stable.json").write_text(signed(b"pointer",pointer,pointer_key)[1])
+    helper.write_bytes(b"damaged update")
+    rejected = run("toolchain","self-update",code=1)
+    assert "IntegrityFailure" in rejected.stderr and installed.read_bytes() == first_image
+    helper.write_bytes(update_image)
+    run("toolchain","self-update")
+    assert installed.read_bytes() == update_image
+    # A newly learned revocation also covers stored exact releases during frozen use.
+    keys.write_text(authorization(2,[pointer_grant]))
+    assert "IntegrityFailure" in run("toolchain","install","stable",code=1).stderr
+    assert "unauthorized signer" in run("--version",cwd=projects[A],code=1,HIRSEL_OFFLINE="1").stderr
+    marker = readers[0][1] / "private-notes"
+    marker.write_text("keep me")
+    command([worker,"uninstall","--quiesced","--prefix",prefix])
+    assert not installed.is_symlink() and marker.read_text() == "keep me"
+    assert not (marker.parent / "hirsel").exists()
+    native_project_services(root / "native-services",launcher,Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]))
+    print("Signed bootstrap and two-project launch passed. Production refused the candidate; "
+          "truncation, two killed writers, exact downgrade, late child reads and cached reinstall passed.")
+
+
+def native_project_services(directory, launcher, source):
+    """Identical compiler builds at different physical roots must have independent residents."""
+    import time
+
+    bin_dir = directory / "bin"
+    bin_dir.mkdir(parents=True)
+    shutil.copy2(launcher, bin_dir / "hirsel")
+    env = dict(PATH=f"{bin_dir}:/usr/bin:/bin", HOME=str(directory),
+               HIRSEL_HOME=str(directory/"home"), XDG_RUNTIME_DIR=str(directory/"runtime"))
+
+    def run(cwd, *args):
+        return subprocess.run(["hirsel",*args], cwd=cwd, env=env, check=True, capture_output=True,timeout=30)
+
+    def send(proc, method, ident, params=None):
+        message = dict(jsonrpc="2.0",method=method)
+        if ident is not None:
+            message["id"] = ident
+        if params is not None:
+            message["params"] = params
+        data = json.dumps(message).encode()
+        proc.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode()+data)
+        proc.stdin.flush()
+
+    def receive(proc):
+        length = None
+        while line := proc.stdout.readline():
+            if line == b"\r\n":
+                break
+            if line.lower().startswith(b"content-length:"):
+                length = int(line.split(b":")[1])
+        assert length is not None, proc.poll()
+        return json.loads(proc.stdout.read(length))
+
+    services = []
+    try:
+        for name in ("a","b"):
+            project = directory / f"project-{name}"
+            project.mkdir()
+            compiler = directory / name / "hirsel"
+            compiler.parent.mkdir()
+            shutil.copy2(source,compiler)
+            run(project,"toolchain","override","set",str(compiler))
+            daemon = subprocess.Popen(["hirsel","serve"],cwd=project,env=env)
+            editor = subprocess.Popen(["hirsel","lsp"],cwd=project,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+            services.append((project,daemon,editor))
+            send(editor,"initialize",1,{"processId":None,"rootUri":project.as_uri(),"capabilities":{}})
+            assert "capabilities" in receive(editor)["result"]
+            if sys.platform == "linux":
+                assert Path(f"/proc/{editor.pid}/exe").resolve() == compiler
+        # Both listeners have passed startup once both sockets exist.
+        deadline = time.monotonic()+30
+        while len(list((directory/"runtime/hirsel").glob("*.sock"))) != 2:
+            if time.monotonic() > deadline or any(daemon.poll() is not None for _,daemon,_ in services):
+                raise AssertionError("resident compilers did not start independently")
+            time.sleep(.02)
+        for i,(project,daemon,editor) in enumerate(services):
+            run(project,"serve","--stop")
+            assert daemon.wait(timeout=10) == 0
+            if i == 0:
+                assert services[1][1].poll() is None
+            send(editor,"shutdown",2)
+            assert receive(editor)["id"] == 2
+            send(editor,"exit",None)
+            assert editor.wait(timeout=10) == 0
+    finally:
+        for _,daemon,editor in services:
+            for process in (daemon,editor):
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)

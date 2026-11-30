@@ -37,7 +37,14 @@ impl Decisions for History {
     fn checkpoint(&self, _: &str) -> Result<Option<Checkpoint>> {
         Ok(self.0.get())
     }
-    fn advance(&self, name: &str, previous: Option<Checkpoint>, new: Checkpoint) -> Result<()> {
+    fn advance(
+        &self,
+        name: &str,
+        previous: Option<Checkpoint>,
+        new: Checkpoint,
+        _: &[u8],
+        _: &Release,
+    ) -> Result<()> {
         assert_eq!(name, "stable");
         assert_eq!(self.0.replace(Some(new)), previous);
         Ok(())
@@ -204,11 +211,11 @@ fn toolchain_selection_contract() {
         decisions: &history,
         remote: &never,
     };
-    let Resolution::Release {
+    let Resolution::Release(Release {
         tag,
         root: generation,
         ..
-    } = resolver.resolve(&winner, true, &[]).unwrap()
+    }) = resolver.resolve(&winner, true, &[]).unwrap()
     else {
         panic!("expected release")
     };
@@ -256,6 +263,7 @@ fn toolchain_selection_contract() {
     }
     .resolve(&winner, false, &[])
     .unwrap_err();
+    assert_eq!(refusal.code, Code::UnsupportedInlineToolchain);
     assert!(refusal.detail.contains("v1.0.0-rc.2") && refusal.detail.contains("v1.1.0"));
 
     let stable_digest: Digest = corpus["digest"].as_str().unwrap().parse().unwrap();
@@ -267,12 +275,12 @@ fn toolchain_selection_contract() {
         expected: Some(Lookup::Pointer("stable")),
         result: Some(input("pointer").to_vec()),
     };
-    let Resolution::Release {
+    let Resolution::Release(Release {
         tag,
         record,
         archive: selected_archive,
         ..
-    } = Resolver {
+    }) = Resolver {
         cached: &stable_record,
         remote: &stable_pointer,
         ..resolver
@@ -329,11 +337,11 @@ fn toolchain_selection_contract() {
         .resolve(&project_pin, true, &[]);
         let expected = case["expect"].as_str().unwrap();
         if expected == "ok" {
-            let Resolution::Release {
+            let Resolution::Release(Release {
                 record,
                 archive: selected,
                 ..
-            } = answer.unwrap()
+            }) = answer.unwrap()
             else {
                 panic!("expected {name} to resolve")
             };

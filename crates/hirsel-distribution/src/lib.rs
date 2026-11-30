@@ -5,6 +5,7 @@ mod fsx;
 mod host;
 mod install;
 mod inventory;
+pub mod launcher;
 mod path;
 mod release;
 pub mod selection;
@@ -32,6 +33,7 @@ use std::{fmt, io};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Code {
     InvalidInput,
+    UnsupportedInlineToolchain,
     StaleInstall,
     ExternallyManaged,
     UnownedPrefix,
@@ -50,6 +52,7 @@ impl Code {
     pub fn name(self) -> &'static str {
         match self {
             Self::InvalidInput => "InvalidInput",
+            Self::UnsupportedInlineToolchain => "UnsupportedInlineToolchain",
             Self::StaleInstall => "StaleInstall",
             Self::ExternallyManaged => "ExternallyManaged",
             Self::UnownedPrefix => "UnownedPrefix",
@@ -67,7 +70,7 @@ impl Code {
 
     pub fn exit(self) -> i32 {
         match self {
-            Self::InvalidInput | Self::StaleInstall => 2,
+            Self::InvalidInput | Self::UnsupportedInlineToolchain | Self::StaleInstall => 2,
             Self::Busy
             | Self::Unavailable
             | Self::NoSpace

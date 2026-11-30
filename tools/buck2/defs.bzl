@@ -219,6 +219,10 @@ def _compile_env(package_name, crate, version, build_script):
 CLIPPY_TWINS = read_root_config("hirsel", "clippy", "false") == "true"
 
 def _rust(rule, name, **attrs):
+    if attrs.get("crate_root", "").startswith("crates/hirsel-distribution/"):
+        trust = ["tools/toolchain-dist/release-trust/" + file for file in ["keys.json", "root.pub"]]
+        attrs["srcs"] = selects.apply(attrs["srcs"], lambda paths: [p for p in paths if p not in trust])
+        attrs["mapped_srcs"] = {"//tools/toolchain-dist:" + path.removeprefix("tools/toolchain-dist/"): path for path in trust}
     if attrs.get("crate") == "hirsel_core_ids":
         attrs["features"] = attrs.get("features", []) + select({
             "root//tools/buck2:front_observer_enabled": ["front-observer"], "DEFAULT": [],

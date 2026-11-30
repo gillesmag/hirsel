@@ -1,0 +1,501 @@
+//! Process entry point for the standalone toolchain manager.
+mod bindings;
+mod catalog;
+mod generations;
+pub use generations::compiler_lease;
+pub(crate) use generations::observed;
+mod maintenance;
+pub(crate) use maintenance::remove_managed;
+mod output;
+mod ownership;
+mod pin;
+mod upgrade;
+
+use crate::{
+    Code, Failure, Result, fsx,
+    host::HOST,
+    install::STATE,
+    selection::{self, Invocation, LocalCompiler, Request, Resolution},
+};
+use rustix::{fd::OwnedFd, fs::Mode, io::Errno};
+use std::{
+    env,
+    ffi::OsStr,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn home(launcher: &Path) -> Result<PathBuf> {
+    let prefix = env::var_os("HIRSEL_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let bin = launcher.parent()?;
+            if bin.file_name()? == STATE && launcher.file_name()?.to_str()?.starts_with("launcher-")
+            {
+                Some(bin.parent()?.to_owned())
+            } else {
+                env::var_os("HOME").map(|home| PathBuf::from(home).join(".hirsel"))
+            }
+        })
+        .ok_or_else(|| Failure::input("home", "set HIRSEL_HOME or HOME"))?;
+    if !prefix.is_absolute() || crate::install::forbidden_prefix(&prefix) {
+        return Err(Failure::input(
+            "home",
+            "HIRSEL_HOME must name a permitted absolute standalone prefix",
+        ));
+    }
+    Ok(prefix)
+}
+
+fn state(home: &Path) -> Result<Option<OwnedFd>> {
+    let dir = match rustix::fs::open(home, fsx::DIR, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(Failure::filesystem("open manager home", error.into())),
+    };
+    fsx::check_owned(&dir, "manager home")?;
+    fsx::owned_dir(&dir, STATE, None)
+}
+
+fn owns(home: &Path, state: Option<&OwnedFd>) -> Result<bool> {
+    if let Some(state) = state {
+        if let Some(owner) = fsx::read_record::<crate::Owner>(state, "owner.json")? {
+            if owner.v == 2 && crate::install::valid_hex(&owner.install_id, 32) {
+                return Ok(true);
+            }
+            return Err(Failure::new(
+                Code::UnownedPrefix,
+                "standalone prefix requires explicit bootstrap enrollment",
+            ));
+        }
+        if fsx::entries(state)?.iter().any(|(name, _)| name != "lock") {
+            return Err(Failure::new(
+                Code::UnownedPrefix,
+                "prefix contains unowned manager state",
+            ));
+        }
+    }
+    let dir = match rustix::fs::open(home, fsx::DIR, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT) => return Ok(false),
+        Err(e) => return Err(Failure::filesystem("inspect manager prefix", e.into())),
+    };
+    fsx::check_owned(&dir, "manager home")?;
+    if fsx::entries(&dir)?.iter().any(|(name, _)| name != STATE) {
+        return Err(Failure::new(
+            Code::UnownedPrefix,
+            "prefix contains unowned files; select an empty prefix or use explicit installer enrollment",
+        ));
+    }
+    Ok(false)
+}
+
+fn lock(home: &Path, create: bool) -> Result<Option<crate::Locked>> {
+    owns(home, state(home)?.as_ref())?;
+    let Some(locked) = crate::Locked::open(home, HOST, create)? else {
+        return Ok(None);
+    };
+    if !owns(home, Some(locked.state()))? {
+        if !create {
+            return Ok(None);
+        }
+        fsx::write_record(
+            locked.state(),
+            "owner.json",
+            &crate::Owner {
+                v: 2,
+                install_id: fsx::random_hex()?,
+            },
+        )?;
+    }
+    Ok(Some(locked))
+}
+
+/// Explicit release authority for an invocation. Only the qualification
+/// executable takes this from its harness. The production binary binds its
+/// root, initial grants and origin below.
+pub struct Authority<'a> {
+    pub root: &'a [u8; 32],
+    pub grants: &'a [u8],
+    pub catalog: &'a dyn selection::Catalog,
+    pub assets: &'a crate::ReleaseSource,
+    pub hooks: &'a dyn crate::Hooks,
+}
+
+impl<'a> Authority<'a> {
+    fn production(source: &'a crate::ReleaseSource) -> Self {
+        Self {
+            root: catalog::ROOT,
+            grants: catalog::KEYS,
+            catalog: source,
+            assets: source,
+            hooks: &(),
+        }
+    }
+}
+
+pub(crate) fn prune_managed(locked: &crate::Locked) -> Result<bool> {
+    if fsx::read_record::<crate::Owner>(locked.state(), "owner.json")?.is_some_and(|o| o.v == 2) {
+        generations::owned_id(locked.state())?;
+        generations::collect(locked, false, true)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub(crate) fn install_signed(home: &Path, tag: crate::Tag) -> Result<()> {
+    let source = crate::ReleaseSource::published();
+    bootstrap(home, tag, &Authority::production(&source))
+}
+
+pub fn bootstrap(home: &Path, tag: crate::Tag, authority: &Authority<'_>) -> Result<()> {
+    if !home.is_absolute() || crate::install::forbidden_prefix(home) {
+        return Err(Failure::input(
+            "prefix",
+            "expected a permitted absolute standalone prefix",
+        ));
+    }
+    let state = state(home)?;
+    owns(home, state.as_ref())?;
+    let offline = env::var_os("HIRSEL_OFFLINE").as_deref() == Some(OsStr::new("1"));
+    let channel = crate::Channel::Exact(tag);
+    let selection = catalog::Selection::Bootstrap(&channel);
+    let Resolution::Release(release) =
+        catalog::resolve(home, home, selection, authority, offline, state.as_ref())?
+    else {
+        unreachable!()
+    };
+    ownership::bootstrap(home, &release, authority, offline)
+}
+
+pub fn run() -> Result<i32> {
+    let published = crate::ReleaseSource::published();
+    let authority = Authority::production(&published);
+    run_with(&authority, env::args_os().skip(1).collect())
+}
+
+pub fn run_with(authority: &Authority<'_>, arguments: Vec<std::ffi::OsString>) -> Result<i32> {
+    let executable = env::current_exe().map_err(fsx::io_failure("locate launcher"))?;
+    run_at(authority, &executable, arguments)
+}
+
+pub fn run_at(
+    authority: &Authority<'_>,
+    executable: &Path,
+    arguments: Vec<std::ffi::OsString>,
+) -> Result<i32> {
+    let cwd = env::current_dir().map_err(fsx::io_failure("locate invocation directory"))?;
+    let invocation = Invocation::parse(&cwd, arguments, env::var_os("HIRSEL_OFFLINE").as_deref())?;
+    let args = &invocation.arguments;
+    let first = args.first().and_then(|arg| arg.to_str());
+    let is_show = first == Some("toolchain") && args.get(1).is_some_and(|arg| arg == "show");
+    let contract = if first == Some("upgrade") {
+        upgrade::contract(args)
+    } else {
+        "read"
+    };
+    let result = home(executable).and_then(|home| {
+        if first == Some("upgrade") {
+            upgrade::run(&home, executable, &invocation, authority, contract)
+        } else {
+            dispatch(&home, executable, &invocation, authority).map(|()| 0)
+        }
+    });
+    match result {
+        Err(error)
+            if (is_show || first == Some("upgrade")) && args.iter().any(|arg| arg == "--json") =>
+        {
+            let command = if is_show { "toolchain show" } else { "upgrade" };
+            Ok(output::failure(command, contract, &error))
+        }
+        other => other,
+    }
+}
+
+fn parse(arguments: &[std::ffi::OsString]) -> Result<hirsel_cli_args::Action> {
+    let utf8 = arguments
+        .iter()
+        .map(|word| {
+            word.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Failure::input("arguments", "invalid UTF-8 argument"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    hirsel_cli_args::parse_detailed(utf8).map_err(|error| {
+        let field = match error {
+            hirsel_cli_args::ParseError::Duplicate { option, .. } => option.trim_start_matches('-'),
+            _ => "arguments",
+        };
+        Failure::input(field, error.into_detail())
+    })
+}
+
+fn dispatch(
+    home: &Path,
+    executable: &Path,
+    invocation: &Invocation,
+    authority: &Authority<'_>,
+) -> Result<()> {
+    let args: Vec<_> = invocation.arguments.iter().map(|s| s.as_os_str()).collect();
+    let manager = args.first() == Some(&OsStr::new("toolchain"));
+    let sub = if manager {
+        args.get(1).and_then(|arg| arg.to_str())
+    } else {
+        None
+    };
+    // Preserve physical override paths as OS strings.
+    if sub == Some("override")
+        && matches!(args.get(2).and_then(|w| w.to_str()), Some("set" | "unset"))
+        && !args.iter().any(|arg| *arg == "--help" || *arg == "-h")
+    {
+        return bindings::change(home, &invocation.directory, executable, &args[2..]);
+    }
+    let request = if manager {
+        match parse(&invocation.arguments)? {
+            hirsel_cli_args::Action::Help(command) => {
+                print!("{}", hirsel_cli_args::help(command));
+                return Ok(());
+            }
+            hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Toolchain(request)) => {
+                Some(request)
+            }
+            _ => return Err(Failure::input("arguments", "expected toolchain command")),
+        }
+    } else {
+        None
+    };
+    let state = state(home)?;
+    let default = default_release(state.as_ref())?.map(|d| d.record);
+    if manager && matches!(sub, Some("list" | "gc")) {
+        let Some(dir) = state.as_ref() else {
+            return Ok(());
+        };
+        if sub == Some("list") && args.len() == 2 {
+            for generation in generations::list(dir)? {
+                let path = generation.path(home);
+                if path.is_dir() {
+                    println!("{}", path.display());
+                }
+            }
+            return Ok(());
+        }
+        let dry = args[2..] == [OsStr::new("--dry-run")];
+        if sub != Some("gc") || args.len() != 2 && !dry {
+            return Err(Failure::input(
+                "arguments",
+                "use toolchain list or toolchain gc [--dry-run]",
+            ));
+        }
+        let locked = lock(home, false)?
+            .ok_or_else(|| Failure::new(Code::StaleInstall, "manager home disappeared"))?;
+        return generations::collect(&locked, dry, false);
+    }
+    if sub == Some("self-update") {
+        if args.len() != 2 {
+            return Err(Failure::input("arguments", "use toolchain self-update"));
+        }
+        ownership::check_owner(home, executable)?;
+        let Resolution::Release(release) = catalog::resolve(
+            home,
+            executable,
+            catalog::Selection::Bootstrap(&crate::Channel::Default),
+            authority,
+            invocation.offline,
+            state.as_ref(),
+        )?
+        else {
+            unreachable!()
+        };
+        return ownership::update(home, executable, &release, invocation.offline, authority);
+    }
+    let manifest = if sub == Some("pin") {
+        Some(pin::Manifest::find(&invocation.directory)?)
+    } else {
+        None
+    };
+    let winner = if matches!(sub, Some("install" | "default" | "pin")) {
+        let request = request.as_ref().expect("manager request");
+        let selector = match (
+            request.positional.as_deref(),
+            request
+                .options
+                .contains(&hirsel_cli_args::ToolchainOption::PinUpdate),
+            &manifest,
+        ) {
+            (Some(spec), false, _) => spec.parse()?,
+            (None, true, Some(manifest)) => manifest
+                .previous
+                .as_ref()
+                .ok_or_else(|| Failure::input("toolchain", "project has no pin to refresh"))?
+                .request
+                .clone(),
+            _ => {
+                return Err(Failure::input(
+                    "arguments",
+                    "expected one selector or pin --update",
+                ));
+            }
+        };
+        if manifest.is_some()
+            && let selection::Selector::Exact(tag) = &selector
+        {
+            catalog::check_pin_floor(tag)?;
+        }
+        selection::Winner {
+            source: selection::Source::Argument,
+            request: Request::Published(selector),
+        }
+    } else {
+        let overrides = bindings::read(state.as_ref(), &invocation.directory)?;
+        selection::discover(
+            invocation,
+            env::var_os("HIRSEL_TOOLCHAIN").as_deref(),
+            &overrides,
+            default,
+        )?
+    };
+    let resolution = match &winner.request {
+        Request::Local {
+            path,
+            expect_commit,
+        } => LocalCompiler::inspect(path, executable, expect_commit.as_deref())
+            .map(Resolution::Local),
+        _ => catalog::resolve(
+            home,
+            executable,
+            catalog::Selection::Project(&winner),
+            authority,
+            invocation.offline,
+            state.as_ref(),
+        ),
+    };
+    if sub == Some("show") {
+        if args.len() != 2 && args[2..] != [OsStr::new("--json")] {
+            return Err(Failure::input("arguments", "use toolchain show [--json]"));
+        }
+        return output::show(home, state.as_ref(), &winner, resolution, args.len() == 3);
+    }
+    let resolution = resolution?;
+    if let Some(manifest) = manifest {
+        let Resolution::Release(release) = &resolution else {
+            unreachable!()
+        };
+        let Request::Published(selector) = &winner.request else {
+            unreachable!()
+        };
+        catalog::check_pin_floor(&release.tag)?;
+        let locked = lock(home, true)?.expect("created manager home");
+        catalog::recheck(&locked, authority, release)?;
+        catalog::remember(&locked, &release.tag, release.record, &release.envelope)?;
+        drop(locked);
+        return manifest.write(&selector.to_string(), release);
+    }
+    let mut lease = None;
+    let mut command = match resolution {
+        Resolution::Local(local) => {
+            if manager {
+                return Err(Failure::input(
+                    "toolchain",
+                    "this command requires a managed release",
+                ));
+            }
+            let mut command = Command::new(&local.executable);
+            command.env(
+                "HIRSEL_TOOLCHAIN",
+                local.product.as_ref().unwrap_or(&local.executable),
+            );
+            command
+        }
+        Resolution::Release(release) => {
+            if manager && !matches!(sub, Some("install" | "default" | "keep" | "unkeep")) {
+                return Err(Failure::input("toolchain", "unknown manager command"));
+            }
+            let dir = generations::ensure(home, &release, invocation.offline, authority)?;
+            match sub {
+                Some("install") => return Ok(()),
+                Some("default") => return activate(home, &release, default, authority),
+                Some(verb @ ("keep" | "unkeep")) if args.len() == 2 => {
+                    let locked = lock(home, false)?.ok_or_else(|| {
+                        Failure::new(Code::StaleInstall, "manager home disappeared")
+                    })?;
+                    return generations::keep(&locked, &release, verb == "keep");
+                }
+                Some(_) => return Err(Failure::input("arguments", "invalid manager arguments")),
+                None => (),
+            }
+            // All compiler descendants inherit this open file description.
+            // Closing our Rust handle after a failed exec releases the lease.
+            rustix::io::fcntl_setfd(&dir, rustix::io::FdFlags::empty())
+                .map_err(fsx::fs("inherit generation lease"))?;
+            lease = Some(dir);
+            let mut command = Command::new(release.root.join("hirsel"));
+            command.env("HIRSEL_TOOLCHAIN", format!("record:{}", release.record));
+            command
+        }
+    };
+    let error = command
+        .current_dir(&invocation.directory)
+        .args(&invocation.arguments)
+        .exec();
+    drop(lease);
+    Err(Failure::filesystem("exec selected compiler", error))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefaultRelease {
+    record: crate::Digest,
+    previous: Option<crate::Digest>,
+}
+
+fn default_release(state: Option<&OwnedFd>) -> Result<Option<DefaultRelease>> {
+    state
+        .map(|dir| fsx::read_record(dir, "default.json"))
+        .transpose()
+        .map(Option::flatten)
+}
+
+fn activate(
+    home: &Path,
+    release: &selection::Release,
+    expected: Option<crate::Digest>,
+    authority: &Authority<'_>,
+) -> Result<()> {
+    let locked = lock(home, false)?
+        .ok_or_else(|| Failure::new(Code::StaleInstall, "manager home disappeared"))?;
+    catalog::recheck(&locked, authority, release)?;
+    let previous = default_release(Some(locked.state()))?.map(|d| d.record);
+    if previous == Some(release.record) {
+        return Ok(());
+    }
+    if previous != expected {
+        return Err(Failure::new(
+            Code::StaleInstall,
+            "default changed during resolution",
+        ));
+    }
+    generations::verify_retained(&locked, release)?;
+    authority
+        .hooks
+        .before(crate::Barrier::Commit)
+        .map_err(fsx::io_failure("activate default"))?;
+    let result = fsx::write_record(
+        locked.state(),
+        "default.json",
+        &DefaultRelease {
+            record: release.record,
+            previous,
+        },
+    );
+    if let Err(failure) = result {
+        let effect = match default_release(Some(locked.state())) {
+            Ok(Some(d)) if d.record == release.record => crate::Effect::Committed,
+            Ok(_) => crate::Effect::None,
+            Err(_) => crate::Effect::Unknown,
+        };
+        return Err(failure.with_effect(effect));
+    }
+    authority.hooks.after(crate::Barrier::Commit);
+    Ok(())
+}

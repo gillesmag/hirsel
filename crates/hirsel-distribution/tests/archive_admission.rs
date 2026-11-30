@@ -280,3 +280,103 @@ fn archive_admission() {
         Code::IntegrityFailure
     );
 }
+
+/// Directory selection used to switch a single public symlink. The second
+/// project could redirect the first project's compiler or a late child.
+#[test]
+fn concurrent_project_launches() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::process::ExitStatusExt,
+        process::{Command, Stdio},
+    };
+
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path().canonicalize().unwrap();
+    let bin = root.join("bin");
+    let home = root.join("manager");
+    fs::create_dir(&bin).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_hirsel-launcher"), bin.join("hirsel")).unwrap();
+    fs::set_permissions(bin.join("hirsel"), fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |cwd: &std::path::Path| {
+        let mut command = Command::new("hirsel");
+        command
+            .env_clear()
+            .env("HOME", &root)
+            .env("HIRSEL_HOME", &home)
+            .env("PATH", &bin)
+            .current_dir(cwd);
+        command
+    };
+    let launch = |version: &str| {
+        let project = root.join(format!("checkout-{version}"));
+        let product = root.join(format!("compiler-{version}"));
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&product).unwrap();
+        let image = product.join("hirsel");
+        fs::write(&image, br#"#!/bin/sh
+case "$1" in signal) exec /usr/bin/python3 -c 'import signal; signal.raise_signal(signal.SIGTERM)' ;; esac
+printf '%s\n' "$0" "$PWD" "$@"
+read resume || exit 90
+read version < "${0%/*}/version"
+printf '%s\n' "$version"
+exit 23
+"#).unwrap();
+        fs::set_permissions(&image, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(product.join("version"), format!("{version}\n")).unwrap();
+        let binding = run(&project)
+            .args(["toolchain", "override", "set"])
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(
+            binding.status.success(),
+            "{}",
+            String::from_utf8_lossy(&binding.stderr)
+        );
+        let mut child = run(&project)
+            .args(["run", "--", "", "one two", "--frozen"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        for expected in [
+            image.to_str().unwrap(),
+            project.to_str().unwrap(),
+            "run",
+            "--",
+            "",
+            "one two",
+            "--frozen",
+        ] {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            assert_eq!(line.strip_suffix('\n'), Some(expected));
+        }
+        (project, child, stdout)
+    };
+    let (first, a, output_a) = launch("1.2.3");
+    let (_, b, output_b) = launch("2.0.0");
+    for (mut child, mut stdout, version) in [(a, output_a, "1.2.3"), (b, output_b, "2.0.0")] {
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        assert_eq!(line.trim_end(), version);
+        assert_eq!(child.wait().unwrap().code(), Some(23));
+    }
+    assert_eq!(
+        run(&first).arg("signal").status().unwrap().signal(),
+        Some(15)
+    );
+    assert!(
+        run(&first)
+            .args(["toolchain", "override", "unset"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let missing = run(&first).args(["check", "--frozen"]).output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no default toolchain"));
+}

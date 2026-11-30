@@ -10,6 +10,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup<'a> {
+    Authorization,
     Tag(&'a Tag),
     Record(Digest),
     Pointer(&'a str),
@@ -21,7 +22,7 @@ pub trait Catalog {
     fn open(&self, key: Lookup<'_>) -> Result<Option<Box<dyn Read + '_>>>;
 }
 
-fn read(catalog: &dyn Catalog, key: Lookup<'_>) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read(catalog: &dyn Catalog, key: Lookup<'_>) -> Result<Option<Vec<u8>>> {
     let Some(stream) = catalog.open(key)? else {
         return Ok(None);
     };
@@ -38,30 +39,43 @@ fn read(catalog: &dyn Catalog, key: Lookup<'_>) -> Result<Option<Vec<u8>>> {
 
 /// The manager stores these values in its private state. A replacement compares
 /// the old checkpoint under the writer lock and commits only on equality.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Checkpoint {
     pub sequence: u64,
+    pub expires: u64,
     pub envelope: Digest,
 }
 
 pub trait Decisions {
     fn tag_for_record(&self, record: Digest) -> Result<Option<Tag>>;
     fn checkpoint(&self, selector: &str) -> Result<Option<Checkpoint>>;
-    fn advance(&self, selector: &str, previous: Option<Checkpoint>, new: Checkpoint) -> Result<()>;
+    fn advance(
+        &self,
+        selector: &str,
+        previous: Option<Checkpoint>,
+        new: Checkpoint,
+        bytes: &[u8],
+        release: &Release,
+    ) -> Result<()>;
 }
 
 #[derive(Debug)]
 pub enum Resolution {
     Local(LocalCompiler),
-    Release {
-        tag: Tag,
-        commit: String,
-        record: Digest,
-        archive: Digest,
-        size: u64,
-        host: String,
-        root: PathBuf,
-    },
+    Release(Release),
+}
+
+#[derive(Debug)]
+pub struct Release {
+    pub tag: Tag,
+    pub commit: String,
+    pub record: Digest,
+    pub archive: Digest,
+    pub size: u64,
+    pub host: String,
+    pub root: PathBuf,
+    pub envelope: Vec<u8>,
+    pub launcher_asset: Option<(String, Digest)>,
 }
 
 pub struct Resolver<'a> {
@@ -75,6 +89,20 @@ pub struct Resolver<'a> {
     pub trust: &'a Trust,
     pub decisions: &'a dyn Decisions,
     pub now: u64,
+}
+
+pub(crate) fn check_pin_floor(tag: &Tag, first: &Tag) -> Result<()> {
+    if tag.cmp_precedence(first).is_lt() {
+        return Err(Failure::new(
+            Code::UnsupportedInlineToolchain,
+            format!(
+                "{} predates inline toolchain pins; select {} or later",
+                tag.canonical(),
+                first.canonical()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 impl Resolver<'_> {
@@ -129,20 +157,7 @@ impl Resolver<'_> {
                     .map(Resolution::Local)
             }
             Request::Pinned(pin) => {
-                if pin
-                    .release
-                    .cmp_precedence(self.first_inline_release)
-                    .is_lt()
-                {
-                    return Err(Failure::input(
-                        "toolchain",
-                        format!(
-                            "{} predates inline toolchain pins; select {} or later",
-                            pin.release.canonical(),
-                            self.first_inline_release.canonical()
-                        ),
-                    ));
-                }
+                check_pin_floor(&pin.release, self.first_inline_release)?;
                 self.exact(
                     &pin.release,
                     Some(pin.record),
@@ -171,7 +186,8 @@ impl Resolver<'_> {
 
     fn pointer(&self, name: &str, offline: bool, targets: &[String]) -> Result<Option<Resolution>> {
         let previous = self.decisions.checkpoint(name)?;
-        let source = if offline { self.cached } else { self.remote };
+        let cached = offline || previous.is_some_and(|p| self.now < p.expires);
+        let source = if cached { self.cached } else { self.remote };
         let Some(bytes) = read(source, Lookup::Pointer(name))? else {
             return Ok(None);
         };
@@ -179,7 +195,7 @@ impl Resolver<'_> {
         // Any new envelope must advance the persisted per-selector sequence.
         let envelope = Digest::of(&bytes);
         let prior = previous.map_or(0, |p| {
-            if offline && p.envelope == envelope {
+            if cached && p.envelope == envelope {
                 p.sequence.saturating_sub(1)
             } else {
                 p.sequence
@@ -188,9 +204,10 @@ impl Resolver<'_> {
         let pointer = self.trust.pointer(&bytes, name, self.now, prior)?;
         let new = Checkpoint {
             sequence: pointer.sequence,
+            expires: pointer.expires,
             envelope,
         };
-        if offline && previous != Some(new) {
+        if cached && previous != Some(new) {
             return Err(Failure::integrity(
                 "cached pointer differs from local checkpoint",
             ));
@@ -200,11 +217,13 @@ impl Resolver<'_> {
             pointer.record(self.trust, &record)?,
             pointer.record_sha256,
             targets,
+            record,
         )?;
         if previous != Some(new) {
-            self.decisions.advance(name, previous, new)?;
+            self.decisions
+                .advance(name, previous, new, &bytes, &release)?;
         }
-        Ok(Some(release))
+        Ok(Some(Resolution::Release(release)))
     }
 
     fn bytes(&self, tag: &Tag, digest: Option<Digest>, offline: bool) -> Result<Vec<u8>> {
@@ -248,7 +267,8 @@ impl Resolver<'_> {
                 "release record differs from the pinned request",
             ));
         }
-        self.host_release(record, digest, targets)
+        self.host_release(record, digest, targets, bytes)
+            .map(Resolution::Release)
     }
 
     fn host_release(
@@ -256,7 +276,8 @@ impl Resolver<'_> {
         record: Record,
         digest: Digest,
         targets: &[String],
-    ) -> Result<Resolution> {
+        envelope: Vec<u8>,
+    ) -> Result<Release> {
         let tag = record.tag.canonical();
         let row = record
             .hosts
@@ -286,7 +307,7 @@ impl Resolver<'_> {
             .join(tag)
             .join(&row.host)
             .join(row.sha256.to_string());
-        Ok(Resolution::Release {
+        Ok(Release {
             tag: record.tag,
             commit: record.commit,
             record: digest,
@@ -294,6 +315,12 @@ impl Resolver<'_> {
             archive: row.sha256,
             size: row.size,
             root,
+            envelope,
+            launcher_asset: row
+                .assets
+                .into_iter()
+                .find(|a| a.role == crate::statements::AssetRole::Launcher)
+                .map(|a| (a.name, a.sha256)),
         })
     }
 }

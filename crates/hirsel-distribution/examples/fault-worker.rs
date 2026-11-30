@@ -38,8 +38,18 @@ fn kill() -> ! {
 
 hirsel_guard::install!();
 
+#[path = "fault_worker/qualification.rs"]
+mod qualification;
+use qualification::qualification;
+
 fn main() {
-    let spec = std::env::var("HIRSEL_FAULT").expect("HIRSEL_FAULT names the fault");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let qualify = args.first().is_some_and(|v| v == "qualify");
+    let spec = std::env::var("HIRSEL_FAULT").ok();
+    if qualify && spec.is_none() {
+        return finish(qualification(&args[1..], &()));
+    }
+    let spec = spec.expect("HIRSEL_FAULT names the fault");
     let mut parts = spec.split(':');
     let when = parts.next().unwrap_or_default().to_owned();
     let name = parts.next().unwrap_or_default();
@@ -58,8 +68,18 @@ fn main() {
         barrier,
         errno,
     };
-    std::process::exit(hirsel_distribution::worker::main(
-        std::env::args_os().skip(1).collect(),
-        &fault,
-    ));
+    if qualify {
+        return finish(qualification(&args[1..], &fault));
+    }
+    std::process::exit(hirsel_distribution::worker::main(args, &fault));
+}
+
+fn finish(result: hirsel_distribution::Result<i32>) {
+    if let Ok(code) = result {
+        std::process::exit(code);
+    }
+    if let Err(error) = result {
+        eprintln!("hirsel: {}: {}", error.code.name(), error);
+        std::process::exit(error.code.exit());
+    }
 }

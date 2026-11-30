@@ -22,6 +22,7 @@ from urllib.parse import quote
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolchain-dist/fixtures"))
+from upgrade_launcher import signed_launcher_law
 from synthetic_releases import RESOURCE, TARGETS, write_release, write_v0_tree
 from upgrade_read import (ASSET_PREFIX, ASSETS, ReleaseProxy, make_install, openssl_ca,
                           serving, snapshot, sums_path)
@@ -732,11 +733,16 @@ def ownership_laws(fx, prefix, home):
 
 def main():
     os.umask(0o022)
-    source = Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]).resolve()
     worker = Path(os.environ["HIRSEL_UPGRADE_TEST_WORKER"]).resolve()
     fault = Path(os.environ["HIRSEL_UPGRADE_TEST_FAULT_WORKER"]).resolve()
     with tempfile.TemporaryDirectory(prefix="hirsel-upgrade-apply-") as temp:
         root = Path(temp).resolve()
+        if sys.argv[1:] == ["--signed-launcher"]:
+            import platform
+            target = {"Linux": TARGETS[0], "Darwin": TARGETS[1]}[platform.system()]
+            signed_launcher_law(root,target,Path(os.environ["HIRSEL_UPGRADE_TEST_LAUNCHER"]).resolve(),fault,worker,(A,B,C))
+            return
+        source = Path(os.environ["HIRSEL_UPGRADE_TEST_DRIVER"]).resolve()
         home = root / "isolated-home"
         home.mkdir()
         with serving(ReleaseProxy(openssl_ca(root))) as proxy:
@@ -749,6 +755,9 @@ def main():
             initial = json.loads(run(source, "version", "--json").stdout)["result"]
             target = initial["target"]
             cli_laws(run, proxy, source, root, target, initial["version"])
+        signed_root = root / "signed"
+        signed_root.mkdir()
+        signed_launcher_law(signed_root,target,Path(os.environ["HIRSEL_UPGRADE_TEST_LAUNCHER"]).resolve(),fault,worker,(A,B,C))
         fx = Fixture(root, worker, fault, target)
         worker_home = root / "worker home"
         worker_home.mkdir()

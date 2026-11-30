@@ -438,6 +438,7 @@ def manifest(output, mode, fdata, *, darwin_llvm=None):
                   rustc=command(rustc, '-vV'),
                   profile='dist', pgo=mode, lto='fat', codegen_units=1,
                   training='hirsel new project: check, Cranelift, LLVM' if darwin_llvm is None else None,
+                  generation_lease=1,
                   hirsel_sha256=digest(output / 'hirsel'),
                   compute_kit=notices.file_inventory(output / 'compute'),
                   core_packages_sha256=hashlib.sha256(json.dumps({str(p.relative_to(output / 'core-packages')): digest(p) for p in sorted((output / 'core-packages').rglob('*')) if p.is_file()}, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),

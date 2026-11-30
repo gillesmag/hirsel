@@ -137,7 +137,8 @@ impl Request {
 }
 
 mod resolve;
-pub use resolve::{Catalog, Checkpoint, Decisions, Lookup, Resolution, Resolver};
+pub use resolve::{Catalog, Checkpoint, Decisions, Lookup, Release, Resolution, Resolver};
+pub(crate) use resolve::{check_pin_floor, read as read_statement};
 
 #[cfg(test)]
 mod tests;
