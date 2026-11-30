@@ -1,12 +1,15 @@
-// Cooperative live move of a `Directory[u64]` partition between Fleet hosts
-// (docs/spec/fleet.md FLT-8). Every verb is one authenticated roster datagram.
-// Datagrams may be lost, repeated or reordered, so each handler is idempotent
-// by `(place, attempt)` and each sender repeats until it sees the next state.
+// Live move of a `Directory[u64]` Place between Fleet hosts (docs/spec/fleet.md
+// FLT-2, FLT-8). A Place is one `objects@1` Store in a bucket every host can reach.
+// The only fence is that Store's head: a host serves a Place while the writer it
+// opened is the head's holder, and a move is one conditioned claim on the head.
 //
-// Order of one move: the source seals and stops serving, the controller records
-// the seal, the destination stages the sealed rows and proves the seal, the
-// controller installs the successor head, the destination serves, the source
-// erases its copy. A host serves only while its durable tenure is `Holding`.
+// Order of one move: the controller makes a permit durable and sends `MoveClaim`
+// to the destination, the destination opens the Store under the permit and serves,
+// and the controller settles from a read of the head. The previous holder is told
+// nothing. Its next commit fails at the head, and it stops serving.
+//
+// Every verb is one authenticated roster datagram. Datagrams may be lost, repeated
+// or reordered, so each handler is idempotent by `(place, attempt)`.
 pub const PLACES: u64 = 2
 
 const RESEND_NS: u64 = 2000000
@@ -15,53 +18,44 @@ const RESEND_NS: u64 = 2000000
 const REPORT_NS: u64 = 100000000
 
 pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServing | TargetUnhealthy
-    | TargetFull | Busy | MoveSetting(String)
+    | TargetFull | Busy | NoHead | MoveSetting(String)
 
-/// Row count, content digest and partition metadata of a sealed partition.
-pub type Seal: codec + key + send {
-    rows: u64,
-    digest: fleet_kernel.roster.Pin,
-    meta: lease_directory.PartitionMeta
+pub type Wire: codec + key + send = MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
+    | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64)
+
+/// Where one Place's Store lives and how a host opens it.
+pub type PlaceBucket {
+    net: Net,
+    bucket: std.object.Bucket,
+    access: String,
+    key: Secret,
+    lanes: std.object.LaneConfig,
+    op_ms: u64,
+    share: u64,
+    sizes: store.Settings
 }
 
-pub type Stage: codec + key + send {
-    auth: fleet_kernel.move_kernel.ClaimAuth,
-    incarnation: u64,
-    source: u64,
-    seal: Seal,
-    holder: fleet_kernel.move_kernel.Id16
-}
-
-pub type SealedPlace: codec + key + send {
+// A Place this host serves: the writer it opened and the head pair that open installed.
+type Held {
+    db: store.Db,
+    head: std.object.Client,
+    part: lease_directory.DirectoryHandles[u64],
+    session: lease_directory.DirSession,
     pair: fleet_kernel.move_kernel.HeadPair,
-    attempt: fleet_kernel.move_kernel.Id16,
-    recovery: Option[(fleet_kernel.move_kernel.ClaimAuth, fleet_kernel.move_kernel.Id16)],
-    seal: Seal
+    // The permit this open consumed. None for a genesis open.
+    attempt: Option[fleet_kernel.move_kernel.Id16],
+    checked_at: u64
 }
-
-/// Durable per-partition role of one host.
-pub type Tenure: codec + key + send = Vacant | Staging(Stage) | Holding(
-    fleet_kernel.move_kernel.HeadPair) | Sealed(SealedPlace)
-
-pub type Wire: codec + key + send = MoveFreeze(u64, fleet_kernel.move_kernel.Id16,
-    fleet_kernel.move_kernel.HeadPair) | MoveFrozen(u64, fleet_kernel.move_kernel.Id16, Seal)
-    | MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64, u64, Seal) | MovePull(u64,
-    fleet_kernel.move_kernel.Id16, u64) | MoveRead(u64, fleet_kernel.move_kernel.Id16,
-    fleet_kernel.move_kernel.Id16, u64, u64, u64) | MoveRow(u64, fleet_kernel.move_kernel.Id16, u64,
-    u64, lease_directory.LeaseRow) | MoveCas(u64, fleet_kernel.move_kernel.ClaimAuth,
-    fleet_kernel.move_kernel.Id16) | MoveWon(u64, fleet_kernel.move_kernel.Id16,
-    fleet_kernel.move_kernel.HeadView) | MoveSuperseded(u64, fleet_kernel.move_kernel.Id16,
-    fleet_kernel.move_kernel.HeadPair) | MoveRelease(u64, fleet_kernel.move_kernel.Id16)
-    | MoveReleased(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64)
 
 pub type Worker {
     controller: u64,
-    parts: List[lease_directory.DirectoryHandles[u64]],
-    cells: List[store.Cell[Tenure]],
-    tenure: List[Tenure],
-    sessions: List[lease_directory.DirSession],
-    staged: List[u64],
-    sent_at: List[u64],
+    tasks: Tasks,
+    buckets: List[PlaceBucket],
+    held: List[Option[Held]],
+    // The last permit the head refused for each Place.
+    refused: List[Option[fleet_kernel.move_kernel.Id16]],
+    // Period of this host's own head read for each Place it holds.
+    check_ns: u64,
     // Place slots this host offers, and its durable commits in this incarnation.
     slots: u64,
     progress: u64,
@@ -93,222 +87,162 @@ pub fn decode(data: Bytes) -> Option[Wire] {
     }
 }
 
-/// Declare the partition slots in a fresh host database and seal its schema.
-/// `slots` is the number of Places this host offers to hold (FLT-4 capacity).
-pub fn open_worker(mut db: store.Db, controller: u64, slots: u64) -> Result[Worker,
-    MoveError] waits {
-    let mut decl = store.declare(db, Migrate) ?=> |_| Storage
-    let mut parts: List[lease_directory.DirectoryHandles[u64]] = list.new()
-    let mut cells: List[store.Cell[Tenure]] = list.new()
-    let mut tenure: List[Tenure] = list.new()
-    let mut sessions: List[lease_directory.DirSession] = list.new()
-    let mut staged: List[u64] = list.new()
-    let mut sent_at: List[u64] = list.new()
-    for i in 0u64 .. PLACES {
-        let mut name = string.from("part")
-        string.push_u64(mut name, i)
-        let handles = lease_directory.declare_directory(mut decl, name,
-            std.codec.key_u64()) ?=> |_| Storage
-        list.push(mut parts, take handles)
-        string.push(mut name, ".tenure")
-        let co: std.codec.Codec[Tenure] = std.codec.of()
-        let cell = store.declare_cell(mut decl, name, take co) ?=> |_| Storage
-        list.push(mut cells, take cell)
-        list.push(mut tenure, Vacant)
-        list.push(mut sessions, lease_directory.DirSession(dir_epoch: 0, takeover_boot_ns: 0,
-            quarantine_until_boot_ns: 0))
-        list.push(mut staged, 0)
-        list.push(mut sent_at, 0)
-    }
-    let _ = store.seal(mut db, take decl) ?=> |_| Storage
-    Ok(Worker(controller, parts: take parts, cells: take cells, tenure: take tenure,
-        sessions: take sessions, staged: take staged, sent_at: take sent_at, slots, progress: 0,
-        reported: None, reported_at: 0))
+/// A client of one Place's bucket, for a writer open or for head reads.
+pub fn place_client(at: PlaceBucket, tasks: Tasks, clock: Clock, random: Random) -> Result[
+    std.object.Client, store.Error] waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), at.op_ms)
+    Ok(std.object.start(at.net, tasks, clone(at.bucket), std.cred.from_secret(clone(at.access),
+        secret.share(at.key), ""), None, System, clock, random, at.lanes,
+        deadline) ?=> |take problem| Remote(take problem))
 }
 
+/// A worker that holds no Place. `buckets` names the Store of each Place slot,
+/// `slots` is the number of Places this host offers to hold (FLT-4 capacity), and
+/// `check_ns` is how often it reads the head of a Place it holds.
+pub fn open_worker(controller: u64, slots: u64, tasks: Tasks, take buckets: List[PlaceBucket],
+    check_ns: u64) -> Result[Worker, MoveError] {
+    if list.len(buckets) != PLACES {
+        return Error(UnknownPlace)
+    }
+    let mut held: List[Option[Held]] = list.new()
+    let mut refused: List[Option[fleet_kernel.move_kernel.Id16]] = list.new()
+    for _ in 0u64 .. PLACES {
+        list.push(mut held, None)
+        list.push(mut refused, None)
+    }
+    Ok(Worker(controller, tasks, buckets: take buckets, held: take held, refused: take refused,
+        check_ns, slots, progress: 0, reported: None, reported_at: 0))
+}
+
+/// The head pair under which this host serves `place`.
 pub fn holding(w: Worker, place: u64) -> Option[fleet_kernel.move_kernel.HeadPair] {
     let i = slot(place)?
-    match w.tenure[i] {
-        Holding(pair) => Some(pair),
-        _ => None,
+    match w.held[i] {
+        Some(h) => Some(h.pair),
+        None => None,
     }
 }
 
-/// Seal of the durable partition content: metadata, then every row in key order.
-pub fn place_seal(db: store.Db, w: Worker, place: u64) -> Result[Seal, MoveError] waits {
-    let Some(i) = slot(place) else {
-        return Error(UnknownPlace)
+fn open_place(w: Worker, i: u64, clock: Clock, random: Random, create: bool, take auth: Option[
+    store.ClaimAuth]) -> Result[store.Db, store.Error] waits {
+    let client = place_client(w.buckets[i], w.tasks, clock, random)?
+    let authority = store.object_authority(take client, "bucket", w.buckets[i].op_ms)
+    let mut opening = store.writer_opening(Bucket(w.buckets[i].lanes), w.buckets[i].share,
+        w.buckets[i].sizes)
+    opening.settings.create = Some(create)
+    opening.claim_auth = take auth
+    Ok(store.open_authority(w.tasks, take authority, clock, random,
+        opening) ?=> |store.Refusal(error: take problem, ..)| take problem)
+}
+
+fn place_schema(mut db: store.Db) -> Result[lease_directory.DirectoryHandles[u64],
+    MoveError] waits {
+    let mut decl = store.declare(db, Migrate) ?=> |_| Storage
+    let handles = lease_directory.declare_directory(mut decl, "part",
+        std.codec.key_u64()) ?=> |_| Storage
+    let _ = store.seal(mut db, take decl) ?=> |_| Storage
+    Ok(take handles)
+}
+
+// Record an opened writer as this host's tenure of the Place.
+fn hold(mut w: Worker, i: u64, take db: store.Db, take part: lease_directory.DirectoryHandles[u64],
+    session: lease_directory.DirSession, attempt: Option[fleet_kernel.move_kernel.Id16],
+    clock: Clock, random: Random) -> Result[fleet_kernel.move_kernel.HeadPair, MoveError] waits {
+    let claim = store.claim_of(db) ?=> |_| Storage
+    let Some(pair) = claim_pair(claim) else {
+        return Error(Storage)
     }
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    let found = store.cell_get(reader, snap, w.parts[i].meta) ?=> |_| Storage
-    let Some(take meta) = take found else {
-        return Error(UnknownPlace)
-    }
-    let meta_codec: std.codec.Codec[lease_directory.PartitionMeta] = std.codec.of()
-    let row_codec: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
-    let mut sha = std.sha256.start()
-    let mut buf: Bytes = list.new()
-    std.codec.encode(meta_codec, meta, mut buf) ?=> |_| Storage
-    std.sha256.add(mut sha, buf, 0, list.len(buf))
-    let mut rows = store.scan(reader, snap, w.parts[i].leases, Unbounded, Unbounded) ?=> |_| Storage
+    let head = place_client(w.buckets[i], w.tasks, clock, random) ?=> |_| Storage
+    w.held[i] = Some(Held(db: take db, head: take head, part: take part, session, pair, attempt,
+        checked_at: host.mono_ns(clock)))
+    w.progress += 1
+    Ok(pair)
+}
+
+fn held_count(w: Worker) -> u64 {
     let mut count: u64 = 0
-    while true {
-        let got = store.next(reader, mut rows) ?=> |_| Storage
-        let Some((key, take row)) = take got else {
-            break
-        }
-        list.clear(mut buf)
-        for shift in 0u64 .. 8 {
-            list.push(mut buf, int.truncate(key >> (8 * shift)))
-        }
-        std.codec.encode(row_codec, row, mut buf) ?=> |_| Storage
-        std.sha256.add(mut sha, buf, 0, list.len(buf))
-        count += 1
-    }
-    Ok(Seal(rows: count, digest: fleet_kernel.roster.spki(std.sha256.finish(sha)), meta: take meta))
-}
-
-/// Durable tenure and seal of every slot, for byte comparison in refusal laws.
-pub fn worker_bytes(db: store.Db, w: Worker) -> Result[Bytes, MoveError] waits {
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    let tenure_codec: std.codec.Codec[Option[Tenure]] = std.codec.of()
-    let seal_codec: std.codec.Codec[Seal] = std.codec.of()
-    let mut out: Bytes = list.new()
-    for i in 0u64 .. PLACES {
-        let tenure = store.cell_get(reader, snap, w.cells[i]) ?=> |_| Storage
-        std.codec.encode(tenure_codec, tenure, mut out) ?=> |_| Storage
-        if let Ok(take seal) = place_seal(db, w, i + 1) {
-            std.codec.encode(seal_codec, seal, mut out) ?=> |_| Storage
+    for h in w.held {
+        if let Some(_) = h {
+            count += 1
         }
     }
-    Ok(take out)
+    count
 }
 
-fn nth_row(db: store.Db, h: lease_directory.DirectoryHandles[u64], seq: u64) -> Result[Option[(u64,
-    lease_directory.LeaseRow)], MoveError] waits {
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
-    let mut rows = store.scan(reader, store.snapshot(db), h.leases, Unbounded,
-        Unbounded) ?=> |_| Storage
-    let mut at: u64 = 0
-    while true {
-        let got = store.next(reader, mut rows) ?=> |_| Storage
-        let Some((key, take row)) = take got else {
-            break
-        }
-        if at == seq {
-            return Ok(Some((key, take row)))
-        }
-        at += 1
+// Stop serving a Place. The writer is closed without a claim on the head.
+fn drop_place(mut w: Worker, i: u64) waits {
+    if let Some(take old) = replace(mut w.held[i], None) {
+        let Held(db: take db, ..) = take old
+        let _ = store.close(take db)
     }
-    Ok(None)
 }
 
-// Commit a tenure change, optionally erasing the rows or installing metadata,
-// and update the volatile mirror only after Store reports the commit durable.
-fn commit_tenure(mut w: Worker, mut db: store.Db, i: u64, take next: Tenure, wipe: bool,
-    meta: Option[lease_directory.PartitionMeta]) -> Result[(), MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]),
-        store.copy_env(next), wipe, store.copy_env(meta)), fn(mut tx, input) -> Result[(),
-        store.Error] {
-        if input.3 {
-            let mut keys: List[u64] = list.new()
-            {
-                let mut rows = store.range(tx, input.0 .leases, Unbounded, Unbounded)?
-                while let Some((key, _)) = store.next_in(tx, mut rows)? {
-                    list.push(mut keys, key)
-                }
-            }
-            for key in keys {
-                let _ = store.delete(mut tx, input.0 .leases, key)?
-            }
-        }
-        if let Some(m) = input.4 {
-            store.cell_set(mut tx, input.0 .meta, clone(m))?
-        }
-        store.cell_set(mut tx, input.1, clone(input.2))?
-        Ok(())
-    }) ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
-    }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    w.tenure[i] = take next
-    w.progress += 1
-    Ok(())
-}
-
-/// Create a partition on this host as its first holder.
-pub fn worker_genesis(mut w: Worker, mut db: store.Db, clock: Clock, place: u64,
-    cfg: lease_directory.DirectoryConfig, min_key: u64, max_key: u64,
-    pair: fleet_kernel.move_kernel.HeadPair) -> Result[(), MoveError] waits {
+/// Create a Place's Store from this host as its first holder. Answers the head
+/// pair the Store drew, which the controller reads from the head itself.
+pub fn worker_genesis(mut w: Worker, clock: Clock, random: Random, place: u64,
+    cfg: lease_directory.DirectoryConfig, min_key: u64, max_key: u64) -> Result[
+    fleet_kernel.move_kernel.HeadPair, MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
+    if let Some(_) = w.held[i] {
+        return Error(Busy)
+    }
+    let mut db = open_place(w, i, clock, random, true, None) ?=> |_| Storage
+    let part = place_schema(mut db)?
     let now = std.clock.boot_ns(clock)
-    let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]), cfg,
-        min_key, max_key, pair, now), fn(mut tx, input) -> Result[lease_directory.DirSession,
-        lease_directory.DirError] {
-        let session = lease_directory.init_partition_tx(mut tx, input.0, input.2, input.3, input.4,
-            input.6)?
-        store.cell_set(mut tx, input.1, Holding(input.5)) ?=> |_| StoreErr
-        Ok(session)
+    let ran = store.run(mut db, None, (store.copy_env(part), cfg, min_key, max_key, now), fn(mut tx,
+        input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
+        lease_directory.init_partition_tx(mut tx, input.0, input.1, input.2, input.3, input.4)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    w.sessions[i] = done.value
-    w.tenure[i] = Holding(pair)
-    Ok(())
+    hold(mut w, i, take db, take part, done.value, None, clock, random)
 }
 
-fn fresh_holder(random: Random) -> fleet_kernel.move_kernel.Id16 {
-    let mut raw: Bytes = list.new()
-    list.fill(mut raw, 16, 0u8)
-    host.random(random, mut raw)
-    let mut lo: u64 = 0
-    let mut hi: u64 = 0
-    for i in 0u64 .. 8 {
-        lo = (lo << 8) | int.widen(raw[i])
-        hi = (hi << 8) | int.widen(raw[8 + i])
+// The destination becomes holder. The open is the conditioned claim: Store installs
+// epoch + 1 only over the permit's expected pair. One transaction then bumps the
+// directory epoch, which starts the D4 quarantine.
+fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random, i: u64,
+    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
+    let mut reopen = false
+    if let Some(h) = w.held[i] {
+        if h.attempt == Some(auth.attempt) {
+            send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+            return Ok(())
+        }
+        if Some(h.pair) != auth.expect {
+            return Ok(())
+        }
+        reopen = true
     }
-    fleet_kernel.move_kernel.Id16(lo, hi)
-}
-
-fn stage_row(mut db: store.Db, h: lease_directory.DirectoryHandles[u64], key: u64,
-    row: lease_directory.LeaseRow) -> Result[(), MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(h), key, store.copy_env(row)), fn(mut tx,
-        input) -> Result[(), store.Error] {
-        store.put(mut tx, input.0 .leases, input.1, clone(input.2))
-    }) ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
+    if w.refused[i] == Some(auth.attempt) || (!reopen && held_count(w) >= w.slots) {
+        return Ok(())
     }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    Ok(())
-}
-
-// The destination becomes holder: one transaction bumps the directory epoch,
-// which starts the D4 quarantine, and records the won head pair.
-fn promote(mut w: Worker, mut db: store.Db, clock: Clock, i: u64,
-    pair: fleet_kernel.move_kernel.HeadPair) -> Result[(), MoveError] waits {
+    // A recovery permit names this host's own pair: it reopens under the permit.
+    drop_place(mut w, i)
+    let mut db = match open_place(w, i, clock, random, false, Some(head_auth(auth))) {
+        Ok(take opened) => take opened,
+        Error(Superseded(_)) => {
+            w.refused[i] = Some(auth.attempt)
+            return Ok(())
+        },
+        Error(_) => return Ok(()),
+    }
+    let part = place_schema(mut db)?
     let now = std.clock.boot_ns(clock)
-    let ran = store.run(mut db, None, (store.copy_env(w.parts[i]), store.copy_env(w.cells[i]), pair,
-        now), fn(mut tx, input) -> Result[lease_directory.DirSession, lease_directory.DirError] {
-        let session = lease_directory.start_takeover_session(mut tx, input.0, input.3)?
-        store.cell_set(mut tx, input.1, Holding(input.2)) ?=> |_| StoreErr
-        Ok(session)
+    let ran = store.run(mut db, None, (store.copy_env(part), now), fn(mut tx, input) -> Result[
+        lease_directory.DirSession, lease_directory.DirError] {
+        lease_directory.start_takeover_session(mut tx, input.0, input.1)
     }) ?=> |_| Storage
     let Committed(take done) = take ran else {
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let session = done.value
-    w.sessions[i] = session
-    w.tenure[i] = Holding(pair)
-    w.progress += 1
+    let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
+    send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
     Ok(())
 }
 
@@ -341,174 +275,51 @@ fn run_op(mut db: store.Db, h: lease_directory.DirectoryHandles[u64],
 }
 
 /// Apply one authenticated datagram. `from` is the link-pinned sender.
-pub fn worker_message(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLinks, clock: Clock,
-    random: Random, from: u64, nonce: u64, data: Bytes) -> Result[(), MoveError] waits {
+pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
+    from: u64, data: Bytes) -> Result[(), MoveError] waits {
     let Some(take msg) = decode(data) else {
         return Ok(())
     }
-    match take msg {
-        MoveFreeze(place, attempt, expect) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            if from != w.controller {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            match take current {
-                Holding(pair) if pair == expect => {
-                    let seal = place_seal(db, w, place)?
-                    commit_tenure(mut w, mut db, i, Sealed(SealedPlace(pair, attempt,
-                        recovery: None, seal: clone(seal))), false, None)?
-                    send(mut hub, from, nonce, MoveFrozen(place, attempt, take seal))
-                },
-                Sealed(take s) => {
-                    if s.attempt == attempt {
-                        send(mut hub, from, nonce, MoveFrozen(place, attempt, clone(s.seal)))
-                    }
-                },
-                _ => (),
-            }
-        },
-        MoveClaim(place, auth, incarnation, source, take seal) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            if from != w.controller || incarnation != host_links.local_incarnation(hub) {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            if let Sealed(take sealed) = take current {
-                if auth.expect == Some(sealed.pair) && auth.attempt != sealed.attempt && seal ==
-                    sealed.seal && sealed.recovery == None && source == host_links.local_node(hub) {
-                    let mut next = take sealed
-                    next.recovery = Some((auth, fresh_holder(random)))
-                    commit_tenure(mut w, mut db, i, Sealed(take next), false, None)?
-                    w.sent_at[i] = 0
-                }
-                return Ok(())
-            }
-            let stage_new = match w.tenure[i] {
-                Vacant => true,
-                Staging(st) => match (st.auth.expect, auth.expect) {
-                    (Some(old), Some(next)) => st.incarnation != incarnation || next.epoch >
-                        old.epoch,
-                    _ => false,
-                },
-                _ => false,
-            }
-            if stage_new {
-                let meta: lease_directory.PartitionMeta = clone(seal.meta)
-                let stage = Stage(auth, incarnation, source, seal: take seal, holder: fresh_holder(
-                    random))
-                commit_tenure(mut w, mut db, i, Staging(take stage), true, Some(take meta))?
-                w.staged[i] = 0
-                w.sent_at[i] = 0
-            }
-        },
-        MoveRead(place, primary, attempt, target, incarnation, seq) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            let Some(m) = host_links.member(hub, target) else {
-                return Ok(())
-            }
-            if from != w.controller || m.incarnation != incarnation {
-                return Ok(())
-            }
-            if let Sealed(s) = w.tenure[i] {
-                if s.attempt == primary && seq < s.seal.rows {
-                    if let Some((key, take row)) = nth_row(db, w.parts[i], seq)? {
-                        send(mut hub, target, nonce, MoveRow(place, attempt, seq, key, take row))
-                    }
-                }
-            }
-        },
-        MoveRow(place, attempt, seq, key, take row) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            if let Staging(take st) = take current {
-                if st.auth.attempt == attempt && st.source == from && seq == w.staged[i] && seq <
-                    st.seal.rows {
-                    stage_row(mut db, w.parts[i], key, row)?
-                    w.staged[i] += 1
-                    w.progress += 1
-                    w.sent_at[i] = 0
-                }
-            }
-        },
-        MoveWon(place, attempt, head) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            if from != w.controller {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            let proposal = match take current {
-                Staging(take st) => Some((st.auth, st.holder)),
-                Sealed(take s) => s.recovery,
-                _ => None,
-            }
-            if let Some((auth, holder)) = proposal {
-                if auth.attempt == attempt && head.pair.holder == holder {
-                    promote(mut w, mut db, clock, i, head.pair)?
-                }
-            }
-        },
-        MoveSuperseded(place, attempt, actual) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            if from != w.controller {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            if let Staging(take st) = take current {
-                if st.auth.attempt == attempt && st.auth.expect != Some(actual) {
-                    commit_tenure(mut w, mut db, i, Vacant, true, None)?
-                }
-            }
-        },
-        MoveRelease(place, attempt) => {
-            let Some(i) = slot(place) else {
-                return Ok(())
-            }
-            if from != w.controller {
-                return Ok(())
-            }
-            let current: Tenure = clone(w.tenure[i])
-            match take current {
-                Sealed(take s) => {
-                    if s.attempt == attempt {
-                        commit_tenure(mut w, mut db, i, Vacant, true, None)?
-                        send(mut hub, from, nonce, MoveReleased(place, attempt))
-                    }
-                },
-                Vacant => send(mut hub, from, nonce, MoveReleased(place, attempt)),
-                _ => (),
-            }
-        },
-        _ => (),
+    if let MoveClaim(place, auth, incarnation) = msg {
+        let Some(i) = slot(place) else {
+            return Ok(())
+        }
+        if from != w.controller || incarnation != host_links.local_incarnation(hub) ||
+            auth.class != Permit {
+            return Ok(())
+        }
+        claim_place(mut w, mut hub, clock, random, i, auth)?
     }
     Ok(())
 }
 
 /// Serve a typed Place request from the authenticated peer at the requested epoch.
-pub fn worker_place(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLinks, clock: Clock,
-    from: u64, incarnation: u64, nonce: u64, msg: host_links.PlaceWire) -> Result[(),
-    MoveError] waits {
+/// A write the Store refuses is not acknowledged: this host is no longer the head's
+/// holder, and it stops serving the Place.
+pub fn worker_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, from: u64,
+    incarnation: u64, nonce: u64, msg: host_links.PlaceWire) -> Result[(), MoveError] waits {
     if let PlaceOp(place, epoch, op) = msg {
         let Some(i) = slot(place) else {
             return Ok(())
         }
         let mut reply: host_links.OpResult = NotHolder
-        if let Holding(pair) = w.tenure[i] {
-            if pair.epoch == epoch {
-                reply = run_op(mut db, w.parts[i], w.sessions[i], std.clock.boot_ns(clock), op)?
+        let mut lost = false
+        if let Some(mut h) = w.held[i] {
+            if h.pair.epoch == epoch {
+                match run_op(mut h.db, h.part, h.session, std.clock.boot_ns(clock), op) {
+                    Ok(take answer) => {
+                        reply = take answer
+                    },
+                    Error(_) => {
+                        lost = true
+                    },
+                }
             }
+        }
+        if lost {
+            drop_place(mut w, i)
+        } else if let Granted(_) = reply {
+            w.progress += 1
         }
         let _ = host_links.place_send_to(mut hub, from, incarnation, nonce, PlaceReply(place, epoch,
             take reply))
@@ -516,11 +327,10 @@ pub fn worker_place(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLin
     Ok(())
 }
 
-/// Report this host's offered slots and progress, then advance every staging
-/// partition: pull the next sealed row, or prove the staged copy against the
-/// seal and ask the controller for the head.
-pub fn worker_poll(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLinks, clock: Clock) ->
-    Result[(), MoveError] waits {
+/// Report this host's offered slots and progress, and read the head of each Place
+/// it holds: a head that names another pair ends this host's tenure.
+pub fn worker_poll(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock) -> Result[(),
+    MoveError] waits {
     let now = host.mono_ns(clock)
     if w.reported != Some(w.progress) || now - w.reported_at >= REPORT_NS {
         w.reported = Some(w.progress)
@@ -528,32 +338,19 @@ pub fn worker_poll(mut w: Worker, mut db: store.Db, mut hub: host_links.HostLink
         send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress))
     }
     for i in 0u64 .. PLACES {
-        let current: Tenure = clone(w.tenure[i])
-        if now - w.sent_at[i] < RESEND_NS {
-            continue
-        }
-        if let Sealed(s) = current {
-            if let Some((auth, holder)) = s.recovery {
-                w.sent_at[i] = now
-                send(mut hub, w.controller, 0, MoveCas(i + 1, auth, holder))
+        let mut lost = false
+        let op_ms = w.buckets[i].op_ms
+        if let Some(mut h) = w.held[i] {
+            if now - h.checked_at >= w.check_ns {
+                h.checked_at = now
+                if let Ok((_, seen)) = place_head(mut h.head, None, op_ms) {
+                    lost = seen.pair != h.pair
+                }
             }
-            continue
         }
-        let Staging(take st) = take current else {
-            continue
+        if lost {
+            drop_place(mut w, i)
         }
-        w.sent_at[i] = now
-        if w.staged[i] < st.seal.rows {
-            send(mut hub, w.controller, 0, MovePull(i + 1, st.auth.attempt, w.staged[i]))
-            continue
-        }
-        if place_seal(db, w, i + 1)? != st.seal {
-            let meta: lease_directory.PartitionMeta = clone(st.seal.meta)
-            commit_tenure(mut w, mut db, i, Staging(take st), true, Some(take meta))?
-            w.staged[i] = 0
-            continue
-        }
-        send(mut hub, w.controller, 0, MoveCas(i + 1, st.auth, st.holder))
     }
     Ok(())
 }

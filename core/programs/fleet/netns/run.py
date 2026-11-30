@@ -2,11 +2,9 @@
 """Build and measure three Fleet processes in three Linux network namespaces.
 
 run.py build COMPILER RUNTIME WORK [--release]
-run.py measure WORK [--shield] [--scenario rpc|move|bench] [--concurrency N] [--creates N] [--cpus A/B/C]
+run.py measure WORK [--shield] [--scenario rpc|bench] [--concurrency N] [--creates N] [--cpus A/B/C]
 
-Scenario rpc joins the roster and reads one Directory row. Scenario move moves
-a partition between the workers, replays a stale claim and drains worker 1.
-Scenario bench runs compute@1 creates: node 0 is the credit desk, node 1 the
+Scenario rpc joins the roster and reads one Directory row. Scenario bench runs compute@1 creates: node 0 is the credit desk, node 1 the
 dispatcher, node 2 the worker. Under --shield all three nodes share CPU 16
 unless --cpus names a reserved CPU list for each node, as in 1/2/3.
 """
@@ -39,7 +37,7 @@ def build(args):
     for edge in fleet['dependencies']:
         alias = edge['name']
         edge['name'] = bindings.get(alias, {}).get('package', alias)
-    for source in (HERE.parent / 'cluster_laws.hirsel', HERE / 'node.hirsel', HERE / 'move.hirsel', HERE / 'bench.hirsel'):
+    for source in (HERE.parent / 'cluster_laws.hirsel', HERE / 'node.hirsel', HERE / 'bench.hirsel'):
         fleet['sources'].append(dict(file=str(source), modules=['laws'], signatures=False))
     args.work.mkdir(parents=True, exist_ok=True)
     manifest = args.work / 'inputs.json'
@@ -94,7 +92,7 @@ def credentials(run):
         (run / '0' / f'pin{n}').write_bytes(hashlib.sha256(spki).digest())
 
 
-SCENARIOS = {'rpc': 0, 'move': 1, 'bench': 2}
+SCENARIOS = {'rpc': 0, 'bench': 2}
 
 
 def cpu_ns(proc):
@@ -169,13 +167,6 @@ def drive(args):
         samples.sort()
         report = dict(join_roster_ns=joins, rpc_samples=len(samples),
                       rpc_p50_ns=samples[49], rpc_p99_ns=samples[98])
-    elif args.scenario == 'move':
-        acked = root['acked_rows'][0][0]
-        held = [times['held_rows'][0][0] for times in outputs]
-        if held != [0, acked] or root['stale_refused'] != [[3]]:
-            raise RuntimeError(f'workers hold {held} rows, the client was acknowledged {acked}')
-        report = dict(move_ns=root['move_ns'][0][0], drain_ns=root['drain_ns'][0][0],
-                      acked_rows=acked, worker_rows=held, stale_requests_refused=3)
     else:
         caller = outputs[0]
         count, elapsed, _ = caller['creates'][0]

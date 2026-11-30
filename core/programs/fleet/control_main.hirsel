@@ -206,9 +206,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
                 Admission(req) => {
                     let _ = host_links.admit(mut hub, mut db, cell, req)
                 },
-                Message(node: from_node, incarnation: inc, nonce: id, data: data) => {
+                Message(node: from_node, incarnation: inc, data: data, ..) => {
                     if let Error(Storage) = live.control_message(mut control, mut db, mut hub,
-                        from_node, inc, id, data) {
+                        from_node, inc, data) {
                         return Error(refuse(err, "control", "the control table failed", 74u8))
                     }
                 },
@@ -265,9 +265,6 @@ fn disposition_word(d: live.Disposition) -> String {
         OnNode => "on_node",
         MovingOut(_) => "moving_out",
         MovingIn(_) => "moving_in",
-        ReleasePending(_) => "release_pending",
-        ReleaseSettled(_) => "release_settled",
-        ReleaseWaived(_) => "release_waived",
     }
 }
 
@@ -303,8 +300,6 @@ fn push_node_json(mut out: String, s: live.DrainStatus) {
     push_field(mut out, "held", s.held)
     string.push(mut out, ",")
     push_field(mut out, "incoming_permits", s.incoming_permits)
-    string.push(mut out, ",")
-    push_field(mut out, "owed_releases", s.owed_releases)
     string.push(mut out, ",\"places\":[")
     for i in 0u64 .. list.len(s.places) {
         if i > 0u64 {
@@ -332,8 +327,6 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push_u64(mut out, s.held)
     string.push(mut out, "  incoming ")
     string.push_u64(mut out, s.incoming_permits)
-    string.push(mut out, "  owed ")
-    string.push_u64(mut out, s.owed_releases)
     string.push(mut out, "\n")
 }
 

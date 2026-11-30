@@ -1,6 +1,7 @@
-// Three Fleet hosts on distinct loopback addresses run the live move verbs over
-// their pinned QUIC links. Node 0 is the controller and the client. Nodes 1 and
-// 2 hold partitions. Every step asserts that no place has two serving hosts.
+// Three Fleet hosts on distinct loopback addresses run the live move over their
+// pinned QUIC links. Node 0 is the controller and the client. Nodes 1 and 2 hold
+// Places, each Place a Store of its own in one loopback bucket. Every step asserts
+// that no two hosts serve one Place at the same head epoch.
 type Reply {
     node: u64,
     incarnation: u64,
@@ -10,11 +11,6 @@ type Reply {
     result: host_links.OpResult
 }
 
-type Seen {
-    nonce: u64,
-    msg: live.Wire
-}
-
 type MoveCluster {
     root: TestHost,
     b: TestHost,
@@ -22,12 +18,13 @@ type MoveCluster {
     db: store.Db,
     cell: store.Cell[fleet_kernel.roster.Roster],
     control: live.Control,
-    db1: store.Db,
     w1: live.Worker,
-    db2: store.Db,
     w2: live.Worker,
+    tasks: Tasks,
+    port: u16,
+    key: Secret,
+    bucket: Task[()],
     replies: List[Reply],
-    seen1: List[Seen],
     nonce: u64,
     pump_moves: bool,
     offline1: bool,
@@ -35,14 +32,66 @@ type MoveCluster {
     initial: fleet_kernel.roster.Roster
 }
 
-fn move_cluster(network: Net, clock: Clock, random: Random) -> MoveCluster waits {
-    move_cluster_offering(network, clock, random, live.PLACES)
+fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> MoveCluster waits {
+    move_cluster_offering(network, clock, random, tasks, live.PLACES)
+}
+
+// Place `place` is the Store under prefix `p<place>/` of the loopback bucket.
+fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceBucket {
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(port))
+    let mut prefix = string.from("p")
+    string.push_u64(mut prefix, place)
+    string.push(mut prefix, "/")
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576)
+    sizes.checkpoint_bytes = Some(65536)
+    sizes.pack_bytes = Some(65536)
+    sizes.group_bytes = Some(65536)
+    sizes.group_commits = Some(1)
+    sizes.head_poll_ms = Some(600000)
+    live.PlaceBucket(net: network, bucket: std.object.Bucket(endpoint: take endpoint,
+        aws_region: "us-east-1", bucket: "fleet-move", prefix: take prefix, style: Path),
+        access: "AKIAFLEETMOVE", key: secret.share(key), lanes: std.object.LaneConfig(
+        requested_lanes: 1u64, lane_bytes: 1048576u64), op_ms: 15000, share: 2147483648,
+        sizes: take sizes)
+}
+
+fn place_buckets(network: Net, port: u16, key: Secret) -> List[live.PlaceBucket] {
+    let mut out: List[live.PlaceBucket] = list.new()
+    for place in 1u64 .. live.PLACES + 1 {
+        list.push(mut out, place_bucket(network, port, key, place))
+    }
+    take out
+}
+
+// The Place's head as the bucket holds it now, read by a client of the law's own.
+fn head_of(cl: MoveCluster, network: Net, clock: Clock, random: Random, place: u64) ->
+    fleet_kernel.move_kernel.HeadView waits {
+    let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
+        cl.tasks, clock, random))
+    let (_, head) = result.unwrap(live.place_head(mut client, None, 15000u64))
+    head
+}
+
+fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
+    let MoveCluster(bucket: take bucket, ..) = take cl
+    let _ = task.cancel_join(take bucket)
+    Ok(())
 }
 
 // A cluster whose worker 2 offers `slots2` place slots. Returns once the controller
 // holds a report from both workers.
-fn move_cluster_offering(network: Net, clock: Clock, random: Random, slots2: u64) ->
-    MoveCluster waits {
+fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Tasks,
+    slots2: u64) -> MoveCluster waits {
+    let (take listener, at) = result.unwrap(host.listen(network, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "fleet-move-bucket-secret-key-0000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let bucket = task.spawn(tasks, bytes 16777216u64, MoveBucket(listener: take listener,
+        service: take service, clock: clock), move_bucket_serve)
     let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
     let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
     let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
@@ -82,18 +131,21 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, slots2: u64
         tick(mut c, clock)
         check_time(clock, start, "three pinned nodes did not converge")
     }
-    let control = result.unwrap(live.control_open(db, 0, take table,
+    let mut control = result.unwrap(live.control_open(db, 0, take table,
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
         barrier_window_ms: None)))
-    let mut db1 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        16777216u64, store.default_settings())))
-    let w1 = result.unwrap(live.open_worker(mut db1, 0, live.PLACES))
-    let mut db2 = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        16777216u64, store.default_settings())))
-    let w2 = result.unwrap(live.open_worker(mut db2, 0, slots2))
+    for place in 1u64 .. live.PLACES + 1 {
+        let client = result.unwrap(live.place_client(place_bucket(network, at.port, key, place),
+            tasks, clock, random))
+        result.unwrap(live.control_attach(mut control, place, take client))
+    }
+    let w1 = result.unwrap(live.open_worker(0, live.PLACES, tasks, place_buckets(network, at.port,
+        key), 20000000))
+    let w2 = result.unwrap(live.open_worker(0, slots2, tasks, place_buckets(network, at.port, key),
+        20000000))
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
-        control: take control, db1: take db1, w1: take w1, db2: take db2, w2: take w2,
-        replies: list.new(), seen1: list.new(), nonce: 0, pump_moves: true, offline1: false,
+        control: take control, w1: take w1, w2: take w2, tasks, port: at.port, key: take key,
+        bucket: take bucket, replies: list.new(), nonce: 0, pump_moves: true, offline1: false,
         spare_key: take spare_key, initial: take initial)
     let reported = host.mono_ns(clock)
     while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
@@ -104,19 +156,20 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, slots2: u64
     take cl
 }
 
-fn seed_place(mut cl: MoveCluster, clock: Clock, place: u64, node: u64) ->
+// `node` creates the Place's Store and the controller binds its row to that head.
+fn seed_place(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, node: u64) ->
     fleet_kernel.move_kernel.HeadPair waits {
-    let pair = result.unwrap(live.assign(mut cl.control, mut cl.db, place, node, 5 + node,
-        fleet_kernel.move_kernel.id16_from_u64(100 + place)))
     let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
         default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
         wait_unit: Nanoseconds)
-    if node == 1 {
-        result.unwrap(live.worker_genesis(mut cl.w1, mut cl.db1, clock, place, cfg, 0u64, 999u64,
-            pair))
+    let pair = if node == 1 {
+        result.unwrap(live.worker_genesis(mut cl.w1, clock, random, place, cfg, 0u64, 999u64))
     } else {
-        result.unwrap(live.worker_genesis(mut cl.w2, mut cl.db2, clock, place, cfg, 0u64, 999u64,
-            pair))
+        result.unwrap(live.worker_genesis(mut cl.w2, clock, random, place, cfg, 0u64, 999u64))
+    }
+    result.unwrap(live.assign(mut cl.control, mut cl.db, place, node, 5 + node))
+    if pair.epoch != 1 || routed(cl, place) != (node, 1) {
+        fail("fixture: the controller did not bind the Place to its genesis head")
     }
     pair
 }
@@ -128,9 +181,9 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
             Admission(req) => {
                 let _ = result.unwrap(host_links.admit(mut cl.root.hub, mut cl.db, cl.cell, req))
             },
-            Message(node: from, incarnation: inc, nonce: id, data: data) => {
+            Message(node: from, incarnation: inc, data: data, ..) => {
                 result.unwrap(live.control_message(mut cl.control, mut cl.db, mut cl.root.hub, from,
-                    inc, id, data))
+                    inc, data))
             },
             PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) => {
                 if let PlaceReply(place, epoch, outcome) = msg {
@@ -148,36 +201,32 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         tick(mut cl.b, clock)
         for e in cl.b.incoming {
             if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
-                result.unwrap(live.worker_place(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, from,
-                    inc, id, msg))
+                result.unwrap(live.worker_place(mut cl.w1, mut cl.b.hub, clock, from, inc, id, msg))
             }
-            if let Message(node: from, nonce: id, data: data, ..) = e {
-                if id != 0 {
-                    if let Some(take msg) = live.decode(data) {
-                        list.push(mut cl.seen1, Seen(nonce: id, msg: take msg))
-                    }
-                }
-                result.unwrap(live.worker_message(mut cl.w1, mut cl.db1, mut cl.b.hub, clock,
-                    random, from, id, data))
+            if let Message(node: from, data: data, ..) = e {
+                result.unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from,
+                    data))
             }
         }
-        result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
+        result.unwrap(live.worker_poll(mut cl.w1, mut cl.b.hub, clock))
     }
     tick(mut cl.c, clock)
     for e in cl.c.incoming {
         if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
-            result.unwrap(live.worker_place(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, from, inc,
-                id, msg))
+            result.unwrap(live.worker_place(mut cl.w2, mut cl.c.hub, clock, from, inc, id, msg))
         }
-        if let Message(node: from, nonce: id, data: data, ..) = e {
-            result.unwrap(live.worker_message(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, random,
-                from, id, data))
+        if let Message(node: from, data: data, ..) = e {
+            result.unwrap(live.worker_message(mut cl.w2, mut cl.c.hub, clock, random, from, data))
         }
     }
-    result.unwrap(live.worker_poll(mut cl.w2, mut cl.db2, mut cl.c.hub, clock))
+    result.unwrap(live.worker_poll(mut cl.w2, mut cl.c.hub, clock))
     for place in 1u64 .. live.PLACES + 1 {
-        if live.holding(cl.w1, place) != None && live.holding(cl.w2, place) != None {
-            fail("two hosts serve one place")
+        if let Some(one) = live.holding(cl.w1, place) {
+            if let Some(two) = live.holding(cl.w2, place) {
+                if one.epoch == two.epoch {
+                    fail("two hosts serve one place at one head epoch")
+                }
+            }
         }
     }
 }
@@ -292,50 +341,44 @@ fn nondecreasing(epochs: List[u64], first: u64, last: u64) -> bool {
     true
 }
 
-fn durable_bytes(cl: MoveCluster) -> Bytes waits {
+// The controller's rows and the head pair of each of the first `places` Places.
+fn durable_bytes(cl: MoveCluster, network: Net, clock: Clock, random: Random, places: u64) ->
+    Bytes waits {
     let mut out = result.unwrap(live.control_bytes(cl.db, cl.control))
-    let held = result.unwrap(live.worker_bytes(cl.db2, cl.w2))
-    list.append(mut out, held)
+    for place in 1u64 .. places + 1 {
+        let head = head_of(cl, network, clock, random, place)
+        list.put_word_le(mut out, head.pair.epoch)
+        list.put_word_le(mut out, head.pair.holder.hi)
+        list.put_word_le(mut out, head.pair.holder.lo)
+    }
     take out
 }
 
-// Node 1 sends a claim of its own making and returns the controller's answer.
-fn forged_claim(mut cl: MoveCluster, clock: Clock, random: Random, place: u64,
-    auth: fleet_kernel.move_kernel.ClaimAuth) -> live.Wire waits {
-    let start = host.mono_ns(clock)
-    cl.nonce += 1
-    let id = cl.nonce
-    let mut sent: u64 = 0
-    while true {
-        let now = host.mono_ns(clock)
-        if now - sent > 5000000 {
-            sent = now
-            live.send(mut cl.b.hub, 0, id, MoveCas(place, auth,
-                fleet_kernel.move_kernel.id16_from_u64(666)))
-        }
-        move_step(mut cl, clock, random)
-        let mut answer: Option[live.Wire] = None
-        for s in cl.seen1 {
-            if s.nonce == id {
-                answer = Some(clone(s.msg))
-            }
-        }
-        list.clear(mut cl.seen1)
-        if let Some(take found) = take answer {
-            return take found
-        }
-        check_time(clock, start, "forged claim got no answer")
-    }
-    fail("unreachable")
+// Hand worker 1 a move datagram as if the link had delivered it from `from`.
+fn deliver_to_target(mut cl: MoveCluster, clock: Clock, random: Random, from: u64,
+    msg: live.Wire) waits {
+    let co: std.codec.Codec[live.Wire] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, msg, mut raw))
+    result.unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from, raw))
 }
 
-/// bug: A live move serves a place from two hosts at once, copies a source that still accepts writes, or drops a row the source already acknowledged.
-/// oracle: FLT-8. The client's own record of acknowledged (key, term) pairs, taken before and during the move, reads back unchanged from worker 2, worker 1 keeps no row, and acknowledgements never return to an older head epoch.
+// Step until worker 1 has read the moved head and stopped serving `place`.
+fn await_vacated(mut cl: MoveCluster, clock: Clock, random: Random, place: u64) waits {
+    let start = host.mono_ns(clock)
+    while live.holding(cl.w1, place) != None {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the previous holder kept serving a moved Place")
+    }
+}
+
+/// bug: A live move drops a row the previous holder already acknowledged, or acknowledges a write at an older head epoch after a newer one answered.
+/// oracle: FLT-8. The client's own record of acknowledged (key, term) pairs, taken before and during the move, reads back unchanged from worker 2 at epoch 2 under a holder other than the genesis one, worker 1 stops serving, and acknowledgements never return to an older head epoch.
 @test
-fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Random, out: Stdout) ->
-    Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let genesis = seed_place(mut cl, clock, 1, 1)
+fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Random, tasks: Tasks,
+    out: Stdout) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let genesis = seed_place(mut cl, clock, random, 1, 1)
     let mut epochs: List[u64] = list.new()
     let mut acked: List[(u64, u64)] = list.new()
     for key in 0u64 .. 12 {
@@ -361,15 +404,11 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
     let Some(pair) = live.holding(cl.w2, 1) else {
         fail("worker 2 does not hold the moved place")
     }
-    if pair.epoch != genesis.epoch + 1 || pair.holder == genesis.holder || live.holding(cl.w1, 1) !=
-        None {
+    if pair.epoch != genesis.epoch + 1 || pair.holder == genesis.holder {
         fail("head after the move")
     }
+    await_vacated(mut cl, clock, random, 1)
     check_acked(mut cl, clock, random, 1, acked)
-    if result.unwrap(live.place_seal(cl.db2, cl.w2, 1)).rows != list.len(acked) || result.unwrap(
-        live.place_seal(cl.db1, cl.w1, 1)).rows != 0 {
-        fail("row counts after the move")
-    }
     if !nondecreasing(epochs, 1, 2) {
         fail("an acknowledgement came from an older head epoch")
     }
@@ -379,17 +418,73 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
     let Granted(_) = place_ask(mut cl, clock, random, 1, OpRenew(renew), None, mut epochs) else {
         fail("the new holder refused a renewal")
     }
-    Ok(())
+    move_done(take cl)
 }
 
-/// bug: The controller installs a head for a deposed, draining or restarted node, or a stale request changes durable state before it is refused.
-/// oracle: FLT-2 and FLT-8. Each stale claim is answered `MoveSuperseded` with the actual head, each stale client request is refused, and the encoded controller rows and holder partition are byte-identical before and after.
+/// bug: The controller records a move in its own rows while the Place's head still names the previous holder, so a holder the controller cannot reach keeps acknowledging writes after the move settled, or a write it acknowledged before the move is missing from the new holder.
+/// oracle: FLT-2. Node 1 is sent no move datagram and never reads the head itself. After `request_move(1, 2)` settles, the bucket's head for place 1 is epoch 2 with the permit's attempt as its origin and worker 2's pair, while worker 1 still believes it holds the genesis pair. A claim of key 9 sent to node 1 at epoch 1 is then answered `NotHolder`, node 1 stops holding the Place, key 9 is unknown on node 2, and the four (key, term) pairs node 1 acknowledged read back from node 2.
 @test
-fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let first = seed_place(mut cl, clock, 1, 1)
-    let second = seed_place(mut cl, clock, 2, 2)
+fn fleet_move_deposes_previous_holder(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.w1.check_ns = 3600000000000
+    let genesis = seed_place(mut cl, clock, random, 1, 1)
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
+    }
+    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move did not settle from the head")
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail("the moved head has no origin")
+    }
+    if head.pair.epoch != 2 || origin.attempt != attempt || origin.class != Permit || Some(
+        head.pair) != live.holding(cl.w2, 1) {
+        fail("the move did not install the permit on the Place's head")
+    }
+    if live.holding(cl.w1, 1) != Some(genesis) {
+        fail("fixture: the previous holder must not have learned of the move")
+    }
+    let late = lease_directory.ClaimReq(key: 9u64, holder: lease_directory.HolderId(node: 0,
+        incarnation: 5, session_key_digest: (0, 0, 0, 0)), expect_term: 0,
+        holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 200, payload: room(9))
+    if place_ask(mut cl, clock, random, 1, OpClaim(late), Some((1, 1)), mut epochs) != NotHolder {
+        fail("the previous holder answered a write after the move settled")
+    }
+    if live.holding(cl.w1, 1) != None {
+        fail("the previous holder kept the Place after its commit was refused")
+    }
+    if place_ask(mut cl, clock, random, 1, OpRead(9), None, mut epochs) != Denied(Unknown) {
+        fail("the refused write reached the new holder")
+    }
+    check_acked(mut cl, clock, random, 1, acked)
+    if head_of(cl, network, clock, random, 1) != head {
+        fail("the refused commit changed the head")
+    }
+    move_done(take cl)
+}
+
+fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
+    let row: live.PlaceRow = option.unwrap(clone(cl.control.rows[place - 1]))
+    let permit = row.kernel.open_permits[0]
+    fleet_kernel.move_kernel.ClaimAuth(expect: Some(permit.expect), attempt: permit.attempt,
+        class: Permit)
+}
+
+/// bug: A consumed permit, a claim a peer other than the controller sent, a claim of another class or a permit for an older incarnation makes a host claim the head, or a stale client request is served.
+/// oracle: FLT-2 and FLT-8. After place 1 moves to node 2, each stale claim handed to worker 1 leaves it holding nothing, each stale client request is refused, and the encoded controller rows and both Places' heads are byte-identical before and after.
+@test
+fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let first = seed_place(mut cl, clock, random, 1, 1)
+    let second = seed_place(mut cl, clock, random, 2, 2)
     let mut epochs: List[u64] = list.new()
     for key in 0u64 .. 4 {
         let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
@@ -401,24 +496,23 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
         move_step(mut cl, clock, random)
         check_time(clock, start, "setup move did not complete")
     }
+    await_vacated(mut cl, clock, random, 1)
     let Some(actual) = live.holding(cl.w2, 1) else {
         fail("worker 2 does not hold the moved place")
     }
-    let before = durable_bytes(cl)
-    let refusal: live.Wire = MoveSuperseded(1, attempt, actual)
-    if forged_claim(mut cl, clock, random, 1, fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-        first), attempt, class: Permit)) != refusal {
-        fail("a consumed permit was not refused with the actual head")
-    }
-    if forged_claim(mut cl, clock, random, 1, fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-        actual), attempt, class: Continue)) != refusal {
-        fail("a deposed holder reopened the place")
-    }
+    let before = durable_bytes(cl, network, clock, random, 2)
+    // The consumed permit, repeated by the controller.
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(first), attempt, class: Permit), 6))
+    // A claim over the current pair that the controller did not send.
     let guess = fleet_kernel.move_kernel.Id16(lo: 2, hi: 1)
-    let unpermitted: live.Wire = MoveSuperseded(1, guess, actual)
-    if forged_claim(mut cl, clock, random, 1, fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-        actual), attempt: guess, class: Permit)) != unpermitted {
-        fail("a claim without a permit was not refused")
+    deliver_to_target(mut cl, clock, random, 2, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(actual), attempt: guess, class: Permit), 6))
+    // A continuation of a pair this host does not hold.
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(actual), attempt: guess, class: Continue), 6))
+    if live.holding(cl.w1, 1) != None {
+        fail("a stale claim made the deposed host serve the place")
     }
     if place_ask(mut cl, clock, random, 1, OpRead(0), Some((1, 1)), mut epochs) != NotHolder ||
         place_ask(mut cl, clock, random, 1, OpRead(0), Some((2, 1)), mut epochs) != NotHolder {
@@ -441,178 +535,79 @@ fn fleet_stale_move_claims_change_nothing(network: Net, clock: Clock, random: Ra
     if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1) != Error(TargetNotServing) {
         fail("a draining node was given a permit")
     }
-    if forged_claim(mut cl, clock, random, 1, fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-        first), attempt, class: Permit)) != refusal {
-        fail("a draining node's stale claim was not refused")
-    }
-    if list.compare_bytes(before, durable_bytes(cl)) != Equal {
+    if list.compare_bytes(before, durable_bytes(cl, network, clock, random, 2)) != Equal {
         fail("a refused request changed durable state")
     }
     // A permit names one incarnation. The node restarts before it can claim.
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         false)))
-    let permit = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
-    let sealing = host.mono_ns(clock)
-    while !live.move_sealed(cl.control, 2) {
-        move_step(mut cl, clock, random)
-        check_time(clock, sealing, "source did not seal")
-    }
-    // Deliver the stale claim before the next recovery pump.
     cl.pump_moves = false
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    let outdated = permit_auth(cl, 2)
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(host_links.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
         clone(cl.initial), host_links.transport_defaults(),
         host_links.compute_transport_defaults()))
     let restart = host.mono_ns(clock)
-    while !live.move_sealed(cl.control, 2) || !host_links.connected(cl.b.hub, 0) || option.unwrap(
-        host_links.member(cl.root.hub, 1)).incarnation != 9 {
+    while !host_links.connected(cl.b.hub, 0) || option.unwrap(host_links.member(cl.root.hub,
+        1)).incarnation != 9 {
         move_step(mut cl, clock, random)
         check_time(clock, restart, "restarted node did not rejoin")
     }
-    let sealed = durable_bytes(cl)
-    let outdated: live.Wire = MoveSuperseded(2, permit, second)
-    if forged_claim(mut cl, clock, random, 2, fleet_kernel.move_kernel.ClaimAuth(expect: Some(
-        second), attempt: permit, class: Permit)) != outdated {
+    let permitted = durable_bytes(cl, network, clock, random, 2)
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(2, outdated, 6))
+    if routed(cl, 2) != (2, 1) || live.holding(cl.w1, 2) != None || live.holding(cl.w2, 2) != Some(
+        second) || list.compare_bytes(permitted, durable_bytes(cl, network, clock, random, 2)) !=
+        Equal {
         fail("a permit for an older incarnation was honoured")
     }
-    if routed(cl, 2) != (2, 1) || list.compare_bytes(sealed, durable_bytes(cl)) != Equal {
-        fail("a stale incarnation changed durable state")
-    }
-    Ok(())
+    move_done(take cl)
 }
 
 fn drain_of(cl: MoveCluster, node: u64) -> live.DrainStatus {
     option.unwrap(live.drain_status(cl.control, cl.root.hub, node))
 }
 
-fn begin_sealed_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
-    let _ = seed_place(mut cl, clock, 1, 2)
+// Node 2 holds place 1 with one acknowledged key, and a permit to node 1 is
+// durable. No host has been stepped since, so the claim is not yet sent.
+fn begin_open_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
+    let _ = seed_place(mut cl, clock, random, 1, 2)
     let mut epochs: List[u64] = list.new()
     let _ = claim_key(mut cl, clock, random, 1, 42, 0, mut epochs)
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
-    let start = host.mono_ns(clock)
-    while !live.move_sealed(cl.control, 1) {
-        move_step(mut cl, clock, random)
-        check_time(clock, start, "source did not seal")
-    }
 }
 
 fn expect_recovery(mut cl: MoveCluster, clock: Clock, random: Random, node: u64) waits {
     let start = host.mono_ns(clock)
     while !live.settled(cl.control, 1) || routed(cl, 1) != (node, 2) {
         move_step(mut cl, clock, random)
-        check_time(clock, start, "sealed move did not settle to the eligible contender")
+        check_time(clock, start, "open move did not settle to the eligible contender")
     }
     let mut acked: List[(u64, u64)] = list.new()
     list.push(mut acked, (42, 1))
     check_acked(mut cl, clock, random, 1, acked)
 }
 
-fn deliver_to_target(mut cl: MoveCluster, clock: Clock, random: Random, from: u64,
-    msg: live.Wire) waits {
-    let codec: std.codec.Codec[live.Wire] = std.codec.of()
-    let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, msg, mut raw))
-    result.unwrap(live.worker_message(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, random, from, 0,
-        raw))
-}
-
-/// bug: A target with the right row count but a different digest claims the head or keeps the corrupt staging rows.
-/// oracle: FLT-8. The target clears its rows, requests row zero, and refuses service while the predecessor head remains. Authentic rows then produce epoch two with the original acknowledged value.
+/// bug: Losing the primary target with its permit open leaves the permit open for ever and the Place unable to move.
+/// oracle: The source wins epoch two under a recovery permit over the same pair and serves the acknowledged row.
 @test
-fn fleet_move_digest_reset(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    cl.offline1 = true
-    begin_sealed_move(mut cl, clock, random)
-    let pending: live.PlaceRow = option.unwrap(clone(cl.control.rows[0]))
-    let predecessor = pending.head
-    let permit = pending.kernel.open_permits[0]
-    let auth = fleet_kernel.move_kernel.ClaimAuth(expect: Some(permit.expect),
-        attempt: permit.attempt, class: Permit)
-    let seal: live.Seal = option.unwrap(clone(pending.seal))
-    let reader = result.unwrap(store.reader(cl.db2, 1048576))
-    let mut row = option.unwrap(result.unwrap(store.get(reader, store.snapshot(cl.db2),
-        cl.w2.parts[0].leases, 42u64)))
-    row.payload = b"wrong-42"
-    deliver_to_target(mut cl, clock, random, 0, MoveClaim(1, auth, 6, 2, clone(seal)))
-    deliver_to_target(mut cl, clock, random, 2, MoveRow(1, permit.attempt, 0, 42, take row))
-    let staged = result.unwrap(live.place_seal(cl.db1, cl.w1, 1))
-    if seal.rows != 1 || staged.rows != seal.rows || staged.meta != seal.meta || staged.digest ==
-        seal.digest {
-        fail("fixture must differ from the source seal only in its digest")
-    }
-    result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
-    let cleared = result.unwrap(live.place_seal(cl.db1, cl.w1, 1))
-    if cleared.rows != 0 || cleared.meta != seal.meta {
-        fail("digest mismatch did not clear the staged rows")
-    }
-    cl.nonce += 1
-    let read_nonce = cl.nonce
-    result.unwrap(live.worker_place(mut cl.w1, mut cl.db1, mut cl.b.hub, clock, 0, 5, read_nonce,
-        PlaceOp(1, 2, OpRead(42))))
-    let start = host.mono_ns(clock)
-    let mut pulled = false
-    let mut refused = false
-    // Drive only the links until the retry is observed, without forwarding rows.
-    while !pulled || !refused {
-        result.unwrap(live.worker_poll(mut cl.w1, mut cl.db1, mut cl.b.hub, clock))
-        tick(mut cl.b, clock)
-        tick(mut cl.root, clock)
-        for e in cl.root.incoming {
-            if let Message(node: 1, data: data, ..) = e {
-                if let Some(take msg) = live.decode(data) {
-                    match take msg {
-                        MoveCas(1, ..) => fail("the target claimed after a digest mismatch"),
-                        MovePull(1, attempt, seq) if attempt == permit.attempt => {
-                            if seq != 0 {
-                                fail("the target did not restart from row zero")
-                            }
-                            pulled = true
-                        },
-                        _ => (),
-                    }
-                }
-            }
-            if let PlaceMessage(node: 1, nonce: id, msg: PlaceReply(1, 2, answer), ..) = e {
-                if id == read_nonce {
-                    if answer != NotHolder {
-                        fail("the target served before restaging")
-                    }
-                    refused = true
-                }
-            }
-        }
-        check_time(clock, start, "no row-zero retry or refusal after reset")
-    }
-    let current: live.PlaceRow = option.unwrap(clone(cl.control.rows[0]))
-    if current.head != predecessor || live.holding(cl.w1, 1) != None {
-        fail("the head changed before the authentic row arrived")
-    }
-    cl.offline1 = false
-    expect_recovery(mut cl, clock, random, 1)
-    Ok(())
-}
-
-/// bug: Losing the primary connection after sealing strands the last acknowledged row.
-/// oracle: The surviving worker serves that row under the successor head.
-@test
-fn fleet_settlement_dead_target(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    begin_sealed_move(mut cl, clock, random)
+fn fleet_settlement_dead_target(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Result[
+    (), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    begin_open_move(mut cl, clock, random)
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.offline1 = true
     expect_recovery(mut cl, clock, random, 2)
-    Ok(())
+    move_done(take cl)
 }
 
-/// bug: A primary's new incarnation cannot pull the sealed rows with a fresh permit.
-/// oracle: Once the new incarnation has rejoined, it can win epoch two and read the old row.
+/// bug: A primary's new incarnation cannot claim the head, because the open permit names its old one.
+/// oracle: Once the new incarnation has rejoined, it wins epoch two under a recovery permit and reads the old row.
 @test
-fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    begin_sealed_move(mut cl, clock, random)
+fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    begin_open_move(mut cl, clock, random)
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.b.hub = result.unwrap(host_links.open_links(clock, random, 1, 9, 0, copy_key(cl.spare_key),
         clone(cl.initial), host_links.transport_defaults(),
@@ -626,29 +621,29 @@ fn fleet_settlement_restarted_target(network: Net, clock: Clock, random: Random)
         check_time(clock, start, "new target incarnation did not join")
     }
     expect_recovery(mut cl, clock, random, 1)
-    Ok(())
+    move_done(take cl)
 }
 
-/// bug: Cordoning the only other placement node leaves the source permanently sealed.
+/// bug: Cordoning the only other placement node leaves the permit to it open for ever.
 /// oracle: The source wins a fresh epoch through F1 and its acknowledged data survives.
 @test
-fn fleet_settlement_two_node_cordon(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    begin_sealed_move(mut cl, clock, random)
+fn fleet_settlement_two_node_cordon(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    begin_open_move(mut cl, clock, random)
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         true)))
     expect_recovery(mut cl, clock, random, 2)
-    Ok(())
+    move_done(take cl)
 }
 
 /// bug: Drain reports an empty target complete while its pre-cordon permit is still open.
-/// oracle: The incoming permit blocks completion even before the source freezes.
+/// oracle: The incoming permit blocks completion before the target has claimed.
 @test
-fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let _ = seed_place(mut cl, clock, 1, 2)
+fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 2)
     let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1,
         true)))
@@ -656,65 +651,22 @@ fn fleet_settlement_drain_incoming(network: Net, clock: Clock, random: Random) -
     if status.completed || status.incoming_permits != 1 {
         fail("open incoming permit disappeared from drain")
     }
-    Ok(())
-}
-
-/// bug: Revocation records the same release receipt as a durable source acknowledgement.
-/// oracle: Two moves from the same source retain distinguishable durable release dispositions.
-@test
-fn fleet_settlement_release_disposition(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    for place in 1u64 .. 3 {
-        let _ = seed_place(mut cl, clock, place, 2)
-        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 1))
-        let start = host.mono_ns(clock)
-        while routed(cl, place) != (1, 2) {
-            move_step(mut cl, clock, random)
-            check_time(clock, start, "move did not win")
-        }
-        if place == 2 {
-            let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(
-                2)))
-        }
-        while !live.settled(cl.control, place) {
-            move_step(mut cl, clock, random)
-            check_time(clock, start, "source release did not settle")
-        }
-    }
-    let reopened = result.unwrap(live.control_open(cl.db, 0, clone(cl.control.table),
-        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None)))
-    let Some(acked) = reopened.rows[0] else {
-        fail("missing first place")
-    }
-    let Some(gone) = reopened.rows[1] else {
-        fail("missing second place")
-    }
-    let Confirmed(confirmed) = acked.release else {
-        fail("missing confirmed release")
-    }
-    let Waived(waived) = gone.release else {
-        fail("missing waived release")
-    }
-    if confirmed.node != 2 || waived.node != 2 {
-        fail("confirmed and waived source releases have identical dispositions")
-    }
-    Ok(())
+    move_done(take cl)
 }
 
 /// bug: An expired controller observation shuts down cross-host reads of an unmoved Place.
 /// oracle: After controller loss, the peer rejects control RPC and the holder returns the committed row at its cached epoch.
 @test
-fn fleet_settlement_static_serving(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let _ = seed_place(mut cl, clock, 1, 2)
+fn fleet_settlement_static_serving(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 2)
     let mut epochs: List[u64] = list.new()
     let _ = claim_key(mut cl, clock, random, 1, 42, 0, mut epochs)
     result.unwrap(host_links.shutdown(mut cl.root.hub, mut cl.root.socket, clock))
     std.clock.sleep_ns(clock, 31000000000)
     let start = host.mono_ns(clock)
+    let mut served = false
     while true {
         tick(mut cl.b, clock)
         for e in cl.b.incoming {
@@ -724,16 +676,18 @@ fn fleet_settlement_static_serving(network: Net, clock: Clock, random: Random) -
                     if let Ok(()) = host_links.rpc(mut cl.b.hub, 2, 72, b"control") {
                         fail("stale control RPC admitted on the serving link")
                     }
-                    return Ok(())
+                    served = true
                 }
             }
+        }
+        if served {
+            return move_done(take cl)
         }
         let _ = host_links.place_send(mut cl.b.hub, 2, 73, PlaceOp(1, 1, OpRead(42)))
         tick(mut cl.c, clock)
         for e in cl.c.incoming {
             if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
-                result.unwrap(live.worker_place(mut cl.w2, mut cl.db2, mut cl.c.hub, clock, from,
-                    inc, id, msg))
+                result.unwrap(live.worker_place(mut cl.w2, mut cl.c.hub, clock, from, inc, id, msg))
             }
         }
         check_time(clock, start, "holder did not answer after controller expiry")
@@ -742,13 +696,13 @@ fn fleet_settlement_static_serving(network: Net, clock: Clock, random: Random) -
 }
 
 /// bug: A drain leaves a place on the draining node, picks the leaving node as target, loses acknowledged rows, or strands clients on the old holder.
-/// oracle: FLT-8. After `SetDrain(1)` both places route to worker 2 at epoch 2, worker 1 keeps no row, the client's acknowledged keys read back from worker 2, and the client is answered at epoch 1 and then epoch 2 with no failed request.
+/// oracle: FLT-8. After `SetDrain(1)` both places route to worker 2 at epoch 2, worker 1 stops serving both, the client's acknowledged keys read back from worker 2, and the client is answered at epoch 1 and then epoch 2 with no failed request.
 @test
-fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, out: Stdout) -> Result[
-    (), ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let _ = seed_place(mut cl, clock, 1, 1)
-    let _ = seed_place(mut cl, clock, 2, 1)
+fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, tasks: Tasks,
+    out: Stdout) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let _ = seed_place(mut cl, clock, random, 2, 1)
     let mut epochs: List[u64] = list.new()
     let mut others: List[u64] = list.new()
     let mut one: List[(u64, u64)] = list.new()
@@ -768,17 +722,13 @@ fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, out
         check_time(clock, start, "drain did not complete")
     }
     timed_value(out, "drain_ns", host.mono_ns(clock) - start)
-    if routed(cl, 1) != (2, 2) || routed(cl, 2) != (2, 2) || live.holding(cl.w1, 1) != None ||
-        live.holding(cl.w1, 2) != None {
+    if routed(cl, 1) != (2, 2) || routed(cl, 2) != (2, 2) {
         fail("a place stayed on the drained node")
     }
+    await_vacated(mut cl, clock, random, 1)
+    await_vacated(mut cl, clock, random, 2)
     check_acked(mut cl, clock, random, 1, one)
     check_acked(mut cl, clock, random, 2, two)
-    if result.unwrap(live.place_seal(cl.db1, cl.w1, 1)).rows != 0 || result.unwrap(live.place_seal(
-        cl.db1, cl.w1, 2)).rows != 0 || result.unwrap(live.place_seal(cl.db2, cl.w2, 2)).rows !=
-        list.len(two) {
-        fail("row counts after the drain")
-    }
     if !nondecreasing(epochs, 1, 2) || !nondecreasing(others, 1, 2) {
         fail("an acknowledgement came from an older head epoch")
     }
@@ -789,7 +739,7 @@ fn fleet_drain_moves_every_place(network: Net, clock: Clock, random: Random, out
     if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1) != Error(TargetNotServing) {
         fail("a place moved back to the drained node")
     }
-    Ok(())
+    move_done(take cl)
 }
 
 fn disposition_of(status: live.DrainStatus, place: u64) -> Option[live.Disposition] {
@@ -801,13 +751,14 @@ fn disposition_of(status: live.DrainStatus, place: u64) -> Option[live.Dispositi
     None
 }
 
-/// bug: Drain gives a Place to the first serving node whatever its capacity, and reports one Boolean that cannot tell an accepted drain from a completed one, or a Place still on the node from one whose source release is settled.
-/// oracle: FLT-4. Worker 2 offers one slot and node 1 holds two Places. Before `SetDrain(1)` the record is not accepted; after it the record is accepted and never completed. Only place 1 gets a permit, worker 2's progress count rises while it is `MovingOut`, and it ends `ReleaseSettled` by node 1's receipt. Place 2 stays `OnNode` at epoch 1 with no permit.
+/// bug: Drain gives a Place to the first serving node whatever its capacity, and reports one Boolean that cannot tell an accepted drain from a completed one.
+/// oracle: FLT-4. Worker 2 offers one slot and node 1 holds two Places. Before `SetDrain(1)` the record is not accepted; after it the record is accepted and never completed. Only place 1 gets a permit, it is `MovingOut` to node 2 at incarnation 7 until the head settles, and then node 1's record no longer lists it and counts one Place held. Place 2 stays `OnNode` at epoch 1 with no permit.
 @test
-fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random) -> Result[(), ()] waits {
-    let mut cl = move_cluster_offering(network, clock, random, 1)
-    let _ = seed_place(mut cl, clock, 1, 1)
-    let _ = seed_place(mut cl, clock, 2, 1)
+fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Result[
+    (), ()] waits {
+    let mut cl = move_cluster_offering(network, clock, random, tasks, 1)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let _ = seed_place(mut cl, clock, random, 2, 1)
     let mut epochs: List[u64] = list.new()
     for key in 0u64 .. 6 {
         let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
@@ -824,8 +775,6 @@ fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random) -> Re
         fail("an accepted drain with both Places on the node")
     }
     let start = host.mono_ns(clock)
-    let mut first: Option[u64] = None
-    let mut advanced = false
     let mut after: u64 = 0
     while after < 64 {
         move_step(mut cl, clock, random)
@@ -838,44 +787,25 @@ fn fleet_drain_status_evidence(network: Net, clock: Clock, random: Random) -> Re
         }
         match disposition_of(now, 1) {
             Some(MovingOut(t)) => {
-                if t.target != 2 || t.target_incarnation != 7 {
+                if t.target != 2 || t.target_incarnation != 7 || now.held != 2 {
                     fail("drain evidence names another destination")
                 }
-                if let Some(seen) = t.witness {
-                    match first {
-                        None => {
-                            first = Some(seen.progress)
-                        },
-                        Some(base) => {
-                            advanced = advanced || seen.progress > base
-                        },
-                    }
-                }
             },
-            Some(ReleasePending(p)) => {
-                if p.node != 1 || now.owed_releases != 1 || now.held != 1 {
-                    fail("an owed source release is not counted")
-                }
-            },
-            Some(ReleaseSettled(p)) => {
-                if p.node != 1 || now.owed_releases != 0 || now.held != 1 || now.incoming_permits !=
-                    0 {
-                    fail("settled receipt counts")
+            Some(OnNode) => (),
+            None => {
+                if now.held != 1 || now.incoming_permits != 0 || routed(cl, 1) != (2, 2) {
+                    fail("a moved Place is still counted on the node")
                 }
                 after += 1
             },
-            Some(OnNode) => (),
             _ => fail("place 1 has no drain disposition"),
         }
         check_time(clock, start, "place 1 did not settle")
     }
-    if !advanced || routed(cl, 1) != (2, 2) {
-        fail("the destination's progress witness did not advance during the transfer")
-    }
     if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 2) != Error(TargetFull) {
         fail("a permit was issued to a destination with no free slot")
     }
-    Ok(())
+    move_done(take cl)
 }
 
 fn operator_ask(mut cl: MoveCluster, ask: live.OperatorAsk) -> live.OperatorAnswer waits {
@@ -883,12 +813,12 @@ fn operator_ask(mut cl: MoveCluster, ask: live.OperatorAsk) -> live.OperatorAnsw
 }
 
 /// bug: `fleet drain` reports a drain done when the controller has only closed admission, a waiter that stopped polling cannot learn the outcome from its receipt, or a receipt is answered by a controller identity that did not issue it.
-/// oracle: FLT-4. Node 1 holds place 1. `DrainNode(1)` answers `DrainAccepted` by controller (0, 5) with the record accepted, not completed and one Place held; a repeat returns the same receipt. After the move runs with nobody reading, `DrainRecord` of that receipt answers a completed record with place 1 `ReleaseSettled`. The same receipt under controller incarnation 4 is answered `StaleController(0, 5)`.
+/// oracle: FLT-4. Node 1 holds place 1. `DrainNode(1)` answers `DrainAccepted` by controller (0, 5) with the record accepted, not completed and one Place held; a repeat returns the same receipt. After the move runs with nobody reading, `DrainRecord` of that receipt answers a completed record that holds and lists no Place. The same receipt under controller incarnation 4 is answered `StaleController(0, 5)`.
 @test
-fn fleet_operator_drain_receipt(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let _ = seed_place(mut cl, clock, 1, 1)
+fn fleet_operator_drain_receipt(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Result[
+    (), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
     let DrainAccepted(receipt, first) = operator_ask(mut cl, DrainNode(1)) else {
         fail("drain was not accepted")
     }
@@ -910,10 +840,7 @@ fn fleet_operator_drain_receipt(network: Net, clock: Clock, random: Random) -> R
     let DrainRecorded(done) = operator_ask(mut cl, DrainRecord(receipt)) else {
         fail("the issuing controller refused its receipt")
     }
-    let Some(ReleaseSettled(release)) = disposition_of(done, 1) else {
-        fail("the reread record has no settled release")
-    }
-    if !done.accepted || !done.completed || done.held != 0 || release.node != 1 {
+    if !done.accepted || !done.completed || done.held != 0 || list.len(done.places) != 0 {
         fail("the reread record is not completed")
     }
     let stale = live.DrainReceipt(node: 1, controller: 0, controller_incarnation: 4)
@@ -923,57 +850,62 @@ fn fleet_operator_drain_receipt(network: Net, clock: Clock, random: Random) -> R
     if node != 0 || incarnation != 5 {
         fail("the refusal names another controller")
     }
-    Ok(())
+    move_done(take cl)
 }
 
-/// bug: A drain of an enrolled node that has gone silent reads completed, because nothing is moving and the node no longer answers.
-/// oracle: FLT-4. Node 1 holds place 1 and stops answering before the drain. The drain is accepted, and after two seconds of controller retries the record is still not completed: place 1 is `MovingOut` to node 2, unsealed, and still routed to (1, 1).
+/// bug: A drain of an enrolled node that has gone silent never completes, because the move waits on the silent holder, or it completes without the rows that holder acknowledged.
+/// oracle: FLT-2 and FLT-4. Node 1 holds place 1 with one acknowledged key and stops answering before the drain. The drain is accepted with the Place still held. Node 2 then claims the head with no word from node 1: the record of the same receipt reads completed, place 1 routes to (2, 2) and the acknowledged key reads back from node 2.
 @test
-fn fleet_operator_drain_silent_source(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let _ = seed_place(mut cl, clock, 1, 1)
+fn fleet_operator_drain_silent_source(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    list.push(mut acked, (7, claim_key(mut cl, clock, random, 1, 7, 0, mut epochs)))
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl.offline1 = true
-    let DrainAccepted(receipt, _) = operator_ask(mut cl, DrainNode(1)) else {
+    let DrainAccepted(receipt, first) = operator_ask(mut cl, DrainNode(1)) else {
         fail("drain of a silent enrolled node was not accepted")
     }
-    idle_until(mut cl, clock, random, 2000000000)
+    if !first.accepted || first.completed || first.held != 1 {
+        fail("an accepted drain of a silent node read completed")
+    }
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the drain waited on the silent holder")
+    }
     let DrainRecorded(status) = operator_ask(mut cl, DrainRecord(receipt)) else {
         fail("the issuing controller refused its receipt")
     }
-    let Some(MovingOut(t)) = disposition_of(status, 1) else {
-        fail("the silent node's place has no open move")
+    if !status.accepted || !status.completed || status.held != 0 {
+        fail("the settled drain of a silent source is not completed")
     }
-    if !status.accepted || status.completed || status.held != 1 || t.target != 2 || t.sealed ||
-        routed(cl, 1) != (1, 1) {
-        fail("a drain of a silent source read completed")
-    }
-    Ok(())
+    check_acked(mut cl, clock, random, 1, acked)
+    move_done(take cl)
 }
 
 /// bug: A deploy that names a host is assigned there although the roster closed admission to it, or an unnamed deploy lands on a draining host because placement reads only free slots.
-/// oracle: FLT-4. Nodes 1 and 2 each offer two free slots; node 1 is drained. `Deploy(1, Some(1), h)` answers `DeployRefused(TargetNotServing)` and place 1 has no route. `Deploy(1, None, h)` answers `Deployed(2, 7, (epoch 1, h))`, node 2 at its incarnation 7, and place 1 routes to (2, 1).
+/// oracle: FLT-4. Nodes 1 and 2 each offer two free slots; node 1 is drained. `Deploy(1, Some(1))` answers `DeployRefused(TargetNotServing)` and no node holds place 1. `Deploy(1, None)` answers `Deployed(2, 7)`, node 2 at its incarnation 7, and node 2's record holds one Place.
 @test
-fn fleet_deploy_skips_draining_host(network: Net, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    let mut cl = move_cluster(network, clock, random)
-    let holder = fleet_kernel.move_kernel.id16_from_u64(41)
+fn fleet_deploy_skips_draining_host(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
     let DrainAccepted(_, _) = operator_ask(mut cl, DrainNode(1)) else {
         fail("drain was not accepted")
     }
-    let DeployRefused(why) = operator_ask(mut cl, Deploy(1, Some(1), holder)) else {
+    let DeployRefused(why) = operator_ask(mut cl, Deploy(1, Some(1))) else {
         fail("a deploy to a draining host was assigned there")
     }
-    if why != TargetNotServing || live.route(cl.control, 1) != None {
+    if why != TargetNotServing || drain_of(cl, 1).held != 0 || drain_of(cl, 2).held != 0 {
         fail("the refused deploy left a row or named another cause")
     }
-    let Deployed(node, bound_to, pair) = operator_ask(mut cl, Deploy(1, None, holder)) else {
+    let Deployed(node, bound_to) = operator_ask(mut cl, Deploy(1, None)) else {
         fail("a deploy with a serving host free was refused")
     }
-    if node != 2 || bound_to != 7 || pair != fleet_kernel.move_kernel.HeadPair(epoch: 1, holder) ||
-        routed(cl, 1) != (2, 1) {
+    if node != 2 || bound_to != 7 || drain_of(cl, 2).held != 1 || drain_of(cl, 1).held != 0 {
         fail("the deploy was not assigned to the serving host")
     }
-    Ok(())
+    move_done(take cl)
 }

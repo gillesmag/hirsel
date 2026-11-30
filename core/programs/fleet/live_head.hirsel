@@ -62,6 +62,11 @@ pub fn head_claim(pair: fleet_kernel.move_kernel.HeadPair) -> store.Claim {
     store.Claim(epoch: pair.epoch, holder: holder_bytes(pair.holder))
 }
 
+/// The kernel head pair a Store claim names.
+pub fn claim_pair(claim: store.Claim) -> Option[fleet_kernel.move_kernel.HeadPair] {
+    Some(fleet_kernel.move_kernel.HeadPair(epoch: claim.epoch, holder: holder_id(claim.holder)?))
+}
+
 /// The writer-open precondition a host presents for a claim the kernel issued.
 pub fn head_auth(auth: fleet_kernel.move_kernel.ClaimAuth) -> store.ClaimAuth {
     let expect = match auth.expect {

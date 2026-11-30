@@ -175,8 +175,8 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
     if node > 2 {
         fail("invalid node")
     }
-    // Scenario 0 is the roster and lookup qualification, 1 the live move and
-    // drain, 2 the compute benchmark with its concurrency and create count.
+    // Scenario 0 is the roster and lookup qualification, 2 the compute benchmark
+    // with its concurrency and create count.
     let scenario = number_arg(a, 1, 0)
     let concurrency = number_arg(a, 2, 16)
     let creates = number_arg(a, 3, 100000)
@@ -191,7 +191,6 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
             16777216u64, store.default_settings())))
         let mut decl = result.unwrap(store.declare(db, Migrate))
         let cell = result.unwrap(host_links.declare(mut decl))
-        let table = result.unwrap(live.control_declare(mut decl))
         let _ = result.unwrap(store.seal(mut db, take decl))
         for n in 0u64 .. 3 {
             let _ = result.unwrap(host_links.commit(mut db, cell, Invite(node: n, pin: read_pin(dir,
@@ -200,9 +199,7 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
         }
         let mut root = test_host(clock, random, node, 5, take identity, take sock, result.unwrap(
             host_links.load(db, cell)))
-        if scenario == 1 {
-            move_controller(take root, take db, take cell, take table, clock, random, out)
-        } else if scenario == 2 {
+        if scenario == 2 {
             bench_desk(mut root, mut db, cell, clock, out, creates)
         } else {
             let dir_db = cluster_directory(clock, random)
@@ -214,9 +211,7 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
         let mut initial = fleet_kernel.roster.empty()
         result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
         let mut h = test_host(clock, random, node, 5 + node, take identity, take sock, take initial)
-        if scenario == 1 {
-            move_worker(mut h, node, clock, random, out)
-        } else if scenario == 2 && node == 1 {
+        if scenario == 2 && node == 1 {
             bench_dispatcher(mut h, clock, out, concurrency, creates)
         } else if scenario == 2 {
             bench_worker(mut h, clock, out)

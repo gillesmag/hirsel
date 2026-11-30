@@ -121,14 +121,20 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   `expect`. While `X` is open, only `X` and a recovery contender with the same `expect` can
   install a new `Permit`. Fleet settles `X` before authorizing any move from the successor
   pair, and acts on each settlement once.
-- After the source seals, loss of the primary link, an unhealthy target, a cordon,
+- While a permit is open, loss of the primary link, an unhealthy target, a cordon,
   revocation or a changed target incarnation allows one recovery permit. Fleet persists
   it before sending the claim. An eligible new incarnation of the target can contend,
-  as can another eligible worker or the sealed source itself. The controller authorizes
-  each row pull for the requesting permit's node and incarnation against the original
-  seal. The source can propose a fresh holder over its sealed rows. It resumes serving
-  only after winning the same head CAS as any other contender. A remote win releases
-  the source by its original seal attempt.
+  as can another eligible worker or the previous holder itself. Every contender opens
+  the Place's Store under its permit, and the head CAS admits one.
+- The controller's move (`live_control`) is that claim and nothing else. It persists the
+  permit, sends the destination `MoveClaim`, and the destination opens the Place's Store
+  under `head_auth` of the claim. The controller changes a Place's holder only on a
+  `place_head` read of its own: a destination's word that it opened is a prompt to read,
+  never evidence. The previous holder is told nothing. Its next commit is refused by the
+  Store, or its own periodic head read names another pair, and it stops serving the
+  Place. No rows travel between hosts: the successor reads the Store the head names.
+- A controller row binds to a Place's Store at the first head read after assignment, and
+  the Place has no route and cannot move (`NoHead`) until then.
 
 ### Kernel identifiers on the head
 
@@ -219,31 +225,26 @@ window:
   permit. On a host, reservations hold place slots in the host's own capacity ledger, one row
   per Place replaced by a higher generation, and end at the Place's assignment or at the end
   of the incarnation that made them (RUNNER-SPEC §14.12.3). Drain proceeds in phases (close admission, warm/transfer, collect settled receipts)
-  against declared disruption budgets. The controller persists the source
-  and seal attempt with the release disposition. An acknowledgement confirms release.
-  Revocation or removal waives it. A waived release makes no claim about erasure.
-  A silent enrolled source leaves the release pending and the drain incomplete.
+  against declared disruption budgets. A drain needs nothing from the node it drains:
+  a Place leaves a silent enrolled holder as soon as a destination wins its head.
 - **Destination choice.** Each host's Place worker reports to the controller the place
   slots it offers and a count of its durable commits in this incarnation. The report is
   volatile and bound to the link-pinned `(node, incarnation)`. A node is a destination only
   while it is `Serving`, healthy, connected, and its current incarnation's report is
   younger than one healthy-observer window. The controller charges one slot of a node for
-  each Place it holds, each open permit that targets it and each source copy it has not
-  released, and issues no permit to a node with no free slot (`TargetFull`). A drain picks
+  each Place it holds and each open permit that targets it, and issues no permit to a node with no free slot (`TargetFull`). A drain picks
   the eligible node with the most free slots, the lowest node id among equals. A Place
   with no destination stays on the draining node and the drain stays incomplete.
 - **Drain status.** The controller answers one record per node, read from its committed
   Place rows and the roster:
   - `accepted`: the roster marks the node `Draining`, so admission to it is closed.
-  - `completed`: accepted, and the node holds no Place, no open permit targets it and it
-    owes no source release. Nothing else completes a drain.
-  - The counts behind `completed`: Places held, open incoming permits, owed source
-    releases.
+  - `completed`: accepted, and the node holds no Place and no open permit targets it.
+    Nothing else completes a drain.
+  - The counts behind `completed`: Places held and open incoming permits.
   - One disposition per Place the node is party to: on the node, moving out or moving in
-    (with the permit's attempt, target `(node, incarnation)`, generation, whether the
-    source seal is durable, and the target incarnation's last report with the controller
-    times it was last heard and last advanced), release pending, release settled by the
-    source's receipt, or release waived.
+    (with the permit's attempt, target `(node, incarnation)`, generation, and the target
+    incarnation's last report with the controller times it was last heard and last
+    advanced).
   - The controller `(node, incarnation)` that answered.
 - **Operator requests.** The controller answers these requests (`live_control.operator`):
   the record of every roster member; a drain of one node; and the record for a drain
@@ -253,14 +254,15 @@ window:
   receipt. A waiter keeps the receipt and, after any interruption, asks for its record
   again. A controller answers only a receipt its own incarnation issued. Any other receipt
   is refused with the answering controller's identity, and the operator must issue the
-  drain again. A drain of a node that has stopped answering is accepted and stays
-  incomplete while the node holds a Place. A fourth request, a deploy, places the genesis
-  of a Place: it names the Place, its holder identity and optionally a host. A named host
+  drain again. A drain of a node that has stopped answering is accepted and completes
+  when a destination has won the head of each Place it held. A fourth request, a deploy,
+  places the genesis of a Place: it names the Place and optionally a host. A named host
   that is not `Serving` (draining, revoked or only invited) is refused `TargetNotServing`,
   one the controller does not hear `TargetUnhealthy`, one with no free slot `TargetFull`,
   and nothing is recorded. With no named host the eligible host with the most free slots
-  takes it. The answer is the host, the host incarnation the assignment binds and the head
-  pair, after the row is durable. Law `fleet_deploy_skips_draining_host`.
+  takes it. The answer is the host and the host incarnation the assignment binds,
+  after the row is durable. The controller learns the head pair from its first head read
+  once that host has created the Place's Store. Law `fleet_deploy_skips_draining_host`.
 - **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
   `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table and the
