@@ -716,12 +716,30 @@ impl FunctionEmitter<'_> {
         }
         Ok(())
     }
+    /// Continue past a direct call whose status is clear. A callee raises
+    /// rarely, so its failure edge is weighted unlikely: without the weight
+    /// each call halves the frequency of the code after it, and the inliner
+    /// and the block layout treat a body's straight-line path as cold.
     fn receive_status(&mut self, values: &mut Vec<Value>, has_status: bool, fail: Option<BlockId>) {
-        if has_status {
-            let status = values.pop().unwrap();
-            let failed = self.cmp(Predicate::Ne, &Type::I8, &status, &int(0));
-            self.branch_failure(&failed, fail, None);
+        if !has_status {
+            return;
         }
+        let status = values.pop().unwrap();
+        let clear = self.cmp(Predicate::Eq, &Type::I8, &status, &int(0));
+        let n = self.counter();
+        let ok = Label::new("ok", n);
+        if let (Some(fail), None) = (fail, &self.precharge) {
+            // The callee has already recorded its cause, and this edge has
+            // nothing to refund before the existing successor.
+            self.likely(&clear, ok, Label::block(fail.0));
+        } else {
+            let bad = Label::new("bad", n);
+            self.likely(&clear, ok, bad);
+            self.block(bad);
+            self.step_refund();
+            self.propagate_to(fail);
+        }
+        self.block(ok);
     }
 
     fn store_result(
