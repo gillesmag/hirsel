@@ -50,6 +50,7 @@ pub struct Context {
     pub cancel_shield: usize,
     pub finalizing: usize,
     pub bound_depth: usize,
+    unwind_bounds: Option<fn(&mut Self)>,
     pub primary: Option<causes::OwnedCell>,
     pub causes: causes::Causes,
     pub(crate) task_record: Option<block::Block>,
@@ -238,6 +239,7 @@ impl Context {
             cancel_shield: 0,
             finalizing: 0,
             bound_depth: 0,
+            unwind_bounds: None,
             primary: None,
             causes: causes::Causes::default(),
             task_record: None,
@@ -317,8 +319,33 @@ impl Context {
     #[inline]
     pub fn limit_enter(&mut self, bytes: u64) -> Result<(), Capacity> {
         self.current.enter(bytes)?;
-        self.bound_depth = self.bound_depth.wrapping_add(1);
+        self.entered_bound();
         Ok(())
+    }
+
+    /// # Safety
+    /// The slot is the unmodified head returned by this funding domain.
+    #[inline]
+    pub unsafe fn limit_enter_reused(
+        &mut self,
+        bytes: u64,
+        slot: std::ptr::NonNull<crate::funding::Slot>,
+    ) -> Result<(), Capacity> {
+        // SAFETY: the caller pins the selected reusable funding slot.
+        unsafe { self.current.enter_reused(bytes, slot)? };
+        self.entered_bound();
+        Ok(())
+    }
+
+    fn entered_bound(&mut self) {
+        self.bound_depth = self.bound_depth.wrapping_add(1);
+        self.unwind_bounds = Some(Self::unwind_bounds);
+    }
+
+    fn unwind_bounds(&mut self) {
+        while self.bound_depth != 0 {
+            self.limit_exit();
+        }
     }
 
     #[inline]
@@ -377,8 +404,8 @@ impl Drop for Context {
         self.task_record = None;
         self.regions = region::RegionCache::default();
         self.contained = None;
-        while self.bound_depth != 0 {
-            self.limit_exit();
+        if let Some(unwind) = self.unwind_bounds {
+            unwind(self);
         }
         if let Some(heap) = self.heap.take().filter(|_| self.owns_heap) {
             // SAFETY: context destruction has exclusive custody and runs once.

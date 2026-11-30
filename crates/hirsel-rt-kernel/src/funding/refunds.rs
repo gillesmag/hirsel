@@ -499,6 +499,8 @@ impl Remote {
     }
 }
 
+type ReservedRefund = (Payer, u64, fn(Payer, u64));
+
 impl Domain {
     /// The owner's routing. Single-consumer invariant: only the owner Unit
     /// dereferences this pointer (Law 1 keeps one worker inside it at a time),
@@ -536,16 +538,16 @@ impl Domain {
     pub(super) fn fold(
         remote: &mut Remote,
         batch: Batch,
-        mut reserved: Option<&mut Vec<(Payer, u64)>>,
+        mut reserved: Option<&mut Vec<ReservedRefund>>,
         #[cfg(feature = "record")] hold_foreign: Option<usize>,
     ) {
         batch.fold(|post| {
             // An unapplied post retains its slot, whose local ABI record is at offset zero.
             let payer = Payer(post.payer.cast());
-            if post.reserved
+            if let Some(finish) = post.finish_reservation
                 && let Some(out) = reserved.as_deref_mut()
             {
-                out.push((payer, post.bytes));
+                out.push((payer, post.bytes, finish));
                 return;
             }
             #[cfg(feature = "record")]
@@ -585,7 +587,7 @@ impl Payer {
     pub(super) fn remote_refund(self, bytes: u64) {
         self.post_refund(
             bytes,
-            false,
+            None,
             #[cfg(feature = "record")]
             None,
         );
@@ -595,7 +597,7 @@ impl Payer {
     pub(super) fn remote_finish_reserved(self, bytes: u64) {
         self.post_refund(
             bytes,
-            true,
+            Some(Self::finish_reserved_local),
             #[cfg(feature = "record")]
             None,
         );
@@ -609,13 +611,13 @@ impl Payer {
 
     #[cfg(feature = "record")]
     pub fn post_retirement(self, bytes: u64, retirement: crate::recording::Retirement) {
-        self.post_refund(bytes, false, Some(retirement));
+        self.post_refund(bytes, None, Some(retirement));
     }
 
     fn post_refund(
         self,
         bytes: u64,
-        reserved: bool,
+        finish_reservation: Option<fn(Payer, u64)>,
         #[cfg(feature = "record")] retirement: Option<crate::recording::Retirement>,
     ) {
         let d = self.domain();
@@ -624,7 +626,7 @@ impl Payer {
             Refund {
                 payer: self.0.cast(),
                 bytes,
-                reserved,
+                finish_reservation,
                 #[cfg(feature = "record")]
                 retirement,
                 #[cfg(feature = "record")]
@@ -749,8 +751,8 @@ impl Funding {
                 .publish_pending(&domain.pending, remote.pending());
             remote.reap(domain);
         }
-        for (payer, bytes) in reserved {
-            payer.finish_reserved_local(bytes);
+        for (payer, bytes, finish) in reserved {
+            finish(payer, bytes);
         }
     }
     pub(super) fn drain_locked(&self, remote: &mut Remote, retired: bool) {

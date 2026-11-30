@@ -3,19 +3,22 @@ use super::{Capacity, Cell, Funding, Payer};
 pub const ISOLATE_CELL: u64 = 32;
 
 /// The isolate owns this prepaid record until it installs a replacement cell.
-pub struct ReservedPayer(Payer);
+pub struct ReservedPayer {
+    payer: Payer,
+    finish: fn(Payer, u64),
+}
 
 impl ReservedPayer {
     /// # Safety
     /// Install the transferred pin in one cell that finishes the reservation exactly once.
-    pub unsafe fn into_cell(self) -> Payer {
-        let payer = self.0;
+    pub unsafe fn into_cell(self) -> (Payer, fn(Payer, u64)) {
+        let custody = (self.payer, self.finish);
         std::mem::forget(self);
-        payer
+        custody
     }
 
     pub fn refund(self, current: &Funding) {
-        let child = self.0;
+        let child = self.payer;
         let parent = current.payer.get();
         // The returning context pins its canonical limit. A forwarded parent
         // or a different owner still needs the usual handover at this position.
@@ -55,7 +58,7 @@ impl ReservedPayer {
 
 impl Drop for ReservedPayer {
     fn drop(&mut self) {
-        self.0.finish_reserved(ISOLATE_CELL);
+        (self.finish)(self.payer, ISOLATE_CELL);
     }
 }
 
@@ -67,7 +70,7 @@ impl Payer {
     /// bytes (MEM-20), whichever task drops the cell: never to the inbox of the
     /// task that reserved it, which may have ended.
     #[inline(never)]
-    pub fn finish_reserved(self, charge: u64) {
+    fn finish_reserved(self, charge: u64) {
         let d = self.domain();
         let local = super::BOUND
             .get()
@@ -120,6 +123,9 @@ impl Funding {
             record.available = 0;
             record.outstanding = ISOLATE_CELL;
         }
-        Ok(ReservedPayer(payer))
+        Ok(ReservedPayer {
+            payer,
+            finish: Payer::finish_reserved,
+        })
     }
 }

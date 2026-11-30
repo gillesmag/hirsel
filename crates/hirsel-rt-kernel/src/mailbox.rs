@@ -1,5 +1,5 @@
 //! Cross-unit funding posts. Only the domain owner drains the mailbox.
-use crate::limit::LimitRecord;
+use crate::{funding::Payer, limit::LimitRecord};
 use std::{
     ptr::{self, NonNull},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering},
@@ -9,7 +9,7 @@ use std::{
 pub struct Refund {
     pub payer: NonNull<LimitRecord>,
     pub bytes: u64,
-    pub reserved: bool,
+    pub finish_reservation: Option<fn(Payer, u64)>,
     #[cfg(feature = "record")]
     pub retirement: Option<crate::recording::Retirement>,
     #[cfg(feature = "record")]

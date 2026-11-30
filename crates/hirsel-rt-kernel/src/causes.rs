@@ -66,7 +66,7 @@ pub struct Cell {
     owner: usize,
     funding: Payer,
     pair: OwnerPair,
-    pub(crate) reserved: bool,
+    finish_reservation: Option<fn(Payer, u64)>,
     /// The cell has no charge against its funding record.
     startup: bool,
     unwrap_detail: hirsel_core_layout::show::AbortDetail,
@@ -195,7 +195,7 @@ impl Cell {
 
     #[cfg(feature = "unit-check")]
     pub fn is_reserved(&self) -> bool {
-        self.reserved
+        self.finish_reservation.is_some()
     }
 
     pub fn prepaid(funding: Payer) -> OwnedCell {
@@ -211,7 +211,7 @@ impl Cell {
             ))]
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
-            reserved: false,
+            finish_reservation: None,
             startup: false,
             unwrap_detail: Default::default(),
         });
@@ -228,7 +228,7 @@ impl Cell {
     /// A reservation has already moved its 32-byte charge into this payer's
     /// outstanding balance. It therefore must not call `prepaid`, which creates
     /// a child scope and transfers a parent charge.
-    pub(crate) fn reserved(funding: Payer) -> Self {
+    pub(crate) fn reserved((funding, finish): (Payer, fn(Payer, u64))) -> Self {
         Self {
             cause: Cause::default(),
             next: ptr::null_mut(),
@@ -241,7 +241,7 @@ impl Cell {
             ))]
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
-            reserved: true,
+            finish_reservation: Some(finish),
             startup: false,
             unwrap_detail: Default::default(),
         }
@@ -260,7 +260,7 @@ impl Cell {
             ))]
             observer: funding.operations(),
             pair: OwnerPair::EMPTY,
-            reserved: false,
+            finish_reservation: None,
             startup: true,
             unwrap_detail: Default::default(),
         })
@@ -268,7 +268,7 @@ impl Cell {
 
     #[cfg(feature = "testing")]
     pub fn exclude_startup_from_test_limit(&mut self) {
-        if !self.reserved && !self.startup {
+        if self.finish_reservation.is_none() && !self.startup {
             self.funding.refund(charge::CAUSE_CELL);
             self.startup = true;
         }
@@ -428,8 +428,8 @@ impl Drop for Cell {
         // may have ended (a caught failure's cell is dropped when its Context
         // retires): its handover returns the charge to the live limit the
         // record leads to (MEM-20).
-        if self.reserved {
-            self.funding.finish_reserved(charge::CAUSE_CELL);
+        if let Some(finish) = self.finish_reservation {
+            finish(self.funding, charge::CAUSE_CELL);
         } else if !self.startup {
             self.funding.refund(charge::CAUSE_CELL);
         }
@@ -441,7 +441,7 @@ impl Drop for Cell {
         self.observer.object_freed(
             (self as *const Self).cast(),
             size_of::<Self>(),
-            !self.startup && !self.reserved,
+            !self.startup && self.finish_reservation.is_none(),
         );
     }
 }
@@ -825,7 +825,11 @@ pub unsafe fn finalizer_end(context: &mut Context, pointer: std::ptr::NonNull<u8
     let resource = unsafe { &mut *block::resource(pointer) };
     // An isolate cell installed into this obligation is funded by the active
     // grant. Return it before handing that grant back to its parent.
-    if resource.cell.as_ref().is_some_and(|cell| cell.reserved) {
+    if resource
+        .cell
+        .as_ref()
+        .is_some_and(|cell| cell.finish_reservation.is_some())
+    {
         drop(resource.cell.take());
     }
     context.current.handover(resource.creator);

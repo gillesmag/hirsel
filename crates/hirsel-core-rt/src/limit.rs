@@ -113,11 +113,7 @@ pub(crate) fn limit_enter(
     let result = if let Some(slot) = task.current.reusable_slot() {
         // No operation between selecting and consuming the slot can suspend
         // on success. A refused admission does not consume the selected slot.
-        let result = unsafe { task.current.enter_reused(bytes, slot) };
-        if result.is_ok() {
-            task.bound_depth = task.bound_depth.wrapping_add(1);
-        }
-        result
+        unsafe { task.limit_enter_reused(bytes, slot) }
     } else {
         task.limit_enter(bytes)
     };
