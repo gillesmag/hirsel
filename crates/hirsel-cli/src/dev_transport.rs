@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Error, STOP};
+use super::{CONTROL_POLL, Error, STOP, stopped};
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
@@ -325,6 +325,56 @@ impl Drop for Socket {
             let _ = reader.join();
         }
     }
+}
+
+pub(super) fn relay_plain(client: TcpStream, backend: SocketAddr) -> io::Result<()> {
+    let server = TcpStream::connect_timeout(&backend, HANDSHAKE)?;
+    for socket in [&client, &server] {
+        hirsel_host_tools::socket_option(socket.set_read_timeout(Some(CONTROL_POLL)))?;
+        hirsel_host_tools::socket_option(socket.set_write_timeout(Some(CONTROL_POLL)))?;
+    }
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = copy_plain(&client, &server);
+        });
+        copy_plain(&server, &client)
+    })
+}
+
+fn copy_plain(mut input: &TcpStream, mut output: &TcpStream) -> io::Result<()> {
+    fn retry(error: &io::Error) -> bool {
+        matches!(
+            error.kind(),
+            io::ErrorKind::Interrupted | io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        )
+    }
+    let result = (|| {
+        let mut buf = [0; 8192];
+        while !stopped() {
+            let mut pending = match input.read(&mut buf) {
+                Ok(0) => break,
+                Ok(count) => &buf[..count],
+                Err(error) if retry(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            while !pending.is_empty() && !stopped() {
+                match output.write(pending) {
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(count) => pending = &pending[count..],
+                    Err(error) if retry(&error) => (),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = input.shutdown(Shutdown::Both);
+        let _ = output.shutdown(Shutdown::Both);
+    } else {
+        let _ = output.shutdown(Shutdown::Write);
+    }
+    result
 }
 
 fn relay_http(mut client: Reader, addr: SocketAddr, request: String) -> Result<(), Error> {

@@ -253,9 +253,13 @@ fn served_place_refuses_exec_entry_authority() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
     let runner = dir.path().join("runner.hirsel");
-    std::fs::write(&runner, "pub fn enter() -> Result[(), Exit] { Ok(()) }").unwrap();
+    std::fs::write(
+        &runner,
+        "pub fn describe_launch() -> Result[(), Exit] { Ok(()) }",
+    )
+    .unwrap();
     let request = runner_request(
-        "pub fn main(tool: Exec) -> Result[(), Exit] { runner.enter() }",
+        "pub fn main(tool: Exec) -> Result[(), Exit] { runner.describe_launch() }",
         dir.path(),
         &root,
         &runner,
@@ -273,12 +277,7 @@ fn served_place_refuses_exec_entry_authority() {
     assert_eq!(reason, "served Place cannot take Exec parameter `tool`");
 }
 
-/// Bug: the place word was set for any program reaching a package named
-/// `runner@1`, so a user's own `runner` package made a plain program a place
-/// and `hirsel dry-run` ran it. launch.md, "Private prefix": only the
-/// toolchain's runner package reads the place words; the link decides by
-/// where the package came from, the native link from the check's packages and
-/// the recipe link from the recipe's toolchain table.
+/// Both link paths require toolchain provenance even when the host path matches.
 #[test]
 #[ignore = "explicit native integration target"]
 fn a_user_package_named_runner_is_not_a_place() {
@@ -290,14 +289,14 @@ fn a_user_package_named_runner_is_not_a_place() {
     let runner = dir.path().join("runner.hirsel");
     std::fs::write(
         &runner,
-        "pub fn note() -> String { \"plain program entered\\n\" }\n",
+        "pub fn describe_launch() -> String { \"plain program entered\\n\" }\n",
     )
     .unwrap();
     let source = r#"pub fn main(output: Stderr) -> Result[(), Exit] waits {
         if runtime.root_limit() != 67108864 && runtime.root_limit() != 1610612736 {
             return Error(Exit(status: 2))
         }
-        result.unwrap(stderr.write(output, runner.note()))
+        result.unwrap(stderr.write(output, runner.describe_launch()))
         if runtime.root_limit() == 1610612736 {
             return Error(Exit(status: 42))
         }
@@ -395,7 +394,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             "runner",
             "pkg_v1.Package(name: \"runner\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"runner.hirsel\", \"runner\")], dependencies: [])\n",
             "runner.hirsel",
-            "pub fn note() -> String { \"plain program entered\\n\" }\n",
+            "pub fn describe_launch() -> String { \"plain program entered\\n\" }\n",
         ),
     ] {
         std::fs::create_dir_all(workspace.join(member)).unwrap();

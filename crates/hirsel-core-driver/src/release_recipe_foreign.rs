@@ -223,7 +223,7 @@ impl CheckProduct {
             )),
         )?;
         if options.output_kind == hirsel_core_layout::OutputKind::Executable
-            && self.reaches_runner(instances)
+            && self.reaches_place(instances)
         {
             sealed.require_place_p3(&inputs.recipe, inputs.toolchain.runtime)?;
         }

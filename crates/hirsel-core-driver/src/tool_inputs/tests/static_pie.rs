@@ -278,31 +278,27 @@ fn thread_law(
     }
 }
 
-fn add_runner(request: &mut crate::CheckRequest, libraries: &Path) {
-    for (name, dependencies) in [
-        ("store", vec!["core", "std"]),
-        ("runner", vec!["core", "std", "store"]),
-    ] {
-        let directory = libraries.join("programs").join(name);
-        let hirsel_config_schema::pkg_v1::Package { sources, .. } =
-            hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
-        request.inputs.packages.push(crate::PackageManifest {
-            namespace: None,
-            package: crate::package(name),
-            sources: sources
-                .into_iter()
-                .map(|(file, module)| hirsel_core_resolve::ModuleSource {
-                    file: directory.join(file),
-                    modules: module.split('.').map(str::to_owned).collect(),
-                    signatures: false,
-                    captured: None,
-                    foreign: None,
-                })
-                .collect(),
-            dependencies: dependencies.into_iter().map(crate::package).collect(),
-            toolchain: true,
-        });
-    }
+fn add_runner_host(request: &mut crate::CheckRequest, dir: &Path) {
+    // Keep the launch root in the link fixture's 256-instance test budget.
+    let file = dir.join("runner.hirsel");
+    std::fs::write(
+        &file,
+        "pub fn describe_launch() -> Result[(), Exit] { Ok(()) }",
+    )
+    .unwrap();
+    request.inputs.packages.push(crate::PackageManifest {
+        namespace: None,
+        package: crate::package("runner"),
+        sources: vec![hirsel_core_resolve::ModuleSource {
+            file,
+            modules: vec!["runner".into()],
+            signatures: false,
+            captured: None,
+            foreign: None,
+        }],
+        dependencies: vec![crate::package("core")],
+        toolchain: true,
+    });
 }
 
 #[test]
@@ -320,7 +316,7 @@ fn ordinary_linux_place_static_pie() {
     let llvm = input("LLVM_SYS_231_PREFIX").join("bin");
     let linker = std::fs::read(kit.join("ld.lld")).unwrap();
     let source = r#"pub fn main(i: Stdin, out: Stdout) -> Result[(), Exit] waits {
-        if runner.reader_bytes() == 0u64 { return Error(Exit(status: 1u8)) }
+        runner.describe_launch()?
         result.unwrap(stdout.write(out, "ready\n"))
         let mut go: Bytes = list.with_capacity(1)
         let _ = result.unwrap(stdin.read(i, mut go, Never))
@@ -328,7 +324,7 @@ fn ordinary_linux_place_static_pie() {
     }"#;
     let mut request =
         crate::CheckRequest::libraries(&root.join("core"), &dir.join("store")).unwrap();
-    add_runner(&mut request, &root.join("core"));
+    add_runner_host(&mut request, dir);
     let mut app = hirsel_driver_fixtures::request_inputs(source, dir)
         .packages
         .remove(0);

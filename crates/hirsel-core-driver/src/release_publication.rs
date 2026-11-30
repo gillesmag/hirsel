@@ -257,7 +257,7 @@ impl CheckProduct {
             defer_modules,
             options.coverage.as_ref(),
         )?;
-        let place = self.reaches_runner(addresses.keys());
+        let place = self.reaches_place(addresses.keys());
         let root_limit = options.launch_root(place);
         if place {
             hirsel_config_schema::launch::PLACE_BYTES

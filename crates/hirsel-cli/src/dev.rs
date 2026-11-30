@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     fs,
-    io::{self, Write},
+    io::{self, Seek, Write},
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     sync::{
@@ -145,8 +145,50 @@ struct ImageRef {
 
 struct Image {
     reference: ImageRef,
-    describe: Arc<Describe>,
+    describe: Option<Arc<Describe>>,
     build: Option<ContentHash>,
+}
+
+impl Image {
+    fn read(path: &Path, options: &Options, number: u64) -> Result<Self, Error> {
+        use hirsel_core_driver::native_entry::launch_config;
+
+        let mut file = fs::File::open(path)?;
+        let (describe, identity) = if launch_config::is_place(&file) {
+            let response = crate::sdk_command::describe_at(
+                path,
+                options.n_place,
+                Duration::from_secs(10),
+                Some(&options.workdir),
+            )?;
+            let (describe, identity) = Describe::read_with_identity(&response)?;
+            (Some(Arc::new(describe)), identity)
+        } else {
+            if !launch_config::is_executable(&file) {
+                return Err("missing native launch metadata".into());
+            }
+            file.rewind()?;
+            let identity = ContentHash::of_stream(
+                "hirsel.dev.program.v1",
+                file.metadata()?.len(),
+                |mut out| io::copy(&mut file, &mut out).map(|_| ()),
+            )?;
+            (None, identity.0)
+        };
+        Ok(Self {
+            reference: ImageRef { number, identity },
+            describe,
+            build: None,
+        })
+    }
+
+    fn same_executable(&self, candidate: &Self) -> bool {
+        match (&self.describe, &candidate.describe) {
+            (Some(active), Some(next)) => active.digest == next.digest,
+            (None, None) => self.reference.identity == candidate.reference.identity,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -161,7 +203,16 @@ struct Pending {
 struct Serving {
     image: Image,
     child: DevChild,
-    proof: PlaceReady,
+    proof: Option<PlaceReady>,
+}
+
+impl Serving {
+    fn store(&self) -> (Option<StoreId>, Option<u64>) {
+        self.proof.as_ref().map_or((None, None), |proof| {
+            let store = (proof.version != 0).then_some((proof.store_hi, proof.store_lo));
+            (store, Some(proof.version))
+        })
+    }
 }
 
 struct CurrentStore {
@@ -206,21 +257,6 @@ impl CurrentStore {
     }
 }
 
-fn describe(path: &Path, options: &Options, number: u64) -> Result<Image, Error> {
-    let response = crate::sdk_command::describe_at(
-        path,
-        options.n_place,
-        Duration::from_secs(10),
-        Some(&options.workdir),
-    )?;
-    let (describe, identity) = Describe::read_with_identity(&response)?;
-    Ok(Image {
-        reference: ImageRef { number, identity },
-        describe: Arc::new(describe),
-        build: None,
-    })
-}
-
 fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
@@ -247,8 +283,27 @@ impl Supervisor<'_> {
         store: Option<StoreId>,
         version: Option<u64>,
     ) -> Result<Open, Error> {
-        self.directory.verify_path()?;
         let executable = self.directory.image(image.reference.number);
+        if image.describe.is_none() {
+            let mut child = launcher::start_plain(
+                &executable,
+                &self.options.arguments,
+                &self.options.workdir,
+                &self.listener,
+                self.options.timing,
+            )?;
+            if let Some(status) = child.exited()? {
+                self.lifecycle(
+                    "PlaceCrashed",
+                    serde_json::json!({"reason": format!("{status:?}")}),
+                )?;
+                return Ok(Open::Unproved(format!(
+                    "program exited during launch: {status:?}"
+                )));
+            }
+            return Ok(Open::Ready(child, None));
+        }
+        self.directory.verify_path()?;
         let command = launcher::command(
             &executable,
             self.options.n_place,
@@ -268,28 +323,42 @@ impl Supervisor<'_> {
         )?)
     }
 
-    fn serve(&mut self, image: Image, child: DevChild, proof: PlaceReady) -> Result<(), Error> {
-        let backing = if proof.version == 0 {
-            "temporary"
-        } else if CurrentStore::read(&proof.read).is_ok_and(|read| read.claimed) {
-            "objects@1"
-        } else {
-            "local directory"
-        };
+    fn serve(
+        &mut self,
+        image: Image,
+        child: DevChild,
+        proof: Option<PlaceReady>,
+    ) -> Result<(), Error> {
         self.directory.sync_image(image.reference.number)?;
         self.locator.active = Some(image.reference);
         self.locator.pending = None;
         self.directory.save(&self.locator)?;
         let number = image.reference.number;
-        *self.current.lock().unwrap() = Some(Arc::new(session::Release {
-            describe: Arc::clone(&image.describe),
-        }));
-        eprintln!(
-            "hirsel dev: serving generation {number}, activation {}, store {} ({backing}), allowance {}",
-            proof.version,
-            self.directory.store.display(),
-            self.options.n_place,
-        );
+        let release = image
+            .describe
+            .clone()
+            .map_or(session::Release::Plain, session::Release::Place);
+        *self.current.lock().unwrap() = Some(Arc::new(release));
+        if let Some(proof) = &proof {
+            let backing = if proof.version == 0 {
+                "temporary"
+            } else if CurrentStore::read(&proof.read).is_ok_and(|read| read.claimed) {
+                "objects@1"
+            } else {
+                "local directory"
+            };
+            eprintln!(
+                "hirsel dev: serving generation {number}, activation {}, store {} ({backing}), allowance {}",
+                proof.version,
+                self.directory.store.display(),
+                self.options.n_place,
+            );
+        } else {
+            eprintln!(
+                "hirsel dev {}: serving generation {number}",
+                self.options.name
+            );
+        }
         let pid = child.pid();
         self.active = Some(Serving {
             image,
@@ -336,20 +405,30 @@ impl Supervisor<'_> {
     }
 
     fn publish_sdk(&mut self) -> Result<(), Error> {
-        let active = self.active.as_ref().expect("a serving release");
+        if self.options.sdk.is_empty() {
+            return Ok(());
+        }
+        let Some(describe) = self
+            .active
+            .as_ref()
+            .and_then(|active| active.image.describe.as_ref())
+        else {
+            return self.lifecycle(
+                "SdkFailed",
+                serde_json::json!({"error":"SDK output requires a Runner Place"}),
+            );
+        };
         // Both remote clients verify the executable digest during the handshake.
-        if self.options.sdk.is_empty()
-            || self.sdk_image.as_ref() == Some(&active.image.describe.digest)
-        {
+        if self.sdk_image.as_ref() == Some(&describe.digest) {
             return Ok(());
         }
         for output in &self.options.sdk {
-            if let Err(error) = output.write(&active.image.describe) {
+            if let Err(error) = output.write(describe) {
                 self.lifecycle("SdkFailed", serde_json::json!({"error":error.to_string()}))?;
                 return Ok(());
             }
         }
-        self.sdk_image = Some(active.image.describe.digest.clone());
+        self.sdk_image = Some(describe.digest.clone());
         Ok(())
     }
 
@@ -361,7 +440,7 @@ impl Supervisor<'_> {
 
     fn retained(&self, image: ImageRef) -> Result<Image, Error> {
         let executable = self.directory.image(image.number);
-        let found = describe(&executable, self.options, image.number)?;
+        let found = Image::read(&executable, self.options, image.number)?;
         if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
         }
@@ -392,8 +471,7 @@ impl Supervisor<'_> {
             && let Some(status) = active.child.exited()?
         {
             let active = self.active.take().expect("exited Place");
-            let version = active.proof.version;
-            let store = (version != 0).then_some((active.proof.store_hi, active.proof.store_lo));
+            let (store, version) = active.store();
             drop(active.child);
             self.stop_place();
             self.lifecycle(
@@ -401,7 +479,7 @@ impl Supervisor<'_> {
                 serde_json::json!({"reason": format!("{status:?}")}),
             )?;
             if !stopped() {
-                match self.try_reopen(active.image, store, Some(version))? {
+                match self.try_reopen(active.image, store, version)? {
                     Ok(()) => {
                         let pid = self.active.as_ref().unwrap().child.pid();
                         self.lifecycle("Restarted", serde_json::json!({"pid":pid}))?;
@@ -539,15 +617,16 @@ impl Supervisor<'_> {
     fn activate(&mut self, candidate: Image) -> Result<bool, Error> {
         self.reap()?;
         if let Some(active) = &mut self.active {
-            let old = active.image.reference;
-            let id = (active.proof.store_hi, active.proof.store_lo);
-            let version = active.proof.version;
-            if active.image.describe.digest == candidate.describe.digest {
+            if active.image.same_executable(&candidate) {
                 self.directory.discard(candidate.reference.number)?;
                 active.image.build = candidate.build;
                 return Ok(true);
             }
-            if old.identity != candidate.reference.identity && version != 0 {
+            let old = active.image.reference;
+            if let Some(id) = active.store().0
+                && candidate.describe.is_some()
+                && old.identity != candidate.reference.identity
+            {
                 self.migrate(
                     candidate,
                     CurrentStore {
@@ -559,43 +638,39 @@ impl Supervisor<'_> {
                 )?;
                 return Ok(false);
             }
-            let store = (version != 0).then_some(id);
-            self.stop_place();
-            if let Err(error) = self.try_reopen(candidate, store, Some(version))? {
-                self.broken("start failed", error);
-                let recovered = match self.retained(old) {
-                    Ok(old) => self.try_reopen(old, store, Some(version))?,
-                    Err(error) => Err(error.to_string()),
-                };
-                if let Err(error) = recovered {
-                    self.broken("previous place could not reopen", error);
+        }
+        let previous = self
+            .active
+            .as_ref()
+            .map(|active| (active.image.reference, active.store()));
+        let (store, version) = previous
+            .filter(|_| candidate.describe.is_some())
+            .map_or((None, None), |(_, selection)| selection);
+        self.stop_place();
+        match self.open(&candidate, store, version) {
+            Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof),
+            Ok(Open::Refused(HostReply::Current(_, read))) if version.is_none() => {
+                match CurrentStore::read(&read) {
+                    Ok(current) if current.binding != candidate.reference.identity => {
+                        let old = self
+                            .locator
+                            .active
+                            .filter(|old| old.identity == current.binding);
+                        self.migrate(candidate, current, old)
+                    }
+                    Ok(_) => {
+                        self.broken(
+                            "identity refusal",
+                            "candidate identity already matches the store",
+                        );
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.broken("identity refusal", error);
+                        Ok(())
+                    }
                 }
             }
-            return Ok(false);
-        }
-
-        match self.open(&candidate, None, None) {
-            Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof),
-            Ok(Open::Refused(HostReply::Current(_, read))) => match CurrentStore::read(&read) {
-                Ok(current) if current.binding != candidate.reference.identity => {
-                    let old = self
-                        .locator
-                        .active
-                        .filter(|old| old.identity == current.binding);
-                    self.migrate(candidate, current, old)
-                }
-                Ok(_) => {
-                    self.broken(
-                        "identity refusal",
-                        "candidate identity already matches the store",
-                    );
-                    Ok(())
-                }
-                Err(error) => {
-                    self.broken("identity refusal", error);
-                    Ok(())
-                }
-            },
             Ok(Open::Refused(HostReply::Refused(reason)))
                 if reason == "Held" && !self.announced =>
             {
@@ -603,6 +678,15 @@ impl Supervisor<'_> {
             }
             other => {
                 self.broken("start failed", open_problem(other));
+                if let Some((old, (store, version))) = previous {
+                    let recovered = match self.retained(old) {
+                        Ok(old) => self.try_reopen(old, store, version)?,
+                        Err(error) => Err(error.to_string()),
+                    };
+                    if let Err(error) = recovered {
+                        self.broken("previous place could not reopen", error);
+                    }
+                }
                 Ok(())
             }
         }?;
@@ -641,11 +725,11 @@ impl Supervisor<'_> {
         match answer {
             Ok(ResultKind::Built(build)) => {
                 use hirsel_core_driver::meter::trace;
-                let described = {
+                let image = {
                     let _phase = trace::span("assemble/admit");
-                    describe(&path, self.options, number)
+                    Image::read(&path, self.options, number)
                 };
-                match described {
+                match image {
                     Ok(mut candidate) => {
                         let _phase = trace::span("activate");
                         candidate.build = build;

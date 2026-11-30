@@ -50,23 +50,28 @@ struct Requirement<'a> {
     name: &'a str,
 }
 
-/// Whether a program reaching these definitions reads the place-only launch
-/// words: only the toolchain's runner package's launch reads them (launch.md,
-/// "Private prefix"), so any other program receives them in `Args`.
-/// `supplied_by_toolchain` says where each package came from; a package that
-/// only names itself `runner@1` is not the runner.
+// runner@1/runner hosts Describe/Preview and the Store-backed serving lifecycle.
+// main, launch_server, and launch_factory share describe_launch. The operate
+// variants and the embedded host share operate_with_report_body.
+const PLACE_HOST_ROOTS: &[&str] = &["describe_launch", "operate_with_report_body"];
+
+/// Whether the entry reaches a host of the place-only launch protocol.
 pub(crate) fn reaches_place<'d>(
     definitions: impl IntoIterator<Item = &'d hirsel_core_ids::DefPath>,
     supplied_by_toolchain: impl Fn(&hirsel_core_ids::PackageId) -> bool,
 ) -> bool {
     definitions.into_iter().any(|d| {
-        let package = &d.0.package;
-        package.is_toolchain_runner(supplied_by_toolchain(package))
+        let item = &d.0;
+        item.modules == ["runner"]
+            && PLACE_HOST_ROOTS.contains(&item.name.as_str())
+            && item
+                .package
+                .is_toolchain_runner(supplied_by_toolchain(&item.package))
     })
 }
 
 impl crate::CheckProduct {
-    pub(crate) fn reaches_runner<'i>(
+    pub(crate) fn reaches_place<'i>(
         &self,
         instances: impl IntoIterator<Item = &'i hirsel_core_ir::Identity>,
     ) -> bool {
@@ -114,7 +119,7 @@ pub(crate) struct Plan<'a> {
     /// encoding, which is the encoding it had before coverage.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     coverage: bool,
-    /// The program reaches the toolchain's `runner` package, so the entry reads the
+    /// The program reaches a Runner host root, so the entry reads the
     /// place-only launch words (launch.md, "Private prefix"). Absent from a
     /// plain plan's encoding, which keeps every other program's link key.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -348,7 +353,7 @@ impl<'a> Plan<'a> {
         self
     }
 
-    /// Marks a program that reaches the toolchain's `runner` package.
+    /// Marks a program that hosts the Runner launch protocol.
     pub(crate) fn with_place(
         mut self,
         place: bool,

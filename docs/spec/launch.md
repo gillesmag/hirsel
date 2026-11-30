@@ -207,9 +207,11 @@ by `runner.launch_selection`, so they come after every private option. Four word
 from the first argument after the prefix, and only in a place: `--hirsel-dry-run <dir>`<!-- doc-ref: external -->,
 `--hirsel-store-verify <dir>`<!-- doc-ref: external -->, `--hirsel-store-repair <dir>`<!-- doc-ref: external --> (launch word 20, below) and
 `--hirsel-prepare`<!-- doc-ref: external --> (below). The linker bakes a `place` bit into the executable's launch
-configuration when the program reaches the toolchain's `runner` package, which holds every
-reader of these words. The link decides by where the package came from, never by its name: the
-runner is the toolchain's when the installed toolchain supplied it (its `core-packages` archive),
+configuration when the entry reaches a Runner host root in `runner@1/runner`. `describe_launch`
+answers Describe and Preview. `operate_with_report_body` opens the Store and runs the serving
+lifecycle. Runner client and credential code can run in an ordinary program. The link also
+checks where the package came from. The runner is the toolchain's when the installed
+toolchain supplied it (its `core-packages` archive),
 when it is a workspace member whose directory is `programs/<name>` under the library root the
 invoker names (`--libraries ROOT`, or a checkout's `core` when the compiler is not installed), or
 when the invoker's `--inputs` manifest marks it `"toolchain": true`. The library root and the
@@ -1072,9 +1074,9 @@ pkg_v1.Workspace(
 )
 ```
 
-Dev starts every declared Place. Repeat `--member NAME` to select a subset.
+Dev starts every declared member. Repeat `--member NAME` to select a subset.
 Each selected peer must also be in the subset. Dev reserves all public loopback
-addresses before it starts the Places. An omitted listener uses an OS-assigned port.
+addresses before it starts the members. An omitted listener uses an OS-assigned port.
 The inherited listener behind the public proxy defaults to ephemeral loopback. A member
 with a narrow listen grant can declare `backend_listen` with a specific permitted port.
 A `Peer` argument supplies the peer's public socket address. Program arguments
@@ -1082,13 +1084,20 @@ after `--` require one selected Place and follow its member arguments. A member 
 unless `workdir` names another directory relative to the workspace root.
 Explicit `--listen`, `--link` and `--store` apply to a single selected Place.
 
-Each member keeps its own compiler, store, watcher and open subscriptions.
-TS/ESM and remote Swift packages are written to workspace-relative output
+Each member has its own compiler and watcher. Dev reads the executable's Place
+bit before launch. A plain member is ready when its process starts and is still
+running. It receives the inherited listener and program arguments. The public
+proxy passes its traffic through as bytes. Dev rebuilds and replaces the process
+on edits and reaps it on exit or shutdown. A rejected edit keeps the current
+process running.
+
+A Runner Place completes Describe and the Store-open handshake before it serves.
+TS/ESM and remote Swift packages for Places are written to workspace-relative output
 directories on first activation and when the serving image changes. The remote client
 validates the image digest during its handshake, including after a body-only edit.
 A rejected edit leaves the preceding generation and its SDK serving.
-If a child exits, dev reports `PlaceCrashed` and reopens its serving image
-on the same listener and store. Successful recovery reports `Restarted`.
+If a child exits, dev reports `PlaceCrashed` and restarts its serving image on
+the same listener. A Place also reopens its store. Successful recovery reports `Restarted`.
 JSON snapshots and events name the member in `subject.place`. Each member
 numbers its own edit attempts. The terminal end record covers the session.
 Use a member directory for status, edit receipts and control. Stopping any
@@ -1098,8 +1107,8 @@ The control forms use a private, UID-checked Unix socket in the operator's runti
 directory. Its name is derived from the selected package directory's identity.
 
 **One allowance.** A describe has no `PlaceConfig`, so dev cannot learn `PlaceConfig.n_place`
-without opening the store. Dev therefore passes the allowance explicitly on every launch it
-makes from [`place.n_place`](../launch-settings.md#place-n-place), and prints it in the
+without opening the store. Dev therefore passes the allowance explicitly on every Place launch
+from [`place.n_place`](../launch-settings.md#place-n-place), and prints it in the
 `serving` line. Supply the same policy for an existing release and its dev session.
 Serving and install launches pass the allowance and forwarded native options
 before the dev store selector. The program reads the arguments after that selector.

@@ -224,7 +224,7 @@ impl Fixture {
         let store = File::open(self.store()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let scratch = self.law.path("runner/.hirsel-dev/scratch");
-        let Open::Ready(child, proof) = dev::open(
+        let Open::Ready(child, Some(proof)) = dev::open(
             dev::command(executable, ALLOWANCE, expected, None, &[]),
             self.law.dir.path(),
             &listener,

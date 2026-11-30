@@ -13,6 +13,28 @@ from time import monotonic
 from urllib.request import urlopen
 
 
+PLAIN_HTTP = '''
+fn reply(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    _state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {
+    Ok(Reply(std.http.response(200, b"plain before", false)?))
+}
+
+pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) -> Result[(), Exit] waits {
+    if args.get(argv, 0) != Some("gateway") || args.get(argv, 1) != Some("--origin") {
+        return Error(Exit(status: 2))
+    }
+    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32), port: 0u16), 8u16))
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[()] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/", std.router.raw(reply)))
+    let routing = result.unwrap(std.router.build(take routes))
+    result.unwrap(std.http.serve(take listeners, clock, tasks, errors, std.http.defaults(), take routing, ()))
+    Ok(())
+}
+'''
+
+
 def exercise(cli, root):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
     (root / "run").mkdir(mode=0o700)
@@ -30,11 +52,25 @@ def exercise(cli, root):
             server = root / name / "main.hirsel"
             server.write_text(server.read_text().replace("port: 0u16", f"port: {backend_port}u16"))
         manifest.write_text(contents)
+    gateway = root / "gateway"
+    gateway.mkdir()
+    (gateway / "hirsel.hcfg").write_text('''pkg_v1.Package(
+        name: "local/gateway", version: "1.0.0", charge: ChargeV1,
+        sources: [("main.hirsel", "main")],
+        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        build: Some(Build(root_limit: Some(1610612736))),
+        program: Some(Program(grants: Some([Clock, Tasks, Stderr,
+            Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+        ]))),
+    )''')
+    gateway_source = gateway / "main.hirsel"
+    gateway_source.write_text(PLAIN_HTTP)
     origin = 'Literal("--origin"), Literal("http://localhost")'
     (root / "hirsel.hcfg").write_text(f'''pkg_v1.Workspace(
-        members: ["arena", "lobby", "studio"],
+        members: ["arena", "lobby", "studio", "gateway"],
         dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]), arguments: Some([{origin}]))),
                    ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]), arguments: Some([{origin}]))),
+                   ("gateway", DevPlace(arguments: Some([Literal("gateway"), {origin}]))),
                    ("studio", DevPlace(backend_listen: Some("127.0.0.1:{backend_port}"), arguments: Some([Peer("lobby"), {origin}])))]),
     )''')
     missing = subprocess.run([cli, "dev", ".", "--member", "studio", "--json"],
@@ -85,13 +121,39 @@ def exercise(cli, root):
     def ready():
         return {e["subject"]["place"]: e["payload"] for e in events if e["payload"].get("state") == "Serving"}
 
+    def body(place):
+        with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
+            assert page.status == 200
+            return page.read()
+
+    def assert_reaped(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        raise AssertionError(f"dev child {pid} survived")
+
     try:
         until(lambda e: {event["subject"]["place"] for event in events
-                         if event["payload"].get("state") == "Activated"} == set(names))
+                         if event["payload"].get("state") == "Activated"} == {*names, "gateway"})
         places = ready()
         for place in places.values():
             with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
                 assert page.status == 200
+        assert body(places["gateway"]) == b"plain before"
+        gateway_source.write_text(PLAIN_HTTP.replace("plain before", "plain after"))
+        until(lambda e: is_state(e, "gateway", "Activated") and e["operation"] != "1")
+        edited_gateway = ready()["gateway"]
+        assert edited_gateway["pid"] != places["gateway"]["pid"]
+        assert edited_gateway["listen"] == places["gateway"]["listen"]
+        assert_reaped(places["gateway"]["pid"])
+        assert body(edited_gateway) == b"plain after"
+        os.kill(edited_gateway["pid"], signal.SIGKILL)
+        until(lambda e: is_state(e, "gateway", "PlaceCrashed"))
+        restarted_gateway = until(lambda e: is_state(e, "gateway", "Restarted"))
+        assert restarted_gateway["pid"] != edited_gateway["pid"]
+        assert_reaped(edited_gateway["pid"])
+        assert body(restarted_gateway) == b"plain after"
         if sys.platform == "linux":
             argv = Path(f"/proc/{places['studio']['pid']}/cmdline").read_bytes().split(b"\0")
             assert places["lobby"]["listen"].encode() in argv
@@ -136,17 +198,13 @@ def exercise(cli, root):
                 pids.update(map(int, (thread / "children").read_text().split()))
         # Linux also enumerates the compiler workers. Every live direct
         # child leads its own group before the supervisor starts shutdown.
-        assert len(ready()) == len(names)
+        assert set(ready()) == {*names, "gateway"}
         for pid in pids:
             assert os.getpgid(pid) == pid and os.getpgid(pid) != os.getpgid(child.pid)
         child.send_signal(signal.SIGTERM)
         assert child.wait(timeout=30) == 0
         for pid in pids:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                continue
-            raise AssertionError(f"dev child {pid} survived shutdown")
+            assert_reaped(pid)
         child, lines = start(["--member", "arena", "--member", "lobby"])
         events.clear()
         until(lambda e: set(ready()) == {"arena", "lobby"})

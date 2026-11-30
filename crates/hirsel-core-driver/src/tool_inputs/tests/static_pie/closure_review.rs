@@ -205,7 +205,7 @@ fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path)
     std::fs::write(
         app.join("main.hirsel"),
         r#"pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
-    if runner.reader_bytes() == 0u64 { return Error(Exit(status: 1u8)) }
+    runner.describe_launch()?
     let _ = native.make(f)
     Ok(())
 }"#,
@@ -215,7 +215,7 @@ fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path)
     let mut app_package = app.package;
     app_package.dependencies.push(crate::package("runner"));
     let mut request = crate::CheckRequest::libraries(libraries, &dir.join("store")).unwrap();
-    add_runner(&mut request, libraries);
+    add_runner_host(&mut request, dir);
     request.inputs.packages.push(app_package);
     let entry = app.entry;
     request.entry = Some(entry.clone());

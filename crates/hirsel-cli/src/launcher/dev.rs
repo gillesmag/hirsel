@@ -9,7 +9,7 @@ use crate::launch_settings::DevTiming;
 pub(crate) type StoreId = (u64, u64);
 
 pub(crate) enum Open {
-    Ready(DevChild, PlaceReady),
+    Ready(DevChild, Option<PlaceReady>),
     Refused(HostReply),
     Unproved(String),
 }
@@ -59,8 +59,7 @@ fn spawn_child(
     workdir: &Path,
     listener: Option<&TcpListener>,
     stdout: RawFd,
-    scratch: &Path,
-    store_fd: RawFd,
+    store: Option<(&Path, RawFd)>,
     timing: DevTiming,
 ) -> io::Result<DevChild> {
     for name in [
@@ -82,7 +81,6 @@ fn spawn_child(
     let mut slots = vec![
         (above_launch_slots(null.as_raw_fd())?, 0),
         (above_launch_slots(stdout)?, 1),
-        (above_launch_slots(store_fd)?, 5),
     ];
     let mut front = None;
     let services = hirsel_core_driver::native_entry::launch_config::services(Path::new(
@@ -90,9 +88,15 @@ fn spawn_child(
     ))?;
     services.designate(&mut command)?;
     let ceiling = services.resolver;
-    let endpoint = if let Some(listener) = listener {
-        let (ours, theirs) = UnixStream::pair()?;
+    if let Some(listener) = listener {
         slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
+        command.env("LISTEN_FDS", "1");
+    }
+    if let Some((_, fd)) = store {
+        slots.push((above_launch_slots(fd)?, 5));
+    }
+    let endpoint = if let (Some(_), Some((scratch, _))) = (listener, store) {
+        let (ours, theirs) = UnixStream::pair()?;
         let control = if ceiling.needed() {
             ceiling.start(&mut command, Some(&theirs))?
         } else {
@@ -100,7 +104,6 @@ fn spawn_child(
         };
         slots.push((above_launch_slots(control.as_raw_fd())?, 4));
         command
-            .env("LISTEN_FDS", "1")
             .env("HIRSEL_CONTROL_FD", "4")
             .env("HIRSEL_SCRATCH", scratch);
         front = Some(spawn::front_session_pair(&mut slots)?);
@@ -147,6 +150,25 @@ pub(crate) fn command(
     command
 }
 
+pub(crate) fn start_plain(
+    executable: &Path,
+    arguments: &[String],
+    workdir: &Path,
+    listener: &TcpListener,
+    timing: DevTiming,
+) -> io::Result<DevChild> {
+    let mut command = Command::new(executable);
+    command.args(arguments);
+    spawn_child(
+        command,
+        workdir,
+        Some(listener),
+        libc::STDERR_FILENO,
+        None,
+        timing,
+    )
+}
+
 pub(crate) fn open(
     command: Command,
     workdir: &Path,
@@ -162,8 +184,7 @@ pub(crate) fn open(
         workdir,
         Some(listener),
         libc::STDERR_FILENO,
-        scratch,
-        store_fd,
+        Some((scratch, store_fd)),
         timing,
     )?;
     let deadline = Instant::now() + timing.ready;
@@ -187,7 +208,7 @@ pub(crate) fn open(
                     if child.exited()?.is_some() {
                         return Ok(Open::Unproved("place exited after its open reply".into()));
                     }
-                    Ok(Open::Ready(child, ready))
+                    Ok(Open::Ready(child, Some(ready)))
                 }
                 HostReply::Opened(ready) => Ok(Open::Unproved(format!(
                     "opened activation {}, expected {expected:?}",
@@ -228,8 +249,7 @@ pub(crate) fn install(
         workdir,
         None,
         proof.as_raw_fd(),
-        scratch,
-        store_fd,
+        Some((scratch, store_fd)),
         timing,
     )?;
     while !stopped() {

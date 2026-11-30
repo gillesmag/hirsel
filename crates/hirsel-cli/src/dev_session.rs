@@ -14,8 +14,9 @@ use super::{
     transport::{Incoming, Request, Socket, Upgrade},
 };
 
-pub(super) struct Release {
-    pub(super) describe: Arc<Describe>,
+pub(super) enum Release {
+    Place(Arc<Describe>),
+    Plain,
 }
 
 pub(super) type Current = Arc<Mutex<Option<Arc<Release>>>>;
@@ -176,7 +177,7 @@ impl Session {
         codec: &Schema,
         upstream: &Socket,
         client: &Socket,
-        release: &Release,
+        describe: &Describe,
     ) -> Result<(), Error> {
         let Some(mut hello) = self.hello.clone() else {
             return Ok(());
@@ -195,13 +196,13 @@ impl Session {
             let result_fp = want["result_fp"]
                 .as_u64()
                 .ok_or("missing result fingerprint")?;
-            if release.describe.exported.iter().any(|entry| {
+            if describe.exported.iter().any(|entry| {
                 entry.identity == old && entry.args_fp == args_fp && entry.result_fp == result_fp
             }) {
                 continue;
             }
             let Ok(path) = entry_path(&old) else { continue };
-            let mut candidates = release.describe.exported.iter().filter(|entry| {
+            let mut candidates = describe.exported.iter().filter(|entry| {
                 entry.kind == hirsel_sdk::EntryKind::Query
                     && entry.args_fp == args_fp
                     && entry_path(&entry.identity).ok() == Some(path)
@@ -247,12 +248,19 @@ pub(super) fn serve(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
+    let plain = matches!(current.lock().unwrap().as_deref(), Some(Release::Plain));
+    if plain {
+        return Ok(super::transport::relay_plain(stream, backend)?);
+    }
     let incoming = Request::read(stream)?;
     let mut observed = current.lock().unwrap().clone();
     if let Some(head_only) = incoming.manifest_request() {
         return incoming.serve_manifest(
             head_only,
-            observed.as_ref().map(|release| release.describe.as_ref()),
+            observed.as_deref().and_then(|release| match release {
+                Release::Place(describe) => Some(describe.as_ref()),
+                Release::Plain => None,
+            }),
         );
     }
     let Some(Upgrade {
@@ -272,9 +280,9 @@ pub(super) fn serve(
             drop(upstream.take());
             session.interrupted(&codec, &client)?;
             observed = release;
-            if let Some(release) = &observed {
+            if let Some(Release::Place(describe)) = observed.as_deref() {
                 let installed = Socket::open(backend, &request)?;
-                session.rejoin(&codec, &installed, &client, release)?;
+                session.rejoin(&codec, &installed, &client, describe)?;
                 upstream = Some(installed);
             }
         }

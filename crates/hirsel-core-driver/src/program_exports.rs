@@ -393,7 +393,7 @@ impl CheckProduct {
                 "a Place must use a hirsel.hcfg package manifest".into(),
             ));
         }
-        let may_replay = self.reaches_runner(instances.iter());
+        let may_replay = self.reaches_place(instances.iter());
         let mut foreign = reached.foreign_functions().next().is_some();
         let mut replay = false;
         for (name, export) in self.program_exports.iter().flatten() {

@@ -76,3 +76,28 @@ pub fn law_capability(a: Args, d: Dir, c: Clock) -> u64 waits {
 fn transaction(mut tx: store.Tx, h: (), caller: store.Caller, take x: u64) -> Result[u64, bool] {
     Ok(x)
 }
+
+fn plain_reply(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    _state: ()) -> Result[std.http.Outcome, std.http.HandlerError] {
+    Ok(Reply(std.http.response(200, b"plain", false)?))
+}
+
+pub fn plain_http(net: Net, clock: Clock, tasks: Tasks, errors: Stderr) -> Result[(), Exit] waits {
+    let _ = result.unwrap(client.entry_keys(code.describe(place)))
+    let (credential, take owner) = result.unwrap(credential.source(tasks,
+        client.worker_cost(CredentialSource), b"seed", fn(seed: Bytes) -> Option[Bytes] {
+            Some(clone(seed))
+        }))
+    let _ = credential
+    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(0x7f000001u32),
+        port: 0u16), 8u16))
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[()] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/", std.router.raw(plain_reply)))
+    let routing = result.unwrap(std.router.build(take routes))
+    result.unwrap(std.http.serve(take listeners, clock, tasks, errors, std.http.defaults(),
+        take routing, ()))
+    let _ = std.task.cancel_join(take owner)
+    Ok(())
+}

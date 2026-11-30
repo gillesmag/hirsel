@@ -281,6 +281,20 @@ pub fn main(c: Clock) -> Result[(), Exit] {
     );
 }
 
+#[test]
+fn launch_kind_distinguishes_runner_clients_from_place_hosts() {
+    let directory = tempfile::tempdir().unwrap();
+    let product = runner_launch_fixture(directory.path(), None);
+    for (name, is_place) in [("plain_http", false), ("law_main", true)] {
+        let entry = DefPath::from_full(&format!("runner@1/runner_launch/{name}")).unwrap();
+        let reached = product
+            .reachable(&entry, crate::native::DEFAULT_INSTANCE_LIMIT)
+            .unwrap();
+        let instances = reached.require().unwrap();
+        assert_eq!(product.reaches_place(instances), is_place, "{entry}");
+    }
+}
+
 // Stage the crash program and its path dependencies with their real manifests.
 // The outer repository workspace also includes packages unrelated to this law.
 fn crash_request(directory: &Path) -> CheckRequest {

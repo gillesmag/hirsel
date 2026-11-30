@@ -704,7 +704,7 @@ impl CheckProduct {
             false,
             options,
         )?
-        .with_place(self.reaches_runner(instances), options)?
+        .with_place(self.reaches_place(instances), options)?
         .with_store_teardown(options.store_teardown, instances.iter())
         .with_foreign(foreign_modules.values(), Some(&link_archives));
         let module_exports: Vec<&crate::PackExportDecl> =
