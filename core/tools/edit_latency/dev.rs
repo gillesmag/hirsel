@@ -269,6 +269,9 @@ pub(super) fn measure(run: &mut Run, two_saves: bool, candidate: Option<bool>) {
             .arg("--libraries")
             .arg(libraries);
     }
+    if candidate.is_some() {
+        command.args(["--", "--origin", "http://127.0.0.1:7800"]);
+    }
     command
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))
         .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
