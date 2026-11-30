@@ -184,29 +184,34 @@ fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: s
             break
         }
         if std.wsock.drained(writer) && !closed {
-            let frame: Option[Bytes] = match replace(mut close, None) {
+            let mut frame: Bytes = list.new()
+            let encoded = match replace(mut close, None) {
                 Some(payload) => {
                     let mut payload_bytes: Bytes = list.new()
                     std.websocket.control(payload, mut payload_bytes)
                     closing_frame = true
-                    Some(std.wsock.encode(mut output, true, 8, payload_bytes)?)
+                    std.wsock.encode(mut output, mut frame, true, 8, payload_bytes)?
+                    true
                 },
                 None => if ping && !closing {
                     ping = false
                     let payload_bytes: Bytes = list.new()
-                    Some(std.wsock.encode(mut output, true, 9, payload_bytes)?)
+                    std.wsock.encode(mut output, mut frame, true, 9, payload_bytes)?
+                    true
                 } else if !closing {
                     match replace(mut held, None) {
-                        Some((opcode, take payload_bytes)) => Some(std.wsock.encode(mut output,
-                            true, opcode, payload_bytes)?),
-                        None => None
+                        Some((opcode, take payload_bytes)) => {
+                            std.wsock.encode(mut output, mut frame, true, opcode, payload_bytes)?
+                            true
+                        },
+                        None => false
                     }
                 } else {
-                    None
+                    false
                 }
             }
-            if let Some(take payload_bytes) = take frame {
-                let _ = std.wsock.stage(mut writer, take payload_bytes)
+            if encoded {
+                let _ = std.wsock.stage(mut writer, take frame)
             }
         }
         if !std.wsock.drained(writer) {
@@ -344,7 +349,8 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
             continue
         }
         let payload = string.as_bytes("abc")
-        let frame = std.wsock.encode(mut encoder, true, opcode, payload)?
+        let mut frame: Bytes = list.new()
+        std.wsock.encode(mut encoder, mut frame, true, opcode, payload)?
         let _ = std.wsock.stage(mut writing, take frame)
         while !std.wsock.flush(mut writing, mut encoder, std.wsock.until(timer, clock, Never))? {}
         if opcode != 10 {
@@ -362,7 +368,8 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
     let payload = close_code(1000)
     let mut b: Bytes = list.new()
     std.websocket.control(payload, mut b)
-    let frame = std.wsock.encode(mut encoder, true, 8, b)?
+    let mut frame: Bytes = list.new()
+    std.wsock.encode(mut encoder, mut frame, true, 8, b)?
     let _ = std.wsock.stage(mut writing, take frame)
     std.wsock.closing(mut timer, host.mono_ns(clock), false)
     while !std.wsock.flush(mut writing, mut encoder, std.wsock.until(timer, clock, Never))? {}

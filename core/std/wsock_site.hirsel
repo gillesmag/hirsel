@@ -23,18 +23,35 @@ pub fn send_response(mut w: WriteHalf, head: Bytes, body: Bytes, deadline: Until
     Ok(())
 }
 
-pub fn static_head(ready: bool, content_type: String, size: u64) -> String {
-    let mut head = string.from(if ready {
-        "HTTP/1.1 200 OK"
+const HEAD_READY: String = "HTTP/1.1 200 OK"
+
+const HEAD_UNAVAILABLE: String = "HTTP/1.1 503 Service Unavailable"
+
+const HEAD_FIELDS: String = "\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: "
+
+const HEAD_LENGTH: String = "\r\nContent-Length: "
+
+/// Appends the head of a fixed-length response: the status line, then
+/// Connection, Cache-Control, Content-Type and Content-Length fields.
+/// Alloc: reserves the whole head before writing. O(content_type bytes).
+/// Ex: `wsock_site.static_head(mut out, true, "text/html", size)`.
+pub fn static_head(mut out: Bytes, ready: bool, content_type: String, size: u64) {
+    let status = if ready {
+        HEAD_READY
     } else {
-        "HTTP/1.1 503 Service Unavailable"
-    })
-    string.push(mut head, "\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: ")
-    string.push(mut head, content_type)
-    string.push(mut head, "\r\nContent-Length: ")
-    string.push_u64(mut head, size)
-    string.push(mut head, "\r\n\r\n")
-    take head
+        HEAD_UNAVAILABLE
+    }
+    let mut digits: Inline[u8, 64] =[0; 64]
+    let start = int.radix_digits(size, 10, mut digits)
+    list.reserve(mut out, list.len(string.as_bytes(status)) + list.len(string.as_bytes(
+        HEAD_FIELDS)) + list.len(string.as_bytes(content_type)) + list.len(string.as_bytes(
+        HEAD_LENGTH)) + (64 - start) + 4)
+    list.append(mut out, string.as_bytes(status))
+    list.append(mut out, string.as_bytes(HEAD_FIELDS))
+    list.append(mut out, string.as_bytes(content_type))
+    list.append(mut out, string.as_bytes(HEAD_LENGTH))
+    let _ = bytebuf.append_inline(mut out, digits, start, 64)
+    list.append(mut out, string.as_bytes("\r\n\r\n"))
 }
 
 pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Bytes, fetch: bool,
@@ -156,8 +173,10 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.As
         _ => return asset_failed(mut writer, deadline, report,
             "wsock: could not stat regular site asset\n"),
     }
-    let built = isolate(scoped fn() -> String {
-        static_head(true, asset.content_type, size)
+    let built = isolate(scoped fn() -> Bytes {
+        let mut head: Bytes = list.new()
+        static_head(mut head, true, asset.content_type, size)
+        take head
     })
     let header = match take built {
         Ok(Ok(take value)) => take value,
@@ -168,7 +187,7 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.As
         if let Error(_) = file.close(take input_file) {
             return asset_failed(mut writer, deadline, report, "wsock: could not close site asset\n")
         }
-        let sent = send_response(mut writer, string.as_bytes(header), string.as_bytes(""), deadline)
+        let sent = send_response(mut writer, header, string.as_bytes(""), deadline)
         if let Error(_) = sent {
             asset_diagnostic(report, "wsock: could not send site response\n")
         }
@@ -192,11 +211,11 @@ fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.As
                 return Error(Http(500u16))
             },
         }
-        let prefix = if left == size {
-            string.as_bytes(header)
+        let prefix = list.slice(header, 0u64, if left == size {
+            list.len(header)
         } else {
-            string.as_bytes("")
-        }
+            0u64
+        })
         if let Error(problem) = send_response(mut writer, prefix, list.slice(chunk_bytes, 0u64,
             count), deadline) {
             asset_diagnostic(report, "wsock: could not send site response\n")

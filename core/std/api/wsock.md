@@ -60,17 +60,22 @@ its shared transport allocation task for this step, refills in the reader
 child, and settles there before waiting for read credit, so loans and tails
 are charged to the reader child. Moving the resulting message preserves its allocation charge.
 
-`outbound` and `encode` run at the allocating owner. The client encoder requests
-four fresh host.random bytes on every frame, including controls. An encoded
-buffer reserves exactly payload+14 capacity, at most round8(max_frame+14)
-charged bytes. `try_encode_with` is the server's encode for a codec value of known
-exact length: `websocket.binary_head` writes the header and the codec writes the
-payload behind it in the same buffer, so the payload is never copied. The initial reservation returns Allocation
-on refusal. `try_encode_parts` writes already encoded components through an
-append callback in the same buffer. A writer that produces any other length
-fails closed with 1011. `stage` moves one such buffer to the sole Writer. Busy returns
-the offered bytes unchanged. `flush` commits send prefixes and retains its
-cursor across TimedOut. Completion frees the buffer before the next encode.
+`outbound` and `encode` run at the allocating owner. Every encode appends one
+frame to a caller-owned `mut out: Bytes` after the Outbound and before the frame
+inputs, returns `Result[(), Error]`, and leaves `out` at its entry length on an
+Error. The client encoder requests four fresh host.random bytes on every frame,
+including controls. Each encode reserves payload+14 bytes before it writes, so a
+fresh buffer holds at most round8(max_frame+14) charged bytes. `encode_with` is
+the server's encode for a codec value of known exact length:
+`websocket.binary_head` writes the header and the codec writes the payload behind
+it in the same buffer, so the payload is never copied. `encode_parts` writes
+already encoded components through an append callback in the same buffer. A
+writer that produces any other length fails closed with 1011. A refused
+reservation is Capacity; a caller that wants it as a value calls
+`list.try_reserve(mut out, n + 14)` first. `stage` takes ownership of one such
+buffer for the sole Writer. Busy returns the offered bytes unchanged. `flush`
+commits send prefixes and retains its cursor across TimedOut. Completion clears
+the buffer, keeping its capacity, and an owed Pong is encoded into it.
 `pong` records an inline control debt, even while a frame is blocked. It drains
 after that frame and before accepting new data. Repeated Pings may coalesce to
 the latest payload as RFC 6455 5.5.2 permits. The WriteBuffer operations expose

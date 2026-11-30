@@ -82,16 +82,21 @@ fn require_protocol(b: Bytes, h: http1.Head, protocol: String) -> Result[(), u16
     Error(400)
 }
 
-/// RFC 6455 section 1.3 accept value. O(key bytes), Capacity on allocation.
-/// Ex: `websocket.accept(string.as_bytes("dGhlIHNhbXBsZSBub25jZQ=="))`.
-pub fn accept(key: Bytes) -> Bytes {
-    let mut input: Bytes = list.new()
-    list.append(mut input, key)
-    list.append(mut input, string.as_bytes("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-    let digest = sha1.hash(input)
-    let mut out: Bytes = list.new()
-    base64.encode(digest, mut out)
-    take out
+/// Appends the RFC 6455 section 1.3 accept value, 28 base64 bytes. O(key bytes).
+/// Alloc: reserves 28 bytes in out and a 20-byte digest.
+/// Ex: `websocket.accept(mut out, string.as_bytes("dGhlIHNhbXBsZSBub25jZQ=="))`.
+pub fn accept(mut out: Bytes, key: Bytes) {
+    list.reserve(mut out, 28)
+    let guid = string.as_bytes("258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    let mut s = sha1.start()
+    sha1.add(mut s, key, 0, list.len(key))
+    sha1.add(mut s, guid, 0, list.len(guid))
+    let digest = sha1.finish(s)
+    let mut d: Bytes = list.with_capacity(20)
+    for x in digest {
+        let _ = list.push(mut d, x)
+    }
+    base64.encode(d, mut out)
 }
 
 fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
@@ -176,11 +181,10 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if let Error(code) = route_checks(b, h) {
         return Refused(code)
     }
-    let challenge = accept(part(b, key))
     let mut out: Bytes = list.new()
     list.append(mut out, string.as_bytes(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
-    list.append(mut out, challenge)
+    accept(mut out, part(b, key))
     list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n")
     Upgraded(h.end, take out)
 }
@@ -211,7 +215,9 @@ pub fn client(b: Bytes, key: Bytes, offered_protocol: bool) -> Checked {
         Ok(Some(s)) => s,
         _ => return Failed(400)
     }
-    if part(b, s) != accept(key) {
+    let mut expected: Bytes = list.new()
+    accept(mut expected, key)
+    if part(b, s) != expected {
         return Failed(400)
     }
     if field(b, h, "sec-websocket-extensions") != Ok(None) {
@@ -230,10 +236,19 @@ pub fn client(b: Bytes, key: Bytes, offered_protocol: bool) -> Checked {
     Ready(h.end, selected)
 }
 
-/// Builds a client request from exactly sixteen caller-supplied random bytes.
-/// The host is ASCII without whitespace. Error(400) is invalid input.
-/// Refused allocation raises Capacity. O(host bytes). Ex: `websocket.request(host, nonce, true)?`.
-pub fn request(host: Bytes, nonce: Bytes, offer_protocol: bool) -> Result[Bytes, u16] {
+const REQUEST_LINE: String = "GET /hirsel HTTP/1.1\r\nHost: "
+
+const REQUEST_FIELDS: String =
+    "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+
+const REQUEST_PROTOCOL: String = "Sec-WebSocket-Protocol: hirsel.8\r\n"
+
+/// Appends a client request built from exactly sixteen caller-supplied random
+/// bytes. The host is ASCII without whitespace. Error(400) is invalid input and
+/// Error(431) a request over http1.HEAD_MAX; either leaves out unchanged.
+/// Alloc: reserves the whole request before writing. O(host bytes).
+/// Ex: `websocket.request(mut out, host, nonce, true)?`.
+pub fn request(mut out: Bytes, host: Bytes, nonce: Bytes, offer_protocol: bool) -> Result[(), u16] {
     if list.len(nonce) != 16 || list.len(host) == 0 {
         return Error(400)
     }
@@ -242,21 +257,27 @@ pub fn request(host: Bytes, nonce: Bytes, offer_protocol: bool) -> Result[Bytes,
             return Error(400)
         }
     }
-    let mut out: Bytes = list.new()
-    list.append(mut out, string.as_bytes("GET /hirsel HTTP/1.1\r\nHost: "))
+    let protocol = if offer_protocol {
+        list.len(string.as_bytes(REQUEST_PROTOCOL))
+    } else {
+        0
+    }
+    let n = list.len(string.as_bytes(REQUEST_LINE)) + list.len(host) + list.len(string.as_bytes(
+        REQUEST_FIELDS)) + 24 + 2 + protocol + 2
+    if n > http1.HEAD_MAX {
+        return Error(431)
+    }
+    list.reserve(mut out, n)
+    list.append(mut out, string.as_bytes(REQUEST_LINE))
     list.append(mut out, host)
-    list.append(mut out, string.as_bytes(
-        "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "))
+    list.append(mut out, string.as_bytes(REQUEST_FIELDS))
     base64.encode(nonce, mut out)
     list.append(mut out, string.as_bytes("\r\n"))
     if offer_protocol {
-        list.append(mut out, string.as_bytes("Sec-WebSocket-Protocol: hirsel.8\r\n"))
+        list.append(mut out, string.as_bytes(REQUEST_PROTOCOL))
     }
     list.append(mut out, string.as_bytes("\r\n"))
-    if list.len(out) > http1.HEAD_MAX {
-        return Error(431)
-    }
-    Ok(take out)
+    Ok(())
 }
 
 pub type Control: send {

@@ -61,7 +61,7 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
     if let Some(frame) = view selected {
         let size = wire_output_size(frame) + cached_groups_size(work.state.packing) +
             encoded_done_bytes(work.state.encoded)
-        // Server try_encode_parts reserves payload + 14 before it writes either header.
+        // Server encode_parts reserves payload + 14 before it writes either header.
         let held = option.unwrap(charge.seq(bytes[u8], size + 14u64))
         if let EventQuota(mut accounting) = s.subscription_room {
             charge_held_frame(mut accounting, held)

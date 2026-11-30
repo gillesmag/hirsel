@@ -13,8 +13,12 @@ header or an offer without `hirsel.8` gives HTTP 400. `client` checks the 101 ch
 requires the selected `hirsel.8` protocol. A 4xx or 5xx answer fails with the
 server's status, so a full place's refusal reads as 503; any other answer that
 is not a valid 101 fails with 400. Preserve `input[end..]` as the
-initial frame input. `request` constructs the fixed
-`/hirsel` request and returns `Result[Bytes, u16]`. Refused 426 requires a
+initial frame input. `request(mut out, host, nonce,
+offer_protocol)` appends the fixed `/hirsel` request and returns
+`Result[(), u16]`: 400 for an invalid host or nonce, 431 for a request over
+`http1.HEAD_MAX`, either leaving `out` at its entry length. It reserves the
+whole request before writing. `accept(mut out, key)` appends the 28-byte
+`Sec-WebSocket-Accept` value. Refused 426 requires a
 `Sec-WebSocket-Version: 13` response header. Allocation refusal raises Capacity.
 
 `decoder` and `next` consume arbitrarily split input, stop at one event, and

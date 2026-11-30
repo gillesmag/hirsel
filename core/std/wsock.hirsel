@@ -226,15 +226,18 @@ pub fn outbound(role: websocket.Role, config: Config, random: Option[Random]) ->
         random))
 }
 
-/// Encodes exactly one frame into capacity payload+14, avoiding geometric
-/// growth beyond WIRE's round8(max_frame+14) writer-buffer bound.
-pub fn encode(mut out: Outbound, fin: bool, opcode: u8, payload: Bytes) -> Result[Bytes, Error] {
-    if list.len(payload) > out.max {
+/// Appends exactly one frame to out. Reserves payload+14 bytes, so a fresh
+/// buffer stays within WIRE's round8(max_frame+14) writer-buffer bound.
+/// An Error leaves out at its entry length.
+/// Ex: `wsock.encode(mut o, mut out, true, 2, payload)?`.
+pub fn encode(mut o: Outbound, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes) -> Result[(),
+    Error] {
+    if list.len(payload) > o.max {
         return Error(Protocol(1009))
     }
     let mut mask: Inline[u8, 4] =[0; 4]
-    if let Some(random) = out.random {
-        if out.role == Client {
+    if let Some(random) = o.random {
+        if o.role == Client {
             let mut entropy = buffer(4)?
             host.random(random, mut entropy)
             for i in 0u64 .. 4u64 {
@@ -242,42 +245,49 @@ pub fn encode(mut out: Outbound, fin: bool, opcode: u8, payload: Bytes) -> Resul
             }
         }
     }
-    let mut b = buffer(list.len(payload) + 14)?
-    websocket.encode(mut out.encoder, fin, opcode, payload, mask, mut b) ?=> Protocol
-    Ok(take b)
+    list.reserve(mut out, list.len(payload) + 14)
+    websocket.encode(mut o.encoder, fin, opcode, payload, mask, mut out) ?=> Protocol
+    Ok(())
 }
 
-/// Encodes x as one whole binary frame, writing its codec bytes straight
+/// Appends x as one whole binary frame, writing its codec bytes straight
 /// behind the header so the payload is built once. n is x's exact encoded
 /// length. A length mismatch returns Protocol(1011). Server role only.
-/// Reserves n+14 bytes. Refusal of that reservation returns Allocation.
-/// Ex: `wsock.try_encode_with(out, codec, frame, size)?`.
-pub fn try_encode_with[T](out: Outbound, coding: codec.Codec[T], x: T, n: u64) -> Result[Bytes,
-    Error] {
-    try_encode_parts(out, n, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
+/// Reserves n+14 bytes. An Error leaves out at its entry length.
+/// Ex: `wsock.encode_with(o, mut out, codec, frame, size)?`.
+pub fn encode_with[T](o: Outbound, mut out: Bytes, coding: codec.Codec[T], x: T, n: u64) -> Result[
+    (), Error] {
+    encode_parts(o, mut out, n, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
         codec.encode(coding, x, mut bytes_out) ?=> |_| 1011u16
         Ok(())
     })
 }
 
-/// Writes a binary payload after the header. n is its exact encoded length.
-pub fn try_encode_parts(out: Outbound, n: u64, append: scoped fn(mut Bytes) -> Result[(), u16]) ->
-    Result[Bytes, Error] {
-    if n > out.max {
+/// Appends one binary frame whose payload append writes after the header. n
+/// is the payload's exact length; a mismatch returns Protocol(1011). Server
+/// role only. Reserves n+14 bytes. An Error leaves out at its entry length.
+/// Ex: `wsock.encode_parts(o, mut out, n, scoped fn(mut b: Bytes) -> Result[(), u16] { ... })?`.
+pub fn encode_parts(o: Outbound, mut out: Bytes, n: u64, append: scoped fn(mut Bytes) -> Result[(),
+    u16]) -> Result[(), Error] {
+    if n > o.max {
         return Error(Protocol(1009))
     }
-    if out.role == Client {
+    if o.role == Client {
         return Error(Configuration)
     }
-    let mut b: Bytes = list.new()
-    list.try_reserve(mut b, n + 14) ?=> Allocation
-    websocket.binary_head(out.encoder, n, mut b) ?=> Protocol
-    let start = list.len(b)
-    append(mut b) ?=> Protocol
-    if list.len(b) - start != n {
+    let entry = list.len(out)
+    list.reserve(mut out, n + 14)
+    websocket.binary_head(o.encoder, n, mut out) ?=> Protocol
+    let start = list.len(out)
+    if let Error(code) = append(mut out) {
+        list.truncate(mut out, entry)
+        return Error(Protocol(code))
+    }
+    if list.len(out) - start != n {
+        list.truncate(mut out, entry)
         return Error(Protocol(1011))
     }
-    Ok(take b)
+    Ok(())
 }
 
 /// One pending frame, moved from its allocating owner. A busy writer returns
@@ -332,9 +342,7 @@ pub fn remaining(b: WriteBuffer) -> View[Bytes] in b {
 pub fn wrote(mut b: WriteBuffer, count: u64) {
     b.cursor += count
     if b.cursor == list.len(b.pending) {
-        {
-            let old = replace(mut b.pending, list.new())
-        }
+        list.clear(mut b.pending)
         b.cursor = 0
     }
 }
@@ -353,15 +361,13 @@ pub fn prepare(mut w: WriteBuffer, mut out: Outbound) -> Result[bool, Error] {
     if w.cursor != list.len(w.pending) {
         return Ok(false)
     }
-    {
-        let old = replace(mut w.pending, list.new())
-    }
+    list.clear(mut w.pending)
     w.cursor = 0
     match replace(mut w.pong, None) {
         Some(control) => {
             let mut payload = buffer(control.len)?
             websocket.control(control, mut payload)
-            w.pending = encode(mut out, true, 10, payload)?
+            encode(mut out, mut w.pending, true, 10, payload)?
             Ok(false)
         },
         None => Ok(true)
@@ -723,11 +729,12 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
             Error(c) => return Error(Allocation(c)),
         }
         if let Some((ready, take body)) = take response {
-            let header = wsock_site.static_head(ready, "application/json", list.len(string.as_bytes(
+            let mut header: Bytes = list.new()
+            wsock_site.static_head(mut header, ready, "application/json", list.len(string.as_bytes(
                 body)))
             let Request(writer: take output, deadline, ..) = take request
             let mut writer = take output
-            wsock_site.send_response(mut writer, string.as_bytes(header), if head_only {
+            wsock_site.send_response(mut writer, header, if head_only {
                 string.as_bytes("")
             } else {
                 string.as_bytes(body)
@@ -815,7 +822,8 @@ pub fn client(take socket: Socket, host_name: Bytes, config: Config, clock: Cloc
     let deadline = At(clock, after(host.mono_ns(clock), config.upgrade_ms))
     let mut nonce = buffer(16)?
     host.random(random, mut nonce)
-    let request = websocket.request(host_name, nonce, true) ?=> Http
+    let mut request: Bytes = list.new()
+    websocket.request(mut request, host_name, nonce, true) ?=> Http
     let mut key: Bytes = list.new()
     base64.encode(nonce, mut key)
     wsock_site.send_response(mut output_half, request, string.as_bytes(""), deadline)?

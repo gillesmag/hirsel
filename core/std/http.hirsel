@@ -539,7 +539,8 @@ pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprot
         return empty_reply(403, true)
     }
     let mut spec = upgrade.spec(req, "websocket", reserve, take session)?
-    let challenge = websocket.accept(part(req.input, key))
+    let mut challenge: Bytes = list.new()
+    websocket.accept(mut challenge, part(req.input, key))
     list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Accept"), take challenge))
     if let Some(protocol) = subprotocol {
         list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Protocol"), copy_bytes(

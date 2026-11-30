@@ -57,7 +57,8 @@ fn pool_call_peer(take peer: PoolCallPeer) -> () waits {
         timers: _) = result.unwrap(std.wsock.client(take socket, take name, config, clock, random))
     let mut writer = take initial
     let mut out = take outgoing
-    let frame = result.unwrap(std.wsock.encode(mut out, true, 2u8, payload))
+    let mut frame: Bytes = list.new()
+    result.unwrap(std.wsock.encode(mut out, mut frame, true, 2u8, payload))
     result.unwrap(std.wsock.stage(mut writer, take frame))
     while !std.wsock.drained(writer) {
         let _ = result.unwrap(std.wsock.flush(mut writer, mut out, end))
@@ -912,7 +913,9 @@ fn write_stage(mut w: Box[std.wsock.Writer], config: std.wsock.Config, size: u64
     for _ in 0u64 .. size {
         list.push(mut body, 7u8)
     }
-    result.unwrap(std.wsock.stage(mut w, result.unwrap(std.wsock.encode(mut out, true, 2u8, body))))
+    let mut frame: Bytes = list.new()
+    result.unwrap(std.wsock.encode(mut out, mut frame, true, 2u8, body))
+    result.unwrap(std.wsock.stage(mut w, take frame))
 }
 
 // Fixtures observe the same child and inline completion slots as the wire owner.

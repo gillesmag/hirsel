@@ -60,7 +60,8 @@ fn within(c: Clock, ms: u64) -> Until {
 
 pub fn send(mut w: std.wsock.Writer, mut out: std.wsock.Outbound, opcode: u8, payload: Bytes,
     c: Clock) -> Result[(), std.wsock.Error] waits {
-    let encoded = std.wsock.encode(mut out, true, opcode, payload)?
+    let mut encoded: Bytes = list.new()
+    std.wsock.encode(mut out, mut encoded, true, opcode, payload)?
     if let Error(_) = std.wsock.stage(mut w, take encoded) {
         return Error(Protocol(1008u16))
     }

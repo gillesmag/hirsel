@@ -682,8 +682,10 @@ fn wire_owner_cut[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
 
 // Queues a close with this code and starts closing.
 fn wire_owner_refuse[C: send](mut st: WireLoop[C], code: u16) {
-    st.control = Some(result.unwrap(std.wsock.encode(mut st.encoder, true, 8u8, wire_close_payload(
-        code))))
+    let mut close_frame: Bytes = list.new()
+    result.unwrap(std.wsock.encode(mut st.encoder, mut close_frame, true, 8u8, wire_close_payload(
+        code)))
+    st.control = Some(take close_frame)
     st.closing = true
 }
 
@@ -754,8 +756,9 @@ fn wire_owner_input[C: send](mut st: WireLoop[C], take held: Box[Service[C]], po
         Ok(take next) => Go(take next),
         Error(code) => {
             let payload = wire_close_payload(code)
-            match std.wsock.encode(mut st.encoder, true, 8u8, payload) {
-                Ok(take refused) => {
+            let mut refused: Bytes = list.new()
+            match std.wsock.encode(mut st.encoder, mut refused, true, 8u8, payload) {
+                Ok(()) => {
                     st.control = Some(take refused)
                 },
                 Error(e) => return Some((take service, Stop(Error(e)))),
@@ -968,8 +971,9 @@ fn wire_owner_control[C: send](mut st: WireLoop[C], op: u8, payload: Box[std.web
     for i in 0u64 .. payload.len {
         let _ = list.push(mut b, payload.data[i])
     }
-    match std.wsock.encode(mut st.encoder, true, op, b) {
-        Ok(take encoded_control) => {
+    let mut encoded_control: Bytes = list.new()
+    match std.wsock.encode(mut st.encoder, mut encoded_control, true, op, b) {
+        Ok(()) => {
             st.control = Some(take encoded_control)
         },
         Error(e) => return Stop(Error(e)),
@@ -983,8 +987,10 @@ fn wire_owner_control[C: send](mut st: WireLoop[C], op: u8, payload: Box[std.web
 fn wire_owner_write_timeout[C: send](mut st: WireLoop[C], end: u64) -> WireStep {
     if !st.closing {
         st.close_at = Some(end)
-        match std.wsock.encode(mut st.encoder, true, 8u8, wire_close_payload(1001u16)) {
-            Ok(take close_frame) => {
+        let mut close_frame: Bytes = list.new()
+        match std.wsock.encode(mut st.encoder, mut close_frame, true, 8u8, wire_close_payload(
+            1001u16)) {
+            Ok(()) => {
                 st.control = Some(take close_frame)
             },
             Error(e) => return Stop(Error(e)),
@@ -1006,8 +1012,9 @@ fn wire_owner_read_closed[C: send](mut st: WireLoop[C], payload: Box[std.websock
         for i in 0u64 .. payload.len {
             list.push(mut b, payload.data[i])
         }
-        match std.wsock.encode(mut st.encoder, true, 8u8, b) {
-            Ok(take close_bytes) => {
+        let mut close_bytes: Bytes = list.new()
+        match std.wsock.encode(mut st.encoder, mut close_bytes, true, 8u8, b) {
+            Ok(()) => {
                 st.control = Some(take close_bytes)
             },
             Error(e) => return Stop(Error(e)),
@@ -1155,8 +1162,10 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], p
                     data_frame = Some((take b, welcome, check, credit))
                 },
                 Error(Protocol(1013u16)) => {
-                    match std.wsock.encode(mut st.encoder, true, 8u8, wire_close_payload(1013u16)) {
-                        Ok(take refused) => {
+                    let mut refused: Bytes = list.new()
+                    match std.wsock.encode(mut st.encoder, mut refused, true, 8u8,
+                        wire_close_payload(1013u16)) {
+                        Ok(()) => {
                             st.control = Some(take refused)
                         },
                         Error(e) => return Stop(Error(e)),
@@ -1195,10 +1204,10 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], p
         if let Some((limit, actual)) = replace(mut st.hello_refusal, None) {
             let frame: Frame = SubjectTooLong(limit, actual)
             let codec: std.codec.Codec[Frame] = std.codec.of()
-            let packet = match std.wsock.try_encode_with(st.encoder, codec, frame, wire_output_size(
-                frame)) {
-                Ok(take bytes_out) => take bytes_out,
-                Error(e) => return Stop(Error(e)),
+            let mut packet: Bytes = list.new()
+            if let Error(e) = std.wsock.encode_with(st.encoder, mut packet, codec, frame,
+                wire_output_size(frame)) {
+                return Stop(Error(e))
             }
             wire_owner_refuse(mut st, 1008u16)
             wire_owner_write(mut st, WireUnit(frame: take packet, check: None, write_ack: false))

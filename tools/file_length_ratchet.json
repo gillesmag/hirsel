@@ -30,9 +30,9 @@
     "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
   "core/std/http.hirsel": {
-    "lines": 3417,
-    "raise_revision": 10,
-    "reason": "std-sink-cutover-4132"
+    "lines": 3418,
+    "raise_revision": 11,
+    "reason": "std-sink-cutover-4131: websocket.accept appends to a caller buffer"
   },
   "core/std/json.hirsel": {
     "lines": 3677,

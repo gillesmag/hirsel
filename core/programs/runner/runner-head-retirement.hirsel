@@ -189,7 +189,8 @@ fn refuse_connection[C: send](take owner: WireOwner[C]) -> Result[(), std.wsock.
     let mut writer = take output
     let end = std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.close_ms)
     let mut encoder = std.wsock.outbound(Server, config.socket, None)?
-    let frame = std.wsock.encode(mut encoder, true, 8u8, wire_close_payload(1013u16))?
+    let mut frame: Bytes = list.new()
+    std.wsock.encode(mut encoder, mut frame, true, 8u8, wire_close_payload(1013u16))?
     let mut cursor = 0u64
     while !std.wsock.flush_bytes(mut writer, frame, mut cursor, At(clock, end))? {}
     std.wsock.finish(take writer, take reader, clock, end)

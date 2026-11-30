@@ -222,7 +222,8 @@ fn event_stream_pair(link: Net, time: Clock, config: std.wsock.Config, space: u6
     let (take input, take output) = net.split(result.unwrap(host.connect(link, addr, Never)))
     let mut reader = take input
     let mut writer = take output
-    let request = result.unwrap(std.websocket.request(b"localhost", b"the sample nonce", true))
+    let mut request: Bytes = list.new()
+    result.unwrap(std.websocket.request(mut request, b"localhost", b"the sample nonce", true))
     if result.unwrap(host.send_pair(mut writer, request, b"", Never)) != list.len(request) {
         fail("short test handshake")
     }

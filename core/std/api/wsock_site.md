@@ -8,5 +8,6 @@ before the response starts yields 500. After the head is committed, a failed
 transfer closes the connection. When stderr is supplied, a failure emits one
 diagnostic.
 
-`static_head` builds the headers for a fixed-length response. `send_response`
+`static_head(mut out, ready, content_type, size)` appends the head of a
+fixed-length response, reserving all of it before the first write. `send_response`
 sends the header and body under one absolute deadline and handles partial writes.

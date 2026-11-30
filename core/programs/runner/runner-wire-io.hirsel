@@ -542,7 +542,9 @@ fn wire_apply_window(mut ledger: PlaceCredit, owners: Map[u64, CreditOwner], epo
 /// One whole binary frame for f, its codec bytes written once behind the header.
 pub fn wire_encode(out: std.wsock.Outbound, f: Frame) -> Result[Bytes, std.wsock.Error] {
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    std.wsock.try_encode_with(out, codec, f, wire_output_size(f))
+    let mut b: Bytes = list.new()
+    std.wsock.encode_with(out, mut b, codec, f, wire_output_size(f))?
+    Ok(take b)
 }
 
 type CreditReturnRelay[C: send]: send {

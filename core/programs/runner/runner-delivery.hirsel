@@ -144,7 +144,8 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
         fail("runner: packed outcomes outside Batch")
     }
     let size = BATCH_HEADER_BYTES + wire_local_done_bytes(local) + encoded_done_bytes(rows)
-    std.wsock.try_encode_parts(out, size, scoped fn(mut dst: Bytes) -> Result[(), u16] {
+    let mut b: Bytes = list.new()
+    std.wsock.encode_parts(out, mut b, size, scoped fn(mut dst: Bytes) -> Result[(), u16] {
         std.codec.put_u32(6u32, mut dst)
         std.codec.put_u64(version, mut dst)
         std.codec.put_u32(0u32, mut dst)
@@ -158,7 +159,8 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
         let codec: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
         std.codec.encode(codec, local, mut dst) ?=> |_| 1011u16
         Ok(())
-    })
+    })?
+    Ok(take b)
 }
 
 fn call_answer(take waiter: CallWaiter, stream: Bytes, p: u64, take outcome: DeliveryOutcome,
