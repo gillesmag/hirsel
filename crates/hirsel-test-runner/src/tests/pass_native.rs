@@ -1,6 +1,7 @@
 #[test]
 fn simulation_runs_fresh_seeds_and_reproduces_one_failure() {
     let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     law.manifest("app", "local/app", "1.0.0",
         "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Env([\"HIRSEL_TEST_SIM_SEED\"])], runs: [])),",
     );
@@ -23,7 +24,7 @@ fn seeded(e: Env) -> Result[(), ()] {
     let result = |checkout: &PackageLaw, args: &[&str], expected| {
         let mut arguments = args.to_vec();
         arguments.extend(["--test-cache", shared.to_str().unwrap()]);
-        let (status, stdout, stderr) = checkout.run_with_closed_loader(&arguments);
+        let (status, stdout, stderr) = driver.run(checkout, &arguments);
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
     };
@@ -156,6 +157,7 @@ fn reexec_with_closed_loader(test: &str) -> bool {
 #[test]
 fn test_cli_final_summary_counts_run_rows() {
     let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     law.manifest(
         "app",
         "local/app",
@@ -190,7 +192,7 @@ fn slow(c: Clock) -> Result[(), ()] waits {
             "1",
         ];
         args.extend(options);
-        let (status, stdout, stderr) = law.run_with_closed_loader(&args);
+        let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
         stdout
     };

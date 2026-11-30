@@ -52,3 +52,33 @@ impl hirsel_driver_fixtures::PackageCommand for RequestChild {
 }
 
 pub type PackageLaw = hirsel_driver_fixtures::PackageLaw<RequestChild>;
+
+/// Run pass-reuse laws with the installed launch recipe. A captured host C
+/// link can add startup code that PROG-4 does not classify as determined.
+pub struct ClosedTestDriver(PathBuf);
+
+impl ClosedTestDriver {
+    pub fn install(law: &PackageLaw) -> Self {
+        let runtime = workspace()
+            .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+            .canonicalize()
+            .unwrap();
+        let kit = PathBuf::from(std::env::var_os("HIRSEL_LINK_KIT").unwrap());
+        Self(install_test_driver(law.dir.path(), &runtime, &kit))
+    }
+
+    pub fn run(&self, law: &PackageLaw, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = Command::new(&self.0)
+            .args(law.request_args(args, "packages"))
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .env_remove("LD_LIBRARY_PATH")
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+}

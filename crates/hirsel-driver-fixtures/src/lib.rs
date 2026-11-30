@@ -209,14 +209,6 @@ impl<C: PackageCommand> PackageLaw<C> {
         self.with_store(args, "packages")
     }
 
-    pub fn run_with_closed_loader(&self, args: &[&str]) -> Reply {
-        let mut command = self.command(args, "packages");
-        // Buck's loader path serves the test harness. A reproducible launch
-        // fixture uses the native loader's ordinary search instead.
-        command.env_remove("LD_LIBRARY_PATH");
-        Self::output(command)
-    }
-
     /// A request with no package or build options, such as `hirsel coverage`.
     pub fn tool(&self, args: &[&str]) -> Reply {
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();

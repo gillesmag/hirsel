@@ -527,6 +527,7 @@ fn prop_law_recorder_captures_settled_outcomes() {
 #[test]
 fn prop_law_table_reports_and_reuses_rows() {
     let law = PackageLaw::property_example();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     law.write(
         "app/main.hirsel",
         format!(
@@ -574,7 +575,7 @@ fn step_bound() -> Result[(), ()] {
     let json_run = |extra: &[&str]| {
         let mut args = vec!["test", "app", "--laws", "--json", "--filter", "exact_limit"];
         args.extend_from_slice(extra);
-        let stdout = PackageLaw::pass(law.run_with_closed_loader(&args));
+        let stdout = PackageLaw::pass(driver.run(&law, &args));
         let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         json["tests"][0].clone()
     };
@@ -826,6 +827,7 @@ fn package_test_row(output: (Option<i32>, String, String), status: i32) -> serde
 #[test]
 fn package_l7_pins_reach_the_check_and_test_keys() {
     let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     law.fixture_json();
     let app_source = r#"
 pub fn main() -> Result[(), Exit] {
@@ -856,7 +858,7 @@ fn version() -> Result[(), ()] { if json.version() > 0u64 { Ok(()) } else { Erro
         );
     };
     select(PACKAGE_X, "jx");
-    let tested = || law.run_with_closed_loader(&["test", "app", "--json"]);
+    let tested = || driver.run(&law, &["test", "app", "--json"]);
     let checked = |law: &PackageLaw| {
         let stdout = PackageLaw::pass(law.run(&["check", "app", "--json"]));
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
@@ -878,7 +880,6 @@ fn version() -> Result[(), ()] { if json.version() > 0u64 { Ok(()) } else { Erro
     assert!(warm["rechecked"].as_u64().unwrap() > 0);
     let row = package_test_row(tested(), 0);
     assert_eq!(row["source"], "executed");
-
     law.manifest("unused", "fixture.test/json", "1.0.0", "sources: [(\"json.hirsel\", \"json\"), (\"unused.hirsel\", \"unused\")], dependencies: [],");
     law.write("unused/json.hirsel", PACKAGE_Y_SOURCE);
     law.write(
@@ -890,7 +891,6 @@ fn version() -> Result[(), ()] { if json.version() > 0u64 { Ok(()) } else { Erro
     select(root, "unused");
     let row = package_test_row(tested(), 0);
     assert_eq!(row["source"], "cached");
-
     law.write(
         "work/hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"app\", \"json\"])\n",
