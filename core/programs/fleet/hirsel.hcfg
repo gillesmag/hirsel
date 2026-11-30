@@ -198,6 +198,14 @@ pkg_v1.Package(
                     Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                 ])),
             )),
+            ("hirsel.ai/fleet@1/laws/fleet_deploy_skips_draining_host", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Random,
+                    Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("hirsel.ai/fleet@1/laws/fleet_drain_moves_every_place", TestRun(
                 grant_change: Some(ReplaceNonDir([
                     Clock,

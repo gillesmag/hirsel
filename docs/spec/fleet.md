@@ -245,7 +245,7 @@ window:
     times it was last heard and last advanced), release pending, release settled by the
     source's receipt, or release waived.
   - The controller `(node, incarnation)` that answered.
-- **Operator requests.** The controller answers three requests (`live_control.operator`):
+- **Operator requests.** The controller answers these requests (`live_control.operator`):
   the record of every roster member; a drain of one node; and the record for a drain
   receipt. A drain commits the roster's drain intent before it answers, and the answer is
   the record together with a receipt `(node, controller, controller incarnation)`. It says
@@ -254,7 +254,13 @@ window:
   again. A controller answers only a receipt its own incarnation issued. Any other receipt
   is refused with the answering controller's identity, and the operator must issue the
   drain again. A drain of a node that has stopped answering is accepted and stays
-  incomplete while the node holds a Place.
+  incomplete while the node holds a Place. A fourth request, a deploy, places the genesis
+  of a Place: it names the Place, its holder identity and optionally a host. A named host
+  that is not `Serving` (draining, revoked or only invited) is refused `TargetNotServing`,
+  one the controller does not hear `TargetUnhealthy`, one with no free slot `TargetFull`,
+  and nothing is recorded. With no named host the eligible host with the most free slots
+  takes it. The answer is the host, the host incarnation the assignment binds and the head
+  pair, after the row is durable. Law `fleet_deploy_skips_draining_host`.
 - **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
   `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table and the

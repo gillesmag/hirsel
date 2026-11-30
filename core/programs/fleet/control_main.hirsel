@@ -222,7 +222,7 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
-            reply(mut w, live.operator(control, mut db, mut hub, cell, asked), c)
+            reply(mut w, live.operator(mut control, mut db, mut hub, cell, asked), c)
         }
     }
 }

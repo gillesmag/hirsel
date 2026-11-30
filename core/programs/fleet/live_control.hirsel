@@ -193,6 +193,44 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
     Ok(head.pair)
 }
 
+/// Place the genesis of `place` on a host and record it. A named host must be `Serving`
+/// (a draining, revoked or invited host is `TargetNotServing`), heard, and have a free
+/// slot. With no named host the eligible host with the most free slots takes it.
+/// Answers the host, the incarnation the assignment binds and the head pair.
+pub fn deploy(mut c: Control, mut db: store.Db, hub: host_links.HostLinks, place: u64,
+    named: Option[u64], holder: fleet_kernel.move_kernel.Id16) -> Result[(u64, u64,
+    fleet_kernel.move_kernel.HeadPair), MoveError] waits {
+    let mut node: u64 = 0
+    if let Some(wanted) = named {
+        let Some(m) = host_links.member(hub, wanted) else {
+            return Error(TargetNotServing)
+        }
+        if wanted == c.me || m.status != Serving {
+            return Error(TargetNotServing)
+        }
+        let Some(seen) = fresh_witness(c, hub, wanted) else {
+            return Error(TargetUnhealthy)
+        }
+        if !reachable(hub, wanted) {
+            return Error(TargetUnhealthy)
+        }
+        if seen.slots <= reserved(c, wanted) {
+            return Error(TargetFull)
+        }
+        node = wanted
+    } else {
+        let Some(chosen) = destination(c, hub, c.me) else {
+            return Error(TargetFull)
+        }
+        node = chosen
+    }
+    let Some(host) = host_links.member(hub, node) else {
+        return Error(TargetNotServing)
+    }
+    let pair = assign(mut c, mut db, place, node, host.incarnation, holder)?
+    Ok((node, host.incarnation, pair))
+}
+
 /// Current holder node and head epoch of a place, as clients route by them.
 pub fn route(c: Control, place: u64) -> Option[(u64, u64)] {
     let i = slot(place)?
@@ -445,17 +483,20 @@ pub type DrainReceipt: codec + key + send {
 
 /// One operator request to the controller (FLT-4 "Operator requests").
 pub type OperatorAsk: codec + send = FleetStatus | DrainNode(u64) | DrainRecord(DrainReceipt)
+    | Deploy(u64, Option[u64], fleet_kernel.move_kernel.Id16)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send = FleetRecord(List[DrainStatus]) | DrainAccepted(DrainReceipt,
     DrainStatus) | DrainRecorded(DrainStatus) | StaleController(u64, u64) | UnknownNode(u64)
-    | NotDrainable(u64) | NotController
+    | NotDrainable(u64) | NotController | Deployed(u64, u64, fleet_kernel.move_kernel.HeadPair)
+    | DeployRefused(MoveError)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
-/// only the receipt this controller incarnation issued.
-pub fn operator(c: Control, mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
+/// only the receipt this controller incarnation issued. `Deploy` records the genesis
+/// assignment of a Place before it answers the host that took it.
+pub fn operator(mut c: Control, mut db: store.Db, mut hub: host_links.HostLinks, cell: store.Cell[
     fleet_kernel.roster.Roster], ask: OperatorAsk) -> OperatorAnswer waits {
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
@@ -489,6 +530,10 @@ pub fn operator(c: Control, mut db: store.Db, mut hub: host_links.HostLinks, cel
                 Some(take status) => DrainRecorded(take status),
                 None => UnknownNode(receipt.node),
             }
+        },
+        Deploy(place, named, holder) => match deploy(mut c, mut db, hub, place, named, holder) {
+            Ok((node, bound_to, pair)) => Deployed(node, bound_to, pair),
+            Error(e) => DeployRefused(e),
         },
     }
 }
