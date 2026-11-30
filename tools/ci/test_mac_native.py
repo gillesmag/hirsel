@@ -103,8 +103,8 @@ class NativeDriverTest(unittest.TestCase):
             ("first", 300),
             ("native::tests::dev_laws::package_dev_s1_recovers_before_store_install", 720),
             ("native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows", 960),
-            ("native::tests::dev_laws::place_starter::workspace_serves_edits_and_restarts", 780),
-            ("native::tests::dev_laws::place_starter::nested_exec_dies_with_its_caller", 720),
+            ("native::tests::dev_laws::place_starter::workspace_serves_edits_and_restarts", 360),
+            ("native::tests::dev_laws::place_starter::nested_exec_dies_with_its_caller", 360),
         ):
             with (self.subTest(case=case),
                   patch.object(mac_native.subprocess, "Popen") as popen,

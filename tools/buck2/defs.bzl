@@ -862,6 +862,46 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
     testdata = ["crates/hirsel-cli/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
     _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
 
+def _place_test_install_impl(ctx):
+    # The installation the place_starter laws copy: the test compiler, its std
+    # product with the test runtime and link kit, and the starter's toolchain
+    # packages. The cold std install runs here, once per compiler, outside the
+    # laws' waits; an installation is relocatable, so each law copies it.
+    install = ctx.actions.declare_output("install", dir = True)
+    script = ctx.actions.write("install.sh", [
+        "set -eu",
+        SCRATCH_SH,
+        'absolute() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }',
+        'compiler="$(absolute "$1")"; runtime="$(absolute "$2")"; kit="$(cd "$3" && pwd)"; packages="$(cd "$4" && pwd)"',
+        'mkdir -p "$5"; root="$(cd "$5" && pwd)"',
+        'export LLVM_SYS_231_PREFIX="$(cd "$6" && pwd)" TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"',
+        '"$compiler" std-product --install "$root" --runtime "$runtime" --link-kit "$kit" > /dev/null',
+        'cp "$packages"/*.hpkg "$root/core-packages/"',
+    ])
+    llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
+    ctx.actions.run(
+        cmd_args("/bin/sh", script, ctx.attrs.hirsel[DefaultInfo].default_outputs[0],
+                 ctx.attrs.runtime[DefaultInfo].default_outputs[0],
+                 ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
+                 ctx.attrs.packages[DefaultInfo].default_outputs[0], install.as_output(), llvm,
+                 hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        category = "place_test_install",
+    )
+    return [DefaultInfo(default_output = install)]
+
+hirsel_place_test_install = rule(
+    impl = _place_test_install_impl,
+    attrs = {
+        "hirsel": attrs.dep(),
+        "runtime": attrs.dep(),
+        "packages": attrs.dep(),
+        "_link_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
+        "_llvm": attrs.dep(default = "root//tools/buck2/native-toolchain:llvm"),
+        "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
+    },
+)
+
 def _darwin_foreign_kit_impl(ctx):
     output = ctx.actions.declare_output("darwin-foreign", dir = True)
     sources = ctx.actions.symlinked_dir("foreign-sources", {src.basename: src for src in ctx.attrs.sources})
@@ -1422,7 +1462,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                 files_env["HIRSEL_DEV_TEST_CACHE"] = "//:dev-fixture-cache"
     if owner == "hirsel-cli" and not delegated_cgroup:
         files_env["HIRSEL_PLACE_TEST_NODE"] = "//tools/buck2:sdk-node[bin/node]"
-        files_env["HIRSEL_PLACE_TEST_PACKAGES"] = "//:place-starter-packages"
+        files_env["HIRSEL_PLACE_TEST_INSTALL"] = "//:place-test-install"
     cases = OPENAT2_TEST_CASES.get(name, [])
     common = dict(
         harness = "//:" + harness + "-harness",

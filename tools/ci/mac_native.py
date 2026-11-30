@@ -68,14 +68,16 @@ MULTI_BUILD_DEV_CASES = {
         "package_dev_releases_held_runs",
     )
 }
+# The place_starter laws copy the installation place_test_install makes once
+# per shard, so these budgets hold each law's own exercise only.
+PLACE_STARTER = "native::tests::dev_laws::place_starter::"
 PLACE_CASE_SETUP_SECONDS = {
     # The generated starter took 624 seconds to reach first dev serving.
-    "native::tests::dev_laws::place_starter::generated_place_serves_authenticated_rows": 660,
-    # Cold install took up to 405 seconds. The workspace exercise took 306
-    # seconds, with another eight for cleanup, so add 60 beyond the install.
-    "native::tests::dev_laws::place_starter::workspace_serves_edits_and_restarts": 480,
-    # The nested Exec law uses the same cold install before its exercise.
-    "native::tests::dev_laws::place_starter::nested_exec_dies_with_its_caller": 420,
+    PLACE_STARTER + "generated_place_serves_authenticated_rows": 660,
+    # The workspace exercise took 306 seconds, with another eight for cleanup.
+    PLACE_STARTER + "workspace_serves_edits_and_restarts": 60,
+    # The nested Exec exercise took up to 315 seconds.
+    PLACE_STARTER + "nested_exec_dies_with_its_caller": 60,
 }
 COMMAND = "hirsel-driver-tests"
 COMMAND_DIR = ROOT / "crates" / COMMAND
@@ -244,6 +246,17 @@ def seed_dev_cache(compiler, cache, env):
         shutil.move(dev / "compiler", Path(cache) / "compiler")
 
 
+def place_test_install(compiler, inputs, install, env):
+    # The installation //:place-test-install makes on Linux, from this compiler.
+    subprocess.run(
+        [compiler, "std-product", "--install", install, "--runtime", env["HIRSEL_CORE_RT_ARCHIVE"],
+         "--link-kit", env["HIRSEL_LINK_KIT"]],
+        check=True, env=env, stdout=subprocess.DEVNULL,
+    )
+    for package in (inputs / "place-packages").glob("*.hpkg"):
+        shutil.copyfile(package, install / "core-packages" / package.name)
+
+
 def driver_inventory(harness, env, *flags, cwd=DRIVER_DIR):
     listed = subprocess.check_output([harness, "--list", *flags], cwd=cwd, env=env, text=True)
     rows = [line for line in listed.splitlines() if line]
@@ -336,6 +349,10 @@ def run_driver(source, inputs, shard=0, shards=1):
         env["HIRSEL_DEV_TEST_CACHE"] = cache
         if any(case.startswith("native::tests::dev_laws::package_dev_") for case, _, _ in cases):
             seed_dev_cache(source / "compiler", cache, env)
+        install = Path(cache) / "place-install"
+        env["HIRSEL_PLACE_TEST_INSTALL"] = str(install)
+        if any(case.startswith(PLACE_STARTER) for case, _, _ in cases):
+            place_test_install(source / "compiler", inputs, install, env)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each
         # case its own harness and keep APFS contention below the host CPU count.

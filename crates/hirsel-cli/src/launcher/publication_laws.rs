@@ -302,15 +302,33 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     .unwrap();
     let compiler = policy.service(driver, work.join("new-host"));
     let module_target = hirsel_code::TARGET.admits(OutputKind::Module);
-    let band_bytes = if module_target.is_ok() { 16 << 20 } else { 0 };
-    let loader = hirsel_pack::start(hirsel_pack::config(
-        0,
-        hirsel_mod::Mask::PURE,
-        band_bytes,
-        8 << 20,
-        policy.retired_code_bytes(),
-    ))
-    .unwrap();
+    let start = |band_bytes| {
+        hirsel_pack::start(hirsel_pack::config(
+            0,
+            hirsel_mod::Mask::PURE,
+            band_bytes,
+            8 << 20,
+            policy.retired_code_bytes(),
+        ))
+    };
+    let (loader, has_slab) = match module_target {
+        Ok(()) => match start(16 << 20) {
+            Ok(loader) => (loader, true),
+            // PACK-5: a macOS process without a per-thread write window, such
+            // as a virtual machine guest, has no slab and loads prelinked
+            // images only.
+            Err(hirsel_pack::Refused::Loader(hirsel_code::Refusal::Unsupported)) => {
+                match hirsel_code::TARGET.os() {
+                    hirsel_core_layout::Os::Macos => (start(0).unwrap(), false),
+                    hirsel_core_layout::Os::Linux | hirsel_core_layout::Os::Ios => {
+                        panic!("publication loader: Unsupported")
+                    }
+                }
+            }
+            Err(error) => panic!("publication loader: {error:?}"),
+        },
+        Err(_) => (start(0).unwrap(), false),
+    };
     let run = |hold, request: &PublishRequest, expected| {
         let outcome = hirsel_pack::invoke_publication::<Answer, _, _>(
             &compiler,
@@ -332,7 +350,18 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             },
         );
         match module_target {
-            Ok(()) => assert_eq!(outcome.unwrap(), expected),
+            Ok(()) if has_slab => assert_eq!(outcome.unwrap(), expected),
+            // The worker compiles the selected member; a host without a slab
+            // refuses to load what no prelinked table holds.
+            Ok(()) => assert!(
+                matches!(
+                    outcome,
+                    Err(hirsel_pack::PublicationRefusal::Loader(
+                        hirsel_code::Refusal::NotPrelinked
+                    ))
+                ),
+                "expected the restored publication to compile and its load to be refused: {outcome:?}"
+            ),
             // PACK-3 refuses a target the compiler does not build, after
             // checking the member selected from the restored publication.
             Err(reason) => assert!(

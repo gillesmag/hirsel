@@ -22,39 +22,30 @@ fn checked(command: &mut Command) {
     eprint!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
+/// The law's copy of the installation the build makes once per compiler
+/// (`//:place-test-install`; on the Mac runner, `tools/ci/mac_native.py`): the
+/// compiler, its std product and the starter's packages. A cold std install
+/// takes minutes, so no law repeats it; each copies the relocatable
+/// installation, which its requests may write.
 fn installed(law: &PackageLaw) -> std::path::PathBuf {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let driver = workspace
-        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+    let seed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap())
         .canonicalize()
         .unwrap();
-    let runtime = workspace
-        .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
-        .canonicalize()
-        .unwrap();
-    let kit = workspace
-        .join(std::env::var_os("HIRSEL_LINK_KIT").unwrap())
-        .canonicalize()
-        .unwrap();
-    let packages = workspace.join(std::env::var_os("HIRSEL_PLACE_TEST_PACKAGES").unwrap());
+    let copy = match hirsel_core_driver::host::HOST_TARGET.os() {
+        hirsel_core_layout::Os::Linux => {
+            "cp -R --reflink=auto \"$1\"/. \"$2\" && chmod -R u+w \"$2\""
+        }
+        hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => "cp -cR \"$1\"/. \"$2\"",
+    };
     let prefix = law.path("install");
     checked(
-        Command::new(&driver)
-            .args(["std-product", "--install"])
-            .arg(&prefix)
-            .arg("--runtime")
-            .arg(runtime)
-            .arg("--link-kit")
-            .arg(kit),
+        Command::new("/bin/sh")
+            .args(["-c", &format!("mkdir -p \"$2\" && {copy}"), "install"])
+            .arg(seed)
+            .arg(&prefix),
     );
-    for file in fs::read_dir(packages).unwrap() {
-        let file = file.unwrap();
-        fs::copy(
-            file.path(),
-            prefix.join("core-packages").join(file.file_name()),
-        )
-        .unwrap();
-    }
     prefix.join("hirsel")
 }
 

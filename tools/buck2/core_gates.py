@@ -62,6 +62,10 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
                 '"$(location :edit-latency)" "$(location :core-driver-runtime-pic)"',
         ))
 
+    out.append("\n" + call("hirsel_place_test_install", name="place-test-install", hirsel="//:hirsel-cli-bin-hirsel",
+                           runtime="//:core-driver-runtime-pic", packages=":place-starter-packages",
+                           visibility=["PUBLIC"]))
+
     out.append("\n" + call(
         "genrule", name="prepared-install-fixture", out="install", remote=True,
         cmd='mkdir -p "$OUT" && tar -C "$OUT" -xf "$(location :hirsel-toolchain-base)" '

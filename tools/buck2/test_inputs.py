@@ -41,7 +41,7 @@ TEST_FILES_ENV = {
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_PLACE_TEST_NODE": "//tools/buck2:sdk-node[bin/node]",
-        "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
+        "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
     },
     "hirsel-pack-test-pack_export_abi": {
         "HIRSEL_RECIPE_TEST_KIT": "//:hirsel-toolchain-base",
