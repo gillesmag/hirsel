@@ -21,8 +21,7 @@ pub fn count[T: shareable + send](blocks: Blocks[T]) -> u64 {
     blocks.size
 }
 
-fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) -> View[Arc[
-    T]] in node {
+fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) -> View[T] in node {
     match node {
         Block(block) => view block,
         Children(kids, _) => {
@@ -37,7 +36,7 @@ fn read_node[T: shareable + send](node: Arc[Node[T]], shift: u64, index: u64) ->
     }
 }
 
-pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[Arc[T]] in blocks {
+pub fn get[T: shareable + send](blocks: Blocks[T], index: u64) -> View[T] in blocks {
     let Some(root) = view blocks.root else {
         fail("empty directory blocks")
     }
