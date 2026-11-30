@@ -1,6 +1,6 @@
 # Compute verification
 
-The [Compute specification](../../../docs/spec/compute.md) defines COMP-1 through COMP-9.
+The [Compute specification](../../../docs/spec/compute.md) defines COMP-1 through COMP-10.
 
 ## Deterministic safety obligations
 
@@ -81,9 +81,24 @@ message-delay, and partition schedules are verified as separate fault/liveness c
 - **Zero spill while home capacity is available.** *Oracle:* no spill follows a home placement
   decision at whose instant the home desk held a ready matching offer with a right for the
   principal. Offers in flight to the desk are not ready.
-- **`ControlLiveness`.** *Preconditions:* control deadlines carry at least `d_ctl` of slack
-  (COMP-1). *Oracle:* zero missed A/B heartbeat or `Directory[K]` renewal deadlines under
-  saturating compute bursts.
+- **`ControlLiveness`.** *Model:* each host has one egress queue and one ingress queue,
+  each first-in first-out at the host's declared `compute_egress_bps` or
+  `compute_ingress_bps`. Every Compute link into one host is saturated: it always has
+  stream data to send. Control traffic follows its ordinary timers. *Preconditions:* those
+  of COMP-10, and every control deadline carries at least `control_slack` of slack beyond
+  its delivery bound without Compute traffic. *Laws:*
+  1. **One burst at egress.** A Compute burst is committed only when the sender's egress
+     queue is empty, and no burst exceeds `burst_bytes(s, d)`. At every instant each
+     egress queue therefore holds at most one unserved Compute burst.
+  2. **Ingress envelope.** For every link `s -> d` and every interval of length `T`, the
+     Compute bytes that arrive at `d`'s ingress queue from `s` are at most
+     `burst_bytes(s, d) + T * share_d / 8`.
+  3. **Deadlines.** No A/B heartbeat or `Directory[K]` renewal deadline is missed.
+
+  From 1 and 2, Compute adds at most `8 * burst_bytes(s, d) / E_s` to a control packet's
+  wait at its sender and `8 * sum_s burst_bytes(s, d) / I_d` at its receiver, and COMP-10's
+  burst cap makes each at most `control_slack / 2`. *Negative control:* with the egress
+  clock removed, law 1 fails in the same run.
 - **Separate fault, overload, and recovery cases.** Asymmetric-partition re-offer within
   `ReOffer`, stranded offers within `StrandBound`, unclaimed inert checkouts within
   `OrphanReclaim`, and metastability recovery after excess load ends.

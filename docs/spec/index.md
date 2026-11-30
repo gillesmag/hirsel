@@ -79,7 +79,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Client kernel](CLIENT-SPEC.md) | |
 | [Registry](registry.md) | |
 | [Fleet](fleet.md) | FLT-1 to FLT-8 |
-| [Compute](compute.md) | COMP-1 to COMP-9 |
+| [Compute](compute.md) | COMP-1 to COMP-10 |
 | [Embedding](embed.md) | EMB-1 to EMB-9 |
 | [Core library](core.md) | |
 | [Reserved](reserved.md) | |

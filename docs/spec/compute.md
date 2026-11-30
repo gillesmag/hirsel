@@ -501,6 +501,123 @@ vector under COMP-2.
   create. The spilled request carries a `spilled` mark and its source cell, and a receiving cell
   never forwards a marked request again.
 
+## COMP-10: Live transport over enrolled hosts
+
+Compute traffic between enrolled hosts travels on **Compute links**. Control traffic
+(heartbeats, roster rows, Place requests and `Directory[K]` renewals) stays on the Fleet
+peer links of [FLT-6](fleet.md#membership-and-peer-links). The two kinds of link share
+the host's UDP socket, its identity and the roster. They share no connection, budget or
+decoder.
+
+### Links and admission
+
+- **One Compute link per peer pair.** A Compute link is a second pinned QUIC connection
+  between two enrolled hosts, with ALPN `hirsel-compute-1`. It is dialed in the same
+  direction as the pair's Fleet link. Each end authenticates the roster pin and binds it
+  to the peer's `NodeId` and incarnation exactly as FLT-6 requires. A Compute link is
+  admitted only while both members are `Serving` or `Draining`, and it closes when the
+  peer's row is withdrawn or its live handle expires. No frame carries an identity that
+  the receiver trusts.
+- **Control admission.** A Fleet link carries datagrams only and grants no streams. Its
+  send budget and the endpoint's datagram receive room are charged only for Fleet
+  envelopes. No Compute frame is ever sent on a Fleet link.
+- **Data admission.** A Compute link carries streams only and advertises no datagram
+  support. Its bytes are charged to its own send budget
+  (`host.compute.transport.send_bytes`) and, at the receiver, to its own stream credit.
+  A frame decoded on a Compute link is never a Fleet envelope, so a Compute role gains no
+  Fleet authority through the transport (COMP-1).
+- **Connection table.** A host holds at most one Compute link per roster peer. The
+  endpoint's connection limit must fund one Fleet link and one Compute link for every
+  other roster slot. A host whose limit cannot do so refuses to open Compute links.
+
+### Streams and frames
+
+A Compute link carries three kinds of bidirectional stream. The opener writes one kind
+byte first.
+
+| Kind | Opener | Carries | End of stream |
+|---|---|---|---|
+| `0` desk session | worker | handshake binding the stream to the member's `desk_session`, then `Offer`, `Withdraw`, `AssumeOwner`, `Abandon` and demand signals | a reset is the stream reset of COMP-3 and Withdraws every offer made on it |
+| `1` dispatcher session | dispatcher | `Ask`, its cancellation, grants and settlements | a reset is the dispatcher disconnect of COMP-3 |
+| `2` exchange | dispatcher | one worker exchange of COMP-4: a create with its arguments, an activation, a kill, a status lookup or a pinned replay, then its one reply | the dispatcher resets it at `worker_exchange_timeout`; an unanswered create may still have run |
+
+After the kind byte, a stream is a sequence of frames. A frame is a little-endian `u32`
+length followed by that many bytes: the SEM-10 encoding of one message of that stream
+kind. A receiver resets a stream whose kind byte is unknown, whose length exceeds its
+`host.compute.transport.frame_bytes`, or whose frame fails to decode. Any other ALPN is
+refused. There is no version negotiation inside a link.
+
+### Bursts and the two clocks
+
+A **Compute packet** is a packet of a Compute link that carries stream data, including a
+retransmission. A **Compute burst** is the Compute packets a host commits to UDP in one
+release, all to one peer. Other packets of a Compute link (acknowledgements, credit and
+close) are committed like control packets.
+
+Each enrolled host declares two rates in its enrollment record: `compute_egress_bps`
+and `compute_ingress_bps`. They are Compute's shares of the host's uplink and downlink.
+Write `E_s` for the sender's egress rate, `I_d` for the receiver's ingress rate, and
+`share_d = I_d / (roster_slots - 1)` for the part of `I_d` that one incoming link may
+use.
+
+- **Burst cap.** The largest burst on the link from `s` to `d` is
+
+  ```text
+  burst_bytes(s, d) = floor(control_slack_ns * min(E_s, share_d) / 16_000_000_000)
+  ```
+
+  Half of the control slack pays for one burst at the sender's egress and half for one
+  burst per incoming link at the receiver's ingress. A link whose `burst_bytes` is below
+  one full-size packet of that link stays closed and reports the rate refusal. The cap is
+  never rounded up to a packet.
+- **Egress clock.** Each host keeps one `busy_until` for its uplink. Committing any
+  packet of `len` bytes, control or Compute, sets
+  `busy_until = max(busy_until, now) + 8 * len / E_s`. A Compute burst commits only when
+  `now >= busy_until`. Control packets never wait on the clock.
+- **Link clock.** After committing a burst of `len` bytes to peer `d` at time `c`, the
+  host commits its next burst to `d` no earlier than
+  `c + 8 * len * (1 / E_s + 1 / share_d)`.
+- **Control first.** In every send round the host commits each ready control packet
+  before any Compute burst. In every receive round it handles each Fleet link packet
+  before any Compute link packet. Between two services of control work it passes at most
+  one burst of received stream bytes per Compute link to Compute reducers.
+
+These rules give the queue bound. The sender's uplink holds at most one unserved Compute
+burst at any instant, because a burst enters only an empty uplink. The receiver's
+downlink receives from each link at most `burst_bytes(s, d)` plus `share_d` times the
+elapsed time, so the Compute backlog it can build is one burst per incoming link. A
+control packet therefore waits behind at most `8 * burst_bytes / E_s` at its sender and
+`8 * sum_s burst_bytes(s, d) / I_d` at its receiver. Each term is at most half of the
+control slack.
+
+The bound holds while each declared rate, plus the control load on that link, is no more
+than the rate the link really serves; while the path between two hosts serves each
+direction at least as fast as the slower declared end; and while the socket receive
+buffer holds the downlink backlog plus what arrives during one local service delay
+(`sigma`, COMP-3). The congestion controller of a Compute link still applies and can only
+slow it further.
+
+### Backpressure
+
+Nothing in the transport blocks or queues beyond a budget.
+
+- **Send budget.** A frame is admitted whole or refused with `Transport(Limit)`, leaving
+  nothing queued. The link reports when room returns.
+- **Stream limit.** The receiver's bidirectional stream grant bounds concurrent exchanges
+  on a link (`host.compute.transport.streams`). Opening beyond the grant is refused in
+  the same way.
+- **Receive credit.** Stream credit advances only as Compute reducers consume frames. A
+  slow receiver therefore fills the sender's budget and causes refusals at the sender,
+  not growth at the receiver.
+- **Worker.** An `Offer` that is refused Withdraws its credit at once. The worker counts
+  as overloaded for that shard, and so does not Mint for it (COMP-3), until the link
+  reports room.
+- **Desk.** A grant that is refused is not popped: the offer stays at the desk. A refused
+  `Abandon` is covered by the worker's `offer_hold_time`.
+- **Dispatcher.** A refused exchange send is a failed send known to have had no effect.
+  It debits one worker exchange (COMP-4) and counts as a capacity miss, so an invocation
+  whose every send failed this way ends as `Refused(Capacity)`.
+
 ## COMP-9: Verification
 
 The [Fleet placement simulator](../../core/programs/fleet/placement_sim.hirsel) exercises
@@ -517,12 +634,13 @@ lists the safety obligations and placement oracles.
 | `worker_exchange_limit` | 3 exchanges per invocation | COMP-4 |
 | `placement_timeout` | Placement profile input | COMP-4 |
 | `worker_exchange_timeout` | Placement profile input | COMP-4 |
+| `control_slack` (`host.compute.transport.control_slack_ms`) | 50 ms | COMP-10 |
+| `compute_egress_bps`, `compute_ingress_bps` | Enrollment record input with no default; without both, the host opens no Compute link | COMP-10 |
+| `host.compute.transport.send_bytes` | 1 MiB per link | COMP-10 |
+| `host.compute.transport.streams` | 256 concurrent exchanges per link | COMP-10 |
+| `host.compute.transport.frame_bytes` | 64 KiB | COMP-10 |
+| `host.compute.transport.stream_window`, `host.compute.transport.link_window` | 256 KiB per stream, 1 MiB per link | COMP-10 |
 
-## Deferred designs (not built)
-
-The live Compute transport over enrolled hosts needs separate control and data
-admission. Its shared queues must let a control packet wait behind at most one
-Compute packet in transmission per queue. Control deadline slack covers service
-time for those packets at the corresponding link rates. See the
-[Compute verification obligations](../../core/programs/fleet/COMPUTE-VERIFICATION.md)
-for `ControlLiveness`.
+The Compute link binds the remaining QUIC profile values (idle time, gap limit, congestion
+controller) under `host.compute.transport` with the names and defaults of the Fleet
+transport profile. The burst cap, the two clocks and the wire format are not settings.
