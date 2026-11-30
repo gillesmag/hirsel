@@ -35,15 +35,25 @@ fn generation_law_key(identity: View[Bytes]) -> Bytes {
 // One call on its own stream, answered through the head's publisher.
 fn generation_law_call(to: Sender[HeadInput], birth: u64, stream: u64, take key: Bytes,
     value: u64) -> Outcome waits {
+    generation_law_outcome(generation_law_send(to, birth, stream, take key, value))
+}
+
+fn generation_law_outcome(take reply_from: Receiver[WireEvent]) -> Outcome waits {
+    let KeyedDone(outcome: take outcome, ..) = option.unwrap(head_outcome(result.unwrap(
+        channel.receive(reply_from))))
+    take outcome
+}
+
+// Sends one call and returns where its outcome arrives.
+fn generation_law_send(to: Sender[HeadInput], birth: u64, stream: u64, take key: Bytes,
+    value: u64) -> Receiver[WireEvent] waits {
     let (reply_to, reply_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let mut argument: Bytes = list.new()
     std.codec.put_u64(value, mut argument)
     let author = store.Caller(issuer: 1u8, subject: list.new())
     result.unwrap(channel.send(to, RunRequest(head_request(take author, store.StreamId(t: birth,
         n: stream), 0u64, take key, take argument, take reply_to))))
-    let KeyedDone(outcome: take outcome, ..) = option.unwrap(head_outcome(result.unwrap(
-        channel.receive(reply_from))))
-    take outcome
+    take reply_from
 }
 
 fn generation_law_returned(outcome: Outcome) -> Option[u64] {
@@ -280,7 +290,13 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         }
         return Ok(())
     }
+    // This write of the replaced generation arrives after the durable activation
+    // and before the publication.
+    let crossing = generation_law_send(head_to, birth, 7u64, clone(old_key), 17u64)
     result.unwrap(channel.send(publish_to, ()))
+    if !none(generation_law_returned(generation_law_outcome(take crossing))) {
+        fail("the replaced generation ran a write that arrived during the cut")
+    }
     if generation_law_returned(generation_law_call(head_to, birth, 5u64, clone(new_key), 15u64)) !=
         Some(2u64) {
         fail("the head did not dispatch to the activated generation")
