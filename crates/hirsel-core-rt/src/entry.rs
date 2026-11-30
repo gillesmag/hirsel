@@ -198,9 +198,11 @@ impl OsProcess {
     ) -> Result<Box<Self>, StartupError> {
         // SAFETY: copy launcher input before acquiring any program grant.
         unsafe {
-            startup::prepare_host()?;
             let argv = (0..input.args_len).map(|index| bytes(*input.args.add(index)));
-            // `input.args` starts after the program name, process argv's 0.
+            if let Some(ops) = input.exec_ops.as_ref() {
+                ops.enter_supervisor(argv.clone());
+            }
+            startup::prepare_host()?;
             for (index, value) in argv.clone().enumerate() {
                 std::str::from_utf8(value).map_err(|_| StartupError::NonUtf8Arg(index + 1))?;
             }

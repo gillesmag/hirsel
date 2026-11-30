@@ -68,20 +68,35 @@ impl Helper {
     /// end later records the `ExecSupervisor` run stop on `generation`.
     pub(crate) fn start(
         image: &CStr,
-        timeout: Duration,
-        generation: Arc<Execution>,
+        embedded: Option<(Duration, Arc<Execution>)>,
     ) -> Result<Arc<Self>, String> {
         let path = image.to_string_lossy();
         let fail = |error: io::Error| format!("ExecHelper({path}: {error})");
         let (ours, theirs) = wire::pair().map_err(fail)?;
-        let started = spawn::start(image, &theirs).map_err(|error| match error.raw_os_error() {
-            Some(libc::ENOENT | libc::ENOTDIR) => format!("ExecHelper(missing: {path})"),
-            Some(libc::EACCES | libc::EPERM) => format!("ExecHelper(denied: {path})"),
-            _ => fail(error),
-        })?;
+        let (timeout, generation) = embedded.unzip();
+        #[cfg(target_os = "macos")]
+        let arg = generation
+            .is_none()
+            .then_some(crate::host::exec_custody::ARG);
+        #[cfg(target_os = "linux")]
+        let arg = None;
+        let started =
+            spawn::start(image, &theirs, arg).map_err(|error| match error.raw_os_error() {
+                Some(libc::ENOENT | libc::ENOTDIR) => format!("ExecHelper(missing: {path})"),
+                Some(libc::EACCES | libc::EPERM) => format!("ExecHelper(denied: {path})"),
+                _ => fail(error),
+            })?;
         drop(theirs);
         let mut inbox = Inbox::new(ours.as_raw_fd());
-        let verdict = receive_timeout(&ours, Some(timeout))
+        #[cfg(target_os = "macos")]
+        if generation.is_none()
+            && let Err(error) = crate::host::exec_custody::same_image(started.pid)
+        {
+            started.kill();
+            started.reap();
+            return Err(fail(error));
+        }
+        let verdict = receive_timeout(&ours, timeout)
             .map_err(fail)
             .and_then(|()| verdict(&mut inbox))
             .and_then(|()| receive_timeout(&ours, None).map_err(fail));
@@ -103,7 +118,7 @@ impl Helper {
             let closing = closing.clone();
             thread::Builder::new()
                 .name("hirsel-exec-helper".into())
-                .spawn(move || read(&shared, inbox, &closing, &generation))
+                .spawn(move || read(&shared, inbox, &closing, generation.as_deref()))
                 .map_err(fail)?
         };
         Ok(Arc::new(Self {
@@ -249,7 +264,7 @@ fn receive_timeout(socket: &OwnedFd, timeout: Option<Duration>) -> io::Result<()
     Ok(())
 }
 
-fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: &Execution) {
+fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: Option<&Execution>) {
     while let Ok(Some(frame)) = inbox.next() {
         if route(shared, &mut inbox, frame).is_err() {
             break;
@@ -270,8 +285,13 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: &Ex
     }
     if !closing.load(Ordering::SeqCst) {
         // This reader runs no part of the generation, so it wakes its workers.
-        generation.record_stop(Stop::from_static(b"ExecSupervisor"));
-        generation.generation.end.notify();
+        let stop = Stop::from_static(b"ExecSupervisor");
+        if let Some(generation) = generation {
+            generation.record_stop(stop);
+            generation.generation.end.notify();
+        } else {
+            hirsel_rt_kernel::run_stop::record(stop);
+        }
     }
 }
 

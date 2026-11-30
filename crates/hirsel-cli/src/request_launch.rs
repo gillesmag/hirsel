@@ -6,6 +6,18 @@ use std::os::{
     unix::{fs::MetadataExt, process::ExitStatusExt},
 };
 
+#[path = "run_signals.rs"]
+mod signals;
+#[cfg(test)]
+#[path = "run_signals_law.rs"]
+mod signals_law;
+
+fn guest_exit(status: std::process::ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap())
+}
+
 /// What a request leaves for its caller: an exit status, the program it
 /// built for `run` or `replay`, which the caller runs and whose status is the
 /// request's, or a `test` request's session, whose launches the caller runs.
@@ -30,7 +42,7 @@ pub struct Launch {
 }
 impl Launch {
     /// Run the program and return the request's exit status: the program's,
-    /// or 102 when a signal ended it.
+    /// or 128 plus the signal number when a signal ended it.
     pub fn execute(
         argv: &[std::ffi::OsString],
         env: &[(std::ffi::OsString, std::ffi::OsString)],
@@ -55,7 +67,7 @@ impl Launch {
             .envs(env.iter().map(|(name, value)| (name, value)));
         hirsel_core_driver::native_entry::launch_config::resolver(image)?.direct(&mut command)?;
         let status = match mode {
-            crate::tape_cli::outputs::Mode::Run => command.status(),
+            crate::tape_cli::outputs::Mode::Run => signals::status(&mut command),
             crate::tape_cli::outputs::Mode::Replay(dir) => {
                 crate::tape_cli::outputs::execute(&mut command, dir.as_deref())
             }
@@ -68,7 +80,7 @@ impl Launch {
             );
         }
         Ok(match mode {
-            crate::tape_cli::outputs::Mode::Run => i32::from(!status.success()),
+            crate::tape_cli::outputs::Mode::Run => guest_exit(status),
             crate::tape_cli::outputs::Mode::Replay(_) => status.code().unwrap_or(1),
         })
     }
@@ -260,7 +272,11 @@ pub(super) fn finish(
             Ok(Some(status)) => {
                 env.result["guest"] = json!({"exit":status.code(),"signal":status.signal()});
                 env.outcome = json!({"kind":if status.success() {"Exited"} else {"GuestFailed"},"effect":"committed"});
-                env.exit = i32::from(!status.success());
+                env.exit = if profile.is_none() {
+                    guest_exit(status)
+                } else {
+                    i32::from(!status.success())
+                };
             }
             Ok(None) => env.fail(Failure::negative(
                 "BuildRefused",
@@ -504,7 +520,7 @@ fn structured_run(
             program.env("HIRSEL_RECORD", path);
         }
         hirsel_core_driver::native_entry::launch_config::resolver(&path)?.direct(&mut program)?;
-        Ok(program.status()?)
+        Ok(signals::status(&mut program)?)
     };
     launch().map(Some)
 }

@@ -446,3 +446,13 @@ unsafe fn failed(report: RawFd, errno: i32) -> ! {
         libc::_exit(127);
     }
 }
+
+pub(crate) fn guard_run_entry(command: &mut std::process::Command) {
+    command.env_remove("HIRSEL_HOST_PID");
+    hirsel_host_tools::die_with_parent(command, libc::SIGKILL);
+}
+
+pub(crate) fn errno_ptr() -> *mut libc::c_int {
+    // SAFETY: libc returns this thread's errno cell.
+    unsafe { libc::__errno_location() }
+}

@@ -317,9 +317,9 @@ class StoreNoSync(unittest.TestCase):
                     client.set_result(None)
                 server.shutdown()
                 serve.join()
-        # `hirsel run` reports the guest status on stderr and exits 1.
+        # `hirsel run` reports and returns the guest status.
         self.assertEqual((recorded.returncode, recorded.stdout, recorded.stderr),
-                         (1, "*", "*hirsel: main returned an error, exit status 42\n"))
+                         (42, "*", "*hirsel: main returned an error, exit status 42\n"))
         self.assertEqual(len(received), 1)
         sealed = tape.read_bytes()
         # Offline replay opens the tape through the host's confined OS Dir provider.

@@ -12,7 +12,7 @@ pub(super) const SOCKET_FD: RawFd = 3;
 /// or reaping it can never reach a host child that reused its pid.
 pub(super) struct Started {
     #[cfg(target_vendor = "apple")]
-    pid: libc::pid_t,
+    pub(super) pid: libc::pid_t,
     #[cfg(target_os = "linux")]
     pidfd: Option<OwnedFd>,
 }
@@ -44,11 +44,11 @@ impl Drop for Attributes {
 }
 
 /// Start `image` with `socket` as its descriptor 3, `/dev/null` on 0..=2, an
-/// argument vector of the image path alone, an empty environment, every
+/// private mode argument when requested, an empty environment, every
 /// signal at its default, an empty mask, and its own process group. Darwin
 /// closes every other descriptor at spawn; on Linux the helper closes them
 /// first thing in its `main`.
-pub(super) fn start(image: &CStr, socket: &OwnedFd) -> io::Result<Started> {
+pub(super) fn start(image: &CStr, socket: &OwnedFd, arg: Option<&CStr>) -> io::Result<Started> {
     // dup2 onto the same number keeps close-on-exec; move it clear of 0..=3.
     // SAFETY: a live descriptor; the result is owned below.
     let high = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
@@ -58,7 +58,11 @@ pub(super) fn start(image: &CStr, socket: &OwnedFd) -> io::Result<Started> {
     // SAFETY: fcntl returned a fresh descriptor.
     let high = unsafe { OwnedFd::from_raw_fd(high) };
     let null = c"/dev/null";
-    let argv = [image.as_ptr().cast_mut(), std::ptr::null_mut()];
+    let argv = [
+        image.as_ptr().cast_mut(),
+        arg.map_or(std::ptr::null_mut(), |arg| arg.as_ptr().cast_mut()),
+        std::ptr::null_mut(),
+    ];
     let envp = [std::ptr::null_mut()];
     // SAFETY: zeroed opaque objects are initialized before use.
     let mut actions = Actions(unsafe { mem::zeroed() });

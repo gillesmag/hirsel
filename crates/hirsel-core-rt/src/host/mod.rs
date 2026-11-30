@@ -48,6 +48,8 @@ use linux as provider;
 pub(crate) use provider::HOST_TARGET;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use provider::exec;
+#[cfg(target_os = "macos")]
+pub(crate) use provider::exec_custody;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

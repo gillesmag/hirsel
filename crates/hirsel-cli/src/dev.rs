@@ -717,8 +717,11 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
     }
     // SAFETY: the handler only writes an atomic flag.
     unsafe {
-        libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
+        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT] {
+            if libc::signal(signal, stop as *const () as libc::sighandler_t) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error().into());
+            }
+        }
     }
     workspace::run(invocation)
 }

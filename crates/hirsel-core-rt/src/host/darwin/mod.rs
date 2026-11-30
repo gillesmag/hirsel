@@ -1,6 +1,8 @@
 //! Shared Darwin host mechanisms and macOS-only adapters.
 #[cfg(target_os = "macos")]
 pub mod exec;
+#[cfg(target_os = "macos")]
+pub(crate) mod exec_custody;
 pub(crate) mod file;
 pub(crate) mod path;
 #[cfg(feature = "prof")]

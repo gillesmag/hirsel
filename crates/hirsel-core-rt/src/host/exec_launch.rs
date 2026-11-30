@@ -1,9 +1,11 @@
 use super::Grant;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::probe;
 use crate::entry::{OsConfig, StartupError};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::host::{exec::Supervisor, exec_helper::Custody};
+#[cfg(target_os = "linux")]
+use crate::host::exec::Supervisor;
+#[cfg(target_os = "linux")]
+use crate::host::exec_helper::Custody;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use hirsel_core_ids::launch::{FIRST_INHERITED_FD, INHERITED_SLOT};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -15,7 +17,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::path::Path;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
 
 #[repr(C)]
@@ -26,11 +28,26 @@ pub struct Binding {
 }
 
 pub struct Operations {
+    #[cfg(target_os = "macos")]
+    pub(crate) supervisor: fn() -> !,
     pub(crate) load: unsafe fn(&OsConfig, &[&[u8]], bool, bool) -> Result<Launch, StartupError>,
 }
 
+impl Operations {
+    pub(crate) fn enter_supervisor<'a>(&self, _args: impl Iterator<Item = &'a [u8]>) {
+        #[cfg(target_os = "macos")]
+        if _args.eq([crate::host::exec_custody::ARG.to_bytes()]) {
+            (self.supervisor)();
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
-pub static hirsel_core_os_exec_ops: Operations = Operations { load };
+pub static hirsel_core_os_exec_ops: Operations = Operations {
+    load,
+    #[cfg(target_os = "macos")]
+    supervisor: crate::host::exec_custody::enter,
+};
 
 pub(crate) struct Launch {
     grants: Installed<Vec<Grant>>,
@@ -109,15 +126,18 @@ unsafe fn load(
         });
     }
 
-    let prepare_host = if unix { probe_with_unix } else { probe };
-    let supervisor = Arc::new(
-        Supervisor::start(prepare_host).map_err(|error| StartupError::Exec(error.to_string()))?,
-    );
+    #[cfg(target_os = "linux")]
+    let custody = Custody::Local(Arc::new(
+        Supervisor::start(if unix { probe_with_unix } else { probe })
+            .map_err(|error| StartupError::Exec(error.to_string()))?,
+    ));
+    #[cfg(target_os = "macos")]
+    let custody = crate::host::exec_custody::standalone(unix).map_err(StartupError::Exec)?;
     let mut grants = Vec::with_capacity(requests.len());
     let mut lines = Vec::new();
     for policy in requests {
-        let (grant, approval) = Grant::prepare(policy, Custody::Local(supervisor.clone()))
-            .map_err(StartupError::Exec)?;
+        let (grant, approval) =
+            Grant::prepare(policy, custody.clone()).map_err(StartupError::Exec)?;
         grants.push(grant);
         lines.extend(approval);
     }
@@ -152,7 +172,7 @@ fn read_beneath(dir: &OwnedFd, file: &str) -> std::io::Result<String> {
     Ok(source)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn probe_with_unix() -> std::io::Result<()> {
     probe()?;
     hirsel_core_net::unix::probe()

@@ -345,6 +345,16 @@ fn start_thread(probe: fn() -> io::Result<()>) -> io::Result<()> {
         if rc != 0 {
             return Err(io::Error::from_raw_os_error(rc));
         }
+    }
+    keep_child_status()?;
+    probe()
+}
+
+/// Keep an exited child waitable until its owner reaps it. A standalone
+/// run needs this for its helper, and the helper needs it for each image.
+pub(super) fn keep_child_status() -> io::Result<()> {
+    // SAFETY: sigaction reads and installs an initialized disposition.
+    unsafe {
         let mut action: libc::sigaction = mem::zeroed();
         check(libc::sigaction(
             libc::SIGCHLD,
@@ -363,7 +373,7 @@ fn start_thread(probe: fn() -> io::Result<()>) -> io::Result<()> {
             ))?;
         }
     }
-    probe()
+    Ok(())
 }
 
 impl Shared {

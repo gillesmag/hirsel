@@ -1246,8 +1246,11 @@ Rules:
     without blocking, so no writer holds it; and it overlaps no source, SDK or compiler
     directory. Removal never deletes a held `LOCK` inode, which would let a second opener lock a
     new inode beside a live writer. A `--store` directory is never removed.
-12. **Stop.** SIGINT, SIGTERM or `--stop` stops the place by rule 6's signal sequence, reaps it,
-    removes `dev.sock` and exits 0.
+12. **Stop.** Each Place and each compiler worker leads a separate process group.
+    Both watch the supervisor for process death. SIGINT, SIGQUIT, SIGHUP,
+    SIGTERM or a stop request to the dev supervisor ends the session. Each worker uses
+    rule 6's signal sequence to stop and reap its Place, then removes `dev.sock`.
+    The supervisor joins every worker before exiting 0.
 
 **Inputs fixed for a session.** The trees named by `--libraries`, `--runtime`, `--source-core`
 and `--source-std`, and the build options, are not watched. Changing them needs a dev restart.

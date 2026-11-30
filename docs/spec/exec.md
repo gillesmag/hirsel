@@ -314,6 +314,9 @@ The child receives exactly:
 - **cwd** the directory that resolution found.
 - **descriptors** 0, 1 and 2: `/dev/null` for `Discard`, or a new pipe for `Piped`. No
   other descriptor survives exec.
+- **process group** a new group led by the child. A terminal interrupt or quit sent to
+  the caller's foreground group leaves this child running. The caller signals its direct
+  child through its `Proc` (EXEC-5).
 - **signals** every catchable signal at its default disposition, whatever the run had
   ignored, and an empty signal mask.
 - **privileges** no-new-privileges, so exec gains no set-user-ID or file capability, and a
@@ -330,7 +333,9 @@ descriptor state of its own:
    occupant.
 2. It enters the resolved cwd by its descriptor.
 3. It closes every descriptor except 0, 1, 2 and a close-on-exec error channel.
-4. It resets its signal dispositions and mask, and sets no-new-privileges. It arms the
+4. It leaves the caller's process group before unblocking signals, discards any terminal
+   interrupt, quit or suspend signal pending from that group, and restores the default dispositions and
+   an empty mask. It sets no-new-privileges. It arms the
    parent-death signal, then checks that its parent is still the run, and exits without
    executing the image if the run has already died.
 5. It executes the verified image directly at its real path.
@@ -500,7 +505,7 @@ descendant is attributed to a particular `Proc`.
 cleanup ([FAIL-15](failure.md#fail-15-run-stops)), kills and reaps every registered `Exec`
 child and makes the orphan pass above. Helpers are ended by the runtime that owns them.
 
-**When the host kills the run**, no cleanup runs, and a direct child's death is best effort.
+**When the host kills a Linux run**, no cleanup runs, and a direct child's death is best effort.
 Setup arms a parent-death signal of SIGKILL and then checks that the run is still its parent
 (EXEC-3), so a child whose run died before the signal was armed exits without executing the
 image. The supervisor creates every child from a thread that does not exit while the run
@@ -510,6 +515,14 @@ changed its effective or filesystem user or group ID, which the kernel answers b
 the setting. EXEC-7 does not forbid either. Deeper descendants may keep running. Processes
 that an outside service starts on a child's request (a user service manager, a scheduler, a
 remote shell) are not descendants at all.
+
+On macOS the standalone run starts a second instance of its executable in a private
+process group to supervise Exec children. The runtime verifies its mapped executable
+before spawn. The two processes check their kernel code-signing hashes, and the helper
+checks the socket peer against its parent before accepting requests. The helper owns
+each child's PID through reap and observes the run's lifetime on the EMB-3 socket. When
+the caller crashes, EOF makes the helper kill and reap its children. The kernel closes
+the socket even when the caller receives SIGKILL.
 
 The supervisor uses direct-child death and reaping. Programs that start other
 processes retain responsibility for their teardown.

@@ -77,6 +77,7 @@ fn spawn_child(
     ] {
         command.env_remove(name);
     }
+    command.env("HIRSEL_HOST_PID", std::process::id().to_string());
     let null = File::open("/dev/null")?;
     let mut slots = vec![
         (above_launch_slots(null.as_raw_fd())?, 0),
@@ -99,7 +100,6 @@ fn spawn_child(
         command
             .env("LISTEN_FDS", "1")
             .env("HIRSEL_CONTROL_FD", "4")
-            .env("HIRSEL_HOST_PID", std::process::id().to_string())
             .env("HIRSEL_SCRATCH", scratch);
         front = Some(spawn::front_session_pair(&mut slots)?);
         Some(Conn::new(&Readiness::new()?, ours)?)

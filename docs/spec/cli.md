@@ -262,8 +262,14 @@ never run.
 
 ### Structured execution
 
-`hirsel run` exits 0 when the guest succeeds and 1 for a nonzero guest exit or
-a signal. The plain command reports the nonzero guest outcome on stderr.
+The entry runs in the same process group as `hirsel run`. A foreground SIGINT or
+SIGQUIT reaches the entry directly. The CLI waits for the entry to finish handling it.
+A SIGHUP or SIGTERM directed at the CLI is forwarded to the entry. If the CLI dies,
+Linux kills the entry through its parent-death signal. On macOS the native entry watches
+the CLI's exit before acquiring its grants.
+
+The CLI reaps the entry and returns its exit code, or 128 plus the signal number if a
+signal killed it. The plain command also reports a nonzero outcome on stderr.
 
 With `hirsel run --json`, redirect guest stdout to file descriptor 3 and guest
 stderr to file descriptor 4. Standard output carries one JSON document with

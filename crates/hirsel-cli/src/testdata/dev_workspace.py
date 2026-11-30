@@ -129,7 +129,12 @@ def exercise(cli, root):
         if sys.platform == "linux":
             for thread in Path(f"/proc/{child.pid}/task").iterdir():
                 pids.update(map(int, (thread / "children").read_text().split()))
-        child.terminate()
+        # Linux also enumerates the compiler workers. Every live direct
+        # child leads its own group before the supervisor starts shutdown.
+        assert len(ready()) == len(names)
+        for pid in pids:
+            assert os.getpgid(pid) == pid and os.getpgid(pid) != os.getpgid(child.pid)
+        child.send_signal(signal.SIGTERM)
         assert child.wait(timeout=30) == 0
         for pid in pids:
             try:

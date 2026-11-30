@@ -46,6 +46,7 @@ _close
 _closedir
 _confstr
 _connect
+_csops
 _dirfd
 _dispatch_release
 _dispatch_semaphore_create

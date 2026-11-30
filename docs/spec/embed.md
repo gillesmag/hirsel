@@ -148,7 +148,7 @@ The runtime runs within the host process and observes these boundaries:
 - Its Rust code is built with `panic = "abort"`, so no unwind ever crosses the C boundary.
 
 **Exec in an embedded launch.** On Linux and macOS an embedded launch may hold `Exec` grants
-([exec](exec.md)); on iOS EMB-7 refuses them. A standalone run supervises its children in its
+([exec](exec.md)); on iOS EMB-7 refuses them. A standalone Linux run supervises its children in its
 own process (EXEC-6, EXEC-7), and to do so it changes that process's state: it becomes a child
 subreaper, makes itself non-dumpable, resets an ignored `SIGCHLD`, and kills and reaps
 unregistered children its scans find. None of that is admissible in a process the program

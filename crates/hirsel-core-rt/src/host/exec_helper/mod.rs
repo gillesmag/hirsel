@@ -1,8 +1,6 @@
-//! Exec custody. A standalone run supervises its children in its own process.
-//! An embedded run never changes its host's process state, so it supervises
-//! them in a helper process, the shipped `hirsel-exec-helper` executable
-//! (EMB-3 "Exec in an embedded launch"): the same Supervisor, reached over a
-//! socket.
+//! Linux standalone runs supervise their children on a dedicated thread.
+//! Embedded runs and macOS standalone runs use the same Supervisor over
+//! a private socket. Its owning process kills and reaps children on EOF.
 mod client;
 mod serve;
 mod spawn;
@@ -20,7 +18,7 @@ use std::sync::Arc;
 pub(crate) enum Custody {
     /// The run's own Supervisor (standalone).
     Local(Arc<Supervisor>),
-    /// The embedder's helper process.
+    /// A helper process watching its caller's socket.
     Helper(Arc<Helper>),
 }
 
@@ -134,8 +132,10 @@ pub(crate) fn embed_grants(
         .collect::<Result<Vec<_>, _>>()?;
     let helper = Helper::start(
         &image,
-        std::time::Duration::from_millis(start_timeout_ms.into()),
-        generation.clone(),
+        Some((
+            std::time::Duration::from_millis(start_timeout_ms.into()),
+            generation.clone(),
+        )),
     )?;
     policies
         .into_iter()

@@ -2,6 +2,7 @@ use super::{DevTiming, Error, stopped};
 use crate::request::{Outcome, report_request_error};
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
+use std::os::unix::process::CommandExt;
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Write},
@@ -36,10 +37,10 @@ impl Compiler {
         parent.set_read_timeout(Some(timing.poll))?;
         let mut command = Command::new(std::env::current_exe()?);
         command
+            .process_group(0)
             .arg(WORKER)
             .stdin(Stdio::from(OwnedFd::from(worker)))
             .stdout(Stdio::from(io::stderr().as_fd().try_clone_to_owned()?));
-        hirsel_host_tools::die_with_parent(&mut command, libc::SIGTERM);
         Ok(Self {
             timing,
             child: command.spawn()?,
@@ -116,6 +117,8 @@ pub(crate) fn run_worker() -> i32 {
 fn work() -> Result<(), Error> {
     use hirsel_core_driver::meter::trace;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let parent = hirsel_host_tools::peer_pid(&socket).ok_or("missing dev supervisor peer")?;
+    hirsel_rt_kernel::host::sys::exit_with_parent(parent)?;
     let null = File::open("/dev/null")?;
     // SAFETY: the worker has no other threads. Its protocol uses the private
     // close-on-exec duplicate, and tools read ordinary stdin.

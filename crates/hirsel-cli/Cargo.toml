@@ -28,6 +28,7 @@ hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-sdk = { path = "../hirsel-sdk" }
 hirsel-data = { path = "../hirsel-data" }
@@ -71,7 +72,6 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-mod = { path = "../hirsel-mod" }
-hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }

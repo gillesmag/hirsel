@@ -79,6 +79,19 @@ fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
 }
 
 #[test]
+fn nested_exec_dies_with_its_caller() {
+    let law = PackageLaw::new();
+    let hirsel = installed(&law);
+    law.write("nested.py", include_str!("../../testdata/nested_exec.py"));
+    checked(
+        Command::new("python3")
+            .arg(law.path("nested.py"))
+            .arg(hirsel)
+            .current_dir(law.dir.path()),
+    );
+}
+
+#[test]
 fn workspace_serves_edits_and_restarts() {
     let law = PackageLaw::new();
     let hirsel = installed(&law);
