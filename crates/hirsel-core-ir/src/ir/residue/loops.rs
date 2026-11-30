@@ -6,133 +6,8 @@ use hirsel_core_layout::Scalar;
 const WORD: Ty = Ty::Scalar(Scalar::U64);
 const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 
-struct Counted {
-    header: usize,
-    latch: usize,
-    back: EdgeId,
-    early: Option<(ValueId, bool, EdgeId)>,
-    index: ValueId,
-    slot: Option<AddressId>,
-    limit: ValueId,
-    next: ValueId,
-    steps: u64,
-}
-
-impl Counted {
-    fn recognize(
-        b: &Body,
-        header: usize,
-        constants: &[Option<u64>],
-        locals: &[Option<SlotId>],
-    ) -> Option<Self> {
-        let (test, reads) = b.blocks[header].insts.get(&b.insts)?.split_last()?;
-        let Inst::Compare {
-            result,
-            op: CompareOp::Lt,
-            left: index,
-            right: limit,
-        } = test
-        else {
-            return None;
-        };
-        let params = b.blocks[header].params.get(&b.pools.values)?;
-        let slot = match reads {
-            [] if params.contains(index) => None,
-            [
-                Inst::Read {
-                    result,
-                    address,
-                    mode: ReadMode::Bits,
-                },
-            ] if result == index && locals[address.index()].is_some() => Some(*address),
-            _ => return None,
-        };
-        if b.values[index.index()] != WORD || params.contains(limit) || limit == index {
-            return None;
-        }
-        let Terminator::Branch { condition, yes, no } = b.terminators[header] else {
-            return None;
-        };
-        let yes = &b.edges[yes.index()];
-        let latch = yes.target.index();
-        if condition != *result
-            || yes.args.len != 0
-            || b.blocks[latch].params.len != 0
-            || [latch, header].contains(&b.edges[no.index()].target.index())
-        {
-            return None;
-        }
-        let (back_id, early) = match b.terminators[latch] {
-            Terminator::Jump(e) => (e, None),
-            Terminator::Branch { condition, yes, no } => {
-                let on_yes = b.edges[yes.index()].target.index() == header;
-                let (back, exit) = if on_yes { (yes, no) } else { (no, yes) };
-                if [header, latch].contains(&b.edges[exit.index()].target.index()) {
-                    return None;
-                }
-                (back, Some((condition, !on_yes, exit)))
-            }
-            _ => return None,
-        };
-        let back = &b.edges[back_id.index()];
-        if back.target.index() != header {
-            return None;
-        }
-        let body = b.blocks[latch].insts.get(&b.insts)?;
-        let next = if let Some(slot) = slot {
-            let mut stores = body.iter().filter_map(|row| match *row {
-                Inst::Store { address, value }
-                    if locals[address.index()] == locals[slot.index()] =>
-                {
-                    Some(value)
-                }
-                _ => None,
-            });
-            let next = stores.next()?;
-            if stores.next().is_some() {
-                return None;
-            }
-            next
-        } else {
-            back.args.get(&b.pools.values)?[params.iter().position(|p| p == index)?]
-        };
-        if !body.iter().any(|i| match *i {
-            Inst::Binary {
-                result,
-                op: BinaryOp::Add,
-                left,
-                right,
-                ..
-            }
-            | Inst::IntArith {
-                result,
-                op: ArithOp::Add,
-                mode: ArithMode::Wrapping,
-                flag: None,
-                left,
-                right,
-            } => result == next && left == *index && constants[right.index()] == Some(1),
-            _ => false,
-        }) {
-            return None;
-        }
-        let steps = body
-            .iter()
-            .filter(|i| matches!(i, Inst::Step { .. }))
-            .count() as u64;
-        (steps != 0).then_some(Self {
-            header,
-            latch,
-            back: back_id,
-            early,
-            index: *index,
-            slot,
-            limit: *limit,
-            next,
-            steps,
-        })
-    }
-}
+mod counted;
+use counted::Counted;
 
 #[derive(PartialEq, Eq)]
 struct EdgeTo {
@@ -356,16 +231,20 @@ impl Version {
         let mut remap = BTreeMap::new();
         let mut cap: Option<u64> = None;
         let bounds = std::cell::OnceCell::new();
-        let r = b.blocks[q.latch].insts;
-        let updated_addresses: BTreeSet<_> = r
-            .get(&b.insts)?
-            .iter()
+        let rows = || {
+            q.path.iter().flat_map(|&i| {
+                let r = b.blocks[i].insts;
+                r.start..r.start + r.len
+            })
+        };
+        let updated_addresses: BTreeSet<_> = rows()
+            .map(|i| &b.insts[i as usize])
             .filter_map(|i| match i {
                 Inst::Address { address, .. } => Some(*address),
                 _ => None,
             })
             .collect();
-        for at in r.start..r.start + r.len {
+        for at in rows() {
             let row = &b.insts[at as usize];
             let addr = |a: AddressId| {
                 if updated_addresses.contains(&a) {
@@ -376,7 +255,7 @@ impl Version {
             };
             let inst = match *row {
                 Inst::Step { .. } => continue,
-                Inst::LoopIteration => Inst::LoopIteration,
+                Inst::LoopIteration | Inst::BuiltinUse { .. } => row.clone(),
                 Inst::Const { result, bits } => Inst::Const {
                     result: fresh.define(b, result),
                     bits,
@@ -633,7 +512,7 @@ impl Version {
                 params: vec![],
                 rows: latch,
                 end: latch_end,
-                anchor: b.blocks[q.latch].anchor,
+                anchor: b.blocks[*q.path.last()?].anchor,
             },
         ];
         blocks.extend(refund_block);
@@ -654,7 +533,7 @@ fn confined(b: &Body, q: &Counted) -> bool {
     // matching live-out on the fast exit. The checked header publishes only
     // its block parameters. Locals stored through addresses remain shared.
     let mut defs = BTreeSet::new();
-    for block in std::iter::once(q.latch).chain(q.early.map(|_| q.header)) {
+    for block in q.path.iter().copied().chain(q.early.map(|_| q.header)) {
         defs.extend(
             b.blocks[block]
                 .params
@@ -675,7 +554,7 @@ fn confined(b: &Body, q: &Counted) -> bool {
         }
     }
     for (n, block) in b.blocks.iter().enumerate() {
-        if n == q.latch || (q.early.is_some() && n == q.header) {
+        if q.path.contains(&n) || (q.early.is_some() && n == q.header) {
             continue;
         }
         for inst in block.insts.get(&b.insts).unwrap() {
@@ -880,7 +759,10 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
         let slow = &b.edges[no.index()];
         let q =
             Counted::recognize(b, slow.target.index(), &constants, &locals).ok_or_else(invalid)?;
-        if (g..=latch).contains(&q.header) || (g..=latch).contains(&q.latch) || !confined(b, &q) {
+        if (g..=latch).contains(&q.header)
+            || q.path.iter().any(|i| (g..=latch).contains(i))
+            || !confined(b, &q)
+        {
             return Err(invalid());
         }
         let Some(Inst::IntArith { result, .. } | Inst::Read { result, .. }) =

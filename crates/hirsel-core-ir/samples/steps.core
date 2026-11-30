@@ -229,9 +229,7 @@ b2:
   address a0 fail b4 at i6 12..13
   v7: u64 = add v5, v3
   store a0, v7
-  store a1, v7
-  step fail b4 at i6 19..20
-  jump b1
+  jump b7
 b3:
   call rt.step_leave g3 ()
   jump b5
@@ -247,6 +245,10 @@ b6:
   dead s1
   dead s0
   propagate
+b7:
+  store a1, v7
+  step fail b4 at i6 19..20
+  jump b1
 }
 
 fn f7 = n7 g1 {
