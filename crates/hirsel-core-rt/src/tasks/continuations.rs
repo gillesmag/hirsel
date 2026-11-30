@@ -4,7 +4,7 @@
 use super::{Task, WaitTimer};
 use hirsel_rt_kernel::limit::SlotPages;
 use std::cell::UnsafeCell;
-use std::{num::NonZeroU32, ptr};
+use std::{mem::ManuallyDrop, num::NonZeroU32, ptr};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct TaskKey {
@@ -55,17 +55,45 @@ struct Slot {
     newer: Option<TaskKey>,
 }
 
-#[derive(Default)]
 struct Children {
     slots: SlotPages<UnsafeCell<Slot>>,
     free: Option<NonZeroU32>,
     newest: Option<TaskKey>,
+    operations: &'static ChildOperations,
+}
+
+struct ChildOperations {
+    slot: fn(&Children, usize) -> Option<&UnsafeCell<Slot>>,
+    release: fn(Box<Children>),
+}
+
+impl Children {
+    fn open() -> ManuallyDrop<Box<Self>> {
+        ManuallyDrop::new(Box::new(Self {
+            slots: SlotPages::default(),
+            free: None,
+            newest: None,
+            operations: &ChildOperations {
+                slot: |children, index| children.slots.get(index),
+                release: drop,
+            },
+        }))
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Continuations {
     root: UnsafeCell<Slot>,
-    children: Option<Box<Children>>,
+    children: Option<ManuallyDrop<Box<Children>>>,
+}
+
+impl Drop for Continuations {
+    fn drop(&mut self) {
+        if let Some(children) = self.children.take() {
+            let children = ManuallyDrop::into_inner(children);
+            (children.operations.release)(children);
+        }
+    }
 }
 
 impl Continuations {
@@ -76,7 +104,7 @@ impl Continuations {
 
     pub(super) fn insert(&mut self, task: *mut Task) -> TaskKey {
         let older = self.newest();
-        let children = self.children.get_or_insert_with(Box::default);
+        let children = self.children.get_or_insert_with(Children::open);
         let (index, slot) = match children.free {
             Some(index) => {
                 let slot = children.slots.get(index.get() as usize).unwrap().get();
@@ -121,7 +149,8 @@ impl Continuations {
         let cell = if key.slot == 0 {
             &self.root
         } else {
-            self.children.as_ref()?.slots.get(key.slot as usize)?
+            let children = self.children.as_ref()?;
+            (children.operations.slot)(children, key.slot as usize)?
         };
         // SAFETY: the directory's single dispatcher checks identity before use.
         let slot = ptr::NonNull::new(cell.get())?;
