@@ -3,10 +3,17 @@
 ## 2026-11-30 runtime crate-split size cap
 
 The original-14 AWFY split gate requires the stripped candidate ELF to be no
-larger than its matched parent and strictly below 504,584 bytes. This raises
-the absolute ceiling by 3,720 bytes for the required bounded unwrap display
-introduced in `73f0d836`. Lane 3882 measured 513,816 bytes on that commit's
+larger than its matched parent and strictly below 510,456 bytes. The first
+ruling raised the ceiling to 504,584 bytes, adding 3,720 bytes for the bounded
+unwrap display introduced in `73f0d836`. Lane 3882 measured 513,816 bytes on that commit's
 parent and 517,536 bytes with the size-optimized renderer. Both arms verified
+all 14 workloads and reproduced the stripped ELF on link replay.
+
+The second ruling adds 5,872 bytes for the keyed scheduler introduced in
+`966b2c78`. The common dispatcher checks task generations and original
+timer registrations before claiming a wake. Lane 3882 measured 519,248
+bytes on `7a1a0ae2` and 525,120 bytes on `6ef04d6d`, which includes the
+provided-clock retirement and child-directory size cuts. Both arms verified
 all 14 workloads and reproduced the stripped ELF on link replay.
 
 This decision applies to the crate-split gate. The P3 board keeps its own gates.
