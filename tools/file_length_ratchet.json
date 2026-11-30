@@ -1,7 +1,4 @@
 {
-  "bench/awfy/board.py": {
-    "lines": 1430
-  },
   "core/core/tests/provide.hirsel": {
     "lines": 2480,
     "raise_revision": 4,

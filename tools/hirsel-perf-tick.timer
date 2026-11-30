@@ -1,0 +1,11 @@
+[Unit]
+Description=Tick the Hirsel performance controller every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Persistent=true
+Unit=hirsel-perf-tick.service
+
+[Install]
+WantedBy=timers.target

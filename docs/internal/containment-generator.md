@@ -467,7 +467,7 @@ For each key a night shows, the driver:
    and the per-stage reduction) to `$run/containment/minimised/<key>/`;
 2. appends one line to `$run/containment/alert.txt`: the key, how many runs showed it, the
    first seed, entry, size and build, and the minimised package path (or why there is none,
-   with the unminimised batch package). `finish()` in `tools/nightly-board.sh` appends that
+   with the unminimised batch package). The containment job records that
    file to the board's alert file (`$base/alerts/<date>.txt`), as it does the bisect alert.
 
 There is no GitHub issue filing or commenting: a red is one alert line. A gap control that
@@ -514,8 +514,7 @@ part, mean over the 200 batches):
 The 200 batches took 5044 CPU-s, and 33156 of 33156 compared records agreed exactly, so
 45 CPU-minutes cover about 107 batches, about 3400 programs.
 
-**Hook.** In `tools/nightly-board.sh`, a `run_containment` step follows the laws stage and
-runs only when the toolchain built, as the steps around it do. It:
+**Hook.** The controller admits containment as an independent correctness job once its build inputs are ready. It:
 
 - builds the driver, the driver and testing runtime archives and
   `//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval` with `--show-json-output`;
@@ -525,10 +524,7 @@ runs only when the toolchain built, as the steps around it do. It:
   Batches stop at 45 CPU-minutes; then the gap controls run, then each red key is minimised
   while the hour lasts (a red started inside the hour may run up to its 10-minute cap past it).
 
-Its exit status goes to `run.log` only. A containment red never changes the board's own exit
-status, `tools/board-freshness.py` is unchanged, and so are the systemd units
-(`tools/hirsel-board*.service`, `.timer`). Seeds come from the start time, not the
-`tools/sim-campaign` ledger, and O4d is not built.
+The correctness worker records the job's outcome and evidence independently. Seeds come from the job start time.
 
 ## Reuse, not parallel machinery
 
@@ -569,7 +565,7 @@ the new check working on real programs. There are no seeded bugs and no mutants.
 | **C1, vertical thread** | `containment_gen.py`: SplitMix64 stream, typed environment, the template with `clone`, `==`, loops, recursion and nested `isolate` / `bound steps` at both size classes, O3a self-checks, tag stream. `containment_fuzz.py`: one batch through the factored `std_native` path on evaluator and Cranelift dev, with O1, O2 and O3a. Measure the real batch cost and replace the estimates above | `containment_fuzz.py once --seed <s> --builds evaluator,cranelift-dev` at the large size class finds the expected O1 red: a deep `Box` chain cloned with `n` above depth/4 and depth past the stack (E2, while 3227 is open). If 3227 has landed, the gate is the measured cost table plus a green batch with ≥ 80% of records compared exactly | O2 differences in the tolerated rows; any E2-class O1 red still open after 3227 |
 | **C2, all builds and metering** | LLVM dev and LLVM release; O5 through `check_metering`; O4a, O4b and O4c; the Map and task exclusions | `containment_fuzz.py once` over the three native builds and 32 seeds: green, or a red filed under its key, with ≥ 80% of records compared exactly | none of the compile, schema or policy reds |
 | **C3, independent work tally** | the O3b evaluator tally behind `HIRSEL_TEST_WORK_TALLY`; the O3c static cycle check; gap controls | one batch with the tally on: every gap control shows its sanctioned O3b excess (the named MEM-30 gaps are open on main), and any step-free non-drop glue cycle O3c finds is filed under its key | gap controls are reported, not red |
-| **C4, minimise, alert, nightly** | choice-stream and AST reduction, size bisection; dedup keys; one alert line per key; the `run_containment` step in `tools/nightly-board.sh`. Ruled out: issue filing or commenting, a local report mode, `--containment-status`. Not built: ledger allocation, O4d | the open run-stop reds minimise to one scope each, the signal red in its package, and a short `nightly` run writes one alert line per key | the night's containment reds are findings and never fail the land |
+| **C4, minimise, alert, nightly** | choice-stream and AST reduction, size bisection; dedup keys; one alert line per key; the independent containment job in `tools/perf-check-worker`. Ruled out: issue filing or commenting, a local report mode, `--containment-status`. Not built: ledger allocation, O4d | the open run-stop reds minimise to one scope each, the signal red in its package, and a short `nightly` run writes one alert line per key | the night's containment reds are findings and never fail the land |
 
 C1 to C3 touch only `core/tools/` and `crates/hirsel-core-eval` (behind `HIRSEL_TEST_WORK_TALLY`). C4 is the
 first slice to touch the board script. The board's units are not edited.

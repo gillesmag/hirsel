@@ -8,6 +8,7 @@ from pathlib import Path
 import pwd
 import sqlite3
 import sys
+import time
 
 from perf_board.catalog import Catalog
 from perf_board.store import Store
@@ -40,6 +41,13 @@ def main():
         else:
             result = store.submit(owner, sys.stdin.buffer.read())
         print(json.dumps(result, sort_keys=True), flush=True)
+        if args.command == "submit" and (state / "publication.json").is_file():
+            from perf_board.live import publish_live
+
+            try:
+                publish_live(state, int(time.time()))
+            except (ValueError, OSError, sqlite3.Error) as error:
+                print(f"perf-board: publication deferred to tick: {error}", file=sys.stderr)
     except (ValueError, OSError, sqlite3.Error) as error:
         print(f"perf-board: {error}", file=sys.stderr)
         return 1

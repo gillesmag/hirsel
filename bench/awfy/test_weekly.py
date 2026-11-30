@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import comparison_units
 import receipt
-import weekly_board
+import weekly_jobs
 from bench.units.contract import VERSION
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -66,23 +66,14 @@ class WeeklyBoard(unittest.TestCase):
                     dict(row="knee", engine="hirsel", metric="value", direction=1, before=10, after=15),
                 ])
 
-    def test_plan_and_window(self):
-        plan = subprocess.check_output(
-            [sys.executable, Path(weekly_board.__file__), "--plan"], text=True)
-        self.assertEqual(plan.count("(3 repeats)"), 353)
-        self.assertEqual(plan.count("(7 pairs)"), 28)
-        self.assertEqual(plan.count("repeats of 8 requests)"), 20)
-        self.assertIn("A1 ext4/256/hardware/matched (1 repeat, 3000 turns/s)", plan)
-        self.assertIn("mandelbrot Go W15 (3 repeats)", plan)
-        self.assertIn("--weekly-units --units-receipt", plan)
-        self.assertEqual(plan.count(" /plaintext\n"), 3)
+    def test_weekly_deadline_is_the_existing_window_cutoff(self):
         start = datetime(2026, 11, 28, 22, tzinfo=timezone.utc)
         end = datetime(2026, 11, 29, 2, 45, tzinfo=timezone.utc)
-        self.assertEqual(weekly_board.cutoff(start), end)
-        self.assertEqual(weekly_board.cutoff(end - timedelta(seconds=1)), end)
+        self.assertEqual(weekly_jobs.cutoff(start), end)
+        self.assertEqual(weekly_jobs.cutoff(end - timedelta(seconds=1)), end)
         for now in (start - timedelta(seconds=1), end):
             with self.assertRaisesRegex(ValueError, "weekly measurement window"):
-                weekly_board.cutoff(now)
+                weekly_jobs.cutoff(now)
 
     def test_weekly_export_requires_distinct_admitted_repeats(self):
         fixture = Path(__file__).with_name("fixtures") / "fair"
@@ -159,30 +150,3 @@ class WeeklyBoard(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn("incomplete A/A pairs", result.stderr)
-
-    def test_change_points_require_seven_observations(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            script = [sys.executable, weekly_board.TOOLS / "board-history.py"]
-
-            def record(index):
-                run = root / "weekly-runs" / f"week-{index}"
-                run.mkdir(parents=True)
-                instant = datetime(2026, 11, 28, 22, tzinfo=timezone.utc) + timedelta(weeks=index)
-                report = {"metrics": {"shift/rate": 10 if index < 4 else 20, "flat/rate": 10},
-                          "started": instant.isoformat(), "finished": (instant + timedelta(hours=1)).isoformat(),
-                          "commit": "a" * 40, "complete": True, "contract": {"version": 1}}
-                receipt.write(run / "weekly.json", report)
-                return run
-
-            for index in range(6):
-                record(index)
-            subprocess.run([*script, "append", "--base", root], check=True)
-            self.assertEqual(subprocess.check_output([*script, "detect", "--base", root], text=True), "")
-            current = record(6)
-            subprocess.run([*script, "append", "--base", root, current], check=True)
-            detected = subprocess.check_output(
-                [*script, "detect", "--base", root, "--run", current.name], text=True)
-            changes = [json.loads(line) for line in detected.splitlines()]
-            self.assertEqual([(row["row"], row["kind"], row["before"], row["after"]) for row in changes],
-                             [("shift", "change-point", 10, 20)])

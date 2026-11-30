@@ -511,19 +511,20 @@ def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
     return transfer_count_row(output.read_text() if output.is_file() else "", error)
 
 
-def collect_s4(compiler, logs, compiler_scratch, *, sdk=None, transfer=None, report_counts=True):
+def collect_s4(compiler, logs, compiler_scratch, *, sdk=None, transfer=None, subjects=None):
     logs.mkdir(parents=True, exist_ok=True)
-    with package_environment("transfer", compiler_scratch) as env:
-        transfer_row = run_transfer_counts(compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]), transfer)
-    with package_environment("sdk", compiler_scratch) as env:
-        sdk_row = run_sdk_counts(compiler, logs, env, compiler_scratch, sdk)
-    rows = {
-        "transfer/body": transfer_row,
-        "sdk/steady/one": sdk_row,
-        "durable/retry": run_durable_counts(compiler, logs, compiler_scratch),
-    }
-    if report_counts:
-        (logs / "counts.json").write_text(json.dumps(rows, indent=2) + "\n")
+    if subjects is None:
+        subjects = S4_COUNTS
+    rows = {}
+    if "transfer/body" in subjects:
+        with package_environment("transfer", compiler_scratch) as env:
+            rows["transfer/body"] = run_transfer_counts(
+                compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]), transfer)
+    if "sdk/steady/one" in subjects:
+        with package_environment("sdk", compiler_scratch) as env:
+            rows["sdk/steady/one"] = run_sdk_counts(compiler, logs, env, compiler_scratch, sdk)
+    if "durable/retry" in subjects:
+        rows["durable/retry"] = run_durable_counts(compiler, logs, compiler_scratch)
     return rows
 
 

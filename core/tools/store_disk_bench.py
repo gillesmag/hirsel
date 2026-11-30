@@ -493,6 +493,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--artifacts', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--host-directory', type=Path, help='absolute prepared directory grant')
     p.add_argument('--prepare', action='store_true')
     p.add_argument('--measure', action='store_true')
     p.add_argument('--check-burst', choices=['normal', 'substitution'],
@@ -518,7 +519,7 @@ def main():
         p.error('--fsync measures its one fixed row')
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    host = out / 'host'
+    host = args.host_directory.absolute() if args.host_directory else out / 'host'
     host.mkdir(exist_ok=True)
     identity = json.loads(args.artifacts.read_text())
     cc = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'

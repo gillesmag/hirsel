@@ -1,7 +1,9 @@
 """Buck runners for Python tool unit suites."""
 
+import tomllib
 
-def python_gates(out, call, Raw):
+
+def python_gates(out, call, Raw, reads, root):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
                  "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
@@ -40,6 +42,40 @@ def python_gates(out, call, Raw):
         "link-kit": "//tools/buck2/native-toolchain:kit",
         "llvm": "toolchains//:llvm",
     }))
+    crates = {}
+    for lock in ("core/langarena/rust/Cargo.lock", "bench/wire/Cargo.lock"):
+        packages = tomllib.loads(reads.text(root / lock))["package"]
+        for package in packages:
+            if package.get("source") != "registry+https://github.com/rust-lang/crates.io-index":
+                continue
+            name, version, checksum = (package[key] for key in ("name", "version", "checksum"))
+            key = f"{name}-{version}"
+            if crates.setdefault(key, (name, version, checksum)) != (name, version, checksum):
+                raise ValueError(f"perf peer lock checksums disagree for {key}")
+    for key, (name, version, checksum) in sorted(crates.items()):
+        out.append("\n" + call("http_archive", name="perf-peer-crate-" + key,
+                   urls=[f"https://static.crates.io/crates/{name}/{name}-{version}.crate"],
+                   type="tar.gz", sha256=checksum, strip_prefix=key))
+    out.append("\n" + call("filegroup", name="perf-board-crates", copy=False,
+                            visibility=["//bench/perf-canary:"], srcs={
+                                key: ":perf-peer-crate-" + key for key in sorted(crates)}))
+    out.append("\n" + call("filegroup", name="perf-board-kit-sources", copy=False,
+                            visibility=["//bench/perf-canary:"],
+                            srcs=Raw('''{p: p for p in glob([
+    "bench/awfy/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
+    "core/core/*.hirsel", "core/std/**/*.hirsel", "core/tools/*.py",
+    "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
+    "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
+    "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
+    "core/programs/runner/hirsel.hcfg", "sdk/client/**", "tools/perf_board/*.py",
+], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
+    "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
+    "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
+    "tools/perf_core_lease.py", "tools/tests/library_root.py", "tools/tests/wire_process.py",
+]} | {"bench/perf-canary/rows.json": "//bench/perf-canary:rows.json",
+      "tools/buck2/toolchains/llvm-files": "toolchains//:llvm",
+      "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
+      "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
     out.append("\n" + call("filegroup", name="fast-perf-canary-vector-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         name.removesuffix(".in"): "core/programs/vector/bench/" + name
@@ -121,15 +157,14 @@ def python_gates(out, call, Raw):
     freshness_fixture = "tools/tests/board_freshness_fixture.py"
     perf_page = perf_feed + [
         freshness_fixture, "tools/tests/perf_board_fixture.py", "tools/perf_board/page.py",
-        "tools/perf_board/output.py", "tools/perf_board/render.py",
+        "tools/perf_board/output.py", "tools/perf_board/render.py", "tools/perf_board/check_jobs.py",
     ]
     out.append("\n" + call("hirsel_script_test", name="test-board-freshness",
-                           script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw", "BoardFreshnessTest"], host=True,
-                           data=["tools/board-environment.sh", "tools/board-freshness.py", "tools/hirsel-board.service",
-                                 "tools/hirsel-alert@.service", "tools/nightly-board.sh", "tools/perf-schedule",
-                                 "tools/perf_schedule.py", "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
+                           script="tools/tests/test_board_freshness.py", needs_llvm=False,
+                           data=perf_page + ["tools/perf-schedule", "tools/perf_schedule.py",
+                                 "tools/perf_schedule_worker.py", "tools/perf_board_transport.py",
                                  "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
-                                 "tools/perf_core_lease.py"] + perf_feed + [freshness_fixture]))
+                                 "tools/perf_core_lease.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-perf-schedule", needs_llvm=False,
                            script="tools/tests/test_board_freshness.py", args=["PerfScheduleLaw"],
                            data=["tools/perf-schedule", "tools/perf_schedule.py", "tools/perf_schedule_worker.py",
@@ -214,7 +249,7 @@ def python_gates(out, call, Raw):
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
     out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
                             args=["BoardHistoryTest"],
-                            data=["tools/board-history.py", "tools/tests/fixtures/board-toolchain-events.json-lines",
+                            data=["tools/perf_board/build_diagnostics.py", "core/tools/law_report.py",
                                   "//tools/buck2:event_logs.py", "tools/perf_sr.py",
                                   "bench/awfy/sr_perf_fixture.py", "tools/perf_board/check_jobs.py"] + perf_feed,
                             needs_llvm=False))

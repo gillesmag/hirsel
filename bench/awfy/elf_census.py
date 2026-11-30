@@ -100,8 +100,8 @@ def inspect(path, symbols=False):
     }
 
 
-def strip_image(source, target, *, timeout=None):
-    subprocess.run(["strip", *STRIP_FLAGS, "-o", target, source], check=True, timeout=timeout)
+def strip_image(source, target, *, timeout=None, strip="strip"):
+    subprocess.run([strip, *STRIP_FLAGS, "-o", target, source], check=True, timeout=timeout)
 
 
 def image(path):

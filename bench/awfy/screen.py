@@ -7,10 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 ROWS = (("awfy", "Bounce"), ("pool", "List"), ("arena", "CLBG::Nbody"))
-BOAT_RUN = Path("/workspace/code/hirsel-briefs/tools/boat-dispatch")
 MEMORY_CAP = ("systemd-run", "--user", "--scope", "--quiet",
               "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0")
 ARMS = ("base", "candidate")
@@ -24,19 +22,18 @@ def workload(value):
 
 
 def check_peer(checkout, name):
-    import board
+    from perf_language import PINS, source_check
 
-    if (board.git(checkout, "rev-parse", "HEAD") != board.PINS[name] or
-            board.git(checkout, "status", "--porcelain", "--untracked-files=no")):
-        raise ValueError(f"{checkout}: expected clean {name} at {board.PINS[name]}")
+    source_check(checkout, PINS[name])
 
 
 def prepare(args):
     import arena
-    import board
     import build
+    from perf_compile import run
+    from perf_language import git
 
-    if args.out.is_relative_to(build.ROOT) or board.git(build.ROOT, "status", "--porcelain"):
+    if args.out.is_relative_to(build.ROOT) or git(build.ROOT, "status", "--porcelain"):
         raise ValueError("prepare from a clean checkout into a new directory outside the checkout")
     rows = args.row or ROWS
     entries = {("awfy", False): "harness", ("pool", False): "pool_index", ("pool", True): "pools"}
@@ -50,7 +47,11 @@ def prepare(args):
     args.out.mkdir()
     env = build.capped_env(args.out, "8G", "2")
     artifact_file = args.out / "toolchain.json"
-    artifacts, _ = board.prepare_toolchain(artifact_file, env, jobs=2)
+    run([sys.executable, build.ROOT / "tools/buck2/prepare.py"], env=env)
+    with artifact_file.open("wb") as stdout:
+        run([sys.executable, build.ROOT / "core/tools/measurement_artifacts.py", "--threads", "2"],
+            env=env, stdout=stdout)
+    artifacts = json.loads(artifact_file.read_text())
     if awfy_entries:
         awfy = args.out / "awfy"
         awfy.mkdir()
@@ -62,7 +63,7 @@ def prepare(args):
         config = arena_dir / "run.js"
         shutil.copyfile(args.langarena / config.name, config)
         arena.build_hirsel(arena_dir, artifacts, arena_rows, env, directory_grant=".")
-    commit = board.git(build.ROOT, "rev-parse", "HEAD")
+    commit = git(build.ROOT, "rev-parse", "HEAD")
     metadata = {"commit": commit, "rows": [[suite, name] for suite, name in rows]}
     (args.out / "screen.json").write_text(json.dumps(metadata) + "\n")
 
@@ -123,13 +124,13 @@ def stage(directory, upstream, target, selected, *, instructions_only):
     return commit, rows
 
 
-def screen_job(args, bundle, selected=ROWS, *, instructions_only=False):
+def stage_pair(base, candidate, upstream, bundle, selected, *, instructions_only=False):
     if any(suite != "arena" for suite, _ in selected):
-        check_peer(args.awfy, "awfy")
+        check_peer(upstream, "awfy")
     commits = {}
     row_sets = []
-    for arm, source in zip(ARMS, (args.base, args.candidate), strict=True):
-        commits[arm], rows = stage(source, args.awfy, bundle / arm, selected, instructions_only=instructions_only)
+    for arm, source in zip(ARMS, (base, candidate), strict=True):
+        commits[arm], rows = stage(source, upstream, bundle / arm, selected, instructions_only=instructions_only)
         row_sets.append(rows)
     if (row_sets[0] != row_sets[1] or
             (any(suite == "arena" for suite, _ in selected) and
@@ -138,21 +139,6 @@ def screen_job(args, bundle, selected=ROWS, *, instructions_only=False):
     shutil.copyfile(__file__, bundle / "screen.py")
     inputs = {"arms": list(ARMS), "commits": commits, "rows": row_sets[0]}
     (bundle / "inputs.json").write_text(json.dumps(inputs))
-    command = "python3 screen.py sample"
-    if instructions_only:
-        command += " --instructions-only > instructions.tsv"
-    return {"lane": "board-screen", "bundle": str(bundle), "command": command, "seconds": 30}
-
-
-def run_screen(args):
-    args.out.mkdir()
-    with tempfile.TemporaryDirectory(dir=args.out) as directory:
-        bundle = Path(directory)
-        job = screen_job(args, bundle)
-        subprocess.run([args.boat_run, "--log-dir", args.out / "boat-logs",
-                        job["lane"], job["bundle"], job["command"]],
-                       check=True, cwd=args.out)
-
 
 def checked_sample(command, directory, marker):
     result = subprocess.run([*MEMORY_CAP, *command], cwd=directory,
@@ -196,22 +182,12 @@ def main():
     local.add_argument("--awfy", type=Path, required=True)
     local.add_argument("--langarena", type=Path, required=True)
     local.add_argument("--row", type=workload, action="append", help="build a selected suite/name")
-    pair = argparse.ArgumentParser(add_help=False)
-    pair.add_argument("out", type=lambda value: Path(value).resolve())
-    pair.add_argument("--base", type=Path, required=True, help="directory from screen.py prepare")
-    pair.add_argument("--candidate", type=Path, required=True, help="directory from screen.py prepare")
-    pair.add_argument("--awfy", type=Path, required=True)
-    boat = commands.add_parser("run", parents=[pair], help="compare two built directories in one Boat VM")
-    launcher = BOAT_RUN if BOAT_RUN.is_file() else BOAT_RUN.with_name("boat-run.sh")
-    boat.add_argument("--boat-run", type=lambda value: Path(value).resolve(), default=launcher)
     remote = commands.add_parser("sample", help="measure a staged bundle inside its Boat VM")
     remote.add_argument("--instructions-only", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "prepare":
             prepare(args)
-        elif args.command == "run":
-            run_screen(args)
         else:
             sample(instructions_only=args.instructions_only)
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:

@@ -37,6 +37,15 @@ PINS = {
 STRUCTURE_REPEATS = 5
 
 
+def git(root, *argv):
+    return subprocess.check_output(["git", "-C", root, *argv], text=True).strip()
+
+
+def source_check(root, pin):
+    if git(root, "rev-parse", "HEAD") != pin or git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError(f"{root}: expected clean tracked sources at {pin}")
+
+
 def runtime_id(suite, name, *, startup=False):
     return f"{suite}/" + ("startup/" if startup else "") + name.replace("::", "/")
 
@@ -193,14 +202,15 @@ def startup_suite(producer, suite, directory, upstream, provenance, raw, *, conf
 def size_suite(producer, directory, upstream, provenance, raw, strip):
     path = raw / "awfy-size.json"
     try:
-        pins = {side: provenance(side, directory / f"{side}-harness") | {"strip": strip} for side in SIDES}
+        strip_hash = build.sha256(strip)
+        pins = {side: provenance(side, directory / f"{side}-harness") | {"strip": strip_hash} for side in SIDES}
         start = utc()
         with smt_activity(sibling_cpus(os.sched_getaffinity(0)), "AWFY original size checks") as busy:
-            result = awfy_measure.size_board(directory, upstream)
+            result = awfy_measure.size_board(directory, upstream, strip=strip)
         end = utc()
         # The canonical command uses the same size_board operation. Its receipt
         # identity, including the full pin IDs, travels with the evidence.
-        if not re.fullmatch(r"GNU strip .*\b2\.46", result["strip_version"]):
+        if not re.fullmatch(r"GNU strip .*\b2\.46(?:\.0)?", result["strip_version"]):
             raise ValueError("canonical GNU strip 2.46 required")
         if (tuple(result["strip_flags"]) != awfy_measure.STRIP_FLAGS
                 or sorted(result["verified_workloads"]) != sorted(awfy_measure.EXPECTED["AWFY original"])):

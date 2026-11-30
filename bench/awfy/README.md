@@ -128,130 +128,10 @@ checksum. Each sampled binary must confirm that checksum. Rust and Goose use
 their full LangArena suite executables. Each Hirsel group uses its existing
 standalone executable and root limit.
 
-## Nightly goal board
+## Scheduled measurements
 
-From a dedicated checkout of main, run the board with clean source checkouts
-at the four pins printed by `board.py --help`. The output directory must be
-new and outside the checkout. The nightly host uses `build_cpus=20,21` and
-`measure_cpus=10,11` and passes both lists explicitly. Use your lane's lists
-for standalone measurements, checkbox memory, and multicore runs.
-
-```sh
-python3 bench/awfy/board.py "$out" \
-  --build-cpus "$build_cpus" --measure-cpus "$measure_cpus" \
-  --awfy "$awfy" --resid "$resid" --goose "$goose" --langarena "$langarena"
-```
-
-The board builds the release compiler and shipping runtime, builds fresh
-peers, then samples AWFY original-14, AWFY pool/index (8), and LangArena
-(50). Each runtime row runs adjacent Rust, Hirsel and Goose samples, with
-the order reversed on alternate rows. LangArena runtime uses the byte-for-byte
-upstream run.js and verifies its checksums. A checksum mismatch fails the row.
-Elapsed seconds cover the whole process on every side, including startup,
-setup, warmups, measured iterations, verification and exit. The Startup rows
-report Bounce, pool List and LangArena CLBG::Nbody with one iteration and zero
-warmups. LangArena startup and compile verification use the one-iteration
-Rust oracle.
-
-Hirsel checks bounds and overflow, admits bytes and charges Steps only where a step bound can be current; Rust and Goose check bounds only.
-
-The size row reuses verification of all 14 original workloads. The cold and edit compile rows compare the whole
-LangArena suite against Cargo. The warm build changes Spectralnorm's checksum
-from 1051192944 to 1051192945. It must compile at least one Hirsel part and
-rebuild the Cargo benchmark crate. Both executables must pass the new checksum
-fixture. Each Hirsel build must take its release std from the std product's
-prebuild (`std-product --target`), as a build over the toolchain bundle does:
-a build that lowers std itself (`native.reach.std_lowered` above zero) fails
-its row as `std-lowered`. The checkbox rows compare the same wire load on a fresh private Hirsel
-server and the Rust reference, using an ephemeral port.
-
-Use at least two measurement CPUs. The first runs AWFY, LangArena and the
-checkbox server. The second runs the checkbox loader. A measurement CPU
-must have a core to itself within the run's CPU assignment. The board
-reports sibling activity for each sample. The default lock is
-`/run/user/<uid>/hirsel-board.lock` for the current user. On the timing host,
-the board and cycle-pairs runner hold both shared timing locks, move into
-transient system scopes, and reserve CPUs 0-3 and 16-19 from `user.slice`
-and `system.slice` until the hold ends. The board needs Linux perf user
-counters, CMake, Clang, Rust 1.99.0 with the pinned Cargo dependencies
-available, Node.js, and GNU strip and time. Keep `board.json` and `board.md`
-with the captured logs. Add `--baseline PREVIOUS/board.json` to check each
-nightly gate.
-
-Set `HIRSEL_BOARD_CARGO_ENV=NAME=VALUE` if your Cargo wrapper needs an
-environment setting to stay inside the board's existing resource limits.
-
-- The instruction gate flags a Hirsel increase greater than 2% on any row.
-  Hirsel and peer CPU counters require equal enabled and running times.
-  A refused row is reported alongside comparisons for the remaining rows.
-- The peak RSS gate flags a Hirsel increase greater than 5% on any matched
-  runtime or compile row. It uses the recorded `max_rss_kib` sample.
-- The size gate reports changes for each stripped original-14 harness and
-  flags Hirsel growth of 2,048 bytes or more. The receipt includes the strip
-  version and options and SHA-256 hashes of the stripped and original binaries.
-- The checkbox gate flags RSS per live session growth greater than 10% on
-  either server, for both subscribed and unsubscribed sessions. Each memory row
-  reads the server's `smaps_rollup` RSS after startup before any session opens
-  and again while 64 sessions are live, then reports their difference divided
-  by 64. The board reports toggles/s and its change from the baseline as a trend.
-
-Exit 0 means the board is complete and clean. Exit 1 means measurements are
-incomplete, exit 2 means a comparison or counter was refused, and exit 3
-means a gate reported a regression. A refusal takes precedence over a
-regression. The wrapper promotes only exit 0. A refusal holds automatic
-promotion until an explicit rebaseline.
-
-When a workload or measurement changes, produce a complete run by leaving
-out `--baseline` in the command above. Review that run, then promote it with:
-
-```sh
-python3 bench/awfy/board.py rebaseline "$out"
-```
-
-The command validates the run and prints its commit and the reason it was
-promoted. It also accepts a wrapper run directory. It copies the promoted
-receipt to `~/.local/share/hirsel-board/baselines/<commit>.json` and updates
-`last-complete.json` atomically.
-
-The `hirsel-board.timer` user unit starts the board at 03:15 UTC. A failed
-service appends an alert to `~/.local/share/hirsel-board/alerts/<UTC-date>.txt`
-and `followups.md`.
-
-### Weekly A/A noise floors
-
-`tools/board-aa-floors.sh` runs the counter tier three times at one
-origin/main commit and writes `~/.local/share/hirsel-board/floors.json`: each
-counter row's spread between its lowest and highest run, per metric, as a
-percentage of the lowest. Nothing reads it yet. It is the evidence for
-per-row limits in place of the fixed +2% and +5%, and for gating cycles and
-cache misses. The units ship disabled. To enable the job, an operator must:
-
-1. clone a clean checkout at `~/.local/share/hirsel-board/aa-main`;
-2. link `tools/hirsel-board-aa.service` and `tools/hirsel-board-aa.timer`
-   into `~/.config/systemd/user/`;
-3. run `systemctl --user daemon-reload` and
-   `systemctl --user enable --now hirsel-board-aa.timer`.
-
-The timer fires on Sundays at 12:00 UTC. The script waits on the nightly lock,
-so it never overlaps a nightly board.
-
-## Screen two revisions on Boat
-
-The screen checks one Hirsel workload per runtime family: AWFY Bounce,
-AWFY pool/index List and LangArena CLBG::Nbody. It reports user instructions,
-stripped executable bytes and peak RSS per workload for both revisions on
-one VM. Every sample must pass the board's workload check.
-
-Prepare each revision in a clean local checkout. Use the same pinned AWFY
-and LangArena checkouts as the nightly board.
-
-```sh
-taskset -c 8-11 python3 bench/awfy/screen.py prepare "$prepared" --awfy "$awfy" --langarena "$langarena"
-taskset -c 8-11 python3 bench/awfy/screen.py run "$out" --base "$base" --candidate "$candidate" --awfy "$awfy"
-```
-
-The screen prints the table and saves it in the Boat job logs under `$out`.
-The nightly board supplies the full peer comparison.
+The controller runs AWFY, Size, LangArena, Structures and Compile on separate
+reservations. See [performance board operations](../../tools/perf_board/README.md).
 
 ## Run the on-demand comparisons
 
@@ -259,19 +139,19 @@ Use a clean candidate and the pinned peer checkouts. Fetch locked Cargo
 dependencies before starting. The output directory must be new.
 
 ```sh
-python3 bench/awfy/board.py "$out" --comparison \
+python3 bench/awfy/compare_suites.py "$out" \
   --build-cpus 8-11 --measure-cpus 16-19 \
   --awfy "$awfy" --resid "$resid" --goose "$goose" --langarena "$langarena" \
   --units-deadline-seconds "$units_budget"
 ```
 
-Repeat `--comparison-family` to select among `compile`, `check`,
+Repeat `--family` to select among `compile`, `check`,
 `runtime-memory`, `image-size`, `checkbox` and `units`. A selected run can
 complete its requested rows. The full board requires all six families.
 `comparison.json` holds raw samples, modes, revision and peer pins.
 `comparison.md` shows raw values, ratios, coverage and refusal reasons.
 Validate and render the evidence without building or measuring again with
-`python3 bench/awfy/board.py render-comparison "$out" --revision "$commit"`.
+`python3 bench/awfy/compare_suites.py render-comparison "$out" --revision "$commit"`.
 
 Builds use up to four jobs with an 8 GiB allocation. The board measures
 under the regime lock followed by the board lock, outside 02:45–04:00 local
@@ -309,7 +189,7 @@ config records those limits as `measurement_memory_limit_bytes`,
 Without an import, the board invokes the same-revision producer when the
 units owner authorizes its separate host allocation and caps with
 `HIRSEL_BOARD_UNITS_AUTHORIZED=1`. Missing owner evidence leaves the affected
-cells pending. Only an ordinary nightly run supplies a promotion receipt.
+cells pending.
 
 ## Qualify a runtime cycle claim
 

@@ -50,13 +50,13 @@ def release_flags(artifacts, *, clang=None):
             "--cc", clang or build.llvm_path() / "bin/clang", "--json"]
 
 
-def cargo(*args):
-    return ["cargo", "+1.99.0", *args]
+def cargo(*args, executable=None):
+    return [executable, *args] if executable else ["cargo", "+1.99.0", *args]
 
 
 def fetch(rust, env):
     """Download the locked crates the Cargo cache lacks; the measured builds stay offline."""
-    run(cargo("fetch", "--locked"), cwd=rust, env=cargo_scope(env))
+    run(cargo("fetch", "--locked", executable=env.get("HIRSEL_PERF_CARGO")), cwd=rust, env=cargo_scope(env))
 
 
 def compile_profile(target):
@@ -66,7 +66,7 @@ def compile_profile(target):
             "--config", "profile.release.overflow-checks=true"]
 
 
-def compile_commands(out, *, clang=None):
+def compile_commands(out, *, clang=None, cargo_bin=None):
     target = out / "target"
     executable = out / "hirsel"
     hirsel = ["./pinned-compiler", "build", *release_flags({"runtime": "./pinned-runtime.a"}, clang=clang),
@@ -74,7 +74,7 @@ def compile_commands(out, *, clang=None):
               "--core-product", "packages", "--store", "store", "--entry", "langarena@1/suite/main",
               "--dir", ".", "--grant", "Stdout", "--grant", "Tasks", '--set', f"build.root_limit={256 << 20}", "-o", "hirsel"]
     return (out / "rust", out / "clbg.hirsel", hirsel,
-            cargo("build", "-j1", "--message-format=json", *compile_profile(target)),
+            cargo("build", "-j1", "--message-format=json", *compile_profile(target), executable=cargo_bin),
             executable, target / "release/benchmarks")
 
 
@@ -89,8 +89,9 @@ def stage_arena_cargo(out):
 
 
 def prime_cargo(operation, profile, rust, target, package, env, *, release=False, jobs=2):
-    run(cargo(operation, f"-j{jobs}", *profile), cwd=rust, env=cargo_scope(env))
-    run(cargo("clean", *(("--release",) if release else ()), "--target-dir", target, "-p", package),
+    tool = env.get("HIRSEL_PERF_CARGO")
+    run(cargo(operation, f"-j{jobs}", *profile, executable=tool), cwd=rust, env=cargo_scope(env))
+    run(cargo("clean", *(("--release",) if release else ()), "--target-dir", target, "-p", package, executable=tool),
         cwd=rust, env=cargo_scope(env))
 
 
@@ -185,9 +186,9 @@ def fixture_for(directory, original):
     return target
 
 
-def compile_suite(producer, out, fixture, raw, provenance, *, clang, libraries):
-    rust, clbg, hirsel, cargo_build, exe, rust_exe = compile_commands(out, clang=clang)
-    env = build.capped_env(out) | {"LD_LIBRARY_PATH": str(libraries)}
+def compile_suite(producer, out, fixture, raw, provenance, *, clang, libraries, cargo_bin, tool_env):
+    rust, clbg, hirsel, cargo_build, exe, rust_exe = compile_commands(out, clang=clang, cargo_bin=cargo_bin)
+    env = build.capped_env(out) | tool_env | {"LD_LIBRARY_PATH": str(libraries)}
     siblings = sibling_cpus(os.sched_getaffinity(0))
     good_cold = set()
     for index, mode in enumerate(("cold", "edit")):
@@ -248,17 +249,10 @@ def compile_suite(producer, out, fixture, raw, provenance, *, clang, libraries):
                             values, reason=issue)
 
 
-def prepare_fixture(out, artifacts, original, packages):
+def prepare_fixture(out, artifacts, original, packages, env, vendor):
     out.mkdir()
     rust = stage_arena_cargo(out)
-    env = build.capped_env(out)
-    fetch(rust, env)
-    # Bundle the locked sources as well as the primed artifacts. The Boat guest
-    # may have no Cargo registries populated and the measured command is offline.
-    config = run(cargo("vendor", "--locked", "--offline", "vendor"), cwd=rust,
-                 env=cargo_scope(env), stdout=subprocess.PIPE).stdout
-    (rust / ".cargo").mkdir()
-    (rust / ".cargo/config.toml").write_bytes(config)
+    vendor(rust)
     target = out / "target"
     prime_cargo("build", compile_profile(target), rust, target, "benchmarks", env, release=True)
     prepare_hirsel_compile(out, artifacts, env, packages=packages)

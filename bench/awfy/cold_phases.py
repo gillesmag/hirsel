@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 
-import board
+import awfy_measure
+from perf_compile import compile_commands, prepare_hirsel_compile, run
+from timing_shield import BOARD
 import build
 import receipt
 from request_profile import frames
@@ -48,8 +50,8 @@ def classify(stacks):
 
 def prepare(out, artifacts, env):
     out.mkdir()
-    board.prepare_hirsel_compile(out, artifacts, env)
-    _, _, command, _, executable, _ = board.compile_commands(out)
+    prepare_hirsel_compile(out, artifacts, env)
+    _, _, command, _, executable, _ = compile_commands(out)
     return command, executable
 
 
@@ -58,7 +60,7 @@ def run_profile(directory, evidence, command, env):
     launch = ["perf", "record", "-e", "instructions:u", "-c", str(PERIOD), "--call-graph", "dwarf,8192",
               "-o", data, "--", *command, "--metrics", evidence / "driver-metrics.json"]
     with (evidence / "build.json").open("wb") as output, (evidence / "perf.log").open("wb") as error:
-        board.run(launch, env=env, cwd=directory, stdout=output, stderr=error)
+        run(launch, env=env, cwd=directory, stdout=output, stderr=error)
     return data
 
 
@@ -124,7 +126,7 @@ def print_pass_costs(trace, top, baseline=None):
 
 
 def counted_build(directory, evidence, command, env):
-    sample = board.awfy_measure.core_measure.sample(command, evidence, env=env, cwd=directory, pmu_times=True)
+    sample = awfy_measure.core_measure.sample(command, evidence, env=env, cwd=directory, pmu_times=True)
     (evidence / "stdout").replace(evidence / "build.json")
     if sample["status"] != "ok" or not receipt.counter_ready(sample, "instructions:u"):
         raise ValueError(f"{evidence}: cold build needs a fully active instructions:u counter")
@@ -171,7 +173,7 @@ def checked(directory, evidence, executable, fixture, env):
     shutil.copyfile(fixture, directory / "fixture.json")
     name = "CLBG::Spectralnorm"
     checksum = next(row["checksum"] for row in receipt.read(fixture) if row["name"] == name)
-    output = board.run([executable, "fixture.json", name], cwd=directory, env=env, capture_output=True, text=True)
+    output = run([executable, "fixture.json", name], cwd=directory, env=env, capture_output=True, text=True)
     (evidence / "verification").write_text(output.stdout)
     if output.stdout != f"{name} checksum={checksum} expected={checksum} status=OK\n":
         raise ValueError(f"{directory}: cold image failed the Spectralnorm fixture")
@@ -246,7 +248,7 @@ def main():
     parser.add_argument("--top", type=positive_int, default=10)
     add_cpu_sets(parser, required=False)
     parser.add_argument("--cpus", type=cpu_list, help="lane CPUs for sequential setup and profiling (profiles on the first CPU)")
-    parser.add_argument("--lock", type=Path, default=board.LOCK)
+    parser.add_argument("--lock", type=Path, default=BOARD)
     args = parser.parse_args()
     if args.cpus is not None:
         if args.build_cpus is not None or args.measure_cpus is not None:

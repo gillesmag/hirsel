@@ -38,16 +38,12 @@ def replace_once(path, old, new):
     path.write_text(source.replace(old, new))
 
 
-def stage(out, node_dist, archives, tool_lock):
+def stage(out, node_dist, archives):
     sdk = out / "sdk"
     node_dist = node_dist.resolve()
     archives = [path.resolve() for path in archives]
     sdk.mkdir()
     node = node_dist / "bin/node"
-    for key, path in zip(("sdk_node", "sdk_typescript", "sdk_node_types", "sdk_undici_types"),
-                         (node, *archives), strict=True):
-        if build.sha256(path) != tool_lock[key]:
-            raise ValueError(f"{key} differs from the approved SDK tool lock")
     if subprocess.check_output([node, "--version"]).strip() != b"v22.21.1":
         raise ValueError("packed SDK compiler recipe requires Node v22.21.1")
     consumer = sdk / "consumer"

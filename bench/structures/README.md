@@ -50,12 +50,9 @@ both arms of every row run on the same VM.
 
 Every row reports its own Hirsel/Rust ratio; there is no geomean.
 
-The nightly board measures every row through `bench/awfy/board_structures.py run`
-(the `Structures` stage of `tools/nightly-board.sh`): built on the build CPUs,
-measured on one CPU under the board's timing hold. It gates Hirsel's 100k
-instruction rows at +2% and its layout rows at any increase; the full rows are
-history trends. The fast perf canary runs `hashmap/get_hit`, `heap/merge` and
-`unionfind/kruskal_small` at 100k (probe `structures`, image `structures-bench`).
+The performance controller uses the Structures producer in
+`bench/awfy/perf_suites.py` to acquire the expected workloads and publish each
+qualified result.
 
 ```
 /workspace/code/hirsel-briefs/tools/boat-dispatch --ttl 3600 structures <dir> \

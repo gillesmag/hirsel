@@ -65,10 +65,11 @@ class Feed:
             "first_error": None if complete else "Boat capacity", "evidence": f"vopr/{outcome}.json",
         })
 
-    def record_laws(self):
-        for package, outcome, checked, error in (("std", "ok", 2, None),
-                                                 ("store", "timed-out", 1, "package exceeded deadline")):
-            ticket = self.ticket("laws", "d" * 40, 1, shard=package)
+    def record_laws(self, timed_out, result):
+        passed = self.ticket("laws", timed_out["commit"], 1, shard="std")
+        for ticket, outcome, checked, error in ((passed, "ok", 2, None),
+                                                (timed_out, result.outcome, 1, result.reason)):
+            package = ticket["shard"]
             self.submit(self.event(
                 ticket, "check", subject=package, observed_at=self.now, started_at=self.now, finished_at=self.now,
                 checked=checked, expected=2, outcome=outcome, complete=outcome == "ok",

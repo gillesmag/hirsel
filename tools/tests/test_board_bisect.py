@@ -40,16 +40,16 @@ class BoardBisectTest(unittest.TestCase):
                         self.assertEqual(action, "remove")
                         shutil.rmtree(path)
 
-                def stage(arms, bundle, selected, *, instructions_only):
+                def stage(base, candidate, upstream, bundle, selected, *, instructions_only):
                     self.assertEqual(selected, rows)
                     self.assertTrue(instructions_only)
                     self.assertTrue(all(not checkout.exists() for checkout in checkouts))
-                    for arm in (arms.base, arms.candidate):
+                    for arm in (base, candidate):
                         self.assertTrue(arm.is_relative_to(scratch))
                         self.assertTrue((arm / "image").is_file())
                         self.assertFalse((arm / "cache").exists())
-                    (bundle / "candidate").write_text(arms.candidate.parent.name.split("-")[0])
-                    return dict(lane="board-screen", bundle=bundle, command="sample")
+                    (bundle / "candidate").write_text(candidate.parent.name.split("-")[0])
+                    self.assertEqual(upstream, root)
 
                 def invoke(command, **kwargs):
                     if kwargs.get("cwd"):
@@ -79,7 +79,7 @@ class BoardBisectTest(unittest.TestCase):
 
                 with (patch.object(board_bisect, "revisions", return_value=[base, midpoint, tip]),
                       patch.object(board_bisect, "git", side_effect=git),
-                      patch.object(board_bisect.screen, "screen_job", side_effect=stage),
+                      patch.object(board_bisect.screen, "stage_pair", side_effect=stage),
                       patch.object(board_bisect.subprocess, "run", side_effect=invoke)):
                     run = board_bisect.run(args, base, tip, rows)
                     if malformed:

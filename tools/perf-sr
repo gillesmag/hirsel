@@ -38,7 +38,7 @@ def prepared_files(assets, request):
         paths = artifact["paths"]
         paths = paths.values() if isinstance(paths, dict) else paths
         path = reference["path"]
-        if path not in paths:
+        if path not in paths and path not in artifact.get("files", {}):
             raise ValueError(f"{role} is outside the dispatched artifact")
         resolved[role] = str((Path(request.get("kit_root", ".")) / path).resolve(strict=True))
         digests[target] = artifact["sha256"]
@@ -68,6 +68,10 @@ def acquire(row, engine, host, assets, request, out):
 
 
 def run_request(request, submit, emitter):
+    if "sr_kit" in request:
+        from perf_board.sr_assets import booked_assets
+
+        request |= booked_assets(request)
     ticket = request["ticket"] | {"contracts": request["contracts"]}
     host = request["host"] | request.get("store_storage", {})
     out = Path(request["evidence_output"]).resolve()
@@ -132,7 +136,12 @@ def main():
     parser.add_argument("request", type=Path, help="scheduler request JSON")
     parser.add_argument("--submit-command", help="restricted submit command (default: local tools/perf-board submit)")
     args = parser.parse_args()
-    submit = shlex.split(args.submit_command) if args.submit_command else [ROOT / "tools/perf-board", "submit"]
+    if args.submit_command:
+        submit = shlex.split(args.submit_command)
+    elif command := os.environ.get("HIRSEL_PERF_SUBMIT"):
+        submit = json.loads(command)
+    else:
+        submit = [ROOT / "tools/perf-board", "submit"]
     return run_request(json.loads(args.request.read_text()), submit, os.environ.get("HIRSEL_PERF_EMIT"))
 
 

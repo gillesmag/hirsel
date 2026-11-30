@@ -12,6 +12,7 @@ import sys
 from types import SimpleNamespace
 
 from perf_board import wire
+from perf_board.build_diagnostics import BUILD_PHASES, observe
 from perf_board.catalog import Catalog
 from perf_board.check_jobs import COMPILER, ROOT, SHIPPING_RUNTIME, Result, Unavailable, python, verdict
 from perf_board.store import Store
@@ -20,11 +21,14 @@ sys.path.insert(0, str(ROOT / "bench/awfy"))
 sys.path.insert(0, str(ROOT))
 import board_bisect
 import board_counters as counters
-from board_floors import MINIMUM_RUNS
 import build
 import receipt
 import screen
-import weekly_board
+from perf_compile import load
+from perf_language import PINS
+import weekly_jobs
+
+place_density = load("place_density", ROOT / "bench/place-density/run.py")
 
 GOALS = {
     "counter-rtp": "RTP",
@@ -33,6 +37,7 @@ GOALS = {
     "counter-multicore-s0": "Multicore S0",
     "counter-place-churn": counters.CHURN,
 }
+MINIMUM_RUNS = 3
 WEEKLY_STAGES = {
     "weekly-objstore": ("objstore",),
     "weekly-http": ("http",),
@@ -43,11 +48,6 @@ WEEKLY_STAGES = {
 COUNTER_UNITS = {
     counters.ALLOCATIONS: "allocations/packet", counters.INSTRUCTIONS: "instructions/packet",
     "instructions": "instructions:u", "seconds": "s", **dict.fromkeys(counters.RESOURCES, "count"),
-}
-BUILD_PHASES = {
-    ("hirsel-core-driver", "rustc", "rlib [pic]"): "driver",
-    ("toolchain-packages", "toolchain_packages", ""): "packing",
-    ("hirsel-toolchain", "toolchain_bundle", ""): "bundle",
 }
 
 
@@ -87,7 +87,7 @@ def counter_rows(job):
 
 
 def density_rows():
-    place = weekly_board.board.place_density
+    place = place_density
     fields = {metric: dict(unit=unit or "count", direction="cost", aggregation="mean per Place",
                            integer=False, zero=(metric == "idle_instructions_per_second"))
               for metric, (_, unit) in place.METRICS.items()}
@@ -113,7 +113,7 @@ def weekly_rows(job):
         rows[identifier] = row_recipe(f"{label}/{field}", {"value": spec}, engine=engine, rounds=rounds)
 
     if job == "weekly-objstore":
-        objstore = weekly_board.board.load("perf_objstore", ROOT / "bench/objstore/run.py")
+        objstore = load("perf_objstore", ROOT / "bench/objstore/run.py")
         args = SimpleNamespace(mode=None, hirsel=True)
         for mode in objstore.transfer_modes(args):
             for method in ("put", "get"):
@@ -132,7 +132,7 @@ def weekly_rows(job):
                         fields[field] = "ns"
                     add(f"HTTP/{server}/{route}", field, server)
     elif job == "weekly-game":
-        for case in weekly_board.GAME_ROWS:
+        for case in weekly_jobs.GAME_ROWS:
             for language in counters.multicore.applicable(case, False):
                 for width in range(1, 17):
                     metrics = ("seconds", "instructions", "max_rss_kib")
@@ -152,17 +152,14 @@ def weekly_rows(job):
                         1 if cell[0] == "A1" else 3, "median")
     else:
         for stage in ("aa-first", "aa-second"):
-            for row in weekly_board.AA_ROWS:
+            for row in weekly_jobs.AA_ROWS:
                 for event in ("instructions", "cycles"):
                     add(f"A/A/{stage}/{row}", f"{event}_spread_pct", "hirsel", 7, "spread")
     return rows
 
 
 def configuration(w):
-    state = Path(w.request["state"])
-    catalog = Catalog.load(state / "catalog.json")
-    wire.require(catalog.revision == w.ticket["catalog_revision"], "worker catalog differs from ticket")
-    return catalog.shard(w.job, w.subject)["rows"]
+    return w.request["rows"]
 
 
 def sample(w, rows, row, engine, values, path, *, pins=None, status="ok", reason=None,
@@ -210,7 +207,7 @@ class CounterSink:
                      f"{name}: missing or invalid declared work")
         failures = []
         for metric in fields:
-            limit = counters.limit_for(metric, values, None)
+            limit = counters.limit_for(metric, values)
             if limit is not None and Decimal(str(values[metric])) > limit:
                 failures.append(f"{name}/{metric}: {values[metric]} exceeds {limit}")
         if goal == counters.CHURN:
@@ -256,14 +253,14 @@ def run_counter(w):
 
 
 def density(w):
-    place = weekly_board.board.place_density
+    place = place_density
     rows = configuration(w)
     label = key(place.ROW)
     wire.require(rows == density_rows(), "Place density catalog differs from the fixed Place workload")
     cpus = ",".join(map(str, w.request["affinity"]))
     path = "place-density.json"
     code = w.command(python("bench/place-density/run.py", "--hirsel", w.toolchain(), "--cpus", cpus,
-                            "--lock", weekly_board.BOARD, w.out / path), affinity=None)
+                            "--lock", weekly_jobs.BOARD, w.out / path), affinity=None)
     if code:
         return verdict(code)
     result = receipt.read(w.out / path)
@@ -281,24 +278,10 @@ def build_rows():
 
 
 def build_diagnostics(w):
-    sys.path.insert(0, str(ROOT / "tools/buck2"))
-    from event_logs import commands
-
     log = Path(w.request["build_event_log"])
     rows = configuration(w)
     wire.require(rows == build_rows(), "build diagnostics catalog differs from the action inventory")
-    observed = {}
-    for command in commands([log]):
-        stem = BUILD_PHASES.get((command["target"], command["category"], command["phase"]))
-        if stem is None:
-            continue
-        if stem in observed and command["cached"]:
-            continue
-        if stem in observed:
-            # The log can carry an original cache receipt and a fresh execution.
-            # Exact repeated action metadata is already deduplicated by commands().
-            wire.require(observed[stem]["cached"], f"ambiguous action for {stem}")
-        observed[stem] = command
+    observed = observe(log)
     path = "build-actions.json"
     (w.out / path).write_bytes(wire.canonical(observed))
     count = 0
@@ -345,38 +328,35 @@ def weekly_pins(job, sha, go):
     if job in ("weekly-http", "weekly-game"):
         pins["go"] = build.sha256(go)
     if job == "weekly-game":
-        pins.update(game=weekly_board.GAME_REV, goose=weekly_board.board.PINS["goose"])
+        pins.update(game=weekly_jobs.GAME_REV, goose=PINS["goose"])
     if job == "weekly-paired-aa":
-        pins["awfy"] = weekly_board.board.PINS["awfy"]
+        pins["awfy"] = PINS["awfy"]
     return pins
 
 
 def weekly(w):
     try:
-        cutoff = weekly_board.cutoff(datetime.now(timezone.utc))
+        cutoff = weekly_jobs.cutoff(datetime.now(timezone.utc))
     except ValueError as error:
         return Result("deferred", reason=str(error))
     stages = WEEKLY_STAGES[w.job]
     peers = Path(w.request["peers"])
-    go = Path(w.request.get("go", peers / f"{weekly_board.GO_VERSION}/bin/go"))
+    go = Path(w.request.get("go", peers / f"{weekly_jobs.GO_VERSION}/bin/go"))
     if "game" in stages or "http" in stages:
         if not go.is_file():
-            raise Unavailable(f"weekly {weekly_board.GO_VERSION} is unavailable")
+            raise Unavailable(f"weekly {weekly_jobs.GO_VERSION} is unavailable")
         version = subprocess.check_output([go, "version"], text=True).split()
-        wire.require(version[2:] == [weekly_board.GO_VERSION, "linux/amd64"], "wrong weekly Go version")
-    run = weekly_board.WeeklyRun(w.out, go)
-    run.peers = peers
-    run.scripts = weekly_board.commands(run.out, peers, go)
-    run.env |= w.env | {"PATH": f"{go.parent}:{w.env['PATH']}", "GOTOOLCHAIN": "local"}
+        wire.require(version[2:] == [weekly_jobs.GO_VERSION, "linux/amd64"], "wrong weekly Go version")
+    run = weekly_jobs.WeeklyRun(w.out / "weekly", peers, go, w.env)
+    steps = {}
     if w.job in ("weekly-objstore", "weekly-http", "weekly-units"):
         run.env["HIRSEL_PERF_ARTIFACTS"] = w.prepared_outputs()
-    run.build_env = run.env | {"HIRSEL_MEMORY_LIMIT": "8G", "HIRSEL_JOBS": "4"}
     if "game" in stages or "aa-first" in stages:
         pinned_runtime(w, run.out / "toolchain.json")
     prep = {"objstore": run.objstore, "aa-first": run.aa, "game": run.game}
     for name in stages:
         seconds = int((cutoff - datetime.now(timezone.utc)).total_seconds())
-        if seconds < 1 or run.stopping:
+        if seconds < 1:
             return Result("timed-out", reason="weekly window ended")
         if name == "units":
             from comparison_units import import_rows
@@ -384,7 +364,7 @@ def weekly(w):
             rows = import_rows(run.out / "fair/fair.json", w.ticket["commit"], weekly=True)
             (run.out / "comparison").mkdir()
             (run.out / "comparison/comparison.json").write_bytes(wire.canonical({"rows": rows}))
-            run.report["steps"][name] = 0
+            steps[name] = 0
         else:
             log = f"{run.out.relative_to(w.out)}/{name}"
             if name in prep:
@@ -393,17 +373,16 @@ def weekly(w):
                 seconds = int((cutoff - datetime.now(timezone.utc)).total_seconds())
                 if seconds < 1:
                     return Result("timed-out", reason="weekly window ended during preparation")
-            run.report["steps"][name] = w.command(
+            steps[name] = w.command(
                 run.scripts[name], name=log, timeout=seconds, affinity=None,
                 env=run.env | {"HIRSEL_BOARD_HOLD_LOG": "" if name == "fair" else str(run.out / f"{name}.holds")})
-        status = run.report["steps"].get(name, 124)
+        status = steps.get(name, 124)
         if status:
             return verdict(status)
-    steps = run.report["steps"]
-    values = weekly_board.metrics(run.out, steps)
+    values = weekly_jobs.metrics(run.out, steps)
     if "objstore" in stages:
         seen = defaultdict(set)
-        for raw in weekly_board.json_lines(run.out / "objstore/time.jsonl"):
+        for raw in weekly_jobs.json_lines(run.out / "objstore/time.jsonl"):
             point = (raw["mode"], raw["method"])
             wire.require(raw["run"] not in seen[point] and raw["requests"] == 8 and raw["event"] == "cycles",
                          f"invalid ObjStore repeat for {point}")
@@ -589,6 +568,27 @@ def aa_floors(w):
         return Result("partial", len(floors), len(expected),
                       "fewer than three comparable acquisitions for some rows")
     return Result("ok", len(floors), len(expected), complete=True)
+
+
+def bisect_candidates(store):
+    with store.snapshot() as db:
+        incidents = list(db.execute("""SELECT i.id, c.row, c.attempt_id, c.baseline_attempt_id, a.commit_sha
+            FROM incident i JOIN sample s ON s.event_id=i.candidate_event_id
+            JOIN comparison c ON (c.attempt_id,c.row)=(s.attempt_id,s.row)
+            JOIN attempt a ON a.attempt_id=c.attempt_id
+            WHERE i.rule='baseline' AND i.closed_at IS NULL AND c.metric='instructions'
+                AND c.verdict='regression' AND a.suite IN ('awfy','langarena')
+            ORDER BY i.id"""))
+    for entry in incidents:
+        suite, _, name = entry["row"].partition("/")
+        workload = f"{suite}/{name.replace('/', '::')}" if suite == "arena" else entry["row"]
+        claim = {"row": workload, "catalog_row": entry["row"], "candidate_attempt": entry["attempt_id"],
+                 "baseline_attempt": entry["baseline_attempt_id"]}
+        try:
+            comparable_regression(store, claim, entry["commit_sha"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        yield entry["id"], entry["commit_sha"], claim
 
 
 def bisect(w):

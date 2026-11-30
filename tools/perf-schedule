@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tick or execute the unwired v2 perf scheduler against explicit registrations."""
+"""Tick or execute the v2 perf scheduler against explicit registrations."""
 import argparse
 from contextlib import closing
 import fcntl
@@ -12,24 +12,13 @@ import time
 
 from perf_canary_runner import Deadline
 from perf_canary_state import TARGET as CANARY_TARGET, utc, write_json
-from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, Job, Schedule
+from perf_schedule import BOAT_POOLS, BOAT_TRANSFER_SECONDS, KILN_HOSTS, OUTCOMES, PROFILE, Job, Schedule
 from perf_schedule_worker import RETURN_GRACE, SSH_OPTIONS, work_attempt
 
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[1]
 UNIT = "hirsel-perf-attempt-"
 CONTROL_SECONDS = 12
-PROFILE = {
-    "awfy": (3600, 0, 35 * 60, 21600),
-    "langarena": (3600, 10 * 60, 45 * 60, 21600),
-    "structures": (21600, 20 * 60, 30 * 60, 0),
-    "compile": (21600, 30 * 60, 40 * 60, 0),
-    "r1": (21600, 0, 20 * 60, 0),
-    "checkbox": (21600, 0, 30 * 60, 0),
-    "store": (86400, 0, 90 * 60, 0),
-    "metal": (86400, 0, 30 * 60, 0),
-    "s4": (86400, 0, 270 * 60, 0),
-}
 FINISH_OUTCOME = {"ok": "ok", "failed": "failed-oracle", "refused": "unavailable",
                   "not-run": "unavailable", "timed-out": "timeout", "deferred": "deferred-capacity",
                   "deferred-capacity": "deferred-capacity", "not-ready": "unavailable", "lost": "infrastructure",
@@ -139,12 +128,21 @@ class Controller:
             allowance += BOAT_TRANSFER_SECONDS
         root = self.schedule.root
         work = attempt_dir(root, request["id"])
+        options = request.get("arguments", {})
+        if options.keys() & request.keys():
+            raise ValueError("producer arguments overlap scheduler-owned fields")
+        request.update(options)
         if request["phase"] == "measure":
             self.receiver.issue(request, ancestors)
+            request["rows"] = self.receiver.catalog.shard(request["suite"], request["shard"]).get("rows", {})
             if request["pool"] == "boat-law":
                 from perf_board.check_jobs import law_baseline
                 request["law_baseline"] = law_baseline(self.receiver.store, self.receiver.catalog, ancestors,
                                                        request["sha"], request["slot"])
+        if request.get("external"):
+            self.schedule.start(request["id"], int(self.clock()))
+            write_json(work / "request.json", request)
+            return
         write_json(work / "request.json", request)
         control(["systemd-run", "--user", "--quiet", "--no-block", "--collect",
                  f"--unit={schedule_unit(request['id'])}", "--property=MemoryMax=8G",
@@ -156,7 +154,15 @@ class Controller:
     def tick(self, tip, jobs, distances, *, canary=True):
         now = int(self.clock())
         self.reconcile(now)
-        self.schedule.select(tip, jobs, now, canary_target=CANARY_TARGET if canary else None, distance=distances)
+        self.schedule.select(tip, [job for job in jobs if job.suite != "row-bisect"], now,
+                             canary_target=CANARY_TARGET if canary else None, distance=distances)
+        for job in jobs:
+            if job.suite == "row-bisect":
+                from perf_board.remaining_jobs import bisect_candidates
+
+                for incident, sha, regression in bisect_candidates(self.receiver.store):
+                    if sha in distances:
+                        self.schedule.select_bisect(job, sha, incident, regression, now)
         for request in self.schedule.claim(now):
             try:
                 index = distances.get(request["sha"])
@@ -232,10 +238,12 @@ class Controller:
             attempt = row["id"]
             work = attempt_dir(self.schedule.root, attempt)
             receipt = work / "result.json"
-            if not receipt.is_file() and now < row["deadline"]:
+            external = json.loads(row["payload"]).get("arguments", {}).get("external", False)
+            if not external and not receipt.is_file() and now < row["deadline"]:
                 continue
             try:
-                if self.live_unit(attempt) or self.live_vm(row, work, now) or self.live_kiln(row, work, now):
+                if not external and (self.live_unit(attempt) or self.live_vm(row, work, now)
+                                     or self.live_kiln(row, work, now)):
                     continue
                 result = json.loads(receipt.read_text()) if receipt.is_file() else None
                 terminal = None
@@ -253,6 +261,8 @@ class Controller:
                         result["outcome"] = "infrastructure"
                         result["detail"]["reason"] = "producer exited without a receiver finish event"
                 if result is None:
+                    if now < row["deadline"]:
+                        continue
                     outcome = "timeout" if row["started"] is not None else "infrastructure"
                     result = {"outcome": outcome, "ended": now, "detail": {
                         "reason": "worker budget expired" if outcome == "timeout" else "worker never acquired its lease",

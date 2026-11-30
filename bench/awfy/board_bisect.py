@@ -5,9 +5,7 @@ from collections import deque
 from contextlib import contextmanager
 import csv
 from decimal import Decimal
-import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +17,6 @@ from receipt import INSTRUCTION_LIMIT
 ROOT = Path(__file__).resolve().parents[2]
 PREPARE = ("import runpy,sys; sys.path.insert(0, 'bench/awfy'); "
            "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')")
-FAILED = re.compile(r"(.+) ([\d,]+) -> ([\d,]+) \([+-][\d.]+%\) FAIL")
 # Each commit's build.py points XDG_CACHE_HOME and XDG_DATA_HOME into its image
 # directory. They hold that commit's compiled package products, about 2 GB, and
 # the screen stages only the linked images, so each prepare drops them.
@@ -37,23 +34,6 @@ def revisions(good, bad):
     if not chain or git("rev-parse", f"{chain[0]}^1") != good:
         raise ValueError("baseline must precede the board commit on its first-parent history")
     return [good, *chain]
-
-
-def board_rows(baseline, candidate):
-    good, bad = (json.loads(path.read_text()) for path in (baseline, candidate))
-    if good["complete"] is not True or bad["exit_status"] != 3:
-        raise ValueError("expected a complete baseline and a board gate failure")
-    counts = [{row["key"]: row.get("sample", {}).get("instructions")
-               for row in board.get("instruction_receipt", {}).get("rows", [])} for board in (good, bad)]
-    rows = []
-    for line in bad.get("instruction_comparison", {}).get("details", []):
-        match = FAILED.fullmatch(line)
-        if match and match[1].partition("/")[0] in ("awfy", "pool", "arena"):
-            observed = [int(value.replace(",", "")) for value in match.groups()[1:]]
-            if observed != [arm.get(match[1]) for arm in counts]:
-                raise ValueError(f"{match[1]}: comparison counts differ from the supplied board receipts")
-            rows.append(screen.workload(match[1]))
-    return good["commit"], bad["commit"], rows
 
 
 class ScreenProbes:
@@ -98,12 +78,12 @@ class ScreenProbes:
             scratch = Path(temporary)
             bundle = scratch / "bundle"
             bundle.mkdir()
-            args = argparse.Namespace(base=base, candidate=candidate, awfy=self.args.awfy)
-            job = screen.screen_job(args, bundle, rows, instructions_only=True)
+            screen.stage_pair(base, candidate, self.args.awfy, bundle, rows, instructions_only=True)
             subprocess.run([ROOT / "tools/boat-dispatch", "--job-class", self.args.job_class,
                             "--log-dir", scratch / "logs",
                             "--bundle-cache", scratch / "archives", "--fetch", f"instructions.tsv:{scratch}",
-                            job["lane"], job["bundle"], job["command"]], check=True)
+                            "perf-row-bisect", bundle, "python3 screen.py sample --instructions-only > instructions.tsv"],
+                           check=True)
             receipt = scratch / "instructions.tsv"
             counts = read_counts(receipt, dict(base=self.good, candidate=commit), rows)
             retained = self.args.out / tag
@@ -207,26 +187,15 @@ def main():
     parser.add_argument("--langarena", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--limit", type=Decimal, default=INSTRUCTION_LIMIT)
     parser.add_argument("--job-class", choices=("law", "perf"), default="law")
-    parser.add_argument("--board", type=Path)
-    parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--good")
-    parser.add_argument("--bad")
-    parser.add_argument("--row", type=screen.workload, action="append")
+    parser.add_argument("--good", required=True)
+    parser.add_argument("--bad", required=True)
+    parser.add_argument("--row", type=screen.workload, action="append", required=True)
     args = parser.parse_args()
     if not args.limit.is_finite() or args.limit <= 0:
         parser.error("--limit must be finite and positive")
     try:
-        if args.board and args.baseline and not any((args.good, args.bad, args.row)):
-            good, bad, rows = board_rows(args.baseline, args.board)
-        elif args.good and args.bad and args.row and not any((args.board, args.baseline)):
-            good, bad, rows = args.good, args.bad, args.row
-        else:
-            parser.error("supply --baseline and --board, or --good, --bad and --row")
-        if not rows:
-            print("No runtime instruction rows to bisect.")
-            return 0
         status = 0
-        for found, line in run(args, good, bad, sorted(set(rows))):
+        for found, line in run(args, args.good, args.bad, sorted(set(args.row))):
             announce(args.alert, line)
             if not found:
                 status = 1

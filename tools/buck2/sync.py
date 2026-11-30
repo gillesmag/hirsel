@@ -453,7 +453,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                                     '"//tools/buck2:generated.py", "//tools/buck2:action_sizes_from_log.py", '
                                     '"//tools/buck2:test_sizes_from_usage.py", "//tools/buck2:test_requirements.bzl"]')))
 
-    python_gates(out, call, Raw)
+    python_gates(out, call, Raw, READS, ROOT)
 
     def label(package_id: str) -> str:
         package = packages[package_id]

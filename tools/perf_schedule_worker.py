@@ -5,8 +5,9 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import runpy
-import shutil
 import shlex
+import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -46,18 +47,22 @@ def snapshot_output(source, checkout, snapshot, deadline):
     return destination
 
 
+def select_checkout(checkout, repository, sha, deadline):
+    if checkout.exists():
+        command(["git", "checkout", "--detach", "--quiet", sha], deadline, cwd=checkout)
+    else:
+        command(["git", "-C", repository, "worktree", "add", "--detach", "--quiet", checkout, sha], deadline)
+
+
 def build(request, repository, work, deadline):
     checkout = Path(request["checkout"])
-    if checkout.exists():
-        command(["git", "checkout", "--detach", "--quiet", request["sha"]], deadline, cwd=checkout)
-    else:
-        command(["git", "-C", repository, "worktree", "add", "--detach", "--quiet", checkout,
-                 request["sha"]], deadline)
+    select_checkout(checkout, repository, request["sha"], deadline)
     canary = request["phase"] == "canary-prebuild"
-    receipt = {"checkout": str(checkout)}
+    receipt = {"checkout": str(checkout), "sha": request["sha"]}
     try:
         execution = submit_inputs(checkout, work, deadline, request["targets"], materialize=not canary,
-                                  platform=request["platform"], fast_class=canary, keep_going=True)
+                                  platform=request["platform"], fast_class=canary, keep_going=True,
+                                  fetch_registry=False)
         outputs = execution.pop("outputs")
         receipt["execution"] = execution
         complete = {}
@@ -93,6 +98,8 @@ def build(request, repository, work, deadline):
                     asset["shipping"] = {"path": str(pinned),
                                          "sha256": receipt["shipping"][f"{kind}_archive_sha256"
                                                                         if kind == "runtime" else "compiler_sha256"]}
+                compiler["provenance"] = receipt["shipping"]
+                compiler["build_event_log"] = execution["event_log"]
             if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
                 llvm = checkout / "tools/buck2/toolchains/llvm-files"
                 for directory in ("engine", "lib"):
@@ -193,6 +200,16 @@ def prepare_kit(request, repository, work, deadline=None):
             if "path" in entry:
                 source /= relative(entry["path"])
             staged.setdefault(target, []).append(str(destination))
+        elif "tree" in entry:
+            archive = work / "source.tar"
+            try:
+                command(["git", "archive", "--output", archive, request["sha"], *entry["tree"]],
+                        deadline, cwd=repository)
+                with tarfile.open(archive) as tracked:
+                    tracked.extractall(kit / destination, filter="data")
+            finally:
+                archive.unlink(missing_ok=True)
+            continue
         else:
             source = repository / relative(entry["source"])
             if not source.resolve().is_relative_to(repository.resolve()):
@@ -229,7 +246,7 @@ def reproduce_events(work, receiver, attempt):
 def measure_boat(request, repository, work, deadline, receiver):
     started = time.monotonic()
     law = request["pool"] == "boat-law"
-    kit = prepare_kit(request, repository, work, deadline) if law else prepare_kit(request, repository, work)
+    kit = prepare_kit(request, repository, work, deadline)
     evidence, returned = "perf-evidence", work / "returned"
     remote = (f"mkdir -p {EVENTS} {evidence} && export HIRSEL_PERF_EMIT=./perf-board-emit && "
               "exec python3 perf_board_guest.py perf-request.json")
@@ -283,7 +300,7 @@ def measure_kiln(request, repository, work, deadline, receiver):
     remote = f".local/state/hirsel-perf-kiln/{request['id']}"
     ssh = ["ssh", *SSH_OPTIONS, host]
     prepared = time.monotonic()
-    kit = prepare_kit(request, repository, work)
+    kit = prepare_kit(request, repository, work, deadline)
     archive = work / "kit.tar.gz"
     try:
         dispatcher = runpy.run_path(str(TOOLS / "boat-dispatch"))
@@ -329,8 +346,11 @@ def measure_kiln(request, repository, work, deadline, receiver):
 
 
 def work_attempt(request, repository, work, deadline, receiver):
-    if request["phase"] != "measure":
+    phase = request["phase"]
+    if phase in ("build", "prepare", "canary-prebuild"):
         return build(request, repository, work, deadline)
+    if phase != "measure":
+        raise ValueError(f"unsupported dispatch phase: {phase}")
     if request["pool"] in BOAT_POOLS:
         if request["reservation"].get("physical"):
             return "unavailable", {"phase": "admit", "reason": "Boat does not attest distinct physical cores"}
@@ -340,11 +360,32 @@ def work_attempt(request, repository, work, deadline, receiver):
     before = time.monotonic()
     path = work / "request.json"
     argv = [*request["command"], path]
-    if request["reservation"].get("cpus") and "subjects" not in request["ticket"]:
+    request["state"] = str(work.parents[1])
+    if request["suite"] == "build-diagnostics":
+        request["build_event_log"] = request["artifacts"]["//:hirsel-cli-bin-hirsel"]["build_event_log"]
+        # The controller is the observer of these remote action receipts. The
+        # command log, rather than a measurement lease, identifies the actions.
+        cpu_model = next(line.partition(":")[2].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                         if line.startswith("model name"))
+        observer = {"class": request["host"], "id": socket.gethostname(), "cpu_model": cpu_model,
+                    "core_kind": "controller", "cpus": {"observer": sorted(os.sched_getaffinity(0))},
+                    "kernel": os.uname().release}
+        request["host"] = observer | {"environment": hashlib.sha256(json.dumps(observer, sort_keys=True).encode()).hexdigest()}
+    write_json(path, request)
+    if (request["suite"] != "build-diagnostics" and request["reservation"].get("cpus")
+            and "subjects" not in request["ticket"]):
         write_json(path, request | {"evidence_output": str(work / "returned/perf-evidence"),
                                    "evidence_dir": f"dispatch/{request['id']}/returned/perf-evidence"})
         argv = [sys.executable, TOOLS / "perf_board_guest.py", path]
+    checkout = repository
+    if request["command"] == ["tools/perf-check-worker"]:
+        # Controller checks share one scheduler lane. They must read the selected
+        # sources even if the installed controller and origin/main have diverged.
+        checkout = work.parents[1] / "check-checkout"
+        select_checkout(checkout, repository, request["sha"], deadline)
+        if request["suite"] == "launcher-cgroup":
+            command([sys.executable, checkout / "tools/buck2/prepare.py"], deadline, cwd=checkout)
     status = run_logged(argv, work, deadline,
-                        cwd=repository, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})
+                        cwd=checkout, env=os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver)})
     return MEASURE_OUTCOMES.get(status, "infrastructure"), {
         "phase": "measure", "status": status, "measure_s": time.monotonic() - before}

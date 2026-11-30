@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule Hirsel performance and correctness jobs
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/hirsel-perf/controller
+ExecStart=%h/.local/share/hirsel-perf/controller/tools/perf-tick
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=55s

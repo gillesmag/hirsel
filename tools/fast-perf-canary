@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import re
 import shutil
 import signal
 import subprocess
@@ -632,13 +631,8 @@ def receive(briefs, payload):
                 write_json(destination, report)
             summary = render(report).encode()
             atomic_file(region / 'CURRENT-CANARY.md', summary)
-            current = briefs / 'CURRENT-CANARY.md'
-            last = None
-            if current.is_file():
-                last = re.search(r'fast-perf-canary/runs/(' + RUN_ID.pattern + r')/canary\.json',
-                                 current.read_text())
-            if report['kind'] == 'main' and (last is None or run >= last[1]):
-                atomic_file(current, summary)
+            if report['kind'] == 'main' and report['trigger'] != 'manual':
+                write_json(canary / 'perf-inbox' / f'{run}.json', report)
         else:
             raise ValueError('unknown delivery type')
 

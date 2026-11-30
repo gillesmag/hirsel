@@ -581,13 +581,14 @@ def stage(driver, bundle, scratch, deadline, cwd):
 
 
 def submit_inputs(checkout, work, deadline, build_target=TARGET, *, materialize,
-                  platform='//tools/buck2:release', fast_class=True, keep_going=False):
+                  platform='//tools/buck2:release', fast_class=True, keep_going=False, fetch_registry=True):
     """Build the input bundle on the fast Kiln class; a prebuild leaves outputs remote."""
     config = ConfigParser(interpolation=None)
     targets = (build_target,) if isinstance(build_target, str) else tuple(build_target)
     expression = targets[0] if len(targets) == 1 else f'set({" ".join(targets)})'
     started = deadline.clock()
-    command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
+    if fetch_registry:
+        command([sys.executable, '-c', CARGO_FETCH], deadline, cwd=checkout)
     try:
         command([sys.executable, checkout / 'tools/buck2/prepare.py'], deadline, cwd=checkout)
     except CommandError as error:

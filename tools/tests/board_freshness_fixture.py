@@ -9,18 +9,13 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1]
 
 
-def without_host_mise(base):
-    # The wrapper fixtures exercise board stages. Tool discovery has its own fixture.
-    mise = base / "mise"
-    mise.write_text("#!/bin/sh\nexit 1\n")
-    mise.chmod(0o755)
-
-
 def assert_page_publication(test):
     sys.path.insert(0, str(TOOLS))
     from perf_board import output
+    from perf_board.check_jobs import Worker, verdict
     from perf_board.page import Timing
     from perf_board.render import publish
+    from perf_board.store import Store
     from perf_board_fixture import Feed, INSTRUCTIONS, LAWS, suite
 
     with tempfile.TemporaryDirectory() as temporary:
@@ -34,7 +29,8 @@ def assert_page_publication(test):
         store, catalog = feed.store, feed.catalog
         timing = {("awfy", "main", "boat"): Timing.for_cadence(
             "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z")}
-        commits = ["a" * 40, "b" * 40, "c" * 40]
+        commits = [letter * 40 for letter in "abcde"]
+
         def render():
             return publish(store, catalog, path, timing=timing, evidence_root=base / "evidence")
 
@@ -63,7 +59,12 @@ def assert_page_publication(test):
         first = acquire(1, "2026-11-30T08:01:00Z")
         feed.now = "2026-11-30T09:00:00Z"
         acquire(2)
-        feed.record_laws()
+        law_ticket = feed.ticket("laws", "d" * 40, 1, shard="store")
+        worker = Worker({"ticket": law_ticket, "evidence_output": str(base / "law"), "evidence_dir": "laws"})
+        code = worker.command(["python3", "-c", "import threading; threading.Event().wait()"],
+                              timeout=0.1, affinity=None)
+        test.assertEqual(code, 124)
+        feed.record_laws(law_ticket, verdict(code))
         feed.record_vopr("2026-11-30T07:00:00Z", seeds=1200, outcome="ok")
         feed.record_vopr(feed.now, seeds=0, outcome="zero-seeds")
         page_generation = render()
@@ -72,7 +73,7 @@ def assert_page_publication(test):
         test.assertIn(f"[500](evidence/{first[0]['attempt_id']}/hirsel.json ", shown)
         test.assertIn("aaaaaaaa · vm-a · 2026-11-30 08:01:00Z", shown)
         test.assertIn("bbbbbbbb · not-ready · 2026-11-30 09:00:00Z · RE inputs unavailable", shown)
-        test.assertIn("Laws · timed-out · 3/4 checked · [store · package exceeded deadline]", shown)
+        test.assertIn("Laws · timed-out · 3/4 checked · [store · exit 124]", shown)
         test.assertIn("VOPR · [nightly · zero-seeds · 0/1200 seeds", shown)
         test.assertIn("last full sweep 2026-11-30 07:00:00Z · Boat capacity", shown)
         test.assertIn("2.000× Rust", shown)
@@ -99,11 +100,37 @@ def assert_page_publication(test):
         test.assertEqual(alert_log(), exported)
 
         feed.now = "2026-11-30T10:10:00Z"
-        acquire(3, feed.now)
+        current = acquire(3, feed.now)
         render()
         test.assertIn("cccccccc · vm-a · 2026-11-30 10:10:00Z", path.read_text())
         test.assertIn("2.000× Rust", path.read_text())
         test.assertEqual([(a["rule"], a["transition"]) for a in alert_log()[6:]], [("stale", "recovered")] * 2)
+
+        feed.now = "2026-11-30T10:11:00Z"
+        lost = feed.ticket("awfy", commits[3], 4, commits[:3])
+        row = feed.sample(lost, "mandelbrot", "hirsel", feed.now, instructions=505)
+        store.fence(lost["attempt_id"], "worker disappeared after delivering a row")
+        render()
+        test.assertIn(f"[505](evidence/{lost['attempt_id']}/hirsel.json ", path.read_text())
+        test.assertIn("worker disappeared", path.read_text())
+
+        feed.now = "2026-11-30T10:12:00Z"
+        latest = acquire(5, feed.now)
+        generation = render()
+        published, exported = path.read_bytes(), alert_log()
+        store = feed.store = Store(store.base, clock=lambda: feed.now)
+        feed.submit(row)
+        test.assertEqual(render(), generation)
+        test.assertEqual(path.read_bytes(), published)
+        test.assertEqual(alert_log(), exported)
+        with store.snapshot() as db:
+            decision = db.execute("""SELECT baseline_attempt_id FROM comparison
+                WHERE attempt_id=? AND row='mandelbrot' AND metric='instructions'""",
+                (latest[0]["attempt_id"],)).fetchone()
+        test.assertEqual(decision[0], current[0]["attempt_id"])
+        test.assertIn("eeeeeeee · vm-a · 2026-11-30 10:12:00Z", path.read_text())
+        test.assertIn("Laws · timed-out · 3/4 checked", path.read_text())
+        test.assertIn("last full sweep 2026-11-30 07:00:00Z", path.read_text())
 
 
 

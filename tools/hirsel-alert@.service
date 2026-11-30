@@ -1,7 +1,0 @@
-[Unit]
-Description=Record a Hirsel %i failure
-
-[Service]
-Type=oneshot
-# The producer can fail before it switches its checkout.
-ExecStart=/bin/bash -o pipefail -c '/usr/bin/git -C "$$1" show refs/remotes/origin/main:tools/board-freshness.py | /usr/bin/python3 - --base %h/.local/share/hirsel-board --service-failure-producer "$$2" --current /workspace/code/hirsel-briefs/CURRENT-BOARD.md' _ %h/.local/share/hirsel-board/main %i

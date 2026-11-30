@@ -36,7 +36,7 @@ unpack_toolchain(
     visibility = ["PUBLIC"],
 )
 
-export_file(name = "deb_unpack.py", mode = "reference", visibility = ["root//:test-deb-unpack"])
+export_file(name = "deb_unpack.py", mode = "reference", visibility = ["root//:test-deb-unpack", "root//bench/perf-canary:"])
 export_file(name = "unpack.py")
 export_file(name = "unpack-source", src = "unpack.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "link_kit.py", visibility = ["PUBLIC"])

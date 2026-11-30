@@ -29,7 +29,7 @@ def rss_snapshot(path):
     return int(rss.split()[1]) * 1024, timestamp
 
 
-def prepare(out, artifacts):
+def prepare(out, artifacts, *, libraries=ROOT / "core"):
     if artifacts.get("diagnostic") is not False or artifacts.get("runtime_archive_profile") != SHIPPING:
         raise ValueError("Checkbox requires the shipping runtime")
     for path in (artifacts["compiler"], artifacts["runtime"]):
@@ -42,7 +42,7 @@ def prepare(out, artifacts):
     flags = ["--backend", "llvm", "--release", "--runtime", artifacts["runtime"], "--cc",
              ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang", "--json"]
     with (out / "build.json").open("wb") as log:
-        executable = qualify.build(artifacts["compiler"], out, prefix=(CAP,), flags=flags, stdout=log)
+        executable = qualify.build(artifacts["compiler"], out, libraries, prefix=(CAP,), flags=flags, stdout=log)
     verdict = json.loads((out / "build.json").read_text())
     if not verdict["accepted"] or not verdict["native"]["linked"] or verdict.get("stopped"):
         raise ValueError("Checkbox shipping image was refused")

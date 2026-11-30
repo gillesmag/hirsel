@@ -1,9 +1,0 @@
-[Unit]
-Description=Derive the Hirsel board's per-row A/A noise floors weekly
-
-[Timer]
-OnCalendar=Sun *-*-* 12:00:00 UTC
-AccuracySec=1min
-
-[Install]
-WantedBy=timers.target

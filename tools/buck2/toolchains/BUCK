@@ -87,6 +87,18 @@ llvm_tree(
     visibility = ["PUBLIC"],
 )
 
+# The x86 Rust toolchain used by the matched perf peers and the timed Compile kit.
+llvm_tree(
+    name = "perf-rustc",
+    srcs = {p.removeprefix("rust-files/"): p for p in glob([
+        "rust-files/bin/rustc",
+        "rust-files/lib/*.so*",
+        "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/bin/**",
+        "rust-files/lib/rustlib/x86_64-unknown-linux-gnu/lib/**",
+    ])},
+    visibility = ["root//bench/perf-canary:"],
+)
+
 # Metadata checks use the released std, including Darwin's prebuilt libstd.
 [
     llvm_tree(
@@ -117,6 +129,7 @@ llvm_tree(
         "llvm-files/bin/lld",
         "llvm-files/bin/llvm-ar",
         "llvm-files/bin/llvm-nm",
+        "llvm-files/bin/llvm-ranlib",
         "llvm-files/bin/llvm-objcopy",
         "llvm-files/lib/*.so.*",
         "llvm-files/lib/clang/**",

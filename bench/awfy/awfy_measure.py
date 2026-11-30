@@ -109,10 +109,10 @@ def probe(pattern, command):
     return 0
 
 
-def stripped_image(binary):
+def stripped_image(binary, *, strip="strip"):
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "stripped"
-        strip_image(binary, output)
+        strip_image(binary, output, strip=strip)
         return {"bytes": output.stat().st_size, "image_sha256": sha256(output),
                 "binary_sha256": sha256(binary)}
 
@@ -216,7 +216,7 @@ def runtime_cases(suite, directory, upstream):
                     if name != "Hello")
 
 
-def size_board(build, upstream):
+def size_board(build, upstream, *, strip="strip"):
     """Verify the original AWFY inputs and compare each fresh harness once."""
     originals = [(name, commands) for name, commands in rows(build, False, upstream) if name != "Hello"]
     if len(originals) != 14 or len({name for name, _ in originals}) != 14:
@@ -228,13 +228,13 @@ def size_board(build, upstream):
                                  env=env, stdout=subprocess.PIPE, check=True)
             if not any(re.fullmatch(marker, line) for line in run.stdout.splitlines(keepends=True)):
                 raise ValueError(f"{side} did not verify {name}")
-    return verified_sizes(build, [name for name, _ in originals])
+    return verified_sizes(build, [name for name, _ in originals], strip=strip)
 
 
-def verified_sizes(build, names):
-    images = {side: stripped_image(build / f"{side}-harness") for side in SIDES}
+def verified_sizes(build, names, *, strip="strip"):
+    images = {side: stripped_image(build / f"{side}-harness", strip=strip) for side in SIDES}
     sizes = {side: image["bytes"] for side, image in images.items()}
-    strip_version = subprocess.check_output(["strip", "--version"], text=True).splitlines()[0]
+    strip_version = subprocess.check_output([strip, "--version"], text=True).splitlines()[0]
     return {"verified_workloads": names, "stripped_bytes": sizes, "images": images,
             "strip_version": strip_version, "strip_flags": list(STRIP_FLAGS),
             "hirsel_over_rust": sizes["hirsel"] / sizes["rust"],

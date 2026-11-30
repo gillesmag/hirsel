@@ -224,8 +224,13 @@ def python_runners(root, rules):
                     break
             runners.add((root / command).resolve())
     # The dispatcher registers Python harness calls directly, without a shell stage.
-    for name in ('check_jobs.py', 'remaining_jobs.py'):
-        producer = root / 'tools/perf_board' / name
+    entry_points = {
+        'tools/perf_board/check_jobs.py': root,
+        'tools/perf_board/remaining_jobs.py': root,
+        'bench/awfy/weekly_jobs.py': root / 'bench',
+    }
+    for name, prefix in entry_points.items():
+        producer = root / name
         if not producer.is_file():
             continue
         for node in ast.walk(ast.parse(producer.read_text())):
@@ -234,7 +239,7 @@ def python_runners(root, rules):
                 continue
             script = node.args[0]
             if isinstance(script, ast.Constant) and isinstance(script.value, str):
-                runners.add((root / script.value).resolve())
+                runners.add((prefix / script.value).resolve())
     return runners
 
 

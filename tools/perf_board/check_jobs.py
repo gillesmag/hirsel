@@ -322,32 +322,7 @@ def law_package(w, subject, output, seconds):
 
 
 def laws(w):
-    seconds = JOBS[w.job].seconds - 60
-    if not w.subject.startswith("batch/"):
-        return law_package(w, w.subject, w.out, seconds)
-    deadline = time.monotonic() + seconds
-    packages = [subject for subject in w.ticket["subjects"] if subject != w.subject]
-    checked = 0
-    failure = None
-    for subject in packages:
-        remaining = int(deadline - time.monotonic())
-        if remaining < 1:
-            failure = Result("timed-out", reason="law batch deadline expired (exit 124)")
-            break
-        started = wire.now()
-        path = f"{subject}/run.log"
-        w.status(Result("running", expected=None), subject=subject, path=path, started=started)
-        result = law_package(w, subject, w.out / subject, remaining)
-        w.status(result, subject=subject, path=path, started=started)
-        checked += result.complete
-        if result.outcome == "timed-out":
-            failure = result
-            break
-        if result.outcome != "ok" and failure is None:
-            failure = result
-    if failure is not None:
-        return Result(failure.outcome, checked, len(packages), failure.reason, checked == len(packages))
-    return Result("ok", checked, len(packages), complete=True)
+    return law_package(w, w.subject, w.out, JOBS[w.job].seconds - 60)
 
 
 def trace(w):
@@ -372,26 +347,31 @@ def s4_counts(w):
     sys.path.insert(0, str(ROOT / "core/tools"))
     import law_board
 
-    sdk = [w.artifact(target) for target in law_board.SDK_INPUTS]
-    transfer = w.artifact("//:bench-store-transfer")
+    if w.subject == "main":
+        from perf_board.store import Store
+
+        statuses = {row["subject"]: row for row in Store(w.request["state"]).check_status(job="s4-counts")
+                    if row["commit"] == w.ticket["commit"] and row["subject"] in law_board.S4_COUNTS}
+        (w.out / "s4.json").write_bytes(wire.canonical(statuses))
+        expected = len(law_board.S4_COUNTS)
+        if len(statuses) != expected or any(row["finished_at"] is None for row in statuses.values()):
+            return Result("partial", sum(row["finished_at"] is not None for row in statuses.values()),
+                          expected, "fixed-work subject receipts are pending")
+        reds = [row for row in statuses.values() if row["outcome"] != "ok"]
+        return Result("failed" if reds else "ok", expected, expected,
+                      reds[0]["first_error"] if reds else None, complete=True)
+    sdk = [w.artifact(target) for target in law_board.SDK_INPUTS] if w.subject == "sdk/steady/one" else None
+    transfer = w.artifact("//:bench-store-transfer") if w.subject == "transfer/body" else None
     with law_board.temporary_scratch("s4-objects-", w.out) as scratch:
         rows = law_board.collect_s4(w.toolchain(), w.out, scratch, sdk=sdk, transfer=transfer,
-                                    report_counts=False)
+                                    subjects=(w.subject,))
     (w.out / "s4.json").write_bytes(wire.canonical(rows))
-    for name, row in rows.items():
-        status = row["status"]
-        if status == "ok":
-            result = Result("ok", 1, complete=True)
-        else:
-            result = Result("failed" if status == "failed" else "partial",
-                            int(status == "failed"), reason=row["reason"], complete=(status == "failed"))
-        w.status(result, subject=name, path="s4.json")
-    checked = sum(row["status"] != "incomplete" for row in rows.values())
-    errors = [f"{name}: {row['reason']}" for name, row in rows.items() if row["status"] != "ok"]
-    if not errors:
-        return Result("ok", checked, len(rows), complete=True)
-    return Result("failed" if checked == len(rows) else "partial", checked, len(rows), errors[0],
-                  checked == len(rows))
+    row = rows[w.subject]
+    if row["status"] == "ok":
+        return Result("ok", 1, 1, complete=True)
+    if row["status"] == "failed":
+        return Result("failed", 1, 1, row["reason"], complete=True)
+    return Result("partial", 0, 1, row["reason"])
 
 
 def containment(w):
@@ -540,23 +520,9 @@ def manifest():
         else:
             rows = None
         shards = {}
-        scheduled = laws.get(name, ("main",))
-        batches = {}
-        if name == "laws":
-            # The 5089 timings put Runner, Store and Platform above 30 minutes
-            # each under contention. Give each its own lease and start the long
-            # packages before the five shards of shorter packages.
-            dedicated = [subject for subject in ("package/runner", "package/store", "package/platform")
-                         if subject in scheduled]
-            packages = [subject for subject in scheduled if subject.startswith("package/")
-                        and subject not in dedicated]
-            batches = {f"batch/{index}": packages[index::5] for index in range(min(5, len(packages)))}
-            scheduled = [*dedicated, *batches, *(subject for subject in scheduled if subject.startswith("pins/"))]
+        scheduled = (*law_board.S4_COUNTS, "main") if name == "s4-counts" else laws.get(name, ("main",))
         for subject in scheduled:
             subjects = [subject, *pin_members.get(subject, ())]
-            subjects.extend(batches.get(subject, ()))
-            if name == "s4-counts":
-                subjects.extend(law_board.S4_COUNTS)
             shards[subject] = ({"kind": "perf", "rows": rows} if rows is not None else
                                {"kind": "check", "subjects": subjects})
         jobs[name] = {"seconds": spec.seconds, "targets": spec.targets, "placement": spec.placement,

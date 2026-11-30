@@ -249,14 +249,14 @@ def port(source, destination, replacements):
 AWFY_GOOSE_CFLAGS = ("-ffp-contract=off", "-gline-tables-only")
 
 
-def goose_release_commands(compiler, source, output, cflags=()):
+def goose_release_commands(compiler, source, output, cflags=(), *, clang="clang"):
     generated = output.with_suffix(".c")
     return ([compiler, "-O2", "--standalone", "-o", generated, source],
-            ["clang", "-O2", "-w", *cflags, generated, "-o", output, "-lm", "-pthread", "-ldl"])
+            [clang, "-O2", "-w", *cflags, generated, "-o", output, "-lm", "-pthread", "-ldl"])
 
 
-def goose_executable(compiler, source, output, env, cflags=()):
-    for command in goose_release_commands(compiler, source, output, cflags):
+def goose_executable(compiler, source, output, env, cflags=(), *, clang="clang"):
+    for command in goose_release_commands(compiler, source, output, cflags, clang=clang):
         subprocess.run([ROOT / "tools/capped", *command], env=env, check=True)
 
 
@@ -273,11 +273,11 @@ def goose(args, matched=False):
     env = getattr(args, "env", capped_env(args.out))
     for module in args.goose_entries:
         goose_executable(args.goose, source / f"{module}.goose", args.out / f"goose-{module}",
-                         env, AWFY_GOOSE_CFLAGS)
+                         env, AWFY_GOOSE_CFLAGS, clang=getattr(args, "clang", "clang"))
 
 
 def stage_awfy_rust(port_root, source):
-    shutil.copytree(port_root / "src", source)
+    shutil.copytree(port_root / "src", source, copy_function=shutil.copyfile)
     main = source / "main.rs"
     port(main, main, {
         "fn run(name: &str, inner: i32)": "fn run(name: &str, inner: i32, input: &str)",

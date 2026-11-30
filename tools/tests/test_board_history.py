@@ -1,7 +1,4 @@
 """The board history should ignore flat counters and short wall-time series."""
-import importlib.util
-from contextlib import redirect_stdout
-from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -12,20 +9,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-SCRIPT = Path(__file__).resolve().parents[1] / "board-history.py"
-sys.path.insert(0, str(SCRIPT.parent))
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
 PYTHON = sys.executable or "python3"
-# Cut from the board's 2026-11-29T02:29Z toolchain build log: the header, an unrelated
-# write action and the toolchain_packages action, verbatim.
-TOOLCHAIN_EVENTS = Path(__file__).resolve().parent / "fixtures/board-toolchain-events.json-lines"
-
-
-def board_history():
-    spec = importlib.util.spec_from_file_location("board_history", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
 
 def perf_row(contract, *, peers=(), trend=False):
     return {
@@ -234,7 +220,7 @@ class BoardHistoryTest(unittest.TestCase):
         from perf_board.catalog import Catalog
         from perf_board.store import Store
 
-        sys.path.insert(0, str(SCRIPT.parents[1] / "bench/awfy"))
+        sys.path.insert(0, str(TOOLS.parent / "bench/awfy"))
         from perf_sr import envelope
         from sr_perf_fixture import DIGEST, PINS, REVISION, contract_matrix, documents, expected_values, records, slot
 
@@ -345,7 +331,7 @@ class BoardHistoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "conflicting registration"):
                 store.register_ticket(*booking[:-1], "09:00Z")
             (base / "catalog.json").write_bytes(catalog.raw)
-            cli = [PYTHON, SCRIPT.with_name("perf-board"), "--state", base, "--owner", "store"]
+            cli = [PYTHON, (TOOLS / "perf-board"), "--state", base, "--owner", "store"]
             ticket = json.loads(subprocess.check_output([*cli, "claim", "store", "r1", commit]))
             self.assertEqual(store.register_ticket(*booking)["claimed_at"], ticket["claimed_at"])
             with self.assertRaisesRegex(ValueError, "no unclaimed scheduled ticket"):
@@ -490,7 +476,7 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
                 second = fixture.claim(b, ancestors=[a])
                 sample = fixture.document(second, "plain/r1", 150)
                 raw = json.dumps(sample).encode()
-                child = subprocess.run([PYTHON, "-c", crash, temporary, boundary], cwd=SCRIPT.parent, input=raw)
+                child = subprocess.run([PYTHON, "-c", crash, temporary, boundary], cwd=TOOLS, input=raw)
                 self.assertEqual(child.returncode, code)
                 self.assertEqual(fixture.result("plain/r1", b),
                                  None if boundary == "before" else (150, "regression", first["attempt_id"]))
@@ -646,50 +632,32 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
             window = rows["trend/r1"]["arms"]["hirsel"]["current"]["comparisons"]["instructions"]
             self.assertEqual((window["trend"], window["trend_count"]), (1, 7))
 
-    def test_flat_series_and_seven_sample_wall_time_trend(self):
+
+    def test_build_diagnostics_keep_execution_and_upload_separate_from_hits(self):
+        from perf_board.build_diagnostics import observe
+
+        def event(cached, execution, upload, *, failed=False):
+            report = {"details": {
+                "command_kind": {"command": {"RemoteCommand": {
+                    "action_digest": "test/1", "cache_hit": cached,
+                    "details": {"platform": {"properties": []}},
+                }}},
+                "metadata": {"start_time": [100, 0], "execution_time_us": execution,
+                             "input_materialization_duration_us": 200000, "queue_duration_us": 100000,
+                             "wall_time_us": execution + upload + 300000},
+            }}
+            action = {"key": {"owner": {"TargetLabel": {
+                "label": {"package": "root//", "name": "toolchain-packages"},
+            }}}, "name": {"category": "toolchain_packages", "identifier": ""},
+                      "commands": [report], "failed": failed}
+            return {"Event": {"data": {"SpanEnd": {"data": {"ActionExecution": action}}}}}
+
+        events = [event(True, 903689909, 432629715), event(False, 903689909, 432629715)]
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-
-            def record(day, seconds):
-                run = base / "runs" / f"202611{day:02d}T031500Z-fixture" / "board"
-                run.mkdir(parents=True)
-                data = {"complete": True, "exit_status": 0, "rows": [
-                    {"goal": "LangArena", "row": name, "metrics": ["instructions", "seconds"],
-                     "samples": {"hirsel": {"status": "ok", "instructions": 1000, "seconds": duration}}}
-                    for name, duration in (("flat", 2), ("trend", seconds))
-                ]}
-                (run / "board.json").write_text(json.dumps(data))
-                return run.parent
-
-            module = board_history()
-
-            def history(command, *args):
-                output = StringIO()
-                with patch.object(Path, "home", return_value=base), patch.object(
-                    sys, "argv", [str(SCRIPT), command, "--base", str(base), *map(str, args)]
-                ), redirect_stdout(output):
-                    self.assertEqual(module.main(), 0)
-                return output.getvalue()
-
-            for day in range(19, 25):
-                record(day, day - 18)
-            history("append")
-            self.assertEqual(history("detect"), "")
-            last = record(25, 7)
-            history("append", last)
-            history("append", last)
-            changes = [json.loads(line) for line in history("detect").splitlines()]
-            self.assertEqual([(c["row"], c["kind"], c["before"], c["after"]) for c in changes],
-                             [("trend", "trend", 1, 7)])
-
-    def test_packing_duration_from_a_recorded_toolchain_event_log(self):
-        history = board_history()
-        rows = {row: seconds for _, row, _, _, _, seconds, _ in history.build_samples(TOOLCHAIN_EVENTS)}
-        # 5041 measured packing at 903.689 s; upload is wall 1336.539317 s less execution
-        # 903.689909 s, input materialization 0.213833 s and queue 0.005860 s.
-        self.assertEqual(rows, {"packing execute": 903.689909, "packing upload": 432.629715})
-        # 5045 then saw 1448 s; the history detector's step test must flag it.
-        self.assertTrue(history.step(history.BUILD_METRIC, rows["packing execute"], 1448))
+            log = Path(temporary) / "build.jsonl"
+            log.write_text("".join(json.dumps(item) + "\n" for item in [*events, *events]))
+            packing = observe(log)["packing"]
+        self.assertEqual((packing["wall"], packing["upload"], packing["cached"]), (903.689909, 432.629715, False))
 
 
 class PerfBoardRankingTest(unittest.TestCase):

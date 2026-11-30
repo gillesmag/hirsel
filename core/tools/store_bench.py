@@ -17,10 +17,38 @@ EXPECTED = {'R1': 5000750000, 'R2': 5000750000, 'R3': 4994343687}
 PROFILES = ('dev', 'release')
 
 
+def prepare_inputs(out, source=None):
+    manifest = inputs(ROOT)
+    source = source or ROOT / 'core/programs/store/store.hirsel'
+    frozen = out / 'store.hirsel'
+    frozen.write_text(source.read_text())
+    for item in manifest['packages'][-1]['sources']:
+        if Path(item['file']).name == 'store.hirsel':
+            item['file'] = str(frozen)
+    manifest['packages'][-1]['sources'].append(dict(file=str(ROOT / 'core/programs/store/bench.hirsel'),
+                                                   modules=['bench'], signatures=False))
+    (out / 'inputs.json').write_text(json.dumps(manifest))
+
+
+def build_hirsel(identity, out, host, profile, env, *, admit=True):
+    backend = 'llvm' if profile == 'release' else 'cranelift'
+    native = [*((ROOT / 'tools/capped',) if admit else ()), identity['compiler'], 'build', '--inputs', out / 'inputs.json',
+              '--source-core', '--source-std', '--entry', 'store@1/bench/main',
+              '--backend', backend, '--runtime', identity['runtime'], '--dir', host,
+              '--grant', 'Stdout', '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
+              '--set', 'build.root_limit=134217728', '--store', out / 'store',
+              '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
+              '-o', out / ('hirsel-' + profile), '--json']
+    if profile == 'release':
+        native.append('--release')
+    command(native, out / ('hirsel-' + profile + '-build.json'), env, admit=admit)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--artifacts', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--host-directory', type=Path, help='absolute prepared directory grant')
     p.add_argument('--store-source', type=Path,
                    help='store source to freeze before preparing either native configuration')
     p.add_argument('--samples', type=int, choices=range(1, 6), default=1)
@@ -34,7 +62,7 @@ def main():
         p.error('--unshielded is for instruction samples')
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    host = out / 'host'
+    host = args.host_directory.absolute() if args.host_directory else out / 'host'
     host.mkdir(exist_ok=True)
     identity = json.loads(args.artifacts.read_text())
     check(identity['compiler'], identity)
@@ -42,16 +70,7 @@ def main():
     env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G',
                         'LD_LIBRARY_PATH': str(ROOT / 'tools/buck2/toolchains/llvm-files/lib')}
     if args.prepare:
-        manifest = inputs(ROOT)
-        source = args.store_source or ROOT / 'core/programs/store/store.hirsel'
-        frozen = out / 'store.hirsel'
-        frozen.write_text(source.read_text())
-        for item in manifest['packages'][-1]['sources']:
-            if Path(item['file']).name == 'store.hirsel':
-                item['file'] = str(frozen)
-        manifest['packages'][-1]['sources'].append(dict(file=str(ROOT / 'core/programs/store/bench.hirsel'),
-                                                       modules=['bench'], signatures=False))
-        (out / 'inputs.json').write_text(json.dumps(manifest))
+        prepare_inputs(out, args.store_source)
         rustc = (subprocess.check_output(['rustup', 'which', '--toolchain', '1.99.0', 'rustc'], text=True).strip()
                  if not args.only_language or 'rust' in args.only_language else None)
         metadata = dict(artifacts=identity, source_base=subprocess.check_output(
@@ -61,18 +80,9 @@ def main():
             host=list(os.uname()), cpu_model=subprocess.check_output(['lscpu'], text=True),
             workloads=EXPECTED, sample='one per configuration; population and final drops excluded; OS cache not flushed')
         (out / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n')
-        for profile, backend, opt in [('dev', 'cranelift', '0'), ('release', 'llvm', '3')]:
-            native = [ROOT / 'tools/capped', identity['compiler'], 'build', '--inputs', out / 'inputs.json',
-                      '--source-core', '--source-std', '--entry', 'store@1/bench/main',
-                      '--backend', backend, '--runtime', identity['runtime'], '--dir', host,
-                      '--grant', 'Stdout', '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
-                      '--set', 'build.root_limit=134217728', '--store', out / 'store',
-                      '--cc', ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang',
-                      '-o', out / ('hirsel-' + profile), '--json']
-            if profile == 'release':
-                native.append('--release')
+        for profile, opt in [('dev', '0'), ('release', '3')]:
             if not args.only_language or 'hirsel' in args.only_language:
-                command(native, out / ('hirsel-' + profile + '-build.json'), env)
+                build_hirsel(identity, out, host, profile, env)
             if rustc:
                 command([ROOT / 'tools/capped', rustc, '--edition=2024', '--target=x86_64-unknown-linux-gnu',
                      '-Ctarget-cpu=x86-64', '-Copt-level=' + opt, '-Coverflow-checks=yes', '-Ccodegen-units=1',

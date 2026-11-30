@@ -8,6 +8,18 @@ import re
 import sqlite3
 import uuid
 
+PROFILE = {
+    "awfy": (3600, 0, 35 * 60, 21600),
+    "langarena": (3600, 10 * 60, 45 * 60, 21600),
+    "structures": (21600, 20 * 60, 30 * 60, 0),
+    "compile": (21600, 30 * 60, 40 * 60, 0),
+    "r1": (21600, 0, 20 * 60, 0),
+    "checkbox": (21600, 0, 30 * 60, 0),
+    "store": (86400, 0, 90 * 60, 0),
+    "metal": (86400, 0, 30 * 60, 0),
+    "s4": (86400, 0, 270 * 60, 0),
+}
+
 CANONICAL_TARGETS = ("//:hirsel-cli-bin-hirsel", "//:hirsel-core-rt-archives", "//:hirsel-toolchain")
 RELEASE_PLATFORM = "//tools/buck2:release"
 BUILD_SECONDS = 45 * 60
@@ -39,6 +51,8 @@ class Job:
     reservation: dict = field(default_factory=dict)
     platform: str = RELEASE_PLATFORM
     configuration: str = "release"
+    arguments: dict = field(default_factory=dict)
+    on_build: bool = False
 
     def __post_init__(self):
         if any(not isinstance(part, str) or not part for part in (self.suite, self.shard, self.host)):
@@ -116,6 +130,12 @@ class Schedule:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
         """, (suite, shard, host, phase, pool, sha, slot, now, json.dumps(payload), now))
 
+    def select_bisect(self, job, sha, incident, regression, now):
+        payload = asdict(job)
+        payload["arguments"]["regression"] = regression
+        with self.transaction():
+            self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, incident, now, payload)
+
     def select(self, sha, jobs, now, *, canonical=CANONICAL_TARGETS, canary_target=None, distance=None):
         """Pin each due release selection to the one tip observed by this tick."""
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -135,7 +155,8 @@ class Schedule:
                 if previous:
                     freshness_from = previous["last_start"] or previous["slot"]
                     same_tip = job.freshness and previous["sha"] == sha
-                    if (previous["slot"] >= slot or same_tip and (
+                    same_build = job.on_build and previous["sha"] == sha
+                    if (same_build or previous["slot"] >= slot or same_tip and (
                             previous["state"] != "terminal" or now - freshness_from < job.freshness)):
                         continue
                 self.db.execute("""

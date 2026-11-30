@@ -69,7 +69,9 @@ class Producer:
                 self.notify(payload)
             if self.emit:
                 subprocess.run([self.emit, path], check=True)
-            if self.submit:
+            if callable(self.submit):
+                self.submit(payload)
+            elif self.submit:
                 subprocess.run(self.submit, input=payload, check=True)
         except (OSError, subprocess.CalledProcessError) as error:
             self.delivery_errors.append(f"{event_id}: {error}")

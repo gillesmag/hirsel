@@ -1,6 +1,6 @@
 [Unit]
 Description=Prepare Hirsel main and sweep VOPR seeds on Boat
-OnFailure=hirsel-alert@vopr.service
+OnFailure=hirsel-perf-status.service
 
 [Service]
 Type=oneshot

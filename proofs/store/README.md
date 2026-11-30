@@ -251,7 +251,7 @@ that row, and the `idle_predicts_drain` model admits it, so the edit is F1's beh
 a malformed trace. A removal is matched on its own: the runner also checks that the green
 trace with P's removal moved before the drop is refused at the `remove` row.
 
-The nightly board's laws stage (`tools/nightly-board.sh`) runs the law once, fresh, and
+The nightly Store retention check (`tools/perf-check-worker`) runs the law once, fresh, and
 `check_proofs.py --trace-only --trace-from-tests` on its report; a red law or a refused trace
 is a Store law red (about 10 s). Removal is observed by listing the directory after each call,
 so it is ordered against the call's publication only by the cut row that precedes it.

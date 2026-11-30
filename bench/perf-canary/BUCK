@@ -1,3 +1,4 @@
+load(":board_kits.bzl", "perf_board_kits")
 load("//tools/buck2:defs.bzl", "INSTALLED_SH", "TAR_SH")
 load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
 load("//tools/buck2:platforms.bzl", "budget_constraint", "pool_budget_name")
@@ -317,3 +318,7 @@ filegroup(
         ("vector", ["vector-bench"]),
     ]
 ]
+
+export_file(name = "rows.json", mode = "reference", visibility = ["root//:perf-board-kit-sources"])
+
+perf_board_kits()

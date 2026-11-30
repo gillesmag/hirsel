@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-import board
+from compare_suites import CAP, LOCK, prepare_checkbox
 import build
 from checkbox_server import private_server
 import receipt
@@ -48,7 +48,7 @@ def sample(work, output, snapshots, prepared, mode, clients, server_cpu, loader_
         with private_server(command, address, output, env, server_cpu, executable.parent) as pid:
             load = [tools / "wire-load", mode, "--url", f"ws://{address}/hirsel", "--wants", wants,
                     "--clients", str(clients), "--server-pid", str(pid), "--server-snapshots", snapshots]
-            result = subprocess.run(["taskset", "-c", str(loader_cpu), board.CAP, *load], env=env, capture_output=True)
+            result = subprocess.run(["taskset", "-c", str(loader_cpu), CAP, *load], env=env, capture_output=True)
             (output / "client.stdout").write_bytes(result.stdout)
             (output / "client.stderr").write_bytes(result.stderr)
         row = receipt.read(output / "client.stdout")
@@ -65,7 +65,7 @@ def sample(work, output, snapshots, prepared, mode, clients, server_cpu, loader_
 def collect(args, work):
     artifacts = receipt.read(args.artifacts)
     hashes = receipt.release_tools(artifacts)
-    prepared = board.prepare_checkbox(work, artifacts, build.capped_env(work, "8G", "2") | {
+    prepared = prepare_checkbox(work, artifacts, build.capped_env(work, "8G", "2") | {
         "LD_LIBRARY_PATH": str(build.llvm_path() / "lib"),
     }, wire_tools=args.wire_tools)
     _, executable, _, wants, tools = prepared
@@ -115,7 +115,7 @@ def main():
     parser.add_argument("--mode", nargs="+", choices=MODES, default=MODES)
     parser.add_argument("--clients", type=positive_int, nargs="+", default=POINTS)
     add_cpu_sets(parser)
-    parser.add_argument("--lock", type=Path, default=board.LOCK)
+    parser.add_argument("--lock", type=Path, default=LOCK)
     args = parser.parse_args()
     validate_cpu_sets(parser, args, width=2, measure_affinity=receipt.measurement_affinity(args.lock))
     if args.out.is_relative_to(build.ROOT):

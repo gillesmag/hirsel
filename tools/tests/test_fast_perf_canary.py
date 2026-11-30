@@ -78,7 +78,7 @@ class CanaryFixture(unittest.TestCase):
         self.serial += 1
         self.now += 1
         return (dict(schema=1, epoch=1, id=entry.run_id(self.now, sha, f'{self.serial:012x}'),
-                     kind=kind, candidate_sha=sha, started_epoch=self.now, finished=utc(self.now), duration_s=1,
+                     kind=kind, trigger="hourly", candidate_sha=sha, started_epoch=self.now, finished=utc(self.now), duration_s=1,
                      contract=contract,
                      previous_green_sha=(state.get('green') or {}).get('sha'), tip=tip or sha,
                      failed_stage='measure' if failure else None, range_shas=[sha])
@@ -390,7 +390,8 @@ class CanaryLaw(CanaryFixture):
             entry.deliver(self.store, transport, clock=lambda: 20, wall=lambda: self.now)
         entry.deliver(self.store, transport, clock=lambda: 20, wall=lambda: self.now)
         self.assertEqual(self.store.deliveries(), [])
-        self.assertIn(report['id'], (destination / 'CURRENT-CANARY.md').read_text())
+        canary = destination / 'fast-perf-canary'
+        self.assertEqual(read_json(canary / 'perf-inbox' / f'{report["id"]}.json'), report)
         for lane in ('verification', 'store-runner'):
             files = list((destination / 'fast-perf-canary' / 'alerts' / lane).glob('*.json'))
             self.assertEqual(len(files), 1)
@@ -398,14 +399,18 @@ class CanaryLaw(CanaryFixture):
             entry.acknowledge(destination, lane, files[0].stem)
             self.assertTrue((files[0].parent / 'acknowledged' / files[0].name).is_file())
 
-    def test_late_diagnostic_and_old_delivery_leave_latest_main_visible(self):
+    def test_diagnostic_delivery_keeps_only_nightly_candidates_in_the_feed_inbox(self):
         first = self.store.publish(self.report(SHA1))
         newest = self.store.publish(self.report(SHA2))
         diagnostic = self.store.publish(self.report(SHA1, kind='historical'))
         destination = self.root / 'briefs'
         for report in (newest, first, diagnostic):
             entry.receive(destination, {'type': 'run', 'report': report})
-        self.assertIn(newest['id'], (destination / 'CURRENT-CANARY.md').read_text())
+        inbox = destination / 'fast-perf-canary/perf-inbox'
+        self.assertEqual({p.stem for p in inbox.glob('*.json')}, {first['id'], newest['id']})
+        for report in (newest, first, diagnostic):
+            path = destination / 'fast-perf-canary/runs' / report['id'] / 'canary.json'
+            self.assertEqual(read_json(path), report)
         self.assertEqual((self.root / 'current').resolve().name, newest['id'])
 
     def test_watchdog_terminal_receipt_preserves_baseline(self):

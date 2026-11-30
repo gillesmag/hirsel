@@ -17,9 +17,8 @@ from unittest.mock import patch
 from pathlib import Path
 
 import awfy_measure
-import board_baseline
-from board import (EXPECTED, Board, board_counters, board_rows, board_structures, measurement_slot, place_density,
-                   rebaseline, receipt)
+import receipt
+from receipt import measurement_slot
 from checkbox_gate import checkbox_value, session_rss_sample
 import bench_cpus
 import build
@@ -126,318 +125,7 @@ class WorkloadMatching(unittest.TestCase):
                 self.assertEqual(command[1:], [pool, "1", inner, workload])
                 self.assertIsNotNone(re.fullmatch(marker, f"verified checksum={checksum}\n".encode()))
 
-class BoardCompletion(unittest.TestCase):
-    def test_receipt_requires_every_row_and_side(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
-            out = Path(temp)
-            for omit_edit, sample_status, missing_s4, exit_code in (
-                (True, "ok", None, 1),
-                (False, "missing-counter", None, 1),
-                (False, "ok", "durable/retry", 1),
-                (False, "ok", None, 0),
-            ):
-                with self.subTest(omit_edit=omit_edit, sample_status=sample_status, missing_s4=missing_s4):
-                    board = self.board_fixture(out, omit_edit, sample_status, missing_s4)
-                    self.assertEqual(board.finish(), exit_code)
-                    report = json.loads((out / "board.json").read_text())
-                    self.assertEqual(report["complete"], exit_code == 0)
-                    edit = next(row for row in report["expected_rows"]
-                                if (row["goal"], row["row"]) == ("Compile", "LangArena edit"))
-                    status = "missing" if omit_edit else "failed" if sample_status != "ok" else "ok"
-                    self.assertEqual(edit["status"], status)
-
-    def test_incomplete_board_still_compares_present_rows(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            previous = Path(temp) / "previous"
-            previous.mkdir()
-            self.assertEqual(self.board_fixture(previous).finish(), 0)
-            current = Path(temp) / "current"
-            current.mkdir()
-            board = self.board_fixture(current, omit_edit=True)
-            rows = {row["key"]: row for row in board.report["instruction_receipt"]["rows"]}
-            rows["awfy/Bounce"]["sample"]["instructions"] = 200
-            for row in rows.values():  # A nightly measures a new, verified compiler build.
-                row.update(compiler_sha256="9" * 64, manifest_sha256="8" * 64)
-                row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
-                    field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
-            baseline = json.loads((previous / "board.json").read_text())
-            for row in baseline["instruction_receipt"]["rows"]:
-                row["manifest_sha256"] = "8" * 64
-                row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
-                    field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
-            (previous / "board.json").write_text(json.dumps(baseline))
-            self.assertEqual(board.finish(previous / "board.json"), 3)
-            self.assertFalse(board.report["complete"])
-            details = board.report["instruction_comparison"]["details"]
-            self.assertIn("compile/LangArena edit MISSING (not measured on this board)", details)
-            self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL") for line in details))
-
-    def test_stage_over_budget_is_a_missing_row_with_its_reason(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            out = Path(temp)
-            board = self.board_fixture(out)
-            board.report["rows"] = [row for row in board.report["rows"] if row["goal"] != board_counters.TMPFS_STORE]
-            pid_file = out / "grandchild.pid"
-            hung = ["sh", "-c", f"sleep 300 & echo $! > {pid_file}; wait"]
-            started = time.monotonic()
-            board.attempt("Store VM counters", subprocess.run, hung, budget=1, goals=(board_counters.TMPFS_STORE,))
-            self.assertLess(time.monotonic() - started, 30)
-            self.assertFalse(Path(f"/proc/{pid_file.read_text().strip()}").exists())
-            self.assertNotEqual(board.finish(), 0)
-            report = json.loads((out / "board.json").read_text())
-            self.assertIn("over its 1 s budget", report["failures"]["Store VM counters"])
-            self.assertTrue(all(row["status"] == "missing" for row in report["expected_rows"]
-                                if row["goal"] == board_counters.TMPFS_STORE))
-            self.assertIn("Store phases (tmpfs)/dev/R4/i0: missing (Store VM counters: over its 1 s budget)",
-                          (out / "board.md").read_text())
-
-    def test_store_tiers_run_without_the_toolchain_and_it_is_not_rebuilt(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            board = Board(Path(temp), "abcd1234" * 5)
-            stages = ("rtp_row", "media_rows", "store_rows", "store_vm_rows", "multicore_rows", "registry_rows",
-                      "churn_row")
-            ran = []
-            with patch.multiple(board_counters, **{name: (lambda name: lambda *_: ran.append(name))(name)
-                                                   for name in stages}), \
-                    patch.object(subprocess, "run", side_effect=AssertionError("rebuilt the toolchain")):
-                board_counters.collect(board, Path(temp) / "toolchain.json", {}, None)
-            self.assertIn("store_rows", ran)
-            self.assertIn("store_vm_rows", ran)
-            self.assertNotIn("registry_rows", ran)
-            for goal in ("Registry release", "Registry dev"):
-                self.assertIn("its build failed", board.report["missing_reasons"][goal])
-
-    def test_refused_row_does_not_hide_a_regression(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            previous = Path(temp) / "previous"
-            previous.mkdir()
-            self.assertEqual(self.board_fixture(previous).finish(), 0)
-            current = Path(temp) / "current"
-            current.mkdir()
-            board = self.board_fixture(current)
-            rows = {row["key"]: row for row in board.report["instruction_receipt"]["rows"]}
-            rows["awfy/Bounce"]["sample"]["instructions"] = 200
-            rows["awfy/CD"]["argv"] = ["./other"]
-            self.assertEqual(board.finish(previous / "board.json"), 3)
-            comparison = board.report["instruction_comparison"]
-            self.assertTrue(any(line.startswith("awfy/Bounce") and line.endswith(" FAIL")
-                                for line in comparison["details"]))
-            self.assertTrue(any(line.startswith("awfy/CD REFUSED") for line in comparison["details"]))
-
-    def test_flag_only_change_with_the_same_artifact_is_gated(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            previous = Path(temp) / "previous"
-            previous.mkdir()
-            self.assertEqual(self.board_fixture(previous).finish(), 0)
-            baseline = json.loads((previous / "board.json").read_text())
-            current = Path(temp) / "current"
-            current.mkdir()
-            board = self.board_fixture(current)
-            for side in (baseline, board.report):  # The other rows measure a new, verified compiler build.
-                for row in side["instruction_receipt"]["rows"]:
-                    if side is board.report and row["key"] != "awfy/Bounce":
-                        row["compiler_sha256"] = "9" * 64
-                    row["manifest_sha256"] = "8" * 64
-                    row["build_record"] = {"accepted": True, "linked": True, "flags": row["flags"], **{
-                        field: row[field] for field in (*receipt.CANDIDATE_HASHES, "manifest_sha256")}}
-            (previous / "board.json").write_text(json.dumps(baseline))
-            bounce = next(row for row in board.report["instruction_receipt"]["rows"] if row["key"] == "awfy/Bounce")
-            bounce["flags"] = [*bounce["flags"], "--set", "build.root_limit=67108864"]
-            bounce["build_record"]["flags"] = bounce["flags"]
-            bounce["sample"]["instructions"] = 136  # +10.6% over the fixture's 123.
-            self.assertEqual(board.finish(previous / "board.json"), 3)
-            details = board.report["instruction_comparison"]["details"]
-            self.assertIn("awfy/Bounce 123 -> 136 (+10.569%) FAIL", details)
-            self.assertFalse(any("REFUSED" in line for line in details), details)
-
-    def test_rebaseline_accepts_identity_only_refusals(self):
-        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as output:
-            run = Path(temp) / "runs/candidate"
-            path = run / "board/board.json"
-            path.parent.mkdir(parents=True)
-            base = Path(temp) / ".local/share/hirsel-board"
-            base.mkdir(parents=True)
-            previous = base / "last-complete.json"
-            previous.symlink_to(base / "previous.json")
-            report = self.board_fixture(path.parent).report | {
-                "complete": True,
-                "exit_status": 2,
-                "instruction_comparison": {"status": "Refused", "details": [
-                    "awfy/Bounce REFUSED (identity differs: awfy/Bounce: image_sha256, affinity)",
-                    "awfy/CD REFUSED (identity differs: awfy/CD: image_sha256, argv, affinity)",
-                    "awfy/Json 1,000 -> 1,002 (+0.200%)",
-                ]},
-                "size_comparison": ["hirsel 2,048 -> 2,048 B (+0 B)"],
-                "checkbox_comparison": ["memory-subscribed, 64 clients/hirsel 64.00 -> 64.00 B/session (+0.000%)"],
-            }
-
-            with patch.object(Path, "home", return_value=Path(temp)):
-                for defect in ("incomplete", "failed measurement", "other instruction refusal",
-                               "instruction regression", "size regression", "size refusal", "checkbox refusal"):
-                    with self.subTest(defect=defect):
-                        bad = deepcopy(report)
-                        if defect == "incomplete":
-                            bad["complete"] = False
-                        elif defect == "failed measurement":
-                            bad["rows"][0]["status"] = "failed"
-                        elif defect == "other instruction refusal":
-                            bad["instruction_comparison"]["details"].append("awfy/Json REFUSED (inactive-counter)")
-                        elif defect == "instruction regression":
-                            bad["instruction_comparison"]["details"][-1] = "awfy/Json 1,000 -> 1,030 (+3.000%) FAIL"
-                        elif defect == "size regression":
-                            bad["size_comparison"] = ["hirsel 2,048 -> 4,096 B (+2,048 B) FAIL"]
-                        elif defect == "size refusal":
-                            bad["size_comparison"] = ["REFUSED (hirsel lacks a verified size sample)"]
-                        elif defect == "checkbox refusal":
-                            bad["checkbox_comparison"].append("REFUSED (incomplete checkbox sample)")
-                        path.write_text(json.dumps(bad))
-                        with self.assertRaises(ValueError):
-                            rebaseline(run)
-                        self.assertEqual(previous.readlink(), base / "previous.json")
-
-                path.write_text(json.dumps(report))
-                self.assertEqual(rebaseline(run), 0)
-                snapshot = base / "baselines" / f"{report['commit']}.json"
-                self.assertEqual(previous.resolve(), snapshot)
-                self.assertFalse(snapshot.is_symlink())
-                self.assertEqual(snapshot.read_bytes(), path.read_bytes())
-                self.assertIn("measurement identity changed: affinity, argv, image_sha256", output.getvalue())
-
-                report["instruction_comparison"] = {"status": board_baseline.COMPARISON_PASSED, "details": [
-                    "awfy/Json 1,000 -> 1,002 (+0.200%)",
-                ]}
-                report["size_comparison"] = ["REFUSED (size identity differs: strip_flags)"]
-                before = snapshot.read_bytes()
-                stat = snapshot.stat()
-                path.write_text(json.dumps(report))
-                self.assertEqual(snapshot.read_bytes(), before)
-                self.assertEqual(rebaseline(run), 0)
-                self.assertIn("measurement identity changed: strip_flags", output.getvalue())
-                with self.assertRaisesRegex(ValueError, "baseline changed"):
-                    rebaseline(run, base, snapshot, f"{stat.st_dev}:{stat.st_ino}")
-
-    def board_fixture(self, out, omit_edit=False, sample_status="ok", missing_s4=None):
-        board = Board(out, "abcd1234" * 5)
-        evidence = out / "s4.json"
-        evidence.write_text(json.dumps({name: {"status": "ok", "counts": counts}
-                                        for name, counts in board_rows.S4_COUNTS.items() if name != missing_s4}))
-        board.ingest_s4(evidence)
-        structures = out / "structures.json"
-        structures.write_text(json.dumps(self.structures_evidence()))
-        board_structures.ingest(board, structures)
-        board.report["counter_identity"] = {"cpu_model": "fixture"}
-        board.report["size_measurement"] = {
-            "strip_version": "GNU strip 2.42", "strip_flags": ["--strip-all"],
-            "verified_workloads": sorted(awfy_measure.EXPECTED["AWFY original"]),
-            "pins": board.report["pins"],
-        }
-        suites = {goal: suite for suite, goal in awfy_measure.SUITES.items()}
-        for goal, names in EXPECTED.items():
-            if goal in ("S4", board_structures.GOAL):
-                continue
-            for name in names:
-                if name == "LangArena edit" and omit_edit:
-                    continue
-                if goal in board_counters.EXPECTED:
-                    starting = dict.fromkeys(board_counters.RESOURCES, 4)
-                    values = {"allocations_per_packet": 0, "instructions_per_packet": 100,
-                              "instructions": 100, "peak_rss_kib": 100, "seconds": 1,
-                              board_counters.PER_COMMIT: 100, "wall_seconds": 1, "kernel_instructions": 100,
-                              "work/compiled_parts": 1, "starting": starting, **starting}
-                    board_counters.add(board, goal, name, values)
-                    continue
-                sides = ("hirsel", "rust") if goal in ("Compile", "Checkbox") else awfy_measure.SIDES
-                fields, values = self.sample(goal, name)
-                samples = {side: {"status": "ok", **values} for side in sides}
-                if name == "LangArena edit":
-                    samples["rust"]["status"] = sample_status
-                if goal in suites:
-                    suite = suites[goal]
-                    mode = name.split()[-1] if suite == "compile" else "release"
-                    board.report["instruction_receipt"]["rows"].append({
-                        "key": f"{suite}/{name}", "suite": suite, "mode": mode,
-                        "flags": ["--release"], "argv": ["./sample"],
-                        "affinity": [10], "compiler_sha256": "a" * 64,
-                        "runtime_archive_sha256": "b" * 64, "fixture_sha256": "c" * 64,
-                        "clang_sha256": "2" * 64,
-                        "std_sha256": "d" * 64, "workload_sources_sha256": "e" * 64,
-                        "image_sha256": "f" * 64,
-                        "fixture_files": {"fixture.json": "c" * 64},
-                        "marker": "verified\n", "stdout": "verified\n",
-                        "sample": samples["hirsel"],
-                    })
-                board.row(goal, name, samples, fields)
-        return board
-
-    @staticmethod
-    def structures_evidence(changes=None):
-        """bench/structures measure output with every row present: Hirsel 1,000 per gated value."""
-        rows = []
-        for name in board_structures.ROWS:
-            hirsel, rust = (changes or {}).get(name, 1000), 900
-            row = {"row": f"structures/{name}", "hirsel": hirsel, "rust": rust, "checksum_equal": True}
-            if name.endswith("/100k"):
-                row |= {"metric": "instructions:u", "counters": {
-                    arm: {"counter_runtime_ns": 5000, "counter_active_percent": 100.0} for arm in ("hirsel", "rust")}}
-            elif name.endswith("/full"):
-                row |= {"metric": "op_wall_ns", "n": 2_000_000, "samples": {"hirsel": [hirsel], "rust": [rust]}}
-            else:
-                row |= {"metric": "bytes_per_entry", "n": 2_000_000, "detail": {
-                    arm: {"bytes": 1, "entries": 1} for arm in ("hirsel", "rust")}}
-            rows.append(row)
-        return {"environment": {"cpu": "fixture"}, "rows": rows}
-
-    def test_structures_gate_instructions_and_layout_but_never_full_wall_rows(self):
-        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
-            root = Path(directory)
-            (root / "base").mkdir()
-            base = self.board_fixture(root / "base")
-            base.report["complete"] = True
-            (root / "base/board.json").write_text(json.dumps(base.report))
-            for changes, failed in (
-                # The full wall rows doubling is a trend for the history detector, never a gate.
-                ({"hashmap/get_hit/full": 2000, "heap/merge/full": 2000}, set()),
-                ({"hashmap/get_hit/100k": 1020, "btree/layout": 1000}, set()),
-                ({"hashmap/get_hit/100k": 1021, "btree/layout": 1000.5, "unionfind/kruskal_small/full": 9000},
-                 {("hashmap/get_hit/100k", "instructions"), ("btree/layout", "bytes_per_entry")}),
-            ):
-                with self.subTest(changes=changes):
-                    out = root / str(len(list(root.iterdir())))
-                    out.mkdir()
-                    board = self.board_fixture(out)
-                    board.report["rows"] = [row for row in board.report["rows"] if row["goal"] != board_structures.GOAL]
-                    (out / "changed.json").write_text(json.dumps(self.structures_evidence(changes)))
-                    board_structures.ingest(board, out / "changed.json")
-                    self.assertEqual(board_structures.finish(board.report, root / "base/board.json", None), 3 if failed else 0)
-                    gates = board.report["structures_comparison"]
-                    self.assertEqual({(gate["row"], gate["metric"]) for gate in gates if gate["status"] == "fail"}, failed)
-                    self.assertFalse(any(gate["row"].endswith("/full") for gate in gates))
-
-    def test_lookup_instruction_ceiling_uses_the_measured_rust_peer(self):
-        for name in ("hashmap/get_hit/100k", "hashmap/get_miss/100k"):
-            for value, previous, status in ((1150, None, "pass"), (1151, None, "fail"),
-                                            (1151, 1200, "fail"), (1100, 1000, "fail")):
-                with self.subTest(name=name, value=value, previous=previous):
-                    report = {"rows": [{"goal": "Structures", "row": name, "status": "ok",
-                                        "metrics": ["instructions"], "samples": {
-                                            "hirsel": {"instructions": value}, "rust": {"instructions": 1000}}}]}
-                    history = {(name, "instructions"): previous}
-                    gate, = board_structures.compare(report, history=history)
-                    self.assertEqual(gate["status"], status)
-
-    @staticmethod
-    def sample(goal, name):
-        if goal == "Size":
-            return ("bytes",), {"bytes": 2048, "image_sha256": "d" * 64, "binary_sha256": "e" * 64}
-        if goal == "Checkbox":
-            if name.startswith("converge"):
-                return ("toggles_per_second",), {"toggles_per_second": 450}
-            return ("server_rss_bytes",), {"server_rss_bytes": 4096, "connections": 64}
-        return ("instructions", "cycles"), {
-            "instructions": 123, "cycles": 99, "verified": True, "max_rss_kib": "1000",
-            "pmu_times_ns": {event: [[100, 100]] for event in ("instructions:u", "cycles:u")},
-        }
-
+class MeasurementBoundaries(unittest.TestCase):
     def test_checkbox_rss_subtracts_startup_idle_before_session_division(self):
         idle, loaded = 8 * 1024**2, 12 * 1024**2
         sample = session_rss_sample({"status": "ok", "server_rss_bytes": loaded, "connections": 64}, idle)
@@ -445,83 +133,6 @@ class BoardCompletion(unittest.TestCase):
         self.assertEqual(sample["server_loaded_rss_bytes"], loaded)
         self.assertEqual(int(checkbox_value(sample, "server_rss_bytes")), (loaded - idle) // 64)
 
-    def test_counter_limits_and_zero_idle_baseline(self):
-        with tempfile.TemporaryDirectory() as directory:
-            baseline = self.board_fixture(Path(directory)).report
-            current = deepcopy(baseline)
-            candidates = {(row["goal"], row["row"]): row["samples"]["hirsel"] for row in current["rows"]}
-            candidates["RTP", "parse/rewrite"].update(allocations_per_packet=0.000001, instructions_per_packet=102)
-            candidates["Registry dev", "cold"].update(peak_rss_kib=2 * 1024 * 1024 + 1)
-            candidates["Registry release", "cold"].update(instructions=103, peak_rss_kib=105, seconds=99)
-            candidates["Registry release", "edit"].update(peak_rss_kib=106, **{"work/compiled_parts": 99})
-            candidates[board_counters.CHURN, board_counters.CHURN_ROW]["launcher_fds"] += 1
-            gates = {(gate["goal"], gate["row"], gate["metric"]): gate["status"]
-                     for gate in board_counters.compare(current, baseline)}
-            self.assertEqual(gates["RTP", "parse/rewrite", "instructions_per_packet"], "pass")
-            self.assertEqual(gates["Registry release", "cold", "peak_rss_kib"], "pass")
-            self.assertEqual({key for key, state in gates.items() if state == "fail"}, {
-                ("RTP", "parse/rewrite", "allocations_per_packet"),
-                ("Registry release", "cold", "instructions"), ("Registry release", "edit", "peak_rss_kib"),
-                ("Registry dev", "cold", "peak_rss_kib"),
-                (board_counters.CHURN, board_counters.CHURN_ROW, "launcher_fds"),
-            })
-            self.assertFalse(any(metric.startswith("work/") for _, _, metric in gates))
-            baseline["rows"] = [row for row in baseline["rows"] if row["goal"] != "Registry dev"]
-            with self.assertRaisesRegex(ValueError, "different workload"):
-                board_counters.compare(current, baseline)
-            baseline["expected_rows"] = [row for row in baseline["expected_rows"] if row["goal"] != "Registry dev"]
-            dev = [gate for gate in board_counters.compare(current, baseline) if gate["goal"] == "Registry dev"]
-            self.assertEqual(next(gate["status"] for gate in dev if gate["metric"] == "peak_rss_kib"), "fail")
-            for key in ("rows", "expected_rows"):
-                baseline[key] = [row for row in baseline[key] if row["goal"] != "Registry release"]
-            with self.assertRaisesRegex(ValueError, "different workload"):
-                board_counters.compare(current, baseline)
-        density = json.loads(place_density.BASELINE.read_text())
-        current = deepcopy(density)
-        for rate, failed in ((0.1, False), (0.1001, True)):
-            current["metrics"]["idle_instructions_per_second"] = rate
-            self.assertEqual(list(place_density.compare(current, density))[-1][0], failed)
-
-    def test_fixed_time_r5_is_gated_per_commit_from_its_done_count(self):
-        # R5 commits for 10 s, so a faster store does more commits and more instructions in total.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            reports = {}
-            for name, instructions, commits in (("base", 6_400_000, 640), ("faster", 12_800_000, 1280),
-                                                ("costlier", 13_107_200, 1280)):
-                (root / name).mkdir()
-                board = self.board_fixture(root / name)
-                board.report["rows"] = [row for row in board.report["rows"]
-                                        if (row["goal"], row["row"]) != (board_counters.TMPFS_STORE, "dev/R5/i0")]
-                board_counters.store_samples(board, root / name / "store", board_counters.TMPFS_STORE, [{
-                    "profile": "dev", "workload": "R5", "indexes": 0, "complete": True, "censored": None,
-                    "instruction_active_percent": 100, "instructions": instructions,
-                    "done_result": commits, "wall_ns": 10_000_000_000, "counts": {}, "active": {}}])
-                reports[name] = board.report
-            for name, value, status in (("faster", 10_000, "pass"), ("costlier", 10_240, "fail")):
-                gate, = (gate for gate in board_counters.compare(reports[name], reports["base"])
-                         if (gate["goal"], gate["row"]) == (board_counters.TMPFS_STORE, "dev/R5/i0"))
-                self.assertEqual((gate["metric"], gate["value"], gate["status"]),
-                                 (board_counters.PER_COMMIT, value, status))
-
-    def test_counter_row_with_history_but_no_baseline_is_gated(self):
-        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
-            base = Path(directory)
-            run = base / "runs/20261128T031502Z-earlier"
-            (run / "board").mkdir(parents=True)
-            earlier = self.board_fixture(run / "board")
-            earlier.report["commit"] = "1234abcd" * 5
-            earlier.finish()
-            subprocess.run([sys.executable, build.ROOT / "tools/board-history.py", "append", "--base", base, run],
-                           check=True)
-            (base / "current").mkdir()
-            board = self.board_fixture(base / "current")
-            rows = {(row["goal"], row["row"]): row["samples"]["hirsel"] for row in board.report["rows"]}
-            rows["Memory Store", "dev/R1"]["instructions"] = 1000
-            self.assertEqual(board.finish(history=base / "history.sqlite"), 3)
-            failed = {(gate["goal"], gate["row"], gate["metric"])
-                      for gate in board.report["counter_comparison"] if gate["status"] == "fail"}
-            self.assertEqual(failed, {("Memory Store", "dev/R1", "instructions")})
 
     def test_second_descriptor_cannot_take_measurement_lock(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -533,6 +144,7 @@ class BoardCompletion(unittest.TestCase):
                     with self.assertRaises(BlockingIOError):
                         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
 
 
 class ComparisonReceipts(unittest.TestCase):
@@ -918,11 +530,13 @@ class PerfProducerLaw(unittest.TestCase):
                     names = ("hirsel", "rust", "goose")
                     values = [514080, 400204, 80116]
                     fake = {"strip_version": version, "strip_flags": ["--strip-all", "-R", ".comment"],
-                            "verified_workloads": list(EXPECTED["AWFY original"]),
+                            "verified_workloads": list(awfy_measure.EXPECTED["AWFY original"]),
                             "images": {arm: {"bytes": size} for arm, size in zip(names, values, strict=True)}}
                     with (patch.object(awfy_measure, "size_board", return_value=fake),
                           patch("perf_language.sibling_cpus", return_value=[])):
-                        size_suite(producer, out, out, lambda *args: {}, out, "a" * 64)
+                        strip = out / "strip"
+                        strip.write_bytes(b"pinned strip fixture")
+                        size_suite(producer, out, out, lambda *args: {}, out, strip)
                     self.assertEqual([call.args[-1]["stripped_bytes"] for call in producer.sample.call_args_list],
                                      want)
 

@@ -333,7 +333,7 @@ def measure(argv, directory, env, tag, expected, recording=False, host_directory
             return PhaseTimeout(phase_name, deadline_s, started)
 
         process = subprocess.Popen(list(map(str, command_line)), env=env, stdout=subprocess.PIPE,
-                                   stderr=err, cwd=host.resolve() if canary else None, start_new_session=True)
+                                   stderr=err, cwd=host.resolve() if canary or perf_board else None, start_new_session=True)
         reader = OutputReader(process.stdout)
         try:
             ready = reader.readline(deadline_at, timeout_error)

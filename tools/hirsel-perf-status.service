@@ -1,0 +1,7 @@
+[Unit]
+Description=Read the Hirsel VOPR status receipt and publish the performance board
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/hirsel-perf/controller/tools/perf-tick --status-only
+Environment=PYTHONDONTWRITEBYTECODE=1
