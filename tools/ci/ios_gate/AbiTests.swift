@@ -140,30 +140,35 @@ final class AbiTests: XCTestCase {
             let entered = DispatchSemaphore(value: 0)
             let race = DispatchSemaphore(value: 0)
             let done = DispatchGroup()
-            let copied = OSAllocatedUnfairLock(initialState: Optional<(hirsel_status, Data)>.none)
+            let copied = OSAllocatedUnfairLock(initialState: Optional<(hirsel_status, Int, Data)>.none)
             DispatchQueue.global().async(group: done) {
-                var data = Data(count: 131_072)
+                var data = Data(repeating: 0xa5, count: 131_072)
                 entered.signal()
                 race.wait()
                 let (status, count) = pipe.receive(&data)
-                data.count = count
-                copied.withLock { $0 = (status, data) }
+                copied.withLock { $0 = (status, count, data) }
             }
             XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
             race.signal()
             XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
             XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
-            let (status, data) = try XCTUnwrap(copied.withLock { $0 })
+            let (status, count, data) = try XCTUnwrap(copied.withLock { $0 })
             if status == HIRSEL_OK {
-                guard case .welcome = try FrameCodec.decode(data) else {
+                guard case .welcome = try FrameCodec.decode(data.prefix(count)) else {
                     return XCTFail("receive returned a torn or wrong frame")
                 }
-            } else {
-                expectEnd(status, data, cause: HIRSEL_END_HANGUP.rawValue)
+            } else if status == HIRSEL_ENDED {
+                expectEnd(status, data.prefix(count), cause: HIRSEL_END_HANGUP.rawValue)
+            } else { // The receive raced admission and saw the revoked handle.
+                XCTAssertEqual(status, HIRSEL_STOPPED)
+                XCTAssertEqual(count, 0)
+                XCTAssertEqual(data, Data(repeating: 0xa5, count: data.count))
             }
-            var bytes = Data(count: 8)
-            let (ended, used) = pipe.receive(&bytes)
-            expectEnd(ended, Data(bytes.prefix(used)), cause: HIRSEL_END_HANGUP.rawValue)
+            var bytes = Data(repeating: 0xa5, count: 8)
+            let (stale, used) = pipe.receive(&bytes)
+            XCTAssertEqual(stale, HIRSEL_STOPPED)
+            XCTAssertEqual(used, 0)
+            XCTAssertEqual(bytes, Data(repeating: 0xa5, count: 8))
         }
     }
 

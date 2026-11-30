@@ -58,7 +58,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
 |---|---|---|
 | 1. Wait/register | A frame staged between the empty receive and wait wakes it immediately in 100,000 forced interleavings. | Pending |
 | 2. Stop with parked waiters | Stop drains promptly and all parked waiters return ended or stopped. | `testPipe02StopWithParkedWaiters` |
-| 3. Hangup against receive | The racing copy yields a whole frame or the terminal record. The next receive yields the terminal record. | `testPipe03HangupAgainstReceive` |
+| 3. Hangup against receive | An admitted receive copies a whole frame or the hangup record. A receive after revocation returns STOPPED without touching its output. | `testPipe03HangupAgainstReceive` |
 | 4. Undersized receive | A short copy leaves the output and the queued bytes intact. An exact retry consumes the frame once. | `testPipe04UndersizedReceiveRetainsHead` |
 | 5. Stale handles | After restart every operation through the old generation or its session returns stopped. The new generation serves requests. | `testPipe05StaleHandlesAfterRestart` |
 | 6. Backpressure | A paused Place forces AGAIN within the declared charge. Releasing the Place makes send ready. | Pending |
