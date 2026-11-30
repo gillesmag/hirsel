@@ -15,6 +15,17 @@ use std::time::Duration;
 /// and refuses an open past it.
 const GROUP_OWNERS: u64 = 256;
 
+/// The key under which a group's Place is reachable at `/place/<key>/hirsel`: its name,
+/// when the name is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. A group
+/// with any other name serves only its own listener.
+fn place_key(name: &str) -> Option<&str> {
+    let routable = (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
+    routable.then_some(name)
+}
+
 /// The launcher's end of a serving child's Front stream.
 pub(super) enum FrontEnd {
     /// Not a serving child.
@@ -101,7 +112,13 @@ impl ChildSupervisor {
         let FrontEnd::Held(stream) = &process.front else {
             unreachable!("attachable")
         };
-        match ingress.attach(&listener.socket, stream, cut, GROUP_OWNERS) {
+        match ingress.attach(
+            &listener.socket,
+            stream,
+            cut,
+            GROUP_OWNERS,
+            place_key(&group.name),
+        ) {
             Ok(transfer) => {
                 process.front = FrontEnd::Sent;
                 self.fronts.accepting.insert(

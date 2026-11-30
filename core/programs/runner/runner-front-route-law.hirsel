@@ -1,0 +1,350 @@
+// Laws for the Front's place routes (docs/spec/launch.md "Place routes"). Each law plays
+// the Places by speaking their Front streams, and a client that connects only to the
+// first group's listener.
+type RouteLawPlace {
+    address: Addr,
+    control: Option[FrontControl],
+    input: FrontInput,
+    output: FrontOutput,
+    group: Task[Result[(), NetError]],
+}
+
+fn route_law_ok() -> Bytes {
+    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+}
+
+fn route_law_switch() -> Bytes {
+    b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+}
+
+fn route_law_refusal(status: Bytes, cause: Bytes) -> Bytes {
+    let mut reply: Bytes = clone(b"HTTP/1.1 ")
+    list.append(mut reply, status)
+    list.append(mut reply,
+        b"Content-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"")
+    list.append(mut reply, cause)
+    list.append(mut reply, b"\"}")
+    take reply
+}
+
+fn route_law_unknown() -> Bytes {
+    route_law_refusal(b"404 Not Found\r\nConnection: close\r\n", b"place_unknown")
+}
+
+fn route_law_stopped() -> Bytes {
+    route_law_refusal(b"503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\n",
+        b"place_stopped")
+}
+
+// Start one Place's Front and prove its loop serves, so its key is registered.
+fn route_law_place(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, origin: u64,
+    take key: Option[Bytes]) -> RouteLawPlace waits {
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let routing = option.unwrap(front_routing(directory, origin, take key))
+    let SwapLawFront(control: take control, input: take source, output: take sink,
+        group: take group) = swap_law_front(take listener, tasks, c, 1u64, Some(take routing))
+    let mut input = take source
+    let mut output = take sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/hirsel"))
+    list.push(mut table, ("GET", "/hirsel/status"))
+    swap_law_send(mut output, Routes(take table))
+    let probe = swap_law_request(n, address, b"/hirsel/status")
+    let Open(id, _, _, _, Some(1u64), _) = swap_law_receive(mut input) else {
+        fail("a Place's own route did not open")
+    }
+    swap_law_reply(mut input, mut output, id, route_law_ok(), take probe)
+    swap_law_send(mut output, Close(id, 0u16))
+    RouteLawPlace(address, control: Some(take control), input: take input, output: take output,
+        group: take group)
+}
+
+// The Place's stream ends, as when its process dies, and its Front loop with it.
+fn route_law_crash(take place: RouteLawPlace) waits {
+    let RouteLawPlace(input: take input, output: take output, group: take group, ..) = take place
+    let _ = take input
+    let _ = take output
+    let _ = task.join(take group)
+}
+
+fn route_law_send(mut to: WriteHalf, data: Bytes) waits {
+    if result.unwrap(host.send_pair(mut to, data, b"", Never)) != list.len(data) {
+        fail("short client write")
+    }
+}
+
+fn route_law_got(mut from: ReadHalf, expected: Bytes) -> bool waits {
+    let mut seen: Bytes = list.with_capacity(list.len(expected))
+    read_exact(mut from, mut seen, list.len(expected), Never) && seen == expected
+}
+
+fn route_law_ended(mut from: ReadHalf) -> bool waits {
+    let mut rest: Bytes = list.with_capacity(1u64)
+    match host.recv_bounded(mut from, mut rest, 1u64, Never) {
+        Ok(count) => count == 0u64,
+        Error(_) => true,
+    }
+}
+
+fn route_law_read(mut place: RouteLawPlace, session: u64, count: u64) -> Bytes waits {
+    swap_law_send(mut place.output, Credit(session, count))
+    let mut got: Bytes = list.with_capacity(count)
+    while list.len(got) < count {
+        let Chunk(_, take part) = swap_law_receive(mut place.input) else {
+            fail("the Place missed request bytes")
+        }
+        list.append(mut got, part)
+    }
+    take got
+}
+
+// The Place receives the exchange and reads exactly `head`.
+fn route_law_opened(mut place: RouteLawPlace, head: Bytes) -> u64 waits {
+    let Open(session, _, _, _, _, _) = swap_law_receive(mut place.input) else {
+        fail("the Place missed the exchange")
+    }
+    if route_law_read(mut place, session, list.len(head)) != head {
+        fail("the Place read another request")
+    }
+    session
+}
+
+fn route_law_write(mut place: RouteLawPlace, session: u64, data: Bytes) waits {
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (session, list.len(data)))
+    swap_law_send(mut place.output, Frames(take spans, clone(data)))
+    let Written(wrote, count) = swap_law_receive(mut place.input) else {
+        fail("missing write receipt")
+    }
+    if wrote != session || count != list.len(data) {
+        fail("write receipt for another session")
+    }
+}
+
+@test
+fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks))
+    let mut lobby = route_law_place(n, c, tasks, directory, 1u64, None)
+    let mut left = route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"left")))
+    let mut right = route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"right.2")))
+    let client = result.unwrap(host.connect(n, lobby.address, Never))
+    let (take source, take sink) = net.split(take client)
+    let mut from = take source
+    let mut to = take sink
+    // Plain HTTP reaches the first Place, which sees the request without the prefix.
+    route_law_send(mut to,
+        b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
+    let Open(first, _, method, target, Some(1u64), _) = swap_law_receive(mut left.input) else {
+        return Error(1u64)
+    }
+    let seen = b"GET /hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n"
+    if method != b"GET" || target != b"/hirsel/status?since=4" || route_law_read(mut left, first,
+        list.len(seen)) != seen {
+        return Error(2u64)
+    }
+    route_law_write(mut left, first, route_law_ok())
+    if !route_law_got(mut from, route_law_ok()) {
+        return Error(3u64)
+    }
+    swap_law_send(mut left.output, Reusable(first))
+    // The same connection then upgrades to the second Place.
+    route_law_send(mut to,
+        b"GET /place/right.2/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+    let Open(second, _, _, upgraded, Some(0u64), _) = swap_law_receive(mut right.input) else {
+        return Error(4u64)
+    }
+    let upgrade =
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    if upgraded != b"/hirsel" || route_law_read(mut right, second, list.len(upgrade)) != upgrade {
+        return Error(5u64)
+    }
+    route_law_write(mut right, second, route_law_switch())
+    if !route_law_got(mut from, route_law_switch()) {
+        return Error(6u64)
+    }
+    swap_law_send(mut right.output, Upgraded(second))
+    route_law_send(mut to, b"hello")
+    if route_law_read(mut right, second, 5u64) != b"hello" {
+        return Error(7u64)
+    }
+    route_law_write(mut right, second, b"\x81\x02hi")
+    if !route_law_got(mut from, b"\x81\x02hi") {
+        return Error(8u64)
+    }
+    // A key nobody registered, and a reserved path that names no Place's Wire.
+    for missing in[b"/place/nobody/hirsel", b"/place/left/other", b"/place"] {
+        let mut reply = swap_law_request(n, lobby.address, missing)
+        if !route_law_got(mut reply, route_law_unknown()) || !route_law_ended(mut reply) {
+            return Error(9u64)
+        }
+    }
+    // The origin's own Place received none of these exchanges.
+    let _probe = swap_law_request(n, lobby.address, b"/hirsel/status")
+    let Open(_, _, _, own, Some(1u64), _) = swap_law_receive(mut lobby.input) else {
+        return Error(10u64)
+    }
+    if own != b"/hirsel/status" {
+        return Error(11u64)
+    }
+    route_law_crash(take lobby)
+    route_law_crash(take left)
+    route_law_crash(take right)
+    let _ = take directory
+    let _ = task.join(take serving)
+    Ok(())
+}
+
+// The client's one permitted outcome for a route change at a point of its exchange. The
+// key resolves when the head is complete, and the exchange stays with that registrant:
+// 0 served by the first registrant, 1 served by the next one, 2 refused as stopped,
+// 3 closed with the named code.
+// Events: 0 the first registrant is withdrawn, 1 it crashes, 2 another registers under
+// its key, 3 it crashes and another registers under its key.
+// Points: 0 before the head is complete, 1 head delivered and unanswered, 2 upgraded
+// and open, 3 inside a request body.
+fn route_law_outcome(change: u64, point: u64) -> u64 {
+    let table =[[2u64, 0u64, 0u64, 0u64],[2u64, 2u64, 3u64, 2u64],[1u64, 0u64, 0u64, 0u64],[1u64,
+        2u64, 3u64, 2u64]]
+    table[change][point]
+}
+
+// The serving Place answers the exchange from `point` and the client receives it.
+fn route_law_served(mut place: RouteLawPlace, mut from: ReadHalf, held: u64, point: u64) ->
+    bool waits {
+    let upgrade =
+        b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    if point == 2u64 {
+        route_law_write(mut place, held, b"\x81\x02hi")
+        return route_law_got(mut from, b"\x81\x02hi")
+    }
+    if point == 3u64 {
+        if route_law_read(mut place, held, 2u64) != b"dy" {
+            return false
+        }
+        route_law_write(mut place, held, route_law_ok())
+        return route_law_got(mut from, route_law_ok())
+    }
+    let session = if point == 0u64 {
+        route_law_opened(mut place, upgrade)
+    } else {
+        held
+    }
+    route_law_write(mut place, session, route_law_switch())
+    route_law_got(mut from, route_law_switch())
+}
+
+fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(), u64] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks))
+    let lobby = route_law_place(n, c, tasks, directory, 1u64, None)
+    let mut first = Some(route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"room"))))
+    let mut next: Option[RouteLawPlace] = None
+    let client = result.unwrap(host.connect(n, lobby.address, Never))
+    let (take source, take sink) = net.split(take client)
+    let mut from = take source
+    let mut to = take sink
+    let mut session = 0u64
+    if let Some(mut place) = first {
+        if point == 0u64 {
+            route_law_send(mut to,
+                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n")
+        } else if point == 3u64 {
+            route_law_send(mut to,
+                b"POST /place/room/hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo")
+            session = route_law_opened(mut place,
+                b"POST /hirsel/recover HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbo")
+        } else {
+            route_law_send(mut to,
+                b"GET /place/room/hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+            session = route_law_opened(mut place,
+                b"GET /hirsel HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+            if point == 2u64 {
+                route_law_write(mut place, session, route_law_switch())
+                if !route_law_got(mut from, route_law_switch()) {
+                    return Error(1u64)
+                }
+                swap_law_send(mut place.output, Upgraded(session))
+            }
+        }
+    }
+    let mut kept: Option[Listener] = None
+    if change == 0u64 {
+        if let Some(mut place) = first {
+            let control = option.unwrap(replace(mut place.control, None))
+            kept = Some(result.unwrap(withdraw_front_listener(take control)))
+        }
+    }
+    if change == 1u64 || change == 3u64 {
+        route_law_crash(option.unwrap(replace(mut first, None)))
+    }
+    if change >= 2u64 {
+        next = Some(route_law_place(n, c, tasks, directory, 3u64, Some(clone(b"room"))))
+    }
+    let outcome = route_law_outcome(change, point)
+    if point == 0u64 {
+        route_law_send(mut to, b"\r\n")
+    }
+    if point == 3u64 && outcome == 0u64 {
+        route_law_send(mut to, b"dy")
+    }
+    let held = if outcome == 0u64 {
+        match first {
+            Some(mut place) => route_law_served(mut place, mut from, session, point),
+            None => false,
+        }
+    } else if outcome == 1u64 {
+        match next {
+            Some(mut place) => route_law_served(mut place, mut from, session, point),
+            None => false,
+        }
+    } else if outcome == 2u64 {
+        route_law_got(mut from, route_law_stopped()) && route_law_ended(mut from)
+    } else {
+        route_law_got(mut from, b"\x88\x0f\x03\xf4place_stopped") && route_law_ended(mut from)
+    }
+    if !held {
+        return Error(2u64)
+    }
+    // A later exchange reaches only the key's current registrant, which has seen no
+    // other exchange under the key.
+    let mut later = swap_law_request(n, lobby.address, b"/place/room/hirsel/status")
+    match next {
+        Some(mut place) => {
+            let Open(_, _, _, target, Some(1u64), _) = swap_law_receive(mut place.input) else {
+                return Error(3u64)
+            }
+            if target != b"/hirsel/status" {
+                return Error(4u64)
+            }
+        },
+        None => {
+            if !route_law_got(mut later, route_law_stopped()) {
+                return Error(5u64)
+            }
+        },
+    }
+    if let Some(take place) = replace(mut first, None) {
+        route_law_crash(take place)
+    }
+    if let Some(take place) = replace(mut next, None) {
+        route_law_crash(take place)
+    }
+    route_law_crash(take lobby)
+    let _ = take kept
+    let _ = take directory
+    let _ = task.join(take serving)
+    Ok(())
+}
+
+@test
+fn front_route_events_serve_refuse_or_close_by_name(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    for change in 0u64 .. 4u64 {
+        for point in 0u64 .. 4u64 {
+            if let Error(code) = route_law_case(n, c, tasks, change, point) {
+                return Error(change * 100u64 + point * 10u64 + code)
+            }
+        }
+    }
+    Ok(())
+}

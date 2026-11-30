@@ -2798,8 +2798,8 @@ transfer consumes nothing.
 
 The stream (4) carries length-prefixed control records, a kind byte followed by
 little-endian 64-bit words. The launcher orders `Attach(1, transfer, generation,
-owners)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
-stop. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
+owners, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cutover or
+stop. The key is the rest of the Attach record, and may be empty. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
 `Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
 finished. A withdrawn group stops accepting and keeps its open exchanges. The
 launcher's copy of the listener keeps the backlog.
@@ -2815,6 +2815,61 @@ selected child only after `Withdrawn`, `Refused` or `Ended` for the old transfer
 the attachment the launcher closes its copy of the Front end, so the ingress holds the
 only host-side end of that Place stream. A serving child whose attachment is refused,
 or whose group ends while it still accepts, receives SIGTERM.
+
+**Place routes.** Every listener the ingress holds serves one more route beside its
+own Place's routes: `/place/<key>/hirsel` and every path below it reach the Place
+registered under `<key>`, for a WebSocket upgrade and for plain HTTP alike. A browser
+on one origin reaches every Place of the host this way and needs no other port. The
+Front has no direct-port route to a Place.
+
+A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. The Front
+treats it as opaque. The launcher sends a group's name as its key when the name has
+that form, and an empty key otherwise: such a group serves its own listener and is not
+reachable by key. An attached group registers its key once its Place has published its
+routes. The registration ends when the group is withdrawn or ends. A later registration
+under the same key replaces the earlier one, and the end of the earlier group then
+changes nothing.
+
+The Front caches live registrations only. It holds an entry for a key while a group is
+attached under it, and nothing for a Place the host has registered that has no attached
+group, so its memory grows with the Places that serve and not with the Places that
+exist. A key with no live registration is resolved by asking the host. The host answers
+that the key names no registered Place, which covers a key never registered and a Place
+since removed, or that the Place is registered and not serving. A request for a
+registered cold Place is a wake cause: the host starts the Place and the Front serves
+the exchange once the group attaches. A host that does not wake the Place answers that
+it is stopped.
+
+The Front resolves the key once, when the request head is complete, and the exchange
+stays with that registrant until it ends. A registration change applies to later
+exchanges only. The Front never replays an exchange to another registrant. This is the
+rule Envoy applies to a route update (xDS changes select the cluster for new requests
+and leave streams in flight on their host) and Kubernetes applies to an Endpoints change
+behind an Ingress; it differs from a Cloudflare Durable Object, whose name is routed to
+one live instance that the platform starts on demand.
+
+The registered Place receives the exchange on its own Front stream as it receives its
+own: the target and the request line carry no `/place/<key>` prefix, the route key is
+the one its published routes give that path, and every header is unchanged. The Front
+authorizes nothing. It checks that the key names a live registration, or asks the host. The Origin is
+checked where it is for the Place's own listener: the registrant applies its
+`std.http_origin.OriginPolicy` to the upgrade, and the page's origin is the listener's.
+The exchange counts toward the registrant's connections.
+
+A client receives exactly one of these for each exchange:
+
+| Condition | Answer |
+|-----------|--------|
+| The key has a live registration | The registrant serves the exchange |
+| The host has no Place registered under the key (never registered, or removed), the key is malformed, or the path below the key is not `/hirsel` or under it | `404` with the body `{"refused":"place_unknown"}` and `Connection: close`. A removed Place never answers `503`, which would invite a retry |
+| The Place is registered, has no live registration, and the host does not wake it | `503` with `Retry-After: 1`, the body `{"refused":"place_stopped"}` and `Connection: close` |
+| The registrant ends, or refuses the exchange for its connection limit, before any response byte | The same `503` |
+| The registrant ends during an upgraded session | A WebSocket Close frame with code 1012 and the reason `place_stopped`, between two of the registrant's frames, then the connection closes |
+| The registrant ends inside an HTTP response, or inside a WebSocket frame | The connection closes |
+
+`/place` and every path below it are reserved on every listener: a Front with no
+directory answers them with the `404`. A session reached through another group's
+listener also ends, without the close frame, when that group's own Place stream ends.
 
 When the ingress Execution ends, every Place stream it held closes. The launcher sends
 SIGTERM to each serving child whose Front end it had sent, reports each `Ended` to the

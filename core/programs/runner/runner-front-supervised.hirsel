@@ -15,9 +15,11 @@ fn ingress_place(transfer: u64) -> Option[Socket] {
 }
 
 // One control record is a kind byte and little-endian words. The launcher orders
-// Attach(transfer, generation, owners) and Withdraw(transfer); the ingress answers each
-// with one notice and reports the end of every attached group.
-const INGRESS_FRAME: u64 = 64u64
+// Attach(transfer, generation, owners, key) and Withdraw(transfer); the ingress answers
+// each with one notice and reports the end of every attached group. The key is the rest
+// of the Attach record: the bytes under which the group's Place is reachable at
+// `/place/<key>/hirsel`, or none for a group that is not reachable by key.
+const INGRESS_FRAME: u64 = 256u64
 
 const INGRESS_MAX_FRAME: u64 = 262144u64
 
@@ -54,6 +56,7 @@ type IngressGroup: send {
     listener: Listener,
     place: Socket,
     commands: FrontMailbox,
+    routing: Option[FrontRouting],
     tasks: Tasks,
     clock: Clock,
     events: Sender[IngressEvent],
@@ -61,11 +64,12 @@ type IngressGroup: send {
 
 fn run_ingress_group(take job: IngressGroup) waits {
     let IngressGroup(transfer, generation, owners, funding, listener: take listener,
-        place: take place, commands: take commands, tasks, clock, events: take events) = take job
+        place: take place, commands: take commands, routing: take routing, tasks, clock,
+        events: take events) = take job
     let mut config = std.http.defaults()
     config.sockets_max = owners + 1u64
     let _ = serve_front_group(take listener, take place, tasks, clock, take config, generation,
-        funding, take commands)
+        funding, take commands, take routing)
     let _ = channel.send(events, IngressEnded(transfer))
 }
 
@@ -84,7 +88,7 @@ fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits 
 // A refused Attach has already closed both rights: the runtime gives a listener only
 // for a transfer newer than every earlier one, with its Place stream beside it.
 fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, transfer: u64,
-    tasks: Tasks, clock: Clock, events: Sender[IngressEvent]) -> u8 {
+    tasks: Tasks, clock: Clock, events: Sender[IngressEvent], directory: FrontDirectory) -> u8 {
     let Ok(generation) = std.codec.take_u64(order, mut at) else {
         return INGRESS_REFUSED
     }
@@ -101,11 +105,19 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     let Ok(funding) = wire_front_funding(owners, INGRESS_MAX_FRAME) else {
         return INGRESS_REFUSED
     }
+    let key: Option[Bytes] = if at == list.len(order) {
+        None
+    } else {
+        Some(clone(list.slice(order, at, list.len(order))))
+    }
+    let Some(take routing) = front_routing(directory, transfer, take key) else {
+        return INGRESS_REFUSED
+    }
     let (take control, take commands) = front_group_control(8u64)
     let Ok(take group) = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer,
         generation, owners, funding, listener: take listener, place: take place,
-        commands: take commands, tasks, clock, events: channel.sender(events)),
-        run_ingress_group) else {
+        commands: take commands, routing: Some(take routing), tasks, clock,
+        events: channel.sender(events)), run_ingress_group) else {
         return INGRESS_REFUSED
     }
     map.insert(mut groups.controls, transfer, take control)
@@ -125,6 +137,7 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock) -> Result[(), StartError] waits
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let _reading = task.spawn(tasks, bytes 65536u64, (take source, channel.sender(to)),
         read_ingress_orders)
+    let (take directory, _places) = front_directory(tasks)?
     let mut groups = IngressGroups(controls: map.new(), running: map.new())
     while let Ok(take arrived) = channel.receive(from) {
         let (kind, transfer) = match take arrived {
@@ -145,8 +158,8 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock) -> Result[(), StartError] waits
                     return Ok(())
                 }
                 if wanted == INGRESS_ATTACH {
-                    (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to),
-                        named)
+                    (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to,
+                        directory), named)
                 } else if wanted == INGRESS_WITHDRAW {
                     match map.remove(mut groups.controls, named) {
                         Some(take control) => {

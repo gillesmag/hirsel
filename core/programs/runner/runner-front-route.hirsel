@@ -1,0 +1,572 @@
+// Module runner (Front place routes): `/place/<key>/hirsel` and everything below it goes
+// to the Place registered under `<key>` (docs/spec/launch.md "Place routes"). Each Place
+// has its own Front loop. The loop that accepted a client keeps the connection, and the
+// loop of the registered Place serves the exchange through two queues made for that one
+// exchange. Dropping those queues is how the serving loop ends the exchange, so a client
+// never waits on a loop that has gone.
+
+/// The accepting group, its connection, and the exchange's number on that connection.
+type LegId = (u64, u64, u64)
+
+type RouteLeg: send {
+    id: LegId,
+    opening: FrontHead,
+    orders: Sender[ClientReadOrder],
+    writes: Sender[ClientWriteOrder],
+}
+
+type LegWriter: send {
+    id: LegId,
+    frames: Receiver[ClientWriteOrder],
+    port: Sender[FrontEvent],
+    done: Sender[()],
+}
+
+type PlaceEntry = LivePlace(u64, Sender[FrontEvent]) | StoppedPlace
+
+type PlaceAnswer: send = PlaceLive(Sender[FrontEvent]) | PlaceStopped | PlaceUnknown
+
+type DirectoryOrder: send = RegisterPlace(Bytes, u64, Sender[FrontEvent]) | StopPlace(Bytes, u64)
+    | ResolvePlace(Bytes, Sender[PlaceAnswer])
+
+/// The keys of one host's registered Places. Every Front group that shares a directory
+/// can reach every Place registered in it.
+pub opaque type FrontDirectory: send {
+    orders: Sender[DirectoryOrder]
+}
+
+/// One group's place in a directory: `origin` is unique among the directory's groups for
+/// its whole life, and a `key` makes the group's Place reachable at `/place/<key>/hirsel`.
+pub opaque type FrontRouting: send {
+    orders: Sender[DirectoryOrder],
+    origin: u64,
+    key: Option[Bytes],
+}
+
+/// The longest key a directory registers.
+pub const PLACE_KEY_MAX: u64 = 128u64
+
+fn place_key_byte(b: u8) -> bool {
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-'
+        || b == b'.' || b == b'_' || b == b'~'
+}
+
+/// A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`.
+pub fn place_key(key: Bytes) -> bool {
+    let n = list.len(key)
+    if n == 0u64 || n > PLACE_KEY_MAX {
+        return false
+    }
+    for b in key {
+        if !place_key_byte(b) {
+            return false
+        }
+    }
+    true
+}
+
+// A registration replaces the key's earlier one. A stop applies only to the registration
+// that asks, so a Place that ends after its successor registered changes nothing.
+fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
+    let mut places: Map[Bytes, PlaceEntry] = map.new()
+    while let Ok(take order_in) = channel.receive(orders) {
+        match take order_in {
+            RegisterPlace(take key, origin, take port) => {
+                map.insert(mut places, take key, LivePlace(origin, take port))
+            },
+            StopPlace(take key, origin) => {
+                let held = match map.get(places, key) {
+                    Some(LivePlace(registered, _)) => registered == origin,
+                    _ => false,
+                }
+                if held {
+                    map.insert(mut places, take key, StoppedPlace)
+                }
+            },
+            ResolvePlace(take key, take reply) => {
+                let answer = match map.get(places, key) {
+                    Some(LivePlace(_, port)) => PlaceLive(channel.sender(port)),
+                    Some(StoppedPlace) => PlaceStopped,
+                    None => PlaceUnknown,
+                }
+                let _ = channel.try_send(reply, take answer)
+            },
+        }
+    }
+}
+
+/// Start a directory. It ends when its last handle and routing are dropped.
+pub fn front_directory(tasks: Tasks) -> Result[(FrontDirectory, Task[()]), StartError] {
+    let (to, orders): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(64u64)
+    let serving = task.try_spawn(tasks, bytes 262144u64, take orders, serve_front_directory) ?=> |(
+        cap, _)| hosting_shortage(cap)
+    Ok((FrontDirectory(orders: take to), take serving))
+}
+
+/// A group's routing in `directory`. With no key the group reaches other Places and is
+/// not reachable itself. A key that `place_key` refuses gives None.
+pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[Bytes]) -> Option[
+    FrontRouting] {
+    if let Some(named) = key {
+        if !place_key(named) {
+            return None
+        }
+    }
+    Some(FrontRouting(orders: channel.sender(directory.orders), origin, key: take key))
+}
+
+fn share_front_routing(routing: Option[FrontRouting]) -> Option[FrontRouting] {
+    match routing {
+        Some(held) => Some(FrontRouting(orders: channel.sender(held.orders), origin: held.origin,
+            key: None)),
+        None => None,
+    }
+}
+
+fn register_front_place(routing: Option[FrontRouting], port: Sender[FrontEvent]) waits {
+    if let Some(held) = routing {
+        if let Some(key) = held.key {
+            let _ = channel.send(held.orders, RegisterPlace(clone(key), held.origin, channel.sender(
+                port)))
+        }
+    }
+}
+
+fn stop_front_place(routing: Option[FrontRouting]) waits {
+    if let Some(held) = routing {
+        if let Some(key) = held.key {
+            let _ = channel.send(held.orders, StopPlace(clone(key), held.origin))
+        }
+    }
+}
+
+type FrontTarget = OwnTarget | NoPlaceTarget | PlaceTarget(Bytes, u64)
+
+// `/place` and everything below it is reserved for these routes. The second value of a
+// PlaceTarget is the length of `/place/<key>`, which the registered Place never sees.
+fn place_target(uri: Bytes) -> FrontTarget {
+    let n = list.len(uri)
+    if n < 6u64 || list.slice(uri, 0u64, 6u64) != b"/place" {
+        return OwnTarget
+    }
+    if n == 6u64 || uri[6u64] == b'?' {
+        return NoPlaceTarget
+    }
+    if uri[6u64] != b'/' {
+        return OwnTarget
+    }
+    let Some(end) = list.find_byte(uri, 7u64, n, b'/') else {
+        return NoPlaceTarget
+    }
+    let key: Bytes = clone(list.slice(uri, 7u64, end))
+    if !place_key(key) || n - end < 7u64 || list.slice(uri, end, end + 7u64) != b"/hirsel" {
+        return NoPlaceTarget
+    }
+    if n > end + 7u64 && uri[end + 7u64] != b'/' && uri[end + 7u64] != b'?' {
+        return NoPlaceTarget
+    }
+    PlaceTarget(take key, end)
+}
+
+// The refusals name their cause in a JSON body. The close is WebSocket code 1012
+// (service restart) with the reason `place_stopped`.
+fn place_refusal(stopped: bool) -> Bytes {
+    if stopped {
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"place_stopped\"}"
+    } else {
+        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"refused\":\"place_unknown\"}"
+    }
+}
+
+fn write_front_bytes(mut output: std.wsock.Out, data: Bytes, until: Until) -> bool waits {
+    let mut at = 0u64
+    while at < list.len(data) {
+        let rest: Bytes = clone(list.slice(data, at, list.len(data)))
+        match std.wsock.put(mut output, rest, until) {
+            Ok(n) if n > 0u64 => {
+                at += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn write_place_refusal(mut output: std.wsock.Out, stopped: bool, until: Until) -> bool waits {
+    write_front_bytes(mut output, place_refusal(stopped), until)
+}
+
+fn refuse_front_place(writes: Sender[ClientWriteOrder], stopped: bool) waits {
+    let (done, wait_done): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Ok(()) = channel.send(writes, RefusePlace(stopped, take done)) {
+        let _ = channel.receive(wait_done)
+    }
+}
+
+// Where the frames a Place wrote to an upgraded client stand: between two frames, and
+// whether the last complete frame was a Close.
+type LegFrames {
+    head: Bytes,
+    left: u64,
+    closed: bool,
+}
+
+fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
+    let mut at = 0u64
+    while at < count {
+        if seen.left > 0u64 {
+            let skip = order.min(seen.left, count - at)
+            seen.left -= skip
+            at += skip
+            continue
+        }
+        list.push(mut seen.head, data[at])
+        at += 1u64
+        let have = list.len(seen.head)
+        if have < 2u64 {
+            continue
+        }
+        let short = seen.head[1u64] & 127u8
+        let extended = if short == 126u8 {
+            2u64
+        } else if short == 127u8 {
+            8u64
+        } else {
+            0u64
+        }
+        let masked = if seen.head[1u64] & 128u8 != 0u8 {
+            4u64
+        } else {
+            0u64
+        }
+        if have < 2u64 + extended + masked {
+            continue
+        }
+        let mut payload = 0u64
+        if extended == 0u64 {
+            payload = int.widen(short)
+        } else {
+            for i in 2u64 .. 2u64 + extended {
+                let byte: u64 = int.widen(seen.head[i])
+                payload = (payload << 8u64) | byte
+            }
+        }
+        seen.closed = seen.head[0u64] & 15u8 == 8u8
+        seen.left = payload
+        list.clear(mut seen.head)
+    }
+}
+
+// Write one relayed exchange. True returns the connection to its own loop's orders.
+// When the serving loop drops the exchange without finishing it, the client gets a
+// typed refusal if no response byte was written, or a named close between two frames
+// of an upgraded session.
+fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, clock: Clock, write_ms: u64) ->
+    bool waits {
+    let LegWriter(id, frames: take frames, port: take port, done: take done) = take leg
+    let mut wrote = false
+    let mut switched = false
+    let mut seen = LegFrames(head: list.with_capacity(14u64), left: 0u64, closed: false)
+    loop {
+        let arrived = channel.receive(frames)
+        let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), write_ms)
+        match take arrived {
+            Ok(WriteFrame(session, take data)) => {
+                let count = match std.wsock.put(mut output, data, At(clock, deadline)) {
+                    Ok(n) if n > 0u64 => n,
+                    _ => {
+                        // The reader is cancelled with this writer, so the serving loop
+                        // hears of the lost client here.
+                        let _ = channel.send(port, RelayGone(id))
+                        return false
+                    },
+                }
+                wrote = true
+                if switched {
+                    track_leg_frames(mut seen, data, count)
+                }
+                let _ = channel.send(port, ToPlace(Written(session, count)))
+            },
+            // A unit is whole frames, and none of it is written once its binding expired.
+            Ok(WriteUnit(session, auth_end, take data)) => {
+                let stop = std.stream.release_deadline(clock, auth_end, deadline)
+                let mut at = 0u64
+                while at < list.len(data) {
+                    let sent = if std.stream.auth_lapsed(clock, auth_end) {
+                        0u64
+                    } else {
+                        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), At(
+                            clock, stop)) {
+                            Ok(n) => n,
+                            Error(_) => 0u64,
+                        }
+                    }
+                    if sent == 0u64 {
+                        let _ = channel.send(port, RelayGone(id))
+                        return false
+                    }
+                    at += sent
+                }
+                wrote = true
+                let _ = channel.send(port, ToPlace(Sent(session)))
+            },
+            // The Front loop of the serving Place made this Close frame.
+            Ok(CloseFrame(take data, last)) => {
+                seen.closed = true
+                match std.wsock.put(mut output, data, At(clock, deadline)) {
+                    Ok(n) if n > 0u64 && !last => {},
+                    _ => {
+                        let _ = channel.send(port, RelayGone(id))
+                        return false
+                    },
+                }
+            },
+            Ok(LegSwitched) => {
+                switched = true
+            },
+            Ok(LegDone) => {
+                let _ = channel.try_send(done, ())
+                return true
+            },
+            Ok(_) => {
+                let _ = channel.send(port, RelayGone(id))
+                return false
+            },
+            Error(_) => {
+                if !wrote {
+                    let _ = write_place_refusal(mut output, true, At(clock, deadline))
+                } else if switched && !seen.closed && seen.left == 0u64 && list.len(seen.head) ==
+                    0u64 {
+                    let _ = write_front_bytes(mut output, b"\x88\x0f\x03\xf4place_stopped", At(clock,
+                        deadline))
+                }
+                return false
+            },
+        }
+    }
+}
+
+type RelayJob {
+    connection: u64,
+    serial: u64,
+    key: Bytes,
+    prefix: u64,
+    opening: FrontHead,
+    client: FrontClient,
+}
+
+// The registered Place sees the request without `/place/<key>`, in the announced target
+// and in the request line of the head bytes.
+fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: u64) -> (FrontHead,
+    FrontClient) {
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted) =
+        take opening
+    let rest: Bytes = clone(list.slice(uri, prefix, list.len(uri)))
+    let mut client = take owned
+    let from = client.target_at
+    let total = list.len(client.buffered)
+    let mut data: Bytes = list.with_capacity(total - prefix)
+    list.append(mut data, list.slice(client.buffered, 0u64, from))
+    list.append(mut data, list.slice(client.buffered, from + prefix, total))
+    client.buffered = take data
+    client.head_left -= prefix
+    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted),
+        take client)
+}
+
+fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes) -> (u64, PlaceAnswer) waits {
+    if let Some(held) = routing {
+        let (reply, resolving): (Sender[PlaceAnswer], Receiver[PlaceAnswer]) = channel.new(1u64)
+        if let Ok(()) = channel.send(held.orders, ResolvePlace(take key, take reply)) {
+            if let Ok(take found) = channel.receive(resolving) {
+                return (held.origin, take found)
+            }
+        }
+    }
+    (0u64, PlaceUnknown)
+}
+
+// Resolve the key once, when the head is complete, and relay this exchange to that
+// registrant. A later registration under the key serves only later exchanges.
+fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting],
+    writes: Sender[ClientWriteOrder], events: Sender[FrontEvent], shared: bool) -> ExchangeEnd
+    waits {
+    let RelayJob(connection, serial, key: take key, prefix, opening: take opening,
+        client: take owned) = take job
+    let (origin, take resolved) = resolve_front_place(routing, take key)
+    let port = match take resolved {
+        PlaceLive(take live) => take live,
+        PlaceStopped => {
+            refuse_front_place(writes, true)
+            return ExchangeOver
+        },
+        PlaceUnknown => {
+            refuse_front_place(writes, false)
+            return ExchangeOver
+        },
+    }
+    let id: LegId = (origin, connection, serial)
+    let (take head, take client) = strip_place_prefix(take opening, take owned, prefix)
+    let (leg_orders, orders): (Sender[ClientReadOrder], Receiver[ClientReadOrder]) = channel.new(
+        3u64)
+    // The switch marker and a Close frame the Front makes can queue behind the frame in flight.
+    let (leg_writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(
+        3u64)
+    let (done, finished): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Error(_) = channel.send(events, BeginRelay(connection, id, channel.sender(port))) {
+        return ExchangeOver
+    }
+    if let Error(_) = channel.send(writes, ServeLeg(LegWriter(id, frames: take frames,
+        port: channel.sender(port), done: take done))) {
+        return ExchangeOver
+    }
+    // A registrant that ended after the key resolved drops the exchange with its inbox,
+    // and the writer then answers as for a stopped Place.
+    let _ = channel.send(port, RelayOpen(RouteLeg(id, opening: take head, orders: take leg_orders,
+        writes: take leg_writes)))
+    match read_front_exchange(take client, orders, port, shared) {
+        // The registrant's shared receive holds the read half and reports the peer's end.
+        // The writer reports its own.
+        ExchangeHanded => ExchangeHanded,
+        NextExchange(take half, take rest) => {
+            let _ = channel.send(port, RelayGone(id))
+            // The writer answers before this connection is released.
+            let _ = channel.receive(finished)
+            NextExchange(take half, take rest)
+        },
+        ExchangeOver => {
+            let _ = channel.send(port, RelayGone(id))
+            // The writer answers before this connection is closed.
+            let _ = channel.receive(finished)
+            ExchangeOver
+        },
+    }
+}
+
+fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId,
+    take port: Sender[FrontEvent]) -> bool {
+    let Some(take held) = map.remove(mut group.connections, connection) else {
+        return true
+    }
+    let mut client = take held
+    if !none(client.session) {
+        return false
+    }
+    client.away = Some((leg, take port))
+    map.insert(mut group.connections, connection, take client)
+    true
+}
+
+fn leg_route_key(index: std.router.RouteIndex, method: Bytes, uri: Bytes) -> Option[Option[u64]] {
+    let end = match list.find_byte(uri, 0u64, list.len(uri), b'?') {
+        Some(at) => at,
+        None => list.len(uri),
+    }
+    let mut segments: List[String] = list.new()
+    match std.router.request_segments(mut segments, list.slice(uri, 0u64, end)) {
+        Ok(_) => Some(std.router.route_key(index, method, segments)),
+        Error(_) => None,
+    }
+}
+
+fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] {
+    match map.get(group.legs, leg) {
+        Some(id) => Some(id),
+        None => None,
+    }
+}
+
+// Admit an exchange another loop relayed. A refusal drops its queues, which answers
+// the client as for a stopped Place.
+fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontIn]) -> bool waits {
+    let RouteLeg(id, opening: take opening, orders: take orders, writes: take writes) = take leg
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
+        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64
+        || !none(front_leg_connection(group, id)) {
+        return true
+    }
+    let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
+        return true
+    }
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, ..) = take opening
+    group.last_connection += 1u64
+    let connection = group.last_connection
+    group.last_session += 1u64
+    let session = group.last_session
+    let ready = channel.try_send(orders, Assigned(session))
+    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
+        outstanding: 0u64, orders: take orders, writes: take writes, tasks: None, away: None,
+        leg: Some(id)))
+    map.insert(mut group.sessions, session, connection)
+    map.insert(mut group.legs, id, connection)
+    if let Error(_) = ready {
+        return finish_front_client(mut group, connection, out)
+    }
+    send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
+        uri: take uri, route_key, accepted), session))
+}
+
+fn front_leg_session(group: FrontGroup, session: u64) -> bool {
+    let Some(id) = front_connection_of(group, session) else {
+        return false
+    }
+    match map.get(group.connections, id) {
+        Some(client) => !none(client.leg),
+        None => false,
+    }
+}
+
+// After the 101 the writer follows the Place's frames, so a close it must add lands
+// between two of them.
+fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> bool waits {
+    let Some(id) = front_connection_of(group, session) else {
+        return true
+    }
+    {
+        let Some(client) = map.get(group.connections, id) else {
+            return false
+        }
+        if none(client.leg) {
+            return true
+        }
+        if let Ok(()) = channel.try_send(client.writes, LegSwitched) {
+            return true
+        }
+    }
+    finish_front_client(mut group, id, out)
+}
+
+// A finished relayed exchange leaves this loop, and its connection returns to the loop
+// that accepted it. False means the connection is this loop's own.
+fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
+    {
+        let Some(client) = map.get(group.connections, id) else {
+            return false
+        }
+        if none(client.leg) {
+            return false
+        }
+        let _ = channel.try_send(client.writes, LegDone)
+    }
+    if let Some(take held) = map.remove(mut group.connections, id) {
+        let FrontConnection(session, leg, ..) = take held
+        if let Some(s) = session {
+            let _ = map.remove(mut group.sessions, s)
+        }
+        if let Some(relayed) = leg {
+            let _ = map.remove(mut group.legs, relayed)
+        }
+    }
+    true
+}
+
+fn close_front_inbox(take inbox: Receiver[FrontEvent]) {
+}
+
+// A loop that ends tells each serving loop that its client is gone. An exchange this
+// loop served itself went with its own connections.
+fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
+    for (leg, port) in away {
+        let _ = channel.send(port, RelayGone(leg))
+    }
+}
