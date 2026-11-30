@@ -173,6 +173,8 @@ if (linkOrigin) {
     const relayedReader = await connect(linkOrigin, login());
     try {
       const socket = latestSocket;
+      const socketClosed = Promise.withResolvers();
+      socket.addEventListener('close', socketClosed.resolve, {once: true});
       let reset;
       const readReset = ({data}) => {
         const frame = Frame.decode(new Uint8Array(data));
@@ -212,6 +214,7 @@ if (linkOrigin) {
         const beforeHold = await within(firstOccurrence.promise, 'event before hold');
         assert.deepEqual(beforeHold.payload, firstEdit);
         hold('in');
+        const holdStarted = performance.now();
         const writes = 2560;
         const rows = 128;
         const concurrent = 16;
@@ -226,6 +229,7 @@ if (linkOrigin) {
         assert.equal(lastBatch, beforeHold.version, 'no edits reached the subscriber during hold');
         assert.equal(sawGap, false, 'the Gap must arrive after open');
         assert.equal(reset, undefined, 'the Reset must arrive after open');
+        const heldMs = performance.now() - holdStarted;
         open();
         const receipt = await within(gap.promise, 'held event feed reports a Gap after open');
         assert(receipt.reset, 'the SDK Gap must come from a wire Reset');
@@ -242,10 +246,20 @@ if (linkOrigin) {
         const afterReset = await within(lastOccurrence.promise, 'event after Reset');
         assert.deepEqual(afterReset.payload, lastEdit);
         assert(afterReset.version > version);
-        assert.equal(socket.readyState, NativeSocket.OPEN, 'the original socket stayed open');
-        console.log('Held event feed reported a Reset and Gap after link open and resumed on the same socket');
+        if (heldMs >= 30_000 && socket.readyState !== NativeSocket.OPEN) {
+          // RUNNER-SPEC §3.1 allows Close 1001 after a blocked write passes
+          // std.wsock.MESSAGE_NS. The Reset above still came from this socket.
+          const closed = await within(socketClosed.promise, 'held event feed socket close');
+          assert.equal(closed.code, 1001, 'the blocked writer closed with Going Away');
+          assert(closed.wasClean, 'the blocked writer sent a complete Close frame');
+          console.log('Held event feed reported a Reset and Gap and resumed after Close 1001');
+        } else {
+          assert.equal(socket.readyState, NativeSocket.OPEN, 'the original socket stayed open');
+          console.log('Held event feed reported a Reset and Gap and resumed on the same socket');
+        }
       } finally {
         socket.removeEventListener('message', readReset);
+        socket.removeEventListener('close', socketClosed.resolve);
         stopObserving();
         feed.unsubscribe();
       }
