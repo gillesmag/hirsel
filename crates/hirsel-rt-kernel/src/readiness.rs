@@ -7,24 +7,30 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 
 /// Readiness tokens from `hirsel_core_ready`, which may run on any thread.
 pub struct SchedulerWake {
-    /// Only a scheduler observes posted tokens and port arrivals. A ledger
-    /// bound directly to a pool Unit wakes its key without enqueuing a token.
-    scheduler: bool,
-    queue: Mutex<Option<Box<posted::ProviderQueue>>>,
+    /// Published last by the one installer. Only a scheduler observes posted
+    /// tokens and port arrivals. A ledger bound directly to a pool Unit wakes
+    /// its key without enqueuing a token.
+    bound: std::sync::atomic::AtomicU8,
     pending: crate::unit::atomics::AtomicBool,
     port: crate::unit::atomics::AtomicBool,
-    unit: crate::unit::UnitKey,
+    /// Whether a scheduler's run idles quiet (tasks/quiet.rs).
+    pub quiet: quiescence::Quiet,
     /// Host work this waiter depends on whose ready is still to come (a
     /// queued or running sync). It drops only after that ready is pushed, so
     /// a waiter that reads zero and then no pending ready is quiescent. The
     /// drop to zero notifies the waiter, which may have taken the ready and
     /// parked while the count was still one. Through the pool's seam, so the
     /// pool checker schedules that drop against the waiter's park.
-    outside: crate::unit::atomics::AtomicUsize,
-    /// A scheduler's run (tasks/quiet.rs), and whether it idles quiet.
-    pub run: Option<Arc<RunView>>,
-    pub quiet: quiescence::Quiet,
+    outside: crate::unit::atomics::AtomicU32,
+    queue: Mutex<Option<Box<posted::ProviderQueue>>>,
+    unit: std::sync::atomic::AtomicU64,
+    /// One strong count of a scheduler's run, or null.
+    run: std::sync::atomic::AtomicPtr<RunView>,
 }
+const UNBOUND: u8 = 0;
+const BINDING: u8 = 1;
+const DIRECT: u8 = 2;
+const SCHEDULER: u8 = 3;
 /// A scheduler handle pins the same port its Unit's publishers address.
 #[derive(Clone)]
 pub struct Readies(crate::unit::ledger::PortRef);
@@ -36,7 +42,7 @@ impl Readies {
 
     pub fn standalone(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
         Self(crate::unit::ledger::Port::with_scheduler(
-            SchedulerWake::new(unit, run),
+            SchedulerWake::for_scheduler(unit, run),
         ))
     }
 
@@ -45,7 +51,7 @@ impl Readies {
         unit: crate::unit::UnitKey,
         run: Option<Arc<RunView>>,
     ) -> Self {
-        port.install_scheduler(SchedulerWake::new(unit, run));
+        port.wake().bind(SCHEDULER, unit, run);
         Self(port)
     }
 
@@ -63,26 +69,71 @@ impl std::ops::Deref for Readies {
 }
 
 impl SchedulerWake {
-    fn new(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
-        let mut wake = Self::direct(unit);
-        wake.scheduler = true;
-        wake.run = run;
+    /// A wake bound before its port is shared.
+    fn for_scheduler(unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) -> Self {
+        let mut wake = Self::unbound();
+        wake.bound = std::sync::atomic::AtomicU8::new(SCHEDULER);
+        wake.unit = std::sync::atomic::AtomicU64::new(unit.0);
+        let run = run.map_or(std::ptr::null(), Arc::into_raw);
+        wake.run = std::sync::atomic::AtomicPtr::new(run.cast_mut());
         if unit == crate::unit::UnitKey::NONE {
             wake.queue = Mutex::new(Some(posted::ProviderQueue::for_thread()));
         }
         wake
     }
 
-    pub(crate) fn direct(unit: crate::unit::UnitKey) -> Self {
+    pub(crate) fn unbound() -> Self {
         Self {
-            scheduler: false,
-            queue: Mutex::new(None),
+            bound: std::sync::atomic::AtomicU8::new(UNBOUND),
             pending: crate::unit::atomics::AtomicBool::new(false),
             port: crate::unit::atomics::AtomicBool::new(false),
-            outside: crate::unit::atomics::AtomicUsize::new(0),
-            unit,
-            run: None,
             quiet: quiescence::Quiet::default(),
+            outside: crate::unit::atomics::AtomicU32::new(0),
+            queue: Mutex::new(None),
+            unit: std::sync::atomic::AtomicU64::new(crate::unit::UnitKey::NONE.0),
+            run: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+        }
+    }
+
+    fn bind(&self, kind: u8, unit: crate::unit::UnitKey, run: Option<Arc<RunView>>) {
+        let claimed =
+            self.bound
+                .compare_exchange(UNBOUND, BINDING, Ordering::Acquire, Ordering::Relaxed);
+        assert!(claimed.is_ok());
+        if kind == SCHEDULER && unit == crate::unit::UnitKey::NONE {
+            *self.queue.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(posted::ProviderQueue::for_thread());
+        }
+        self.unit.store(unit.0, Ordering::Relaxed);
+        let run = run.map_or(std::ptr::null(), Arc::into_raw);
+        self.run.store(run.cast_mut(), Ordering::Relaxed);
+        self.bound.store(kind, Ordering::Release);
+    }
+
+    pub(crate) fn bind_direct(&self, unit: crate::unit::UnitKey) {
+        self.bind(DIRECT, unit, None);
+    }
+
+    /// This wake once its receiver is bound.
+    pub(crate) fn bound(&self) -> Option<&Self> {
+        (self.bound.load(Ordering::Acquire) >= DIRECT).then_some(self)
+    }
+
+    /// A scheduler's run view.
+    pub fn run_view(&self) -> Option<&RunView> {
+        // SAFETY: the bound wake owns one strong count until it drops.
+        unsafe { self.run.load(Ordering::Relaxed).as_ref() }
+    }
+
+    pub fn run(&self) -> Option<Arc<RunView>> {
+        let view = self.run.load(Ordering::Relaxed);
+        if view.is_null() {
+            return None;
+        }
+        // SAFETY: as in run_view; the caller receives a count of its own.
+        unsafe {
+            Arc::increment_strong_count(view);
+            Some(Arc::from_raw(view))
         }
     }
 
@@ -99,16 +150,19 @@ impl SchedulerWake {
         self.outside.load(Ordering::SeqCst) != 0
     }
     pub fn unit_key(&self) -> crate::unit::UnitKey {
-        self.unit
+        crate::unit::UnitKey(self.unit.load(Ordering::Relaxed))
+    }
+    fn scheduler(&self) -> bool {
+        self.bound.load(Ordering::Relaxed) == SCHEDULER
     }
     /// The port head carries its own arrivals. There is no operation token
     /// to enqueue or capture when the port readies the scheduler.
     pub fn ready_port(&self) {
-        if self.scheduler {
+        if self.scheduler() {
             self.port.store(true, Ordering::Release);
             self.notify();
         } else {
-            crate::unit::wake_key(self.unit);
+            crate::unit::wake_key(self.unit_key());
         }
     }
     pub fn push(&self, token: u64) {
@@ -117,21 +171,22 @@ impl SchedulerWake {
     }
     pub fn notify(&self) {
         self.wake_member();
-        if self.unit == crate::unit::UnitKey::NONE {
+        let unit = self.unit_key();
+        if unit == crate::unit::UnitKey::NONE {
             self.notify_thread();
         } else {
-            crate::unit::wake_key(self.unit);
+            crate::unit::wake_key(unit);
         }
     }
 
     pub fn set_thread_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
-        if self.unit == crate::unit::UnitKey::NONE {
+        if self.unit_key() == crate::unit::UnitKey::NONE {
             self.set_poller(poller);
         }
     }
 
     pub fn has_thread_poller(&self) -> bool {
-        self.unit == crate::unit::UnitKey::NONE && self.has_poller()
+        self.unit_key() == crate::unit::UnitKey::NONE && self.has_poller()
     }
     #[cfg(feature = "unit-check")]
     pub fn has_outside(&self) -> bool {
@@ -166,7 +221,7 @@ impl Registered {
     /// for removing the route on END or abandonment.
     pub fn hand_over(self, unit: &mut crate::unit::ledger::UnitCtx, member: quiescence::Member) {
         debug_assert!(std::ptr::eq(&*self.0.0, &*unit.port));
-        if let Some(view) = &self.0.run {
+        if let Some(view) = self.0.run_view() {
             member.hand_over(view);
         }
         unit.owns_registration = true;
@@ -189,7 +244,7 @@ impl crate::unit::ledger::UnitCtx {
             return None;
         }
         unregister_port(&self.port);
-        let view = self.port.scheduler().run.clone();
+        let view = self.port.scheduler().run();
         view.map(quiescence::Member::from_helper)
     }
 }
@@ -222,8 +277,18 @@ impl SchedulerWake {
     /// After a ready is published: a quiet member is active again.
     #[inline]
     fn wake_member(&self) {
-        if let Some(view) = &self.run {
+        if let Some(view) = self.run_view() {
             self.quiet.wake(view);
+        }
+    }
+}
+
+impl Drop for SchedulerWake {
+    fn drop(&mut self) {
+        let view = *self.run.get_mut();
+        if !view.is_null() {
+            // SAFETY: bind left this strong count with the wake.
+            drop(unsafe { Arc::from_raw(view) });
         }
     }
 }

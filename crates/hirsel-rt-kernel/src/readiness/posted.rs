@@ -58,11 +58,11 @@ impl SchedulerWake {
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn reserve(&self, outside: usize) {
+    pub fn reserve(&self, outside: u32) {
         self.lock()
             .get_or_insert_with(Box::default)
             .values
-            .reserve(outside);
+            .reserve(outside as usize);
     }
 
     #[inline(never)]

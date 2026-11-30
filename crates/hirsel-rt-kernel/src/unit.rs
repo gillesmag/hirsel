@@ -81,7 +81,7 @@ pub fn identity() -> usize {
 
 /// A directory slot and the incarnation that registered the wake.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UnitKey(u64);
+pub struct UnitKey(pub(crate) u64);
 
 impl UnitKey {
     pub const NONE: Self = Self(u64::MAX);

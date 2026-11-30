@@ -5,10 +5,7 @@ use std::{
     marker::PhantomData,
     ops::Deref,
     ptr::NonNull,
-    sync::{
-        OnceLock,
-        atomic::{Ordering, fence},
-    },
+    sync::atomic::{Ordering, fence},
 };
 
 #[repr(C)]
@@ -90,11 +87,11 @@ impl<H> Clone for PortOwner<H> {
 
 impl<H: Send + Sync + 'static> PortOwner<H> {
     /// A pool job that has no language inbox.
-    pub fn dormant(header: H) -> Self {
-        Self::allocate(header, OnceLock::new())
+    pub fn dormant(record: H) -> Self {
+        Self::allocate(record, SchedulerWake::unbound())
     }
 
-    pub(super) fn allocate(record: H, wake: OnceLock<SchedulerWake>) -> Self {
+    pub(super) fn allocate(record: H, wake: SchedulerWake) -> Self {
         unsafe fn release<H>(port: NonNull<Port>) {
             // SAFETY: the constructor selected this destructor for its header.
             drop(unsafe { Box::from_raw(port.cast::<Header<H>>().as_ptr()) });
@@ -154,7 +151,7 @@ impl<H: Send + Sync + 'static, T: PooledPort<H>> PortRecord<H, T> {
         }
         Port::install_inbox_drop();
         let slot = T::POOL.reserve().cast::<PortAllocation<H, T>>();
-        let port = Port::header(OnceLock::new(), release::<H, T>);
+        let port = Port::header(SchedulerWake::unbound(), release::<H, T>);
         // SAFETY: the pool transferred this vacant slot; no pin exists yet.
         unsafe {
             slot.as_ptr().write(PortAllocation {

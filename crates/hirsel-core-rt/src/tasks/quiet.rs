@@ -9,7 +9,7 @@ pub(crate) fn current_run_view() -> Option<Arc<RunView>> {
         task = super::CALLBACK_TASK.get();
     }
     // SAFETY: a running task pins its run.
-    unsafe { task.as_ref().and_then(|t| (&(*t.run).readies).run.clone()) }
+    unsafe { task.as_ref().and_then(|t| (&(*t.run).readies).run()) }
 }
 
 pub(crate) fn current_member() -> hirsel_rt_kernel::readiness::quiescence::Member {
@@ -25,7 +25,7 @@ pub(crate) fn run_tag() -> usize {
 impl Scheduler {
     pub(super) fn quiet(&self) -> Decision {
         let readies = &self.readies;
-        match &readies.run {
+        match readies.run_view() {
             Some(view) => readies.quiet.decide(view, self.lang_waits(), readies),
             None => Decision::Park,
         }
@@ -33,7 +33,7 @@ impl Scheduler {
 
     /// Leaving idle: this unit is active again.
     pub(super) fn active(&self) {
-        if let Some(view) = &self.readies.run {
+        if let Some(view) = self.readies.run_view() {
             self.readies.quiet.unquiet(view);
         }
     }
