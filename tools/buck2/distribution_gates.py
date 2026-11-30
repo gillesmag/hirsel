@@ -52,7 +52,8 @@ def compute_kit_gate(out, call, Raw, host):
                                 '--wasm-ld $(location //tools/buck2/native-toolchain:wasm-lld)'))
     out.append("\n" + call("hirsel_script_test", name="test-wasm32-compute-dx",
                             script="//tools/toolchain-dist:compute_smoke.py",
-                            data=["//tools/toolchain-dist:compute_smoke.py", "core/front/fixtures/unwrap-abort.hirsel"],
+                            data=["//tools/toolchain-dist:compute_smoke.py", "crates/hirsel-sdk/src/compute_loader_bytes",
+                                  "core/front/fixtures/unwrap-abort.hirsel"],
                             files_env={"HIRSEL_COMPUTE_COMPILER": "//:hirsel-cli-bin-hirsel",
                                        "HIRSEL_COMPUTE_KIT": kit,
                                        "HIRSEL_RESERVATION_PACKAGE": "//:toolchain-package-reservation",

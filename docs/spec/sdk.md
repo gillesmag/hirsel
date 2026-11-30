@@ -2,8 +2,10 @@
 
 `hirsel sdk ts <program> --output <dir>` for a native target builds the program and runs its describe
 launch mode. It emits ES modules and `.d.ts` declarations for Node and
-browsers. The browser JavaScript carries JSDoc types for projects that enable
-`strict`, `allowJs`, and `checkJs` with bundler module resolution.
+browsers. The output type-checks in projects that enable `strict`, `allowJs`,
+and `checkJs` with bundler module resolution. Bindings carry JSDoc types; the
+shared codec and compute runtimes take their types from their `.d.ts`
+declarations and opt out of JavaScript checking.
 The generator writes the browser client and its declarations once in
 the sibling `client/` directory. Outputs under the same parent import that
 client at the same URL. For example, generate into `web/sdk/board` and
@@ -785,7 +787,7 @@ checked exports, including the package's `compute_exports` when no `--entry`
 options are given, codecs, fixed memory profile and linker inputs. The generator
 publishes the directory after all files have been produced.
 The directory contains `compute.wasm`, `index.js`, `codec.js`,
-`index.d.ts` and `package.json`. The compiler generates the entry-specific
+`index.d.ts`, `codec.d.ts`, `modules.json` and `package.json`. The compiler generates the entry-specific
 companion from the module descriptor and uses the shared SEM-10 JavaScript codec.
 TypeScript signatures label arguments with their source names in call order.
 Names reserved by TypeScript or the generated `limits` argument gain a `$`
