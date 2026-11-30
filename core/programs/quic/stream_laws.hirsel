@@ -852,3 +852,158 @@ fn receive_and_cid_settings(tasks: Tasks) -> Result[(), ()] waits {
     }
     Ok(())
 }
+
+/// What one poll put on the wire, as its receiver opened it.
+type Burst {
+    packets: u64,
+    stream_packets: u64,
+    stream_bytes: u64,
+    ack: bool,
+    max_data: bool
+}
+
+/// One poll of sender at now, every datagram committed. Delivered datagrams are sorted by
+/// the frames the receiver opened; with `lose` none is delivered.
+fn gated_poll(mut sender: quic.Endpoint, mut receiver: quic.Endpoint, from: Addr, now: u64,
+    lose: bool, mut events: List[quic.Event]) -> Burst {
+    let mut wire: Bytes = list.with_capacity(64 * 1200)
+    let mut packets: List[quic.Output] = list.with_capacity(65)
+    let _ = quic.poll(mut sender, now, mut wire, mut packets)
+    let mut b = Burst(packets: 0, stream_packets: 0, stream_bytes: 0, ack: false, max_data: false)
+    for output in packets {
+        if let Transmit(..) = output {
+            b.packets += 1
+        }
+    }
+    quic.committed(mut sender, now, b.packets)
+    if lose {
+        return b
+    }
+    for output in packets {
+        if let Transmit(at: at, len: len, ..) = output {
+            quic.receive_datagram(mut receiver, now, from, 0, mut wire, at, len, mut events)
+            let (has_stream, has_ack, has_max_data) = quic.received_frames(receiver)
+            if has_stream {
+                b.stream_packets += 1
+                b.stream_bytes += len
+            }
+            b.ack = b.ack || has_ack
+            b.max_data = b.max_data || has_max_data
+        }
+    }
+    b
+}
+
+/// The gate is closed until T = 50 ms with a 3,000-byte grant, and 5,000 stream bytes
+/// wait behind it. Every full packet is 1,200 bytes (max_mtu, QUIC-10 padding), so the
+/// grant pays for two (2,400) and leaves 600, less than the third. A further 2,400 pays
+/// for two more, and the last, short packet fits a 1,200-byte grant.
+fn release_gate_holds_then_grants() {
+    let mut server = stream_server(stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
+    let mut client = qs3_client()
+    let (c, s) = handshake_pair(mut client, mut server, stream_transport(4 * KIB, 4 * KIB, 64 *
+        KIB))
+    let mut at_server: List[quic.Event] = list.new()
+    let mut at_client: List[quic.Event] = list.new()
+    let opens = 50 * MS
+    result.unwrap(quic.release_gate(mut client, c, opens, 3000))
+    let id = result.unwrap(quic.open(mut client, c, true))
+    let sent = pattern(5000, 3)
+    if result.unwrap(quic.write(mut client, c, id, sent, false)) != 5000 {
+        fail("a write within credit came back short")
+    }
+    // The server's 3,000 bytes make the client owe an ACK and, once read, MAX_DATA: more
+    // than half of its 4,096-byte window.
+    let back = result.unwrap(quic.open(mut server, s, true))
+    if result.unwrap(quic.write(mut server, s, back, pattern(3000, 4), false)) != 3000 {
+        fail("the server's write came back short")
+    }
+    let _ = gated_poll(mut server, mut client, SERVER_ADDR, 2 * MS, false, mut at_client)
+    let mut into: Bytes = list.with_capacity(8 * KIB)
+    let (n, _) = result.unwrap(quic.read(mut client, c, back, mut into))
+    if n != 3000 {
+        fail("the client did not read the server's bytes")
+    }
+    let early = gated_poll(mut client, mut server, CLIENT_ADDR, 2 * MS, false, mut at_server)
+    if early.stream_packets != 0 || !early.ack || !early.max_data {
+        fail("a closed gate must hold STREAM frames and pass ACK and MAX_DATA")
+    }
+    let before = gated_poll(mut client, mut server, CLIENT_ADDR, opens - 1, false, mut at_server)
+    if before.stream_packets != 0 || quic.release_grant(client, c) != Some(3000) {
+        fail("a poll before the gate's instant sent stream data or spent the grant")
+    }
+    let first = gated_poll(mut client, mut server, CLIENT_ADDR, opens, false, mut at_server)
+    if first.stream_packets != 2 || first.stream_bytes != 2400 || quic.release_grant(client, c) !=
+        Some(600) {
+        fail("a 3,000-byte grant must release exactly two 1,200-byte packets")
+    }
+    let _ = gated_poll(mut server, mut client, SERVER_ADDR, opens + MS, false, mut at_client)
+    let spent = gated_poll(mut client, mut server, CLIENT_ADDR, opens + MS, false, mut at_server)
+    if spent.stream_packets != 0 || quic.release_grant(client, c) != Some(600) {
+        fail("a packet larger than the unspent grant was sent")
+    }
+    result.unwrap(quic.release_gate(mut client, c, 0, 2400))
+    let second = gated_poll(mut client, mut server, CLIENT_ADDR, opens + 2 * MS, false,
+        mut at_server)
+    if second.stream_packets != 2 || second.stream_bytes != 2400 || quic.release_grant(client, c) !=
+        Some(0) {
+        fail("a 2,400-byte grant must release exactly two 1,200-byte packets")
+    }
+    result.unwrap(quic.release_gate(mut client, c, 0, 1200))
+    let last = gated_poll(mut client, mut server, CLIENT_ADDR, opens + 3 * MS, false, mut at_server)
+    if last.stream_packets != 1 || last.stream_bytes > 1200 {
+        fail("the last packet did not leave within its grant")
+    }
+    list.clear(mut into)
+    let (got, _) = result.unwrap(quic.read(mut server, s, id, mut into))
+    if got != 5000 || into != sent {
+        fail("the released packets did not deliver the stream")
+    }
+}
+
+/// A stream packet is lost and the gate closes. The PTO still fires and its probe leaves
+/// without the stream data, which goes out only when the gate grants it.
+fn release_gate_holds_retransmission() {
+    let mut server = stream_server(stream_transport(64 * KIB, 16 * KIB, 64 * KIB))
+    let mut client = qs3_client()
+    let (c, s) = handshake_pair(mut client, mut server, stream_transport(64 * KIB, 16 * KIB, 64 *
+        KIB))
+    let mut at_server: List[quic.Event] = list.new()
+    let mut at_client: List[quic.Event] = list.new()
+    let id = result.unwrap(quic.open(mut client, c, true))
+    let sent = pattern(1000, 6)
+    if result.unwrap(quic.write(mut client, c, id, sent, false)) != 1000 {
+        fail("a write within credit came back short")
+    }
+    let lost = gated_poll(mut client, mut server, CLIENT_ADDR, 2 * MS, true, mut at_server)
+    if lost.packets != 1 {
+        fail("1,000 stream bytes must leave in one packet")
+    }
+    let late = 2 * MS + 3 * quic.pto_ns(client, c)
+    result.unwrap(quic.release_gate(mut client, c, late + 1000 * MS, 1200))
+    quic.timeout(mut client, late, mut at_client)
+    let probe = gated_poll(mut client, mut server, CLIENT_ADDR, late, false, mut at_server)
+    if probe.packets == 0 || probe.stream_packets != 0 {
+        fail("a closed gate must hold a retransmission while the probe still leaves")
+    }
+    result.unwrap(quic.release_gate(mut client, c, late, 1200))
+    let again = gated_poll(mut client, mut server, CLIENT_ADDR, late, false, mut at_server)
+    let mut into: Bytes = list.with_capacity(2 * KIB)
+    let (got, _) = result.unwrap(quic.read(mut server, s, id, mut into))
+    if again.stream_packets != 1 || got != 1000 || into != sent {
+        fail("the granted retransmission did not deliver the stream")
+    }
+}
+
+/// bug: Stream data, a loss retransmission or a PTO probe's stream data leaves while the
+/// connection's release gate is closed or beyond its byte grant, so a caller pacing a
+/// link cannot bound a burst. Or the gate also holds ACK and credit frames or stops timers.
+/// oracle: QUIC-10 release gate by hand: max_mtu 1,200 makes every full packet 1,200
+/// bytes, so grants of 3,000, 2,400 and 1,200 release 2, 2 and 1 packets and leave 600,
+/// 0 and the short packet's remainder.
+@test
+fn release_gate_holds_stream_packets() -> Result[(), ()] {
+    release_gate_holds_then_grants()
+    release_gate_holds_retransmission()
+    Ok(())
+}

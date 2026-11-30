@@ -220,6 +220,7 @@ pub opaque type Connection {
     mtu: PathMtu,
     path: PathPolicy,
     datagram_due: Option[u64],
+    release_due: Option[u64],
     tx_payload: Bytes,
     rx_ack_ranges: List[codec.AckRange],
     ack_acked: List[u64],
@@ -297,9 +298,10 @@ fn new_connection(handle: ConnectionHandle, side: schedule.Side, peer: Addr, tak
         deadline: None, idle_rearmed: false, recovery: take rec, wake: None, streams: no_streams(
         path.stream_tie_order), reset: b"", peer_reset: None, validated: !server, path_received: 0,
         path_sent: 0, keys: no_key_update(), probe: None, probing_only: false, stream_packets: 0,
-        mtu: base_mtu(), path: path, datagram_due: None, tx_payload: list.with_capacity(order.max(
-        int.widen(mtu), BASE_MTU)), rx_ack_ranges: list.with_capacity(64),
-        ack_acked: list.with_capacity(order.min(cap, 128)), ack_lost: list.with_capacity(16))
+        mtu: base_mtu(), path: path, datagram_due: None, release_due: None,
+        tx_payload: list.with_capacity(order.max(int.widen(mtu), BASE_MTU)),
+        rx_ack_ranges: list.with_capacity(64), ack_acked: list.with_capacity(order.min(cap, 128)),
+        ack_lost: list.with_capacity(16))
     refresh_idle(mut c, now)
     Ok(take c)
 }

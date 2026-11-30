@@ -190,7 +190,16 @@ type Streams {
     datagram_room: u64,
     datagrams_refused: u64,
     payload_copied: u64,
-    cids: Cids
+    cids: Cids,
+    gate: Option[Gate]
+}
+
+/// The QUIC-10 release gate: packets with STREAM frames wait until `at`, then spend
+/// `grant` bytes. `staged` is the part of the grant the current batch's packets hold.
+type Gate {
+    at: u64,
+    grant: u64,
+    staged: u64
 }
 
 fn no_streams(tie_order: StreamTieOrder) -> Streams {
@@ -205,7 +214,7 @@ fn no_streams(tie_order: StreamTieOrder) -> Streams {
         turn: 0, tie_order: tie_order, inflight: list.new(), inflight_frames: list.new(), seam: b"",
         datagrams: list.new(), staged_datagrams: list.new(), datagram_seq: 0, peer_datagram: 0,
         datagrams_sent: 0, datagrams_late: 0, datagrams_late_total: 0, datagram_room: 0,
-        datagrams_refused: 0, payload_copied: 0, cids: no_cids())
+        datagrams_refused: 0, payload_copied: 0, cids: no_cids(), gate: None)
 }
 
 fn page_count(window: u64) -> u64 {

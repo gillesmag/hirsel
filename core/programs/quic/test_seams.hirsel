@@ -181,3 +181,28 @@ pub fn crypto_receive(mut c: CryptoReader, offset: u64, data: Bytes) -> bool {
 pub fn crypto_message(mut c: CryptoReader) -> Result[Option[Bytes], u64] {
     tls_message(mut c.stream)
 }
+
+/// QUIC-10 seam: whether the last opened 1-RTT packet carried a STREAM, an ACK and a
+/// MAX_DATA frame.
+pub fn received_frames(e: Endpoint) -> (bool, bool, bool) {
+    let mut stream = false
+    let mut ack = false
+    let mut max_data = false
+    let mut frames = result.unwrap(codec.frames(e.plain, codec.Span(at: 0, len: list.len(e.plain)),
+        OneRtt, 0))
+    while let Some(frame) = result.unwrap(codec.next_frame(e.plain, mut frames)) {
+        match frame {
+            Stream(..) => {
+                stream = true
+            },
+            Ack(_) => {
+                ack = true
+            },
+            MaxData(_) => {
+                max_data = true
+            },
+            _ => (),
+        }
+    }
+    (stream, ack, max_data)
+}

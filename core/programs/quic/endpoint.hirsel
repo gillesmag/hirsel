@@ -344,6 +344,7 @@ fn wake_deadline(c: Connection) -> Option[u64] {
     first = earliest(first, mtu_wake(c))
     first = earliest(first, c.application.ack_due)
     first = earliest(first, c.datagram_due)
+    first = earliest(first, c.release_due)
     first
 }
 

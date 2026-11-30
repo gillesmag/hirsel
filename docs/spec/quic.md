@@ -178,6 +178,8 @@ pub fn peer_pin(e: Endpoint, id: ConnectionHandle) -> Option[handshake.Pin]
 pub fn peer_params(e: Endpoint, id: ConnectionHandle) -> Option[PeerParams]
 pub fn receive_backing_bytes(window: u64, stream_window: u64, flow: FlowPolicy) -> Result[u64, QuicError]
 pub fn pto_ns(e: Endpoint, id: ConnectionHandle) -> u64
+pub fn release_gate(mut e: Endpoint, c: ConnectionHandle, at: u64, grant: u64) -> Result[(), QuicError]
+pub fn release_grant(e: Endpoint, c: ConnectionHandle) -> Option[u64]
 ```
 
 `quic.handshake` declares the identity and pin types.
@@ -580,7 +582,37 @@ no slot-size query to the driver.
 Packets that fill to the limit are padded to that limit. Consecutive equal-length
 packets for one peer form a NET-16 GSO train on Linux. Darwin sends them individually.
 
+### Release gate
+
+Each connection has a release gate for its **stream packets**: packets that carry a
+STREAM frame, whether the data is new, a loss retransmission or a PTO probe's.
+`release_gate(e, c, at, grant)` sets the gate. It is closed while `poll`'s `now` is before
+`at`, and from `at` it is open with a grant of `grant` bytes. A connection whose gate was never
+set sends without it. `release_grant` returns the unspent grant.
+
+- **Closed.** `poll` stages no stream packet. When stream data waits for the gate, `poll`
+  reports `at` as a deadline.
+- **Grant.** A stream packet is staged only if its whole datagram size, header, tag and
+  padding included, is at most the unspent grant. A larger packet waits whole: it is
+  neither split nor shrunk to fit, and the grant is never rounded up to a packet.
+  `committed` debits the grant by the size of each stream packet in the accepted
+  prefix. Packets it abandons debit nothing. The gate stays open with whatever is left
+  until the next `release_gate`, which replaces both the instant and the grant.
+- **Exempt.** Every frame other than STREAM is exempt: ACK, MAX_DATA, MAX_STREAM_DATA,
+  MAX_STREAMS, CONNECTION_CLOSE, handshake and path frames, DATAGRAM, and a PTO probe's
+  PING. A packet that would mix held stream data with exempt frames is sent with the
+  exempt frames and without the stream data.
+- **Timers.** The PTO, idle and ACK-delay timers of a gated connection run unchanged.
+  Held stream data stays queued under QUIC-5 and QUIC-9, and a PTO that fires while the
+  gate holds its stream data sends a probe without that data.
+
+`release_gate` applies to packets staged by a later `poll`. Packets already staged commit
+without debiting the new grant.
+
 ## Laws
 
 - [QUIC law declarations](../../core/programs/quic/hirsel.hcfg)
 - [QUIC interoperability runner](../../core/programs/quic/interop.py)
+- Release gate (QUIC-10): `release_gate_holds_stream_packets` in
+  [the stream laws](../../core/programs/quic/stream_laws.hirsel) holds new and
+  retransmitted stream data behind a closed gate and bounds each release by its grant.

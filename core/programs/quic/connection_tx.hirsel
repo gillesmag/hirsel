@@ -10,6 +10,7 @@ type StagedPacket {
     eliciting: bool,
     path: bool,
     mtu_probe: bool,
+    stream: bool,
     frame_start: u64,
     frame_len: u64
 }
@@ -52,6 +53,7 @@ fn tx_space(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, serve
     let frame_start = list.len(staged_frames)
     let mut number: Option[u64] = None
     let mut filled: Option[Filled] = None
+    let mut stream = false
     if kind == OneRtt {
         if s.next > MAX_NUMBER || list.capacity(out) - start < limit {
             return None
@@ -61,8 +63,26 @@ fn tx_space(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, serve
             list.truncate(mut out, start)
             return None
         }
-        filled = fill_packet(mut s, mut st, fill, is_confirmed, server, kind, done, closing, limit,
-            now, send, probe, cap, body, mut out, mut staged_frames)
+        let room = gate_room(st, now)
+        filled = fill_packet(mut s, mut st, fill, room != 0, is_confirmed, server, kind, done,
+            closing, limit, now, send, probe, cap, body, mut out, mut staged_frames)
+        if room != UNGATED {
+            if let Some(f) = filled {
+                stream = carries_stream(staged_frames, frame_start)
+                if stream && order.max(list.len(out) - start + PACKET_TAG_BYTES, f.padding) > room {
+                    // QUIC-10: a packet larger than the unspent grant waits whole. Its
+                    // frames go back and the exempt ones are packed without stream data.
+                    requeue_range(mut st, staged_frames, frame_start, list.len(staged_frames) -
+                        frame_start, true)
+                    list.truncate(mut staged_frames, frame_start)
+                    list.truncate(mut out, body)
+                    stream = false
+                    filled = fill_packet(mut s, mut st, fill, false, is_confirmed, server, kind,
+                        done, closing, limit, now, send, probe, cap, body, mut out,
+                        mut staged_frames)
+                }
+            }
+        }
         if let Some(f) = filled {
             number = seal_in_place(mut s, kind, start, body, f.padding, mut out)
         } else {
@@ -74,8 +94,8 @@ fn tx_space(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, serve
             list.reserve(mut payload, cap)
         }
         let staged_from = st.payload_copied
-        filled = fill_packet(mut s, mut st, fill, is_confirmed, server, kind, done, closing, limit,
-            now, send, probe, cap, 0, mut payload, mut staged_frames)
+        filled = fill_packet(mut s, mut st, fill, true, is_confirmed, server, kind, done, closing,
+            limit, now, send, probe, cap, 0, mut payload, mut staged_frames)
         if let Some(f) = filled {
             number = seal_packet(mut s, kind, dest, source, payload, f.padding, mut out)
             if let Some(_) = number {
@@ -96,17 +116,22 @@ fn tx_space(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, serve
         return None
     }
     s.ack_staged = s.ack_staged || f.ack
-    Some(StagedPacket(number: n, size: list.len(out) - start, crypto_at: f.crypto_at,
-        crypto_end: f.crypto_end, resent: f.resent, ack: f.ack, done: f.done, close: f.close,
-        eliciting: f.eliciting, path: f.path, mtu_probe: false, frame_start: frame_start,
+    let size = list.len(out) - start
+    if stream {
+        gate_stage(mut st, size)
+    }
+    Some(StagedPacket(number: n, size: size, crypto_at: f.crypto_at, crypto_end: f.crypto_end,
+        resent: f.resent, ack: f.ack, done: f.done, close: f.close, eliciting: f.eliciting,
+        path: f.path, mtu_probe: false, stream: stream, frame_start: frame_start,
         frame_len: frame_len))
 }
 
 /// Write one packet's frames into `buf` after `base`, within `cap` bytes; None when the
-/// packet should not be sent (no frames, or only a piggybacked ACK).
-fn fill_packet(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, server: bool,
-    kind: codec.PacketKind, done: bool, closing: Option[CloseFrame], limit: u64, now: u64,
-    send: bool, probe: bool, cap: u64, base: u64, mut buf: Bytes, mut staged_frames: List[
+/// packet should not be sent (no frames, or only a piggybacked ACK). Without `data` the
+/// packet takes no STREAM frame.
+fn fill_packet(mut s: Space, mut st: Streams, fill: bool, data: bool, is_confirmed: bool,
+    server: bool, kind: codec.PacketKind, done: bool, closing: Option[CloseFrame], limit: u64,
+    now: u64, send: bool, probe: bool, cap: u64, base: u64, mut buf: Bytes, mut staged_frames: List[
     SentFrame]) -> Option[Filled] {
     // RFC 9000 §14.1: clients pad every Initial datagram to 1200 bytes; servers pad only
     // ack-eliciting Initial datagrams. RFC 9000 §8.2.1: PATH_CHALLENGE/PATH_RESPONSE
@@ -210,7 +235,7 @@ fn fill_packet(mut s: Space, mut st: Streams, fill: bool, is_confirmed: bool, se
             if fill && kind == OneRtt && !s.hold_data {
                 // A packet filled to the brim is padded to the limit, so the packets
                 // before the last of a batch have one length: a NET-16 GSO train.
-                if fill_streams(mut st, is_confirmed, end, mut buf, mut staged_frames) {
+                if fill_streams(mut st, is_confirmed, data, end, mut buf, mut staged_frames) {
                     padding = limit
                 }
                 eliciting = eliciting || list.len(staged_frames) > frame_start

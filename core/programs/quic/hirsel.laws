@@ -26,6 +26,7 @@ quic@1/laws/quic_header_and_frame_totality_property src=2c3ea196f6ded149 sig=cc8
 quic@1/laws/rebind_validates_new_path src=f14b89d1de4a761d sig=73a35b174b769885 run=c7b2a52baff70a63 bug=a9c666b4b57229dd oracle=d647bd5b40d8b85f rows=pending
 quic@1/laws/receive_and_cid_settings src=489f201bbb281ae1 sig=4db1db2331ac42dc run=c7b2a52baff70a63 bug=83f3647334534137 oracle=11db2b046df6e35a rows=pending
 quic@1/laws/receive_reservation_precedes_tls src=3c0664b1c52bb082 sig=a52af14360eb4e7b run=c7b2a52baff70a63 bug=75627b9c6bc748ad oracle=54dfd212104e72fa rows=pending
+quic@1/laws/release_gate_holds_stream_packets src=b73962d41ada4038 sig=6d7f0c3ea2aa5ce8 run=c2c0c6612d4cbb79 bug=40108b496207eeed oracle=fbcd3a9100700a69 rows=pending
 quic@1/laws/retired_cids_exhaust_member_space src=1796c021ed5a823c sig=3fcbb53071f3a800 run=c2c0c6612d4cbb79 bug=4927ef59680fdafc oracle=7c8152f70afcd4b9 rows=pending
 quic@1/laws/retry_validates_address src=5b200c40cb722bd3 sig=c99223c6c2065335 run=c2c0c6612d4cbb79 bug=64d6f3081a145d18 oracle=05cf59ba42461ee5 rows=pending
 quic@1/laws/reviewed_crypto_stream src=976aab873f14dcef sig=f0a769224fae3d01 run=c2c0c6612d4cbb79 bug=6b8f754a0ae2d46a oracle=9c9b6e0f16ca4203 rows=pending

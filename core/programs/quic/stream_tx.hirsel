@@ -307,16 +307,21 @@ fn send_stream_limit_notice(mut notice: StreamLimitNotice, bidi: bool, limit: u6
 }
 
 /// Fill the rest of a 1-RTT payload: control frames, then STREAM and DATAGRAM frames by
-/// priority. True when the packet ran out of room before the queues ran out of frames.
-fn fill_streams(mut st: Streams, is_confirmed: bool, cap: u64, mut payload: Bytes, mut frames: List[
-    SentFrame]) -> bool {
+/// priority. Without `data` the release gate holds STREAM frames back (QUIC-10). True when
+/// the packet ran out of room before the queues ran out of frames.
+fn fill_streams(mut st: Streams, is_confirmed: bool, data: bool, cap: u64, mut payload: Bytes,
+    mut frames: List[SentFrame]) -> bool {
     if !st.ready {
         return false
     }
     control_frames(mut st, is_confirmed, cap, mut payload, mut frames)
     let mut preferred: Option[u64] = None
     while cap - list.len(payload) > 4 {
-        let stream = next_stream(st, preferred)
+        let stream = if data {
+            next_stream(st, preferred)
+        } else {
+            None
+        }
         let datagram_first: Option[u64] = match (stream, next_datagram(st)) {
             (_, None) => None,
             (None, Some(k)) => Some(k),
@@ -771,4 +776,66 @@ fn retire(mut st: Streams) {
             i += 1
         }
     }
+}
+
+const UNGATED: u64 = 0xffffffffffffffff
+
+/// The bytes one more packet with STREAM frames may take at `now` (QUIC-10): UNGATED
+/// when the caller set no gate, 0 before the gate's instant.
+fn gate_room(st: Streams, now: u64) -> u64 {
+    let Some(g) = st.gate else {
+        return UNGATED
+    }
+    if now < g.at {
+        return 0
+    }
+    g.grant - order.min(g.grant, g.staged)
+}
+
+fn carries_stream(frames: List[SentFrame], start: u64) -> bool {
+    for j in start .. list.len(frames) {
+        if let Data(..) = frames[j] {
+            return true
+        }
+    }
+    false
+}
+
+fn gate_stage(mut st: Streams, size: u64) {
+    if let Some(mut g) = st.gate {
+        g.staged = int.saturating_add(g.staged, size)
+    }
+}
+
+/// A staged gated packet left the batch: committed ones spend the grant, abandoned ones
+/// return their share. A gate set after the packet was staged holds none of it.
+fn gate_settle(mut st: Streams, size: u64, sent: bool) {
+    if let Some(mut g) = st.gate {
+        if g.staged < size {
+            return
+        }
+        g.staged -= size
+        if sent {
+            g.grant -= order.min(g.grant, size)
+        }
+    }
+}
+
+/// The gate's instant, while it is ahead and stream data waits for it.
+fn gate_wake(st: Streams, now: u64) -> Option[u64] {
+    let Some(g) = st.gate else {
+        return None
+    }
+    if now >= g.at || !st.ready {
+        return None
+    }
+    let room = connection_room(st)
+    for s in st.list {
+        if let Some(tx) = s.send {
+            if has_work(tx, room) {
+                return Some(g.at)
+            }
+        }
+    }
+    None
 }

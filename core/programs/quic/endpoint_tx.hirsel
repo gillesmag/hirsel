@@ -160,6 +160,7 @@ fn staged_connection(mut staged: List[Staged], mut staged_frames: List[SentFrame
         // B.5: a sender held back by nothing it controls is application limited.
         recovery.set_app_limited(mut c.recovery, limited)
         c.datagram_due = datagram_wake(c.streams)
+        c.release_due = gate_wake(c.streams, now)
         return stage_mtu_probe(mut staged, mut c, now, slot, mtu, pending, ecn, mut out, mut tx)
     }
     if list.len(tx) == list.capacity(tx) {
@@ -237,6 +238,9 @@ fn abandon(mut e: Endpoint, from: u64) {
             if let Some(mut c) = e.connections[slot] {
                 if c.handle == handle {
                     requeue_range(mut c.streams, e.staged_frames, p.frame_start, p.frame_len, true)
+                    if p.stream {
+                        gate_settle(mut c.streams, p.size, false)
+                    }
                     requeued = true
                 }
             }
@@ -392,6 +396,9 @@ fn commit_packet(mut c: Connection, now: u64, kind: codec.PacketKind, p: StagedP
         _ => {
             commit_space(mut c.application, p)
             c.keys.sealed = int.saturating_add(c.keys.sealed, 1)
+            if p.stream {
+                gate_settle(mut c.streams, p.size, true)
+            }
             if p.frame_len > 0 {
                 c.stream_packets += 1
                 let start = list.len(c.streams.inflight_frames)

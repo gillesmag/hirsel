@@ -394,3 +394,28 @@ pub fn priority(mut e: Endpoint, c: ConnectionHandle, s: StreamId, p: Priority) 
     }
     Error(UnknownConnection)
 }
+
+/// QUIC-10 release gate: packets of `c` that carry STREAM frames wait until `at`, then
+/// spend at most `grant` bytes. Every other packet leaves as before.
+pub fn release_gate(mut e: Endpoint, c: ConnectionHandle, at: u64, grant: u64) -> Result[(),
+    QuicError] {
+    let Some(i) = slot_at_mut(mut e, c) else {
+        return Error(UnknownConnection)
+    }
+    if let Some(mut conn) = e.connections[i] {
+        conn.streams.gate = Some(Gate(at: at, grant: grant, staged: 0))
+    }
+    enqueue_ready(mut e, i)
+    Ok(())
+}
+
+/// The unspent grant of `c`'s release gate; None when no gate was set.
+pub fn release_grant(e: Endpoint, c: ConnectionHandle) -> Option[u64] {
+    let i = slot_at(e, c)?
+    if let Some(conn) = e.connections[i] {
+        if let Some(g) = conn.streams.gate {
+            return Some(g.grant)
+        }
+    }
+    None
+}

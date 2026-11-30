@@ -231,7 +231,7 @@ fn stage_mtu_probe(mut staged: List[Staged], mut c: Connection, now: u64, slot: 
     }
     let p = StagedPacket(number: number, size: list.len(out) - start, crypto_at: at, crypto_end: at,
         resent: false, ack: false, done: false, close: false, eliciting: true, path: false,
-        mtu_probe: true, frame_start: 0, frame_len: 0)
+        mtu_probe: true, stream: false, frame_start: 0, frame_len: 0)
     list.push(mut staged, Packet(slot: slot, handle: c.handle, kind: OneRtt, packet: p))
     list.push(mut tx, Transmit(to: c.peer, at: start, len: list.len(out) - start, ecn: ecn,
         send_at: now))
