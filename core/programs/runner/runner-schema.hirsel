@@ -138,7 +138,48 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     }
     let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
     let h = (code.callable(schema))(mut declaration) ?=> Migrate
-    let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
+    let stage = store.finish_migration(db, take declaration) ?=> Migrate
+    let _ = commit_registered(mut db, take stage, selection, reg, h, current, description, record,
+        expiry)?
+    let ReleaseRecord(release: take release, ..) = take record
+    Ok((take reg, take h, take release))
+}
+
+// The head serializes this call with its write turns. The predecessor identifies
+// the last activation, independent of ordinary commits since that activation.
+fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
+    h: H, expected: (u64, u64), activation: u64, predecessor: Bytes, fates: fate.Fates,
+    description: Bytes, record: ReleaseRecord) -> Result[u64, OpenError] waits {
+    let actual = store.identity_words(db)
+    if actual != expected {
+        return Error(StoreMismatch(expected, actual))
+    }
+    let Some(take current) = activation_result(current_description(db))? else {
+        return Error(NotCurrent(Empty))
+    }
+    let version = activation_result(activation_version(db))?
+    if version != activation {
+        return Error(not_current_activation(db, version, take current))
+    }
+    let Some(take prior) = activation_result(release_record(db, version))? else {
+        return Error(IdentityUnknown)
+    }
+    if prior.binding != predecessor {
+        return Error(PredecessorChanged(clone(prior.binding)))
+    }
+    check_live_session_contract(db, reg) ?=> Store
+    let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
+        reg.t.exported)) ?=> Store)?
+    let stage = store.stage_current_layout(db) ?=> Store
+    commit_registered(mut db, take stage, InstallFrom(clone(fates)), reg, h, Some(take current),
+        description, record, expiry)
+}
+
+fn commit_registered[G: send, H: shareable + inert + send](mut db: store.Db,
+    take staging: store.StagedMigration, selection: Selection, reg: Registry[G, H], h: H,
+    current: Option[Bytes], description: Bytes, record: ReleaseRecord, expiry: store.ReplyExpiry) ->
+    Result[u64, OpenError] waits {
+    let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
     stage_session_table(reg, mut stage, record.binding) ?=> Migrate
     settle_held(db, mut stage, selection, reg, h, current, record.binding)?
@@ -156,8 +197,7 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
         }
         return Error(Store(take problem))
     }
-    let ReleaseRecord(release: take release, ..) = take record
-    Ok((take reg, take h, take release))
+    Ok(version)
 }
 
 fn activation_result[T](take answer: Result[T, store.Error]) -> Result[T, OpenError] {

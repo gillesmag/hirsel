@@ -31,6 +31,27 @@ pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindin
     Ok(())
 }
 
+// A staging on the current layout has no declared bindings. Its rewrites answer to
+// the indexes the open writer registered.
+pub fn check_registered_rewrite(tree: pages.PageTree, registry: indexes.IndexRows, id: u32,
+    schema: u16, key: Bytes, old: Bytes, raw: Bytes) -> Result[(), types.Failure] {
+    let mut records = read.byte_cursor(tree, Included(catalog.index_prefix(id)?),
+        catalog.index_prefix(id + 1)?)?
+    while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? {
+        let record = indexes.decode_catalog(encoded)?
+        let Some(ix) = indexes.registered_index(registry, id, schema, record) else {
+            return Error(Stale(id))
+        }
+        let before = indexes.extract_row(ix, old, key)?
+        let after = indexes.extract_row(ix, raw, key)?
+        if before.keys != after.keys || before.payload != after.payload || before.sums !=
+            after.sums {
+            return Error(Changed(catalog.declaration_index_name(name_key)?))
+        }
+    }
+    Ok(())
+}
+
 pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), Bytes], collections: pages.PageTree,
     take extra: List[ActivationRewrite]) -> Result[Option[Bytes], DeployFailure] {
     if map.len(rewrites) == 0 && list.len(extra) == 0 {

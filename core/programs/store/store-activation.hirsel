@@ -2,6 +2,9 @@ pub opaque type StagedMigration {
     inner: catalog.DeclareState,
     plan: SchemaPlan,
     declared: bool,
+    // Staged on the open writer's own layout: no handle is redeclared, so
+    // rewrites answer to the writer's registered indexes.
+    current: bool,
     // The projectors the staged declaration registered, which activation
     // hands to the Db with its indexes.
     projectors: List[DeclaredProjector],
@@ -15,9 +18,39 @@ pub opaque type StagedMigration {
 fn staged_migration(db: Db, take plan: SchemaPlan, declared: bool, take registered: List[
     DeclaredProjector]) -> StagedMigration {
     StagedMigration(inner: catalog.declaration_state(declaration_base(db)), plan: take plan,
-        declared, projectors: take registered, first_table: catalog.next_table_id(db.schema),
-        base_rows: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections),
-        rewrites: map.new(), queued_rewrites: list.new())
+        declared, current: false, projectors: take registered, first_table: catalog.next_table_id(
+        db.schema), base_rows: pages.share_page_tree(pages.holder_heads(
+        db.holders)[0].roots.collections), rewrites: map.new(), queued_rewrites: list.new())
+}
+
+/// Stage release metadata and held rows on the current writer without redeclaring its handles.
+pub fn stage_current_layout(db: Db) -> Result[StagedMigration, Error] {
+    healthy(db)?
+    let mut staged = staged_migration(db, schema_plan(db), false, list.new())
+    staged.current = true
+    Ok(take staged)
+}
+
+/// Check the rewrites of a `stage_current_layout` staging against the writer's indexes.
+/// Every other staging checked each rewrite against its plan when it staged it.
+pub fn check_current_rewrites(db: Db, staged: StagedMigration) -> Result[(), Error] {
+    if !staged.current {
+        return Ok(())
+    }
+    let registry = indexes.write_rows(indexes.index_registry(db.indexes))
+    for ((id, key), _) in staged.rewrites {
+        let logical = failure_result_from_rep(catalog.logical_key(id, key))?
+        let Some(old) = pages.get_page_row(staged.base_rows, logical) else {
+            return Error(Missing("row"))
+        }
+        let Some(raw) = pages.get_page_row(staged.plan.schema.roots.collections, logical) else {
+            return Error(Missing("row"))
+        }
+        let schema: u16 = int.truncate(format.read_le(raw, 0, 2))
+        failure_result_from_rep(transfer.check_registered_rewrite(staged.plan.schema.roots.catalog,
+            registry, id, schema, key, old, raw))?
+    }
+    Ok(())
 }
 
 /// The staged catalog and rows of a standalone install, read with `reader(db, _)`:
@@ -65,6 +98,10 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
         (take key, take logical, take raw, staged_range, current.number, tiered)
     }
     if is_tiered {
+        if staged.current {
+            // The Cold rewrite check reads plan bindings, which this staging lacks.
+            return Error(Missing("declaration"))
+        }
         if !staged_range {
             for qr in staged.queued_rewrites {
                 if !qr.staged_range && qr.id == t.id && qr.key == key {
@@ -89,8 +126,10 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
         let Some(old) = found else {
             return Error(Missing("row"))
         }
-        failure_result_from_rep(transfer.check_rewrite_indexes(plan.schema.roots.catalog,
-            plan.bindings, t.id, schema_number, key, old, raw))?
+        if !staged.current {
+            failure_result_from_rep(transfer.check_rewrite_indexes(plan.schema.roots.catalog,
+                plan.bindings, t.id, schema_number, key, old, raw))?
+        }
         let mut kept = plan.schema.live
         if staged_range || !plan.schema.retained {
             if let Some(previous) = pages.get_page_row(plan.schema.roots.collections, logical) {
