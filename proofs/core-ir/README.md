@@ -24,7 +24,8 @@ to `main`, every six hours and on manual dispatch; a push to `main` does not run
 
 Lean `v4.35.0` (`lean-toolchain`), core library only. The build fails on any error or
 warning (`warningAsError` in `lakefile.toml`), `sorry`, or change in the axioms a theorem
-rests on (`#guard_msgs` over `#print axioms` in `OwnSoundness.lean`). No file declares an axiom or uses `native_decide`.
+rests on (`#guard_msgs` over `#print axioms` in `OwnSoundness.lean`). It also fails if a
+theorem of "What is proved" is removed or its statement changes (`OwnSoundness/Statements.lean`). No file declares an axiom or uses `native_decide`.
 
 | Module | Holds |
 |---|---|
@@ -37,6 +38,7 @@ rests on (`#guard_msgs` over `#print axioms` in `OwnSoundness.lean`). No file de
 | `OwnSoundness/Sound.lean` | The block invariant, `preservation`, `sound` and its corollaries. |
 | `OwnSoundness/Exec.lean` | An executable run of the machine, proved to be one of its runs. |
 | `OwnSoundness/Examples.lean`, `Witness.lean` | The bodies of `tests/own.rs`, accepted and rejected. |
+| `OwnSoundness/Statements.lean` | The full statement of each theorem under "What is proved", proved by the theorem. |
 
 ## What is proved
 
