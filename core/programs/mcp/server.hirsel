@@ -273,11 +273,10 @@ fn tools_json[Ctx: send](tools: List[Tool[Ctx]]) -> String {
                 std.json.element(array_writer, mut array_writer_out, mut rows)
                 std.json.object(array_writer, mut array_writer_out, 1, fn(tool_writer,
                     mut tool_writer_out, mut fields) {
-                    std.json.write_member(tool_writer, mut tool_writer_out, mut fields, "name")
-                    std.json.write_string_value(tool_writer, mut tool_writer_out, entry.name)
-                    std.json.write_member(tool_writer, mut tool_writer_out, mut fields,
-                        "description")
-                    std.json.write_string_value(tool_writer, mut tool_writer_out, entry.description)
+                    std.json.field_string(tool_writer, mut tool_writer_out, mut fields, "name",
+                        entry.name)
+                    std.json.field_string(tool_writer, mut tool_writer_out, mut fields,
+                        "description", entry.description)
                     std.json.write_member(tool_writer, mut tool_writer_out, mut fields,
                         "inputSchema")
                     result.unwrap(std.json.write_raw(tool_writer, mut tool_writer_out,

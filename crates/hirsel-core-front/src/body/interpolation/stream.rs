@@ -60,7 +60,7 @@ impl Cx<'_, '_, '_> {
         call: u32,
         n: NodeId,
     ) -> Value {
-        let (_, pieces) = self.prepare_literal(literal, string, call)?;
+        let (_, pieces) = self.prepare_literal(literal, string, call, true)?;
         let g = &self.p.fns[f];
         let result = g.result;
         let row = self.runtime_type(result, n)?;
@@ -72,6 +72,7 @@ impl Cx<'_, '_, '_> {
             args.extend(piece.arguments);
             let writer = match piece.render {
                 Render::Text | Render::Bool => None,
+                Render::Literal(_) => unreachable!("a stream prepares literal text as Text"),
                 Render::Aligned { .. } => Some("write_aligned"),
                 Render::Char => Some("write_char"),
                 Render::Integer { .. } => Some("write_integer"),
@@ -87,9 +88,7 @@ impl Cx<'_, '_, '_> {
                     );
                     return None;
                 };
-                if !matches!(piece.render, Render::Aligned { .. }) {
-                    args.push(piece.size);
-                }
+                args.push(piece.size);
                 writer
             } else {
                 f

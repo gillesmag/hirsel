@@ -392,16 +392,64 @@ pkg fn size(field: Field) -> u64 {
     prefix_size(field) + field.fraction
 }
 
-// The integer and fractional portions index the same prepared coefficient.
+// Runs common to the reserved-byte renderer and the public incremental writer.
+type Runs {
+    whole: u64,
+    split: u64,
+    lead: u64
+}
+
+fn runs(field: Field) -> Runs {
+    let point = field.digits.point
+    let count = field.digits.count
+    let whole = whole_digits(field.digits)
+    let split = if point > 0 {
+        if count < whole {
+            count
+        } else {
+            whole
+        }
+    } else {
+        0u64
+    }
+    let lead: u64 = if point < 0 && count != 0 {
+        int.narrow(-point)
+    } else {
+        0
+    }
+    Runs(whole, split, lead)
+}
+
+const ZEROS: String = "00000000000000000000000000000000"
+
+// The incremental writer copies this run in literal-sized chunks. Each copy
+// enters its copy callback and keeps its own debit, including the final short chunk.
+fn reserved_zero(at: u64, count: u64, consume: scoped fn(u64)) -> u8 {
+    let chunk = string.byte_len(ZEROS)
+    if at % chunk == 0 {
+        let left = count - at
+        consume(if left < chunk {
+            left
+        } else {
+            chunk
+        })
+    }
+    b'0'
+}
+
 pub fn field_byte(field: Field, at: u64) -> u8 {
     let mut i = at
     if field.negative {
         if i == 0 {
+            string.pay_copy(1)
             return b'-'
         }
         i -= 1
     }
     if field.special != 0 {
+        if i == 0 {
+            string.pay_copy(3)
+        }
         let word = if field.special == 1 {
             "NaN"
         } else {
@@ -409,35 +457,27 @@ pub fn field_byte(field: Field, at: u64) -> u8 {
         }
         return string.as_bytes(word)[i]
     }
-    let whole = whole_digits(field.digits)
-    if i == whole {
+    let r = runs(field)
+    if i < r.split {
+        return b'0' + field.digits.digits[i]
+    }
+    if i < r.whole {
+        return reserved_zero(i - r.split, r.whole - r.split, string.pay_copy)
+    }
+    if i == r.whole {
+        string.pay_copy(1)
         return b'.'
     }
-    let point = field.digits.point
-    if i < whole {
-        if point > 0 && i < field.digits.count {
-            return b'0' + field.digits.digits[i]
-        }
-        return b'0'
+    let pos = i - r.whole - 1
+    if pos < r.lead {
+        return reserved_zero(pos, r.lead, string.pay_copy)
     }
-    let fraction = i - whole - 1
-    let digit = if point < 0 {
-        let lead: u64 = int.narrow(-point)
-        if fraction < lead {
-            return b'0'
-        }
-        fraction - lead
+    let fraction = pos - r.lead
+    let digits = field.digits.count - r.split
+    if fraction < digits {
+        b'0' + field.digits.digits[r.split + fraction]
     } else {
-        let split: u64 = int.narrow(point)
-        if split >= field.digits.count || fraction >= field.digits.count - split {
-            return b'0'
-        }
-        split + fraction
-    }
-    if digit < field.digits.count {
-        b'0' + field.digits.digits[digit]
-    } else {
-        b'0'
+        reserved_zero(fraction - digits, field.fraction - r.lead - digits, string.pay_copy)
     }
 }
 
@@ -467,30 +507,15 @@ pkg fn emit(mut out: String, field: Field) {
             "inf"
         })
     }
-    let whole = whole_digits(field.digits)
+    let r = runs(field)
     let count = field.digits.count
-    let split: u64 = if field.digits.point > 0 {
-        let point: u64 = int.narrow(field.digits.point)
-        if count < point {
-            count
-        } else {
-            point
-        }
-    } else {
-        0
-    }
-    emit_digits(mut out, field.digits, 0, split)
-    push_zeros(mut out, whole - split)
+    emit_digits(mut out, field.digits, 0, r.split)
+    push_zeros(mut out, r.whole - r.split)
     if field.fraction != 0 {
         string.push(mut out, ".")
-        let lead: u64 = if field.digits.point < 0 && count != 0 {
-            int.narrow(-field.digits.point)
-        } else {
-            0
-        }
-        push_zeros(mut out, lead)
-        emit_digits(mut out, field.digits, split, count)
-        push_zeros(mut out, field.fraction - lead - (count - split))
+        push_zeros(mut out, r.lead)
+        emit_digits(mut out, field.digits, r.split, count)
+        push_zeros(mut out, field.fraction - r.lead - (count - r.split))
     }
 }
 
@@ -501,14 +526,14 @@ pub fn push_zeros(mut out: String, n: u64) {
 }
 
 pub fn write_zeros[T](mut s: T, n: u64, text: scoped fn(mut T, String)) {
-    let zeros = "00000000000000000000000000000000"
+    let chunk = string.byte_len(ZEROS)
     let mut left = n
-    while left > 32 {
-        text(mut s, zeros)
-        left -= 32
+    while left > chunk {
+        text(mut s, ZEROS)
+        left -= chunk
     }
     if left == 0 {
         return
     }
-    text(mut s, string.slice(zeros, 0, left))
+    text(mut s, string.slice(ZEROS, 0, left))
 }

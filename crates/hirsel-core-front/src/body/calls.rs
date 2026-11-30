@@ -26,19 +26,6 @@ pub(super) struct CallScratch {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A partial type can guide a structured value or a parenthesized call.
-    pub(super) fn structured_argument(&self, n: NodeId, ty: TyId) -> bool {
-        let mut inner = n;
-        while self.kind(inner) == NodeKind::Group {
-            inner = self.kids(inner)[0];
-        }
-        (inner != n && self.kind(inner) == NodeKind::Call)
-            || matches!(
-                self.t.kind(ty),
-                TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Array(..)
-            )
-    }
-
     pub(super) fn call(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         let c = self.kids(n);
@@ -310,6 +297,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             && g.path.0.name == "storage_to"
         {
             return self.storage_to_descriptor(g.result, args[0], args[1], n);
+        }
+        if let Some((dest, literal)) = self.push_literal_args(f, args) {
+            return self.push_interpolation(f, dest, literal, n);
         }
         if g.waits {
             self.waited = true;

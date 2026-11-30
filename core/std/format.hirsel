@@ -49,18 +49,11 @@ pub fn write(mut w: io.Out, literal: String) -> Result[(), WriteError] waits {
     io.write(mut w, literal)
 }
 
-pkg fn write_aligned(mut w: io.Out, text: String, pad: u64, align: u64) -> Result[(),
+pkg fn write_aligned(mut w: io.Out, text: String, before: u64, used: u64, count: u64) -> Result[(),
     WriteError] waits {
-    let before: u64 = if align == 0 {
-        0
-    } else if align == 1 {
-        pad
-    } else {
-        pad / 2
-    }
     write_padding(mut w, before)?
     io.write(mut w, text)?
-    write_padding(mut w, pad - before)
+    write_padding(mut w, count - used - before)
 }
 
 fn write_padding(mut w: io.Out, count: u64) -> Result[(), WriteError] waits {

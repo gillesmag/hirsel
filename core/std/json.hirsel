@@ -466,6 +466,52 @@ pub fn write_member(w: json.Writer, mut out: String, mut items: Items, key: Stri
     }
 }
 
+// Compact scalar members with a plain key have a single punctuation-and-key suffix.
+// Pretty members and escaped keys use the same separator and escape policy as write_member.
+fn field_key(w: json.Writer, mut out: String, mut items: Items, key: String) {
+    let end = string.byte_len(key)
+    if w.pretty || json_scan.next_quote_escape(string.as_bytes(key), 0, end) != end {
+        return write_member(w, mut out, mut items, key)
+    }
+    let open = if items.first {
+        "\""
+    } else {
+        ",\""
+    }
+    string.push(mut out, "\(open)\(key)\":")
+    items.first = false
+}
+
+/// Writes a String object member, escaping the key.
+pub fn field_string(w: json.Writer, mut out: String, mut items: Items, key: String, value: String) {
+    field_key(w, mut out, mut items, key)
+    push_quoted(mut out, value)
+}
+
+/// Writes a u64 object member, escaping the key.
+pub fn field_u64(w: json.Writer, mut out: String, mut items: Items, key: String, value: u64) {
+    field_key(w, mut out, mut items, key)
+    string.push_u64(mut out, value)
+}
+
+/// Writes a signed integer object member, escaping the key.
+pub fn field_i64(w: json.Writer, mut out: String, mut items: Items, key: String, value: i64) {
+    field_key(w, mut out, mut items, key)
+    write_i64(w, mut out, value)
+}
+
+/// Writes a binary64 object member, escaping the key.
+pub fn field_f64(w: json.Writer, mut out: String, mut items: Items, key: String, value: f64) {
+    field_key(w, mut out, mut items, key)
+    write_f64(w, mut out, value)
+}
+
+/// Writes a bool object member, escaping the key.
+pub fn field_bool(w: json.Writer, mut out: String, mut items: Items, key: String, value: bool) {
+    field_key(w, mut out, mut items, key)
+    write_bool(w, mut out, value)
+}
+
 /// Appends compact JSON, with members and duplicates in document order. Numbers keep
 /// their original spelling; strings escape controls, quotes and backslashes (RFC 8259).
 /// Raises Capacity at the first refused append. Prefix: all earlier appends stay
@@ -519,30 +565,12 @@ fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: 
     }
 }
 
-// The cursor only advances within the input, by at most one complete word.
-fn next_quote_escape(b: Bytes, start: u64, end: u64) -> u64 {
-    let mut i = start
-    while int.wrapping_sub(end, i) >= 8 {
-        let run = json_scan.string_word_prefix(b, i)
-        i = int.wrapping_add(i, run)
-        if run != 8 {
-            return i
-        }
-    }
-    for j in i .. end {
-        if ESCAPE_OFFSETS[b[j]] != 255 {
-            return j
-        }
-    }
-    end
-}
-
 /// Appends a JSON string, including quotes. Fails: Capacity.
 pub fn push_quoted(mut out: String, value: String) {
     string.push(mut out, "\"")
     let b = string.as_bytes(value)
     let end = list.len(b)
-    let first = next_quote_escape(b, 0, end)
+    let first = json_scan.next_quote_escape(b, 0, end)
     if first == end {
         string.push(mut out, value)
     } else {
@@ -560,9 +588,9 @@ cold fn push_escaped_runs(mut out: String, value: String, first: u64) {
         if start != i {
             string.push(mut out, string.slice(value, start, i))
         }
-        string.push(mut out, quoted_escape(ESCAPES, b[i]))
+        string.push(mut out, json_scan.quoted_escape(json_scan.ESCAPES, b[i]))
         start = i + 1
-        i = next_quote_escape(b, start, end)
+        i = json_scan.next_quote_escape(b, start, end)
     }
     if start != end {
         string.push(mut out, string.slice(value, start, end))
@@ -577,50 +605,18 @@ pub fn append_quoted(mut out: Bytes, value: String) {
     let end = list.len(b)
     let mut start = 0u64
     while start < end {
-        let i = next_quote_escape(b, start, end)
+        let i = json_scan.next_quote_escape(b, start, end)
         if start != i {
             list.append(mut out, list.slice(b, start, i))
         }
         if i == end {
             break
         }
-        list.append(mut out, string.as_bytes(quoted_escape(ESCAPES, b[i])))
+        list.append(mut out, string.as_bytes(json_scan.quoted_escape(json_scan.ESCAPES, b[i])))
         start = i + 1
     }
     list.push(mut out, b'"')
 }
-
-// Index of the escape in ESCAPES, or 255 for a byte that can be copied verbatim.
-const ESCAPE_OFFSETS: Inline[u8, 256] = escape_offsets()
-
-fn escape_offsets() -> Inline[u8, 256] {
-    let mut offsets: Inline[u8, 256] =[255; 256]
-    for c in 0u8 .. 32 {
-        offsets[c] = 14 + 6 * c
-    }
-    offsets[b'"'] = 0
-    offsets[b'\\'] = 2
-    offsets[8] = 4
-    offsets[9] = 6
-    offsets[10] = 8
-    offsets[12] = 10
-    offsets[13] = 12
-    offsets
-}
-
-fn quoted_escape(escapes: String, c: u8) -> View[String] in escapes {
-    let offset: u64 = int.widen(ESCAPE_OFFSETS[c])
-    let width: u64 = if offset < 14 {
-        2
-    } else {
-        6
-    }
-    string.slice(escapes, offset, offset + width)
-}
-
-// The short escapes occupy the first 14 bytes, followed by fixed-width control escapes.
-const ESCAPES: String =
-    "\\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f"
 
 /// Finds the last member of ms whose key equals k, as a view of its value.
 /// Returns None when no member matches. Alloc: none. Cost: one pass.

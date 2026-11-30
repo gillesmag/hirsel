@@ -5,7 +5,9 @@
 //! true arm of an `if` on it is marked `cold` on its CallSite. `list.push` is
 //! expanded in place as the same full test and true arm. The flag is a hint with
 //! no behaviour (core-ir CallSite::cold).
+mod reservation;
 use super::*;
+use hirsel_core_ir::residue::reservation::Reservation;
 use rustc_hash::FxHashSet;
 
 /// Which header word of a sequence or map a read loaded.
@@ -28,6 +30,7 @@ pub(super) struct PlaceChain {
 /// What the growth rule knows of this body's values.
 #[derive(Default)]
 pub(super) struct Growth {
+    reservation: Option<Reservation>,
     /// The address each pointer value of this body was made from.
     pointers: HashMap<ValueId, AddressId>,
     /// Header words read through `len`/`slots`/`capacity`, by result.

@@ -1176,15 +1176,16 @@ fn cursor_writer() -> bool {
             json.element(array, mut array_out, mut items)
             json.object(array, mut array_out, items.depth, fn(object: json.Writer,
                 mut object_out: String, mut fields: json.Items) {
-                json.write_member(object, mut object_out, mut fields, "a\"b")
-                json.write_i64(object, mut object_out, -42)
-                json.write_member(object, mut object_out, mut fields, "line\n")
-                json.write_f64(object, mut object_out, -0.5)
+                json.field_i64(object, mut object_out, mut fields, "a\"b", -42)
+                json.field_f64(object, mut object_out, mut fields, "line\n", -0.5)
+                json.field_u64(object, mut object_out, mut fields, "", 18446744073709551615)
+                json.field_string(object, mut object_out, mut fields, "é", "one\ntwo")
+                json.field_bool(object, mut object_out, mut fields, "on", true)
             })
         })
     })
     refused && other == "other:\"abcdefgh\\n\\\"é\\\\tail\"" && out ==
-        "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5}]"
+        "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5,\"\":18446744073709551615,\"é\":\"one\\ntwo\",\"on\":true}]"
 }
 
 // expect: run json_streaming_contract() = true

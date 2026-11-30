@@ -463,7 +463,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return Some(None);
             }
             "reserve" => {
-                self.list_reserve_shared(item, vals[0]?, vals[1]?, super::lists::Ask::Reserve, n)?;
+                let header = vals[0]?;
+                let count = vals[1]?;
+                let room = (item == scalar(Scalar::U8)).then(|| self.reserved_sum(count));
+                self.list_reserve_shared(item, header, count, super::lists::Ask::Reserve, n)?;
+                if let Some(room) = room {
+                    self.remember_room(header, room);
+                }
                 return Some(None);
             }
             "try_reserve" => {

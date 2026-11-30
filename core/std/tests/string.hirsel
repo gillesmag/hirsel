@@ -1638,3 +1638,90 @@ fn micro_string() -> bool {
         "🧪é") && string.replace("éa", "", "-") == "-é-a-" && string.replace("", "", "-") == "-" &&
         string.replace("aaaaa", "aa", "b") == "bba" && string.replace("é", "a", "-") == "é"
 }
+
+// A String push call and two nonempty UTF-8 spans cost three steps. Spending
+// the first COPY payment again on the second span would admit the short arm.
+// expect: run reserved_suffix_copy_debits() = true
+fn reserved_suffix_copy_debits() -> bool {
+    let a = "é"
+    let b = "!"
+    let mut first = string.with_capacity(3)
+    let short = bound steps 2 {
+        let mut out = take first
+        string.push(mut out, "\(a)\(b)")
+        take out
+    }
+    let mut second = string.with_capacity(3)
+    let exact = bound steps 3 {
+        let mut out = take second
+        string.push(mut out, "\(a)\(b)")
+        take out
+    }
+    let mut joined = string.from("old:")
+    measured_pair(mut joined, a, b)
+    let refused = isolate(fn() -> Result[(), Capacity] {
+        let mut grown = string.with_capacity(8)
+        bound bytes 0 {
+            // Replacing the reserved backing invalidates the grant.
+            rebind_measured(mut grown, "é")
+        }
+    })
+    match (take short, take exact) {
+        (Error(e), Ok(take out)) => e.steps == 2 && out == "é!" && joined == "old:é!" &&
+            match caught(take refused) {
+            Some(c) => c.requested == 8 && c.available == 0,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn measured_pair(mut out: String, a: String, b: String) {
+    string.reserve(mut out, string.byte_len(a) + string.byte_len(b))
+    string.push(mut out, a)
+    string.push(mut out, b)
+}
+
+fn rebind_measured(mut out: String, a: String) {
+    string.reserve(mut out, string.byte_len(a))
+    out = string.new()
+    string.push(mut out, a)
+}
+
+// A fused scalar must preserve each COPY debit of the scalar renderer. Negative
+// fixed-point output includes the sign, the point, and several zero runs.
+// expect: run reserved_fixed_copy_debits() = true
+fn reserved_fixed_copy_debits() -> bool {
+    let mut saw_success = false
+    let mut saw_refusal = false
+    for limit in 0u64 .. 16 {
+        let mut a = string.with_capacity(80)
+        let specified = bound steps limit {
+            let mut s = take a
+            decimal.push_fixed64(mut s, -1.5f64, 70)
+            take s
+        }
+        let mut b = string.with_capacity(80)
+        let fused = bound steps limit {
+            let mut s = take b
+            string.push(mut s, "\(-1.5f64:.70f)")
+            take s
+        }
+        match (take specified, take fused) {
+            (Ok(take x), Ok(take y)) => {
+                if x != y {
+                    return false
+                }
+                saw_success = true
+            },
+            (Error(x), Error(y)) => {
+                if x.steps != y.steps {
+                    return false
+                }
+                saw_refusal = true
+            },
+            _ => return false,
+        }
+    }
+    saw_success && saw_refusal
+}

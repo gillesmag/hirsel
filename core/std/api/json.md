@@ -146,6 +146,12 @@ parameter. Pass both to each writer operation and nested callback. Call
 `write_member` before each object value and `element` before each array
 value. Pretty mode indents two spaces for each level.
 
+For scalar object members, call `field_string`, `field_i64`, `field_u64`,
+`field_f64` or `field_bool` with the writer, mutable output, mutable
+`Items`, key and value. Each operation writes the separator, escaped
+key, colon and the value's JSON spelling. Compact output can reserve and
+append an unescaped key with its punctuation in one operation.
+
 `write_u64` appends an unsigned decimal. `write_raw` checks that its input
 contains one complete JSON value under the same checks as `size`, then
 appends it verbatim. A validation error leaves the output intact.

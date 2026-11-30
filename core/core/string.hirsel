@@ -574,17 +574,16 @@ pkg fn padding(s: String, width: u64) -> u64 {
     int.saturating_sub(width, scalar_count(s))
 }
 
-pkg fn padded(mut out: String, s: String, pad: u64, align: u64) {
-    let before = if align == 0 {
-        0u64
-    } else if align == 1 {
-        pad
+pkg fn pay_copy(count: u64) {
+    work_steps(5, count)
+}
+
+pkg fn aligned_byte(s: String, before: u64, count: u64, at: u64) -> u8 {
+    if at < before || at - before >= count {
+        b' '
     } else {
-        pad / 2
+        string.as_bytes(s)[at - before]
     }
-    push_fill(mut out, ' ', before)
-    string.push(mut out, s)
-    push_fill(mut out, ' ', pad - before)
 }
 
 pkg fn bool_text(value: bool) -> String {
@@ -629,18 +628,11 @@ pkg fn integer_size(field: IntegerField) -> u64 {
     }
 }
 
-pkg fn emit_integer(mut out: String, field: IntegerField) {
-    if field.negative {
-        string.push(mut out, "-")
-    }
-    push_fill(mut out, '0', field.zeros)
-    append_reserved_digits(mut out, field.digits, field.start)
-}
-
 pub fn integer_byte(field: IntegerField, at: u64) -> u8 {
     let mut i = at
     if field.negative {
         if i == 0 {
+            pay_copy(1)
             return b'-'
         }
         i -= 1

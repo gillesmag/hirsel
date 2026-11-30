@@ -1,5 +1,6 @@
 //! Cooked fields keep their evaluated operands alive until the suffix is sized
 //! and written. Each core helper is selected by its definition in core@1.
+mod reservation;
 mod stream;
 use super::*;
 use hirsel_core_resolve::FormatFunction;
@@ -8,6 +9,7 @@ use hirsel_core_syntax::FormatSpec;
 #[derive(Clone, Copy)]
 enum Render {
     Text,
+    Literal(u64),
     Aligned { width: u64, align: u64 },
     Bool,
     Char,
@@ -118,7 +120,60 @@ impl Cx<'_, '_, '_> {
         }
     }
 
+    pub(super) fn push_literal_args(&self, f: usize, args: &[NodeId]) -> Option<(NodeId, NodeId)> {
+        let g = &self.p.fns[f];
+        if g.path.is_core("string.push")
+            && g.generics.is_empty()
+            && g.body.is_none()
+            && !g.waits
+            && g.result == UNIT
+            && let [out, text] = g.params.as_slice()
+            && out.mode == Mode::Mut
+            && text.mode == Mode::View
+            && out.ty == text.ty
+            && matches!(self.t.kind(out.ty), TyKind::Adt(d, _) if Some(*d) == self.p.core_decl("String"))
+            && let [dest, literal] = *args
+            && let Some(literal) = self.interpolated_operand(literal)
+        {
+            Some((dest, literal))
+        } else {
+            None
+        }
+    }
+
+    fn interpolated_operand(&self, mut n: NodeId) -> Option<NodeId> {
+        while self.kind(n) == NodeKind::Group {
+            n = self.kids(n)[0];
+        }
+        (self.kind(n) == NodeKind::Interpolation).then_some(n)
+    }
+
+    pub(super) fn push_interpolation(
+        &mut self,
+        f: usize,
+        dest: NodeId,
+        literal: NodeId,
+        n: NodeId,
+    ) -> (TyId, Value) {
+        let holds = self.freezes.len();
+        self.call_seq += 1;
+        let call = self.call_seq;
+        let mut header = None;
+        let ty = self.p.fns[f].params[0].ty;
+        self.argument(Mode::Mut, ty, call, 0, dest, &mut [], &mut header);
+        self.builtin_use(f, n);
+        self.format_destination(literal, Some((header, n)));
+        self.unfreeze(holds, |hold| {
+            (!matches!(hold, Hold::CallMut(c, _) if c == call)).then_some(hold)
+        });
+        (UNIT, None)
+    }
+
     pub(super) fn interpolation(&mut self, n: NodeId) -> (TyId, Value) {
+        self.format_destination(n, None)
+    }
+
+    fn format_destination(&mut self, n: NodeId, dest: Option<(Value, NodeId)>) -> (TyId, Value) {
         let Some(string) = self.p.core_decl("String") else {
             return self.gap_ty(n, "format literal requires core String");
         };
@@ -127,7 +182,7 @@ impl Cx<'_, '_, '_> {
         let owners = self.owner_mark();
         self.call_seq += 1;
         let call = self.call_seq;
-        let result = self.interpolation_body(n, ty, call);
+        let result = self.interpolation_body(n, ty, call, dest);
         self.unfreeze(holds, |h| {
             (!matches!(h, Hold::CallView(c, _) if c == call)).then_some(h)
         });
@@ -135,22 +190,25 @@ impl Cx<'_, '_, '_> {
         (ty, result)
     }
 
-    fn interpolation_body(&mut self, n: NodeId, string: TyId, call: u32) -> Value {
-        let (total, pieces) = self.prepare_literal(n, string, call)?;
-        let out = self.format_call(FormatFunction::StringWithCapacity, &[], &[Some(total)], n);
-        for piece in pieces {
-            let mut args = vec![out];
-            args.extend(piece.arguments);
-            self.format_call(piece.writer, &[], &args, piece.node);
-        }
-        out
+    fn interpolation_body(
+        &mut self,
+        n: NodeId,
+        string: TyId,
+        call: u32,
+        dest: Option<(Value, NodeId)>,
+    ) -> Value {
+        let (total, pieces) = self.prepare_literal(n, string, call, false)?;
+        self.write_reservation(total, pieces, dest, n)
     }
 
+    /// A reserved destination copies literal text from its static bytes. A
+    /// stream submits each literal run as a static String.
     fn prepare_literal(
         &mut self,
         n: NodeId,
         string: TyId,
         call: u32,
+        stream: bool,
     ) -> Option<(ValueId, Vec<Piece>)> {
         let mut fields = Vec::new();
         for &node in self.kids(n) {
@@ -165,12 +223,26 @@ impl Cx<'_, '_, '_> {
                 if !raw.is_empty() {
                     let mut bytes = Vec::with_capacity(raw.len());
                     hirsel_core_syntax::cooked_into(raw, false, &mut bytes)?;
-                    let value = self.static_string(&bytes, string, false, node);
+                    let (value, render) = if stream {
+                        let text = self.static_string(&bytes, string, false, node);
+                        (text, Render::Text)
+                    } else {
+                        let data = self.e.static_bytes(&bytes);
+                        let pointer = self.value(Ty::Ptr);
+                        self.inst(
+                            Inst::ReadStatic {
+                                result: pointer,
+                                data,
+                            },
+                            node,
+                        );
+                        (Some(pointer), Render::Literal(bytes.len() as u64))
+                    };
                     fields.push(Field {
                         node,
                         ty: string,
                         value,
-                        render: Render::Text,
+                        render,
                     });
                 }
                 continue;
@@ -230,6 +302,11 @@ impl Cx<'_, '_, '_> {
             render,
         } = field;
         let (writer, arguments, size) = match render {
+            Render::Literal(len) => (
+                FormatFunction::StringPush,
+                vec![value],
+                self.format_word(len, n),
+            ),
             Render::Text | Render::Bool => {
                 if matches!(render, Render::Bool) {
                     value = self.format_call(FormatFunction::StringBoolText, &[], &[value], n);
@@ -242,12 +319,23 @@ impl Cx<'_, '_, '_> {
                 let pad = self.format_call(FormatFunction::StringPadding, &[], &[value, w], n);
                 let bytes = self.format_call(FormatFunction::StringByteLen, &[], &[value], n);
                 let size = self.arith("+", scalar(Scalar::U64), bytes, pad, n);
-                let align = self.format_word(align, n);
-                (FormatFunction::StringPadded, vec![value, pad, align], size)
+                let before = match align {
+                    0 => self.format_word(0, n),
+                    1 => pad,
+                    _ => {
+                        let two = self.format_word(2, n);
+                        self.arith("/", scalar(Scalar::U64), pad, two, n)
+                    }
+                };
+                (
+                    FormatFunction::StringAlignedByte,
+                    vec![value, before, bytes],
+                    size,
+                )
             }
             Render::Char => {
                 let size = self.format_call(FormatFunction::CharUtf8Len, &[], &[value], n);
-                (FormatFunction::StringPushChar, vec![value], size)
+                (FormatFunction::CharUtf8Byte, vec![value], size)
             }
             Render::Integer {
                 width,
@@ -264,7 +352,7 @@ impl Cx<'_, '_, '_> {
                     n,
                 );
                 let size = self.format_call(FormatFunction::StringIntegerSize, &[], &[digits], n);
-                (FormatFunction::StringEmitInteger, vec![digits], size)
+                (FormatFunction::StringIntegerByte, vec![digits], size)
             }
             Render::Float { fixed, precision } => {
                 let word = match scalar_kind(ty) {
@@ -311,7 +399,7 @@ impl Cx<'_, '_, '_> {
                     n,
                 );
                 let size = self.format_call(FormatFunction::DecimalSize, &[], &[digits], n);
-                (FormatFunction::DecimalEmit, vec![digits], size)
+                (FormatFunction::DecimalByte, vec![digits], size)
             }
         };
         Piece {

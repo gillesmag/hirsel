@@ -19,6 +19,7 @@ fn changed(mut s: String) -> String {
 fn sliced(mut s: String) -> String {
     "\(string.slice(s, 0, 0))\({ string.truncate(mut s, 0); true })"
 }
+
 // expect: refuse LANG-11 at 4:8
 // expect: refuse LANG-11 at 8:8
 // expect: refuse LANG-11 at 12:8
@@ -26,3 +27,8 @@ fn sliced(mut s: String) -> String {
 // expect: refuse OWN-10 at 20:50
 // expect: cause OWN-9 at 16:30 from 16:8
 // expect: cause OWN-10 at 20:50 from 20:21
+fn alias(mut s: String) {
+    string.push(mut s, "prefix\(s)")
+}
+// expect: refuse OWN-9 at 31:33
+// expect: cause OWN-9 at 31:33 from 31:17

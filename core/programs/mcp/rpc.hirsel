@@ -273,17 +273,15 @@ fn encode_result_body(id: Id, fields: Fields, complete: bool) -> String {
     let mut out = string.from("")
     std.json.write(mut out, false, fn(document, mut document_out) {
         std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
-            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
-            std.json.write_string_value(w, mut w_out, "2.0")
+            std.json.field_string(w, mut w_out, mut items, "jsonrpc", "2.0")
             std.json.write_member(w, mut w_out, mut items, "id")
             write_id(w, mut w_out, id)
             std.json.write_member(w, mut w_out, mut items, "result")
             std.json.object(w, mut w_out, 1, fn(result_writer, mut result_writer_out,
                 mut result_items) {
                 if complete {
-                    std.json.write_member(result_writer, mut result_writer_out, mut result_items,
-                        "resultType")
-                    std.json.write_string_value(result_writer, mut result_writer_out, "complete")
+                    std.json.field_string(result_writer, mut result_writer_out, mut result_items,
+                        "resultType", "complete")
                 }
                 write_fields(result_writer, mut result_writer_out, mut result_items, fields)
             })
@@ -296,18 +294,17 @@ pub fn encode_fault(error: Fault) -> String {
     let mut out = string.from("")
     std.json.write(mut out, false, fn(document, mut document_out) {
         std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
-            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
-            std.json.write_string_value(w, mut w_out, "2.0")
+            std.json.field_string(w, mut w_out, mut items, "jsonrpc", "2.0")
             if let Some(id) = error.id {
                 std.json.write_member(w, mut w_out, mut items, "id")
                 write_id(w, mut w_out, id)
             }
             std.json.write_member(w, mut w_out, mut items, "error")
             std.json.object(w, mut w_out, 1, fn(detail_writer, mut detail_writer_out, mut detail) {
-                std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "code")
-                std.json.write_i64(detail_writer, mut detail_writer_out, error.code)
-                std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "message")
-                std.json.write_string_value(detail_writer, mut detail_writer_out, error.message)
+                std.json.field_i64(detail_writer, mut detail_writer_out, mut detail, "code",
+                    error.code)
+                std.json.field_string(detail_writer, mut detail_writer_out, mut detail, "message",
+                    error.message)
                 if let Some(data) = error.data {
                     std.json.write_member(detail_writer, mut detail_writer_out, mut detail, "data")
                     let _ = std.json.write_raw(detail_writer, mut detail_writer_out, data)
@@ -353,14 +350,12 @@ pub fn encode_call(id: Option[Id], method: String, params_fields: Fields) -> Str
     let mut out = string.new()
     std.json.write(mut out, false, fn(document, mut document_out) {
         std.json.object(document, mut document_out, 0, fn(w, mut w_out, mut items) {
-            std.json.write_member(w, mut w_out, mut items, "jsonrpc")
-            std.json.write_string_value(w, mut w_out, "2.0")
+            std.json.field_string(w, mut w_out, mut items, "jsonrpc", "2.0")
             if let Some(call_id) = id {
                 std.json.write_member(w, mut w_out, mut items, "id")
                 write_id(w, mut w_out, call_id)
             }
-            std.json.write_member(w, mut w_out, mut items, "method")
-            std.json.write_string_value(w, mut w_out, method)
+            std.json.field_string(w, mut w_out, mut items, "method", method)
             std.json.write_member(w, mut w_out, mut items, "params")
             std.json.object(w, mut w_out, 1, fn(params_writer, mut params_writer_out,
                 mut params_items) {

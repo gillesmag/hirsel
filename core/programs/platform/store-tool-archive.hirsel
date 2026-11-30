@@ -48,7 +48,8 @@ fn archive_holds(obj: std.json.Writer, mut out: String, mut fields: std.json.Ite
             std.json.element(a, mut a_out, mut items)
             std.json.object(a, mut a_out, 2, scoped fn(row: std.json.Writer, mut row_out: String,
                 mut f: std.json.Items) {
-                text_field(row, mut row_out, mut f, "child", id_hex(hold.child.hi, hold.child.lo))
+                std.json.field_string(row, mut row_out, mut f, "child", id_hex(hold.child.hi,
+                    hold.child.lo))
                 counter_field(row, mut row_out, mut f, "base", hold.boundary.base_ordinal)
                 counter_field(row, mut row_out, mut f, "until_ms", hold.until_ms)
                 counter_field(row, mut row_out, mut f, "stamp", hold.stamp)
@@ -62,20 +63,20 @@ fn review_text(v: store.ArchiveReview) -> String {
     std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
-            text_field(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
+            std.json.field_string(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
                 v.head.store.lo))
-            text_field(obj, mut obj_out, mut fields, "etag", std.hex.encode(std.object.tag_value(
-                v.tag)))
+            std.json.field_string(obj, mut obj_out, mut fields, "etag", std.hex.encode(
+                std.object.tag_value(v.tag)))
             let mut incarnation: Bytes = list.with_capacity(16)
             for byte in v.head.incarnation {
                 list.push(mut incarnation, byte)
             }
-            text_field(obj, mut obj_out, mut fields, "incarnation", std.hex.encode(incarnation))
+            std.json.field_string(obj, mut obj_out, mut fields, "incarnation", std.hex.encode(
+                incarnation))
             counter_field(obj, mut obj_out, mut fields, "revision", v.head.rev)
             counter_field(obj, mut obj_out, mut fields, "binding_id", v.head.binding_id)
             counter_field(obj, mut obj_out, mut fields, "holder_epoch", v.head.holder_epoch)
-            std.json.write_member(obj, mut obj_out, mut fields, "open_gap")
-            std.json.write_bool(obj, mut obj_out, v.head.open_gap)
+            std.json.field_bool(obj, mut obj_out, mut fields, "open_gap", v.head.open_gap)
             if let Some(floor) = view v.head.floor_base {
                 counter_field(obj, mut obj_out, mut fields, "floor_base", floor.base_ordinal)
             }
@@ -98,8 +99,8 @@ fn review_text(v: store.ArchiveReview) -> String {
                         counter_field(row, mut row_out, mut f, "through_version",
                             iv.through.main_version)
                         counter_field(row, mut row_out, mut f, "through_ms", iv.through.main_at)
-                        std.json.write_member(row, mut row_out, mut f, "closed_by_gap")
-                        std.json.write_bool(row, mut row_out, iv.closed_by_gap)
+                        std.json.field_bool(row, mut row_out, mut f, "closed_by_gap",
+                            iv.closed_by_gap)
                     })
                 }
             })
@@ -219,10 +220,10 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
-            text_field(obj, mut obj_out, mut fields, "etag", std.hex.encode(std.object.tag_value(
-                answer.plan.head)))
-            text_field(obj, mut obj_out, mut fields, "previous", previous)
-            text_field(obj, mut obj_out, mut fields, "floor", floor)
+            std.json.field_string(obj, mut obj_out, mut fields, "etag", std.hex.encode(
+                std.object.tag_value(answer.plan.head)))
+            std.json.field_string(obj, mut obj_out, mut fields, "previous", previous)
+            std.json.field_string(obj, mut obj_out, mut fields, "floor", floor)
             counter_field(obj, mut obj_out, mut fields, "previous_base",
                 answer.plan.previous.boundary.base_ordinal)
             counter_field(obj, mut obj_out, mut fields, "proposed_base",

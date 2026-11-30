@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod body;
 mod checks;
 mod domain;
+pub mod reservation;
 pub use domain::Interval;
 
 /// Facts just before the reported instruction or terminator. Operands are

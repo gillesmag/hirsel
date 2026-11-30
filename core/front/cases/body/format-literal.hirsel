@@ -7,7 +7,8 @@
 // FAIL-16 leaves the replacement primary cause cell with the task. Its 32
 // bytes (MEM-24) are the entire live charge after either caught failure.
 // expect: run format_failure() = true used 32
-// expect: run format_overflow() = true used 32
+// expect: run format_overflow(false) = true used 32
+// expect: run format_overflow(true) = true used 32
 fn decimal_value[T: integer](x: T) -> String {
     "\(x:d)"
 }
@@ -84,8 +85,13 @@ fn format_failure() -> bool {
     }
 }
 
-fn format_overflow() -> bool {
+fn format_overflow(existing: bool) -> bool {
     let failed = isolate(fn() -> u64 {
+        if existing {
+            let mut out = "!"
+            string.push(mut out, "\("":<18446744073709551615)")
+            return string.byte_len(out)
+        }
         string.byte_len("!\("":<18446744073709551615)")
     })
     match failed {
@@ -130,6 +136,52 @@ fn format_places() -> bool {
     let result = omitted(mut i)
     match result {
         Error(code) => code == 7 && i == 2,
+        Ok(_) => false,
+    }
+}
+
+// An owned intermediate refuses this zero-byte bound. The destination index
+// and both fields have effects, so a second sizing traversal changes the bytes.
+// expect: run format_reserved_push() = true
+fn format_reserved_push() -> bool {
+    let mut cells: Inline[String, 1] =[string.with_capacity(40)]
+    string.push(mut cells[0], "tag:")
+    let mut i = 0u64
+    let mut value = 0u64
+    let name = "é"
+    let result = bound bytes 0 {
+        string.push(mut cells[next(mut i)],
+            "\(name)=\(counter(mut value):02d)/\(counter(mut value))")
+    }
+    match result {
+        Ok(_) => true,
+        Error(_) => false,
+    } && i == 1 && value == 2 && cells[0] == "tag:é=01/2"
+}
+
+// A user-defined push retains its body even with a checked literal argument.
+fn push(mut out: String, ignored: String) {
+    string.push(mut out, "user")
+}
+
+// A failed field returns before reservation. Ordinary String operands still copy.
+fn stopped_field(mut out: String, mut i: u64) -> Result[(), u8] {
+    let stop: Result[u64, u8] = Error(3)
+    string.push(mut out, "before\(next(mut i))\(stop?)\(next(mut i))")
+    Ok(())
+}
+
+// expect: run push_publication() = true
+fn push_publication() -> bool {
+    let mut out = string.with_capacity(24)
+    let x = 7u8
+    push(mut out, "\(x)")
+    let mut i = 0u64
+    let stop = stopped_field(mut out, mut i)
+    let suffix = string.from("-copy")
+    string.push(mut out, suffix)
+    match stop {
+        Error(v) => v == 3 && i == 1 && out == "user-copy" && suffix == "-copy",
         Ok(_) => false,
     }
 }

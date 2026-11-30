@@ -345,3 +345,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 }
+
+impl Cx<'_, '_, '_> {
+    /// A partial type can guide a structured value or a parenthesized call.
+    pub(in crate::body) fn structured_argument(&self, n: NodeId, ty: TyId) -> bool {
+        let mut inner = n;
+        while self.kind(inner) == NodeKind::Group {
+            inner = self.kids(inner)[0];
+        }
+        (inner != n && self.kind(inner) == NodeKind::Call)
+            || matches!(
+                self.t.kind(ty),
+                TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Array(..)
+            )
+    }
+}
