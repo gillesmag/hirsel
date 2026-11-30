@@ -48,6 +48,7 @@ PROFILE = Path(__file__).with_name('profile.profdata')
 BOLT_COMPILER = Path(__file__).with_name('hirsel.bolt')
 COMPILER_TARGET = '//:hirsel-cli-bin-hirsel'
 RUNTIME_TARGET = '//:hirsel-core-rt-archives'
+WASM_LD_TARGET = '//tools/buck2/native-toolchain:wasm-lld'
 PRODUCT = load()
 HOST_TARGET = host_target(PRODUCT['hosts'])
 LINUX_LLVM = PRODUCT['hosts'][HOST_TARGET]['llvm_library']
@@ -164,24 +165,22 @@ def bolt(command, mode, options, work, *arguments):
                    env=dict(os.environ, HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G'))
 
 
-def build(mode, output, options, work, *, fdata=None, local=False, jobs=None):
+def build(mode, output, options, work, *, fdata=None):
+    # The compute kit installs the pinned wasm-ld (llvm-23.lock), never a source build.
+    targets = ('//:hirsel-toolchain-dist', WASM_LD_TARGET)
     if fdata is not None:
         try:
             bolt('compiler', mode, options, work, BOLT_COMPILER, '--fdata', fdata)
             shutil.copyfile(BOLT_COMPILER, work / 'bolt/hirsel.bolt')
-            (bundle,) = build_targets(mode, options, '//:hirsel-toolchain-dist', bolt='use')
+            bundle, wasm_ld = build_targets(mode, options, *targets, bolt='use')
         finally:
             BOLT_COMPILER.unlink(missing_ok=True)
     else:
-        (bundle,) = build_targets(mode, options, '//:hirsel-toolchain-dist')
+        bundle, wasm_ld = build_targets(mode, options, *targets)
     shutil.copytree(bundle, output, dirs_exist_ok=True)
-    compute = [ROOT / 'tools/native-toolchain/build-compute-kit', HOST_TARGET,
-               ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit']
-    if local:
-        compute.append('--local')
-    if jobs is not None:
-        compute.extend(['--jobs', str(jobs)])
-    subprocess.run(compute, check=True, cwd=ROOT)
+    subprocess.run([ROOT / 'tools/native-toolchain/build-compute-kit', HOST_TARGET,
+                    ROOT / 'tools/buck2/toolchains/llvm-files', output, work / 'compute-kit',
+                    '--wasm-ld', wasm_ld], check=True, cwd=ROOT)
 
 
 def sha256(path):
@@ -554,13 +553,13 @@ def main():
             train(output, work, options, args.cpu, args.llvm_profdata, bundle_jobs)
         return
     if profile is None:
-        build('off', output, options, work, local=args.local, jobs=args.num_threads)
+        build('off', output, options, work)
         manifest(output, 'off', None)
         witness(output)
         return
     with profile_lock():
         shutil.copyfile(profile, PROFILE)
-        build('use', output, options, work, fdata=fdata, local=args.local, jobs=args.num_threads)
+        build('use', output, options, work, fdata=fdata)
         shutil.copyfile(profile, output / 'hirsel.profdata')
         manifest(output, 'use', fdata)
         witness(output)
