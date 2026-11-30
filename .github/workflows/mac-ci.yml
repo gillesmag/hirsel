@@ -99,7 +99,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          exporter=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
+          HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Cross-build the Mach-O law images
         run: python3 tools/ci/mac_images.py export "$RUNNER_TEMP/mac-artifacts"
       - uses: actions/upload-artifact@v4
@@ -198,7 +200,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          exporter=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
+          HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Export the Darwin link kit and driver runtime archives
         run: python3 tools/ci/mac_native.py export-driver-inputs "$RUNNER_TEMP/driver-inputs"
       - uses: actions/upload-artifact@v4
@@ -507,7 +511,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          exporter=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
+          HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Generate Swift packages and symbol reference objects
         run: python3 tools/ci/ios_gate/export.py "$RUNNER_TEMP/ios-artifacts"
       - uses: actions/upload-artifact@v4
