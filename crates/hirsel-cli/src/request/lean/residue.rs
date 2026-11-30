@@ -48,7 +48,7 @@ pub(super) fn write(
         hirsel_core_ir::residue::version(&mut planned)?;
         for function in &planned.functions {
             let Some(body) = &function.body else { continue };
-            for (checked, _, fast) in hirsel_core_ir::residue::guarded_loops(body) {
+            for (checked, fast) in hirsel_core_ir::residue::guarded_loops(body) {
                 let name = planned.render_instance(function.instance);
                 writeln!(file, "{name}\tb{fast}\tb{fast}\tterm\t-\tfast-loop\tclean\tchecked header b{checked}; range and step window guarded at entry")
                     .map_err(|e| e.to_string())?;

@@ -4,7 +4,8 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
     let invalid = || "loop reservation does not cover its fast path".to_string();
     let constants = failure::constants(b);
     let locals = body::isolated_locals(b);
-    let catalog = Counted::catalog(b, &constants, &locals, &headers(b));
+    let membership = headers(b);
+    let catalog = Counted::catalog(b, &constants, &locals, &membership);
     let mut incoming = vec![BTreeSet::new(); b.blocks.len()];
     let mut guards = BTreeMap::new();
     let mut refunds = BTreeSet::new();
@@ -40,29 +41,16 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             return Err(invalid());
         }
         let fast = g + 1;
-        let latch = g + 2;
-        if latch >= b.blocks.len() {
-            return Err(invalid());
-        }
         let Terminator::Branch { no, .. } = b.terminators[g] else {
             return Err(invalid());
         };
         let slow = &b.edges[no.index()];
-        let q = catalog.get(&slow.target.index()).ok_or_else(invalid)?;
-        let end = latch + if q.inner.is_empty() { 1 } else { q.path.len() };
-        if end > b.blocks.len()
-            || (g..end).contains(&q.header)
-            || q.path.iter().any(|i| (g..end).contains(i))
-            || !confined(b, q)
-        {
-            return Err(invalid());
-        }
         let Some(Inst::IntArith { result, .. } | Inst::Read { result, .. }) =
             b.blocks[g].insts.get(&b.insts).and_then(|r| r.first())
         else {
             return Err(invalid());
         };
-        let first_address = b.blocks[latch..end]
+        let first_address = b.blocks[fast..]
             .iter()
             .flat_map(|block| block.insts.get(&b.insts).unwrap())
             .find_map(|i| {
@@ -79,31 +67,55 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
             first_address,
             call: call_id,
         };
-        let mut v = Version::derive(
-            m,
-            b,
-            q,
-            slow.args.get(&b.pools.values).unwrap(),
-            &constants,
-            &p,
-        )
-        .ok_or_else(invalid)?;
-        if g != admission {
-            prefix::verify(m, b, q, g, admission, call_id, &v, &constants).ok_or_else(invalid)?;
-            v.blocks[0].rows.pop();
-        } else if call.args.get(&b.pools.args)
-            != Some(&[Arg::Value(v.count), Arg::Value(v.eligible)][..])
-        {
+        let direct = call.args.get(&b.pools.args);
+        let (v, checked): (Version, BTreeSet<usize>) =
+            if let Some(q) = catalog.get(&slow.target.index()) {
+                if !confined(b, q) {
+                    return Err(invalid());
+                }
+                let mut v = Version::derive(
+                    m,
+                    b,
+                    q,
+                    slow.args.get(&b.pools.values).unwrap(),
+                    &constants,
+                    &p,
+                )
+                .ok_or_else(invalid)?;
+                if g != admission {
+                    prefix::verify(m, b, q, g, admission, call_id, &v, &constants)
+                        .ok_or_else(invalid)?;
+                    v.blocks[0].rows.pop();
+                } else if direct != Some(&[Arg::Value(v.count), Arg::Value(v.eligible)][..]) {
+                    return Err(invalid());
+                }
+                (v, q.path.iter().copied().chain([q.header]).collect())
+            } else {
+                let header = slow.target.index();
+                let t = Triangle::find(b, header, &constants, &locals, &membership, &catalog)
+                    .ok_or_else(invalid)?;
+                let v = t
+                    .derive(m, b, &constants, &locals, &p)
+                    .ok_or_else(invalid)?;
+                let checked = t.blocks();
+                if g != admission
+                    || !private(b, &checked)
+                    || direct != Some(&[Arg::Value(v.count), Arg::Value(v.eligible)][..])
+                {
+                    return Err(invalid());
+                }
+                (v, checked)
+            };
+        let end = g + v.blocks.len();
+        if end > b.blocks.len() || checked.iter().any(|i| (g..end).contains(i)) {
             return Err(invalid());
         }
-        if let Some(suffix) = v.refund {
-            let refund = CallId(call_id.0 + 1);
-            let block = end;
+        for (k, &(block, amount)) in v.refunds.iter().enumerate() {
+            let refund = CallId(call_id.0 + 1 + k as u32);
             let call = b.calls.get(refund.index()).ok_or_else(invalid)?;
-            if incoming.get(block) != Some(&BTreeSet::from([end - 1]))
-                || guards.get(&refund) != Some(&block)
+            if guards.get(&refund) != Some(&(g + block))
                 || call.callee != Callee::Runtime(RtOp::RefundSteps)
-                || call.args.get(&b.pools.args) != Some(&[Arg::Value(suffix)][..])
+                || call.args.get(&b.pools.args) != Some(&[Arg::Value(amount)][..])
                 || !refunds.insert(refund)
             {
                 return Err(invalid());
@@ -124,9 +136,10 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
                     record(y);
                     record(n);
                 }
+                End::Unreachable => {}
             }
         }
-        if incoming.get(fast..g + v.blocks.len()) != Some(&expected[1..]) {
+        if incoming.get(fast..end) != Some(&expected[1..]) {
             return Err(invalid());
         }
         let first = p.first_value as usize;
@@ -150,7 +163,7 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
                 return Err(invalid());
             }
             for (j, block) in b.blocks.iter().enumerate() {
-                if (latch..end).contains(&j) {
+                if (g..end).contains(&j) {
                     continue;
                 }
                 let name = b.values.len() + id.index();
@@ -172,10 +185,10 @@ pub(crate) fn verify(m: &Module, b: &Body) -> Result<(), String> {
     Ok(())
 }
 
-/// Checked header and latch already guarded by a CoreIR reservation, and
-/// the corresponding prepaid header. The native batching pass must leave
-/// the checked copy available for a short window or a failing range.
-pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+/// Each checked loop header already guarded by a CoreIR reservation, with
+/// its prepaid header. The native batching pass must leave the checked copy
+/// available for a short window or a failing range.
+pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize)> + '_ {
     let grants: BTreeSet<_> = b
         .calls
         .iter()
@@ -195,17 +208,7 @@ pub fn guarded_loops(b: &Body) -> impl Iterator<Item = (usize, usize, usize)> + 
             let Terminator::Branch { condition, yes, no } = *term else {
                 return None;
             };
-            if !grants.contains(&condition) || b.edges[yes.index()].target.index() != g + 1 {
-                return None;
-            }
-            let slow = b.edges[no.index()].target.index();
-            let Terminator::Branch { yes: body, .. } = b.terminators[slow] else {
-                return None;
-            };
-            Some((
-                slow,
-                b.edges[body.index()].target.index(),
-                b.edges[yes.index()].target.index(),
-            ))
+            let target = |e: EdgeId| b.edges[e.index()].target.index();
+            (grants.contains(&condition) && target(yes) == g + 1).then(|| (target(no), g + 1))
         })
 }

@@ -78,7 +78,7 @@ fn headers(b: &Body) -> Vec<Vec<usize>> {
 
 /// Checked copies retain the original per-step window and failure sites.
 pub fn checked_loop_blocks(b: &Body) -> BTreeSet<usize> {
-    let checked: BTreeSet<_> = guarded_loops(b).map(|(h, _, _)| h).collect();
+    let checked: BTreeSet<_> = guarded_loops(b).map(|(h, _)| h).collect();
     if checked.is_empty() {
         return checked;
     }

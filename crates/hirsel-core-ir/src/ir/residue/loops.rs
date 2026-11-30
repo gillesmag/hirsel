@@ -7,124 +7,23 @@ const WORD: Ty = Ty::Scalar(Scalar::U64);
 const BOOL: Ty = Ty::Scalar(Scalar::Bool);
 
 mod counted;
+mod plan;
 mod prefix;
+mod triangle;
 mod verify;
 use counted::Counted;
+use plan::{BlockPlan, EdgeTo, End, Fresh, Row};
+use triangle::Triangle;
 pub use verify::guarded_loops;
 pub(crate) use verify::verify;
-
-#[derive(PartialEq, Eq)]
-struct EdgeTo {
-    target: BlockId,
-    args: Vec<ValueId>,
-}
-impl EdgeTo {
-    fn new(target: usize, args: Vec<ValueId>) -> Self {
-        Self {
-            target: BlockId(target as u32),
-            args,
-        }
-    }
-    fn matches(&self, b: &Body, id: EdgeId) -> bool {
-        let edge = &b.edges[id.index()];
-        self.target == edge.target && Some(&self.args[..]) == edge.args.get(&b.pools.values)
-    }
-    fn emit(self, b: &mut Body, cold: bool) -> EdgeId {
-        let id = EdgeId(b.edges.len() as u32);
-        b.edges.push(Edge {
-            target: self.target,
-            args: PoolRange::push(&mut b.pools.values, self.args),
-            cold,
-        });
-        id
-    }
-}
-
-enum End {
-    Jump(EdgeTo),
-    Branch(ValueId, EdgeTo, EdgeTo),
-}
-struct BlockPlan {
-    params: Vec<ValueId>,
-    rows: Vec<(Inst, Option<Anchor>)>,
-    end: End,
-    anchor: Option<Anchor>,
-}
-impl BlockPlan {
-    fn emit(self, b: &mut Body) {
-        let params = PoolRange::push(&mut b.pools.values, self.params);
-        let start = b.insts.len() as u32;
-        for (inst, anchor) in self.rows {
-            b.insts.push(inst);
-            b.inst_anchors.push(anchor);
-        }
-        let insts = PoolRange::new(start, b.insts.len() as u32 - start);
-        b.blocks.push(Block {
-            params,
-            insts,
-            anchor: self.anchor,
-            decision: false,
-        });
-        let term = match self.end {
-            End::Jump(edge) => Terminator::Jump(edge.emit(b, false)),
-            End::Branch(condition, yes, no) => Terminator::Branch {
-                condition,
-                yes: yes.emit(b, false),
-                no: no.emit(b, false),
-            },
-        };
-        b.terminators.push(term);
-    }
-    fn matches(&self, b: &Body, id: usize) -> bool {
-        let block = &b.blocks[id];
-        if Some(self.params.as_slice()) != block.params.get(&b.pools.values)
-            || block.insts.len as usize != self.rows.len()
-            || block.anchor != self.anchor
-        {
-            return false;
-        }
-        for (i, (inst, anchor)) in self.rows.iter().enumerate() {
-            let i = block.insts.start as usize + i;
-            if b.insts[i] != *inst || b.inst_anchors[i] != *anchor {
-                return false;
-            }
-        }
-        match (&self.end, &b.terminators[id]) {
-            (End::Jump(edge), Terminator::Jump(e)) => edge.matches(b, *e),
-            (End::Branch(c, y, n), Terminator::Branch { condition, yes, no }) => {
-                c == condition && y.matches(b, *yes) && n.matches(b, *no)
-            }
-            _ => false,
-        }
-    }
-}
-
-struct Fresh {
-    first: u32,
-    types: Vec<Ty>,
-    rename: BTreeMap<ValueId, ValueId>,
-}
-impl Fresh {
-    fn value(&mut self, ty: Ty) -> ValueId {
-        let v = ValueId(self.first + self.types.len() as u32);
-        self.types.push(ty);
-        v
-    }
-    fn define(&mut self, b: &Body, src: ValueId) -> ValueId {
-        let dst = self.value(b.values[src.index()]);
-        self.rename.insert(src, dst);
-        dst
-    }
-    fn get(&self, v: ValueId) -> ValueId {
-        self.rename.get(&v).copied().unwrap_or(v)
-    }
-}
 
 struct Version {
     values: Vec<Ty>,
     addresses: Vec<(AddressBase, Vec<Step>, PlaceTy)>,
     blocks: Vec<BlockPlan>,
-    refund: Option<ValueId>,
+    /// Each refunding block, by position in `blocks`, and its amount. The
+    /// refund calls follow the reservation call in this order.
+    refunds: Vec<(usize, ValueId)>,
     count: ValueId,
     eligible: ValueId,
     granted: ValueId,
@@ -194,6 +93,89 @@ fn trip_count(
         None,
     ));
     trips
+}
+
+/// The fast copy of a row that only renames what it reads and defines.
+fn renamed(
+    b: &Body,
+    row: &Inst,
+    fresh: &mut Fresh,
+    addr: impl Fn(AddressId) -> Option<AddressId>,
+) -> Option<Inst> {
+    Some(match *row {
+        Inst::LoopIteration | Inst::BuiltinUse { .. } => row.clone(),
+        Inst::Const { result, bits } => Inst::Const {
+            result: fresh.define(b, result),
+            bits,
+        },
+        Inst::IntArith {
+            result,
+            flag,
+            op,
+            mode,
+            left,
+            right,
+        } if mode != ArithMode::Checked => {
+            let (left, right) = (fresh.get(left), fresh.get(right));
+            Inst::IntArith {
+                result: fresh.define(b, result),
+                flag: flag.map(|v| fresh.define(b, v)),
+                op,
+                mode,
+                left,
+                right,
+            }
+        }
+        Inst::Binary {
+            result,
+            op,
+            left,
+            right,
+            fail: None,
+        } if !row.can_fail(b) => Inst::Binary {
+            left: fresh.get(left),
+            right: fresh.get(right),
+            result: fresh.define(b, result),
+            op,
+            fail: None,
+        },
+        Inst::Compare {
+            result,
+            op,
+            left,
+            right,
+        } => Inst::Compare {
+            left: fresh.get(left),
+            right: fresh.get(right),
+            result: fresh.define(b, result),
+            op,
+        },
+        Inst::Convert {
+            result,
+            flag,
+            operand,
+            mode,
+        } if flag.is_none() => Inst::Convert {
+            operand: fresh.get(operand),
+            result: fresh.define(b, result),
+            flag,
+            mode,
+        },
+        Inst::Store { address, value } => Inst::Store {
+            address: addr(address)?,
+            value: fresh.get(value),
+        },
+        Inst::Read {
+            address,
+            result,
+            mode,
+        } => Inst::Read {
+            address: addr(address)?,
+            result: fresh.define(b, result),
+            mode,
+        },
+        _ => return None,
+    })
 }
 
 impl Version {
@@ -429,29 +411,6 @@ impl Version {
                 }
                 let inst = match *row {
                     Inst::Step { .. } => continue,
-                    Inst::LoopIteration | Inst::BuiltinUse { .. } => row.clone(),
-                    Inst::Const { result, bits } => Inst::Const {
-                        result: fresh.define(b, result),
-                        bits,
-                    },
-                    Inst::IntArith {
-                        result,
-                        flag,
-                        op,
-                        mode,
-                        left,
-                        right,
-                    } if mode != ArithMode::Checked => {
-                        let (left, right) = (fresh.get(left), fresh.get(right));
-                        Inst::IntArith {
-                            result: fresh.define(b, result),
-                            flag: flag.map(|v| fresh.define(b, v)),
-                            op,
-                            mode,
-                            left,
-                            right,
-                        }
-                    }
                     Inst::Binary {
                         result,
                         op,
@@ -468,54 +427,6 @@ impl Version {
                             _ => return None,
                         },
                         mode: ArithMode::Wrapping,
-                    },
-                    Inst::Binary {
-                        result,
-                        op,
-                        left,
-                        right,
-                        fail: None,
-                    } if !row.can_fail(b) => Inst::Binary {
-                        left: fresh.get(left),
-                        right: fresh.get(right),
-                        result: fresh.define(b, result),
-                        op,
-                        fail: None,
-                    },
-                    Inst::Compare {
-                        result,
-                        op,
-                        left,
-                        right,
-                    } => Inst::Compare {
-                        left: fresh.get(left),
-                        right: fresh.get(right),
-                        result: fresh.define(b, result),
-                        op,
-                    },
-                    Inst::Convert {
-                        result,
-                        flag,
-                        operand,
-                        mode,
-                    } if flag.is_none() => Inst::Convert {
-                        operand: fresh.get(operand),
-                        result: fresh.define(b, result),
-                        flag,
-                        mode,
-                    },
-                    Inst::Store { address, value } => Inst::Store {
-                        address: addr(address)?,
-                        value: fresh.get(value),
-                    },
-                    Inst::Read {
-                        address,
-                        result,
-                        mode,
-                    } => Inst::Read {
-                        address: addr(address)?,
-                        result: fresh.define(b, result),
-                        mode,
                     },
                     Inst::Address { address, .. } => {
                         let info = &b.addresses[address.index()];
@@ -572,7 +483,7 @@ impl Version {
                             fail: None,
                         }
                     }
-                    _ => return None,
+                    _ => renamed(b, row, &mut fresh, addr)?,
                 };
                 latch.push((inst, b.inst_anchors[at as usize]));
             }
@@ -789,9 +700,13 @@ impl Version {
                 });
             }
         }
+        let refunds = refund
+            .map(|suffix| (blocks.len(), suffix))
+            .into_iter()
+            .collect();
         blocks.extend(refund_block);
         Some(Self {
-            refund,
+            refunds,
             values: fresh.types,
             addresses,
             blocks,
@@ -803,11 +718,17 @@ impl Version {
 }
 
 fn confined(b: &Body, q: &Counted) -> bool {
-    // A latch value or address snapshot used after the loop would need a
-    // matching live-out on the fast exit. The checked header publishes only
-    // its block parameters. Locals stored through addresses remain shared.
+    let blocks = q.path.iter().copied().chain(q.early.map(|_| q.header));
+    private(b, &blocks.collect())
+}
+
+fn private(b: &Body, blocks: &BTreeSet<usize>) -> bool {
+    // A value or address snapshot defined in these blocks and used elsewhere
+    // would need a matching live-out on the fast exit. The checked header
+    // publishes only its block parameters. Locals stored through addresses
+    // remain shared.
     let mut defs = BTreeSet::new();
-    for block in q.path.iter().copied().chain(q.early.map(|_| q.header)) {
+    for &block in blocks {
         defs.extend(
             b.blocks[block]
                 .params
@@ -828,7 +749,7 @@ fn confined(b: &Body, q: &Counted) -> bool {
         }
     }
     for (n, block) in b.blocks.iter().enumerate() {
-        if q.path.contains(&n) || (q.early.is_some() && n == q.header) {
+        if blocks.contains(&n) {
             continue;
         }
         for inst in block.insts.get(&b.insts).unwrap() {
@@ -867,37 +788,89 @@ fn add_call(m: &mut Module, b: &mut Body, op: RtOp, arguments: &[ValueId], retur
     });
 }
 
+/// The single edge that enters `header` from outside its loop.
+fn sole_entry(b: &Body, header: usize, back: EdgeId) -> Option<usize> {
+    let mut entries = b
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| *i != back.index() && e.target.index() == header);
+    let (entry, _) = entries.next()?;
+    entries.next().is_none().then_some(entry)
+}
+
+impl Placement {
+    fn next(b: &Body) -> Self {
+        Self {
+            guard: b.blocks.len(),
+            first_value: b.values.len() as u32,
+            first_address: b.addresses.len() as u32,
+            call: CallId(b.calls.len() as u32),
+        }
+    }
+}
+
+fn install(m: &mut Module, b: &mut Body, entry: usize, p: &Placement, v: Version) {
+    add_call(
+        m,
+        b,
+        RtOp::ReserveSteps,
+        &[v.count, v.eligible],
+        &[v.granted],
+    );
+    for (_, amount) in v.refunds {
+        add_call(m, b, RtOp::RefundSteps, &[amount], &[]);
+    }
+    b.values.extend(v.values);
+    for (base, steps, ty) in v.addresses {
+        b.addresses.push(AddressInfo {
+            base,
+            steps: PoolRange::push(&mut b.pools.steps, steps),
+            ty,
+        });
+    }
+    b.edges[entry].target = BlockId(p.guard as u32);
+    b.edges[entry].args = PoolRange::new(0, 0);
+    for block in v.blocks {
+        block.emit(b)
+    }
+}
+
 fn insert(m: &mut Module, b: &mut Body) {
     let constants = failure::constants(b);
     let locals = body::isolated_locals(b);
     let membership = headers(b);
     let catalog = Counted::catalog(b, &constants, &locals, &membership);
+    let mut covered = BTreeSet::new();
+    for header in 0..membership.len() {
+        let Some(t) = Triangle::find(b, header, &constants, &locals, &membership, &catalog) else {
+            continue;
+        };
+        let Some(entry) = sole_entry(b, header, t.back) else {
+            continue;
+        };
+        let p = Placement::next(b);
+        if !private(b, &t.blocks()) {
+            continue;
+        }
+        let Some(v) = t.derive(m, b, &constants, &locals, &p) else {
+            continue;
+        };
+        covered.insert(t.child);
+        install(m, b, entry, &p, v);
+    }
     let mut candidates: Vec<_> = catalog.into_values().collect();
     candidates.sort_by_key(|q| (membership[q.header].len(), q.header));
-    let mut covered = BTreeSet::new();
     for q in candidates {
         let header = q.header;
         if covered.contains(&header) || !confined(b, &q) {
             continue;
         }
-        let mut entries = b
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| *i != q.back.index() && e.target.index() == header);
-        let Some((entry, edge)) = entries.next() else {
+        let Some(entry) = sole_entry(b, header, q.back) else {
             continue;
         };
-        if entries.next().is_some() {
-            continue;
-        }
-        let start_args = edge.args.get(&b.pools.values).unwrap().to_vec();
-        let p = Placement {
-            guard: b.blocks.len(),
-            first_value: b.values.len() as u32,
-            first_address: b.addresses.len() as u32,
-            call: CallId(b.calls.len() as u32),
-        };
+        let start_args = b.edges[entry].args.get(&b.pools.values).unwrap().to_vec();
+        let p = Placement::next(b);
         let Some(mut v) = Version::derive(m, b, &q, &start_args, &constants, &p) else {
             continue;
         };
@@ -906,31 +879,10 @@ fn insert(m: &mut Module, b: &mut Body) {
             v.blocks[0].rows.pop();
         }
         covered.extend(q.inner.keys().copied());
-        add_call(
-            m,
-            b,
-            RtOp::ReserveSteps,
-            &[v.count, v.eligible],
-            &[v.granted],
-        );
-        if let Some(suffix) = v.refund {
-            add_call(m, b, RtOp::RefundSteps, &[suffix], &[]);
-        }
-        b.values.extend(v.values);
-        for (base, steps, ty) in v.addresses {
-            b.addresses.push(AddressInfo {
-                base,
-                steps: PoolRange::push(&mut b.pools.steps, steps),
-                ty,
-            });
-        }
-        b.edges[entry].target = BlockId(p.guard as u32);
-        b.edges[entry].args = PoolRange::new(0, 0);
-        for block in v.blocks {
-            block.emit(b)
-        }
+        let granted = v.granted;
+        install(m, b, entry, &p, v);
         if let Some(prefix) = prefix {
-            prefix.emit(b, &p, v.granted);
+            prefix.emit(b, &p, granted);
         }
     }
 }

@@ -157,7 +157,7 @@ fn sum_to_requires_its_user_loop_charge() {
     // The unchanged checked copy determines the maximum allowed trip limit.
     let mut widened = counted.clone();
     let b = widened.functions[8].body.as_mut().unwrap();
-    let (_, _, fast) = residue::guarded_loops(b).next().expect("offset guard");
+    let (_, fast) = residue::guarded_loops(b).next().expect("offset guard");
     let rows = b.blocks[fast - 1].insts;
     let cap = rows
         .get(&b.insts)
@@ -191,8 +191,8 @@ fn sum_to_requires_its_user_loop_charge() {
     // charges in its strided child. The unchanged nested CFG fixes the cost.
     let mut underpaid = counted.clone();
     let b = underpaid.functions[9].body.as_mut().unwrap();
-    let (_, _, fast) = residue::guarded_loops(b)
-        .find(|(slow, _, _)| *slow == 1)
+    let (_, fast) = residue::guarded_loops(b)
+        .find(|(slow, _)| *slow == 1)
         .expect("outer loop pays for its child");
     let rows = b.blocks[fast - 1].insts;
     let cost = rows
@@ -220,6 +220,56 @@ fn sum_to_requires_its_user_loop_charge() {
     };
     assert!(
         wf::specialized_module(&underpaid)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
+
+    // Leaving trip r of the rotation nest has already spent its r child
+    // steps. A refund computed as if the trip had not started mints them back.
+    let mut minted = counted.clone();
+    let b = minted.functions[11].body.as_mut().unwrap();
+    let refund = b
+        .calls
+        .iter()
+        .position(|c| c.callee == Callee::Runtime(RtOp::RefundSteps))
+        .expect("an exit inside a trip refunds the later trips");
+    let refund = Inst::Call {
+        call: CallId(refund as u32),
+    };
+    let rows = b
+        .blocks
+        .iter()
+        .map(|block| block.insts)
+        .find(|rows| rows.get(&b.insts).unwrap().contains(&refund))
+        .unwrap();
+    let spent = b.insts[rows.start as usize..(rows.start + rows.len) as usize]
+        .iter_mut()
+        .find_map(|i| match i {
+            Inst::Const { bits: bits @ 3, .. } => Some(bits),
+            _ => None,
+        })
+        .expect("twice the latch step plus the child step");
+    *spent = 1;
+    assert!(
+        wf::specialized_module(&minted)
+            .unwrap_err()
+            .contains("loop reservation")
+    );
+    // Admitting n = 4 would let the unchecked shift read a fourth cell of three.
+    let mut widened = counted.clone();
+    let b = widened.functions[11].body.as_mut().unwrap();
+    let (_, fast) = residue::guarded_loops(b).next().expect("nest guard");
+    let rows = b.blocks[fast - 1].insts;
+    let cap = b.insts[rows.start as usize..(rows.start + rows.len) as usize]
+        .iter_mut()
+        .find_map(|i| match i {
+            Inst::Const { bits: bits @ 3, .. } => Some(bits),
+            _ => None,
+        })
+        .expect("the nest is admitted only up to its three cells");
+    *cap = 4;
+    assert!(
+        wf::specialized_module(&widened)
             .unwrap_err()
             .contains("loop reservation")
     );
