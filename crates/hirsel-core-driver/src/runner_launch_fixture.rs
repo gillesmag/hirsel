@@ -288,7 +288,14 @@ fn crash_request(directory: &Path) -> CheckRequest {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let staged = directory.join("programs");
     std::fs::create_dir(&staged).unwrap();
-    let packages = ["store", "runner", "jwtbind", "platform", "store-crash"];
+    let packages = [
+        "store",
+        "runner",
+        "runner/fixtures",
+        "jwtbind",
+        "platform",
+        "store-crash",
+    ];
     std::fs::write(
         staged.join("hirsel.hcfg"),
         format!("pkg_v1.Workspace(members: {packages:?})"),
@@ -297,7 +304,7 @@ fn crash_request(directory: &Path) -> CheckRequest {
     for name in packages {
         let original = core.join("programs").join(name);
         let target = staged.join(name);
-        std::fs::create_dir(&target).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
         let manifest = original.join("hirsel.hcfg");
         let raw = std::fs::read(&manifest).unwrap();
         let package = Manifest::parse(&raw, &manifest).unwrap().package.unwrap();
@@ -305,7 +312,7 @@ fn crash_request(directory: &Path) -> CheckRequest {
         for file in package.sources.keys().chain(package.test_sources.keys()) {
             let destination = target.join(file);
             std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
-            std::fs::copy(original.join(file), destination).unwrap();
+            std::fs::write(destination, std::fs::read(original.join(file)).unwrap()).unwrap();
         }
     }
     let mut app = hirsel_pkg::package_resolve::open_directory(
