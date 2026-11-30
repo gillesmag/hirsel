@@ -30,11 +30,10 @@
 //! checked on its first use in a process; packs are never written in place,
 //! so a checked row stays good while its file is open.
 //!
-//! Commits merge the newest packs (`merge_from`): every pack holds at least
-//! `RATIO` times the bytes of the next newer one, and there are at most
-//! `MAX_PACKS`. A merged pack is written before the set stops naming the
-//! packs it absorbs, which the collector removes once unused; a reader that
-//! misses reads the set again.
+//! Each commit appends one immutable data segment. A resident reader merges
+//! only the newest segments' indexes into geometrically sized runs. Each
+//! lookup probes at most `MAX_RUNS` maps. Segment payloads stay in the blobs
+//! that first held them. A cache reader opens a segment only while using it.
 use super::ObjectKind;
 use crate::store::{Bare, Store, checksum};
 use hirsel_core_ids::ContentHash;
@@ -43,7 +42,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::hash::Hasher;
 use std::io::{self, BufWriter, Write};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use twox_hash::XxHash3_64;
@@ -55,7 +54,7 @@ const ENTRY: usize = 64;
 const TRAILER: usize = 32;
 const END: &[u8; 8] = b"HPACKEND";
 const SUFFIX: &str = ".pack";
-const MAX_PACKS: usize = 8;
+const MAX_RUNS: usize = 8;
 const RATIO: u64 = 4;
 type Key = (u8, [u8; 32]);
 
@@ -100,11 +99,30 @@ struct Pack {
     sequence: u64,
     /// The pack's blob, in a cache store.
     blob: Bare,
-    file: File,
+    path: PathBuf,
+    pinned: Option<File>,
+    stamp: Stamp,
     bytes: u64,
     entries: Vec<Entry>,
     /// Rows whose payload check passed in this process.
     checked: Vec<bool>,
+}
+
+/// A checked cache row belongs to this incarnation of its immutable blob.
+/// The collector may unlink a cold segment between requests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp(u64, u64, u64, i64, i64);
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self(
+            metadata.dev(),
+            metadata.ino(),
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+        )
+    }
 }
 
 impl Pack {
@@ -115,7 +133,8 @@ impl Pack {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let bytes = file.metadata()?.len();
+        let metadata = file.metadata()?;
+        let bytes = metadata.len();
         let Some(entries) = read_index(&file, bytes)? else {
             return Ok(None);
         };
@@ -125,23 +144,46 @@ impl Pack {
             name,
             sequence,
             blob,
-            file,
+            path: path.to_owned(),
+            pinned: (blob == Bare::default()).then_some(file),
+            stamp: Stamp::of(&metadata),
             bytes,
             entries,
             checked,
         }))
     }
 
-    fn find(&self, key: Key) -> Option<usize> {
-        self.entries.binary_search_by_key(&key, Entry::key).ok()
+    fn current(&self) -> io::Result<bool> {
+        if self.pinned.is_some() {
+            return Ok(true);
+        }
+        match fs::metadata(&self.path) {
+            Ok(found) => Ok(Stamp::of(&found) == self.stamp),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Row `at`'s payload, `None` when its check fails.
     fn payload(&mut self, at: usize) -> io::Result<Option<Vec<u8>>> {
         let entry = self.entries[at];
+        let opened;
+        let file = if let Some(file) = &self.pinned {
+            file
+        } else {
+            opened = match File::open(&self.path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if Stamp::of(&opened.metadata()?) != self.stamp {
+                return Ok(None);
+            }
+            &opened
+        };
         crate::meter::trace::code_object(entry.kind, ContentHash(entry.hash));
         let mut bytes = vec![0; entry.len as usize];
-        match self.file.read_exact_at(&mut bytes, entry.offset) {
+        match file.read_exact_at(&mut bytes, entry.offset) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
             Err(error) => return Err(error),
@@ -155,7 +197,11 @@ impl Pack {
 
     /// Whether row `at` is whole, reading it on its first use.
     fn whole(&mut self, at: usize) -> io::Result<bool> {
-        Ok(self.checked[at] || self.payload(at)?.is_some())
+        if self.checked[at] {
+            self.current()
+        } else {
+            Ok(self.payload(at)?.is_some())
+        }
     }
 }
 
@@ -256,12 +302,14 @@ fn write_pack<B: AsRef<[u8]>>(
         let path = store.blob_path(blob.address);
         Ok((path.clone(), (path, blob, bytes, entries)))
     })?;
-    let file = File::open(&path)?;
+    let stamp = Stamp::of(&fs::metadata(&path)?);
     Ok(Pack {
         name: blob_name(blob),
         sequence,
         blob,
-        file,
+        path,
+        stamp,
+        pinned: None,
         bytes,
         checked: vec![true; entries.len()],
         entries,
@@ -295,16 +343,44 @@ enum Source {
     Set { store: Store, set: ContentHash },
 }
 
+/// One search index over a contiguous sequence of segments, oldest first.
+#[derive(Default)]
+struct Run {
+    bytes: u64,
+    rows: FxHashMap<Key, Vec<(usize, usize)>>,
+}
+
+fn index_segment(runs: &mut Vec<Run>, at: usize, pack: &Pack) {
+    let mut run = Run {
+        bytes: pack.bytes,
+        ..Run::default()
+    };
+    for (row, entry) in pack.entries.iter().enumerate() {
+        run.rows.insert(entry.key(), vec![(at, row)]);
+    }
+    runs.push(run);
+    let from = merge_from(&runs.iter().map(|r| r.bytes).collect::<Vec<_>>());
+    let newer = runs.split_off(from + 1);
+    let base = &mut runs[from];
+    for run in newer {
+        base.bytes += run.bytes;
+        for (key, rows) in run.rows {
+            base.rows.entry(key).or_default().extend(rows);
+        }
+    }
+}
+
 /// The packs of one code store, as this process has read them, and the
 /// objects it has put but not committed.
 pub(crate) struct Packs {
     source: Source,
     listed: bool,
     packs: Vec<Pack>,
+    runs: Vec<Run>,
     pending: Pending,
 }
 
-const SET_SCHEMA: u32 = 1;
+const SET_SCHEMA: u32 = 2;
 
 impl Packs {
     /// A durable store's packs, in `root/packs`.
@@ -323,6 +399,7 @@ impl Packs {
             source,
             listed: false,
             packs: Vec::new(),
+            runs: Vec::new(),
             pending: Pending::default(),
         }
     }
@@ -377,33 +454,55 @@ impl Packs {
     /// listing stops naming the packs it absorbs, so their rows are listed.
     fn list(&mut self) -> io::Result<()> {
         self.listed = true;
-        let listed = self.listing()?;
-        self.packs
-            .retain(|pack| listed.iter().any(|(name, ..)| *name == pack.name));
-        let mut names = listed
-            .into_iter()
-            .filter(|(name, ..)| !self.packs.iter().any(|pack| pack.name == *name))
-            .collect::<Vec<_>>();
-        names.sort_by_key(|(_, sequence, ..)| *sequence);
-        for (name, sequence, path, blob) in names {
-            if let Some(pack) = Pack::open(&path, name, sequence, blob)? {
+        let mut listed = self.listing()?;
+        listed.sort_by_key(|(_, sequence, ..)| *sequence);
+        let extends = self.packs.len() <= listed.len()
+            && self
+                .packs
+                .iter()
+                .zip(&listed)
+                .all(|(p, (name, ..))| &p.name == name)
+            && self.packs.iter().try_fold(true, |current, pack| {
+                Ok::<_, io::Error>(current && pack.current()?)
+            })?;
+        let mut previous: FxHashMap<_, _> = if extends {
+            FxHashMap::default()
+        } else {
+            self.runs.clear();
+            self.packs
+                .drain(..)
+                .map(|pack| (pack.name.clone(), pack))
+                .collect()
+        };
+        for (name, sequence, path, blob) in listed.into_iter().skip(self.packs.len()) {
+            let pack = match previous.remove(&name) {
+                Some(pack) if pack.current()? => Some(pack),
+                _ => Pack::open(&path, name, sequence, blob)?,
+            };
+            if let Some(pack) = pack {
+                index_segment(&mut self.runs, self.packs.len(), &pack);
                 self.packs.push(pack);
             }
         }
-        self.packs.sort_by_key(|pack| pack.sequence);
         Ok(())
     }
 
-    /// The whole row for `key`, newest pack first: (pack, row).
-    fn find(&mut self, key: Key) -> io::Result<Option<(usize, usize)>> {
+    /// Probe candidate entries newest first. A damaged segment is a cache miss.
+    fn lookup<T>(
+        &mut self,
+        key: Key,
+        mut probe: impl FnMut(&mut Pack, usize) -> io::Result<Option<T>>,
+    ) -> io::Result<Option<T>> {
         if !self.listed {
             self.list()?;
         }
-        for at in (0..self.packs.len()).rev() {
-            if let Some(row) = self.packs[at].find(key)
-                && self.packs[at].whole(row)?
-            {
-                return Ok(Some((at, row)));
+        for run in self.runs.iter().rev() {
+            if let Some(locations) = run.rows.get(&key) {
+                for &(pack, row) in locations.iter().rev() {
+                    if let Some(found) = probe(&mut self.packs[pack], row)? {
+                        return Ok(Some(found));
+                    }
+                }
             }
         }
         Ok(None)
@@ -421,13 +520,13 @@ impl Packs {
         if let Some(bytes) = self.pending.rows.get(&key) {
             return Ok(bytes.len() as u64 == len);
         }
-        Ok(self
-            .find(key)?
-            .is_some_and(|(pack, row)| self.packs[pack].entries[row].len == len))
+        Ok(self.lookup(key, |pack, row| {
+            Ok(pack.whole(row)?.then_some(pack.entries[row].len))
+        })? == Some(len))
     }
 
     /// The bytes of the `kind` object named `hash`; a miss lists the packs
-    /// again, since a merge may have replaced the packs read so far.
+    /// again to discover another publisher’s segments.
     pub(super) fn read(
         &mut self,
         kind: ObjectKind,
@@ -438,15 +537,11 @@ impl Packs {
             crate::meter::trace::code_object(kind.code(), hash);
             return Ok(Some(bytes.to_vec()));
         }
-        let mut found = self.find(key)?;
-        if found.is_none() {
-            self.list()?;
-            found = self.find(key)?;
+        if let Some(bytes) = self.lookup(key, Pack::payload)? {
+            return Ok(Some(bytes));
         }
-        match found {
-            Some((pack, row)) => self.packs[pack].payload(row),
-            None => Ok(None),
-        }
+        self.list()?;
+        self.lookup(key, Pack::payload)
     }
 
     /// Hold `bytes` as the `kind` object `hash` until the next commit.
@@ -462,7 +557,7 @@ impl Packs {
             .or_insert_with(bytes);
     }
 
-    /// Write the pending objects as one pack blob, merge the newest packs
+    /// Write the pending objects as one pack blob, merge the newest indexes
     /// and rewrite the pack set, under the content store's `packs.lock`.
     /// Nothing is synced. A durable store's objects are written by `put`.
     pub(super) fn commit(&mut self) -> io::Result<()> {
@@ -489,53 +584,27 @@ impl Packs {
             sequence,
             rows.into_iter().map(|(&key, bytes)| Ok((key, bytes))),
         )?;
-        self.pending.rows.clear();
+        index_segment(&mut self.runs, self.packs.len(), &pack);
         self.packs.push(pack);
-        self.merge(&store)?;
-        let listed: Vec<(u64, Bare)> = self.packs.iter().map(|p| (p.sequence, p.blob)).collect();
-        store.put_keyed(set, &crate::encode(&(SET_SCHEMA, listed))?)
-    }
-
-    /// Merge the newest packs into one while the pack before them holds less
-    /// than `RATIO` times their bytes, or there are more than
-    /// `MAX_PACKS`. Damaged rows are left out; the set stops naming the
-    /// absorbed packs once the merged pack is in place.
-    fn merge(&mut self, store: &Store) -> io::Result<()> {
-        let from = merge_from(&self.packs.iter().map(|pack| pack.bytes).collect::<Vec<_>>());
-        if from + 1 >= self.packs.len() {
-            return Ok(());
-        }
-        let newest = self.packs.last().unwrap().sequence;
-        let packs = &mut self.packs[from..];
-        let keys = packs
-            .iter()
-            .flat_map(|pack| pack.entries.iter().map(Entry::key))
-            .collect::<std::collections::BTreeSet<_>>();
-        let mut payload = |key| {
-            for pack in packs.iter_mut().rev() {
-                if let Some(row) = pack.find(key)
-                    && let Some(bytes) = pack.payload(row)?
-                {
-                    return Ok(Some((key, bytes)));
-                }
+        let mut listed = Vec::with_capacity(self.packs.len());
+        for segment in &self.packs {
+            if segment.current()? {
+                listed.push((segment.sequence, segment.blob));
             }
-            Ok(None)
-        };
-        let rows = keys.into_iter().filter_map(|key| payload(key).transpose());
-        let merged = write_pack(store, newest, rows)?;
-        self.packs.truncate(from);
-        self.packs.push(merged);
+        }
+        store.put_keyed(set, &crate::encode(&(SET_SCHEMA, listed))?)?;
+        self.pending.rows.clear();
         Ok(())
     }
 }
 
 /// The first pack of the newest run to merge, given every pack's size
 /// oldest first: the run grows while the pack before it is smaller than
-/// `RATIO` times the run, or while more than `MAX_PACKS` would remain.
+/// `RATIO` times the run, or while more than `MAX_RUNS` would remain.
 fn merge_from(sizes: &[u64]) -> usize {
     let mut from = sizes.len().saturating_sub(1);
     let mut run = sizes.last().copied().unwrap_or(0);
-    while from > 0 && (sizes[from - 1] < RATIO.saturating_mul(run) || from + 1 > MAX_PACKS) {
+    while from > 0 && (sizes[from - 1] < RATIO.saturating_mul(run) || from + 1 > MAX_RUNS) {
         from -= 1;
         run += sizes[from];
     }
@@ -563,7 +632,7 @@ pub(super) mod tests {
         cuts
     }
 
-    /// The merge rule keeps at most `MAX_PACKS` packs, each at least
+    /// The merge rule keeps at most `MAX_RUNS` packs, each at least
     /// `RATIO` times the next newer one, over a run of commits of varied
     /// sizes. Oracle: the invariant itself, checked after each commit; a
     /// merged pack is the sum of its parts.
@@ -575,7 +644,7 @@ pub(super) mod tests {
             let from = merge_from(&sizes);
             let merged = sizes.drain(from..).sum();
             sizes.push(merged);
-            assert!(sizes.len() <= MAX_PACKS, "{sizes:?}");
+            assert!(sizes.len() <= MAX_RUNS, "{sizes:?}");
             for pair in sizes.windows(2) {
                 assert!(pair[0] >= RATIO * pair[1], "commit {commit}: {sizes:?}");
             }
