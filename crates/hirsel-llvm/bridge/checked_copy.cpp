@@ -879,13 +879,22 @@ static bool windowWord(Instruction &I, Value *Context, const DataLayout &DL) {
   int64_t Offset = 0;
   return GetPointerBaseWithConstantOffset(P, Offset, DL) == Context && Offset == 16;
 }
-// A callee's price for the expansion budgets: its instructions, less the
-// lifetime markers, which generate no code (LLVM's inline cost skips them too).
+// A callee's price for the expansion budgets: its instructions, less those
+// that generate no code. LLVM's inline cost skips lifetime markers too. The
+// task context is already in its register: reading it and viewing the bits as
+// a pointer cost what the context argument they replaced did, nothing.
 static unsigned expansionCost(const Function &F) {
+  auto Register = hirsel_llvm::context_register::contextRegister(F);
+  auto Context = [&](const Value *V) {
+    return hirsel_llvm::context_register::readsContext(dyn_cast<Instruction>(V), Register);
+  };
   unsigned Cost = 0;
   for (const BasicBlock &BB : F)
-    for (const Instruction &I : BB)
-      if (!isa<LifetimeIntrinsic>(I)) ++Cost;
+    for (const Instruction &I : BB) {
+      if (isa<LifetimeIntrinsic>(I) || Context(&I)) continue;
+      if (isa<IntToPtrInst>(I) && Context(I.getOperand(0))) continue;
+      ++Cost;
+    }
   return Cost;
 }
 
