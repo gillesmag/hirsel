@@ -48,6 +48,8 @@ fn trust(root: &str, keys: &str) -> Result<Trust> {
 
 const USAGE: &str = concat!(
     "usage: hirsel-release authorize ROOT_DER PAYLOAD",
+    " | compare-tags LEFT RIGHT",
+    " | inspect-keys ROOT_PUB KEYS",
     " | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD",
     " | inspect-record ROOT_PUB KEYS TAG RECORD",
     " | verify-record ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD",
@@ -72,6 +74,12 @@ fn load_record(
 fn run(args: &[String]) -> Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let output = match args.as_slice() {
+        ["compare-tags", left, right] => {
+            let left = Tag::try_from(left.to_string())?;
+            let right = Tag::try_from(right.to_string())?;
+            serde_json::to_vec(&(left.cmp_catalog(&right) as i8))?
+        }
+        ["inspect-keys", root, keys] => serde_json::to_vec(&trust(root, keys)?.sequence)?,
         ["authorize", key, payload] => {
             statements::authorize(&private(key)?, &read(payload, ENVELOPE_LIMIT)?)?
         }

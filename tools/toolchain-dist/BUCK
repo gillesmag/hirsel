@@ -6,6 +6,8 @@
 [export_file(name = "hirsel-bolt", src = "hirsel.bolt", mode = "reference", visibility = ["PUBLIC"])
  for _ in [0] if read_root_config("hirsel", "dist_bolt", "off") == "use"]
 
+export_file(name = "catalog", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "test_catalog.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "notices.py", mode = "reference", visibility = ["PUBLIC"])
 
 export_file(name = "toolchain_programs.py", mode = "reference", visibility = ["PUBLIC"])

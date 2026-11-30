@@ -248,6 +248,13 @@ def python_gates(out, call, Raw, reads, root):
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+    out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
+                            script="//tools/toolchain-dist:test_catalog.py",
+                            data=["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:product.py",
+                                  "//tools/toolchain-dist:hcfg.py",
+                                  "crates/hirsel-distribution/src/statements/fixtures/corpus.json"],
+                            files_env={"HIRSEL_RELEASE_TOOL": "//:hirsel-distribution-bin-hirsel-release"},
+                            needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-board-history", script="tools/tests/test_board_history.py",
                             args=["BoardHistoryTest"],
                             data=["tools/perf_board/build_diagnostics.py", "core/tools/law_report.py",

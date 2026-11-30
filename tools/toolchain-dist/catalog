@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+"""Publish verified release statements to the Hirsel R2 catalog from the signing host."""
+
+import argparse
+import base64
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
+
+from product import load as load_product
+
+
+TRUST = Path(__file__).resolve().parent / "release-trust"
+LIVE = "https://hirsel.ai/"
+DOWNLOAD = "https://dl.hirsel.ai/"
+GITHUB = "https://github.com/hirsel-lang/hirsel/releases/download/"
+V2 = "releases/v2/"
+KEYS = V2 + "keys.json"
+CHANNELS = V2 + "channels.json"
+FLOATING = ("stable", "latest", "pre")
+RANK = {name: rank for rank, name in enumerate(("canary", "nightly", "pre", "stable"))}
+MUTABLE = "public, max-age=60, s-maxage=60"
+IMMUTABLE = "public, max-age=31536000, immutable"
+LIMIT = 128 << 10
+DAY = 86400
+SERIES = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+ROLLING_TAG = rf"v{SERIES}\.(?:0|[1-9][0-9]*)-(canary|nightly)\.\d{{14}}\.g[0-9a-f]{{7}}"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def encode(value):
+    return (json.dumps(value, separators=(",", ":")) + "\n").encode()
+
+
+def decode(data):
+    def unique(fields):
+        result = dict(fields)
+        require(len(result) == len(fields), "duplicate field in served document")
+        return result
+
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def bounded(stream, limit):
+    body = stream.read(limit + 1)
+    require(len(body) <= limit, f"object exceeds {limit} bytes")
+    return body
+
+
+class HttpsRedirect(HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        require(newurl.startswith("https://"), "refusing a redirect away from HTTPS")
+        followed = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if followed is not None:
+            followed.method = req.get_method()
+        return followed
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def public(url, *, method="GET"):
+    return build_opener(HttpsRedirect).open(Request(url, method=method, headers={
+        "User-Agent": "Hirsel-Catalog/1", "Cache-Control": "no-cache", "Accept-Encoding": "identity",
+    }), timeout=60)
+
+
+@dataclass(frozen=True)
+class Object:
+    body: bytes
+    etag: str
+
+
+class R2:
+    """Read the uncached origin of the served objects and mutate it using R2's atomic conditions."""
+
+    def __init__(self, account, bucket):
+        from botocore.auth import S3SigV4Auth
+        from botocore.awsrequest import AWSRequest
+        from botocore.credentials import Credentials
+
+        require(re.fullmatch(r"[a-f0-9]{32}", account), "expected a Cloudflare account ID")
+        require(re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}", bucket), "invalid R2 bucket name")
+        credentials = Credentials(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"],
+                                  os.environ.get("AWS_SESSION_TOKEN"))
+        self.signer = S3SigV4Auth(credentials, "s3", "auto")
+        self.request_type = AWSRequest
+        self.base = f"https://{account}.r2.cloudflarestorage.com/{bucket}"
+        self.opener = build_opener(NoRedirect)
+
+    def request(self, method, key, *, headers=None, data=None, query=None):
+        url = self.base + "/" + quote(key)
+        if query:
+            url += "?" + urlencode(query)
+        request = self.request_type(method=method, url=url, data=data, headers=headers or {})
+        self.signer.add_auth(request)
+        return self.opener.open(Request(url, data=data, method=method, headers=dict(request.headers)), timeout=120)
+
+    def get(self, key, limit=LIMIT):
+        try:
+            with self.request("GET", key) as response:
+                etag = response.headers.get("ETag", "")
+                require(re.fullmatch(r'"[0-9a-f]+(?:-[0-9]+)?"', etag), f"invalid origin ETag for {key}")
+                return Object(bounded(response, limit), etag)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            with closing(error):
+                code = ElementTree.fromstring(bounded(error, LIMIT)).findtext("Code")
+            require(code == "NoSuchKey", f"cannot read {key}: {code}")
+            return None
+
+    def put(self, key, data, *, previous=None, size=None, content_type="application/json", cache=MUTABLE):
+        condition = {"If-Match": previous} if previous is not None else {"If-None-Match": "*"}
+        try:
+            with self.request("PUT", key, data=data, headers={
+                **condition, "Content-Length": str(len(data) if size is None else size),
+                "Content-Type": content_type, "Cache-Control": cache,
+            }):
+                pass
+        except HTTPError as error:
+            if error.code in (409, 412):
+                raise ValueError(f"{key} changed during publication; read it again and retry") from None
+            raise
+
+    def delete(self, key, etag):
+        with self.request("DELETE", key, headers={"If-Match": etag}):
+            pass
+
+    def list(self, prefix):
+        query = {"list-type": 2, "prefix": prefix}
+        ns = {"s": "http://s3.amazonaws.com/doc/2006-03-01/"}
+        while True:
+            with self.request("GET", "", query=query) as response:
+                result = ElementTree.parse(response).getroot()
+            for row in result.findall("s:Contents", ns):
+                yield row.findtext("s:Key", namespaces=ns), row.findtext("s:ETag", namespaces=ns)
+            if result.findtext("s:IsTruncated", namespaces=ns) != "true":
+                return
+            query["continuation-token"] = result.findtext("s:NextContinuationToken", namespaces=ns)
+
+
+@dataclass(frozen=True)
+class Record:
+    body: bytes
+    fields: dict
+    digest: str
+
+    @property
+    def tag(self):
+        return self.fields["tag"]
+
+    @property
+    def kind(self):
+        return self.fields["class"]
+
+    def paths(self):
+        return (V2 + f"records/{self.digest}.json", V2 + f"tags/{self.tag}.json")
+
+
+def pointer_path(selector):
+    if selector == "tagged" or selector in FLOATING:
+        return CHANNELS
+    if selector in ("canary", "nightly"):
+        return V2 + f"rolling/{selector}.json"
+    if re.fullmatch(r"commit:[0-9a-f]{40}", selector):
+        return V2 + f"commits/{selector[7:]}.json"
+    require(re.fullmatch(SERIES, selector), f"invalid selector: {selector}")
+    return V2 + f"series/{selector}.json"
+
+
+class Catalog:
+    def __init__(self, store, tool, scratch, now):
+        self.store, self.tool, self.scratch, self.now = store, tool, scratch, now
+        self.root = TRUST / "root.pub"
+        self.keys = scratch / "keys.json"
+
+    def file(self, name, body):
+        path = self.scratch / name
+        path.write_bytes(body)
+        return path
+
+    def run(self, command, *args):
+        return subprocess.check_output([self.tool, command, *args])
+
+    def load_keys(self):
+        keys = self.store.get(KEYS)
+        require(keys is not None, "no authorization is served; publish the root-signed keys first")
+        self.file("keys.json", keys.body)
+
+    def publish_keys(self, path):
+        with path.open("rb") as stream:
+            body = bounded(stream, LIMIT)
+        candidate = self.file("candidate-keys.json", body)
+        before = self.store.get(KEYS)
+        sequence = json.loads(self.run("inspect-keys", self.root, candidate))
+        if before:
+            current = json.loads(self.run("inspect-keys", self.root, self.file("keys.json", before.body)))
+            if before.body == body:
+                return
+            require(sequence > current, "key authorization must advance the served sequence")
+        self.store.put(KEYS, body, previous=before.etag if before else None)
+
+    def record(self, tag, body):
+        answer = json.loads(self.run("inspect-record", self.root, self.keys, tag, self.file("record", body)))
+        return Record(body, answer["record"], answer["record_sha256"])
+
+    def tag_record(self, tag):
+        self.run("compare-tags", tag, tag)  # Validate before constructing an object path.
+        obj = self.store.get(V2 + f"tags/{tag}.json")
+        require(obj is not None, f"no staged record for {tag}")
+        return self.record(tag, obj.body)
+
+    def current(self, selector, wire):
+        if wire is None:
+            return None
+        # Verify at the signed issue instant so an expired pointer remains a sequence checkpoint.
+        # This untrusted field is used only to choose the verifier's clock, not as a verified value.
+        hint = json.loads(base64.b64decode(wire["payload"], validate=True))["valid_from"]
+        require(type(hint) is int and 0 < hint <= self.now, f"invalid issue time for {selector}")
+        pointer = self.file("pointer", encode(wire))
+        args = (self.root, self.keys, selector, str(hint), "0", pointer)
+        checked = json.loads(self.run("inspect-pointer", *args))
+        target = self.store.get(V2 + f"records/{checked['record_sha256']}.json")
+        require(target is not None, f"missing record for {selector}")
+        record = self.record(checked["tag"], target.body)
+        self.run("verify-pointer", *args, self.scratch / "record")
+        return checked, record
+
+    def snapshot(self, key):
+        obj = self.store.get(key, 3 * LIMIT + 128 if key == CHANNELS else LIMIT)
+        if key == CHANNELS:
+            members = decode(obj.body) if obj else dict.fromkeys(FLOATING)
+            require(isinstance(members, dict) and set(members) == set(FLOATING), "invalid tagged channel snapshot")
+        else:
+            members = decode(obj.body) if obj else None
+            require(obj is None or isinstance(members, dict), "invalid pointer envelope")
+        return obj, members
+
+    def sign(self, selector, record, previous, expiry, key):
+        old = previous[0]["sequence"] if previous else 0
+        # A deleted commit pointer may be recreated. Its previous sequence was below its
+        # expiry, and withdrawal never deletes it before that instant.
+        sequence = max(self.now, old + 1)
+        require(sequence < expiry, f"non-increasing validity interval for {selector}")
+        payload = dict(schema=2, sequence=sequence, valid_from=self.now, expires=expiry,
+                       selector=selector, tag=record.tag, record_sha256=record.digest)
+        return json.loads(self.run("sign-pointer", self.root, self.keys, key, selector, str(self.now), str(old),
+                                   self.file("payload", encode(payload)), self.file("record", record.body)))
+
+    def immutable(self, path, data, cache):
+        existing = self.store.get(path)
+        if existing:
+            require(existing.body == data, f"refusing to replace {path}")
+        else:
+            self.store.put(path, data, cache=cache)
+
+    def write_record(self, record):
+        digest, tag = record.paths()
+        existing = self.store.get(tag)
+        require(existing is None or existing.body == record.body, f"refusing to replace {tag}")
+        self.immutable(digest, record.body, IMMUTABLE)
+        self.immutable(tag, record.body, MUTABLE)
+
+    def check_exact(self, record):
+        for path in record.paths():
+            with public(LIVE + quote(path)) as response:
+                require(bounded(response, LIMIT) == record.body, f"served {path} differs from staged record")
+
+    def newer(self, candidate, current):
+        if candidate.kind in ("canary", "nightly"):
+            return candidate.fields["published_at"] > current.fields["published_at"]
+        return json.loads(self.run("compare-tags", candidate.tag, current.tag)) > 0
+
+    def plan(self, selectors, record, expiry, commit_expiry, key):
+        pending = {}
+        for selector in selectors:
+            path = pointer_path(selector)
+            before, body = pending.get(path) or self.snapshot(path)
+            current = self.current(selector, body[selector] if path == CHANNELS else body)
+            deadline = expiry
+            if selector.startswith("commit:"):
+                if current:
+                    rank = RANK[record.kind] - RANK[current[1].kind]
+                    if rank < 0 or rank == 0 and not self.newer(record, current[1]):
+                        continue
+                deadline = commit_expiry
+            elif current and not self.newer(record, current[1]):
+                continue
+            signed = self.sign(selector, record, current, deadline, key)
+            if path == CHANNELS:
+                body[selector] = signed
+            else:
+                body = signed
+            pending[path] = before, body
+        return pending
+
+    def apply(self, pending):
+        for path, (before, body) in pending.items():
+            self.store.put(path, encode(body), previous=before.etag if before else None)
+
+    def promote(self, record, key, lifetime):
+        require(record.kind in ("stable", "pre"), "promote requires a tagged record")
+        self.check_exact(record)
+        check_assets(record, rolling=False)
+        deadline = self.now + lifetime
+        selectors = [record.kind, "latest"]
+        if record.kind == "stable":
+            selectors.insert(0, ".".join(record.tag[1:].split(".")[:2]))
+        pending = self.plan(selectors, record, deadline, deadline, key)
+        require(pending or any(self.selected(selector, record.tag) for selector in selectors),
+                f"out of order promotion for {record.tag}")
+        commit = self.plan([f"commit:{record.fields['commit']}"], record, deadline, deadline, key)
+        self.apply(commit | pending)
+
+    def publish(self, record, key, lifetime, retention):
+        require(record.kind in ("canary", "nightly"), "publish requires a rolling record")
+        check_assets(record, rolling=True)
+        cutoff = record.fields["published_at"] + retention
+        deadline = self.now + lifetime
+        pending = self.plan([f"commit:{record.fields['commit']}", record.kind], record, deadline,
+                            min(deadline, cutoff), key)
+        require(pointer_path(record.kind) in pending or self.selected(record.kind, record.tag),
+                f"older than the selected {record.kind} record")
+        self.write_record(record)
+        self.check_exact(record)
+        self.apply(pending)
+
+    def selected(self, selector, tag):
+        path = pointer_path(selector)
+        _, body = self.snapshot(path)
+        current = self.current(selector, body[selector] if path == CHANNELS else body)
+        return current is not None and current[1].tag == tag
+
+    def renew(self, selector, key, lifetime, retention, renew_after):
+        if selector == "tagged":
+            series_prefix = V2 + "series/"
+            commit_prefix = V2 + "commits/"
+            paths = [(CHANNELS, FLOATING)]
+            paths.extend((path, (path[len(series_prefix):-5],)) for path, _ in self.store.list(series_prefix))
+            paths.extend((path, ("commit:" + path[len(commit_prefix):-5],))
+                         for path, _ in self.store.list(commit_prefix))
+        else:
+            paths = [(pointer_path(selector), (selector,))]
+        pending = {}
+        for path, names in paths:
+            before, body = self.snapshot(path)
+            require(before is not None, f"nothing selects {selector}")
+            for name in names:
+                current = self.current(name, body[name] if path == CHANNELS else body)
+                if current is None:
+                    continue
+                pointer, record = current
+                if self.now - pointer["valid_from"] < renew_after and self.now < pointer["expires"]:
+                    continue
+                deadline = self.now + lifetime
+                if name.startswith("commit:") and record.kind in ("canary", "nightly"):
+                    if selector == "tagged":
+                        continue
+                    deadline = min(deadline, record.fields["published_at"] + retention)
+                    if deadline <= self.now:
+                        continue
+                signed = self.sign(name, record, current, deadline, key)
+                if path == CHANNELS:
+                    body[name] = signed
+                else:
+                    body = signed
+                pending[path] = before, body
+        self.apply(pending)
+
+    def withdraw(self, tag, retention):
+        match = re.fullmatch(ROLLING_TAG, tag, re.ASCII)
+        require(match, "withdraw requires a canonical rolling tag")
+        require(not self.selected(match[1], tag), "cannot withdraw a selected release")
+        tag_path = V2 + f"tags/{tag}.json"
+        before = self.store.get(tag_path)
+        if before:
+            record = self.record(tag, before.body)
+            require(self.now >= record.fields["published_at"] + retention, "release still within retention")
+            selector = f"commit:{record.fields['commit']}"
+            commit_path = pointer_path(selector)
+            checkpoint, body = self.snapshot(commit_path)
+            current = self.current(selector, body)
+            if current and current[1].digest == record.digest:
+                require(self.now >= current[0]["expires"], "commit pointer is still valid")
+                self.store.delete(commit_path, checkpoint.etag)
+            digest_path, _ = record.paths()
+            digest = self.store.get(digest_path)
+            if digest:
+                self.store.delete(digest_path, digest.etag)
+            self.store.delete(tag_path, before.etag)
+        else:
+            # Also covers a retry interrupted between removal of the tag and its assets.
+            stamp = tag.split(".")[-2]
+            issued = int(datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp())
+            require(self.now >= issued + retention, "release still within retention")
+        for path, etag in list(self.store.list(f"assets/{tag}/")):
+            self.store.delete(path, etag)
+
+
+def checksum_rows(body):
+    require(body.endswith(b"\n"), "truncated SHA256SUMS")
+    rows = {}
+    for line in body.decode("ascii").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64}) [ *]([A-Za-z0-9][A-Za-z0-9._+-]*)", line)
+        require(match and match[2] not in rows, "invalid or duplicate SHA256SUMS row")
+        rows[match[2]] = match[1]
+    return rows
+
+
+def hash_stream(stream, size=None):
+    digest = hashlib.sha256()
+    length = 0
+    while chunk := stream.read(1 << 20):
+        length += len(chunk)
+        require(size is None or length <= size, "asset exceeds its expected size")
+        digest.update(chunk)
+    require(size is None or length == size, "asset is shorter than its expected size")
+    return digest.hexdigest()
+
+
+def check_assets(record, *, rolling):
+    base = (DOWNLOAD + "assets/" if rolling else GITHUB) + quote(record.tag, safe="") + "/"
+    if record.kind != "canary":
+        require(load_product()["hosts"].keys() <= {row["host"] for row in record.fields["hosts"]},
+                "missing a qualified host")
+    with public(base + "SHA256SUMS") as response:
+        sums = bounded(response, 1 << 20)
+    require(hashlib.sha256(sums).hexdigest() == record.fields["sums_sha256"], "wrong SHA256SUMS digest")
+    rows = checksum_rows(sums)
+    assets = {asset["name"]: asset for host in record.fields["hosts"] for asset in (host, *host["assets"])}
+    if rolling:
+        require(rows.keys() == assets.keys(), "rolling inventory differs from the signed host assets")
+    for name, asset in assets.items():
+        require(rows.get(name) == asset["sha256"], f"{name} disagrees with SHA256SUMS")
+        with public(base + quote(name, safe=""), method="GET" if rolling else "HEAD") as response:
+            if rolling:
+                require(hash_stream(response, asset.get("size")) == asset["sha256"], f"wrong digest for {name}")
+            elif "size" in asset:
+                require(response.headers.get("Content-Length") == str(asset["size"]), f"wrong length for {name}")
+
+
+def upload(store, tag, directory):
+    require(re.fullmatch(ROLLING_TAG, tag, re.ASCII), "upload requires a canonical rolling tag")
+    with (directory / "SHA256SUMS").open("rb") as stream:
+        sums = bounded(stream, 1 << 20)
+    rows = checksum_rows(sums)
+    triple = r"[a-z0-9_]+(?:-[a-z0-9_]+){2,}"
+    archive = rf"hirsel-{re.escape(tag)}-({triple})\.tar\.gz"
+    hosts = {match[1] for name in rows if (match := re.fullmatch(archive, name))}
+    allowed = {name for host in hosts for name in (f"hirsel-{tag}-{host}.tar.gz", f"hirsel-install-{host}",
+                                                   f"hirsel-launcher-{host}")}
+    require(hosts and rows.keys() <= allowed, "rolling inventory contains a non-release asset")
+    checks = rows | {"SHA256SUMS": hashlib.sha256(sums).hexdigest()}
+    for name, digest in checks.items():
+        path = directory / name
+        size = path.stat().st_size
+        require(size > 0 and not path.is_symlink(), f"invalid asset {name}")
+        with path.open("rb") as stream:
+            require(hash_stream(stream, size) == digest, f"wrong local digest for {name}")
+            stream.seek(0)
+            dest = f"assets/{tag}/{name}"
+            if not any(key == dest for key, _ in store.list(dest)):
+                store.put(dest, stream, size=size, content_type="application/octet-stream", cache=MUTABLE)
+        with public(DOWNLOAD + quote(dest)) as response:
+            require(hash_stream(response, size) == digest, f"wrong served digest for {name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account", default=os.getenv("CLOUDFLARE_ACCOUNT_ID", ""))
+    parser.add_argument("--bucket", default="hirsel-toolchain-dist")
+    parser.add_argument("--tool", type=Path, default=os.getenv("HIRSEL_RELEASE_TOOL"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("publish-keys").add_argument("envelope", type=Path)
+    assets = commands.add_parser("upload")
+    assets.add_argument("tag")
+    assets.add_argument("directory", type=Path)
+    for name in ("stage", "publish", "promote", "renew", "withdraw"):
+        command = commands.add_parser(name)
+        command.add_argument("selector" if name == "renew" else "tag")
+        if name in ("stage", "publish"):
+            command.add_argument("envelope", type=Path)
+        if name in ("publish", "promote", "renew"):
+            command.add_argument("--key", type=Path, required=True)
+            command.add_argument("--lifetime", type=int, help="pointer lifetime in seconds")
+        if name in ("publish", "renew", "withdraw"):
+            command.add_argument("--retention", type=int, help="rolling retention in seconds")
+        if name == "renew":
+            command.add_argument("--after", type=int, default=DAY, help="renewal age threshold in seconds")
+    args = parser.parse_args()
+    if args.command != "upload" and not args.tool:
+        parser.error("pass --tool or set HIRSEL_RELEASE_TOOL")
+    store = R2(args.account, args.bucket)
+    state = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "hirsel-catalog"
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Withdrawal spans keys; serialize it with publication on the single signing host.
+    with (state / f"{args.account}-{args.bucket}.lock").open("a") as lock, TemporaryDirectory() as scratch:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.command == "upload":
+            upload(store, args.tag, args.directory)
+            return
+        catalog = Catalog(store, args.tool.resolve(), Path(scratch), int(time.time()))
+        if args.command == "publish-keys":
+            catalog.publish_keys(args.envelope)
+            return
+        catalog.load_keys()
+        rolling = getattr(args, "tag", getattr(args, "selector", ""))
+        kind = re.fullmatch(ROLLING_TAG, rolling, re.ASCII)
+        rolling = kind[1] if kind else rolling
+        retention = getattr(args, "retention", None)
+        lifetime = getattr(args, "lifetime", None)
+        if args.command == "renew" and rolling.startswith("commit:"):
+            require(retention is not None and lifetime is not None, "set --retention and --lifetime for commit renewal")
+        retention = (90 if rolling == "nightly" else 14) * DAY if retention is None else retention
+        lifetime = (7 if rolling in ("canary", "nightly") else 30) * DAY if lifetime is None else lifetime
+        require(retention > 0 and lifetime > 0 and getattr(args, "after", 0) >= 0, "invalid publication settings")
+        if args.command == "withdraw":
+            catalog.withdraw(args.tag, retention)
+        elif args.command == "renew":
+            catalog.renew(args.selector, args.key, lifetime, retention, args.after)
+        elif args.command == "promote":
+            catalog.promote(catalog.tag_record(args.tag), args.key, lifetime)
+        else:
+            with args.envelope.open("rb") as stream:
+                record = catalog.record(args.tag, bounded(stream, LIMIT))
+            if args.command == "stage":
+                require(record.kind in ("stable", "pre"), "stage requires a tagged record")
+                check_assets(record, rolling=False)
+                catalog.write_record(record)
+            else:
+                catalog.publish(record, args.key, lifetime, retention)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except HTTPError as error:
+        raise SystemExit(f"catalog: HTTP {error.code}; no credentials or response body shown") from None
+    except (KeyError, ImportError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        if isinstance(error, subprocess.CalledProcessError):
+            raise SystemExit(f"catalog: release verifier refused {error.cmd[1]}") from None
+        raise SystemExit(f"catalog: {error}") from None
