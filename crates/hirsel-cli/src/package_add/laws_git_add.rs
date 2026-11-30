@@ -168,7 +168,6 @@ to take it, run: hirsel update wrap",
     assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
     assert_eq!(stored(&law, "packages"), roots(&[PACKAGE_X, PACKAGE_W]));
 
-    let updated = format!("hirsel: updated fixture.test/wrap@1 {PACKAGE_W} -> {PACKAGE_W2} in ");
     let mut command = invocation_command(&law, "app", "update", &["wrap"]);
     server.route(&mut command);
     let stdout = PackageLaw::pass(result(command.output().unwrap()));
@@ -207,7 +206,11 @@ to take it, run: hirsel update wrap",
     point(&server, "alpha.test/r1", "refs/tags/v2", C2);
     let stdout =
         PackageLaw::pass(server.add(&law, "named", &["git+https://alpha.test/r1?dir=wrap#v2"]));
-    assert!(stdout.starts_with(&updated), "{stdout}");
+    let named_update = format!(
+        "local/app@1 dependency changes (0 outside packages added)\n\
+         hirsel: updated fixture.test/wrap@1 {PACKAGE_W} -> {PACKAGE_W2} in hirsel.hcfg\n"
+    );
+    assert!(stdout.starts_with(&named_update), "{stdout}");
     let binding = wrap_binding(
         "https://alpha.test/r1",
         C2,
