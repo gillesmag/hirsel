@@ -204,7 +204,8 @@ pub(super) fn run_worker() -> i32 {
             Err(_) => 5,
         },
         Err(Failure::Unsupported(message)) => {
-            eprintln!("{message}");
+            // Status 2 makes stderr the typed refusal reason.
+            eprint!("{message}");
             2
         }
         Err(Failure::Service(message)) => {
