@@ -432,7 +432,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
             revision: Some(&revision),
         };
         assert_eq!(schema_descriptor.schema_fingerprint(), Some(recipe.schema));
-        serving::exercise_factory(pool, loader, &image);
+        serving::exercise_factory(pool, loader, &image, &release);
         {
             let evaluated = release.evaluator_place().unwrap();
             let installed = place_installer()

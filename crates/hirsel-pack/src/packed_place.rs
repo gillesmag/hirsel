@@ -503,21 +503,20 @@ impl PackedPlace {
         }
     }
 
-    /// Admit the installed factory to a running pool. The retirement callback
-    /// receives its status after its last Unit and its registration have retired.
+    /// Admit the installed factory to a running pool with its Execution's
+    /// grants. The retirement callback receives its status after its last Unit
+    /// and its registration have retired, and the grants are released then.
     ///
     /// # Safety
-    /// `configure` must return the checked factory's grant layout. All pointers
-    /// in that configuration must remain valid across workers with the supplied
-    /// backing until retirement. The backing owns cleanup on admission refusal.
-    /// This root and its Units must have exclusive access to the checkout's
-    /// Execution from admission through retirement, except for its stop handle.
-    pub unsafe fn serve<T: Send + 'static>(
+    /// `grants` must have been opened from the launch plan of the release this
+    /// image was installed from. This root and its Units must have exclusive
+    /// access to the checkout's Execution from admission through retirement,
+    /// except for its stop handle.
+    pub unsafe fn serve(
         mut self,
         worker: &mut Worker,
         pool: &hirsel_rt_kernel::units::HostPool,
-        backing: T,
-        configure: impl FnOnce(&mut T) -> hirsel_rt_kernel::process::Config,
+        grants: hirsel_core_rt::entry::ExecutionGrants,
         ended: impl FnOnce(Result<u8, PackedError>) + Send + 'static,
     ) -> Result<(), PackedError> {
         let entry = self
@@ -529,8 +528,12 @@ impl PackedPlace {
         let checkout = self.checkout.clone();
         worker
             .with_checkout(&checkout, move || {
-                let mut backing = Box::new(backing);
-                let config = configure(&mut backing);
+                let config = grants.config();
+                if let Some(startup) = grants.serving_startup() {
+                    execution
+                        .install_serving_startup(startup)
+                        .map_err(|err| PackedError::Admission(err.kind()))?;
+                }
                 if let Some(transfer) = self.routes.image.handoff {
                     let Instance::Guest {
                         activation,
@@ -562,7 +565,7 @@ impl PackedPlace {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
                             });
                             drop(self);
-                            drop(backing);
+                            drop(grants);
                             ended(status);
                         },
                     )

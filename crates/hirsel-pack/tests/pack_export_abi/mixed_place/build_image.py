@@ -64,7 +64,8 @@ def build(backend, kind, output, base, packages):
         elif kind == "place":
             with (output / "place.json").open("wb") as audit:
                 subprocess.run([driver, "build", *options, "--locked", "--json", "--entry",
-                                "local/mixed@1/main/main", "--code-store", output / "release",
+                                "local/mixed@1/main/main", "--grant", "Clock", "--grant", "Random",
+                                "--code-store", output / "release",
                                 "-o", output / "place.mod"], check=True, cwd=work, env=env,
                                stdout=audit)
             with (output / "program.json").open("wb") as audit:
