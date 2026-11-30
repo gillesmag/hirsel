@@ -1,0 +1,13 @@
+// expect: accept
+type Input[T, Tag: plain] {
+    value: T,
+    tag: Tag,
+}
+
+fn read[Tag: plain](x: Input[List[u64], Tag]) -> u64 {
+    list.len(x.value)
+}
+
+fn check(xs: List[u64]) -> u64 {
+    read((Input(value: clone(xs), tag: true)))
+}

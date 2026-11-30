@@ -37,13 +37,17 @@ fn slot_push_kind(path: &DefPath) -> Option<slots::SlotPush> {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// These shapes give an inner closure its own callable expectation even
-    /// when the enclosing argument still contains a hole elsewhere.
-    pub(super) fn structured_argument_type(&self, ty: TyId) -> bool {
-        matches!(
-            self.t.kind(ty),
-            TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Array(..)
-        )
+    /// A partial type can guide a structured value or a parenthesized call.
+    pub(super) fn structured_argument(&self, n: NodeId, ty: TyId) -> bool {
+        let mut inner = n;
+        while self.kind(inner) == NodeKind::Group {
+            inner = self.kids(inner)[0];
+        }
+        (inner != n && self.kind(inner) == NodeKind::Call)
+            || matches!(
+                self.t.kind(ty),
+                TyKind::Fn(..) | TyKind::Tuple(_) | TyKind::Array(..)
+            )
     }
 
     /// LANG-11 step 3 extends the existing literal-operand deferral only to
@@ -559,26 +563,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         want.and_then(|w| self.payload_argument(g.result, pt, w))
                     {
                         self.expr_hinted(e, Some(hint))
-                    } else if self.structured_argument_type(pt)
+                    } else if self.structured_argument(e, pt)
                         || matches!(self.kind(e), NodeKind::Closure | NodeKind::ScopedClosure)
                         || self.kind(e) == NodeKind::Path
                             && matches!(self.p.target(self.at, e), Some(Target::Definition(id))
                                 if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(_))))
                     {
-                        let w = Want {
-                            ty: self.partial_rooted(pt, found, roots),
-                            view: false,
-                            payload: 0,
-                        };
-                        self.expr_hinted(e, Some(w))
+                        let ty = self.partial_rooted(pt, found, roots);
+                        self.expr_hinted(e, expect(ty))
                     } else if self.kind(e) == NodeKind::Call {
                         self.out.counts.nodes += 1;
-                        let w = Want {
-                            ty: self.partial_rooted(pt, found, roots),
-                            view: false,
-                            payload: 0,
-                        };
-                        self.call(e, Some(w))
+                        let ty = self.partial_rooted(pt, found, roots);
+                        self.call(e, expect(ty))
                     } else {
                         self.expr(e, None)
                     };

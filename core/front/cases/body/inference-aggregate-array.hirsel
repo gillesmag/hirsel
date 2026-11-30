@@ -1,0 +1,13 @@
+// expect: accept
+type Input[T: plain, Tag: plain] {
+    value: Inline[T, 1],
+    tag: Tag,
+}
+
+fn read[Tag: plain](x: Input[u64, Tag]) -> u64 {
+    x.value[0]
+}
+
+fn check(x: u32) -> u64 {
+    read((Input(value: [int.widen(x)], tag: true)))
+}

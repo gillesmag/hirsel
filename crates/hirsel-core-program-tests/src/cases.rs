@@ -15,6 +15,7 @@ use std::{borrow::Cow, collections::HashMap};
 #[path = "../../../core/front/support/cases.rs"]
 mod case_source;
 mod engines;
+mod inference;
 mod numeric_cost;
 mod ordered_cost;
 mod targets;
@@ -1948,14 +1949,6 @@ fn closure_expected_parameters() {
         "closure-expected-parameters",
         "closure-expected-parameters-refused",
     ] {
-        let failures = run_case(&root().join(format!("cases/body/{case}.hirsel")));
-        assert!(failures.is_empty(), "{case}: {failures:?}");
-    }
-}
-
-#[test]
-fn literal_aggregate_call_inference() {
-    for case in ["generic-instances", "call-undetermined"] {
         let failures = run_case(&root().join(format!("cases/body/{case}.hirsel")));
         assert!(failures.is_empty(), "{case}: {failures:?}");
     }

@@ -45,8 +45,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .map(|&i| format!("`{}`", self.p.index.symbols.text(function.generics[i].name)))
             .collect::<Vec<_>>()
             .join(", ");
-        let callee = self.item.tree.node(self.kids(call)[0]).origin.span;
-        let callee = &self.item.text[callee.start as usize..callee.end as usize];
+        let children = self.kids(call);
+        let callee = match self.kind(call) {
+            NodeKind::Try => children[1],
+            _ => children[0],
+        };
+        let callee = crate::decls::path_text(self.item, callee);
         let mut message = format!("cannot infer type parameter {names} of `{callee}`.");
         let mut numeric = self.numeric_result_types(function, found, open);
         let suffix_at = (!numeric.is_empty())

@@ -323,8 +323,10 @@ type parameters and regions are found in one forward visit of that call, in this
 1. The expected result type, where there is one, fixes what it can and leaves the rest as
    **holes**.
 2. Each argument, left to right, is checked against its parameter type with what is fixed
-   so far filled in. An argument that is itself a call takes that partly known type as its
-   expected type, a hole constraining nothing, and its own result may fill holes.
+   so far filled in. A hole constrains nothing. Calls use the known parts of their
+   expected result type. Tuples, record constructions and inline arrays pass the known
+   parts of the expected type to their elements. The argument's type may fill holes in
+   the parameter type.
 3. Last, each argument that is an unsuffixed literal, or a tuple or `[..]` array whose
    every component is such an argument, at any depth, is checked against its now fixed
    parameter type, so `f(1, x)` with `x: u8` types `1` as `u8`, and `apply((1, 2, 5),
