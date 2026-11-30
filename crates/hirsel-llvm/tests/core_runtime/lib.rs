@@ -1,4 +1,8 @@
 //! C executable fixtures inspect the real runtime, with no shadow implementation.
+// The kernel reaches its providers through hooks the runtime crate defines,
+// so the archive must carry the runtime even though no fixture names it.
+use hirsel_core_rt as _;
+
 /// # Safety
 /// Context is live and borrowed for this call.
 #[unsafe(no_mangle)]
