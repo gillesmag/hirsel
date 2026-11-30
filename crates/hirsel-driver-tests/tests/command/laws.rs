@@ -292,16 +292,27 @@ fn refusal_cases_keep_their_corpus_rules() {
     // package's refusal promise break unnoticed. The runner's cases moved from the
     // compiler corpus, whose rules and sites (one line up, without the old header)
     // are the oracle.
+    // The copies sit at `<library root>/programs/<name>`, so the toolchain supplies
+    // them and the runner binds its private PACK-17 operations; a `runner@1` anywhere
+    // else is a plain package (launch.md, "Private prefix").
     let law = PackageLaw::new();
+    let libraries = law.path("work");
+    std::fs::create_dir(&libraries).unwrap();
+    for entry in std::fs::read_dir(&law.libraries).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "programs" {
+            std::os::unix::fs::symlink(entry.path(), libraries.join(entry.file_name())).unwrap();
+        }
+    }
     let programs = law.libraries.join("programs");
     for package in ["store", "runner"] {
         copy_tree(
             &programs.join(package),
-            &law.path(&format!("work/{package}")),
+            &law.path(&format!("work/programs/{package}")),
         );
     }
     law.write(
-        "work/hirsel.hcfg",
+        "work/programs/hirsel.hcfg",
         "pkg_v1.Workspace(members: [\"store\", \"runner\"])\n",
     );
     let cases = [
@@ -312,7 +323,9 @@ fn refusal_cases_keep_their_corpus_rules() {
     let rows = |expect: Option<i32>| {
         let (status, text, stderr) = law.run(&[
             "test",
-            "work/runner",
+            "work/programs/runner",
+            "--libraries",
+            libraries.to_str().unwrap(),
             "--filter",
             "no test has this name",
             "--json",
@@ -344,12 +357,12 @@ fn refusal_cases_keep_their_corpus_rules() {
     let originals: Vec<String> = cases
         .iter()
         .map(|(path, ..)| {
-            std::fs::read_to_string(law.path(&format!("work/runner/{path}"))).unwrap()
+            std::fs::read_to_string(law.path(&format!("work/programs/runner/{path}"))).unwrap()
         })
         .collect();
     let edit = |change: &dyn Fn(&str, &str) -> String| {
         for ((path, rule, at), source) in cases.iter().zip(&originals) {
-            let file = format!("work/runner/{path}");
+            let file = format!("work/programs/runner/{path}");
             let line = format!("// expect: refuse {rule} at {at}");
             assert!(source.contains(&line), "{path}");
             law.write(&file, source.replacen(&line, &change(rule, at), 1));
@@ -373,7 +386,8 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
-            std::fs::copy(entry.path(), target).unwrap();
+            // A fresh file, not the read-only mode of a build input, so the law can edit it.
+            std::fs::write(target, std::fs::read(entry.path()).unwrap()).unwrap();
         }
     }
 }
