@@ -10,13 +10,25 @@ use std::{
     time::Duration,
 };
 
-use super::{CONTROL_POLL, Error, STOP, stopped};
+use super::{CONTROL_POLL, Error, stopped};
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
 struct Reader {
     stream: TcpStream,
     buffered: Vec<u8>,
+    /// A browser's client connection, which may stay idle before its request:
+    /// reads wait until bytes arrive, the client closes, or dev stops. The
+    /// Place's side must answer within `HANDSHAKE`.
+    client: bool,
+}
+
+/// A socket read timeout. Linux and Darwin report it as EAGAIN.
+fn timed_out(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
 }
 
 pub(super) enum Incoming {
@@ -38,43 +50,78 @@ fn is_websocket(head: &[u8]) -> bool {
 }
 
 impl Reader {
-    fn new(stream: TcpStream) -> Result<Self, Error> {
+    fn new(stream: TcpStream, client: bool) -> Result<Self, Error> {
         hirsel_host_tools::socket_option(stream.set_nodelay(true))?;
-        hirsel_host_tools::socket_option(stream.set_read_timeout(Some(HANDSHAKE)))?;
+        let wait = if client { CONTROL_POLL } else { HANDSHAKE };
+        hirsel_host_tools::socket_option(stream.set_read_timeout(Some(wait)))?;
         hirsel_host_tools::socket_option(stream.set_write_timeout(Some(HANDSHAKE)))?;
         Ok(Self {
             stream,
             buffered: Vec::new(),
+            client,
         })
     }
 
-    fn fill(&mut self) -> Result<(), Error> {
+    /// Reads more bytes. False means the peer closed, or dev stopped while a
+    /// client connection waited.
+    fn fill(&mut self) -> Result<bool, Error> {
         let mut data = [0; 8192];
-        let count = self.stream.read(&mut data)?;
-        if count == 0 {
-            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        loop {
+            match self.stream.read(&mut data) {
+                Ok(0) => return Ok(false),
+                Ok(count) => {
+                    self.buffered.extend_from_slice(&data[..count]);
+                    return Ok(true);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if self.client && timed_out(&error) => {
+                    if stopped() {
+                        return Ok(false);
+                    }
+                }
+                Err(error) if timed_out(&error) => {
+                    return Err(format!(
+                        "the Place sent no reply within {} s",
+                        HANDSHAKE.as_secs()
+                    )
+                    .into());
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
-        self.buffered.extend_from_slice(&data[..count]);
-        Ok(())
     }
 
-    fn head(&mut self) -> Result<Vec<u8>, Error> {
+    fn more(&mut self) -> Result<(), Error> {
+        if self.fill()? {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::UnexpectedEof).into())
+        }
+    }
+
+    /// The next head, or None if the stream ended before its first byte.
+    fn head(&mut self) -> Result<Option<Vec<u8>>, Error> {
         loop {
             if let Some(end) = upgrade_head_end(&self.buffered) {
-                return Ok(self.buffered.drain(..end).collect());
+                return Ok(Some(self.buffered.drain(..end).collect()));
             }
             if self.buffered.len() >= UPGRADE_HEAD_LIMIT {
                 return Err(
                     format!("WebSocket request head exceeds {UPGRADE_HEAD_LIMIT} bytes").into(),
                 );
             }
-            self.fill()?;
+            if !self.fill()? {
+                if self.buffered.is_empty() {
+                    return Ok(None);
+                }
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            }
         }
     }
 
     fn need(&mut self, size: usize) -> Result<(), Error> {
         while self.buffered.len() < size {
-            self.fill()?;
+            self.more()?;
         }
         Ok(())
     }
@@ -210,10 +257,11 @@ pub(super) struct Request {
 }
 
 impl Request {
-    pub(super) fn read(stream: TcpStream) -> Result<Self, Error> {
-        let mut reader = Reader::new(stream)?;
-        let head = reader.head()?;
-        Ok(Self { reader, head })
+    /// The client's request, or None if the client closed an idle connection
+    /// or dev stopped before the request arrived.
+    pub(super) fn read(stream: TcpStream) -> Result<Option<Self>, Error> {
+        let mut reader = Reader::new(stream, true)?;
+        Ok(reader.head()?.map(|head| Self { reader, head }))
     }
 
     pub(super) fn manifest_request(&self) -> Option<bool> {
@@ -275,9 +323,11 @@ pub(super) struct Upgrade {
 }
 
 fn upstream_upgrade(backend: SocketAddr, request: &[u8]) -> Result<(Reader, Vec<u8>), Error> {
-    let mut upstream = Reader::new(TcpStream::connect_timeout(&backend, HANDSHAKE)?)?;
+    let mut upstream = Reader::new(TcpStream::connect_timeout(&backend, HANDSHAKE)?, false)?;
     upstream.stream.write_all(request)?;
-    let response = upstream.head()?;
+    let response = upstream
+        .head()?
+        .ok_or("the Place closed the connection before answering the WebSocket upgrade")?;
     Ok((upstream, response))
 }
 
@@ -353,10 +403,7 @@ pub(super) fn relay_plain(client: TcpStream, backend: SocketAddr) -> io::Result<
 
 fn copy_plain(mut input: &TcpStream, mut output: &TcpStream) -> io::Result<()> {
     fn retry(error: &io::Error) -> bool {
-        matches!(
-            error.kind(),
-            io::ErrorKind::Interrupted | io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-        )
+        error.kind() == io::ErrorKind::Interrupted || timed_out(error)
     }
     let result = (|| {
         let mut buf = [0; 8192];
@@ -387,9 +434,8 @@ fn copy_plain(mut input: &TcpStream, mut output: &TcpStream) -> io::Result<()> {
     result
 }
 
-fn relay_http(mut client: Reader, addr: SocketAddr, request: String) -> Result<(), Error> {
+fn relay_http(client: Reader, addr: SocketAddr, request: String) -> Result<(), Error> {
     let mut server = TcpStream::connect_timeout(&addr, HANDSHAKE)?;
-    hirsel_host_tools::socket_option(server.set_read_timeout(Some(HANDSHAKE)))?;
     hirsel_host_tools::socket_option(server.set_write_timeout(Some(HANDSHAKE)))?;
     for line in request.split("\r\n").take_while(|line| !line.is_empty()) {
         if !line
@@ -401,22 +447,74 @@ fn relay_http(mut client: Reader, addr: SocketAddr, request: String) -> Result<(
     }
     server.write_all(b"Connection: close\r\n\r\n")?;
     server.write_all(&client.buffered)?;
-    let upload = server.try_clone()?;
-    let mut download = client.stream.try_clone()?;
+    // A response may take any time to start and may pause between bytes (a
+    // long poll or event stream): the relay waits for it until dev stops.
+    for socket in [&client.stream, &server] {
+        hirsel_host_tools::socket_option(socket.set_read_timeout(Some(CONTROL_POLL)))?;
+        hirsel_host_tools::socket_option(socket.set_write_timeout(Some(CONTROL_POLL)))?;
+    }
     thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = io::copy(&mut client.stream, &mut &upload);
-            let _ = upload.shutdown(Shutdown::Write);
+            let _ = copy_plain(&client.stream, &server);
         });
-        let mut bytes = [0; 8192];
-        while !STOP.load(std::sync::atomic::Ordering::Relaxed) {
-            let count = server.read(&mut bytes)?;
-            if count == 0 {
-                break;
+        let download = copy_plain(&server, &client.stream);
+        let _ = client.stream.shutdown(Shutdown::Both);
+        download
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HANDSHAKE, Request};
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        thread,
+        time::Duration,
+    };
+
+    /// Bug (8035): the proxy read the browser's request and the Place's reply
+    /// under a 5 s socket timeout, so an idle preconnected client, or a reply
+    /// that took longer, ended in "Resource temporarily unavailable (os error
+    /// 11)" and a cut response. Both are waits.
+    #[test]
+    fn an_idle_client_and_a_slow_reply_wait_past_the_handshake_bound() {
+        let late = HANDSHAKE + Duration::from_millis(200);
+        let place = TcpListener::bind("127.0.0.1:0").unwrap();
+        let backend = place.local_addr().unwrap();
+        let place = thread::spawn(move || {
+            let (mut stream, _) = place.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
             }
-            download.write_all(&bytes[..count])?;
-        }
-        let _ = download.shutdown(Shutdown::Both);
-        Ok(())
-    })
+            thread::sleep(late);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+        let front = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = front.local_addr().unwrap();
+        let browser = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            thread::sleep(late);
+            stream
+                .write_all(b"GET /app.js HTTP/1.1\r\nHost: a\r\n\r\n")
+                .unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).unwrap();
+            reply
+        });
+        let (stream, _) = front.accept().unwrap();
+        let request = Request::read(stream).unwrap().expect("the request arrives");
+        assert!(request.forward(backend).unwrap().is_none());
+        place.join().unwrap();
+        assert_eq!(
+            browser.join().unwrap(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        );
+    }
 }

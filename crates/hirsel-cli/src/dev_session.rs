@@ -252,7 +252,9 @@ pub(super) fn serve(
     if plain {
         return Ok(super::transport::relay_plain(stream, backend)?);
     }
-    let incoming = Request::read(stream)?;
+    let Some(incoming) = Request::read(stream)? else {
+        return Ok(());
+    };
     let mut observed = current.lock().unwrap().clone();
     if let Some(head_only) = incoming.manifest_request() {
         return incoming.serve_manifest(
