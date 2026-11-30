@@ -267,6 +267,63 @@ fn l39_selection_rechecks_the_reader() {
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
 }
 
+/// L46. Displacing `num`'s root rechecks `reader`, which binds it, and `top`
+/// above `reader`, by the checker's own meter; `side`, beside them, keeps its
+/// image.
+#[test]
+fn l46_a_displaced_child_rechecks_its_consumers_and_nothing_else() {
+    let law = PackageLaw::new();
+    let num = |patch, answer: u64| {
+        let source = format!("pub fn n() -> u64 {{ {answer}u64 }}\n");
+        floor_fixture("num", [0, 3, patch], "", &source, None)
+    };
+    let (old, new) = (num(1, 31), num(4, 34));
+    let tested = fixture_root(&old);
+    let reader = floor_fixture(
+        "reader",
+        [1, 0, 0],
+        "",
+        "pub fn r() -> u64 { num.n() }\n",
+        Some(("num", [0, 3, 1], &tested)),
+    );
+    let top = floor_fixture(
+        "top",
+        [1, 0, 0],
+        "",
+        "pub fn t() -> u64 { reader.r() }\n",
+        Some(("reader", [1, 0, 0], &fixture_root(&reader))),
+    );
+    let side = floor_fixture("side", [1, 0, 0], "", "pub fn s() -> u64 { 7u64 }\n", None);
+    law.write("app/top.hpkg", package_bundle(&[&top, &reader, &old]));
+    law.write("app/side.hpkg", package_bundle(&[&side]));
+    let rows = format!(
+        "dependencies: [{}, {}],",
+        exact_row("top", 1, &fixture_root(&top)),
+        exact_row("side", 1, &fixture_root(&side))
+    );
+    let configure = |tail: &str| {
+        law.app("app", &format!("{rows}{tail}"));
+        law.write(
+            "app/main.hirsel",
+            "pub fn main() -> Result[(), Exit] { if top.t() + side.s() > 0u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n",
+        );
+    };
+    let body_keys = || {
+        PackageLaw::pass(law.run(&["check", "app", "--metrics", "metrics.json"]));
+        let metrics: serde_json::Value =
+            serde_json::from_slice(&fs::read(law.path("metrics.json")).unwrap()).unwrap();
+        assert_eq!(metrics["image_selection"], "image used: package images");
+        metrics["counters"]["body_keys"].as_u64().unwrap()
+    };
+    configure("");
+    body_keys();
+    law.write("app/selected.hpkg", package_bundle(&[&new]));
+    configure(&select_row("num", 0, &fixture_root(&new)));
+    // One body each in num's new root, reader, top and the app's `main`;
+    // none in side.
+    assert_eq!(body_keys(), 4);
+}
+
 #[test]
 fn l18_changed_archive_names_the_bound_alias() {
     let law = PackageLaw::new();

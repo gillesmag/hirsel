@@ -494,7 +494,7 @@ pub fn main() -> Result[(), Exit] {
 }
 
 /// L41. Make a published package, use it with sufficient ceilings, then narrow
-/// the row while keeping its archive, dependency image, and request records.
+/// the row while keeping its archive, package image, and request records.
 #[test]
 fn package_l41_authority_ceiling() {
     let law = PackageLaw::new();
@@ -657,4 +657,63 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
             );
         }
     }
+}
+
+/// L41 over one package image (PKG §10): two workspaces whose rows give one
+/// published package different ceilings share its image, and each gets its
+/// own verdict.
+#[test]
+fn package_l41_ceilings_share_one_image() {
+    let law = PackageLaw::new();
+    law.library(
+        "lib",
+        "fixture.test/effects",
+        "1.0.0",
+        "pub fn stamp(c: Clock) -> u64 { host.wall_ms(c) }\n",
+        "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],",
+    );
+    let packed = law.fixture("lib", "lib.hpkg");
+    let root = packed.split_whitespace().last().unwrap();
+    let workspace = |dir: &str, ceiling: &str| {
+        law.app(dir, &format!(
+            r#"dependencies: [("effects", Published(package: "fixture.test/effects", major: 1, root: "{root}", locator: Archive("lib.hpkg"), authority: [{ceiling}]))],"#
+        ));
+        law.write(
+            &format!("{dir}/main.hirsel"),
+            "pub fn main() -> Result[(), Exit] { Ok(()) }\npub fn tick(c: Clock) -> u64 { effects.stamp(c) }\n",
+        );
+        law.write(
+            &format!("{dir}/lib.hpkg"),
+            std::fs::read(law.path("lib.hpkg")).unwrap(),
+        );
+    };
+    workspace("wide", "Clock");
+    workspace("narrow", "");
+    let images = || {
+        std::fs::read_dir(law.path("cache/hirsel/images"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let check = |dir: &str| {
+        let reply = law.run(&["check", dir, "--metrics", "metrics.json"]);
+        if reply.0 == Some(0) {
+            let metrics: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
+            assert_eq!(metrics["image_selection"], "image used: package images");
+        }
+        reply
+    };
+    PackageLaw::pass(check("wide"));
+    let shared = images();
+    let (status, stdout, stderr) = check("narrow");
+    assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+    for want in [
+        "narrow/hirsel.hcfg: dependencies.effects: fixture.test/effects@1 reaches Clock",
+        "/effects/stamp -> WallMs",
+    ] {
+        assert!(stderr.contains(want), "missing {want} in {stderr}");
+    }
+    assert_eq!(images(), shared);
+    PackageLaw::pass(check("wide"));
 }
