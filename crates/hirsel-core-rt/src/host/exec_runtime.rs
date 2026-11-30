@@ -227,8 +227,11 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
         EXEC_WAIT => {
             let process = call.native.as_mut().unwrap();
             // SAFETY: the caller pins that Clock and its designation.
-            let due = unsafe { crate::host_input::DeadlineSite::Provider.query(call.until, token) };
-            if due == crate::host_input::Due::Passed {
+            let due = unsafe {
+                hirsel_rt_kernel::provider::deadline::DeadlineSite::Provider
+                    .query(call.until, token)
+            };
+            if due == hirsel_rt_kernel::provider::deadline::Due::Passed {
                 process.withdraw_wait();
                 TIMED_OUT
             } else {

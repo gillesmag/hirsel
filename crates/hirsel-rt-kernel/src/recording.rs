@@ -56,6 +56,16 @@ unsafe extern "Rust" {
         private: &dyn Fn() -> u64,
     ) -> Option<u64>;
 
+    /// Decide a served port's deadline through the running task's tape: the
+    /// taped answer for an outside clock on replay, else `sample`'s.
+    #[link_name = "hirsel_rt_recording_observe_deadline"]
+    pub safe fn observe_deadline(
+        op: u8,
+        until: Option<(crate::provider::Provider, u64, u64)>,
+        phase: hirsel_tape_format::Phase,
+        sample: &mut dyn FnMut() -> crate::provider::deadline::Due,
+    ) -> crate::provider::deadline::Due;
+
     /// Whether `provider` is a tape's: a capability the recording substituted.
     #[link_name = "hirsel_rt_recording_owns"]
     pub safe fn owns(provider: &crate::provider::Provider) -> bool;

@@ -10,7 +10,6 @@ pub(crate) mod served;
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file::{Files, RunGrants, RunPart},
-    host_input::{DeadlineSite, Due},
     net::{Address, AddressOutcome, DENIED, Rules},
     os_net::{error, signal},
     provider::*,
@@ -20,6 +19,7 @@ use hirsel_core_net::{
     udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window},
 };
 use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
+use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
 use native::{KernelCharge, Received};
 use std::{

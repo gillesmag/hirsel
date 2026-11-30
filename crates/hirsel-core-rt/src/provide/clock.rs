@@ -14,7 +14,8 @@ use hirsel_rt_kernel::tasks::channel_clock::{self, ChannelClock};
 /// Remove the timer a completed I/O operation registered under its token.
 /// # Safety
 /// The provider is live and belongs to a Clock capability.
-pub(crate) unsafe fn retire_deadline(provider: &Provider, token: u64) {
+#[unsafe(export_name = "hirsel_rt_provider_retire_deadline")]
+unsafe fn retire_deadline(provider: &Provider, token: u64) {
     if owns(provider) {
         // SAFETY: the provided Clock pins its cell.
         let Cell::Clock(clock) = (unsafe { cell(provider.state) }) else {
@@ -309,14 +310,14 @@ pub(super) unsafe fn await_call(
     // SAFETY: this call pins its adapter and clock.
     let until = unsafe { call_until(lock(port).vocab, request) };
     let due = unsafe {
-        crate::host_input::DeadlineSite::Served {
+        hirsel_rt_kernel::provider::deadline::DeadlineSite::Served {
             operation: request.operation,
             resume,
         }
         .query(until, token)
     };
     match due {
-        crate::host_input::Due::Passed => {
+        hirsel_rt_kernel::provider::deadline::Due::Passed => {
             unsafe { collect(port, request, token, Some(timed_out(request.operation))) }
                 .map_or_else(pending, done)
         }

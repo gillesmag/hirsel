@@ -5,7 +5,6 @@ mod tls_server;
 use addr::{address, decoded, query_address};
 pub(crate) use tls_server::{ACCEPT_OPERATIONS, HELLO_OPERATIONS};
 
-use crate::host_input::{DeadlineSite, Due};
 use crate::{
     entry::SocketActivation,
     host::{
@@ -18,6 +17,7 @@ use crate::{
     tls::{HandshakeState, TlsRequest},
     units::{HostCall, off_slot},
 };
+use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
 use std::{
     io,

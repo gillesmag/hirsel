@@ -1,7 +1,6 @@
 //! NET-11 delivery. The host seam names who owns libc's resolver: the
 //! launcher on Linux and macOS, this process on iOS.
 use crate::{
-    host_input::{DeadlineSite, Due},
     os_net::{Operations, signal},
     provider::*,
     resolve::{ResolveRequest, append, spare},
@@ -11,6 +10,7 @@ use hirsel_core_net::{
     Name,
     resolver::{Answer, Failure},
 };
+use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
 use std::{
     os::fd::OwnedFd,

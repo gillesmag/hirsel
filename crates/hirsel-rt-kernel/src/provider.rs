@@ -162,6 +162,7 @@ unsafe extern "Rust" {
     pub safe fn os_epoch(provider: &Provider) -> Option<u64>;
 }
 
+pub mod deadline;
 pub mod operation;
 /// Whether an operation of this kind is a cancellation point: every `waits`
 /// operation except the clock reads (CONC-7; REPLAY-SPEC section 3, C).

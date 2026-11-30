@@ -469,7 +469,8 @@ unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
             return done(Outcome::default());
         }
         let read = &mut *request.path.cast_mut().cast::<ReadRequest>();
-        let due = crate::host_input::DeadlineSite::Provider.query(read.until, token);
+        let due =
+            hirsel_rt_kernel::provider::deadline::DeadlineSite::Provider.query(read.until, token);
         if issue {
             read.deadline = due.host().unwrap_or(0);
         }
@@ -490,7 +491,7 @@ unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
         let outcome = state
             .deliver(token, read.deadline, &mut request.buffer)
             .or_else(|| {
-                (due == crate::host_input::Due::Passed).then(|| {
+                (due == hirsel_rt_kernel::provider::deadline::Due::Passed).then(|| {
                     state.remove(token);
                     crate::os_net::signal(6)
                 })

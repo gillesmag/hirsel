@@ -3,8 +3,6 @@ mod secret_import;
 pub(crate) use secret_import::{ImportMark, SecretImport};
 mod udp;
 pub(crate) use udp::UdpHandles;
-mod deadline;
-pub(crate) use deadline::{DeadlineSite, Due, retire_deadline};
 mod unit;
 pub(crate) use unit::{UnitArrival, pump_unit, unit_pending};
 mod schedule;

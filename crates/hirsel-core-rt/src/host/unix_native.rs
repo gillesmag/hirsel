@@ -5,7 +5,6 @@ use crate::{
         path::{DIRECTORY_HANDLE, Refuse},
         unix::{self, Endpoint},
     },
-    host_input::{DeadlineSite, Due},
     net::DENIED,
     os::{OsProvider, open_beneath},
     os_net::{adopt_socket, error, retry, signal},
@@ -13,6 +12,7 @@ use crate::{
     unix_net::UnixRequest,
 };
 use hirsel_core_net::Sockets;
+use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
 use std::{
     io,

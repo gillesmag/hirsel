@@ -23,7 +23,6 @@ pub(crate) mod helper;
 pub(crate) mod managed;
 mod observations;
 mod record_delivery;
-pub(crate) use observations::observe_deadline;
 mod recorder;
 mod replayer;
 pub(crate) mod retirement;

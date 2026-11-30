@@ -4,13 +4,13 @@
 //! storage; a tape records the outcome and the designation's position only.
 use crate::{
     entry,
-    host_input::Due,
     os_net::signal,
     provider::*,
     secret::{Made, Origin},
     stdin::{Stream, Until, other},
 };
 use hirsel_core_net::secret_aead::SecretBytes;
+use hirsel_rt_kernel::provider::deadline::Due;
 use hirsel_rt_kernel::{Context, provider::*};
 use std::{ptr, sync::Arc};
 use zeroize::Zeroizing;
@@ -177,7 +177,8 @@ unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
         let request = &mut *request;
         let read = &mut *request.path.cast_mut().cast::<SecretRequest>();
         let stream = &*(request.handle as *const Stream);
-        let due = crate::host_input::DeadlineSite::Provider.query(read.until, token);
+        let due =
+            hirsel_rt_kernel::provider::deadline::DeadlineSite::Provider.query(read.until, token);
         if issue {
             if due == Due::Passed {
                 return done(signal(TIMED_OUT));

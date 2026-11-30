@@ -1,7 +1,8 @@
-use hirsel_rt_kernel::provider::{Buffer, Provider, Request};
+//! Where an operation's deadline stands on its Clock capability.
+use super::{Buffer, Provider, Request};
 use std::ptr;
 
-pub(crate) enum DeadlineSite {
+pub enum DeadlineSite {
     /// The provider's OP or DONE supplies its whole transition on replay.
     Provider,
     /// An uncrossed port recomputes its own transition around this answer.
@@ -12,7 +13,7 @@ impl DeadlineSite {
     /// # Safety
     /// The operation pins its clock, request and token until the wait returns.
     #[inline(always)]
-    pub(crate) unsafe fn query(self, until: Option<(Provider, u64, u64)>, token: u64) -> Due {
+    pub unsafe fn query(self, until: Option<(Provider, u64, u64)>, token: u64) -> Due {
         match self {
             Self::Provider => unsafe { sample(until, token) },
             Self::Served { operation, resume } => {
@@ -23,7 +24,7 @@ impl DeadlineSite {
                     } else {
                         hirsel_tape_format::Phase::Issue
                     };
-                    crate::tape::observe_deadline(operation, until, phase, || unsafe {
+                    crate::recording::observe_deadline(operation, until, phase, &mut || unsafe {
                         sample(until, token)
                     })
                 }
@@ -40,7 +41,7 @@ impl DeadlineSite {
 /// Where a network deadline stands (CONC-7): the deadline lives on its own
 /// Clock's timers.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Due {
+pub enum Due {
     /// No deadline.
     Never,
     /// Reached: the operation times out.
@@ -55,7 +56,7 @@ pub(crate) enum Due {
     Clock,
 }
 impl Due {
-    pub(crate) fn host(self) -> Option<u64> {
+    pub fn host(self) -> Option<u64> {
         match self {
             Due::Host(at) => Some(at),
             _ => None,
@@ -63,11 +64,18 @@ impl Due {
     }
 }
 
+unsafe extern "Rust" {
+    /// Remove the timer a completed operation registered under its token on a
+    /// provided Clock; any other provider keeps none.
+    #[link_name = "hirsel_rt_provider_retire_deadline"]
+    fn retire_provided(provider: &Provider, token: u64);
+}
+
 fn deadline_source(provider: Provider, clock: u64) -> Option<(Provider, u64)> {
     // Deadline scheduling is outside the program's taped clock reads.
     #[cfg(feature = "record")]
-    if hirsel_rt_kernel::recording::owns(&provider) {
-        return hirsel_rt_kernel::recording::source(&provider, clock);
+    if crate::recording::owns(&provider) {
+        return crate::recording::source(&provider, clock);
     }
     Some((provider, clock))
 }
@@ -75,12 +83,12 @@ fn deadline_source(provider: Provider, clock: u64) -> Option<(Provider, u64)> {
 /// Retire a completed operation's timer on a provided clock.
 /// # Safety
 /// The clock provider and handle in `until` are live.
-pub(crate) unsafe fn retire_deadline(until: Option<(Provider, u64, u64)>, token: u64) {
+pub unsafe fn retire_deadline(until: Option<(Provider, u64, u64)>, token: u64) {
     if let Some((provider, clock, _)) = until
         && let Some((provider, _)) = deadline_source(provider, clock)
     {
         // SAFETY: the caller pins the clock through retirement.
-        unsafe { crate::provide::retire_deadline(&provider, token) };
+        unsafe { retire_provided(&provider, token) };
     }
 }
 
@@ -90,10 +98,7 @@ pub(crate) unsafe fn retire_deadline(until: Option<(Provider, u64, u64)>, token:
 /// for this token: ready when reached, Until in the scheduler's domain, or
 /// Park, after which the clock readies the token when the deadline is reached.
 /// Host time never translates another clock's reading.
-unsafe fn sample(
-    until: Option<(hirsel_rt_kernel::provider::Provider, u64, u64)>,
-    token: u64,
-) -> Due {
+unsafe fn sample(until: Option<(Provider, u64, u64)>, token: u64) -> Due {
     unsafe {
         let Some((p, clock, at)) = until else {
             return Due::Never;
@@ -102,14 +107,14 @@ unsafe fn sample(
             return Due::Never;
         };
         let host = |at: u64| {
-            if at <= hirsel_rt_kernel::tasks::clock::monotonic_ns() {
+            if at <= crate::tasks::clock::monotonic_ns() {
                 Due::Passed
             } else {
                 Due::Host(at)
             }
         };
-        if crate::os::owns(&p) {
-            return host(crate::os::epoch(p.state).saturating_add(at));
+        if let Some(epoch) = super::os_epoch(&p) {
+            return host(epoch.saturating_add(at));
         }
         let mut bytes = at.to_ne_bytes();
         let mut r = Request {
@@ -127,8 +132,8 @@ unsafe fn sample(
         };
         let w = (p.wait)(p.state, &mut r, token);
         match w.kind {
-            hirsel_rt_kernel::provider::WAIT_READY => Due::Passed,
-            hirsel_rt_kernel::provider::WAIT_UNTIL => host(w.deadline_ns),
+            super::WAIT_READY => Due::Passed,
+            super::WAIT_UNTIL => host(w.deadline_ns),
             _ => Due::Clock,
         }
     }

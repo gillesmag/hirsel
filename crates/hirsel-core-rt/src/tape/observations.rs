@@ -1,6 +1,6 @@
 use super::*;
-use crate::host_input::Due;
 use format::{Deadline, Observation, Phase, TakePoint};
+use hirsel_rt_kernel::provider::deadline::Due;
 
 #[unsafe(export_name = "hirsel_rt_recording_observe_handles")]
 fn observe_handles(
@@ -39,11 +39,12 @@ fn observe_handles(
 
 /// Use the taped decision only for an outside clock; a local clock's arms
 /// are state of the recomputed provider transition.
-pub(crate) fn observe_deadline(
+#[unsafe(export_name = "hirsel_rt_recording_observe_deadline")]
+fn observe_deadline(
     op: u8,
     until: Option<(Provider, u64, u64)>,
     phase: Phase,
-    sample: impl FnOnce() -> Due,
+    sample: &mut dyn FnMut() -> Due,
 ) -> Due {
     let Some((provider, clock, at)) = until else {
         return Due::Never;
