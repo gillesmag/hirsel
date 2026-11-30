@@ -35,10 +35,12 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
         fail("page: cold child requires a resolver")
     }
     if let Some(bank) = tx.bank {
-        let Some((leaf, slot, _)) = head_directory.lookup(bank, root, list.word_be(key, 0),
+        let Some((leaf, slot, path)) = head_directory.lookup(bank, root, list.word_be(key, 0),
             inner) else {
+            note_fetched(tx, key, 0, None)
             return Ok(None)
         }
+        note_fetched(tx, key, std.page.slot_prior(std.page.image_of(leaf), slot), Some(path))
         match std.page_inline.read_row(leaf, slot) {
             None => return Ok(None),
             Some(ResidentValue(data)) => return Ok(Some(data)),
@@ -53,7 +55,9 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
             },
         }
     }
-    Ok(std.page.lookup(root, inner))
+    let found = std.page.lookup(root, inner)
+    note_fetched(tx, key, format.stored_prior(found), None)
+    Ok(found)
 }
 
 fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[
