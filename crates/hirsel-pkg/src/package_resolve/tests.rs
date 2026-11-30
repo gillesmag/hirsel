@@ -131,7 +131,8 @@ fn compiler_pin_preserves_package_content_and_lock() {
         )).unwrap();
         let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
         let id = workspace.member.clone().unwrap();
-        let mut res = Resolution::resolve(workspace, PackageStore::new(None), false).unwrap();
+        let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+        let mut res = Resolution::resolve(workspace, store, false).unwrap();
         assert_eq!(res.member_root(&id).unwrap(), expected_root);
         Lock::compare(&res, Mode::Update)
             .unwrap()
