@@ -229,3 +229,78 @@ fn derived_codec_refusals_point_at_the_declaration() {
         ]
     );
 }
+
+// Bad static event budgets otherwise reach describe and report only Bounds.
+#[test]
+fn runner_event_limits_report_the_field_value_and_range() {
+    use hirsel_core_ids::PackageId;
+    use hirsel_core_resolve::{ModuleSource, PackageManifest};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("event_limits.hirsel");
+    let mut req = request(source, dir.path());
+    let runner = PackageId::v1("runner");
+    let file = dir.path().join("runner.hirsel");
+    std::fs::write(
+        &file,
+        "pub type EventLimits: shareable + send { count: u32, byte_count: u64 }
+const EVENT_COUNT_MAX: u32 = 64
+const EVENT_BYTES_MAX: u64 = 65536",
+    )
+    .unwrap();
+    req.inputs.packages[0].dependencies.push(runner.clone());
+    req.inputs.packages.insert(
+        0,
+        PackageManifest {
+            namespace: None,
+            package: runner,
+            dependencies: vec![],
+            toolchain: true,
+            sources: vec![ModuleSource {
+                foreign: None,
+                captured: None,
+                file,
+                modules: vec!["runner".into()],
+                signatures: false,
+            }],
+        },
+    );
+    let result = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(req, &mut Meter::new(false))
+        .unwrap();
+    let mut refusals: Vec<_> = result
+        .machine_diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|d| {
+            assert_eq!(d.primary.module, "app@1/main");
+            let span = d.primary.span;
+            (
+                &source[span.start as usize..span.end as usize],
+                d.message.to_string(),
+            )
+        })
+        .collect();
+    refusals.sort_unstable();
+    assert_eq!(
+        refusals,
+        [
+            (
+                "0u32",
+                "EventLimits.count is 0, allowed range is 1..=64".into()
+            ),
+            (
+                "0u64",
+                "EventLimits.byte_count is 0, allowed range is 1..=65536".into(),
+            ),
+            (
+                "65536u64 + 1u64",
+                "EventLimits.byte_count is 65537, allowed range is 1..=65536".into(),
+            ),
+            (
+                "TOO_MANY",
+                "EventLimits.count is 65, allowed range is 1..=64".into(),
+            ),
+        ],
+    );
+}

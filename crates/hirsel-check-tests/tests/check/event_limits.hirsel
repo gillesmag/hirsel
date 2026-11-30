@@ -1,0 +1,20 @@
+const TOO_MANY: u32 = 65
+
+fn count_too_high() -> runner.EventLimits {
+    runner.EventLimits(count: TOO_MANY, byte_count: 1024u64)
+}
+
+fn count_zero() -> runner.EventLimits {
+    runner.EventLimits(count: 0u32, byte_count: 1024u64)
+}
+
+fn byte_count_too_high() -> runner.EventLimits {
+    runner.EventLimits(count: 64u32, byte_count: 65536u64 + 1u64)
+}
+
+const ZERO_BYTES: runner.EventLimits = runner.EventLimits(count: 1u32, byte_count: 0u64)
+
+fn endpoints() -> (runner.EventLimits, runner.EventLimits) {
+    (runner.EventLimits(count: 1u32, byte_count: 1u64),
+        runner.EventLimits(count: 64u32, byte_count: 65536u64))
+}

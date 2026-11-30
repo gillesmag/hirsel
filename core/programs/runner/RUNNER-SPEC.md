@@ -625,6 +625,9 @@ success, so even an event-only commit obtains its own version.
 
 An entry declares positive count and byte limits. Count is at most 64, retained bytes at most
 65,536 and at most the entry allowance n, and each encoded topic at most 1,024 bytes.
+For a manifest constant expression in an `EventLimits` field, check reports a value outside
+the field's range at that expression. Registration also checks the entry allowance and values
+computed during registration.
 Charge the entry for list storage, headers, actual buffer capacities and encoder scratch,
 and execute codecs under its step bound. An ignored capacity error prevents commit with
 `Failed(OutOfBytes)`. An ignored encoding error or undeclared feed prevents commit with

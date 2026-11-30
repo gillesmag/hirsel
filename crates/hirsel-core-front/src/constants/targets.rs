@@ -204,6 +204,10 @@ impl Program<'_> {
             let want = match item.tree.node(n).kind {
                 NodeKind::Match => None,
                 NodeKind::If => Some(BOOL),
+                NodeKind::Call => {
+                    self.check_event_limit_arguments(at, n);
+                    continue;
+                }
                 _ => continue,
             };
             let head = item.tree.children(n)[0];
@@ -214,6 +218,17 @@ impl Program<'_> {
     }
 
     fn decide_branch(&mut self, at: ItemRef, n: NodeId, want: Option<TyId>) {
+        if let Some(values) = self.trial_constant(at, n, want) {
+            self.constant_branches.insert((at, n), values);
+        }
+    }
+
+    pub(super) fn trial_constant(
+        &mut self,
+        at: ItemRef,
+        n: NodeId,
+        want: Option<TyId>,
+    ) -> Option<[ConstValue; Target::ALL.len()]> {
         let (refusals, gaps, parts) = (
             self.refusals.len(),
             self.gaps.len(),
@@ -241,10 +256,10 @@ impl Program<'_> {
         self.refusals.truncate(refusals);
         self.gaps.truncate(gaps);
         if !failed && values.iter().all(Option::is_some) {
-            self.constant_branches
-                .insert((at, n), values.map(Option::unwrap));
+            Some(values.map(Option::unwrap))
         } else {
             self.constant_parts.truncate(parts);
+            None
         }
     }
 }

@@ -2,6 +2,7 @@
 //! Values share one append-only field arena; no expression owns a child vector.
 mod bytes;
 mod computed;
+mod event_limits;
 mod index;
 mod lengths;
 mod targets;
@@ -600,6 +601,7 @@ impl ConstCx<'_, '_> {
             }
             _ => return self.fail(n, "a constant constructor needs a record or variant"),
         };
+        let event_limits = self.p.event_limits_module(self.at, d);
         if fields.len() != args.len() {
             return self.fail(n, "constant constructor argument count differs");
         }
@@ -651,11 +653,20 @@ impl ConstCx<'_, '_> {
                 let args: Vec<TyId> = type_args.iter().map(|x| x.unwrap_or(ERROR)).collect();
                 subst(&mut self.p.types, field.ty, &args)
             });
-            let child = self.expr(child, hint, active)?;
-            if hint.is_none() && !bind(&self.p.types, field.ty, child.ty, &mut type_args) {
+            let value_at_field = self.expr(child, hint, active)?;
+            if active
+                && let Some(module) = event_limits
+                && let Some(problem) =
+                    self.p
+                        .event_limit_refusal(module, self.at, child, &field.name, value_at_field)
+            {
+                self.p.refusals.push(problem);
+                return None;
+            }
+            if hint.is_none() && !bind(&self.p.types, field.ty, value_at_field.ty, &mut type_args) {
                 return self.mismatch(arg, "constant payload has another type");
             }
-            self.set_field(value, i, child);
+            self.set_field(value, i, value_at_field);
         }
         let Some(args) = type_args.into_iter().collect::<Option<Vec<_>>>() else {
             self.p.refusals.push(refusal(
