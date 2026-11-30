@@ -59,12 +59,16 @@ pub(super) struct Expanded {
     pub(super) made: Cell<u64>,
 }
 
-// Apple's larger pthread-backed retirement mutex pushes the embedded payer
-// slot to the next 32-byte boundary.
-#[cfg(all(target_pointer_width = "64", target_vendor = "apple"))]
-const DOMAIN_SIZE: usize = 192;
-#[cfg(all(target_pointer_width = "64", not(target_vendor = "apple")))]
-const DOMAIN_SIZE: usize = 160;
+// Rust's pthread-backed mutex includes a poison flag in unwind std builds.
+// That flag moves the embedded payer slot to the next 32-byte boundary.
+// Inspect the linked std layout: a runtime built with panic=abort can still
+// use a prebuilt std whose mutex supports unwinding.
+#[cfg(target_pointer_width = "64")]
+const DOMAIN_SIZE: usize = match (size_of::<Mutex<()>>(), align_of::<Mutex<()>>()) {
+    (4, 4) | (8, 4) | (8, 8) => 160,
+    (16, 8) => 192,
+    _ => panic!("unexpected retirement mutex layout"),
+};
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Domain>() == DOMAIN_SIZE);
