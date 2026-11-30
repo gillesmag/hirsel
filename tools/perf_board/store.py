@@ -1,7 +1,10 @@
 """Controller-owned SQLite tickets and immutable performance observations."""
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta
+from errno import ENOTEMPTY
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,7 +13,7 @@ import tempfile
 from uuid import UUID, uuid4, uuid5
 
 from perf_board.catalog import Catalog
-from perf_board import freshness, projection, reader, wire
+from perf_board import freshness, projection, reader, retention, wire
 from perf_board.wire import require
 
 SCHEMA = """
@@ -72,6 +75,17 @@ def _sync_dir(path):
         os.close(fd)
 
 
+def _clear_spool(path):
+    path.unlink(missing_ok=True)
+    try:
+        path.parent.rmdir()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        if error.errno != ENOTEMPTY:
+            raise
+
+
 class Store:
     def __init__(self, base, *, clock=wire.now):
         self.base = Path(base)
@@ -86,6 +100,7 @@ class Store:
             db.executescript(projection.SCHEMA)
             db.executescript(reader.SCHEMA)
             db.executescript(freshness.SCHEMA)
+            db.executescript(retention.SCHEMA)
 
     @contextmanager
     def _connection(self):
@@ -131,6 +146,21 @@ class Store:
         now = wire.utc(now) if now is not None else self._now()
         with self._write() as db:
             freshness.evaluate(db, self.board_snapshot(catalog, db=db), policies, now)
+
+    def prune(self, *, rows_days=30, evidence_days=7, evidence_root=None, now=None):
+        """Retire old rows, then reclaim their unreferenced controller evidence."""
+        now = wire.utc(now) if now is not None else self._now()
+        current = datetime.fromisoformat(now)
+        rows_before = wire.utc((current - timedelta(days=wire.count(rows_days, "history days"))).isoformat())
+        evidence_before = wire.utc((current - timedelta(days=wire.count(evidence_days, "evidence days"))).isoformat())
+        root = Path(evidence_root) if evidence_root is not None else self.base / "evidence"
+        with self._spool_lock():
+            self._recover()
+            with self._write() as db:
+                retired = retention.retire(db, rows_before, evidence_before, now)
+            with self._write() as db:
+                expired = retention.expire(db, root, evidence_before)
+        return {"rows": retired, "evidence_files": expired}
 
     def acknowledge_alerts(self, through_id):
         """Record an exported alert prefix. Retry is safe after exporter restart."""
@@ -397,7 +427,7 @@ class Store:
     def _terminal(db, attempt):
         attempt_id = attempt["attempt_id"]
         finish = db.execute("SELECT * FROM finish WHERE attempt_id=?", (attempt_id,)).fetchone()
-        samples = db.execute("SELECT event_id,row,engine FROM sample WHERE attempt_id=? ORDER BY event_id",
+        samples = db.execute("SELECT event_id,row,engine FROM delivered_sample WHERE attempt_id=? ORDER BY event_id",
                              (attempt_id,)).fetchall()
         received = {row["event_id"] for row in samples}
         have = {(row["row"], row["engine"]) for row in samples}
@@ -475,7 +505,7 @@ class Store:
             self._submit(owner, raw)
         # A process may have died while writing a temporary spool file.
         for path in self.inbox.glob("*/.pending-*"):
-            path.unlink(missing_ok=True)
+            _clear_spool(path)
 
     def recover(self):
         """Re-submit inbox entries left between spool rename and commit or acknowledgment."""
@@ -517,8 +547,11 @@ class Store:
             require((attempt["suite"], attempt["shard"], attempt["commit_sha"]) ==
                     (event["suite"], event["shard"], event["commit"]), "event differs from ticket selection")
             existing = db.execute("SELECT raw FROM event WHERE event_id=?", (event_id,)).fetchone()
+            retired = db.execute("SELECT digest FROM retired_sample WHERE event_id=?", (event_id,)).fetchone()
             if existing is not None:
                 require(existing["raw"] == raw, "conflicting bytes under existing event ID")
+            elif retired is not None:
+                require(retired["digest"] == sha256(raw).hexdigest(), "conflicting bytes under existing event ID")
             else:
                 now = self._now()
                 booked = db.execute("SELECT document FROM catalog WHERE revision=?",
@@ -547,7 +580,7 @@ class Store:
                     projection.bump(db)
             receipt = self._receipt(db, attempt_id, event_id)
         path = staged or self.inbox / attempt_id / (event_id + ".json")
-        path.unlink(missing_ok=True)
+        _clear_spool(path)
         return receipt
 
     @staticmethod
@@ -570,7 +603,7 @@ class Store:
             policy = shard["rows"][event["row"]]
             if event["engine"] == "hirsel" and event["status"] == "ok" and policy.get("receipt_identity"):
                 projection.validate_identity(event.get("identity"))
-            prior = db.execute("SELECT event_id FROM sample WHERE attempt_id=? AND row=? AND engine=?",
+            prior = db.execute("SELECT event_id FROM delivered_sample WHERE attempt_id=? AND row=? AND engine=?",
                                (attempt_id, event["row"], event["engine"])).fetchone()
             require(prior is None, "different event ID for an immutable attempt/row/engine")
             if finish is not None:
@@ -580,12 +613,13 @@ class Store:
             return
         require(finish is None, "attempt already has a finish event")
         ids = set(event["sample_event_ids"])
-        received = db.execute("SELECT event_id, finished_at FROM sample WHERE attempt_id=?", (attempt_id,)).fetchall()
+        received = db.execute("SELECT event_id, finished_at FROM delivered_sample WHERE attempt_id=?", (attempt_id,)).fetchall()
         require(all(row["event_id"] in ids for row in received), "finish omitted an already delivered sample")
         require(all(row["finished_at"] <= wire.utc(event["finished_at"]) for row in received),
                 "finish precedes delivered samples")
         for sample_id in ids:
-            other = db.execute("SELECT attempt_id, kind FROM event WHERE event_id=?", (sample_id,)).fetchone()
+            other = db.execute("""SELECT attempt_id,kind FROM event WHERE event_id=?
+                UNION ALL SELECT attempt_id,'sample' FROM retired_sample WHERE event_id=?""", (sample_id, sample_id)).fetchone()
             reservation = db.execute("SELECT attempt_id FROM expected_delivery WHERE event_id=?", (sample_id,)).fetchone()
             require((other is None or (other["attempt_id"], other["kind"]) == (attempt_id, "sample"))
                     and reservation is None, "finish lists a foreign sample event ID")
@@ -613,7 +647,7 @@ class Store:
     @staticmethod
     def _receipt(db, attempt_id, event_id):
         missing = db.execute("""SELECT expected_delivery.event_id FROM expected_delivery
-            LEFT JOIN sample ON sample.event_id=expected_delivery.event_id
-            WHERE expected_delivery.attempt_id=? AND sample.event_id IS NULL ORDER BY expected_delivery.event_id""",
+            LEFT JOIN delivered_sample USING(event_id)
+            WHERE expected_delivery.attempt_id=? AND delivered_sample.event_id IS NULL ORDER BY expected_delivery.event_id""",
             (attempt_id,))
         return {"attempt_id": attempt_id, "event_id": event_id, "missing_delivery": [row[0] for row in missing]}

@@ -153,7 +153,7 @@ def reanchor(db, suite, shard, host_class, generation):
     bump(db)
 
 
-def _sample(db, attempt_id, row, engine):
+def sample_record(db, attempt_id, row, engine):
     record = db.execute("""SELECT e.raw FROM sample s JOIN event e USING(event_id)
         WHERE s.attempt_id=? AND s.row=? AND s.engine=?""", (attempt_id, row, engine)).fetchone()
     return wire.decode(record["raw"]) if record else None
@@ -191,7 +191,10 @@ def _compatible(left, right, policy):
 def _series(scope, epoch, sample, policy, metric, peers):
     pins = {name: sample["pins"][name] for name in policy.get("comparison_pins", [])}
     peer_pins = {peer["engine"]: peer["pins"] for peer in peers if peer is not None}
-    return wire.canonical([scope, epoch, sample["row"], metric, sample["contract"], pins, peer_pins]).decode()
+    identity = sample.get("identity") if policy.get("receipt_identity") else None
+    method = [receipt_identity.identity_value(identity, field) for field in (
+        *receipt_identity.WORKLOAD_IDENTITY, "marker", "stdout")] if identity is not None else None
+    return wire.canonical([scope, epoch, sample["row"], metric, sample["contract"], pins, peer_pins, method]).decode()
 
 
 def _baseline(db, attempt_id, candidate, policy, series, metric):
@@ -200,7 +203,7 @@ def _baseline(db, attempt_id, candidate, policy, series, metric):
         WHERE f.attempt_id=? AND v.row=? AND v.metric=? AND v.series=? AND v.anchor=1
         ORDER BY v.generation DESC,v.selection_order DESC""", (attempt_id, candidate["row"], metric, series))
     for row in rows:
-        baseline = _sample(db, row[0], candidate["row"], "hirsel")
+        baseline = sample_record(db, row[0], candidate["row"], "hirsel")
         if _compatible(baseline, candidate, policy):
             return baseline
     return None
@@ -239,23 +242,26 @@ def trend(values):
     return 0
 
 
-def _window(db, series, candidate, policy, metric, limit, *, same_sha=False):
-    """Read distinct eligible acquisitions, newest first, with the pending candidate included."""
+def acquisitions(db, series, candidate, policy, metric, limit, *, same_sha=False):
+    """Read the latest compatible acquisitions in measurement order."""
     sha = candidate["commit"] if same_sha else None
-    rows = db.execute("""SELECT v.attempt_id, v.cohort, v.value FROM accepted_value v
+    rows = db.execute("""SELECT v.attempt_id,v.cohort,v.value,v.measured_at,v.selection_order,v.event_id
+        FROM accepted_value v
         WHERE v.series=? AND v.attempt_id<>? AND (? IS NULL OR v.commit_sha=?)
           AND v.verdict NOT IN ('pending-peer','pending-metric') AND (? IS NULL OR v.verdict <> 'regression')
         ORDER BY v.measured_at DESC,v.selection_order DESC""", (series, candidate["attempt_id"], sha, sha, sha))
-    values = [_value(candidate, metric)]
+    order = db.execute("SELECT rowid FROM attempt WHERE attempt_id=?", (candidate["attempt_id"],)).fetchone()[0]
+    values = [((wire.utc(candidate["measured_at"]), order), candidate["event_id"], _value(candidate, metric))]
     seen = {candidate["cohort"]}
     for prior in rows:
-        if len(values) == limit:
+        if len(values) > limit:
             break
-        if prior["cohort"] not in seen and _compatible(_sample(db, prior["attempt_id"], candidate["row"], "hirsel"),
-                                                       candidate, policy):
+        if prior["cohort"] not in seen and _compatible(
+            sample_record(db, prior["attempt_id"], candidate["row"], "hirsel"), candidate, policy
+        ):
             seen.add(prior["cohort"])
-            values.append(Decimal(prior["value"]))
-    return values[::-1]
+            values.append(((prior["measured_at"], prior["selection_order"]), prior["event_id"], Decimal(prior["value"])))
+    return sorted(values)[-limit:]
 
 
 def transition(db, rule, series, raised, now, details, *, event_id=None, baseline_event=None, recover=True):
@@ -287,11 +293,11 @@ def received(db, attempt, catalog, event, now):
         return
     attempt_id, row = event["attempt_id"], event["row"]
     db.execute("INSERT INTO publication VALUES (?,?,?,?)", (attempt_id, row, event["engine"], epoch))
-    candidate = _sample(db, attempt_id, row, "hirsel")
+    candidate = sample_record(db, attempt_id, row, "hirsel")
     if candidate is None or candidate["status"] != "ok":
         return
     policy = catalog.shard(event["suite"], event["shard"])["rows"][row]
-    peers = [_sample(db, attempt_id, row, peer) for peer in policy.get("required_peers", [])]
+    peers = [sample_record(db, attempt_id, row, peer) for peer in policy.get("required_peers", [])]
     for metric in candidate["metrics"]:
         rule = policy["metrics"][metric]
         eligible = all(peer and peer["status"] == "ok" and metric in peer["metrics"]
@@ -303,7 +309,7 @@ def received(db, attempt, catalog, event, now):
 def _already_anchored(db, sample, policy, series):
     rows = db.execute("""SELECT v.attempt_id FROM accepted_value v
         WHERE v.series=? AND v.commit_sha=? AND v.anchor=1""", (series, sample["commit"]))
-    return any(_compatible(_sample(db, row[0], sample["row"], "hirsel"), sample, policy) for row in rows)
+    return any(_compatible(sample_record(db, row[0], sample["row"], "hirsel"), sample, policy) for row in rows)
 
 
 def _compare(db, sample, policy, series, metric, rule, eligible, now):
@@ -320,12 +326,12 @@ def _compare(db, sample, policy, series, metric, rule, eligible, now):
             verdict = "regression"
         elif baseline is None and policy.get("seed_samples", 1) > 1:
             required = policy["seed_samples"]
-            if len(_window(db, series, sample, policy, metric, required, same_sha=True)) < required:
+            if len(acquisitions(db, series, sample, policy, metric, required, same_sha=True)) < required:
                 verdict = "qualifying"
         if verdict in ("seed", "pass"):
             anchor = not _already_anchored(db, sample, policy, series)
         if rule.get("trend"):
-            window = _window(db, series, sample, policy, metric, 7)
+            window = [item[2] for item in acquisitions(db, series, sample, policy, metric, 7)]
             direction = trend(window) * (1 if rule["direction"] == "cost" else -1)
             count = len(window)
         details = dict(suite=sample["suite"], row=sample["row"], metric=metric, attempt_id=sample["attempt_id"],

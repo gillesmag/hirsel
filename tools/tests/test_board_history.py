@@ -590,6 +590,62 @@ CrashingStore(sys.argv[1], clock=lambda: "2026-11-30T08:04:00Z").submit("store",
                 self.assertEqual([scope["suite"] for scope in fixture.store.board_snapshot(fixture.catalog, db=db)["scopes"]],
                                  ["store"])
 
+    def test_perf_retention_keeps_display_anchors_and_seven_distinct_acquisitions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = PerfFixture(temporary, {"trend/r1": perf_row("1", trend=True), "held/r1": perf_row("2")})
+            evidence = Path(temporary, "evidence")
+            (evidence / "runs").mkdir(parents=True)
+            commits = []
+            for i in range(10):
+                fixture.now = f"2026-10-{i + 1:02d}T08:04:00Z"
+                commit = f"{i:040x}"
+                attempt = fixture.claim(commit, ancestors=commits)
+                commits.append(commit)
+                sample, raw = fixture.sample(attempt, "trend/r1", 100 + i)
+                (evidence / sample["evidence"]).write_text(str(100 + i))
+                if i < 3:
+                    value = (100, 150, 160)[i]
+                    held, _ = fixture.sample(attempt, "held/r1", value)
+                    (evidence / held["evidence"]).write_text(str(value))
+                    if i == 1:
+                        incident_path = evidence / held["evidence"]
+                fixture.finish(attempt)
+                if i == 0:
+                    oldest = sample, raw
+
+            fixture.now = "2026-11-16T08:04:00Z"
+            diagnostic = fixture.store.claim(fixture.catalog, "store", "store", "r1", "c" * 40, diagnostic=True)
+            sampled = fixture.document(diagnostic, "trend/r1", 135)
+            fixture.store.submit("store", json.dumps(sampled).encode())
+            diagnostic_path = evidence / sampled["evidence"]
+            diagnostic_path.write_text("135")
+            fixture.now = "2026-11-30T08:04:00Z"
+            fixture.store.prune()
+            old_sample, old_raw = oldest
+            self.assertEqual(fixture.result("trend/r1", commits[0]), None)
+            self.assertFalse((evidence / old_sample["evidence"]).exists())
+            self.assertEqual(fixture.store.submit("store", old_raw)["missing_delivery"], [])
+            with self.assertRaisesRegex(ValueError, "event ID"):
+                fixture.store.submit("store", json.dumps(dict(old_sample, evidence="runs/changed")).encode())
+            self.assertFalse(diagnostic_path.exists())
+            with fixture.store.snapshot() as db:
+                persisted = db.execute("SELECT value FROM observation WHERE attempt_id=?", (diagnostic["attempt_id"],))
+                self.assertEqual([json.loads(row[0]) for row in persisted], [135])
+
+            next_sha = "b" * 40
+            next_attempt = fixture.claim(next_sha, ancestors=commits)
+            fixture.sample(next_attempt, "trend/r1", 110)
+            rows = fixture.store.board_snapshot()["scopes"][0]["rows"]
+            kept = rows["held/r1"]["arms"]["hirsel"]["last_eligible"]
+            instructions = kept["comparisons"]["instructions"]
+            self.assertEqual((kept["sample"]["metrics"]["instructions"]["value"], instructions["anchor"]["value"]),
+                             (160, 100))
+            self.assertEqual((evidence / kept["sample"]["evidence"]).read_text(), "160")
+            self.assertEqual(incident_path.read_text(), "150")
+            self.assertEqual((evidence / instructions["anchor"]["evidence"]).read_text(), "100")
+            window = rows["trend/r1"]["arms"]["hirsel"]["current"]["comparisons"]["instructions"]
+            self.assertEqual((window["trend"], window["trend_count"]), (1, 7))
+
     def test_flat_series_and_seven_sample_wall_time_trend(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

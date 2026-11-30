@@ -166,3 +166,15 @@ one row contract, host and pin set. The floor job reads those observations
 from the v2 store. The bisect job receives the two attempt IDs and one row,
 checks the runtime identity, then delegates the existing matched first-parent
 screen to perf-class Boat admission.
+
+## Retention
+
+`Store.prune(rows_days=30, evidence_days=7, evidence_root=None, now=None)`
+expires unreachable history by controller arrival time. The evidence directory
+defaults to `STATE/evidence`. It retains the latest attempts and visible values,
+their frozen anchors, open incident evidence, and seven compatible distinct
+acquisitions for trend metrics. It retires a sample's payload while keeping its
+event ID, byte digest, and delivery identity for replay. The transaction that
+retires database rows also queues evidence removal. File removal rechecks for
+references after commit and handles regular files under the controller's
+evidence root. HTTPS evidence stays with its owner.

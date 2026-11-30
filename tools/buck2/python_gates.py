@@ -5,7 +5,7 @@ def python_gates(out, call, Raw):
     exporter = {"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}
     perf_feed = ["tools/perf-board", "tools/perf_board/catalog.py", "tools/perf_board/store.py", "tools/perf_board/wire.py",
                  "tools/perf_board/projection.py", "tools/perf_board/reader.py", "tools/perf_board/freshness.py",
-                 "bench/awfy/receipt_identity.py"]
+                 "tools/perf_board/retention.py", "bench/awfy/receipt_identity.py"]
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
     sync_test_sources = ["//tools/buck2:" + file for file in (
         "sync.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
