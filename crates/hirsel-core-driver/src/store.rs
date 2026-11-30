@@ -54,6 +54,12 @@ mod store_head;
 /// this size take smaller folios from the per-CPU lists.
 const WRITE_CHUNK: usize = 256 << 10;
 
+static DAMAGED_BODIES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn body_damage_generation() -> u64 {
+    DAMAGED_BODIES.load(Ordering::Acquire)
+}
+
 /// Write `parts` in order, as one stream, in writes of at most
 /// [`WRITE_CHUNK`] bytes, without copying them into one buffer.
 pub(crate) fn write_bounded(out: &mut impl Write, parts: &[&[u8]]) -> io::Result<()> {
@@ -664,12 +670,13 @@ impl Store {
     pub(crate) fn remove_damaged(&self, key: ContentHash) -> io::Result<()> {
         if let Some(records) = &self.records {
             records.remove(&self.path(key));
-            return Ok(());
+        } else if let Err(error) = fs::remove_file(self.path(key))
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
         }
-        match fs::remove_file(self.path(key)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+        DAMAGED_BODIES.fetch_add(1, Ordering::Release);
+        Ok(())
     }
     /// The whole file at `path`; `own` when it is this store's to touch.
     fn read_whole(

@@ -382,11 +382,20 @@ pub(super) fn recorded_definition(
     store: &Store,
     prior: &check_index::ProgramIndex,
     path: &DefPath,
-) -> io::Result<Option<DefinitionProduct>> {
+    source: ContentHash,
+    retained: Option<(&Arc<DefinitionProduct>, &check_index::Row)>,
+) -> io::Result<Option<(Arc<DefinitionProduct>, ContentHash)>> {
+    if let Some((product, row)) = retained {
+        return Ok((product.key.body == source).then(|| (Arc::clone(product), row.key)));
+    }
     let Some((_, record)) = prior.live(path) else {
         return Ok(None);
     };
-    body_record(store, record, path)
+    let Some(product) = body_record(store, record, path)?.filter(|p| p.key.body == source) else {
+        return Ok(None);
+    };
+    let hash = check_index::key_hash(&product.key)?;
+    Ok(Some((Arc::new(product), hash)))
 }
 /// The body record `record`, when it is the record of `path`.
 fn body_record(

@@ -639,18 +639,48 @@ impl<'a> Program<'a> {
         )>,
     ) -> Self {
         crate::cost_scope!("phase", "declaration summaries");
-        let mut p = Self::open(index, modules, resolutions, library);
-        p.register();
-        p.lower_headers(cache);
-        p.check_foreign_signatures();
-        p.check_recursive_instances();
-        p.register_constants();
-        // PROG-6: a request whose types expand past the checker's limits is refused
-        // before any pass walks a field, so none of them walks the expansion.
-        if !p.type_expansion_limits() {
-            p.summarize();
-            p.evaluate_constants();
-            p.decide_constant_branches();
+        let dev = cache.is_some();
+        let mut cache = cache;
+        let restored = cache
+            .as_ref()
+            .filter(|_| index.diagnostics.is_empty())
+            .and_then(|(cache, context, _)| {
+                let (_, data) = cache.data.as_ref().filter(|(key, _)| key == context)?;
+                let mut program = Self::open(index, modules, resolutions.clone(), library);
+                program.restore_data(data.clone())?;
+                Some(program)
+            });
+        let (mut p, within_limits) = if let Some(program) = restored {
+            (program, true)
+        } else {
+            let mut p = Self::open(index, modules, resolutions, library);
+            p.register(false);
+            p.lower_data_headers();
+            p.check_foreign_signatures();
+            p.check_recursive_instances();
+            p.register_constants();
+            let within_limits = !p.type_expansion_limits();
+            if within_limits {
+                p.summarize_data();
+                let pending = p.pending.len();
+                p.evaluate_constants();
+                p.pending.truncate(pending);
+            }
+            if let Some((cache, context, _)) = cache.as_mut() {
+                cache.data = (within_limits && index.diagnostics.is_empty())
+                    .then(|| p.data_layer())
+                    .flatten()
+                    .map(|data| (*context, data));
+            }
+            (p, within_limits)
+        };
+        let first = p.fns.len();
+        p.register(true);
+        p.lower_headers(first, cache);
+        p.bind_codec_makers();
+        if within_limits {
+            p.validate_headers();
+            p.prepare_constant_branches(!dev);
             test_functions::check(&mut p);
         }
 

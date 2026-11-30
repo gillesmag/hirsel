@@ -43,6 +43,28 @@ pub struct Declared {
     symbols: Vec<String>,
 }
 
+/// Type declarations and evaluated constants precede ordinary function signatures.
+#[derive(Clone)]
+pub(crate) struct DataLayer {
+    tables: Declared,
+    pending: Vec<Pending>,
+}
+
+fn bind_pending(pending: &mut [Pending], b: &mut impl Bind) -> Option<()> {
+    for check in pending {
+        match check {
+            Pending::CallableResult { at, node, .. } => b.node(*at, node)?,
+            Pending::Array { site, .. }
+            | Pending::Root { site, .. }
+            | Pending::Bound { site, .. }
+            | Pending::NotScoped { site, .. }
+            | Pending::ForeignMarker { site, .. }
+            | Pending::ColumnsType { site, .. } => b.site(site)?,
+        }
+    }
+    Some(())
+}
+
 trait Bind {
     fn site(&mut self, site: &mut Site) -> Option<()>;
     fn node(&mut self, at: ItemRef, node: &mut NodeId) -> Option<()>;
@@ -305,11 +327,25 @@ impl<'a> Program<'a> {
     /// The declared tables, free of this parse; None when declaration refused,
     /// left a gap or a resource refusal, or a handle has no parse-free form.
     pub fn declared(&self) -> Option<Declared> {
+        self.capture_tables(self.branch_base.as_ref()?, &mut [])
+    }
+
+    pub(crate) fn data_layer(&self) -> Option<DataLayer> {
+        let base = BranchBase {
+            types: self.types.len(),
+            parts: self.constant_parts.len() - self.constant_parts.base_len(),
+            strings: self.constant_strings.len() - self.constant_strings.base_len(),
+        };
+        let mut pending = self.pending.clone();
+        let tables = self.capture_tables(&base, &mut pending)?;
+        Some(DataLayer { tables, pending })
+    }
+
+    fn capture_tables(&self, base: &BranchBase, pending: &mut [Pending]) -> Option<Declared> {
         if !self.refusals.is_empty() || !self.gaps.is_empty() || !self.resource_refusals.is_empty()
         {
             return None;
         }
-        let base = self.branch_base.as_ref()?;
         let mut d = Declared {
             types: (self.types.own_start()..base.types)
                 .map(|t| self.types.kind(TyId(t as u32)).clone())
@@ -353,6 +389,7 @@ impl<'a> Program<'a> {
             symbol_ids: HashMap::new(),
         };
         bind_all(&mut d, &mut free)?;
+        bind_pending(pending, &mut free)?;
         d.positions = free.positions;
         d.nodes = free.nodes;
         d.symbols = free.symbols;
@@ -371,29 +408,58 @@ impl<'a> Program<'a> {
         library: Option<(&Library, &'a dyn DataDeclarations)>,
         record: Declared,
     ) -> Option<Self> {
+        Self::install_tables(index, modules, resolutions, library, record, true)
+    }
+
+    pub fn install_tables(
+        index: &'a NameIndex,
+        modules: &'a [ModuleInput],
+        resolutions: Vec<Vec<std::sync::Arc<Resolution>>>,
+        library: Option<(&Library, &'a dyn DataDeclarations)>,
+        record: Declared,
+        all_branches: bool,
+    ) -> Option<Self> {
         let mut p = Self::open(index, modules, resolutions, library);
-        let mut d = record;
+        p.restore_tables(record, &mut [])?;
+        p.prepare_constant_branches(all_branches);
+        test_functions::check(&mut p);
+        Some(p)
+    }
+
+    pub(crate) fn restore_data(&mut self, data: DataLayer) -> Option<()> {
+        let DataLayer {
+            tables,
+            mut pending,
+        } = data;
+        self.restore_tables(tables, &mut pending)?;
+        self.pending = pending;
+        Some(())
+    }
+
+    fn restore_tables(&mut self, mut d: Declared, pending: &mut [Pending]) -> Option<()> {
+        let p = self;
         let (positions, nodes, symbols) = (
             std::mem::take(&mut d.positions),
             std::mem::take(&mut d.nodes),
             std::mem::take(&mut d.symbols),
         );
         let mut bound = Bound {
-            p: &p,
+            p,
             positions: &positions,
             nodes: &nodes,
             symbols: &symbols,
             layouts: HashMap::new(),
         };
         bind_all(&mut d, &mut bound)?;
+        bind_pending(pending, &mut bound)?;
         let start = p.types.own_start();
         for (i, kind) in d.types.into_iter().enumerate() {
             if p.types.intern(kind).0 as usize != start + i {
                 return None;
             }
         }
-        if d.by_definition.len() != index.definitions.len() - p.by_definition.base_len()
-            || d.constant_ids.len() != index.definitions.len() - p.constant_ids.base_len()
+        if d.by_definition.len() != p.index.definitions.len() - p.by_definition.base_len()
+            || d.constant_ids.len() != p.index.definitions.len() - p.constant_ids.base_len()
         {
             return None;
         }
@@ -421,12 +487,7 @@ impl<'a> Program<'a> {
             p.add_path(def);
         }
         p.alias_state = d.alias_state;
-        // PROG-4 runs again: its reference rule reads every item's resolved
-        // names, bodies included, so it is not a function of the shape. It also
-        // sets has_test_functions, which the record therefore does not hold.
-        p.decide_constant_branches();
-        test_functions::check(&mut p);
-        Some(p)
+        Some(())
     }
 
     /// The program's tables as text, one row per entry, for the layer law's

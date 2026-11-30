@@ -48,6 +48,8 @@ impl Keys {
             .as_mut()
             .map(|p| std::mem::take(&mut p.implicit))
             .unwrap_or_default();
+        let mut changed = invalidation::Changed::default();
+        let mut same_bodies = true;
         let mut hooks = vec![];
         let mut makers = vec![];
         let mut reads = Vec::new();
@@ -149,10 +151,25 @@ impl Keys {
                 }
                 anchors.insert((m.source, ordinal as u32), path.clone());
                 headers.names.insert(path, definition);
+                let has_body = end < item.source_text().len();
+                if let Some(old) = headers.by_id(definition) {
+                    same_bodies &= old.has_body == has_body;
+                    if old.digest != digest
+                        || (index.get(definition).kind == DefinitionKind::Function
+                            && old.reads != reads)
+                    {
+                        changed.signatures.insert(definition.0 as usize);
+                    }
+                    if old.source != source {
+                        changed.bodies.push((file, ordinal as u32));
+                    }
+                } else {
+                    same_bodies = false;
+                }
                 headers.rows[definition.0 as usize] = Some(Header {
                     digest,
                     source,
-                    has_body: end < item.source_text().len(),
+                    has_body,
                     header_end: end as u32,
                     site: index.get(definition).site,
                     body_reads: body_reads.clone(),
@@ -194,6 +211,10 @@ impl Keys {
         match headers.prelude {
             Some(hash) => drop(keys.prelude_closure.set(hash)),
             None => keys.prelude = prelude(index),
+        }
+        if let Some(old) = prior.filter(|_| same_bodies) {
+            changed.previous = old.files;
+            keys.changed = Some(changed);
         }
         keys.headers = headers;
         keys.anchors = anchors;

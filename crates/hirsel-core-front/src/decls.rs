@@ -407,7 +407,7 @@ enum Visit {
 
 impl Program<'_> {
     /// Pass 1: register every type and function definition with its header names.
-    pub(crate) fn register(&mut self) {
+    pub(crate) fn register(&mut self, functions: bool) {
         let mut attributes = rustc_hash::FxHashMap::default();
         let mut members = rustc_hash::FxHashMap::default();
         let items = self.modules[self.library_modules..]
@@ -424,6 +424,11 @@ impl Program<'_> {
             let mut module_path = None;
             for (i, item) in module.syntax.items().enumerate() {
                 let root = item.tree.node(item.root);
+                if (root.kind == NodeKind::Function && !self.index.module_is_foreign(module.id))
+                    != functions
+                {
+                    continue;
+                }
                 let Some(name) = root.token else { continue };
                 let at = ItemRef {
                     module: m as u32,
@@ -664,7 +669,9 @@ impl Program<'_> {
                 self.by_definition[definition.0 as usize] = Some(Def::Type(id));
             }
         }
-        self.alias_state = vec![Visit::Todo as u8; self.decls.len() - self.decls.base_len()];
+        if !functions {
+            self.alias_state = vec![Visit::Todo as u8; self.decls.len() - self.decls.base_len()];
+        }
     }
 
     fn claim_declaration_name(
@@ -1312,203 +1319,6 @@ impl Program<'_> {
         }
     }
 
-    fn lower_signature(&mut self, f: usize) {
-        let at = self.fns[f].at;
-        let item = self.item(at);
-        if let Some(d) = self.fns[f].drop_of {
-            // FAIL-11: `drop(t)` takes the resource `mut`; it cannot move, copy or
-            // return it, and has a unit result. It is shielded and may wait.
-            let args = (0..self.fns[f].generics.len())
-                .map(|i| self.types.intern(TyKind::Param(i as u32)))
-                .collect();
-            let ty = self.types.intern(TyKind::Adt(d, args));
-            let node = item
-                .tree
-                .children(item.root)
-                .iter()
-                .copied()
-                .find(|&c| item.tree.node(c).kind == NodeKind::Drop)
-                .unwrap();
-            let name = item.symbol(item.tree.node(node).token.unwrap());
-            let site = self.fns[f].site;
-            let fd = &mut self.fns[f];
-            fd.params = vec![ParamDecl {
-                bytes: false,
-                name,
-                mode: Mode::Mut,
-                ty,
-                site,
-            }];
-            fd.callable = self.types.intern(TyKind::Fn(
-                vec![(Mode::Mut, ty)],
-                UNIT,
-                true,
-                Callable::Plain,
-            ));
-            return;
-        }
-        let generics = self.fns[f].generics.clone();
-        let mut params = vec![];
-        let mut result = UNIT;
-        let visibility = self.fns[f].visibility;
-        let mut callable_result = UNIT;
-        let mut anchor_nodes = vec![];
-        let mut written_roots = vec![];
-        let mut waits = false;
-        for &c in item.tree.children(item.root) {
-            match item.tree.node(c).kind {
-                NodeKind::Parameters => {
-                    for &p in item.tree.children(c) {
-                        let pn = item.tree.node(p);
-                        let name = item.symbol(pn.token.unwrap());
-                        let tnode = item.tree.children(p)[0];
-                        let ty = self.lower_ty(at, tnode, &generics);
-                        self.check_exposed_type(at, tnode, visibility);
-                        let bytes = pn.kind == NodeKind::BytesParameter;
-                        let steps = pn.kind == NodeKind::StepsParameter;
-                        if steps && ty != scalar(Scalar::U64) && ty != ERROR {
-                            self.refusals.push(refusal(
-                                "LANG-5",
-                                self.site(at, p),
-                                "a `steps` parameter has type `u64`",
-                            ));
-                        }
-                        if bytes && ty != scalar(Scalar::U64) && ty != ERROR {
-                            self.refusals.push(refusal(
-                                "LANG-5",
-                                self.site(at, p),
-                                "a `bytes` parameter has type `u64`",
-                            ));
-                        }
-                        params.push(ParamDecl {
-                            bytes,
-                            name,
-                            mode: if steps { Mode::Steps } else { mode_of(pn.kind) },
-                            ty,
-                            site: self.site(at, p),
-                        });
-                    }
-                }
-                NodeKind::ResultType => {
-                    let t = item.tree.children(c)[0];
-                    fn anchors(
-                        item: hirsel_core_syntax::Item<'_>,
-                        n: NodeId,
-                        out: &mut Vec<NodeId>,
-                    ) {
-                        let kids = item.tree.children(n);
-                        if item.tree.node(n).kind == NodeKind::Anchor {
-                            out.push(*kids.last().unwrap());
-                        }
-                        for &c in kids {
-                            anchors(item, c, out);
-                        }
-                    }
-                    anchors(item, t, &mut anchor_nodes);
-                    callable_result = self.lower_ty_result(at, t, &generics, true);
-                    self.check_exposed_type(at, t, visibility);
-                    result = erase_scoped_result(&self.decls, &mut self.types, callable_result);
-                    self.fns[f].result_site = self.site(at, t);
-                }
-                NodeKind::Waits => waits = true,
-                NodeKind::Outlives => {
-                    for pair in item.tree.children(c).as_chunks::<2>().0 {
-                        let a = self.root_ty(at, pair[0], &generics);
-                        let b = self.root_ty(at, pair[1], &generics);
-                        for (&node, root) in pair.iter().zip([a, b]) {
-                            if let TyKind::Region(Root::Parameter(i)) = self.types.kind(root)
-                                && !matches!(self.types.kind(params[*i as usize].ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region))
-                            {
-                                self.refusals.push(refusal(
-                                    "MEM-6",
-                                    self.site(at, node),
-                                    "an outlives clause names only region parameters",
-                                ));
-                            }
-                        }
-                        self.fns[f].outlives.push((a, b));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut anchors = vec![];
-        for &a in &anchor_nodes {
-            let parts = path_text(item, a);
-            match params
-                .iter()
-                .position(|p| self.index.symbols.text(p.name) == parts)
-            {
-                Some(i) => anchors.push(i as u32),
-                _ if generics
-                    .iter()
-                    .any(|g| g.region && self.index.symbols.text(g.name) == parts) => {}
-                _ => self.refusals.push(refusal(
-                    "OWN-20",
-                    self.site(at, a),
-                    format!("anchor `{parts}` is not a view or `mut` parameter"),
-                )),
-            }
-        }
-        for &n in &anchor_nodes {
-            written_roots.push(self.root_ty(at, n, &generics));
-        }
-        let callable = self.types.intern(TyKind::Fn(
-            params
-                .iter()
-                .map(|p| (if p.bytes { Mode::Bytes } else { p.mode }, p.ty))
-                .collect(),
-            callable_result,
-            waits,
-            Callable::Plain,
-        ));
-        let callable = crate::types::bind_callable_roots(&mut self.types, callable);
-        let has_region_parameters = params.iter().any(|p| {
-            matches!(self.types.kind(p.ty), TyKind::Adt(d, _) if self.decls[d.index()].role == Some(Role::Region))
-        });
-        let fd = &mut self.fns[f];
-        fd.has_region_parameters = has_region_parameters;
-        fd.callable = callable;
-        fd.region_anchors = written_roots;
-        fd.params = params;
-        fd.result = result;
-        fd.anchors = anchors;
-        fd.waits = waits;
-        let edges = std::mem::take(&mut fd.outlives);
-        let mut pending = vec![];
-        let mut seen = vec![];
-        for &(source, _) in &edges {
-            if fd.outlives.iter().any(|&(a, _)| a == source) {
-                continue;
-            }
-            pending.clear();
-            seen.clear();
-            pending.push(source);
-            while let Some(root) = pending.pop() {
-                if seen.contains(&root) {
-                    continue;
-                }
-                seen.push(root);
-                fd.outlives.push((source, root));
-                pending.extend(
-                    edges
-                        .iter()
-                        .filter(|&&(from, _)| from == root)
-                        .map(|&(_, to)| to),
-                );
-            }
-        }
-        collect_roots(&self.types, result, &mut fd.region_anchors);
-        for &root in &fd.region_anchors {
-            if let TyKind::Region(Root::Parameter(i)) = self.types.kind(root) {
-                if !fd.anchors.contains(i) {
-                    fd.anchors.push(*i);
-                }
-            }
-        }
-    }
-
-    /// A root names a region generic, a Region parameter, or a view parameter.
     fn root_ty(&mut self, at: ItemRef, n: NodeId, generics: &[Generic]) -> TyId {
         let item = self.item(at);
         let Some(Target::Binder(b)) = self.target(at, n).copied() else {
@@ -1545,7 +1355,7 @@ impl Program<'_> {
     }
 
     /// Pass 3: summaries in dependency order, then the deferred checks.
-    pub(crate) fn summarize(&mut self) {
+    pub(crate) fn summarize_data(&mut self) {
         let n = self.decls.len();
         let base = self.decls.base_len();
         let mut state = vec![Visit::Todo; n - base];
@@ -1560,8 +1370,12 @@ impl Program<'_> {
         self.encodings();
         self.holds();
         self.mark_raw_handle_summaries();
-        self.check_raw_handle_positions();
         self.check_declared_bounds();
+        crate::layout::recipes(self);
+    }
+
+    pub(crate) fn validate_headers(&mut self) {
+        self.check_raw_handle_positions();
         self.check_codec_declarations();
         let pending = std::mem::take(&mut self.pending);
         let mut columns = crate::columns_check::Types::default();
@@ -1708,7 +1522,6 @@ impl Program<'_> {
             }
         }
         self.check_signatures();
-        crate::layout::recipes(self);
     }
 
     /// Kind and inline parameters, reading only fields held inline (OWN-2). Re-entering

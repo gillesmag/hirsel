@@ -154,7 +154,7 @@ impl ProgramIndex {
     pub fn files(&self) -> Vec<(ModuleKey, ContentHash)> {
         self.files.clone()
     }
-    pub fn rows(&self) -> impl Iterator<Item = (&DefPath, &Row)> {
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = (&DefPath, &Row)> {
         self.rows.iter()
     }
 }

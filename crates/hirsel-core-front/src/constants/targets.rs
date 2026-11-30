@@ -168,34 +168,47 @@ impl Program<'_> {
     /// Decide which `match` scrutinees and `if` conditions are constant expressions
     /// (PROG-6): exactly what a constant's initialiser admits, so no call and no local.
     /// Deciding refuses nothing; a branch that does not evaluate keeps every arm.
-    pub(crate) fn decide_constant_branches(&mut self) {
+    pub(crate) fn prepare_constant_branches(&mut self, all: bool) {
         self.branch_base = Some(crate::layer::BranchBase {
             types: self.types.len(),
             parts: self.constant_parts.len() - self.constant_parts.base_len(),
             strings: self.constant_strings.len() - self.constant_strings.base_len(),
         });
-        for m in self.library_modules..self.modules.len() {
-            for i in 0..self.modules[m].syntax.items().len() {
-                let at = ItemRef {
-                    module: m as u32,
-                    item: i as u32,
-                };
-                let item = self.item(at);
-                if item.range.has_errors || item.tree.node(item.root).kind == NodeKind::Constant {
-                    continue;
+        if all {
+            for m in self.library_modules..self.modules.len() {
+                for i in 0..self.modules[m].syntax.items().len() {
+                    self.decide_item_branches(ItemRef {
+                        module: m as u32,
+                        item: i as u32,
+                    });
                 }
-                for n in item.range.nodes.clone() {
-                    let n = NodeId(n);
-                    let want = match item.tree.node(n).kind {
-                        NodeKind::Match => None,
-                        NodeKind::If => Some(BOOL),
-                        _ => continue,
-                    };
-                    let head = item.tree.children(n)[0];
-                    if item.tree.node(head).kind != NodeKind::ConditionLet {
-                        self.decide_branch(at, head, want);
-                    }
-                }
+            }
+        }
+    }
+
+    /// A selected dev body needs only its own branch values. The declaration
+    /// record ends before the values and scratch types this evaluation appends.
+    pub fn decide_body_branches(&mut self, f: usize) {
+        if self.branch_base.is_some() {
+            self.decide_item_branches(self.fns[f].at);
+        }
+    }
+
+    fn decide_item_branches(&mut self, at: ItemRef) {
+        let item = self.item(at);
+        if item.range.has_errors || item.tree.node(item.root).kind == NodeKind::Constant {
+            return;
+        }
+        for n in item.range.nodes.clone() {
+            let n = NodeId(n);
+            let want = match item.tree.node(n).kind {
+                NodeKind::Match => None,
+                NodeKind::If => Some(BOOL),
+                _ => continue,
+            };
+            let head = item.tree.children(n)[0];
+            if item.tree.node(head).kind != NodeKind::ConditionLet {
+                self.decide_branch(at, head, want);
             }
         }
     }

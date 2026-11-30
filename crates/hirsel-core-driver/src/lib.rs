@@ -173,85 +173,6 @@ pub struct CheckProduct {
     /// Each computed constant's evaluation, by path and target (LANG-20).
     constant_values: Arc<comptime::Values>,
 }
-impl CheckProduct {
-    pub fn authority_cards(&self) -> &reachability::authority::card::Cards {
-        &self.authority_cards
-    }
-    pub fn authority_facts(&self) -> &reachability::authority::Facts {
-        &self.authority
-    }
-    pub fn authority_refusal(&self) -> Option<&str> {
-        self.authority_refusal.as_deref()
-    }
-    fn empty(compiler: hirsel_core_ids::CompilerIdentity, index: Arc<NameIndex>) -> Self {
-        Self {
-            compiler,
-            index,
-            authority: BTreeMap::new(),
-            authority_cards: BTreeMap::new(),
-            authority_refusal: None,
-            files: vec![],
-            unparsed_sources: vec![],
-            definitions: BTreeMap::new(),
-            columns_refused: BTreeMap::new(),
-            diagnostics: vec![],
-            incomplete: vec![],
-            resources: vec![],
-            bytes: 0,
-            rechecked: vec![],
-            root: ContentHash::default(),
-            snapshot: ContentHash::default(),
-            environment: ContentHash::default(),
-            foreign_inputs: BTreeMap::new(),
-            foreign_headers: BTreeMap::new(),
-            image: None,
-            library: None,
-            native_entry: None,
-            test_entries: BTreeMap::new(),
-            pack_exports: BTreeMap::new(),
-            pack_schema: None,
-            serving_selection: None,
-            export_declarations: BTreeMap::new(),
-            program_exports: None,
-            headers: Arc::default(),
-            constant_constructor_types: BTreeMap::new(),
-            constant_values: Arc::default(),
-        }
-    }
-    pub fn accepted(&self) -> bool {
-        self.diagnostics.is_empty() && self.incomplete.is_empty() && self.resources.is_empty()
-    }
-    /// Definitions in the request's sources, including those with reused check results.
-    pub fn checked_definitions(&self) -> usize {
-        self.index.definitions.len() - self.index.definitions.base_len()
-    }
-    /// The identities of the rechecked bodies, independent of traversal order.
-    pub fn rechecked_paths(&self) -> BTreeSet<&DefPath> {
-        self.rechecked.iter().collect()
-    }
-    pub fn demand_body(&self, definition: &DefPath) -> io::Result<Arc<DefinitionProduct>> {
-        if let Some(body) = self.definitions.get(definition) {
-            return Ok(Arc::clone(body));
-        }
-        if let Some(image) = &self.image {
-            return image.demand(definition);
-        }
-        Err(io::Error::other(format!(
-            "core body demand outside reached definitions: {definition}"
-        )))
-    }
-    pub fn demand(&self, definition: &DefPath) -> io::Result<&DefinitionProduct> {
-        self.definitions
-            .get(definition)
-            .map(Arc::as_ref)
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "core demand outside reached definitions: {definition}"
-                ))
-            })
-    }
-}
-
 /// An item in one source file: the file's occurrence and the item's ordinal
 /// in it. A site's anchor key; two files of one module never share one.
 pub(crate) type ItemAt = (SourceId, u32);
@@ -594,6 +515,7 @@ impl Driver {
         // stands in for declaration. A missing, damaged or unbinding record
         // is damage, and the request declares as if no record were selected.
         let mut layer_record = None;
+        let mut body_set = None;
         {
             let retained = dev
                 .as_ref()
@@ -601,13 +523,27 @@ impl Driver {
                 .filter(|(key, _)| *key == publication.shape);
             let record = if let Some((_, declared)) = retained {
                 Some(declared.clone())
-            } else if layer.selected {
+            } else if layer.selected
+                && dev.as_ref().is_none_or(|(build, _)| {
+                    build
+                        .session
+                        .signatures
+                        .has_data(signatures_context.unwrap())
+                })
+            {
                 store.get(layer.key)?.and_then(|bytes| decode(&bytes))
             } else {
                 None
             };
             let installed = record.and_then(|declared| {
-                Program::install(&index, &modules, resolutions.clone(), library, declared)
+                Program::install_tables(
+                    &index,
+                    &modules,
+                    resolutions.clone(),
+                    library,
+                    declared,
+                    dev.is_none(),
+                )
             });
             if installed.is_some() {
                 meter::count(meter::Count::DeclaredInstalls, 1);
@@ -616,7 +552,7 @@ impl Driver {
             {
                 self.layers.shape = Some(publication.shape);
             }
-            let retain_declarations = dev.is_some() && retained.is_none();
+            let retain_declarations = dev.is_some() && (retained.is_none() || installed.is_none());
             let mut p = installed.unwrap_or_else(|| {
                 Program::declare_cached(
                     &index,
@@ -679,9 +615,45 @@ impl Driver {
             meter.finish("declarations/layout");
             let declarations_accepted = result.accepted();
             if layer.wanted() && declarations_accepted && !reachable_only {
-                layer_record = p.declared().map(|d| encode(&d)).transpose()?;
+                layer_record = match dev.as_ref().and_then(|(b, _)| b.session.declared.as_ref()) {
+                    Some((_, declared)) => Some(encode(declared)?),
+                    None => p.declared().map(|d| encode(&d)).transpose()?,
+                };
             }
             let mut fresh: Vec<(DefPath, ContentHash)> = Vec::new();
+            if let Some((build, _)) = &mut dev {
+                let previous = build.session.bodies.take();
+                if declarations_accepted {
+                    body_set = Some(previous.unwrap_or_default());
+                }
+            }
+            let (mut body_hits, selected) = if let Some(bodies) = &mut body_set {
+                let (hits, selected) = bodies.select(
+                    store.root(),
+                    signatures_context,
+                    &prior,
+                    &parse_keys,
+                    &p,
+                    &keys,
+                    &resolutions,
+                    &mut result,
+                    &mut publication,
+                );
+                (hits, Some(selected))
+            } else {
+                (0, None)
+            };
+            let all = if selected.is_none() {
+                p.checked_bodies()
+            } else {
+                0..0
+            };
+            let scheduled = selected.iter().flatten().copied().chain(all);
+            if dev.is_some() {
+                for f in scheduled.clone() {
+                    p.decide_body_branches(f);
+                }
+            }
             // A duplicate definition is a refusal of the declarations.
             let duplicated: BTreeSet<&DefPath> = if declarations_accepted {
                 BTreeSet::new()
@@ -692,9 +664,9 @@ impl Driver {
                     .filter(|path| !seen.insert(*path))
                     .collect()
             };
-            let mut body_hits = 0;
+            let retained_bodies = body_hits;
             let mut body_checks = 0;
-            for f in p.checked_bodies() {
+            for f in scheduled {
                 let fd = &p.fns[f];
                 if fd.body.is_none() {
                     continue;
@@ -707,13 +679,16 @@ impl Driver {
                 let module = &modules[fd.at.module as usize];
                 let recorded = if same_shape && !duplicated.contains(&fd.path) {
                     let source = keys.body_source(&index, &fd.path, module, fd.at.item, item)?;
-                    body::recorded_definition(&store, &prior, &fd.path)?
-                        .filter(|product| product.key.body == source)
+                    let retained = result
+                        .definitions
+                        .get(&fd.path)
+                        .zip(publication.rows.get(&fd.path));
+                    body::recorded_definition(&store, &prior, &fd.path, source, retained)?
                 } else {
                     None
                 };
-                let key = match &recorded {
-                    Some(product) => product.key.clone(),
+                let (key, key_hash) = match &recorded {
+                    Some((product, hash)) => (product.key.clone(), *hash),
                     None => {
                         let mut key = if MEASURE {
                             meter.measure("body keys/for_body", || {
@@ -739,10 +714,10 @@ impl Driver {
                                 [&encode(&request.entry)?[..], &key.environment.0],
                             );
                         }
-                        key
+                        let hash = check_index::key_hash(&key)?;
+                        (key, hash)
                     }
                 };
-                let key_hash = check_index::key_hash(&key)?;
                 // The copies of a duplicate definition (LANG-7) share one
                 // name, whose key hashes one copy's text: each is checked on
                 // every request.
@@ -751,8 +726,12 @@ impl Driver {
                 let mut pointer = None;
                 let cached = if duplicated.contains(&fd.path) {
                     None
-                } else if let Some(product) = recorded {
-                    Some(Arc::new(product))
+                } else if let Some((product, _)) = recorded {
+                    Some(product)
+                } else if let Some(product) =
+                    result.definitions.get(&fd.path).filter(|p| p.key == key)
+                {
+                    Some(Arc::clone(product))
                 } else {
                     body::prior_definition(&store, &prior, &fd.path, &key, key_hash, &mut pointer)?
                         .map(Arc::new)
@@ -823,6 +802,9 @@ impl Driver {
                     }
                     Arc::new(product)
                 };
+                if let Some(bodies) = &mut body_set {
+                    bodies.checked(f, &product);
+                }
                 for r in &product.check.refusals {
                     let mut r = r.clone();
                     keys.bind_body_refusal(&product.anchors, &mut r);
@@ -860,7 +842,7 @@ impl Driver {
                 }
             }
             meter.finish("check/lower");
-            meter::trace::body_work(trace_work, body_hits, body_checks);
+            meter::trace::body_work(trace_work, body_hits, body_checks, retained_bodies);
             if MEASURE {
                 meter.finish_front();
             }
@@ -957,7 +939,14 @@ impl Driver {
         result.headers =
             keys.finish_headers(dev.as_mut().map(|(build, _)| &mut build.session.rows));
         let authority_shape = publication.shape;
+        if let Some(bodies) = &mut body_set {
+            bodies.retain(&result, &publication.rows);
+        }
         result.root = publication.publish(&store, &prior)?;
+        if let (Some(mut bodies), Some((build, _))) = (body_set, &mut dev) {
+            bodies.published(result.root);
+            build.session.bodies = Some(bodies);
+        }
         meter.finish("publish/program index");
         if result.accepted() && !reachable_only {
             layer.finish(&store, layer_record.as_deref())?;

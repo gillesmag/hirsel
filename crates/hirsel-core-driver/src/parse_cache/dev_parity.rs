@@ -34,6 +34,7 @@ fn answer(result: io::Result<Arc<CheckProduct>>) -> Value {
     };
     json!({"error": error, "product": product.map(|p| json!({
         "accepted": p.accepted(),
+        "local_ir": p.definitions.iter().filter(|(path, _)| path.0.package.name.starts_with("local/")).map(|(path, def)| (path.to_string(), def.ir_hash())).collect::<std::collections::BTreeMap<_, _>>(),
         "diagnostics": p.machine_diagnostics().unwrap(),
         "incomplete": p.machine_incomplete().unwrap(),
         "resources": p.machine_resources().unwrap(),
@@ -64,6 +65,7 @@ fn dev_workspace_edits_match_clean_checks() {
     let pure = "pub fn value(c: Clock) -> u64 { 1u64 }";
     let clock = "pub fn value(c: Clock) -> u64 { let n = host.wall_ms(c); n }";
     let monotonic = "pub fn value(c: Clock) -> u64 { host.mono_ns(c) }";
+    let arity = "pub fn value(c: Clock, extra: u64) -> u64 { extra }";
     let signature = "pub fn value(c: Clock) -> bool { true }";
     for (source, alias, grant, valid) in [
         (pure, "lib", "", true),
@@ -101,11 +103,13 @@ fn dev_workspace_edits_match_clean_checks() {
         (pure, "other", "Clock", false),
         (pure, "lib", "Clock", true),
         (pure, "lib", "", true),
+        (arity, "lib", "", false),
+        (pure, "lib", "", true),
     ] {
         fs::write(app.join("hirsel.hcfg"), format!(r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("{alias}", Path(package: "local/lib", major: 1, path: "../dep", authority: [{grant}]))])"#)).unwrap();
         fs::write(
             app.join("main.hirsel"),
-            "pub fn read(c: Clock) -> u64 { lib.value(c) }",
+            "const LIMIT: u64 = 7u64\npub fn independent() -> u64 { if LIMIT == 7u64 { 1u64 } else { 0u64 } }\npub fn read(c: Clock) -> u64 { if LIMIT == 7u64 { lib.value(c) } else { 0u64 } }",
         )
         .unwrap();
         fs::write(dep.join("lib.hirsel"), source).unwrap();
@@ -123,7 +127,27 @@ fn dev_workspace_edits_match_clean_checks() {
             None,
         ) {
             Ok(crate::checked::Checked::Unchanged) => active_answer.clone().unwrap(),
-            checked => answer(checked.and_then(|checked| checked.product())),
+            checked => {
+                let product = checked.and_then(|checked| checked.product());
+                if source == arity {
+                    let product = match &product {
+                        Ok(p) => p,
+                        Err(e) => {
+                            &e.get_ref()
+                                .and_then(|e| e.downcast_ref::<RejectedCheck>())
+                                .unwrap()
+                                .product
+                        }
+                    };
+                    let changed: std::collections::BTreeSet<_> = product
+                        .rechecked_paths()
+                        .into_iter()
+                        .map(|p| p.0.name.as_str())
+                        .collect();
+                    assert_eq!(changed, ["read", "value"].into_iter().collect());
+                }
+                answer(product)
+            }
         };
         if warm["product"]["accepted"] == true && warm["error"].is_null() {
             active = build.candidate();

@@ -115,7 +115,12 @@ impl Shape {
                             ))?,
                         );
                         for item in items.iter() {
-                            parts.part_byte_slice(2, &item.names.0);
+                            let digest = if index.module_is_foreign(module.id) {
+                                item.header
+                            } else {
+                                item.names
+                            };
+                            parts.part_byte_slice(2, &digest.0);
                         }
                     }
                     Ok(())

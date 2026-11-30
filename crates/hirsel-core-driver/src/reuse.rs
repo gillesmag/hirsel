@@ -320,6 +320,7 @@ fn prelude(index: &NameIndex) -> Vec<usize> {
 }
 pub(crate) struct Keys {
     pub(crate) headers: Headers,
+    changed: Option<invalidation::Changed>,
     environment: ContentHash,
     // One identity digest per definition, module and package a request's keys
     // name; see `definition_identity`, `module_identity`, `package_identity`.
@@ -498,6 +499,7 @@ mod shape;
 use shape::ItemDigest;
 pub(crate) use shape::{FileHeaders, Shape};
 mod build;
+mod invalidation;
 pub(crate) use build::FileRows;
 impl Keys {
     fn bare(index: &NameIndex, headers: Headers) -> Self {
@@ -510,6 +512,7 @@ impl Keys {
     fn with_modules(index: &NameIndex, headers: Headers, modules: Demand<ContentHash>) -> Self {
         Self {
             headers,
+            changed: None,
             environment: ContentHash::default(),
             anchors: Default::default(),
             definitions: Demand::new(index.definitions.base_len(), index.definitions.len()),
@@ -717,52 +720,6 @@ impl Keys {
             }
         }
         Ok(self.closures.borrow()[&(start as u32)])
-    }
-    /// The definitions whose signatures a body reads directly: its own header,
-    /// every resolved name and every non-negative lookup result, each once.
-    fn signature_start(
-        &self,
-        index: &NameIndex,
-        module: ModuleId,
-        own: DefinitionId,
-        resolution: &Resolution,
-    ) -> Vec<usize> {
-        let mut pending = Vec::with_capacity(1 + resolution.names.len() + resolution.reads.len());
-        let mut reads = self.signature_reads.borrow_mut();
-        let epoch = reads.begin(index.definitions.len());
-        let mut insert = |id: DefinitionId| {
-            let row = id.0 as usize;
-            let stamp = &mut reads.stamps[row];
-            if *stamp != epoch {
-                *stamp = epoch;
-                pending.push(row);
-            }
-        };
-        insert(own);
-        let mut target = |t: Target| match t {
-            Target::Definition(id) => insert(id),
-            Target::ContextualConstructor { name } => {
-                for &id in self.constructors(index, module, name).iter() {
-                    insert(id);
-                }
-            }
-            _ => {}
-        };
-        for name in &resolution.names {
-            target(name.target);
-        }
-        // Negative, ambiguous and shadowed lookup dependencies remain unchanged.
-        for read in &resolution.reads {
-            match &read.result {
-                LookupResult::Found(t) | LookupResult::Shadowed(t) => target(*t),
-                LookupResult::Private(p) | LookupResult::Opaque(p) => {
-                    target(Target::Definition(*p))
-                }
-                LookupResult::Ambiguous | LookupResult::Missing => {}
-            }
-        }
-        pending.sort_unstable();
-        pending
     }
     /// One hash over the closures of the core prelude types, which lowering
     /// builds, matches or lays out with no resolved name of the body reaching

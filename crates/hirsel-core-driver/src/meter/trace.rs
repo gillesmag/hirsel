@@ -21,12 +21,18 @@ pub(crate) fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: u
     );
 }
 
-pub(crate) fn body_work(enabled: bool, body_hits: usize, body_checks: usize) {
+pub(crate) fn body_work(
+    enabled: bool,
+    body_hits: usize,
+    body_checks: usize,
+    retained_bodies: usize,
+) {
     if enabled {
         eprintln!(
             "hirsel-build-work {}",
             serde_json::json!({
                 "body_hits": body_hits,
+                "retained_bodies": retained_bodies,
                 "body_checks": body_checks,
             })
         );

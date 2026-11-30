@@ -4,9 +4,93 @@ use crate::{
     CheckProduct, CheckRequest, ContentHash, CorpusManifest, DefinitionId, Meter, ModuleInput,
     Site, reachability, request_record,
 };
+use crate::{DefinitionProduct, NameIndex};
 use hirsel_core_ids::DefPath;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
+
+impl CheckProduct {
+    pub fn authority_cards(&self) -> &reachability::authority::card::Cards {
+        &self.authority_cards
+    }
+    pub fn authority_facts(&self) -> &reachability::authority::Facts {
+        &self.authority
+    }
+    pub fn authority_refusal(&self) -> Option<&str> {
+        self.authority_refusal.as_deref()
+    }
+    pub(super) fn empty(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        index: Arc<NameIndex>,
+    ) -> Self {
+        Self {
+            compiler,
+            index,
+            authority: BTreeMap::new(),
+            authority_cards: BTreeMap::new(),
+            authority_refusal: None,
+            files: vec![],
+            unparsed_sources: vec![],
+            definitions: BTreeMap::new(),
+            columns_refused: BTreeMap::new(),
+            diagnostics: vec![],
+            incomplete: vec![],
+            resources: vec![],
+            bytes: 0,
+            rechecked: vec![],
+            root: ContentHash::default(),
+            snapshot: ContentHash::default(),
+            environment: ContentHash::default(),
+            foreign_inputs: BTreeMap::new(),
+            foreign_headers: BTreeMap::new(),
+            image: None,
+            library: None,
+            native_entry: None,
+            test_entries: BTreeMap::new(),
+            pack_exports: BTreeMap::new(),
+            pack_schema: None,
+            serving_selection: None,
+            export_declarations: BTreeMap::new(),
+            program_exports: None,
+            headers: Arc::default(),
+            constant_constructor_types: BTreeMap::new(),
+            constant_values: Arc::default(),
+        }
+    }
+    pub fn accepted(&self) -> bool {
+        self.diagnostics.is_empty() && self.incomplete.is_empty() && self.resources.is_empty()
+    }
+    /// Definitions in the request's sources, including those with reused check results.
+    pub fn checked_definitions(&self) -> usize {
+        self.index.definitions.len() - self.index.definitions.base_len()
+    }
+    /// The identities of the rechecked bodies, independent of traversal order.
+    pub fn rechecked_paths(&self) -> BTreeSet<&DefPath> {
+        self.rechecked.iter().collect()
+    }
+    pub fn demand_body(&self, definition: &DefPath) -> io::Result<Arc<DefinitionProduct>> {
+        if let Some(body) = self.definitions.get(definition) {
+            return Ok(Arc::clone(body));
+        }
+        if let Some(image) = &self.image {
+            return image.demand(definition);
+        }
+        Err(io::Error::other(format!(
+            "core body demand outside reached definitions: {definition}"
+        )))
+    }
+    pub fn demand(&self, definition: &DefPath) -> io::Result<&DefinitionProduct> {
+        self.definitions
+            .get(definition)
+            .map(Arc::as_ref)
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "core demand outside reached definitions: {definition}"
+                ))
+            })
+    }
+}
 
 impl CheckProduct {
     pub fn definition_reads(&self, id: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {

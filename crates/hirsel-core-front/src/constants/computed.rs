@@ -45,7 +45,8 @@ impl Program<'_> {
                 }
                 NodeKind::Path => match names(n) {
                     Some(Target::Definition(id))
-                        if matches!(self.by_definition[id.0 as usize], Some(Def::Fn(_))) =>
+                        if self.index.get(id).kind
+                            == hirsel_core_resolve::DefinitionKind::Function =>
                     {
                         return true;
                     }

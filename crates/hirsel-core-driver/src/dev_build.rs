@@ -1,3 +1,5 @@
+mod bodies;
+
 use crate::{parse_cache::ParseCache, request_record};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_resolve::CorpusManifest;
@@ -9,6 +11,7 @@ pub struct Session {
     packages: hirsel_pkg::installed::PackageCache,
     workspace: hirsel_pkg::package_workspace::WorkspaceCache,
     pub(crate) parse: ParseCache,
+    pub(crate) bodies: Option<bodies::Bodies>,
     pub(crate) signatures: hirsel_core_front::SignatureCache,
     pub(crate) rows: crate::reuse::FileRows,
     pub(crate) headers: crate::reuse::FileHeaders,
@@ -25,6 +28,7 @@ impl Default for Session {
             parse: ParseCache::new(128 << 20),
             headers: Default::default(),
             signatures: Default::default(),
+            bodies: None,
             rows: Default::default(),
             declared: None,
             authority: None,
