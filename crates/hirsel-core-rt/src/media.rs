@@ -6,7 +6,7 @@ use hirsel_rt_kernel::{Context, funding::Payer};
 use hirsel_tape_format::media::Operand;
 
 #[cfg(feature = "record")]
-use crate::host_input::capture;
+use crate::secret::capture;
 pub(crate) mod import;
 pub(crate) mod packet;
 pub(crate) mod schedule;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::host_input::ImportMark;
+use crate::secret::import::ImportMark;
 
 impl Secret {
     /// An import secret's bytes move into its spent mark, which every

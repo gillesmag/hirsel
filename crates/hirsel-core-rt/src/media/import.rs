@@ -125,7 +125,7 @@ unsafe fn import(
             Outcome::default()
         })
     };
-    let query = crate::host_input::SecretImport {
+    let query = crate::secret::import::SecretImport {
         secret: &import,
         authority,
         profile,

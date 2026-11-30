@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     host_file,
-    host_input::capture::{Delivery, arguments, issue},
+    secret::capture::{Delivery, arguments, issue},
 };
 use hirsel_core_net::{
     secret_aead::AeadAlg,

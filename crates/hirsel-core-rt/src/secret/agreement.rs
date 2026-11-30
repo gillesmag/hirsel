@@ -81,8 +81,9 @@ pub unsafe fn decide<C>(
         site,
     };
     // SAFETY: the program pins this call and no provider may retain it.
-    let result =
-        unsafe { crate::host_input::drive_secret_sink(context, AGREEMENT_PROVIDER, &mut request) };
+    let result = unsafe {
+        crate::secret::sink::drive_secret_sink(context, AGREEMENT_PROVIDER, &mut request)
+    };
     if result.status == 0
         && let Some((ticket, charge)) = pending.take()
     {

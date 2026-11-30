@@ -83,7 +83,7 @@ unsafe fn operands(r: &Request) -> Args {
             return Args::of_parts(&[&random, call.policy.as_bytes()]);
         }
         if r.operation == MEDIA_CAPTURE {
-            return crate::host_input::capture::canonical(r);
+            return crate::secret::capture::canonical(r);
         }
         if r.operation == MEDIA_AGREEMENT {
             let call = &*r.path.cast::<crate::secret::agreement::Call<'_>>();

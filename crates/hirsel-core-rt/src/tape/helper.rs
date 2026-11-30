@@ -70,9 +70,9 @@ impl Helper {
             .map(|g| crate::net::SocketTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
-    fn secret_tape(&self) -> Option<crate::host_input::MacTape> {
+    fn secret_tape(&self) -> Option<crate::secret::sink::MacTape> {
         self.group
-            .map(|g| crate::host_input::MacTape::new(g.cell().provider, handle(g.generation, 0)))
+            .map(|g| crate::secret::sink::MacTape::new(g.cell().provider, handle(g.generation, 0)))
     }
 
     /// Designate the entry's capabilities in the helper's registry: on its

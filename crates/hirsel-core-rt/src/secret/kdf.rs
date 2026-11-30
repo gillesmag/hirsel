@@ -193,7 +193,7 @@ unsafe fn derive(
             buffer: crate::net::empty_buffer(),
             site,
         };
-        let outcome = crate::host_input::drive_secret_sink(context, KDF_PROVIDER, &mut request);
+        let outcome = crate::secret::sink::drive_secret_sink(context, KDF_PROVIDER, &mut request);
         if working != 0 {
             payer.refund(working);
             charge.set_bytes(child_size);

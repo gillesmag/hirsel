@@ -664,9 +664,9 @@ fn clock(op: u8) -> bool {
 }
 
 impl Tape {
-    fn secret_mac(&self) -> crate::host_input::MacTape {
+    fn secret_mac(&self) -> crate::secret::sink::MacTape {
         // Object zero is the run-owned sink. Each request names its Secret in the arguments.
-        crate::host_input::MacTape::new(self.cell.provider, handle(self.generation, 0))
+        crate::secret::sink::MacTape::new(self.cell.provider, handle(self.generation, 0))
     }
     /// Open a recording file at `name` in the Dir `dir` (its provider and
     /// handle), as the code whose revision is `revision`: the launcher passes

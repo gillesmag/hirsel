@@ -512,7 +512,8 @@ impl SharedMemory for Memory {
             let launch = unsafe { &*cell.0 };
             launch
                 .get_or_init(|| {
-                    let launch = crate::host::native_metadata(&target, n_place, describe);
+                    let launch =
+                        hirsel_rt_kernel::host::native_metadata(&target, n_place, describe);
                     let _ = launch.digest();
                     launch
                 })

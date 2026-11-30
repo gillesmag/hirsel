@@ -370,7 +370,7 @@ pub(crate) struct Files {
     #[cfg(feature = "record")]
     pub(crate) net_tape: Option<crate::net::SocketTape>,
     #[cfg(feature = "record")]
-    pub(crate) secret_mac_tape: Option<crate::host_input::MacTape>,
+    pub(crate) secret_mac_tape: Option<crate::secret::sink::MacTape>,
     #[cfg(feature = "record")]
     pub(crate) managed_control: (u64, u64),
     #[cfg(feature = "record")]
@@ -942,4 +942,19 @@ pub(crate) unsafe fn args<'a>(context: *const Context, args: u64) -> &'a [Buffer
             std::slice::from_raw_parts(run.args, run.args_len)
         }
     }
+}
+
+#[cfg(feature = "testing")]
+#[unsafe(no_mangle)]
+extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
+    // SAFETY: the fixture owns the active Unit's turn and registry slot.
+    let files = unsafe {
+        crate::tasks::current_context()
+            .as_ref()
+            .expect("admission sweep requires a running task")
+            .host_files
+            .existing()
+    };
+    unsafe { Files::from_handle(files).as_ref() }
+        .map_or(0, |files| files.registry.owned_count() as u64)
 }

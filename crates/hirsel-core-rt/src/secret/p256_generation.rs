@@ -121,7 +121,7 @@ pub unsafe extern "C" fn hirsel_core_secret_p256_key(
             buffer: *public,
             site,
         };
-        let answer = crate::host_input::drive_secret_sink(context, PROVIDER, &mut request);
+        let answer = crate::secret::sink::drive_secret_sink(context, PROVIDER, &mut request);
         if answer.status != 0 || answer.error != IoError::OK {
             return answer;
         }

@@ -1,4 +1,3 @@
-use crate::host_file;
 use hirsel_rt_kernel::funding::AdmissionSite;
 #[cfg(feature = "testing")]
 fn running_context() -> &'static hirsel_rt_kernel::Context {
@@ -25,15 +24,6 @@ extern "C" fn hirsel_core_test_sweep_end() -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_room() -> u64 {
     running_context().available()
-}
-
-#[cfg(feature = "testing")]
-#[unsafe(no_mangle)]
-extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
-    // SAFETY: the fixture owns the active Unit's turn and registry slot.
-    let files = unsafe { running_context().host_files.existing() };
-    unsafe { host_file::Files::from_handle(files).as_ref() }
-        .map_or(0, |files| files.registry.owned_count() as u64)
 }
 
 /// Count one emitted admission and consult the deterministic test injector.

@@ -1,6 +1,4 @@
 //! Outside inputs consumed at their semantic position in the running domain.
-mod secret_import;
-pub(crate) use secret_import::{ImportMark, SecretImport};
 mod udp;
 pub(crate) use udp::UdpHandles;
 mod unit;
@@ -13,12 +11,6 @@ pub(crate) use receive_deadline::ReceiveDeadline;
 mod dispatch;
 mod poll;
 pub(in crate::tasks) use poll::wait_alone;
-mod secret_sink;
-#[cfg(feature = "record")]
-pub(crate) use secret_sink::MacTape;
-pub(crate) use secret_sink::{drive_key, drive_secret_sink};
-#[cfg(feature = "record")]
-pub(crate) mod capture;
 mod root;
 pub(crate) use root::enter_root;
 mod send;

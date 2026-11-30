@@ -19,6 +19,17 @@ pub mod warm;
 #[path = "warm_darwin.rs"]
 pub mod warm;
 use crate::heap::HostMemory;
+use hirsel_core_ids::launch::Metadata;
+
+/// The launch metadata of code this host runs natively.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
+    Metadata::native(target, n_place, describe)
+}
+#[cfg(target_os = "ios")]
+pub fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
+    Metadata::source(target, n_place, describe)
+}
 #[cfg(target_os = "linux")]
 #[path = "fault_linux.rs"]
 pub(crate) mod fault;

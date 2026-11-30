@@ -147,7 +147,7 @@ unsafe fn mac(
             },
             site,
         };
-        crate::host_input::drive_secret_sink(context, MAC_PROVIDER, &mut request)
+        crate::secret::sink::drive_secret_sink(context, MAC_PROVIDER, &mut request)
     }
 }
 

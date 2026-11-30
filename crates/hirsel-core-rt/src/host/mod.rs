@@ -56,15 +56,6 @@ pub(crate) use provider::unix;
 pub(crate) use provider::unix::Endpoint as UnixEndpoint;
 #[cfg(target_os = "ios")]
 pub(crate) type UnixEndpoint = std::convert::Infallible;
-use hirsel_core_ids::launch::Metadata;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
-    Metadata::native(target, n_place, describe)
-}
-#[cfg(target_os = "ios")]
-pub(crate) fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
-    Metadata::source(target, n_place, describe)
-}
 
 pub(crate) mod unix_api;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

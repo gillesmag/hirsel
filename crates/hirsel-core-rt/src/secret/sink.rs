@@ -1,8 +1,5 @@
-use crate::{
-    host_file,
-    provider::drive,
-    secret::{MAC_PROVIDER, key::KeyRequest},
-};
+use super::{MAC_PROVIDER, key::KeyRequest};
+use crate::{host_file, provider::drive};
 use hirsel_rt_kernel::{
     Context,
     provider::{Outcome, Provider, Request},
@@ -55,7 +52,7 @@ pub(crate) unsafe fn drive_key(
 ) -> Outcome {
     #[cfg(feature = "record")]
     {
-        use crate::secret::{Made, key::KeyOp};
+        use super::{Made, key::KeyOp};
         use hirsel_core_net::key_wrap::{SignAlg, SigningRandom};
         if let KeyOp::Sign { alg, source, .. } = _key.op
             && matches!(_key.key.origin.made, Made::Sealed(_))

@@ -15,6 +15,9 @@ use hirsel_rt_kernel::{
 };
 #[doc(hidden)]
 pub mod agreement;
+#[cfg(feature = "record")]
+pub(crate) mod capture;
+pub(crate) mod import;
 mod import_state;
 #[cfg(test)]
 mod import_tests;
@@ -22,6 +25,7 @@ pub(crate) mod kdf;
 pub(crate) mod key;
 pub(crate) mod key_share;
 mod mac;
+pub(crate) mod sink;
 pub use mac::*;
 pub(crate) mod p256_generation;
 use hirsel_core_net::{
@@ -142,7 +146,7 @@ pub(crate) struct Secret {
     pub(crate) bytes: Option<Arc<SecretBytes>>,
     /// A sealed secret's charge, shared by every designation of its bytes.
     pub(crate) seal: Option<Arc<ChargeCell>>,
-    pub(crate) import: Option<Arc<crate::host_input::ImportMark>>,
+    pub(crate) import: Option<Arc<crate::secret::import::ImportMark>>,
 }
 
 pub(crate) struct Granted {

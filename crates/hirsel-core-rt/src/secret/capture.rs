@@ -36,7 +36,7 @@ pub(crate) struct Capture<'a> {
 
 pub(crate) const PROVIDER: Provider = Provider {
     issue: issue_live,
-    ..crate::secret::MAC_PROVIDER
+    ..super::MAC_PROVIDER
 };
 
 unsafe extern "C" fn issue_live(_: *mut u8, request: *mut Request, _: u64) -> Step {
@@ -77,7 +77,7 @@ pub(crate) unsafe fn issue(
         site,
     };
     // SAFETY: all operands and the synchronous closure live through the call.
-    let result = unsafe { crate::host_input::drive_secret_sink(context, PROVIDER, &mut request) };
+    let result = unsafe { super::sink::drive_secret_sink(context, PROVIDER, &mut request) };
     *output = request.buffer;
     result
 }

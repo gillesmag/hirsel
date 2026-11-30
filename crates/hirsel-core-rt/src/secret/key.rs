@@ -178,7 +178,7 @@ unsafe fn key_op(
             buffer,
             site,
         };
-        let outcome = crate::host_input::drive_key(context, args, &mut request);
+        let outcome = crate::secret::sink::drive_key(context, args, &mut request);
         if !out.is_null() {
             (*out).len = request.buffer.len;
         }

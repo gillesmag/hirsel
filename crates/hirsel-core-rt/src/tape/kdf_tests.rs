@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     host_file,
-    host_input::MacTape,
     secret::{
         Granted, MAC_PROVIDER, Made, Origin, Secret, hirsel_core_secret_drop,
         hirsel_core_secret_hmac_sha256, hirsel_core_secret_seal,
@@ -10,6 +9,7 @@ use crate::{
             hirsel_core_secret_derive_hmac_sha256,
         },
         key::hirsel_core_secret_wrap,
+        sink::MacTape,
     },
     steps::{hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave},
 };
