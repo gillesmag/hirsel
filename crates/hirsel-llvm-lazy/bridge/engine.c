@@ -723,15 +723,3 @@ void hirsel_llvm_compile_v3(const uint8_t *ir, size_t len, uint8_t speed, uint64
 extern const void *hirsel_llvm_no_folder_api(void);
 __attribute__((visibility("default")))
 const void *hirsel_llvm_builder_v2(void) { return hirsel_llvm_no_folder_api(); }
-
-extern int hirsel_llvm_std_object_codec(const uint8_t *, size_t, size_t, HirselLlvmDeliver, void *, char **);
-
-__attribute__((visibility("default")))
-void hirsel_llvm_std_object_codec_v1(const uint8_t *data, size_t size, size_t decoded_size,
-                                    HirselLlvmOutput *out) {
-    char *message = NULL;
-    if (hirsel_llvm_std_object_codec(data, size, decoded_size, deliver_bytes, out, &message)) {
-        error(out, message);
-        free(message);
-    }
-}

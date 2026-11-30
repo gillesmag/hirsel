@@ -1190,6 +1190,7 @@ dependencies = [
  "toml",
  "twox-hash",
  "ureq",
+ "zstd-safe",
 ]
 
 [[package]]

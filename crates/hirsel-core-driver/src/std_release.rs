@@ -55,7 +55,7 @@ mod select;
 mod stored;
 use stored::{code_name, load_record, part_name, read_prebuilt_object, whole, write_compressed};
 
-const STD_SCHEMA: u32 = 13;
+const STD_SCHEMA: u32 = 14;
 
 /// The largest body, in LLVM instructions after the std's optimiser, the std
 /// lends a program's inliner. LLVM's inline cost decides each call site; this
@@ -96,7 +96,7 @@ struct StdRecord {
     /// [`code_name`]; its object, generated when a program first links the
     /// part ([`StdSide::objects`]), under [`part_name`] in the side's store.
     parts: Vec<StdPart>,
-    /// The checked blob of the bodies the unit lends, as LLVM bitcode.
+    /// The checked blob of the bodies the unit lends: one frame of LLVM bitcode.
     lent: Bare,
 }
 
@@ -515,7 +515,7 @@ fn lower(
         points.sort_unstable();
         points.dedup();
     }
-    record.lent = store.put_blob(&lent)?;
+    record.lent = stored::put_lent(&store, &lent)?;
     store.put_keyed(key, &encode(&record)?)?;
     remote.iter().for_each(|r| r.offer_side(&store, key));
     let lowered = record.units.len() as u64;
