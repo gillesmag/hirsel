@@ -167,7 +167,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     let EventLawBacklog(owner: take owner, round: take register, fence: take fence) = take seed
     let window = operator.call_window(operator.defaults())
     let places: Registry[(), ()] = registry()
-    let allocate = allocate_event_wire(take places, owner.config.n_service)
+    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64)
     let (take pool, take returns, take pooling) = result.unwrap(start_wire_pool(owner.tasks,
         owner.config, owner.clock, wire_connection_pool_bytes(owner.config, window),
         WIRE_SESSION_SLOTS, window, take allocate))

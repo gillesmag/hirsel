@@ -138,7 +138,8 @@ type WireAllocation[C: send]: send = Decode(Box[std.wsock.Reader], u64, Latest[C
     ServiceAllocation, Sender[Option[AllocatedState[C]]]) | ApplyCall(Box[WireCallJob[C]], Sender[
     Box[AppliedCall[C]]]) | CreditJoin(CreditOwner, Caller, WindowWant, List[u64], StreamTime,
     Sender[CreditRelease], Sender[Result[CreditEpoch, u16]]) | CreditDone(List[CreditRelease])
-    | CreditObserved(u64, Sender[CreditAmount])
+    | CreditObserved(u64, Sender[CreditAmount]) | Regenerate(own[send] fn(mut C,
+    take ServiceAllocation) -> Result[ServicePlan, u16])
 
 resource type CreditEpoch: send {
     epoch: u64,
@@ -364,7 +365,8 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
     let WirePool(inbox: take inbox, returns: take returns, sessions: sessions,
         commands: take commands, tasks: tasks, config: config, clock: clock,
         service_bytes: service_bytes, backing: backing, session_backing: session_backing, window,
-        allocate: take allocate) = take pool
+        allocate: take first) = take pool
+    let mut allocate = take first
     let (reuse, recycled): (Sender[List[CreditRelease]], Receiver[List[CreditRelease]]) =
         channel.new(1u64)
     let relay = CreditReturnRelay(from: take returns, to: take commands, recycled: take recycled)
@@ -444,6 +446,10 @@ fn wire_pool[C: send](take pool: WirePool[C]) -> () waits {
                 }
                 list.clear(mut batch)
                 let _ = channel.try_send(reuse, take batch)
+            },
+            // Sessions that said Hello to the replaced generation close on their next request.
+            Regenerate(take next) => {
+                allocate = take next
             },
             CreditObserved(epoch, take to) => {
                 let arrived = match map.get(ledger.peers, epoch) {

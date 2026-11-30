@@ -227,6 +227,8 @@ pub opaque type WireSession[G: send]: send {
     target: String,
     digest: Arc[Bytes],
     n_place: u64,
+    // The generation of the Registry that accepted this session's Hello.
+    place_generation: u64,
     me: Option[Sender[WireEvent]],
     publisher: Option[PublisherPost],
     handshake: Handshake,
@@ -336,14 +338,15 @@ fn wire_service_with_head[G: send](random: Random, take session_wire: Option[Bin
     let retirement = wire_retirement(head, anonymous)
     let context: WireSession[G] = WireSession(room_link: None, anonymous: take anonymous,
         wire: take session_wire, grants: take grants, head: take head, clock: clock, tasks: tasks,
-        config: clone(config), target: take target, digest: take digest, n_place: 0u64, me: None,
-        publisher: None, handshake: AwaitHello, session_reply_max: DEFAULT_REPLY_MAX,
-        launches: list.new(), pending: list.new(), held: map.new(), local_inflight: map.new(),
-        refusals: 0u64, last: 0u64, generation: 0u64, joined: None, joining: None, join_lease: None,
-        marked: false, mark: None, subscription: None, subscription_room: NoQuota,
-        sub_generation: 0u64, subs: list.new(), pub_subs: list.new(), reset_seen: false,
-        holding: false, leaving: list.new(), deferred_subs: list.new(), next_sub: 0u64,
-        progress: None, taken: None, completes: 0u64, told_taken: 0u64)
+        config: clone(config), target: take target, digest: take digest, n_place: 0u64,
+        place_generation: 0u64, me: None, publisher: None, handshake: AwaitHello,
+        session_reply_max: DEFAULT_REPLY_MAX, launches: list.new(), pending: list.new(),
+        held: map.new(), local_inflight: map.new(), refusals: 0u64, last: 0u64, generation: 0u64,
+        joined: None, joining: None, join_lease: None, marked: false, mark: None,
+        subscription: None, subscription_room: NoQuota, sub_generation: 0u64, subs: list.new(),
+        pub_subs: list.new(), reset_seen: false, holding: false, leaving: list.new(),
+        deferred_subs: list.new(), next_sub: 0u64, progress: None, taken: None, completes: 0u64,
+        told_taken: 0u64)
     Service(context: take context, step: wire_step, ready: wire_can_read, finish: wire_finish,
         check: wire_check_live, retirement: Some(take retirement),
         flush_subscriptions: wire_flush_subscriptions)
@@ -1163,15 +1166,33 @@ pub fn wire_place_allocator[G: send, H: shareable + inert + send](place: StaticF
 
 fn wire_allocator[G: send, H: shareable + inert + send](take r: Registry[G, H], n_place: u64) ->
     own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
+    wire_allocator_at(take r, n_place, 0u64)
+}
+
+// The allocator of one generation. A Hello binds the session to it. A session
+// bound by another generation holds that generation's entries, so its next
+// request closes it with 1012 and the client says Hello again.
+fn wire_allocator_at[G: send, H: shareable + inert + send](take r: Registry[G, H], n_place: u64,
+    generation: u64) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[
+    ServicePlan, u16] {
     if has_event_entries(r) {
-        return allocate_event_wire(take r, n_place)
+        return allocate_event_wire(take r, n_place, generation)
     }
     fn(mut s: WireSession[G], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
-        if let AcceptHello(_) = view allocation {
-            s.n_place = n_place
-        }
+        wire_bind_generation(mut s, allocation, n_place, generation)?
         wire_service_allocate(mut s, r, take allocation)
     }
+}
+
+fn wire_bind_generation[G: send](mut s: WireSession[G], request: ServiceAllocation, n_place: u64,
+    generation: u64) -> Result[(), u16] {
+    if let AcceptHello(_) = request {
+        s.n_place = n_place
+        s.place_generation = generation
+    } else if s.place_generation != generation {
+        return Error(1012u16)
+    }
+    Ok(())
 }
 
 resource type WireJoinLease: send {

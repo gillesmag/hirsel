@@ -106,12 +106,10 @@ fn event_write_instances(mut marks: List[WireMark]) -> Option[List[(u32, u64)]] 
 }
 
 fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Registry[G, H],
-    place_room: u64) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[
-    ServicePlan, u16] {
+    place_room: u64, generation: u64) -> own[send] fn(mut WireSession[G], take ServiceAllocation) ->
+    Result[ServicePlan, u16] {
     fn(mut s: WireSession[G], take request: ServiceAllocation) -> Result[ServicePlan, u16] {
-        if let AcceptHello(_) = view request {
-            s.n_place = place_room
-        }
+        wire_bind_generation(mut s, request, place_room, generation)?
         let budget = s.config.budget
         if let DeliverUpdate(_) = view request {
             s.config.budget = owner_output_budget(s)

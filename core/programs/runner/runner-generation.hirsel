@@ -5,9 +5,16 @@
 pub type GenerationRefusal: send = GenerationBusy | GenerationExpired | GenerationUncertain
     | GenerationRefused(OpenError)
 
+// The session pool and the allocator that owns the candidate's session Registry.
+type SessionGeneration[G: send]: send {
+    pool: Sender[WireAllocation[WireSession[G]]],
+    allocate: own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16],
+}
+
 type StagedGeneration[G: send, H: shareable + inert + send]: send {
     head: Registry[G, H],
     publisher: Registry[G, H],
+    sessions: Option[SessionGeneration[G]],
     expected: (u64, u64),
     activation: u64,
     predecessor: Bytes,
@@ -121,10 +128,10 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
     if unreleased(head) {
         gate(mut head)?
     }
-    let StagedGeneration(head: take reg, publisher: take reads, expected: expected,
-        activation: activation, predecessor: take predecessor, fates: take fates,
-        description: take description, record: take record, stamp: take stamp, answer: take answer,
-        ..) = box.unbox(option.unwrap(replace(mut staged, None)))
+    let StagedGeneration(head: take reg, publisher: take reads, sessions: take serving,
+        expected: expected, activation: activation, predecessor: take predecessor,
+        fates: take fates, description: take description, record: take record, stamp: take stamp,
+        answer: take answer, ..) = box.unbox(option.unwrap(replace(mut staged, None)))
     let mut next = take reg
     if let Error(cap) = prepare_event_writers(mut next) {
         let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
@@ -145,6 +152,10 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
             // The publisher takes the Registry before the wake that follows it.
             if let Ok(()) = channel.send(ports.publisher, box.new(take queries)) {
                 let _ = send_input(head.out, Regenerate)
+            }
+            if let Some(SessionGeneration(pool: take pool,
+                allocate: take allocate)) = take serving {
+                let _ = channel.send(pool, Regenerate(take allocate))
             }
             restamp_triggers(mut head, take stamp)
             resume_generation_writes(mut head, mut state, control)
